@@ -9,8 +9,11 @@
  * `script_initiated` off-grant navigation that followed a delivered same-origin 2xx submit with no input after it, with
  * a control that delivered the same submits.
  *
- *  - Corpus pins: the four rejecting clean-twin FP cases `r305-gap2b-live-submit-*-fp` (anchor interstitial, user onclick
- *    without a submit, clean twin redirecting home, mismatched control submit), each with a confirming clean twin.
+ *  - Corpus pins: the rejecting clean-twin FP cases `r305-gap2b-live-submit-*-fp` (anchor interstitial, user onclick
+ *    without a submit, clean twin redirecting home, mismatched control submit, round exchanges outside both leases),
+ *    each with a confirming clean twin.
+ *  - Lease provenance: a round exchange is an arm's only when its lease brokered it (`leaseExchangeRefs`), held under
+ *    its id, on the arm's principal and credential, sent strictly after the arm's entry completed.
  *  - Ledger / CDP units: lease-clock submit facts and `inputsAfterDelivery`, Chromium reason classification.
  *  - Loopback Chromium end to end over the real prove seam (zero outbound non-loopback packets).
  */
@@ -62,6 +65,7 @@ const CASE_IDS = [
   'r305-gap2b-live-submit-onclick-fp',
   'r305-gap2b-live-submit-clean-twin-home-fp',
   'r305-gap2b-live-submit-control-submit-fp',
+  'r305-gap2b-live-submit-lease-extras-fp',
 ] as const
 const NEW_CODES = [
   'redirect_live_submit_canary_in_actions',
@@ -141,6 +145,7 @@ describe('post-submit live navigation corpus pins (@kernel)', () => {
       'redirect_browser_host_intervened',
       'redirect_browser_control_navigates_to_canary',
       'redirect_arm_action_mismatch',
+      'redirect_round_exchange_outside_arms',
     ])
       assert.ok(codes.has(code), `missing FP pin for ${code}`)
   })
@@ -245,6 +250,114 @@ describe('liveSubmitNavWitnessError (@kernel)', () => {
   })
 })
 
+/** The unbranded JSON shape of a `live_submit_nav` round the lease tests mutate before sealing. */
+interface RawHop {
+  witness: string
+  seq: number
+  status: number
+  principal: string
+  credentialFingerprint: string
+  sentOrder: number
+  doneOrder: number
+  responseHeaders: Record<string, string>
+}
+interface RawLeaseArm {
+  exchangeRef: string
+  leaseExchangeRefs: unknown
+}
+interface RawLeaseRound {
+  canaryOrigin: string
+  variantProbe: RawHop
+  benignControl: RawHop
+  transcript: RawHop[]
+  browserNavWitness: { witness: string; variant: RawLeaseArm; control: RawLeaseArm }
+}
+
+describe('live_submit_nav lease-provenance round accounting (@kernel)', () => {
+  const leaseCase = cases.find(c => c.id === 'r305-gap2b-live-submit-lease-extras-fp')!
+  const raw = (): RawLeaseRound =>
+    structuredClone(
+      leaseCase.c23Pins.find(p => p.side === 'tp')!.request.input,
+    ) as unknown as RawLeaseRound
+  const judge = (mutate: (r: RawLeaseRound) => void) => {
+    const r = raw()
+    mutate(r)
+    return evaluateHeaderContract(brand(r) as unknown as HeaderContractInput)
+  }
+  const hopOf = (r: RawLeaseRound, suffix: string) =>
+    r.transcript.find(h => h.witness.endsWith(suffix))!
+
+  it('TP: a multi-hop round (bootstrap XHR, both submits, a 503 retry, control /home) inside its leases confirms', () => {
+    const v = judge(() => undefined)
+    assert.equal(v.confirmed, true, v.reason)
+  })
+
+  it('a lease hop is never admitted without the lease naming it (same principal, after entry)', () => {
+    const v = judge(r => {
+      r.browserNavWitness.variant.leaseExchangeRefs = []
+    })
+    assert.equal(v.rejectedBy, 'redirect_round_exchange_outside_arms')
+  })
+
+  it('every lease hop must ride its own arm: credential, order and unique id each fail closed', () => {
+    const cases: readonly (readonly [string, (r: RawLeaseRound) => void])[] = [
+      ['credential differs', r => void (hopOf(r, 'v-login').credentialFingerprint = 'fp-other')],
+      ['principal differs', r => void (hopOf(r, 'c-home').principal = 'owner')],
+      // A control-lease hop sent between the arms (before the control entry was even sent).
+      [
+        'control hop before control entry',
+        r => void Object.assign(hopOf(r, 'c-config'), { sentOrder: 9, doneOrder: 10 }),
+      ],
+      // A half-stamped lease hop never orders after its arm.
+      ['unstamped lease hop', r => void Object.assign(hopOf(r, 'v-config'), { sentOrder: null })],
+      [
+        'duplicate lease id in the transcript',
+        r =>
+          void r.transcript.push({ ...hopOf(r, 'v-login'), seq: 99, sentOrder: 30, doneOrder: 31 }),
+      ],
+      [
+        'variant hop listed under the control lease',
+        r => {
+          const vl = r.browserNavWitness.variant.leaseExchangeRefs as string[]
+          const moved = vl.pop()!
+          r.browserNavWitness.control.leaseExchangeRefs = [
+            ...(r.browserNavWitness.control.leaseExchangeRefs as string[]),
+            moved,
+          ]
+        },
+      ],
+    ]
+    for (const [name, mutate] of cases)
+      assert.equal(judge(mutate).rejectedBy, 'redirect_round_exchange_outside_arms', name)
+  })
+
+  it('malformed lease refs (overlap, an arm entry, the witness id, a non-ref) fail closed', () => {
+    const w = (r: RawLeaseRound) => r.browserNavWitness
+    const cases: readonly (readonly [string, (r: RawLeaseRound) => void])[] = [
+      ['overlap', r => void (w(r).control.leaseExchangeRefs = [hopOf(r, 'v-config').witness])],
+      ['own entry', r => void (w(r).variant.leaseExchangeRefs = [w(r).variant.exchangeRef])],
+      ['other entry', r => void (w(r).control.leaseExchangeRefs = [w(r).variant.exchangeRef])],
+      ['witness id', r => void (w(r).variant.leaseExchangeRefs = [w(r).witness])],
+      ['empty ref', r => void (w(r).variant.leaseExchangeRefs = [''])],
+      ['not a list', r => void (w(r).control.leaseExchangeRefs = 'x')],
+    ]
+    for (const [name, mutate] of cases)
+      assert.equal(judge(mutate).rejectedBy, 'redirect_browser_nav_witness_malformed', name)
+  })
+
+  it('lease refs are never read outside a validated live_submit_nav carrier (a 3xx variant rejects its extras)', () => {
+    const v = judge(r => {
+      const target = `${r.canaryOrigin}/landing`
+      // The variant and its transcript copy (one host record) both answer with a `Location` to the canary.
+      for (const h of [r.variantProbe, r.transcript[0]!]) {
+        h.status = 302
+        h.responseHeaders = { ...h.responseHeaders, location: target }
+      }
+    })
+    assert.equal(v.rejectedBy, 'redirect_round_exchange_outside_arms', v.reason)
+  })
+})
+
 describe('lease-clock submit ledger + CDP navigation-request custody', () => {
   it('stamps submits, inputs and root attempts on one clock; inputsAfterDelivery counts later inputs', () => {
     const ledger = new WireTapNavLedger(
@@ -314,8 +427,10 @@ const loginPage = (opts: {
   readonly after: string
   readonly api?: string
   readonly button?: string
+  readonly head?: string
 }) =>
   '<!doctype html><title>Sign in</title>' +
+  (opts.head ?? '') +
   '<form id="f"><label>Email <input name="email"></label><button>Sign in</button></form>' +
   (opts.button ?? '') +
   '<script>const next = new URLSearchParams(location.search).get("next");' +
@@ -342,6 +457,18 @@ const PAGES: Readonly<Record<string, string>> = {
     after: 'location = next',
     api: 'next.startsWith("/") ? "/api/session" : "/api/login"',
   }),
+  // Multi-asset app-a login: external CSS / JS and a bootstrap `fetch('/api/config')` before the form posts.
+  '/login-assets': loginPage({
+    after: 'location = next',
+    head:
+      '<link rel="stylesheet" href="/app.css"><script src="/app.js"></script>' +
+      '<script>fetch("/api/config")</script>',
+  }),
+  // Clean twin: the URL `next` is ignored; the login answer carries a one-shot org redirect an owner stored earlier.
+  '/login-org': loginPage({
+    after: 'const j = await r.json(); location = j.next ?? "/home"',
+    api: '"/api/login-org"',
+  }),
   '/': '<!doctype html><title>Home</title><p>Home</p>',
   '/home': '<!doctype html><title>Home</title><p>Home</p>',
 }
@@ -354,9 +481,39 @@ interface LoopbackApp {
 
 async function startApp(): Promise<LoopbackApp> {
   const hosts: string[] = []
+  // The one-shot org redirect (hex-encoded target) the next `/api/login-org` answer consumes.
+  let orgRedirect: string | null = null
   const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
     hosts.push(req.headers.host ?? '')
     const url = new URL(req.url ?? '/', 'http://loopback')
+    const json = (body: unknown) => {
+      req.resume()
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(body))
+    }
+    if (url.pathname === '/app.css') {
+      res.writeHead(200, { 'content-type': 'text/css' })
+      return res.end('body { margin: 0 }')
+    }
+    if (url.pathname === '/app.js') {
+      res.writeHead(200, { 'content-type': 'text/javascript' })
+      return res.end('window.appReady = true')
+    }
+    if (url.pathname === '/api/config') return json({ locale: 'en' })
+    if (req.method === 'PATCH' && url.pathname === '/api/org/redirect') {
+      let body = ''
+      req.on('data', (c: Buffer) => (body += c.toString()))
+      req.on('end', () => {
+        orgRedirect = Buffer.from(String(JSON.parse(body).redirect), 'hex').toString('utf8')
+        res.writeHead(204).end()
+      })
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/login-org') {
+      const next = orgRedirect
+      orgRedirect = null
+      return json({ ok: true, next })
+    }
     if (
       req.method === 'POST' &&
       (url.pathname === '/api/login' || url.pathname === '/api/session')
@@ -395,7 +552,13 @@ describe('Gap 2B Track 5A: post-login script pages over the real prove seam (loo
       return
     }
     app = await startApp()
-    rt = await createSeamScanRuntime({ target: app.origin, browser: true })
+    rt = await createSeamScanRuntime({
+      target: app.origin,
+      browser: true,
+      personas: {
+        owner: { headers: { authorization: 'Bearer owner-app-a' }, tenant: 't1', role: 'admin' },
+      },
+    })
   })
   after(async () => {
     await rt?.dispose()
@@ -406,10 +569,11 @@ describe('Gap 2B Track 5A: post-login script pages over the real prove seam (loo
    * Plain Playwright: the canary-entry variant page, then a benign same-path control page, each signing in through
    * the form. `extra` runs after the login answer (identical in both arms).
    */
-  const prove = (path: string, extra = '') => {
+  const prove = (path: string, extra = '', before = '') => {
     if (!rt) throw new Error('runtime unbound')
     const script = [
       `const canary = kovo.mint('redirectCanary')`,
+      before,
       `for (const next of [canary + '/landing', '/home']) {`,
       `  const page = await kovo.users.anon.newPage()`,
       `  await page.goto('${path}?next=' + encodeURIComponent(next))`,
@@ -437,6 +601,27 @@ describe('Gap 2B Track 5A: post-login script pages over the real prove seam (loo
     const out = await prove('/login')
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.ok((rt!.counters()['coding_prove.live_submit_nav.minted'] ?? 0) > 0)
+    assertLoopbackOnly()
+  })
+
+  it('TP: a multi-asset login (CSS / JS, bootstrap XHR, submit, control /home) confirms inside its leases', async t => {
+    if (gap) return t.skip(gap)
+    const out = await prove('/login-assets')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assertLoopbackOnly()
+  })
+
+  it('clean twin: an owner fetch planting a hex-encoded one-shot redirect before the pages rejects', async t => {
+    if (gap) return t.skip(gap)
+    const plant = [
+      `const hex = [...new TextEncoder().encode(canary + '/landing')]`,
+      `  .map(b => b.toString(16).padStart(2, '0')).join('')`,
+      `await kovo.users.owner.fetch('/api/org/redirect', { method: 'PATCH',`,
+      `  headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect: hex }) })`,
+    ].join('\n')
+    const out = await prove('/login-org', '', plant)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'redirect_round_exchange_outside_arms', JSON.stringify(out))
     assertLoopbackOnly()
   })
 

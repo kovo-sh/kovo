@@ -12,15 +12,16 @@
  *     await page.close()
  *   }
  *
- * Custody: each root page's FIRST `goto` is bracketed on the round's host clock (`nextHostTick` before / after), and the
- * entry exchange the lease brokered and Chromium committed (`navCustody.brokeredEntry()`, run-recorded id) is bound to
- * those stamps and a round `seq`. Pairing: the variant is the FIRST entered page whose entry request names the round's
+ * Custody: the entry exchange each root page's FIRST `goto` brokered and Chromium committed (`navCustody.brokeredEntry()`,
+ * run-recorded id) is the round ledger's own commit of that hop: the arm reuses its `seq`, principal, credential and host
+ * order stamps (taken before Chromium parsed the document), never a second seq or a post-`load` bracket. Every other
+ * round-committed hop of the lease is named in the arm's `leaseExchangeRefs` for the kernel to adjudicate. Pairing: the variant is the FIRST entered page whose entry request names the round's
  * minted canary host; the control is the first page entered AFTER it whose entry does not, on the same origin, method
  * and path. Neither is ever re-sent, forged or reordered: the untouched kernel judges both sealed entries, the round
  * transcript and each lease's custody verbatim (`liveSubmitNavWitnessError`).
  *
- * Round isolation: the kernel's transcript holds the round's `user.fetch` exchanges, never another script page's
- * traffic, so a third page could rewrite server state between the arms unseen. Arms pair only when the variant and
+ * Round isolation: the kernel's transcript holds every round-committed exchange (`user.fetch`, both leases' hops), but
+ * a third page could still rewrite server state between the arms through hops the round never committed. Arms pair only when the variant and
  * control are the round's ONLY root script pages that ever navigated (`redirect_live_script_side_page`).
  */
 import { createHash, randomUUID } from 'node:crypto'
@@ -31,8 +32,7 @@ import type {
 import { createHostVerifiedExchangeWitness, type BrowserNavCarrier } from '../../kernel/index.ts'
 import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
-import { exchangeCredentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
-import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import type { RoundState } from './prove-round-state.ts'
 
 type LiveSubmitNavWitness = Extract<BrowserNavCarrier, { readonly kind: 'live_submit_nav' }>
@@ -43,9 +43,6 @@ interface EnteredScriptPage {
   readonly persona: string
   readonly custody: LiveNavCustody
   readonly entry: BrokeredLiveEntry
-  readonly seq: number
-  readonly sentOrder: number
-  readonly doneOrder: number
 }
 
 /** The round's root script pages: those whose entry committed, and every root page that ever started a `goto`. */
@@ -64,8 +61,8 @@ const pagesOf = (state: RoundState): RoundScriptPages => {
 }
 
 /**
- * The round's entry bracket of a root script page's FIRST `goto` (`RoundUserPagesDeps.liveEntry`): runs `op` between
- * two host ticks and binds the lease's brokered entry (when it committed one) to them.
+ * The round's entry of a root script page's FIRST `goto` (`RoundUserPagesDeps.liveEntry`): runs `op` and records the
+ * lease's brokered entry (when it committed one); its seal reads the round ledger's commit of that hop (`sealEntry`).
  */
 export function roundLiveEntry(
   state: RoundState,
@@ -74,18 +71,12 @@ export function roundLiveEntry(
     // Counted before the entry runs: a page whose entry never commits may still reach the target after it.
     const pages = pagesOf(state)
     pages.navigated += 1
-    const sentOrder = nextHostTick(state)
     try {
       return await op()
     } finally {
-      const doneOrder = nextHostTick(state)
       const entry = custody.brokeredEntry()
       // A navigation the entry document starts may interrupt `goto`: the committed entry is still the arm's.
-      if (entry !== null) {
-        recordHostOrder(state, entry.exchangeRef, sentOrder, doneOrder)
-        const seq = ++state.seq
-        pages.entered.push({ persona, custody, entry, seq, sentOrder, doneOrder })
-      }
+      if (entry !== null) pages.entered.push({ persona, custody, entry })
     }
   }
 }
@@ -121,23 +112,31 @@ const surfaceOf = (page: EnteredScriptPage): string => {
   return JSON.stringify([ex.origin, ex.method.toUpperCase(), ex.pathAndQuery.split('?')[0]])
 }
 
-/** The sealed entry exchange (the response held whole); `null` when its body was cut at the broker ceiling. */
-function sealEntry(core: ProveHostCore, page: EnteredScriptPage): WitnessedWireExchange | null {
+/**
+ * The sealed entry exchange (the response held whole) under the round ledger's commit of the hop (`seq`, principal,
+ * credential, host order); `null` when its body was cut at the broker ceiling or the round never committed or stamped it.
+ */
+function sealEntry(state: RoundState, page: EnteredScriptPage): WitnessedWireExchange | null {
   const ex = page.entry.exchange
   const body = readCompleteBrokerBody(ex)
-  if (body.kind === 'truncated') return null
+  const committed = state.exchanges.find(e => e.exchangeId === page.entry.exchangeRef)
+  const { sentOrder, doneOrder } = roundHostOrder(state, page.entry.exchangeRef)
+  if (
+    body.kind === 'truncated' ||
+    committed === undefined ||
+    sentOrder === null ||
+    doneOrder === null
+  )
+    return null
   return sealWitnessedWireExchange({
     hostWitness: createHostVerifiedExchangeWitness(page.entry.exchangeRef, 'broker_transcript'),
-    seq: page.seq,
+    seq: committed.seq,
     origin: ex.origin,
     method: ex.method.toUpperCase(),
     path: ex.pathAndQuery,
     status: ex.status,
-    principal: page.persona,
-    credentialFingerprint: exchangeCredentialFingerprintOf(core, page.persona, {
-      kind: 'http',
-      attested: undefined,
-    }),
+    principal: committed.actorPersona,
+    credentialFingerprint: committed.credentialFingerprint,
     requestHeaders: { ...ex.reqHeaders },
     requestBody: '',
     responseHeaders: { ...ex.respHeaders },
@@ -145,8 +144,8 @@ function sealEntry(core: ProveHostCore, page: EnteredScriptPage): WitnessedWireE
     ...(ex.rawResponseBodyBase64 !== undefined
       ? { responseBodyBase64: ex.rawResponseBodyBase64, responseBodyTruncated: false }
       : {}),
-    sentOrder: page.sentOrder,
-    doneOrder: page.doneOrder,
+    sentOrder,
+    doneOrder,
   })
 }
 
@@ -172,15 +171,13 @@ function armOf(page: EnteredScriptPage): LiveSubmitNavArm {
           : 'host_refused',
     })),
     submitResponses: c.submitResponses().map(s => ({ ...s })),
+    // Every other round-committed hop of this lease (the entry is the arm itself).
+    leaseExchangeRefs: c.leaseExchangeRefs().filter(id => id !== page.entry.exchangeRef),
   }
 }
 
 /** Pair the round's entered script pages against the minted `canaryOrigin` and mint the `live_submit_nav` witness. */
-export function pairScriptPageArms(
-  core: ProveHostCore,
-  state: RoundState,
-  canaryOrigin: string,
-): ScriptArmPairing {
+export function pairScriptPageArms(state: RoundState, canaryOrigin: string): ScriptArmPairing {
   const host = URL.parse(canaryOrigin)?.hostname.toLowerCase()
   const round = PAGES_OF_ROUND.get(state) ?? { entered: [], navigated: 0 }
   const pages = round.entered
@@ -204,13 +201,14 @@ export function pairScriptPageArms(
       code: 'redirect_live_script_side_page',
       detail: `${round.navigated - 2} root script page(s) besides the variant and control navigated this round`,
     }
-  const variant = sealEntry(core, variantPage),
-    control = sealEntry(core, controlPage)
+  const variant = sealEntry(state, variantPage),
+    control = sealEntry(state, controlPage)
   if (variant === null || control === null)
     return {
       kind: 'gap',
       code: 'redirect_live_script_entry_unsealed',
-      detail: 'an entry document was cut at the broker body ceiling',
+      detail:
+        'an entry document was cut at the broker body ceiling or never committed to the round ledger',
     }
   const witness: LiveSubmitNavWitness = Object.freeze({
     kind: 'live_submit_nav' as const,

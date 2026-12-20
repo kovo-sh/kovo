@@ -66,6 +66,8 @@ export interface LiveEntryCustody {
    * one is a `navigate` lease's entry; a `sealed` lease and every later document ignore it.
    */
   readonly noteBrokeredEntry: (exchangeRef: string | null, exchange: BrokerExchangeResult) => void
+  /** Record one round exchange id the round committed for a hop this lease brokered. */
+  readonly noteLeaseExchange: (exchangeId: string) => void
   /**
    * Route `route` through the sealed entry first: answered here when it is the lease's sealed entry document (then
    * `onEntryServed` runs before the fulfill), else handed to `next` (the WireTap).
@@ -84,6 +86,7 @@ export function openLiveEntryCustody(
 ): LiveEntryCustody {
   const attempts: RootNavAttempt[] = []
   const actions: string[] = []
+  const leaseRefs: string[] = []
   let served: string | null = null
   let brokered: BrokeredLiveEntry | null = null
   // A navigate lease binds its entry once: the first brokered root document, recorded or not.
@@ -93,6 +96,7 @@ export function openLiveEntryCustody(
     jarRef,
     entryExchangeRef: () => served,
     brokeredEntry: () => brokered,
+    leaseExchangeRefs: () => Object.freeze([...leaseRefs]),
     rootNavAttempts: () => Object.freeze([...attempts]),
     submitResponses: () => Object.freeze([...submitResponses()]),
     actions: () => Object.freeze([...actions]),
@@ -101,6 +105,7 @@ export function openLiveEntryCustody(
   return {
     custody,
     recordAttempt: attempt => void attempts.push(attempt),
+    noteLeaseExchange: exchangeId => void leaseRefs.push(exchangeId),
     noteBrokeredEntry: (exchangeRef, exchange) => {
       if (entry.kind !== 'navigate' || entryBound) return
       entryBound = true

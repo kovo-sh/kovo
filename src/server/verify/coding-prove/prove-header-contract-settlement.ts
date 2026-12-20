@@ -249,19 +249,25 @@ export function settleOpenRedirectScriptPages(
   canaryOrigin: string,
   seal: (e: RoundState['exchanges'][number]) => WitnessedWireExchange,
 ): ScriptPageRedirectSettlement | ScriptPageRedirectUnpaired {
-  const paired = pairScriptPageArms(core, state, canaryOrigin)
+  const paired = pairScriptPageArms(state, canaryOrigin)
   if (paired.kind === 'none') return { kind: 'unpaired', hint: '' }
   if (paired.kind === 'gap') {
     core.onCounter?.(`coding_prove.live_submit_nav.${paired.code}`)
     return { kind: 'unpaired', hint: ` [script pages: ${paired.code} (${paired.detail})]` }
   }
   const { variant, control, witness } = paired
+  // The two entries' round-ledger commits are the sealed arms themselves (one record per id); every other exchange stays.
+  const entryIds = new Set([variant, control].map(e => e.hostWitness.signedExchangeId))
   const input: OpenRedirectInput = {
     mode: 'open_redirect',
     canaryOrigin,
     variantProbe: variant,
     benignControl: control,
-    transcript: [...state.exchanges.map(seal), variant, control],
+    transcript: [
+      ...state.exchanges.filter(e => !entryIds.has(e.exchangeId)).map(seal),
+      variant,
+      control,
+    ],
     browserNavWitness: witness,
   }
   core.onCounter?.('coding_prove.live_submit_nav.minted')

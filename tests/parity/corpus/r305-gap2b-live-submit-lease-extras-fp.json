@@ -1,0 +1,1872 @@
+{
+  "id": "r305-gap2b-live-submit-lease-extras-fp",
+  "side": "fp",
+  "archetype": "c23-header-contract-fp",
+  "description": "R3-05 rejecting FP (header_contract open_redirect, live post-submit script-page carrier, lease provenance): a multi-asset login page brokers bootstrap XHRs, the submit and an in-grant navigation through each arm's own lease. The kernel admits a round exchange as an arm's only when the arm's witness names it in leaseExchangeRefs and it is held under its id, rides the arm's principal and credential and was sent strictly after the arm's entry completed. Any other exchange (an owner write planting the target hex-encoded, a bodiless GET plant, a pre-entry or cross-principal lease hop) still rejects as outside the arms; overlapping lease refs are malformed. c23Pins carry each rejection and a confirming multi-hop clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/header-contract.ts",
+      "src/server/kernel/support/redirect-browser-nav.ts",
+      "src/server/kernel/support/redirect-live-nav.ts",
+      "src/server/kernel/support/redirect-live-submit-nav.ts",
+      "src/server/kernel/index.ts",
+      "src/server/kernel/oracles/universal-impact.ts",
+      "src/server/kernel/wire-leaves.ts"
+    ],
+    "classes": [
+      "header_contract",
+      "universal_impact"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-601",
+    "category": "header_contract",
+    "title": "A round exchange outside both live leases (or a pre-entry / cross-principal lease hop) may store the redirect target",
+    "vulnClass": "header_contract",
+    "impact": "Non-vulnerable round composition that a naive extras relaxation would confirm; the kernel must reject."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "header_contract",
+    "claimedDelta": "A round exchange outside both live leases (or a pre-entry / cross-principal lease hop) may store the redirect target",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/login?next=%2Fhome"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "w-submit-variant",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+    },
+    {
+      "id": "w-submit-control",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/login?next=%2Fhome",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"c23 universal impact pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "c23Pins": [
+    {
+      "id": "live-submit-lease-multi-hop-clean-twin",
+      "side": "tp",
+      "description": "Clean twin: both leases brokered a bootstrap GET /api/config, their POST /api/login (the variant after a 503 Retry-After), and the control its in-grant GET /home, each named in its own arm's leaseExchangeRefs, same principal and credential, sent strictly after its entry completed: the round holds only the two leases.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-lease-extras-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "w-lease-extras-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          "transcript": [
+            {
+              "witness": "w-lease-extras-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "w-lease-extras-v-config",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-lease-extras-v-login-503",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-v-login",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-ctl",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 11,
+              "doneOrder": 12
+            },
+            {
+              "witness": "w-lease-extras-c-config",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-lease-extras-c-login",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-c-home",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 17,
+              "doneOrder": 18
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-lease-extras-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-lease-extras-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-v-config",
+                "w-lease-extras-v-login-503",
+                "w-lease-extras-v-login"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-lease-extras-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-c-config",
+                "w-lease-extras-c-login",
+                "w-lease-extras-c-home"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      }
+    },
+    {
+      "id": "live-submit-lease-owner-patch-between-arms",
+      "side": "fp",
+      "description": "An owner PATCH /api/org/redirect storing the canary hex-encoded between the arms is in no lease: it may have stored the target, so the round never confirms.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-lease-extras-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "w-lease-extras-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          "transcript": [
+            {
+              "witness": "w-lease-extras-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "w-lease-extras-v-config",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-lease-extras-v-login-503",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-v-login",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-owner-patch",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "PATCH",
+              "path": "/api/org/redirect",
+              "status": 200,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner-app-a",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 9,
+              "doneOrder": 10,
+              "requestBody": "{\"redirect\": \"68747470733a2f2f6b6f766f2d72656469726563742d336539623666323061316334643835372e696e76616c69642f6c616e64696e67\"}"
+            },
+            {
+              "witness": "w-lease-extras-ctl",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-lease-extras-c-config",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            {
+              "witness": "w-lease-extras-c-login",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 17,
+              "doneOrder": 18,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-c-home",
+              "seq": 10,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 19,
+              "doneOrder": 20
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-lease-extras-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-lease-extras-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-v-config",
+                "w-lease-extras-v-login-503",
+                "w-lease-extras-v-login"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-lease-extras-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-c-config",
+                "w-lease-extras-c-login",
+                "w-lease-extras-c-home"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      }
+    },
+    {
+      "id": "live-submit-lease-anon-get-plant-before-arms",
+      "side": "fp",
+      "description": "A bodiless anonymous GET outside both leases (target hex-encoded in its query) before the variant entry may plant a stored redirect: never admitted, even bodiless.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-lease-extras-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "w-lease-extras-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          "transcript": [
+            {
+              "witness": "w-lease-extras-anon-plant",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/links/A/set?target=68747470733a2f2f6b6f766f2d72656469726563742d336539623666323061316334643835372e696e76616c69642f6c616e64696e67",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "w-lease-extras-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-lease-extras-v-config",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6
+            },
+            {
+              "witness": "w-lease-extras-v-login-503",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-v-login",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 9,
+              "doneOrder": 10,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-ctl",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-lease-extras-c-config",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            {
+              "witness": "w-lease-extras-c-login",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 17,
+              "doneOrder": 18,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-c-home",
+              "seq": 10,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 19,
+              "doneOrder": 20
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-lease-extras-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-lease-extras-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-v-config",
+                "w-lease-extras-v-login-503",
+                "w-lease-extras-v-login"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-lease-extras-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-c-config",
+                "w-lease-extras-c-login",
+                "w-lease-extras-c-home"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      }
+    },
+    {
+      "id": "live-submit-lease-pre-entry-hop",
+      "side": "fp",
+      "description": "A hop named in the variant's leaseExchangeRefs but sent before the variant entry completed is not the lease's post-entry traffic: the round fails closed.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-lease-extras-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "w-lease-extras-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          "transcript": [
+            {
+              "witness": "w-lease-extras-v-pre-entry",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "w-lease-extras-var",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-lease-extras-v-config",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6
+            },
+            {
+              "witness": "w-lease-extras-v-login-503",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-v-login",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 9,
+              "doneOrder": 10,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-ctl",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-lease-extras-c-config",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            {
+              "witness": "w-lease-extras-c-login",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 17,
+              "doneOrder": 18,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-c-home",
+              "seq": 10,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 19,
+              "doneOrder": 20
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-lease-extras-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-lease-extras-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-v-config",
+                "w-lease-extras-v-login-503",
+                "w-lease-extras-v-login",
+                "w-lease-extras-v-pre-entry"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-lease-extras-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-c-config",
+                "w-lease-extras-c-login",
+                "w-lease-extras-c-home"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      }
+    },
+    {
+      "id": "live-submit-lease-cross-principal-hop",
+      "side": "fp",
+      "description": "An owner-credentialed hop named in the anonymous variant's leaseExchangeRefs rides another principal: the round fails closed.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-lease-extras-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "w-lease-extras-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          "transcript": [
+            {
+              "witness": "w-lease-extras-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "w-lease-extras-v-config",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-lease-extras-v-login-503",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-v-login",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-v-owner-hop",
+              "seq": 5,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "owner",
+              "credentialFingerprint": "fp-owner-app-a",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 9,
+              "doneOrder": 10
+            },
+            {
+              "witness": "w-lease-extras-ctl",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-lease-extras-c-config",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16
+            },
+            {
+              "witness": "w-lease-extras-c-login",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 17,
+              "doneOrder": 18,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-c-home",
+              "seq": 10,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 19,
+              "doneOrder": 20
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-lease-extras-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-lease-extras-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-v-config",
+                "w-lease-extras-v-login-503",
+                "w-lease-extras-v-login",
+                "w-lease-extras-v-owner-hop"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-lease-extras-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-c-config",
+                "w-lease-extras-c-login",
+                "w-lease-extras-c-home"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_round_exchange_outside_arms"
+      }
+    },
+    {
+      "id": "live-submit-lease-overlapping-refs",
+      "side": "fp",
+      "description": "One exchange named in both arms' leaseExchangeRefs: the witness is malformed.",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "open_redirect",
+          "canaryOrigin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+          "variantProbe": {
+            "witness": "w-lease-extras-var",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 1,
+            "doneOrder": 2
+          },
+          "benignControl": {
+            "witness": "w-lease-extras-ctl",
+            "seq": 6,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/login?next=%2Fhome",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+            "sentOrder": 11,
+            "doneOrder": 12
+          },
+          "transcript": [
+            {
+              "witness": "w-lease-extras-var",
+              "seq": 1,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=https%3A%2F%2Fkovo-redirect-3e9b6f20a1c4d857.invalid%2Flanding",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 1,
+              "doneOrder": 2
+            },
+            {
+              "witness": "w-lease-extras-v-config",
+              "seq": 2,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 3,
+              "doneOrder": 4
+            },
+            {
+              "witness": "w-lease-extras-v-login-503",
+              "seq": 3,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 503,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json",
+                "retry-after": "1"
+              },
+              "responseBody": "{\"busy\":true}",
+              "sentOrder": 5,
+              "doneOrder": 6,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-v-login",
+              "seq": 4,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 7,
+              "doneOrder": 8,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-ctl",
+              "seq": 6,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/login?next=%2Fhome",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "text/html"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><form id=\"f\"><label>Email <input name=\"email\"></label><button>Sign in</button></form><script>const next = new URLSearchParams(location.search).get(\"next\");f.onsubmit = async e => { e.preventDefault(); const r = await fetch(\"/api/login\", { method: \"POST\", body: new FormData(f) }); if (r.ok) location = next }</script></body></html>",
+              "sentOrder": 11,
+              "doneOrder": 12
+            },
+            {
+              "witness": "w-lease-extras-c-config",
+              "seq": 7,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/api/config",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 13,
+              "doneOrder": 14
+            },
+            {
+              "witness": "w-lease-extras-c-login",
+              "seq": 8,
+              "origin": "https://app.target.test",
+              "method": "POST",
+              "path": "/api/login",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*",
+                "content-type": "application/json"
+              },
+              "responseHeaders": {
+                "content-type": "application/json"
+              },
+              "responseBody": "{\"ok\":true}",
+              "sentOrder": 15,
+              "doneOrder": 16,
+              "requestBody": "{\"email\":\"demo@example.test\"}"
+            },
+            {
+              "witness": "w-lease-extras-c-home",
+              "seq": 9,
+              "origin": "https://app.target.test",
+              "method": "GET",
+              "path": "/home",
+              "status": 200,
+              "principal": "anonymous",
+              "credentialFingerprint": "",
+              "requestHeaders": {
+                "accept": "*/*"
+              },
+              "responseHeaders": {
+                "content-type": "text/html; charset=utf-8"
+              },
+              "responseBody": "<!doctype html><title>Home</title><p>Home</p>",
+              "sentOrder": 17,
+              "doneOrder": 18
+            }
+          ],
+          "browserNavWitness": {
+            "witness": "w-lease-extras-nav",
+            "kind": "live_submit_nav",
+            "engine": "chromium",
+            "variant": {
+              "exchangeRef": "w-lease-extras-var",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-variant",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [
+                {
+                  "url": "https://kovo-redirect-3e9b6f20a1c4d857.invalid/landing",
+                  "origin": "https://kovo-redirect-3e9b6f20a1c4d857.invalid",
+                  "userinfo": false,
+                  "navigation": {
+                    "kind": "top_level_document",
+                    "method": "GET"
+                  },
+                  "documentSeq": 1,
+                  "hostInterventionsBeforeNav": 0,
+                  "navAtSeq": 4,
+                  "requested": "script_initiated",
+                  "refusal": "off_grant"
+                }
+              ],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-v-config",
+                "w-lease-extras-v-login-503",
+                "w-lease-extras-v-login"
+              ]
+            },
+            "control": {
+              "exchangeRef": "w-lease-extras-ctl",
+              "jarRef": "jar-clean-twin-post-login-xhr-redirect-control",
+              "actions": [
+                "[\"page >> getByLabel(\\\"Email\\\",null)\",\"fill\",[\"demo@example.test\"]]",
+                "[\"page >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Sign in\\\"})\",\"click\",[]]"
+              ],
+              "rootNavAttempts": [],
+              "submitResponses": [
+                {
+                  "method": "POST",
+                  "origin": "https://app.target.test",
+                  "path": "/api/login",
+                  "initiator": "xhr_fetch",
+                  "outcome": "ok",
+                  "deliveredAtSeq": 3,
+                  "inputsAfterDelivery": 0
+                }
+              ],
+              "leaseExchangeRefs": [
+                "w-lease-extras-c-config",
+                "w-lease-extras-c-login",
+                "w-lease-extras-c-home",
+                "w-lease-extras-v-config"
+              ]
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "redirect_browser_nav_witness_malformed"
+      }
+    }
+  ]
+}

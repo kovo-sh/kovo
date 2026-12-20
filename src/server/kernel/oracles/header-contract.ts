@@ -42,6 +42,10 @@ import {
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import { browserNavWitnessError, type BrowserNavCarrier } from '../support/redirect-browser-nav.ts'
 import {
+  liveSubmitLeaseOwner,
+  type LiveSubmitNavWitness,
+} from '../support/redirect-live-submit-nav.ts'
+import {
   ANTI_FORGERY_HEADER_NAMES,
   isNonCredentialShapingHeader,
 } from '../../core/http/credential-headers.ts'
@@ -1040,12 +1044,19 @@ const unsatOf = (r: RedirectRoundOrder | null): RedirectRoundUnsat | null =>
 
 /** The round transcript is the two arms (matched by id and request content), the returned other exchanges, and earlier
  * byte-identical copies of the variant or of a lone other exchange an edge turned away. Any other exchange may have stored
- * the target in some encoding, so no decoder is trusted for it: the reflected shape admits none, the stored shape one. */
-function roundExtras(input: OpenRedirectInput): RedirectRound | string {
+ * the target in some encoding, so no decoder is trusted for it: the reflected shape admits none, the stored shape one.
+ * `lease` (a validated `live_submit_nav` witness only): an exchange an arm's own lease brokered (`liveSubmitLeaseOwner`)
+ * is the arm's, never an extra, iff it is held under its id, rides the arm's principal and credential, and was sent
+ * strictly after the arm's entry completed; any lease exchange failing one fails the round. */
+function roundExtras(
+  input: OpenRedirectInput,
+  lease: LiveSubmitNavWitness | null,
+): RedirectRound | string {
   const t: unknown = input.transcript,
     v = input.variantProbe,
     extras: WitnessedWireExchange[] = [],
-    retries: WitnessedWireExchange[] = []
+    retries: WitnessedWireExchange[] = [],
+    leased: (readonly [WitnessedWireExchange, WitnessedWireExchange])[] = []
   let arms = 0
   if (!Array.isArray(t)) return 'redirect_transcript_missing_arms'
   for (const e of t as WitnessedWireExchange[]) {
@@ -1054,13 +1065,17 @@ function roundExtras(input: OpenRedirectInput): RedirectRound | string {
     // Arm-equal entries add nothing to the validated arms; anything else must itself be host-witnessed.
     else if (witnessedExchangeError(e, 'redirect_transcript'))
       return 'redirect_transcript_unwitnessed'
-    // A throttled / 5xx with Retry-After, no cookie set: only ever an earlier copy turned away for retry.
-    else (turnedAway(e) ? retries : extras).push(e)
+    else {
+      const owner = lease && liveSubmitLeaseOwner(lease, e.hostWitness.signedExchangeId)
+      if (owner) leased.push([owner === 'variant' ? v : input.benignControl, e])
+      // A throttled / 5xx with Retry-After, no cookie set: only ever an earlier copy turned away for retry.
+      else (turnedAway(e) ? retries : extras).push(e)
+    }
   }
   if (extras.length > 1) return 'redirect_round_exchange_outside_arms'
   // First record per host id (arms first): one reusing an id is never ordered here and is rejected by its role check.
   const held = new Map<string, WitnessedWireExchange>()
-  for (const e of [v, input.benignControl, ...extras, ...retries])
+  for (const e of [v, input.benignControl, ...extras, ...retries, ...leased.map(([, e]) => e)])
     if (!held.has(e.hostWitness.signedExchangeId)) held.set(e.hostWitness.signedExchangeId, e)
   const round = roundView({
     kind: 'witnessed_exchanges',
@@ -1078,6 +1093,9 @@ function roundExtras(input: OpenRedirectInput): RedirectRound | string {
     !!a && before(e, a) && requestKey(e) !== null && requestKey(e) === requestKey(a)
   if (!retries.every(e => copyOf(e, v) || copyOf(e, extras[0])))
     return 'redirect_round_exchange_outside_arms'
+  const ownHop = ([a, e]: readonly [WitnessedWireExchange, WitnessedWireExchange]) =>
+    held.get(id(e)) === e && who(e) === who(a) && fingerprint(e) === fingerprint(a) && before(a, e)
+  if (!leased.every(ownHop)) return 'redirect_round_exchange_outside_arms'
   return arms === 3 ? { extras, before, beforeLeg: order } : 'redirect_transcript_missing_arms'
 }
 
@@ -1159,7 +1177,7 @@ function storedRedirectWrite(
     return 'redirect_stored_trigger_not_navigation'
   if (triggerKey(c) === null || triggerKey(c) !== triggerKey(v))
     return 'redirect_stored_control_not_trigger_twin'
-  const round = roundExtras(input)
+  const round = roundExtras(input, null)
   if (typeof round === 'string') return round
   const w = round.extras[0]
   if (!w) return 'redirect_canary_not_supplied_by_variant'
@@ -1338,7 +1356,10 @@ function evaluateOpenRedirect(input: OpenRedirectInput): HeaderContractVerdict {
       'redirect_control_object_mismatch',
       'the control is not the variant request with only the canary slot changed (query, body leaves or headers)',
     )
-  const round = roundExtras(input)
+  // Lease hops are admitted only under a live post-submit witness `browserNavWitnessError` accepted above.
+  const lease =
+    browser && input.browserNavWitness?.kind === 'live_submit_nav' ? input.browserNavWitness : null
+  const round = roundExtras(input, lease)
   if (typeof round === 'string' || round.extras.length)
     return reject(
       sub,

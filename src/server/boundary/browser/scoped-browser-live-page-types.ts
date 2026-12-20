@@ -176,6 +176,11 @@ export interface LiveNavCustody {
   entryExchangeRef(): string | null
   /** A `navigate` lease's brokered entry exchange ({@link BrokeredLiveEntry}); `null` for a `sealed` lease or before. */
   brokeredEntry(): BrokeredLiveEntry | null
+  /**
+   * Round exchange id of every hop this lease brokered that its round committed ({@link LiveRoundTap.commit}), entry
+   * included, in commit order; `[]` for a lease with no round ledger.
+   */
+  leaseExchangeRefs(): readonly string[]
   rootNavAttempts(): readonly RootNavAttempt[]
   /** Every delivered submit (`xhr` / `fetch`, non-read) response of the lease, in lease-clock order. */
   submitResponses(): readonly SubmitResponseFact[]
