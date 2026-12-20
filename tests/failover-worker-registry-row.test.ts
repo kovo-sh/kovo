@@ -30,7 +30,7 @@ import {
   createFailoverRegistry,
   failoverRegistryKey,
 } from '../scripts/lib/run-batch-failover-registry.mts'
-import { registerWorkerStart, upsertWorkerRegistry } from '../scripts/lib/worker-registry.mjs'
+import { upsertWorkerRegistry } from '../scripts/lib/worker-registry.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
 
 // kovo-dispatch-dag-lease ships no typings.
@@ -43,6 +43,11 @@ const { activeRegistryHolds } = (await import(
     self: { stream: string }
     targetRef: string
   }): unknown
+}
+
+// registerWorkerStart is outside worker-registry.d.mts's typed surface.
+const { registerWorkerStart } = (await import('../scripts/lib/worker-registry.mjs' as string)) as {
+  registerWorkerStart(info: object, deps: object): unknown
 }
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -265,10 +270,25 @@ test('activeRegistryHolds: a local restart of a stream with a finished failover 
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
   const git = (cwd: string, ...args: string[]) =>
-    assert.equal(spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).status, 0, args.join(' '))
+    assert.equal(
+      spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).status,
+      0,
+      args.join(' '),
+    )
   mkdirSync(repo)
   git(repo, 'init', '-q', '-b', 'main')
-  git(repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base')
+  git(
+    repo,
+    '-c',
+    'user.email=t@t',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'base',
+  )
   const wt = join(dir, STREAM) // local worktree basename == stream == failoverRegistryKey
   git(repo, 'worktree', 'add', '-q', '-b', `agents/${STREAM}`, wt)
   writeFileSync(join(wt, 'held.ts'), 'x\n')
@@ -278,19 +298,31 @@ test('activeRegistryHolds: a local restart of a stream with a finished failover 
   upsertWorkerRegistry(
     path,
     STREAM,
-    { stream: STREAM, node: 'node-b', nodeHost: 'node-b', failoverFrom: 'node-a', relaunchCount: 1, status: 'failed' },
+    {
+      stream: STREAM,
+      node: 'node-b',
+      nodeHost: 'node-b',
+      failoverFrom: 'node-a',
+      relaunchCount: 1,
+      status: 'failed',
+    },
     { replace: true },
   )
   const handle = registerWorkerStart(
     { worktree: wt, opts: { mode: 'implement', tier: 'x' }, model: 'm' },
-    { env, stderr: { write: () => true } as never },
+    { env, stderr: { write: () => true } },
   )
   assert.ok(handle)
   const row = readRows(dir)[STREAM]
   assert.equal(row?.status, 'running')
   assert.equal(row?.node, undefined, 'a local start never inherits the failover row node')
   assert.equal(row?.failoverFrom, undefined)
-  const holds = activeRegistryHolds({ repoRoot: repo, env, self: { stream: 'other' }, targetRef: 'main' })
+  const holds = activeRegistryHolds({
+    repoRoot: repo,
+    env,
+    self: { stream: 'other' },
+    targetRef: 'main',
+  })
   assert.deepEqual(holds, new Map([['held.ts', [STREAM]]]))
 })
 
