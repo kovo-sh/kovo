@@ -517,7 +517,9 @@ describe('W1.10 R3-05 pin: a probe request keyed by a pre-anchor handed-over val
       r.exchangeId === 'admin_read' || r.exchangeId === 'probe'
         ? {
             ...r,
-            ...(typeof r.requestBody === 'string' ? { requestBody: r.requestBody.replace(REF, v) } : {}),
+            ...(typeof r.requestBody === 'string'
+              ? { requestBody: r.requestBody.replace(REF, v) }
+              : {}),
             responseBody: r.responseBody?.replace(REF, v),
           }
         : r,
@@ -529,7 +531,10 @@ describe('W1.10 R3-05 pin: a probe request keyed by a pre-anchor handed-over val
     assert.equal(signature, 'tenancy_canary/intervening_share_or_grant')
     assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge-links.ts'))
     const probe = pin.exchanges.find(e => e.id === 'prb')
-    assert.ok(probe !== undefined && probe.requestHeaders === undefined, 'the value rides only as a field name')
+    assert.ok(
+      probe !== undefined && probe.requestHeaders === undefined,
+      'the value rides only as a field name',
+    )
     assert.deepEqual(Object.keys(probe.requestJson as object), [REF])
   })
 
