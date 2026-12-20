@@ -237,21 +237,27 @@ export function registerWorkerStart(
       ? `${opts.mode}:${label}:${pid}`
       : workerRegistryKey(worktree, branch, env)
     const startedAt = new Date().toISOString()
-    upsertWorkerRegistry(path, stream, {
+    // A fresh start under a reused key never inherits a prior run's fields (e.g. a finished failover row's `node`).
+    upsertWorkerRegistry(
+      path,
       stream,
-      worktree,
-      ...(shared ? { checkoutBranch: branch } : { branch }),
-      tier: opts.tier,
-      mode: opts.mode,
-      model: info.model,
-      pid,
-      owner: bootIdentity(pid),
-      status: 'running',
-      startedAt,
-      exitCode: null,
-      finishedAt: null,
-      headSha: null,
-    })
+      {
+        stream,
+        worktree,
+        ...(shared ? { checkoutBranch: branch } : { branch }),
+        tier: opts.tier,
+        mode: opts.mode,
+        model: info.model,
+        pid,
+        owner: bootIdentity(pid),
+        status: 'running',
+        startedAt,
+        exitCode: null,
+        finishedAt: null,
+        headSha: null,
+      },
+      { replace: true },
+    )
     const syncArgs = syncPrioritiesArgs(path, env)
     if (syncArgs) {
       const child = spawnImpl(process.execPath, syncArgs, {

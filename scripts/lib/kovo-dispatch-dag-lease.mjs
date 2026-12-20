@@ -442,9 +442,9 @@ export function activeRegistryHolds(
   const holds = new Map()
   for (const [key, w] of Object.entries(reg.workers)) {
     if (w.status !== 'running' || SHARED_CHECKOUT_MODES.includes(w.mode) || isSelf(key, w)) continue
-    // A failover relaunch row (run-batch-failover-registry.mts) runs on pool node `w.node`: no local worktree to read,
-    // exactly like every remote job whose row lives on its own node.
-    if (w.node) continue
+    // A failover relaunch row (run-batch-failover-registry.mts) runs on pool node `w.node` and never records a local
+    // `worktree`: nothing local to read. A row that names a worktree is a local writer and is always read (fail closed).
+    if (w.node && w.worktree == null) continue
     if (!w.worktree || !existsSync(w.worktree)) return null
     const theirs = commonDir(w.worktree, spawnSync)
     if (!theirs) return null
