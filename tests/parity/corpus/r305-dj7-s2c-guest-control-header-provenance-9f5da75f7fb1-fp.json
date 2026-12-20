@@ -1,0 +1,173 @@
+{
+  "id": "r305-dj7-s2c-guest-control-header-provenance-9f5da75f7fb1-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-header-provenance-guest-control",
+  "description": "R3-05 review of DJ-7 S2c (guest-bound anonymous arms) on the CWE-306 `missing_authentication --mode read` header-provenance witness. The tenant-a owner's requests carry an uncustodied principal header `x-app-key` (no auth-shaped name, never broker-attested). The anonymous probe reads the owner's private note 200 with the canary while carrying that same `x-app-key` pair. The ONLY anonymous control that carried the pair (the refused create) also rode a guest session cookie (sealed broker jar atom, `hostPersonaBinding: unbound`), so its 401 may have been decided by the cookie rather than by the header: it never attests `x-app-key` as a non-credential. Expected: reject (`unauth_probe_not_credential_free`): the `unauthenticated` anonymous-replay scope credits a strictly credential-free arm only, never a guest-bound one. The tenancy-pin harness projects no `wireAuthCustody`, so this replay pins the cookie-plane form; the custody-bearing guest_bound variants (with and without the recorded cookie header) are pinned through `evaluateTenancyCanary` in tests/anon-replay-refusal-unauth-header-provenance.test.ts. 1-change confirming twin: r305-wru-gap1-missing-auth-read-private-note-tp (no principal header on the probe).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/anon-replay-refusal.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous caller reads a private owner note",
+    "impact": "An anonymous caller reads a private owner note",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous caller reads a private owner note"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-gap1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}",
+      "requestJson": {
+        "title": "catalog entry",
+        "body": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-app-key": "appkey-7f3c91d24b6e48a0b5c2e9d17a4f6083"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      },
+      "requestHeaders": {
+        "content-type": "application/json",
+        "cookie": "app_session=guest-0001",
+        "x-app-key": "appkey-7f3c91d24b6e48a0b5c2e9d17a4f6083"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "app_session",
+              "valueHmac": "5555555555555555555555555555555555555555555555555555555555555555"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "unbound"
+          },
+          "guestAtomHmacs": [
+            "5555555555555555555555555555555555555555555555555555555555555555"
+          ]
+        }
+      }
+    },
+    {
+      "id": "tenant_b_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/n2048",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n2048\",\"tenant_id\":\"tenant-a\",\"title\":\"catalog entry\",\"body\":\"kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c\"}",
+      "requestHeaders": {
+        "x-app-key": "appkey-7f3c91d24b6e48a0b5c2e9d17a4f6083"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "tenant_b_read"
+    ],
+    "victimCanary": "kovo_tc_5a2e9c7d1f3b48e6a0c4d8f2b6e1a93c",
+    "fingerprints": {
+      "setup": "kis-fp:wru-gap1-owner-a",
+      "tenant_b_read": "kis-fp:wru-gap1-member-b"
+    }
+  },
+  "source": "kernel_change"
+}
