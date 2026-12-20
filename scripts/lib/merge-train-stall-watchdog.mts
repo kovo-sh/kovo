@@ -15,11 +15,11 @@
  *   node scripts/lib/merge-train-stall-watchdog.mts [--json]   # exit 0 healthy, 1 stalled, 2 usage / unreadable queue
  * The queue resolves like every queue reader (`KOVO_STATE_DIR` / the gate state dir, kovo-state-dir.mts).
  */
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { queuePath, queueStandingConsumerPath, readQueue } from './merge-train-queue.mjs'
-import { heldBranches } from './merge-train-operator.mts'
-import { liveStandingConsumer } from './merge-train-standing-consumer.mts'
+import { queuePath, readQueue } from './merge-train-queue.mjs'
+import { type HoldView, heldBranches } from './merge-train-operator.mts'
+import { liveStandingConsumer, standingConsumerPath } from './merge-train-standing-consumer.mts'
 import { NO_LANDING_THRESHOLD_MS } from './merge-train-stall.mts'
 
 export const CONSUMER_STALLED = 'MERGE_TRAIN_CONSUMER_STALLED'
@@ -85,7 +85,7 @@ interface QueueTicket {
 
 /** The pure input from one queue snapshot + the live consumer's pid. */
 export function consumerStallInput(
-  q: Parameters<typeof heldBranches>[0] & { readonly entries: readonly QueueTicket[] },
+  q: { readonly entries: readonly QueueTicket[]; readonly holds?: HoldView['holds'] },
   consumerPid: number | null,
   nowMs: number,
 ): ConsumerStallInput {
@@ -117,14 +117,17 @@ function main(argv: readonly string[]): number {
     process.stderr.write('usage: node scripts/lib/merge-train-stall-watchdog.mts [--json]\n')
     return 2
   }
+  const file = queuePath()
   let q: ReturnType<typeof readQueue>
   try {
-    q = readQueue(queuePath())
+    q = readQueue(file)
   } catch (err) {
-    process.stderr.write(`merge-train-stall-watchdog: queue unreadable: ${(err as Error).message}\n`)
+    process.stderr.write(
+      `merge-train-stall-watchdog: queue unreadable: ${(err as Error).message}\n`,
+    )
     return 2
   }
-  const consumer = liveStandingConsumer(queueStandingConsumerPath())
+  const consumer = liveStandingConsumer(standingConsumerPath(dirname(file)))
   const v = evaluateConsumerStall(consumerStallInput(q, consumer?.pid ?? null, Date.now()))
   process.stdout.write(`${json ? JSON.stringify(v) : consumerStallLine(v)}\n`)
   return v.kind === 'stalled' ? 1 : 0

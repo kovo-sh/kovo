@@ -11,7 +11,11 @@
  * other member that already owns its own stream stays standalone (no live stream is orphaned). Fails closed: a
  * finding without a non-empty `file` is never grouped, and one without a non-empty `reviewId` never by edge.
  */
-import { type FoldedFinding, type FoldedGroup, type FoldedOwner } from './post-merge-review-ledger.mts'
+import {
+  type FoldedFinding,
+  type FoldedGroup,
+  type FoldedOwner,
+} from './post-merge-review-ledger.mts'
 import { type P0DispatchOutcome } from './post-merge-p0-outcome.mts'
 import { p0IdOfStream } from './post-merge-p0-superseded.mts'
 

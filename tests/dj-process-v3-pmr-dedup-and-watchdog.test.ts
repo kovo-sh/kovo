@@ -4,8 +4,8 @@
  * (merge-train-stall-watchdog.mts: pure verdict + the real CLI against a temp queue state dir).
  */
 import assert from 'node:assert/strict'
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -17,7 +17,6 @@ import {
   consumerStallInput,
   evaluateConsumerStall,
 } from '../scripts/lib/merge-train-stall-watchdog.mts'
-import { QUEUE_SCHEMA } from '../scripts/lib/merge-train-queue.mjs'
 import { STANDING_CONSUMER_FILE } from '../scripts/lib/merge-train-standing-consumer.mts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -70,7 +69,13 @@ test('fails closed: an empty file or landing range never folds; a failed lead ne
 })
 
 test('a lead dispatched this pass, or a still-bound p0_grouped row, keeps folding as before', () => {
-  const dispatched: P0DispatchOutcome = { ...owned(0), status: 'dispatched', pid: 99, argv: [], stalled: null }
+  const dispatched: P0DispatchOutcome = {
+    ...owned(0),
+    status: 'dispatched',
+    pid: 99,
+    argv: [],
+    stalled: null,
+  }
   const disjoint = p0('pmr-000000000003', { file: 'scripts/lib/app-b.mts' })
   assert.equal(foldLeadPid(dispatched, lead, disjoint, null), 99)
   const bound = { lead: lead.id, stream: 'fix-p0-pmr-000000000001', leadPid: 55, ts: '' }
@@ -131,7 +136,10 @@ test('watchdog input: operator-held tickets are not ready; an unreadable enqueue
 function stateDir(t: { after: (fn: () => void) => void }, entries: object[]): string {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-train-watchdog-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  writeFileSync(join(dir, 'merge-train-queue.json'), JSON.stringify({ schema: QUEUE_SCHEMA, entries }))
+  writeFileSync(
+    join(dir, 'merge-train-queue.json'),
+    JSON.stringify({ schema: 'kovo.merge-train-queue/v1', entries }),
+  )
   return dir
 }
 const runCli = (dir: string) =>
@@ -161,17 +169,20 @@ test('CLI (real process): 12 aged queued tickets, nothing in flight, no consumer
   assert.equal(v.ageMin, 12)
 })
 
-test('CLI (real process): empty queue / in-flight ticket -> exit 0; live consumer splits young vs aged', async t => {
+test('CLI (real process): empty queue / in-flight ticket -> exit 0; live consumer splits young vs aged', t => {
   assert.equal(runCli(stateDir(t, [])).status, 0)
   const busy = stateDir(t, [ticket('agents/a', 'queued', 30), ticket('agents/b', 'in_flight', 1)])
   assert.equal(JSON.parse(runCli(busy).stdout).reason, 'in_flight')
-  // A live process whose argv runs `merge-queue-daemon.mjs --daemon` (the standing consumer's /proc identity).
-  const daemon: ChildProcess = spawn(
-    process.execPath,
-    ['-e', 'setInterval(() => {}, 1000)', '/x/merge-queue-daemon.mjs', '--daemon'],
-    { stdio: 'ignore' },
-  )
-  t.after(() => daemon.kill('SIGKILL'))
+  // A live process whose argv runs `merge-queue-daemon.mjs --daemon` (the standing consumer's /proc identity),
+  // backgrounded by a synchronous shell (self-exits after 30s; killed in teardown).
+  const script = '"$1" -e "setTimeout(() => {}, 30000)" /x/merge-queue-daemon.mjs --daemon >/dev/null 2>&1 & echo $!'
+  const bg = spawnSync('sh', ['-c', script, 'sh', process.execPath], { encoding: 'utf8' })
+  const daemon = { pid: Number(bg.stdout.trim()) }
+  assert.ok(daemon.pid > 0, bg.stderr)
+  t.after(() => process.kill(daemon.pid, 'SIGKILL'))
+  // The forked shell execs node asynchronously: wait for the consumer identity to appear in /proc.
+  const cmdline = () => readFileSync(`/proc/${daemon.pid}/cmdline`, 'utf8')
+  while (!cmdline().includes('--daemon')) spawnSync('sleep', ['0.02'])
   const register = (dir: string) =>
     writeFileSync(
       join(dir, STANDING_CONSUMER_FILE),
