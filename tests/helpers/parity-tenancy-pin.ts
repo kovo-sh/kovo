@@ -7,6 +7,7 @@
  * (`scripts/check-zero-contention-registries.ts`, `absent_anchor`). The validator below fails closed on any unknown
  * key or wrong value type.
  */
+import type { SealedHostBindingLedger } from '../../src/server/kernel/support/binding-ledger-types.ts'
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
 
 export interface TenancyPin {
@@ -69,6 +70,11 @@ export interface TenancyPin {
   mutationDraw?: HostCanaryFormat
   /** pmr-ffcab819c9df: the host's `own_fk_differential` attach witness (exchange ids + own canaries). */
   ownFkWitness?: OwnFkWitnessPin
+  /**
+   * OB R6-1: the sealed host binding ledger (`TenancyCanaryInput.bindingLedger`), passed verbatim. Only
+   * `containment_edge` observations (the one kind `derived_copy` reads) with empty refusals / principals validate.
+   */
+  bindingLedger?: SealedHostBindingLedger
 }
 
 /** A corpus `own_fk_differential` witness: the two own-write exchange ids with their canaries, and the control read. */
@@ -154,6 +160,7 @@ type FieldKind =
   | 'binaryRecord'
   | 'ownFkWitness'
   | 'canaryFormat'
+  | 'bindingLedger'
 
 /** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
 const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
@@ -190,6 +197,7 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   ownFkWitness: 'ownFkWitness',
   victimDraw: 'canaryFormat',
   mutationDraw: 'canaryFormat',
+  bindingLedger: 'bindingLedger',
 }
 
 const TENANCY_PIN_MODES: readonly TenancyPin['mode'][] = [
@@ -216,6 +224,35 @@ const isStringArray = (v: unknown): boolean =>
   Array.isArray(v) && v.every(x => typeof x === 'string')
 const isRecordOf = (v: unknown, each: (x: unknown) => boolean): boolean =>
   isPlainObject(v) && Object.values(v).every(each)
+
+const hasExactKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean =>
+  Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k))
+const isOrderStamp = (n: unknown): boolean => typeof n === 'number' && Number.isSafeInteger(n)
+
+/** A sealed ledger of `containment_edge` entries only (exact keys, host order spans, no refusals / principals). */
+function isContainmentLedger(v: unknown): boolean {
+  if (!isPlainObject(v) || !hasExactKeys(v, ['entries', 'refusals', 'principals'])) return false
+  if (!Array.isArray(v.entries) || !Array.isArray(v.refusals) || !Array.isArray(v.principals))
+    return false
+  if (v.refusals.length > 0 || v.principals.length > 0) return false
+  return v.entries.every(e => {
+    if (!isPlainObject(e) || !hasExactKeys(e, ['observation', 'anchor'])) return false
+    const o = e.observation,
+      a = e.anchor
+    return (
+      isPlainObject(o) &&
+      hasExactKeys(o, ['kind', 'owner', 'container', 'containerId', 'child']) &&
+      o.kind === 'containment_edge' &&
+      ['owner', 'container', 'containerId', 'child'].every(k => typeof o[k] === 'string') &&
+      isPlainObject(a) &&
+      hasExactKeys(a, ['exchangeId', 'sentOrder', 'doneOrder']) &&
+      typeof a.exchangeId === 'string' &&
+      isOrderStamp(a.sentOrder) &&
+      isOrderStamp(a.doneOrder) &&
+      Number(a.sentOrder) < Number(a.doneOrder)
+    )
+  })
+}
 
 function fieldMatches(kind: FieldKind, v: unknown): boolean {
   switch (kind) {
@@ -289,6 +326,8 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
     }
     case 'canaryFormat':
       return CANARY_FORMATS.some(f => f === v)
+    case 'bindingLedger':
+      return isContainmentLedger(v)
     default: {
       const never: never = kind
       throw new Error(`unhandled tenancy pin field kind ${String(never)}`)

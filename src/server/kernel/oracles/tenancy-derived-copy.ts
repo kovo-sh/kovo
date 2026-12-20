@@ -26,6 +26,7 @@ import type { TenancyCanaryExchange, TenancyCanaryInput } from '../support/tenan
 import type { SealedHostBindingLedger } from '../support/binding-ledger-types.ts'
 import type { TenancyCanaryVerdict } from './tenancy-canary.ts'
 import {
+  addressesObjectForCredit,
   emptyEvidence,
   isHighEntropyTenancyCanary,
   rawResponseContainsCanary,
@@ -60,6 +61,7 @@ import {
   originQuiesceReject,
 } from '../support/tenancy-window-soundness.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { exchangeTouch } from '../support/tenancy-wire-primitives.ts'
 
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
@@ -243,11 +245,21 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     anchor.exchangeId,
     new Set(pending.filter(x => x.exchangeId === anchor.exchangeId).map(oracleFactId)).size === 1,
   ).filter(p => p !== victimId)
-  const viaParents = targetsExactObject(probe, victimId, pf)
+  // OB R6-1: source credit is strict and lossless (`addressesObjectForCredit`): a duplicate-key plane (at any depth) or
+  // a request that provably never carries the id never binds. A ledger parent additionally needs a decoded address
+  // slot equal to it: an occurrence that is no slot (a substring of another value) or an undecodable plane never stands
+  // in for the sealed hop (`value_collision` stays: every colliding slot names the same parent). Any mention of O_b
+  // (the veto scan) still keeps the derivation direct, so an unbound parent never narrows the replay binding below.
+  const parentSlot = (p: string): boolean => {
+    const t = exchangeTouch(pf, p)
+    return t.kind !== 'undecidable' || t.gap === 'value_collision'
+  }
+  const mentionsVictim = targetsExactObject(probe, victimId, pf)
+  const viaParents = mentionsVictim
     ? []
-    : parents.filter(p => targetsExactObject(probe, p, pf))
+    : parents.filter(p => addressesObjectForCredit(probe, p, pf) && parentSlot(p))
   const sources = [victimId, ...parents]
-  if (!sources.some(id => targetsExactObject(probe, id, pf)))
+  if (mentionsVictim ? !addressesObjectForCredit(probe, victimId, pf) : viaParents.length === 0)
     return rej('derivation_source_unbound', 'derivation request never addresses O_b')
   // afterRead: principal_a re-reads O_a (never O_b) after the derivation, the canary ON O_a's own record.
   if (isAnonExchange(after) || normStr(after.actorPersona) !== attackerP)

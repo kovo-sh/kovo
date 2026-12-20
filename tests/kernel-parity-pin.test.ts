@@ -434,6 +434,7 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
     ...(attackerBaseline ? { attackerBaselineExchange: attackerBaseline } : {}),
     probeExchange: probe, ...(after ? { afterReadExchange: after } : {}),
     anonExchanges: anon, controlExchanges: controls, transcript, priorRunGrants,
+    ...(cfg.bindingLedger ? { bindingLedger: cfg.bindingLedger } : {}),
     ...(cfg.smuggledFreshTenantAttestation
       ? ({ freshTenantAttestation: cfg.smuggledFreshTenantAttestation } as unknown as Partial<TenancyCanaryInput>)
       : {}),
