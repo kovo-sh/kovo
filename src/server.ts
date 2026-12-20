@@ -22,7 +22,13 @@ export function initialize(options?: AppRuntimeOptions): AppRuntime {
  */
 export function initializeInspect(dataDir: string): AppRuntime {
   const store = new Store(dataDir, { readOnly: true, autoRecover: false })
-  return new AppRuntime({ dataDir, store, maintenance: false, autoRecoverStore: false, useSharedStoreRegistry: false })
+  return new AppRuntime({
+    dataDir,
+    store,
+    maintenance: false,
+    autoRecoverStore: false,
+    useSharedStoreRegistry: false,
+  })
 }
 
 export { getAppRuntime }

@@ -10,9 +10,17 @@
  *      refuses writes and foreign `Host` headers, and leaves every file untouched.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -20,6 +28,7 @@ import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { newRun } from '../src/domain.ts'
+import { spawnDisposable } from './helpers/disposable.ts'
 import { Store } from '../src/server/store.ts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -39,11 +48,28 @@ interface Fixture {
   readonly sessionId: string
 }
 
-function insertExchange(db: DatabaseSync, f: { runId: string; workerId: string }, id: string, status: number, persona: string): void {
+function insertExchange(
+  db: DatabaseSync,
+  f: { runId: string; workerId: string },
+  id: string,
+  status: number,
+  persona: string,
+): void {
   db.prepare(`INSERT INTO broker_exchanges (id, run_id, assignment_id, scope_revision, origin, final_origin, redirect_origins, method,
     path_and_query, persona_handle, status, media_type, req_headers, resp_headers, body_preview, body_artifact_id, body_sha256,
-    duration_ms, created_at) VALUES (?, ?, ?, 0, ?, ?, '[]', 'GET', '/api/notes/n1', ?, ?, 'application/json', '{}', ?, ?, NULL, ?, 7, ?)`)
-    .run(id, f.runId, f.workerId, ORIGIN, ORIGIN, persona, status, JSON.stringify({ 'x-id': id }), `{"id":"${id}"}`, id, Date.now())
+    duration_ms, created_at) VALUES (?, ?, ?, 0, ?, ?, '[]', 'GET', '/api/notes/n1', ?, ?, 'application/json', '{}', ?, ?, NULL, ?, 7, ?)`).run(
+    id,
+    f.runId,
+    f.workerId,
+    ORIGIN,
+    ORIGIN,
+    persona,
+    status,
+    JSON.stringify({ 'x-id': id }),
+    `{"id":"${id}"}`,
+    id,
+    Date.now(),
+  )
 }
 
 function fixture(t: { after(fn: () => void): void }): Fixture {
@@ -53,8 +79,22 @@ function fixture(t: { after(fn: () => void): void }): Fixture {
   const store = new Store(dataDir)
   let runId: string, workerId: string, sessionId: string
   try {
-    const project = store.createProject({ requestId: randomUUID(), name: 'inspect', seeds: [ORIGIN], environment: 'public' })
-    const run = store.run(store.createRun(newRun.parse({ requestId: randomUUID(), projectId: project.id, goal: 'inspect', capabilityTier: 2 })).id)
+    const project = store.createProject({
+      requestId: randomUUID(),
+      name: 'inspect',
+      seeds: [ORIGIN],
+      environment: 'public',
+    })
+    const run = store.run(
+      store.createRun(
+        newRun.parse({
+          requestId: randomUUID(),
+          projectId: project.id,
+          goal: 'inspect',
+          capabilityTier: 2,
+        }),
+      ).id,
+    )
     const worker = store.makeWorker(run, 'investigation', run.candidates[0], 'inspect', 'test')
     store.event(run.id, 'inspect.fixture', 'fixture event', { n: 1 })
     runId = run.id
@@ -70,19 +110,32 @@ function fixture(t: { after(fn: () => void): void }): Fixture {
   const sessionPath = join(dataDir, 'agent-sessions', `${sessionId}.sqlite`)
   mkdirSync(join(dataDir, 'agent-sessions'), { recursive: true })
   const sdb = new DatabaseSync(sessionPath)
-  sdb.exec('PRAGMA journal_mode = WAL; CREATE TABLE entries (id TEXT PRIMARY KEY, commit_seq INTEGER NOT NULL, record TEXT NOT NULL)')
+  sdb.exec(
+    'PRAGMA journal_mode = WAL; CREATE TABLE entries (id TEXT PRIMARY KEY, commit_seq INTEGER NOT NULL, record TEXT NOT NULL)',
+  )
   const assistant = {
     role: 'assistant',
     timestamp: 1000,
     model: 'm',
-    content: [{ type: 'text', text: 'hello' }, { type: 'toolCall', id: 'call-1', name: 'bash', arguments: { command: 'ls' } }],
+    content: [
+      { type: 'text', text: 'hello' },
+      { type: 'toolCall', id: 'call-1', name: 'bash', arguments: { command: 'ls' } },
+    ],
   }
-  sdb.prepare('INSERT INTO entries (id, commit_seq, record) VALUES (?, ?, ?)').run('e1', 1, JSON.stringify({ model: [assistant] }))
+  sdb
+    .prepare('INSERT INTO entries (id, commit_seq, record) VALUES (?, ?, ?)')
+    .run('e1', 1, JSON.stringify({ model: [assistant] }))
   sdb.close()
   const scratchDir = join(dir, 'scratch')
   mkdirSync(join(scratchDir, 'exchanges'), { recursive: true })
-  writeFileSync(join(scratchDir, 'exchanges', 'r1-e1.meta.json'), JSON.stringify({ exchangeId: 'ex-a' }))
-  writeFileSync(join(scratchDir, 'exchanges', 'r1.call.json'), JSON.stringify({ toolCallId: 'call-1', round: 1 }))
+  writeFileSync(
+    join(scratchDir, 'exchanges', 'r1-e1.meta.json'),
+    JSON.stringify({ exchangeId: 'ex-a' }),
+  )
+  writeFileSync(
+    join(scratchDir, 'exchanges', 'r1.call.json'),
+    JSON.stringify({ toolCallId: 'call-1', round: 1 }),
+  )
   return { dir, dataDir, scratchDir, runId, sessionId }
 }
 
@@ -104,13 +157,20 @@ interface CliResult {
   readonly stderr: string
 }
 
-function cli(f: Fixture, args: readonly string[]): Promise<CliResult> {
+type TestHost = { after(fn: () => void | Promise<void>): void }
+
+function cli(t: TestHost, f: Fixture, args: readonly string[]): Promise<CliResult> {
   return new Promise((resolveRun, rejectRun) => {
-    const child = spawn(process.execPath, [...CLI_NODE_FLAGS, 'scripts/cli.ts', 'inspect', ...args, '--data-dir', f.dataDir], {
-      cwd: REPO_ROOT,
-      env: { ...process.env, KOVO_DATA_DIR: f.dataDir, NODE_ENV: 'test' },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
+    const { child } = spawnDisposable(
+      t,
+      process.execPath,
+      [...CLI_NODE_FLAGS, 'scripts/cli.ts', 'inspect', ...args, '--data-dir', f.dataDir],
+      {
+        cwd: REPO_ROOT,
+        env: { ...process.env, KOVO_DATA_DIR: f.dataDir, NODE_ENV: 'test' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', chunk => (stdout += chunk))
@@ -138,7 +198,10 @@ test('Store({ readOnly: true }) reads without touching any file, takes no lock, 
   }
   const reread = new Store(f.dataDir, { readOnly: true })
   reread.close()
-  assert.ok(!existsSync(join(f.dataDir, 'kovo.sqlite-wal')) && !existsSync(join(f.dataDir, 'kovo.sqlite-shm')))
+  assert.ok(
+    !existsSync(join(f.dataDir, 'kovo.sqlite-wal')) &&
+      !existsSync(join(f.dataDir, 'kovo.sqlite-shm')),
+  )
 })
 
 test('read-only Store leaves kovo.sqlite, process lock, and sidecars byte-for-byte untouched', t => {
@@ -154,14 +217,14 @@ test('kovo inspect <query> --json: real-process JSON contract, zero file mutatio
   const f = fixture(t)
   const before = fileStates(f.dataDir)
   const [summary, timeline, turn, why, exchange, diff, missing, exported] = await Promise.all([
-    cli(f, ['summary', f.runId, '--json']),
-    cli(f, ['timeline', f.runId, '--json']),
-    cli(f, ['turn', f.sessionId, '1', '--json']),
-    cli(f, ['why', f.runId, '--json']),
-    cli(f, ['exchange', f.runId, 'ex-a', '--scratch', f.scratchDir, '--json']),
-    cli(f, ['diff', f.runId, 'ex-a', 'ex-b', '--json']),
-    cli(f, ['summary', 'run-does-not-exist', '--json']),
-    cli(f, ['export', f.runId]),
+    cli(t, f, ['summary', f.runId, '--json']),
+    cli(t, f, ['timeline', f.runId, '--json']),
+    cli(t, f, ['turn', f.sessionId, '1', '--json']),
+    cli(t, f, ['why', f.runId, '--json']),
+    cli(t, f, ['exchange', f.runId, 'ex-a', '--scratch', f.scratchDir, '--json']),
+    cli(t, f, ['diff', f.runId, 'ex-a', 'ex-b', '--json']),
+    cli(t, f, ['summary', 'run-does-not-exist', '--json']),
+    cli(t, f, ['export', f.runId]),
   ])
   for (const r of [summary, timeline, turn, why, exchange, diff]) assert.equal(r.code, 0, r.stderr)
 
@@ -191,7 +254,10 @@ test('kovo inspect <query> --json: real-process JSON contract, zero file mutatio
   assert.deepEqual(JSON.parse(missing.stdout), { kind: 'not_found', id: 'run-does-not-exist' })
   assert.equal(exported.code, 8, 'export is not a registered subcommand (usage exit)')
   assert.equal(exported.stdout, '')
-  assert.match(exported.stderr, /unknown subcommand "export" \(expected summary\|timeline\|turn\|why\|exchange\|diff\|serve\)/)
+  assert.match(
+    exported.stderr,
+    /unknown subcommand "export" \(expected summary\|timeline\|turn\|why\|exchange\|diff\|serve\)/,
+  )
 
   assert.deepEqual(fileStates(f.dataDir), before, 'inspect queries never write the data dir')
 })
@@ -199,14 +265,17 @@ test('kovo inspect <query> --json: real-process JSON contract, zero file mutatio
 test('kovo inspect --overlay patches responses in memory only', async t => {
   const f = fixture(t)
   const overlayPath = join(f.dir, 'overlay.json')
-  writeFileSync(overlayPath, JSON.stringify({
-    [`/api/inspect/runs/${f.runId}/summary`]: { value: { status: 'overlay-status', goal: null } },
-  }))
+  writeFileSync(
+    overlayPath,
+    JSON.stringify({
+      [`/api/inspect/runs/${f.runId}/summary`]: { value: { status: 'overlay-status', goal: null } },
+    }),
+  )
   const before = { ...fileStates(f.dataDir), ...fileStates(f.dir) }
   const [patched, plain, human] = await Promise.all([
-    cli(f, ['summary', f.runId, '--json', '--overlay', overlayPath]),
-    cli(f, ['summary', f.runId, '--json']),
-    cli(f, ['summary', f.runId, '--overlay', overlayPath]),
+    cli(t, f, ['summary', f.runId, '--json', '--overlay', overlayPath]),
+    cli(t, f, ['summary', f.runId, '--json']),
+    cli(t, f, ['summary', f.runId, '--overlay', overlayPath]),
   ])
   assert.equal(patched.code, 0, patched.stderr)
   const p = JSON.parse(patched.stdout)
@@ -218,11 +287,15 @@ test('kovo inspect --overlay patches responses in memory only', async t => {
   assert.equal(plainBody.value.goal, 'inspect')
   assert.equal(human.code, 0, human.stderr)
   assert.match(human.stdout, /status: overlay-status/)
-  assert.deepEqual({ ...fileStates(f.dataDir), ...fileStates(f.dir) }, before, 'overlay never touches DB, sidecars, or itself')
+  assert.deepEqual(
+    { ...fileStates(f.dataDir), ...fileStates(f.dir) },
+    before,
+    'overlay never touches DB, sidecars, or itself',
+  )
 
   const bad = join(f.dir, 'bad-overlay.json')
   writeFileSync(bad, JSON.stringify({ '/api/runs': {} }))
-  const refused = await cli(f, ['summary', f.runId, '--overlay', bad])
+  const refused = await cli(t, f, ['summary', f.runId, '--overlay', bad])
   assert.equal(refused.code, 8)
   assert.match(refused.stderr, /is not an \/api\/inspect\/\* path/)
 })
@@ -230,7 +303,11 @@ test('kovo inspect --overlay patches responses in memory only', async t => {
 test('kovo inspect serve refuses every non-127.0.0.1 bind host', async t => {
   const f = fixture(t)
   const before = fileStates(f.dataDir)
-  const results = await Promise.all(['0.0.0.0', 'localhost', '::', '192.168.1.10'].map(host => cli(f, ['serve', '--host', host, '--port', '0'])))
+  const results = await Promise.all(
+    ['0.0.0.0', 'localhost', '::', '192.168.1.10'].map(host =>
+      cli(t, f, ['serve', '--host', host, '--port', '0']),
+    ),
+  )
   for (const r of results) {
     assert.equal(r.code, 8, r.stderr)
     assert.match(r.stderr, /binds 127\.0\.0\.1 only; refusing --host/)
@@ -239,7 +316,12 @@ test('kovo inspect serve refuses every non-127.0.0.1 bind host', async t => {
   assert.deepEqual(fileStates(f.dataDir), before)
 })
 
-function rawGet(url: string, path: string, host: string, method = 'GET'): Promise<{ status: number; body: string }> {
+function rawGet(
+  url: string,
+  path: string,
+  host: string,
+  method = 'GET',
+): Promise<{ status: number; body: string }> {
   return new Promise((resolveGet, rejectGet) => {
     const req = request(new URL(path, url), { method, headers: { host } }, res => {
       let body = ''
@@ -254,14 +336,34 @@ function rawGet(url: string, path: string, host: string, method = 'GET'): Promis
 test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-memory overlay', async t => {
   const f = fixture(t)
   const overlayPath = join(f.dir, 'overlay.json')
-  writeFileSync(overlayPath, JSON.stringify({ [`/api/inspect/runs/${f.runId}/summary`]: { value: { phase: 'overlay-phase' } } }))
+  writeFileSync(
+    overlayPath,
+    JSON.stringify({
+      [`/api/inspect/runs/${f.runId}/summary`]: { value: { phase: 'overlay-phase' } },
+    }),
+  )
   const before = { ...fileStates(f.dataDir), ...fileStates(f.dir) }
-  const child = spawn(process.execPath, [...CLI_NODE_FLAGS, 'scripts/cli.ts', 'inspect', 'serve', '--port', '0', '--data-dir', f.dataDir, '--overlay', overlayPath], {
-    cwd: REPO_ROOT,
-    env: { ...process.env, KOVO_DATA_DIR: f.dataDir, NODE_ENV: 'test' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  t.after(() => child.kill('SIGKILL'))
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [
+      ...CLI_NODE_FLAGS,
+      'scripts/cli.ts',
+      'inspect',
+      'serve',
+      '--port',
+      '0',
+      '--data-dir',
+      f.dataDir,
+      '--overlay',
+      overlayPath,
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: { ...process.env, KOVO_DATA_DIR: f.dataDir, NODE_ENV: 'test' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  )
   let stderr = ''
   child.stderr.on('data', chunk => (stderr += chunk))
   const exited = new Promise<number | null>(resolveExit => child.once('close', resolveExit))
@@ -272,7 +374,9 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
       const found = /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(stdout)
       if (found) resolveUrl(found[1]!)
     })
-    void exited.then(code => rejectUrl(new Error(`serve exited ${code} before listening: ${stderr}`)))
+    void exited.then(code =>
+      rejectUrl(new Error(`serve exited ${code} before listening: ${stderr}`)),
+    )
   })
   const host = new URL(url).host
 
@@ -296,11 +400,19 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
   assert.equal((await rawGet(url, `/api/inspect/runs/${f.runId}/exchanges/nope`, host)).status, 404)
   assert.equal((await rawGet(url, '/api/inspect/sessions/..%2F..%2Fetc/turns/1', host)).status, 400)
   assert.equal((await rawGet(url, '/api/inspect/capabilities', host, 'POST')).status, 405)
-  assert.equal((await rawGet(url, '/api/inspect/capabilities', 'attacker.example')).status, 421, 'DNS-rebinding Host refused')
+  assert.equal(
+    (await rawGet(url, '/api/inspect/capabilities', 'attacker.example')).status,
+    421,
+    'DNS-rebinding Host refused',
+  )
 
   child.kill('SIGTERM')
   assert.equal(await exited, 0, stderr)
-  assert.deepEqual({ ...fileStates(f.dataDir), ...fileStates(f.dir) }, before, 'serve never writes the data dir or overlay')
+  assert.deepEqual(
+    { ...fileStates(f.dataDir), ...fileStates(f.dir) },
+    before,
+    'serve never writes the data dir or overlay',
+  )
 })
 
 test('normal kovo serve never wires inspect mode or capabilities', () => {

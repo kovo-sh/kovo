@@ -23,22 +23,36 @@ import {
 
 /** Query subcommands: positional argument names and the canonical inspect path they address. */
 const QUERIES = {
-  summary: { args: ['runId'], path: ([run]: readonly string[]) => inspectPath('runs', run!, 'summary') },
-  timeline: { args: ['runId'], path: ([run]: readonly string[]) => inspectPath('runs', run!, 'timeline') },
-  turn: { args: ['sessionId', 'turn'], path: ([s, n]: readonly string[]) => inspectPath('sessions', s!, 'turns', n!) },
+  summary: {
+    args: ['runId'],
+    path: ([run]: readonly string[]) => inspectPath('runs', run!, 'summary'),
+  },
+  timeline: {
+    args: ['runId'],
+    path: ([run]: readonly string[]) => inspectPath('runs', run!, 'timeline'),
+  },
+  turn: {
+    args: ['sessionId', 'turn'],
+    path: ([s, n]: readonly string[]) => inspectPath('sessions', s!, 'turns', n!),
+  },
   why: { args: ['runId'], path: ([run]: readonly string[]) => inspectPath('runs', run!, 'why') },
   exchange: {
     args: ['runId', 'exchangeId'],
     path: ([run, ex]: readonly string[]) => inspectPath('runs', run!, 'exchanges', ex!),
   },
-  diff: { args: ['runId', 'a', 'b'], path: ([run, a, b]: readonly string[]) => inspectPath('runs', run!, 'diff', a!, b!) },
-} as const satisfies Record<string, { args: readonly string[]; path: (positionals: readonly string[]) => string }>
+  diff: {
+    args: ['runId', 'a', 'b'],
+    path: ([run, a, b]: readonly string[]) => inspectPath('runs', run!, 'diff', a!, b!),
+  },
+} as const satisfies Record<
+  string,
+  { args: readonly string[]; path: (positionals: readonly string[]) => string }
+>
 type QueryName = keyof typeof QUERIES
 
 /** Every registered subcommand (`export` is intentionally absent). */
 const INSPECT_SUBCOMMANDS = [...(Object.keys(QUERIES) as QueryName[]), 'serve'] as const
 
-const DEFAULT_SERVE_PORT = 8001
 
 function formatInspectHelp(): string {
   const usage = (Object.entries(QUERIES) as [QueryName, (typeof QUERIES)[QueryName]][]).map(
@@ -47,7 +61,7 @@ function formatInspectHelp(): string {
   return [
     'Usage (read-only; never writes SQLite or artifacts):',
     ...usage,
-    `  kovo inspect serve [--host ${INSPECT_LOOPBACK_HOST}] [--port ${DEFAULT_SERVE_PORT}]`,
+    `  kovo inspect serve [--host ${INSPECT_LOOPBACK_HOST}] [--port <n, default 0 = ephemeral>]`,
     '',
     'Options:',
     '  --data-dir <dir>   data dir to read (default: the configured Kovo data dir)',
@@ -65,7 +79,10 @@ function isQueryName(name: string): name is QueryName {
 function renderInspectText(value: unknown, indent = ''): string {
   if (value === null || typeof value !== 'object') {
     if (typeof value === 'string' && value.includes('\n')) {
-      return `|\n${value.split('\n').map(line => `${indent}${line}`).join('\n')}`
+      return `|\n${value
+        .split('\n')
+        .map(line => `${indent}${line}`)
+        .join('\n')}`
     }
     return typeof value === 'string' ? value : JSON.stringify(value)
   }
@@ -114,9 +131,11 @@ function parseInspectArgs(argv: readonly string[]): ParsedInspect {
     throw new InspectUsageError(error instanceof Error ? error.message : String(error))
   }
   const { values, positionals } = parsed
-  const port = values.port === undefined ? DEFAULT_SERVE_PORT : Number(values.port)
+  const port = values.port === undefined ? 0 : Number(values.port)
   if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
-    throw new InspectUsageError(`--port must be an integer in 0..65535, got ${JSON.stringify(values.port)}`)
+    throw new InspectUsageError(
+      `--port must be an integer in 0..65535, got ${JSON.stringify(values.port)}`,
+    )
   }
   return {
     command: positionals[0] ?? '',
@@ -124,7 +143,10 @@ function parseInspectArgs(argv: readonly string[]): ParsedInspect {
     json: values.json === true,
     dataDir: resolve(values['data-dir'] ?? dataDirectory()),
     overlay: values.overlay === undefined ? { kind: 'none' } : loadInspectOverlay(values.overlay),
-    scratch: values.scratch === undefined ? { kind: 'db_only' } : { kind: 'scratch', dir: resolve(values.scratch) },
+    scratch:
+      values.scratch === undefined
+        ? { kind: 'db_only' }
+        : { kind: 'scratch', dir: resolve(values.scratch) },
     host: values.host ?? INSPECT_LOOPBACK_HOST,
     port,
     help: values.help === true,
@@ -133,8 +155,15 @@ function parseInspectArgs(argv: readonly string[]): ParsedInspect {
 
 /** Serve until SIGINT / SIGTERM, then close the socket and the read-only runtime. */
 async function runServe(opts: ParsedInspect): Promise<AgentExitCode> {
-  const server = await startInspectServer({ dataDir: opts.dataDir, host: opts.host, port: opts.port, overlay: opts.overlay })
-  console.log(`kovo inspect serve: listening on ${server.url} (read-only, data dir ${opts.dataDir})`)
+  const server = await startInspectServer({
+    dataDir: opts.dataDir,
+    host: opts.host,
+    port: opts.port,
+    overlay: opts.overlay,
+  })
+  console.log(
+    `kovo inspect serve: listening on ${server.url} (read-only, data dir ${opts.dataDir})`,
+  )
   const signal = await new Promise<NodeJS.Signals>(resolveSignal => {
     process.once('SIGINT', () => resolveSignal('SIGINT'))
     process.once('SIGTERM', () => resolveSignal('SIGTERM'))
@@ -147,17 +176,28 @@ async function runServe(opts: ParsedInspect): Promise<AgentExitCode> {
 function runQuery(name: QueryName, opts: ParsedInspect): AgentExitCode {
   const query = QUERIES[name]
   if (opts.positionals.length !== query.args.length) {
-    throw new InspectUsageError(`kovo inspect ${name} takes ${query.args.map(a => `<${a}>`).join(' ')}`)
+    throw new InspectUsageError(
+      `kovo inspect ${name} takes ${query.args.map(a => `<${a}>`).join(' ')}`,
+    )
   }
   const path = query.path(opts.positionals)
-  const result = answerInspectPath(createSessionQuery(opts.dataDir), path, opts.scratch, opts.overlay)
+  const result = answerInspectPath(
+    createSessionQuery(opts.dataDir),
+    path,
+    opts.scratch,
+    opts.overlay,
+  )
   switch (result.kind) {
     case 'no_route':
       throw new Error(`kovo inspect ${name}: no route for ${path}`)
     case 'bad_request':
       throw new InspectUsageError(`kovo inspect ${name}: ${result.reason}`)
     case 'answer':
-      console.log(opts.json ? JSON.stringify(result.body, null, 2) : renderInspectText(result.body).trimStart())
+      console.log(
+        opts.json
+          ? JSON.stringify(result.body, null, 2)
+          : renderInspectText(result.body).trimStart(),
+      )
       return result.missing ? AGENT_EXIT_CODES.error : AGENT_EXIT_CODES.ok
   }
 }

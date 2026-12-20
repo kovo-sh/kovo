@@ -14,7 +14,11 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net'
 import { initializeInspect } from '../../src/server.ts'
 import { parseSessionId } from '../../src/server/core/ids/custody-ids.ts'
-import { createSessionQuery, type ScratchScope, type SessionQuery } from '../../src/server/session-query/index.ts'
+import {
+  createSessionQuery,
+  type ScratchScope,
+  type SessionQuery,
+} from '../../src/server/session-query/index.ts'
 
 /** The only address `kovo inspect serve` binds. */
 export const INSPECT_LOOPBACK_HOST = '127.0.0.1'
@@ -23,7 +27,11 @@ const INSPECT_API_PREFIX = '/api/inspect/'
 /** In-memory response overlay: canonical path -> JSON Merge Patch. */
 export type InspectOverlay =
   | { readonly kind: 'none' }
-  | { readonly kind: 'overlay'; readonly path: string; readonly patches: ReadonlyMap<string, unknown> }
+  | {
+      readonly kind: 'overlay'
+      readonly path: string
+      readonly patches: ReadonlyMap<string, unknown>
+    }
 
 export class InspectUsageError extends Error {
   constructor(message: string) {
@@ -32,7 +40,8 @@ export class InspectUsageError extends Error {
   }
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** RFC 7386 JSON Merge Patch: returns a new value; `target` is never mutated. */
 function applyMergePatch(target: unknown, patch: unknown): unknown {
@@ -51,12 +60,19 @@ export function loadInspectOverlay(path: string): InspectOverlay {
   try {
     parsed = JSON.parse(readFileSync(path, 'utf8'))
   } catch (error) {
-    throw new InspectUsageError(`--overlay ${path}: ${error instanceof Error ? error.message : String(error)}`)
+    throw new InspectUsageError(
+      `--overlay ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    )
   }
-  if (!isObject(parsed)) throw new InspectUsageError(`--overlay ${path}: expected a JSON object of { "<path>": <patch> }`)
+  if (!isObject(parsed))
+    throw new InspectUsageError(
+      `--overlay ${path}: expected a JSON object of { "<path>": <patch> }`,
+    )
   for (const key of Object.keys(parsed)) {
     if (!key.startsWith(INSPECT_API_PREFIX)) {
-      throw new InspectUsageError(`--overlay ${path}: key ${JSON.stringify(key)} is not an ${INSPECT_API_PREFIX}* path`)
+      throw new InspectUsageError(
+        `--overlay ${path}: key ${JSON.stringify(key)} is not an ${INSPECT_API_PREFIX}* path`,
+      )
     }
   }
   return { kind: 'overlay', path, patches: new Map(Object.entries(parsed)) }
@@ -84,7 +100,11 @@ function isMissing(body: unknown): boolean {
   return isObject(body.record) && MISSING_KINDS.has(body.record.kind)
 }
 
-function querySegments(sq: SessionQuery, segs: readonly string[], scratch: ScratchScope): InspectAnswer {
+function querySegments(
+  sq: SessionQuery,
+  segs: readonly string[],
+  scratch: ScratchScope,
+): InspectAnswer {
   const [root, id, leaf, ...rest] = segs
   if (root === 'runs' && id !== undefined) {
     if (leaf === 'summary' && rest.length === 0) return answer(sq.summary(id))
@@ -96,12 +116,16 @@ function querySegments(sq: SessionQuery, segs: readonly string[], scratch: Scrat
   }
   if (root === 'sessions' && id !== undefined) {
     const sessionId = parseSessionId(id)
-    if (sessionId === null) return { kind: 'bad_request', reason: `invalid session id ${JSON.stringify(id)}` }
+    if (sessionId === null)
+      return { kind: 'bad_request', reason: `invalid session id ${JSON.stringify(id)}` }
     if (leaf === undefined) return answer(sq.session(sessionId))
     if (leaf === 'turns' && rest.length === 1) {
       const turn = Number(rest[0])
       if (!Number.isSafeInteger(turn) || turn < 1) {
-        return { kind: 'bad_request', reason: `turn must be a positive integer, got ${JSON.stringify(rest[0])}` }
+        return {
+          kind: 'bad_request',
+          reason: `turn must be a positive integer, got ${JSON.stringify(rest[0])}`,
+        }
       }
       return answer(sq.turn(sessionId, turn))
     }
@@ -120,7 +144,10 @@ export function answerInspectPath(
   if (!path.startsWith(INSPECT_API_PREFIX)) return { kind: 'no_route' }
   let segs: string[]
   try {
-    segs = path.slice(INSPECT_API_PREFIX.length).split('/').map(s => decodeURIComponent(s))
+    segs = path
+      .slice(INSPECT_API_PREFIX.length)
+      .split('/')
+      .map(s => decodeURIComponent(s))
   } catch {
     return { kind: 'bad_request', reason: 'malformed percent-encoding in path' }
   }
@@ -133,7 +160,9 @@ export function answerInspectPath(
 /** Refuse every bind address except `127.0.0.1` (no `0.0.0.0`, `::`, LAN, or hostname binds). */
 function assertInspectLoopbackHost(host: string): void {
   if (host !== INSPECT_LOOPBACK_HOST) {
-    throw new InspectUsageError(`kovo inspect serve binds ${INSPECT_LOOPBACK_HOST} only; refusing --host ${host}`)
+    throw new InspectUsageError(
+      `kovo inspect serve binds ${INSPECT_LOOPBACK_HOST} only; refusing --host ${host}`,
+    )
   }
 }
 
@@ -192,7 +221,8 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
   }
 
   const handle = (req: IncomingMessage, res: ServerResponse): void => {
-    if (!allowedHosts.has(req.headers.host ?? '')) return sendJson(res, 421, { error: 'misdirected_request' })
+    if (!allowedHosts.has(req.headers.host ?? ''))
+      return sendJson(res, 421, { error: 'misdirected_request' })
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.setHeader('allow', 'GET, HEAD')
       return sendJson(res, 405, { error: 'method_not_allowed', readOnly: true })
@@ -200,7 +230,11 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
     const { pathname } = new URL(req.url ?? '/', `http://${INSPECT_LOOPBACK_HOST}`)
     if (pathname === `${INSPECT_API_PREFIX}capabilities`) return sendJson(res, 200, capabilities)
     if (pathname === `${INSPECT_API_PREFIX}workspace`) {
-      return sendJson(res, 200, withOverlay(options.overlay, pathname, runtime.store.workspaceSummary()))
+      return sendJson(
+        res,
+        200,
+        withOverlay(options.overlay, pathname, runtime.store.workspaceSummary()),
+      )
     }
     const result = answerInspectPath(sq, pathname, scratch, options.overlay)
     switch (result.kind) {
@@ -217,7 +251,10 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
     try {
       handle(req, res)
     } catch (error) {
-      sendJson(res, 500, { error: 'inspect_failed', message: error instanceof Error ? error.message : String(error) })
+      sendJson(res, 500, {
+        error: 'inspect_failed',
+        message: error instanceof Error ? error.message : String(error),
+      })
     }
   })
   try {
