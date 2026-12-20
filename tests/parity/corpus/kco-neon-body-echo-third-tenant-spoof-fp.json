@@ -10,7 +10,6 @@
       "src/server/causal-proof-compiler.ts",
       "src/server/composite-receipt.ts",
       "src/server/v8-oracle-families.ts",
-      "src/server/kernel/receipts/composite-host.ts",
       "src/server/proof-kernel/control-legitimacy.ts",
       "src/server/proof-receipt.ts",
       "src/server/oracle-invariants.ts",

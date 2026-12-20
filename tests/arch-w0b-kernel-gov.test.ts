@@ -169,6 +169,19 @@ test('W0-B.1: boolean-pair.ts is a confirmation-entry root, the deleted composit
   assert.ok(unreviewed.violations[0]?.includes('Reviewed-by'))
 })
 
+test('W0-B.1b (W4-A2): the demoted inline verification shell and its deleted D3=A shim stay outside the kernel', () => {
+  const execVerifyShim = 'src/server/exec-verify.ts'
+  const execVerifyShell = 'src/server/verify/inline/exec-verify.ts'
+  const manifest = loadKernelManifestStrict(REPO_ROOT).files
+  assert.equal(manifest.has(execVerifyShim), false)
+  assert.equal(manifest.has(execVerifyShell), false)
+  assert.deepEqual([...manifest].filter(f => f.startsWith('src/server/verify/')), [], 'no src/server/verify/** shell may join the kernel')
+  assert.equal(CONFIRMATION_ENTRY_ROOTS.some(r => r.file === execVerifyShim || r.file === execVerifyShell), false)
+  assert.equal(existsSync(join(REPO_ROOT, execVerifyShim)), false, `${execVerifyShim}: D3=A shim must be deleted after W4-D`)
+  const shellSrc = readFileSync(join(REPO_ROOT, execVerifyShell), 'utf8')
+  assert.deepEqual(scanSourceForVerdictTripwires(execVerifyShell, shellSrc), [], `${execVerifyShell} must not produce verdicts`)
+})
+
 // ============================================================================
 // 2. Fail-closed single membership source
 // ============================================================================
