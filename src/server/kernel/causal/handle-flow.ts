@@ -37,6 +37,16 @@
  *    value and the scheme-stripped reading only (never its unreserved runs).
  *  - R7 `publicBeforeIssue` (`./handle-flow-discharges.ts`).
  *
+ * W1.6 ruling (R8, R2 b'), each a wire fact:
+ *  - R8 RFC framing headers: a request's `content-type` / `accept` stop presenting an exact codec-named media type
+ *    (`codecNamedMediaType`) and any `charset` parameter (`boundary`, `q` and vendor types / parameters stay);
+ *    `content-length` stops presenting its value iff it equals the sealed request body's octet length (`0` with no
+ *    body, never for a lossy or unobserved body); `accept-encoding` / `te` / `transfer-encoding` / `content-encoding`
+ *    stop presenting registered coding tokens and `q` weights. A quoted value is never split (every reading stays).
+ *    `host`, `origin`, `referer`, `user-agent`, `via` and every other header keep every reading.
+ *  - R2 b' anchor segments: a cone hop on the anchor's origin stops presenting a `path` reading byte-equal to any raw or
+ *    decoded segment of the anchor's own request path, except a probed object id (which leaves only prefix-aligned).
+ *
  * Scope: bearer flow only. A grant bound to the prober's identity (an owner write naming the prober) is the causal
  * authority edge's burden; a composed isolation verdict requires both.
  *
@@ -48,6 +58,7 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
 import { publicBeforeIssue, type DischargeReads } from './handle-flow-discharges.ts'
 import {
+  codecNamedMediaType,
   exchangeValuePlanes,
   type ExchangeValuePlanes,
   type WirePlane,
@@ -165,6 +176,111 @@ function occursBounded(token: string, hay: string): boolean {
   return false
 }
 
+/** R8: `content-type` / `accept` (RFC 9110 §8.3 / §12.5.1) media-type framing fields. */
+// @syntactic-regex: RFC 9110 framing header field names (protocol syntax, not app vocabulary).
+const MEDIA_FRAMING_HEADERS: ReadonlySet<string> = new Set(['content-type', 'accept'])
+/** R8: RFC 9110 §8.4 / §12.5.3 / §10.1.4 and RFC 9112 §6.1 coding header fields. */
+// @syntactic-regex: RFC 9110 / 9112 coding header field names (protocol syntax, not app vocabulary).
+const CODING_FRAMING_HEADERS: ReadonlySet<string> = new Set([
+  'accept-encoding',
+  'te',
+  'transfer-encoding',
+  'content-encoding',
+])
+/** R8: IANA HTTP content / transfer coding registry tokens, `trailers` (RFC 9110 §10.1.4) and the `q` weight name. */
+// @syntactic-regex: IANA registered HTTP coding tokens (protocol syntax, not app vocabulary).
+const FRAMING_CODINGS: ReadonlySet<string> = new Set([
+  'gzip',
+  'x-gzip',
+  'deflate',
+  'br',
+  'compress',
+  'identity',
+  'zstd',
+  'chunked',
+  'trailers',
+  'q',
+])
+
+/** One media-range / coding list part's name: the whole head, or a parameter's name before `=`. */
+const partName = (part: string, head: boolean): string => {
+  const eq = part.indexOf('=')
+  return (head || eq < 0 ? part : part.slice(0, eq)).trim().toLowerCase()
+}
+
+/**
+ * R8: the readings a framing request header keeps once its framing parts leave, or `null` when no part leaves (every
+ * reading stays, the whole value included). `bodyOctets`: the sealed request body's octet length (`null`: lossy or
+ * unobserved, so `content-length` never leaves).
+ */
+function framingResidual(
+  name: string,
+  value: string,
+  bodyOctets: number | null,
+): ReadonlySet<string> | null {
+  if (name === 'content-length')
+    return bodyOctets !== null && value.trim() === `${bodyOctets}` ? new Set() : null
+  const media = MEDIA_FRAMING_HEADERS.has(name)
+  if ((!media && !CODING_FRAMING_HEADERS.has(name)) || value.includes('"')) return null
+  const kept: string[] = []
+  let dropped = false
+  for (const element of value.split(','))
+    for (const [i, raw] of element.split(';').entries()) {
+      const part = raw.trim()
+      if (part === '') continue
+      const n = partName(part, i === 0)
+      const framing = media
+        ? i === 0
+          ? codecNamedMediaType(n)
+          : n === 'charset'
+        : FRAMING_CODINGS.has(n)
+      if (framing) dropped = true
+      else kept.push(part)
+    }
+  return dropped ? new Set(kept.flatMap(tokenReadings)) : null
+}
+
+/** UTF-8 octet length of sealed wire text (a lone surrogate counts as its 3-octet replacement). */
+function utf8Octets(text: string): number {
+  let n = 0
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+  }
+  return n
+}
+
+/** R8: the request body's octet length as the sealed view shows it (`null`: lossy or unobserved). */
+function requestOctets(view: FactCustodyView, f: FactExchange): number | null {
+  const body = view.requestPayload(f)
+  switch (body.kind) {
+    case 'wire':
+      return utf8Octets(body.text)
+    case 'none':
+      return 0
+    case 'lossy':
+    case 'unobserved':
+      return null
+    default: {
+      const unhandled: never = body
+      throw new TypeError(`unhandled sealed body ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+/** R8: per request header name, the readings it keeps (a header absent from the map keeps every reading). */
+type RequestFraming = ReadonlyMap<string, ReadonlySet<string>>
+
+function requestFraming(view: FactCustodyView, f: FactExchange): RequestFraming {
+  const out = new Map<string, ReadonlySet<string>>()
+  const octets = requestOctets(view, f)
+  for (const [name, value] of Object.entries(f.requestHeaders)) {
+    const kept = framingResidual(name.toLowerCase(), value, octets)
+    if (kept !== null) out.set(name, kept)
+  }
+  return out
+}
+
 /** A presented token; `asKey` when it rode only as a field name at its coordinate. */
 interface Presented extends PresentedToken {
   readonly asKey: boolean
@@ -222,6 +338,8 @@ interface FlowRun {
   /** A complete clean refusal under `scope` that set no cookie: it handed nothing over and changed no state. */
   readonly refusal: (f: FactExchange, scope: 'denied_or_not_found' | 'client_rejection') => boolean
   readonly planes: (f: FactExchange) => ExchangeValuePlanes
+  /** R8: the request's framing header readings that stay presented. */
+  readonly framing: (f: FactExchange) => RequestFraming
   readonly hay: (issuer: FactExchange) => IssuerHay
   readonly controlCoordinates: (control: FactExchange) => ReadonlySet<string>
   /** R3: every token the exchange presented on a whole request (no carrier subtracted); `null` when not whole. */
@@ -238,6 +356,7 @@ function memo<T>(read: (f: FactExchange) => T): (f: FactExchange) => T {
 
 function sealRun(view: FactCustodyView, probe: FactExchange, axis: UnstampedAxis): FlowRun {
   const planes = memo(f => exchangeValuePlanes(view, f))
+  const framing = memo(f => requestFraming(view, f))
   return {
     probe,
     follows: (a, b) => {
@@ -250,6 +369,7 @@ function sealRun(view: FactCustodyView, probe: FactExchange, axis: UnstampedAxis
       (f.responseHeaders['set-cookie'] ?? '') === '' &&
       mintedHmacsOf(f).length === 0,
     planes,
+    framing,
     hay: memo(f => {
       const response = planes(f).response
       const values = response.values
@@ -260,9 +380,11 @@ function sealRun(view: FactCustodyView, probe: FactExchange, axis: UnstampedAxis
       }
     }),
     // A control is not the prober: none of its carriers is ever subtracted.
-    controlCoordinates: memo(c => new Set((presented(planes(c), new Set()) ?? []).map(coordinate))),
+    controlCoordinates: memo(
+      c => new Set((presented(planes(c), framing(c), new Set()) ?? []).map(coordinate)),
+    ),
     presentedTokens: memo(f => {
-      const tokens = presented(planes(f), new Set())
+      const tokens = presented(planes(f), framing(f), new Set())
       return tokens === null ? null : new Set(tokens.map(t => t.token))
     }),
   }
@@ -272,9 +394,10 @@ function sealRun(view: FactCustodyView, probe: FactExchange, axis: UnstampedAxis
 type SubjectDrop = (v: WirePlaneValue, token: string) => boolean
 const NO_DROP: SubjectDrop = () => false
 
-/** The request's presented tokens minus the subtracted `carriers` (`null`: the request is not whole). */
+/** The request's presented tokens minus R8 framing and the subtracted `carriers` (`null`: the request is not whole). */
 function presented(
   planes: ExchangeValuePlanes,
+  framing: RequestFraming,
   carriers: ReadonlySet<string>,
   drop: SubjectDrop = NO_DROP,
 ): readonly Presented[] | null {
@@ -282,8 +405,9 @@ function presented(
   const out = new Map<string, Presented>()
   for (const v of planes.request.values) {
     if (v.role === 'raw' || carriers.has(carrierAt(v.plane, v.key))) continue
+    const kept = v.plane === 'request_header' ? framing.get(v.key) : undefined
     for (const token of isCredentialCarrier(v) ? [v.value] : tokenReadings(v.value)) {
-      if (drop(v, token)) continue
+      if ((kept !== undefined && !kept.has(token)) || drop(v, token)) continue
       const t = { plane: v.plane, key: v.key, token }
       const at = coordinate(t)
       out.set(at, { ...t, asKey: (out.get(at)?.asKey ?? true) && v.role === 'key' })
@@ -356,6 +480,20 @@ function anchorPathPrefix(hop: FactExchange, anchor: FactExchange): ReadonlySet<
   return out
 }
 
+/**
+ * R2 b': every raw and decoded segment reading of the anchor's own request path, minus the probed object ids (those
+ * leave a hop's path only prefix-aligned, {@link anchorPathPrefix}). Read off the wire path itself.
+ */
+function anchorPathSegments(
+  planes: ExchangeValuePlanes,
+  probedObjectIds: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const v of planes.request.values)
+    if (v.plane === 'path' && !probedObjectIds.has(v.value)) out.add(v.value)
+  return out
+}
+
 /** Every exact decoded value of an exchange's whole sides (a blind side credits none: exemption polarity). */
 function wholeValues(planes: ExchangeValuePlanes): ReadonlySet<string> {
   const out = new Set<string>()
@@ -402,12 +540,18 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
           const carried = wholeValues(run.planes(anchor))
           return new Set([...subject.probedObjectIds].filter(v => carried.has(v)))
         })()
+  const anchorSegments =
+    anchor === null
+      ? new Set<string>()
+      : anchorPathSegments(run.planes(anchor), subject.probedObjectIds)
   const dropOf = (hop: FactExchange): SubjectDrop => {
     if (anchor === null) return NO_DROP
     const prefix = anchorPathPrefix(hop, anchor)
+    const segments = hop.origin === anchor.origin ? anchorSegments : new Set<string>()
     const ids = hop === probe ? anchorIds : new Set<string>()
     return (v, token) =>
-      (v.plane === 'path' && prefix.has(v.key)) || (SUBJECT_PLANES.has(v.plane) && ids.has(token))
+      (v.plane === 'path' && (prefix.has(v.key) || segments.has(token))) ||
+      (SUBJECT_PLANES.has(v.plane) && ids.has(token))
   }
   // R3: whoever may have presented a token before an issuer acted (the cone and the credential-less jar).
   const presenters = [...cone, ...others.filter(f => credentialLess(f) && !cone.includes(f))]
@@ -423,7 +567,12 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
     },
   }
   for (const hop of cone) {
-    const tokens = presented(run.planes(hop), vaultCarriers(input, hop, foreign), dropOf(hop))
+    const tokens = presented(
+      run.planes(hop),
+      run.framing(hop),
+      vaultCarriers(input, hop, foreign),
+      dropOf(hop),
+    )
     const discharged = (token: string, issuer: FactExchange): boolean =>
       knownBefore(token, issuer) || publicBeforeIssue(reads, token, hop, issuers)
     const veto = hopVeto(run, hop, tokens, issuers, controls, discharged)

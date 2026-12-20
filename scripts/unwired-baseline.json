@@ -53,6 +53,7 @@
     "src/server/kernel/causal/handle-flow-discharges.ts::publicBeforeIssue",
     "src/server/kernel/causal/handle-flow.ts::traceCausalHandleFlow",
     "src/server/kernel/causal/run-grant-isolation.ts::evaluateRunGrantIsolation",
+    "src/server/kernel/causal/wire-value-planes.ts::codecNamedMediaType",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
@@ -243,6 +244,12 @@
     {
       "key": "src/server/kernel/causal/run-grant-isolation.ts::evaluateRunGrantIsolation",
       "owner": "pgi-w1-unified-isolation-compose",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/wire-value-planes.ts::codecNamedMediaType",
+      "owner": "pgi-w16-handle-flow-r8-framing",
       "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
       "expires": "2027-01-31"
     },
