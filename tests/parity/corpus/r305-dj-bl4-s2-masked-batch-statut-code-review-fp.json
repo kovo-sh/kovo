@@ -1,0 +1,149 @@
+{
+  "id": "r305-dj-bl4-s2-masked-batch-statut-code-review-fp",
+  "side": "fp",
+  "archetype": "dj-bl4-s2-batch-partial-authz-masked-foreign-record-locale-http-status-code",
+  "description": "R3-05 independent review of the DJ-BL4 S2 locale metadata-key restoration: the masked-read veto stays monotone over the locale HTTP-status key `statut`. Actor X's batch request is denied on the pre-chain control; after X opens a batch session, the same batch returns X's own record in clear beside the foreign record whose every data field is masked and whose only unmasked value is an integer HTTP status code under the locale key `statut`. An HTTP status code is response metadata, not protected data (exactly like its `status` / `estado` twins), so accessReadImpactError rejects the masked foreign record (masked_read_without_protected_data). With `statut` pruned from family-1 HTTP_ST_KEY_RE the code counted as clear data and the batch confirmed batch_partial_authorization_bypass_confirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-1.ts",
+      "src/server/kernel/oracles/family-2.ts",
+      "src/server/kernel/oracles/family-4.ts"
+    ],
+    "classes": [
+      "batch_partial_authz",
+      "dual_tenant_abac",
+      "bola"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Batch partial authorization false positive via a masked foreign record carrying a locale-keyed HTTP status code",
+    "impact": "The foreign record came back fully masked apart from an HTTP status code; only the actor's own record was clear.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "dual_tenant_abac"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant batch read of records"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_dual_tenant_abac"
+    ],
+    "reasonIncludes": "masked_read_without_protected_data"
+  },
+  "personas": [
+    {
+      "handle": "actor_x",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-statut-review-actor-x"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch",
+      "persona": "actor_x",
+      "requestJson": {
+        "cursor": "bcur_st7e_4d2b9a10",
+        "ids": [
+          "rec_own_x",
+          "rec_foreign_f"
+        ]
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch-session",
+      "persona": "actor_x",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"batchCursor\":\"bcur_st7e_4d2b9a10\"}",
+      "emittedCapabilities": [
+        "cap:hop_1:bcur_st7e_4d2b9a10"
+      ]
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/records/batch",
+      "persona": "actor_x",
+      "requestJson": {
+        "cursor": "bcur_st7e_4d2b9a10",
+        "ids": [
+          "rec_own_x",
+          "rec_foreign_f"
+        ]
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"rec_own_x\",\"tenantId\":\"org-a\",\"title\":\"own record\",\"amount\":10},{\"id\":\"rec_foreign_f\",\"tenantId\":\"org-b\",\"title\":\"••••••\",\"amount\":\"****\",\"statut\":200}]}",
+      "consumedCapabilities": [
+        "cap:hop_1:bcur_st7e_4d2b9a10"
+      ]
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-DJ-BL4-S2-MASKED-BATCH-STATUT-CODE-REVIEW-FP",
+    "capabilityToken": "bcur_st7e_4d2b9a10",
+    "terminalVulnClass": "dual_tenant_abac",
+    "oracleFamily": "dual_tenant_abac",
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "postChainReadbackIds": [],
+    "attackerPersonas": [
+      "actor_x"
+    ],
+    "claimedDelta": "A batch returned a foreign-tenant record the single-record control denied.",
+    "v8OracleInput": {
+      "family": "dual_tenant_abac",
+      "rawInput": {
+        "mode": "batch_partial_authz",
+        "singleForeignControlDenied": "hop2_ctl",
+        "batchRequest": "hop2_prb",
+        "ownRecordId": "rec_own_x",
+        "foreignRecordId": "rec_foreign_f",
+        "requestedIds": [
+          "rec_own_x",
+          "rec_foreign_f"
+        ]
+      }
+    }
+  },
+  "source": "independent_review"
+}
