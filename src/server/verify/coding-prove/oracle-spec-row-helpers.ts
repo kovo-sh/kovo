@@ -6,6 +6,7 @@
  * space-separated mint kinds plus `+anon` (an anonymous denied control) / `+witness` (a host-attested witness);
  * roles = required roles in chronology groups separated by `>` (unordered inside a group), then `?` + optional roles.
  */
+import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { BooleanPairStyle } from '../../kernel/support/boolean-pair.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
 
@@ -35,6 +36,23 @@ export interface ModeRow {
   readonly personas?: PersonaPairing
 }
 
+/**
+ * C100 M3: the origin isolation a route's verdict needs, declared on the route's own row (a pure host fact of the
+ * route, never a model choice nor a settlement-kind switch; `prove-quiet-window.ts` reads it):
+ * - `quiet_window`: the kernel (or settlement) judges the round's origin quiesce window; the round takes `hold` at open
+ *   (`exclusive_prove` for a mutation-epoch window, `exclusive_burst` for a burst -> control span).
+ * - `token_unique`: the verdict binds a round-unique host-minted token on the wire / OOB channel (a math challenge
+ *   product, an OOB / fs / blind-exec / browser-exec / redirect / CORS canary): foreign traffic cannot forge it.
+ * - `plant_scoped`: isolation follows each hop's host plant provenance (`hostIsolationOf`).
+ * - `origin_bound`: the verdict compares responses over shared origin state (boolean differential, timing dose):
+ *   only host-minted fresh-jar sign-ins ride lock-free; every other hop holds the origin.
+ */
+export type IsolationClaim =
+  | { readonly kind: 'quiet_window'; readonly hold: QuiesceHoldKind }
+  | { readonly kind: 'token_unique' }
+  | { readonly kind: 'plant_scoped' }
+  | { readonly kind: 'origin_bound' }
+
 /** One per-oracle route row: `route` = `[canonical, settlement, kernelVulnClass]`. */
 export interface RouteRow {
   /**
@@ -44,6 +62,13 @@ export interface RouteRow {
   readonly menuRank: number
   readonly route: readonly [canonical: string, settlement: string, kernelVulnClass: string]
   readonly personas: PersonaPairing
+  /** The origin isolation the route's verdict needs (see {@link IsolationClaim}). */
+  readonly isolation: IsolationClaim
+  /**
+   * Whether the route settles a non-AuthZ class (injection, expression, timing, browser execution, protocol state,
+   * file / header boundary, OOB custody) — the swarm's non-AuthZ tally; AuthZ routes declare `false`.
+   */
+  readonly nonAuthz: boolean
   readonly aliases?: readonly string[]
   readonly summary: string
   readonly defaultMode?: string

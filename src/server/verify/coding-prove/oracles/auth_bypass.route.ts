@@ -2,4 +2,9 @@
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 
-export const spec: RouteRow = { ...AUTHZ_ROUTE_ROWS.auth_bypass, menuRank: 230 }
+export const spec: RouteRow = {
+  ...AUTHZ_ROUTE_ROWS.auth_bypass,
+  menuRank: 230,
+  isolation: { kind: 'plant_scoped' },
+  nonAuthz: false,
+}

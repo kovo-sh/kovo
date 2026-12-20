@@ -6,6 +6,8 @@
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 
 export const spec: RouteRow = {
+  isolation: { kind: 'plant_scoped' },
+  nonAuthz: false,
   menuRank: 256,
   personas: 'any',
   route: ['browser_clickjacking', 'terminal', 'clickjacking'],

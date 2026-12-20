@@ -2,4 +2,9 @@
 import { AUTHZ_ROUTE_ROWS } from '../oracle-spec-authz-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 
-export const spec: RouteRow = { ...AUTHZ_ROUTE_ROWS.cross_tenant_read, menuRank: 10 }
+export const spec: RouteRow = {
+  ...AUTHZ_ROUTE_ROWS.cross_tenant_read,
+  menuRank: 10,
+  isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
+  nonAuthz: false,
+}

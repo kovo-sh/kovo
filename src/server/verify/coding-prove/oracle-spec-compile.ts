@@ -5,6 +5,7 @@
  */
 import { personaPreamble, type PersonaPairing } from './oracle-spec-persona-preamble.ts'
 import type {
+  IsolationClaim,
   ModeRow,
   OracleModeSyntax,
   OracleParamSpec,
@@ -63,6 +64,10 @@ export interface RouteOracleSpec {
   readonly settlement: ProveSettlementKind
   /** Route persona pairing: `cross_tenant` needs two attested tenants (Run facts flags it on single-tenant runs). */
   readonly personas: PersonaPairing
+  /** The origin isolation the route's verdict needs (its row's declaration; `prove-quiet-window.ts` reads it). */
+  readonly isolation: IsolationClaim
+  /** Whether the route settles a non-AuthZ class (its row's declaration; `routeSettlesNonAuthz` reads it). */
+  readonly nonAuthz: boolean
   /** Script-mode default when the caller omits `mode`. */
   readonly defaultMode?: string
   /** Kernel single-hop vulnClass used when the oracle name itself has no kernel spec. */
@@ -166,7 +171,7 @@ export function compileRouteRow(
   row: RouteRow,
   isPremiseMint: PremiseMintGuard,
 ): RouteOracleSpec {
-  const { route, modes, aliases = [], menuRank: _rank, personas, ...rest } = row
+  const { route, modes, aliases = [], menuRank: _rank, personas, isolation, ...rest } = row
   const [canonicalName, settlement, kernelVulnClass] = route
   const kind = SETTLEMENT_KINDS.find(k => k === settlement)
   if (!kind || words(route.join(' ')).length !== route.length)
@@ -181,6 +186,7 @@ export function compileRouteRow(
   return Object.freeze({
     ...rest,
     personas,
+    isolation: Object.freeze({ ...isolation }),
     kind: 'route',
     canonicalName,
     settlement: kind,

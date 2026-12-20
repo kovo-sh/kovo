@@ -2,4 +2,9 @@
 import { FORCED_SESSION_INVALIDATION_ROW } from '../oracle-spec-session-lifecycle-rows.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 
-export const spec: RouteRow = { ...FORCED_SESSION_INVALIDATION_ROW, menuRank: 190 }
+export const spec: RouteRow = {
+  ...FORCED_SESSION_INVALIDATION_ROW,
+  menuRank: 190,
+  isolation: { kind: 'plant_scoped' },
+  nonAuthz: true,
+}

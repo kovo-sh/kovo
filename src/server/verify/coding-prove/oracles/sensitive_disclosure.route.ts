@@ -2,6 +2,8 @@
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 
 export const spec: RouteRow = {
+  isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
+  nonAuthz: false,
   menuRank: 70,
   personas: 'same_tenant',
   route: ['sensitive_disclosure', 'field_scope_rls', 'info_disclosure'],

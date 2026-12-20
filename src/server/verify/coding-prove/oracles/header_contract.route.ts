@@ -4,6 +4,8 @@ import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 const HEADER_ALIASES = { variant: ['probe'], control: ['benignControl'] }
 
 export const spec: RouteRow = {
+  isolation: { kind: 'token_unique' },
+  nonAuthz: true,
   menuRank: 130,
   personas: 'any',
   route: ['header_contract', 'header_contract', 'open_redirect'],

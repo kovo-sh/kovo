@@ -25,12 +25,12 @@
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import { assertNever } from '../../run-status.ts'
 import type { BoundKernel } from '../../kernel/index.ts'
-import type { ProveSettlementKind } from './oracle-spec-compile.ts'
+import type { IsolationClaim } from './oracle-spec-row-helpers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { TappedTenancyEvaluation } from './prove-settlement-tenancy-tap.ts'
 import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { resolveOracleRoute, type ProveOracleRoute } from './prove-oracle-routing.ts'
+import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import {
   proveOriginQuiesceWindow,
@@ -46,65 +46,14 @@ import { ProveHttpTransportError } from './prove-transport-error.ts'
 export const QUIET_WINDOW_RACE_REJECT = 'foreign_mutations_in_window'
 
 /**
- * The `missing_authentication`-kind route whose settlement (`oracles/anti-abuse-parity.variant.ts`) window-guards its burst ->
- * control span against ANY foreign target-origin exchange (`foreign_exchange_in_burst_window`).
+ * The quiet-window hold a proof round of `oracle` takes at round open (`null`: none; unroutable oracles never do):
+ * the route row's declared `quiet_window` isolation ({@link IsolationClaim}; e.g. the mutation-epoch window
+ * settlements an `exclusive_prove` hold, the anti-abuse burst an all-traffic `exclusive_burst` hold).
  */
-const ANTI_ABUSE_PARITY_ROUTE = 'anti_abuse_parity'
-
-/**
- * The exclusive target-origin hold a route's settlement needs for its whole round (`null` = no quiet window): the
- * mutation-epoch window settlements take a standard `exclusive_prove` hold, the anti-abuse burst an all-traffic
- * `exclusive_burst` hold; plain CWE-306 `missing_authentication` rounds stay unleased at round open.
- */
-function routeQuietWindowHold(route: ProveOracleRoute): QuiesceHoldKind | null {
-  const kind: ProveSettlementKind = route.settlement
-  switch (kind) {
-    case 'tenancy':
-    case 'intra_tenant_rbac':
-    // The kernel vetoes any committed mutation inside the mask window: no unrecorded write may land there.
-    case 'field_scope_rls':
-      return 'exclusive_prove'
-    case 'missing_authentication':
-      return route.canonical === ANTI_ABUSE_PARITY_ROUTE ? 'exclusive_burst' : null
-    case 'query_differential':
-    case 'compute_expr':
-    case 'file_boundary':
-    case 'auth_state_machine':
-    case 'header_contract':
-    case 'signed_url_upload_policy':
-    case 'egress_exfil':
-    case 'protocol_state':
-    case 'timing_dose':
-    case 'blind_exec_sentinel':
-    case 'browser_exec':
-    case 'terminal':
-      return null
-    default:
-      return assertNever(kind, 'ProveSettlementKind')
-  }
-}
-
-/** The quiet-window hold a proof round of `oracle` takes at round open (`null`: none; unroutable oracles never do). */
 export function quietWindowHoldOf(oracle: string): QuiesceHoldKind | null {
-  const route = resolveOracleRoute(oracle)
-  return route === null ? null : routeQuietWindowHold(route)
+  const claim = isolationClaimOf(oracle)
+  return claim.kind === 'quiet_window' ? claim.hold : null
 }
-
-/**
- * C100 M3: what a round's DECLARED oracle (its claim) alone says about the origin isolation its verdict needs — a pure
- * host function of the route table, never a model choice:
- * - `quiet_window`: the kernel (or settlement) judges the round's origin quiesce window ({@link quietWindowHoldOf}).
- * - `token_unique`: the verdict binds a round-unique host-minted token on the wire / OOB channel (a math challenge
- *   product, an OOB / fs / blind-exec / browser-exec / redirect / CORS canary): foreign traffic cannot forge it.
- * - `plant_scoped`: isolation follows each hop's host plant provenance ({@link hostIsolationOf}).
- * - `origin_bound`: the verdict compares responses over shared origin state (boolean differential, timing dose, an
- *   unroutable claim): only host-minted fresh-jar sign-ins ride lock-free; every other hop holds the origin.
- */
-export type IsolationClaim =
-  | { readonly kind: 'quiet_window'; readonly hold: QuiesceHoldKind }
-  | { readonly kind: 'token_unique' }
-  | { readonly kind: 'plant_scoped' }
-  | { readonly kind: 'origin_bound' }
 
 /** One hop's host plant provenance (computed from host mint / jar state at admission, never model-supplied). */
 export type HopPlantProvenance =
@@ -168,51 +117,16 @@ export type RoundIsolation =
   | { readonly phase: 'proving'; readonly claim: IsolationClaim }
   | { readonly phase: 'settled' }
 
-const TOKEN_UNIQUE: IsolationClaim = Object.freeze({ kind: 'token_unique' })
-const PLANT_SCOPED: IsolationClaim = Object.freeze({ kind: 'plant_scoped' })
 const ORIGIN_BOUND: IsolationClaim = Object.freeze({ kind: 'origin_bound' })
 
-/** The route's isolation claim (see {@link IsolationClaim}); exhaustive over every settlement kind. */
-function routeIsolationClaim(route: ProveOracleRoute): IsolationClaim {
-  const hold = routeQuietWindowHold(route)
-  if (hold !== null) return { kind: 'quiet_window', hold }
-  const kind: ProveSettlementKind = route.settlement
-  switch (kind) {
-    case 'compute_expr':
-    case 'egress_exfil':
-    case 'blind_exec_sentinel':
-    case 'file_boundary':
-    case 'browser_exec':
-    case 'header_contract':
-      return TOKEN_UNIQUE
-    case 'terminal':
-      // The terminal OOB custody class settles only on a host-minted OOB canary hit; any other terminal claim does not.
-      return route.kernelVulnClass === OOB_KERNEL_CLASS ? TOKEN_UNIQUE : PLANT_SCOPED
-    case 'auth_state_machine':
-    case 'protocol_state':
-    case 'signed_url_upload_policy':
-    case 'missing_authentication':
-      return PLANT_SCOPED
-    case 'query_differential':
-    case 'timing_dose':
-      return ORIGIN_BOUND
-    case 'tenancy':
-    case 'intra_tenant_rbac':
-    case 'field_scope_rls':
-      // Unreachable: these routes always declare a quiet-window hold (returned above); fail toward the held origin.
-      return ORIGIN_BOUND
-    default:
-      return assertNever(kind, 'ProveSettlementKind')
-  }
-}
-
-/** The kernel vuln class of the terminal OOB custody route (its verdict needs a host-minted OOB canary callback). */
-const OOB_KERNEL_CLASS = 'oob'
-
-/** The isolation claim of a proof round of `oracle` (an unroutable oracle is `origin_bound`: it holds the origin). */
+/**
+ * C100 M3: what a round's DECLARED oracle (its claim) alone says about the origin isolation its verdict needs — the
+ * route row's own `isolation` declaration ({@link IsolationClaim}), never a model choice; an unroutable oracle is
+ * `origin_bound` (it holds the origin).
+ */
 export function isolationClaimOf(oracle: string): IsolationClaim {
   const route = resolveOracleRoute(oracle)
-  return route === null ? ORIGIN_BOUND : routeIsolationClaim(route)
+  return route === null ? ORIGIN_BOUND : route.spec.isolation
 }
 
 /**

@@ -3,6 +3,8 @@ import { STORED_COMPUTE_EXPR_MODE } from '../oracle-spec-recipe-copy.ts'
 import type { ModeRow, RouteRow } from '../oracle-spec-row-helpers.ts'
 
 export const spec: RouteRow = {
+  isolation: { kind: 'token_unique' },
+  nonAuthz: true,
   menuRank: 90,
   personas: 'any',
   route: ['compute_expr', 'compute_expr', 'ssti'],

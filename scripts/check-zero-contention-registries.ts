@@ -11,6 +11,19 @@
  *     (`oracles/<kind>.settle.ts`), a new oracle family its own per-oracle module (`oracles/<id>/{spec,settle}.ts`);
  *     re-declaring the anchor fails.
  *
+ * Retired anchors are searched across the WHOLE tree (`src/`, `tests/`, `scripts/`, `worker/`), case- and
+ * underscore-insensitively by name containment (`zero-contention-tree-scan.mts`), so moving a hub to another file or
+ * renaming it (`SETTLEMENT_ARMS`, `settlementArmsTable`) still fails closed; `file` names the hub's retired home.
+ *
+ * Route-identity branch ratchets (`switch_case_arms`, `canonical_literal_branch`; `zero-contention-tree-scan.mts`): a
+ * `switch` arm or `===` / `!==` branch on WHICH route / settlement kind a round is serializes every oracle lane on one
+ * file; a route's behavior lives on its own row (`oracles/<canonical>.route.ts`, e.g. `isolation` / `nonAuthz`). Each
+ * file under `src/` is held at its frozen `ROUTE_BRANCH_DEBT` count (`scripts/lib/zero-contention-ceilings.mts`), every
+ * other file at 0 (one self-identity guard in a per-sub-route `oracles/**\/*.variant.ts`).
+ *
+ * Ceilings are shrink-only against `--base <ref>` too (`zero-contention-ceilings.mts`): both literal ceiling tables are
+ * parsed at the base; raising a ceiling or dropping a registry fails closed, and every table entry must stay literal.
+ *
  * NO-SCRIPT-BLOAT allowlists are frozen shrink-only too (array literals): the standalone `scripts/check-*` set, the
  * `scripts/*-baseline.json` set, the `ts.createProgram` TypeChecker bedrock and the pinned AST debt in
  * `scripts/static-invariants/no-script-bloat.mts`, and the spawn-ceiling debt in
@@ -18,8 +31,8 @@
  *
  * Entries are counted structurally with the TypeScript parser: object-literal properties, plus the array elements
  * of an `...Object.fromEntries([ids].map(...))` spread; array-literal elements for an `array_literal_elements`
- * registry; declarations of the anchor for an `absent_anchor` registry (ceiling 0: a retired hub stays deleted). Any other
- * entry shape fails closed (it cannot be counted).
+ * registry; tree-wide declarations of the anchor for an `absent_anchor` registry (ceiling 0: a retired hub stays
+ * deleted). Any other entry shape fails closed (it cannot be counted).
  * Shrinking below a ceiling passes and prints a hint to lower the ceiling in the same diff.
  *
  * Legacy-oracle freeze (`scripts/legacy-oracle-freeze.json`): legacy oracle files superseded by a C95 causal
@@ -38,12 +51,25 @@
  * Exit 0 at/below every ceiling, 1 over a ceiling, on an uncountable shape, or when a file cannot be read.
  *   node scripts/check-zero-contention-registries.ts [--root <repo dir>] [--base <git ref>] [--json]
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { checkTpScenarios } from './check-tp-scenarios.ts'
+import {
+  ceilingDiffOk,
+  diffCeilingsAgainstBase,
+  formatCeilingDiff,
+  git,
+  ROUTE_BRANCH_DEBT,
+} from './lib/zero-contention-ceilings.mts'
+import {
+  implicitBranchCeiling,
+  ROUTE_BRANCH_KINDS,
+  scanZeroContentionTree,
+  type RouteBranchKind,
+  type TreeScan,
+} from './lib/zero-contention-tree-scan.mts'
 import {
   checkZeroContentionKinds,
   formatZeroContentionKind,
@@ -52,21 +78,36 @@ import {
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-type RegistryKind = 'object_literal_entries' | 'array_literal_elements' | 'absent_anchor'
+type AnchoredKind = 'object_literal_entries' | 'array_literal_elements' | 'absent_anchor'
+type RegistryKind = AnchoredKind | RouteBranchKind
 
-interface RegistrySpec {
-  readonly id: string
-  readonly file: string
-  readonly kind: RegistryKind
-  /** Variable name of the object literal (entries), array literal (elements) or retired hub (`absent_anchor`). */
-  readonly anchor: string
-  /** Committed shrink-only ceiling: the exact count on main when the ratchet landed. */
-  readonly ceiling: number
-  readonly remediation: string
-}
+type RegistrySpec =
+  | {
+      readonly id: string
+      readonly file: string
+      readonly kind: AnchoredKind
+      /** Variable name of the object literal (entries), array literal (elements) or retired hub (`absent_anchor`). */
+      readonly anchor: string
+      /** Committed shrink-only ceiling: the exact count on main when the ratchet landed. */
+      readonly ceiling: number
+      readonly remediation: string
+    }
+  | {
+      readonly id: string
+      readonly file: string
+      /** A route-identity branch ratchet over `file` (`ROUTE_BRANCH_DEBT`, or the implicit ceiling of a new file). */
+      readonly kind: RouteBranchKind
+      readonly ceiling: number
+      readonly remediation: string
+    }
 
 /** The parity pin harness whose retired per-case pin tables stay deleted. */
 const PARITY_PIN_TEST = 'tests/kernel-parity-pin.test.ts'
+/** The NO-SCRIPT-BLOAT plugin whose allowlists are frozen shrink-only. */
+const NO_SCRIPT_BLOAT = 'scripts/static-invariants/no-script-bloat.mts'
+const ROUTE_BRANCH_REMEDIATION =
+  'declare the route behavior on its own row (oracles/<canonical>.route.ts, e.g. `isolation` / `nonAuthz`) or its ' +
+  'per-item module instead of branching on a route canonical / settlement kind'
 
 const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
   {
@@ -101,56 +142,53 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
       '<name>.variant.ts) or a per-oracle module (oracles/<id>/{spec,settle}.ts), then ' +
       '`node scripts/gen-oracle-module-index.mts --write`, instead of a prove-host arm table',
   },
-  ...noScriptBloatAllowlists(),
+  // NO-SCRIPT-BLOAT shrink-only allowlists (each ceiling: the exact count when the lock landed).
+  {
+    id: 'standalone-check-scripts',
+    file: NO_SCRIPT_BLOAT,
+    kind: 'array_literal_elements',
+    anchor: 'STANDALONE_CHECK_SCRIPTS',
+    ceiling: 70,
+    remediation: 'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
+  },
+  {
+    id: 'baseline-jsons',
+    file: NO_SCRIPT_BLOAT,
+    kind: 'array_literal_elements',
+    anchor: 'BASELINE_JSONS',
+    ceiling: 26,
+    remediation: 'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json',
+  },
+  {
+    id: 'typechecker-bedrock',
+    file: NO_SCRIPT_BLOAT,
+    kind: 'array_literal_elements',
+    anchor: 'TYPECHECKER_BEDROCK',
+    ceiling: 4,
+    remediation: 'reuse the shared per-tree program (StaticCheckContext.programs) instead of a new ts.createProgram',
+  },
+  {
+    id: 'script-ast-debt',
+    file: NO_SCRIPT_BLOAT,
+    kind: 'array_literal_elements',
+    anchor: 'AST_DEBT',
+    ceiling: 4,
+    remediation: 'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt',
+  },
+  {
+    id: 'spawn-ceiling-debt',
+    file: 'scripts/lib/static-check-spawn-meter.mts',
+    kind: 'array_literal_elements',
+    anchor: 'SPAWN_CEILING_DEBT',
+    ceiling: 9,
+    remediation: 'batch per-commit / per-file child processes into one call instead of exempting the check',
+  },
 ]
-
-/** NO-SCRIPT-BLOAT shrink-only allowlists (each ceiling: the exact count when the lock landed). */
-function noScriptBloatAllowlists(): RegistrySpec[] {
-  const plugin = 'scripts/static-invariants/no-script-bloat.mts'
-  const list = (id: string, file: string, anchor: string, ceiling: number, remediation: string) =>
-    ({ id, file, kind: 'array_literal_elements', anchor, ceiling, remediation }) as const
-  return [
-    list(
-      'standalone-check-scripts',
-      plugin,
-      'STANDALONE_CHECK_SCRIPTS',
-      70,
-      'add a small plugin rule in scripts/static-invariants/*.mts instead of a new standalone scripts/check-* script',
-    ),
-    list(
-      'baseline-jsons',
-      plugin,
-      'BASELINE_JSONS',
-      26,
-      'pin the ratchet structurally (per-item fixtures or a static-invariants plugin) instead of a new *-baseline.json',
-    ),
-    list(
-      'typechecker-bedrock',
-      plugin,
-      'TYPECHECKER_BEDROCK',
-      4,
-      'reuse the shared per-tree program (StaticCheckContext.programs) instead of a new ts.createProgram',
-    ),
-    list(
-      'script-ast-debt',
-      plugin,
-      'AST_DEBT',
-      4,
-      'batch the spawn / precompile the RegExp / read ctx instead of pinning new AST debt',
-    ),
-    list(
-      'spawn-ceiling-debt',
-      'scripts/lib/static-check-spawn-meter.mts',
-      'SPAWN_CEILING_DEBT',
-      9,
-      'batch per-commit / per-file child processes into one call instead of exempting the check',
-    ),
-  ]
-}
 
 type RegistryReport =
   | {
       readonly id: string
+      readonly kind: RegistryKind
       readonly file: string
       readonly status: 'ok'
       readonly count: number
@@ -158,6 +196,7 @@ type RegistryReport =
     }
   | {
       readonly id: string
+      readonly kind: RegistryKind
       readonly file: string
       readonly status: 'over_ceiling'
       readonly count: number
@@ -166,6 +205,7 @@ type RegistryReport =
     }
   | {
       readonly id: string
+      readonly kind: RegistryKind
       readonly file: string
       readonly status: 'uncountable'
       readonly ceiling: number
@@ -265,23 +305,41 @@ function countArrayLiteralElements(sf: ts.SourceFile, name: string): CountOutcom
   return { kind: 'counted', count: init.elements.length }
 }
 
-/** Declarations of a retired hub's anchor (any binding kind): 0 while it stays deleted. */
-function countAnchorDeclarations(sf: ts.SourceFile, name: string): CountOutcome {
-  const named = (n: ts.Node): boolean =>
-    (ts.isVariableDeclaration(n) ||
-      ts.isFunctionDeclaration(n) ||
-      ts.isClassDeclaration(n) ||
-      ts.isParameter(n)) &&
-    n.name !== undefined &&
-    ts.isIdentifier(n.name) &&
-    n.name.text === name
-  return { kind: 'counted', count: findNode(sf, (n): n is ts.Node => named(n)).length }
+/** Route-identity branch specs: every `ROUTE_BRANCH_DEBT` tuple at its frozen ceiling. */
+function routeBranchSpecs(): RegistrySpec[] {
+  return ROUTE_BRANCH_DEBT.map(([file, kind, ceiling]) => ({
+    id: `${kind}:${file}`,
+    file,
+    kind,
+    ceiling,
+    remediation: ROUTE_BRANCH_REMEDIATION,
+  }))
 }
 
-function countRegistry(spec: RegistrySpec, sf: ts.SourceFile): CountOutcome {
+const isBranchKind = (k: RegistryKind): k is RouteBranchKind =>
+  (ROUTE_BRANCH_KINDS as readonly string[]).includes(k)
+
+/** Count one registry: anchored kinds parse their file; anchors and branches read the one tree scan. */
+function countRegistry(root: string, spec: RegistrySpec, scan: TreeScan): CountOutcome {
+  if (scan.kind === 'invalid') return { kind: 'uncountable', error: scan.error }
+  if (isBranchKind(spec.kind)) {
+    const kind = spec.kind
+    const sites = (scan.branches.get(spec.file) ?? []).filter(s => s.kind === kind)
+    return { kind: 'counted', count: sites.length }
+  }
+  if (spec.kind === 'absent_anchor')
+    return { kind: 'counted', count: scan.anchors.get(spec.anchor)?.length ?? 0 }
+  let text: string
+  try {
+    text = readFileSync(join(root, spec.file), 'utf8')
+  } catch (err) {
+    return {
+      kind: 'uncountable',
+      error: `cannot read ${spec.file}: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+  const sf = ts.createSourceFile(spec.file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   switch (spec.kind) {
-    case 'absent_anchor':
-      return countAnchorDeclarations(sf, spec.anchor)
     case 'object_literal_entries':
       return countObjectLiteralEntries(sf, spec.anchor)
     case 'array_literal_elements':
@@ -293,25 +351,59 @@ function countRegistry(spec: RegistrySpec, sf: ts.SourceFile): CountOutcome {
   }
 }
 
+function overCeilingError(spec: RegistrySpec, count: number, scan: TreeScan): string {
+  if (scan.kind === 'invalid') return scan.error
+  if (spec.kind === 'absent_anchor') {
+    const where = (scan.anchors.get(spec.anchor) ?? []).map(s => `${s.file}:${s.line} ${s.name}`)
+    return (
+      `the retired hub \`${spec.anchor}\` is declared again (${count}x: ${where.join(', ')}); ` +
+      spec.remediation
+    )
+  }
+  if (isBranchKind(spec.kind)) {
+    const kind = spec.kind
+    const sites = (scan.branches.get(spec.file) ?? []).filter(s => s.kind === kind)
+    return (
+      `${spec.file}: ${count} ${kind} route-identity branch(es), over the shrink-only ceiling of ${spec.ceiling} ` +
+      `(${sites.map(s => `:${s.line} ${s.text}`).join('; ')}); ${spec.remediation}`
+    )
+  }
+  return (
+    `${spec.file}: ${spec.anchor} has ${count} entries, over the shrink-only ceiling of ` +
+    `${spec.ceiling}; ${spec.remediation}`
+  )
+}
+
+/** Every scanned file with route-identity branches no `ROUTE_BRANCH_DEBT` tuple pins (held at its implicit ceiling). */
+function unpinnedBranchSpecs(scan: TreeScan, pinned: readonly RegistrySpec[]): RegistrySpec[] {
+  if (scan.kind === 'invalid') return []
+  const keys = new Set(pinned.map(s => `${s.kind}:${s.file}`))
+  const out: RegistrySpec[] = []
+  for (const [file, sites] of scan.branches)
+    for (const kind of ROUTE_BRANCH_KINDS) {
+      const count = sites.filter(s => s.kind === kind).length
+      if (count > implicitBranchCeiling(file, kind) && !keys.has(`${kind}:${file}`))
+        out.push({
+          id: `${kind}:${file}`,
+          file,
+          kind,
+          ceiling: implicitBranchCeiling(file, kind),
+          remediation: ROUTE_BRANCH_REMEDIATION,
+        })
+    }
+  return out
+}
+
 /** Count every registry under `root` against its ceiling. Never throws on a missing/unparseable file. */
 function checkZeroContentionRegistries(
   root: string = REPO_ROOT,
-  specs: readonly RegistrySpec[] = ZERO_CONTENTION_REGISTRIES,
+  specs: readonly RegistrySpec[] = [...ZERO_CONTENTION_REGISTRIES, ...routeBranchSpecs()],
 ): RegistryReport[] {
-  return specs.map((spec): RegistryReport => {
-    const base = { id: spec.id, file: spec.file, ceiling: spec.ceiling }
-    let text: string
-    try {
-      text = readFileSync(join(root, spec.file), 'utf8')
-    } catch (err) {
-      return {
-        ...base,
-        status: 'uncountable',
-        error: `cannot read ${spec.file}: ${err instanceof Error ? err.message : String(err)}`,
-      }
-    }
-    const sf = ts.createSourceFile(spec.file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    const outcome = countRegistry(spec, sf)
+  const anchors = specs.flatMap(s => (s.kind === 'absent_anchor' ? [s.anchor] : []))
+  const scan = scanZeroContentionTree(root, anchors)
+  return [...specs, ...unpinnedBranchSpecs(scan, specs)].map((spec): RegistryReport => {
+    const base = { id: spec.id, kind: spec.kind, file: spec.file, ceiling: spec.ceiling }
+    const outcome = countRegistry(root, spec, scan)
     if (outcome.kind === 'uncountable')
       return { ...base, status: 'uncountable', error: `${spec.file}: ${outcome.error}` }
     if (outcome.count <= spec.ceiling) return { ...base, status: 'ok', count: outcome.count }
@@ -319,11 +411,7 @@ function checkZeroContentionRegistries(
       ...base,
       status: 'over_ceiling',
       count: outcome.count,
-      error:
-        spec.kind === 'absent_anchor'
-          ? `${spec.file}: the retired hub \`${spec.anchor}\` is declared again (${outcome.count}x); ${spec.remediation}`
-          : `${spec.file}: ${spec.anchor} has ${outcome.count} entries, over the shrink-only ceiling of ` +
-            `${spec.ceiling}; ${spec.remediation}`,
+      error: overCeilingError(spec, outcome.count, scan),
     }
   })
 }
@@ -454,15 +542,6 @@ function checkLegacyFile(root: string, entry: LegacyFreezeEntry): LegacyFileRepo
   }
 }
 
-function git(
-  root: string,
-  args: readonly string[],
-): { ok: boolean; stdout: string; stderr: string } {
-  const res = spawnSync('git', args, { cwd: root, encoding: 'utf8' })
-  const stderr = res.error ? res.error.message : res.stderr.trim()
-  return { ok: res.status === 0, stdout: res.stdout ?? '', stderr }
-}
-
 /** Shrink-only diff of the manifest against `base`: raising a ceiling or dropping a still-live file loosens it. */
 function diffManifestAgainstBase(
   root: string,
@@ -588,10 +667,11 @@ function formatLegacyFreeze(r: LegacyFreezeReport): string[] {
 function formatReport(r: RegistryReport): string {
   switch (r.status) {
     case 'ok': {
+      const table = isBranchKind(r.kind)
+        ? 'ROUTE_BRANCH_DEBT in scripts/lib/zero-contention-ceilings.mts (drop the tuple at 0)'
+        : 'scripts/check-zero-contention-registries.ts'
       const hint =
-        r.count < r.ceiling
-          ? ` (shrunk: lower the ${r.id} ceiling to ${r.count} in scripts/check-zero-contention-registries.ts)`
-          : ''
+        r.count < r.ceiling ? ` (shrunk: lower the ${r.id} ceiling to ${r.count} in ${table})` : ''
       return `  ok   ${r.id} ${r.count}/${r.ceiling} ${r.file}${hint}`
     }
     case 'over_ceiling':
@@ -603,6 +683,18 @@ function formatReport(r: RegistryReport): string {
       throw new Error(`unhandled report ${JSON.stringify(never)}`)
     }
   }
+}
+
+/** Every report line; branch-debt files exactly at their frozen ceiling fold into one summary line. */
+function formatReports(reports: readonly RegistryReport[]): string[] {
+  const atCeiling = (r: RegistryReport): boolean =>
+    isBranchKind(r.kind) && r.status === 'ok' && r.count === r.ceiling
+  const frozen = reports.filter(atCeiling)
+  const branches = frozen.reduce((sum, r) => sum + r.ceiling, 0)
+  return [
+    ...reports.filter(r => !atCeiling(r)).map(formatReport),
+    `  ok   route-branch-debt ${frozen.length} file(s) frozen at ${branches} route-identity branch(es)`,
+  ]
 }
 
 /** CLI entry; exported so `scripts/run-static-checks.ts` runs it in-process (returns the exit code, never exits). */
@@ -620,6 +712,8 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   const base = baseIdx >= 0 ? argv[baseIdx + 1]! : process.env.KOVO_GATE_BASE_REF?.trim() || null
   const reports = checkZeroContentionRegistries(root)
+  // Every ceiling is shrink-only vs the base (both literal ceiling tables of this checker's own tree).
+  const ceilingDiff = diffCeilingsAgainstBase(REPO_ROOT, root, base)
   const legacyOracleFreeze = checkLegacyOracleFreeze(root, base)
   const generatedIndexes = await checkZeroContentionKinds(root)
   // C103 TP scenario registry (R1-R4: layout, closed grammar, neutral substrates, active floor vs base).
@@ -629,14 +723,20 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   )
   const ok =
     reports.every(r => r.status === 'ok') &&
+    ceilingDiffOk(ceilingDiff) &&
     legacyFreezeOk(legacyOracleFreeze) &&
     generatedIndexes.every(zeroContentionKindOk) &&
     tpScenarios.kind === 'ok'
   const out = argv.includes('--json')
-    ? JSON.stringify({ ok, reports, generatedIndexes, legacyOracleFreeze, tpScenarios }, null, 2)
+    ? JSON.stringify(
+        { ok, reports, ceilingDiff, generatedIndexes, legacyOracleFreeze, tpScenarios },
+        null,
+        2,
+      )
     : [
         `zero-contention-registries ${ok ? 'PASS' : 'FAIL'}`,
-        ...reports.map(formatReport),
+        ...formatReports(reports),
+        ...formatCeilingDiff(ceilingDiff),
         ...generatedIndexes.flatMap(formatZeroContentionKind),
         ...formatLegacyFreeze(legacyOracleFreeze),
         ...(tpScenarios.kind === 'ok'

@@ -2,6 +2,8 @@
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 
 export const spec: RouteRow = {
+  isolation: { kind: 'plant_scoped' },
+  nonAuthz: false,
   menuRank: 250,
   personas: 'any',
   route: ['app_stated_limits', 'missing_authentication', 'auth_bypass'],
