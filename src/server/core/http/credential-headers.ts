@@ -10,6 +10,7 @@
  * - Never-credential deny-set: `NON_CREDENTIAL_SHAPING_HEADERS` / `isNonCredentialShapingHeader` (framing, routing,
  *   tenant / role / mode selectors) — an attestation can never promote one of these to a credential.
  */
+import { PROTOCOL_FRAMING_HEADERS } from '../../protocol/operation-ir.ts'
 
 /** RFC 7235 / RFC 6265 credential carriers (request + response side). */
 const RFC_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
@@ -65,7 +66,7 @@ export const ANTI_FORGERY_HEADER_NAMES: readonly string[] = Object.freeze([
 
 /**
  * Request-shaping headers that are NEVER principal credentials, whatever an attestation claims: HTTP framing and
- * content negotiation, origin / routing, framework action routing, method override, anti-forgery replay, and
+ * content negotiation, origin / routing, protocol framing (`PROTOCOL_FRAMING_HEADERS`), method override, anti-forgery replay, and
  * tenant / role / mode selectors. Exact lowercase wire names. The kernel filters broker attestations against this
  * set fail-closed (`kernel/support/request-credentials.ts`), so these names always stay request-shaping differences.
  */
@@ -94,9 +95,7 @@ export const NON_CREDENTIAL_SHAPING_HEADERS: ReadonlySet<string> = new Set([
   'x-http-method-override',
   'x-http-method',
   'x-method-override',
-  'next-action',
-  'next-url',
-  'rsc',
+  ...PROTOCOL_FRAMING_HEADERS,
   ...ANTI_FORGERY_HEADER_NAMES,
   'x-tenant',
   'x-tenant-id',

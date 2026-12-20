@@ -5,10 +5,13 @@
  * hop of a multi-profile pool fails while untried siblings sit in a transient cooldown, the turn sleeps (abortable,
  * bounded by the operator's run horizon) until the soonest sibling recovers and re-routes to it. A sibling recovering
  * past the horizon, a hard-failed (auth / quota) sibling, or a pool with no untried sibling fails the turn fast.
- * Mirrors the runtime `providerPool` sibling-cooldown wait (one behavior, both multi-profile loops).
+ * Mirrors the runtime `providerPool` sibling-cooldown wait (one behavior, both multi-profile loops), including its
+ * jittered wake spread (`spreadSiblingWakeMs`): parallel turns parked on one cooldown never re-hit it in one burst.
  */
 import timers from 'node:timers/promises' // read at call time (fake test timers reach it)
+import { defaultRuntimeEnv } from '../core/fx/runtime-env.ts'
 import type { HardFailedProfiles } from '../runtime/llm/pool-hard-failures.ts'
+import { spreadSiblingWakeMs } from '../runtime/llm/retry-backoff.ts'
 import type { Run, Store } from '../store.ts'
 import type { Option7TurnRequest } from './engine-contracts.ts'
 import type { ProviderCircuitBreakerRouter } from './provider-circuit-breaker.ts'
@@ -55,16 +58,22 @@ export async function awaitCoolingSibling<T extends { readonly id: string }>(
   }
   const horizonMs = input.horizon.remainingMs()
   if (soonestId === null || soonestMs > horizonMs) return null
+  const waitMs = spreadSiblingWakeMs({
+    waitMs: soonestMs,
+    budgetLeftMs: horizonMs,
+    random: defaultRuntimeEnv().random,
+  })
   try {
     input.storage.event(
       input.run.id,
       'v9.option7.provider_cooldown_wait',
-      `Option 7 v9 waiting ${soonestMs}ms for cooling profile ${soonestId} on ${req.asset.assetId} turn ${req.turn}.`,
+      `Option 7 v9 waiting ${waitMs}ms for cooling profile ${soonestId} on ${req.asset.assetId} turn ${req.turn}.`,
       {
         assetId: req.asset.assetId,
         turn: req.turn,
         profileId: soonestId,
-        waitMs: soonestMs,
+        waitMs,
+        cooldownRemainingMs: soonestMs,
         triedProfileIds: [...tried],
         coolingProfileIds: untried.map(p => p.id),
         horizonRemainingMs: horizonMs,
@@ -73,15 +82,15 @@ export async function awaitCoolingSibling<T extends { readonly id: string }>(
   } catch {
     /* telemetry is additive */
   }
-  if (soonestMs > 0) {
+  if (waitMs > 0) {
     const signal = AbortSignal.any(req.signal ? [input.signal, req.signal] : [input.signal])
     try {
-      await timers.setTimeout(soonestMs, undefined, { signal })
+      await timers.setTimeout(waitMs, undefined, { signal })
     } catch (err) {
       if (!(err instanceof Error && err.name === 'AbortError')) throw err
-      return { waitedMs: soonestMs, next: [] }
+      return { waitedMs: waitMs, next: [] }
     }
   }
   // An all-cooling re-route keeps its earliest-expiry order: the driver's next hop re-routes and keeps one of them.
-  return { waitedMs: soonestMs, next: circuit.orderCandidates(untried).ordered }
+  return { waitedMs: waitMs, next: circuit.orderCandidates(untried).ordered }
 }

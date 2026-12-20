@@ -11,7 +11,11 @@
  * and the registry is bounded (`MAX_TRACKED_RUN_PROVIDER_CIRCUITS`, oldest evicted) as an OOM backstop.
  */
 import { registerRunDisposer } from '../run-disposers.ts'
-import { ProviderCircuitBreakerRouter, type ProviderCircuitBreakerOptions } from './provider-circuit-breaker.ts'
+import {
+  ProviderCircuitBreakerRouter,
+  type ProviderCircuitBreakerOptions,
+  type ProviderCircuitRouterSnapshot,
+} from './provider-circuit-breaker.ts'
 
 /** OOM backstop on concurrently tracked runs (normal teardown goes through the run disposer). */
 export const MAX_TRACKED_RUN_PROVIDER_CIRCUITS = 256
@@ -40,4 +44,12 @@ export function runProviderCircuit(runId: string, options: ProviderCircuitBreake
   const router = new ProviderCircuitBreakerRouter({ ...ProviderCircuitBreakerRouter.RUN_SHARED_COOLDOWN_POLICY, ...options })
   runProviderCircuits.set(runId, router)
   return router
+}
+
+/**
+ * The run circuit's live health snapshot (per-profile state, trips, sticky hits / failovers, avoided retries). Read-only:
+ * it never creates a circuit, so a run that routed no live turn reports the empty snapshot of a fresh router.
+ */
+export function runProviderCircuitSnapshot(runId: string): ProviderCircuitRouterSnapshot {
+  return (runProviderCircuits.get(runId) ?? new ProviderCircuitBreakerRouter()).getSnapshot()
 }
