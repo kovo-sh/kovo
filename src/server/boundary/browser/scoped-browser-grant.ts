@@ -359,7 +359,8 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
         : null,
       ...(documentLoad ? { documentLoad } : {}),
       ...(r.subresources ? { subresources: scrubSubresources(r.subresources, scrub) } : {}),
-      ...(scratch ? { har: scratch.close() } : {}),
+      // The visit's `<visitId>.meta.json` sidecar joins its JSONL to every exchange id the broker recorded for it.
+      ...(scratch ? { har: scratch.close(r.exchangeIds) } : {}),
     }
   }
 

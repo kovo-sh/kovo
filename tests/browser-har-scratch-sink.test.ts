@@ -211,7 +211,7 @@ describe('har-scratch-sink: lossless redacted JSONL', () => {
       captured.push(frame)
       sink.onFrame(frame)
     }, [])
-    const summary = sink.close()
+    const summary = sink.close([])
     assert.equal(summary.path, `/kovo-scratch/browser/${sink.visitId}.jsonl`)
     assert.equal(summary.frames, WIRE.length)
     assert.equal(captured.length, WIRE.length)
@@ -335,7 +335,7 @@ describe('har-scratch-sink: exception-safe descriptor close', () => {
       visit.onFrame(frames[0]!)
       let thrown: unknown
       try {
-        visit.close()
+        visit.close([])
       } catch (err) {
         thrown = err
       }
@@ -392,7 +392,7 @@ describe('har-scratch-sink: container-readable modes', () => {
         { scrub: text => text },
       )
       const snapshot = visit.writeDomSnapshot(0, '<html></html>')
-      const summary = visit.close()
+      const summary = visit.close([])
       assert.equal(statSync(dir).mode & 0o777, 0o755)
       assert.equal(
         statSync(join(root, 'scratch')).mode & 0o777,
