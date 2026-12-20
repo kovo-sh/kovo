@@ -8,8 +8,8 @@ import {
   reportEvidenceSource,
   retestVerdictLabels,
 } from '../report-summary.ts'
-import { buildCoverageGapReport } from './discovery/audit/coverage-gaps.ts'
-import type { CoverageGapReport } from './discovery/audit/coverage-gaps.ts'
+import { buildCoverageGapReport } from './app/export/coverage-gaps/coverage-gaps.ts'
+import type { CoverageGapReport } from './app/export/coverage-gaps/coverage-gaps.ts'
 import type { CompositeProofReceipt } from './composite-receipt.ts'
 import {
   buildPortableCompositeReceiptRecord,

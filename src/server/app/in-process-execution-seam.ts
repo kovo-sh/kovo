@@ -714,6 +714,8 @@ export async function createInProcessExecutionSeam(
     const seam: V9Option7ExecutionSeam = {
       ...live,
       v9FsSentinel: fsSentinel,
+      // DJ-DBDIFF: an in-process cell holds no lab DB custody of its own (a live session binds the run's lab DBs).
+      v9DbSnapshot: { kind: 'unavailable', reason: 'in_process_cell_no_lab_db' },
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).

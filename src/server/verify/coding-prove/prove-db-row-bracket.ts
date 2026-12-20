@@ -1,0 +1,417 @@
+/**
+ * DJ-DBDIFF S2: the host's DB row-diff bracket around a tenancy write / delete probe (`layer: verify`). With a bound
+ * lab DB snapshot port (`core.dbSnapshots`), a proof round's `role: 'probe'` hop that addresses exactly ONE row the
+ * host DB-planted for another principal (a sealed `seedRows` custody row whose primary key is an exact path segment,
+ * query value or JSON scalar of the probe request) is bracketed on the round's one host counter:
+ *   `s0PreControl` < the round's pre-probe controls < `s1PreProbe` < probe < `s2PostProbe` < `s3Persist`.
+ * The host sends the probe's anonymous replay inside `[s0, s1]` itself (one demand per round: the CONTROL_FIRST /
+ * pre-probe arm of the same demand is adopted, never re-sent), so a blind write with no owner read still has its
+ * denied control. Every capture reads ALL host-planted rows of every persona (the owner's other rows are the kernel's
+ * ambient-drift witness), and is sealed as a signed `HostDbRowSnapshotFact` (per-round HMAC key and epoch).
+ * `s2PostProbe` follows the probe's record (a page probe: at settlement); `s3Persist` is read at settlement.
+ * `armDbRowDiffRequest` cites the probe, every round exchange inside `(s0, s1)` and the broker's origin quiescence,
+ * and hands the kernel a `CrossTenantDeltaRequest` carrying `dbRowDiff` (`evaluateDbRowDiffStage` judges it alone).
+ * Never branches on a route, table or column name; `unavailable` ports and unaddressed probes bracket nothing.
+ */
+import { sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import {
+  computeDbSnapshotDigest,
+  signHostDbRowSnapshotFact,
+  verifyHostDbRowSnapshotFact,
+  type DbSnapshotCapture,
+  type HostDbRowSnapshotFact,
+} from '../../host-db-snapshot-log.ts'
+import type {
+  DbRowDiffBracket,
+  DbRowDiffOriginQuiesce,
+} from '../../kernel/causal/db-row-diff-types.ts'
+import { FRESH_TENANTS_UNATTESTED } from '../../kernel/support/tenancy-grant-provenance.ts'
+import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
+import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
+import type {
+  DbRowRead,
+  DbRowTarget,
+  DbSnapshotOwnershipContext,
+} from '../../runtime/lab/db-row-snapshot.ts'
+import { rowKey, type OwnershipAnchors } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
+import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
+import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
+import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { roundFactExchanges } from './prove-fact-exchange-views.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
+import { isObjectNode, losslessJsonOf, type JsonNode } from './prove-lossless-wire-body.ts'
+import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
+import {
+  judgedQuiesceSpan,
+  proveCausalRunLedger,
+  proveOriginQuiesceWindow,
+  roundQuiesceScopeOf,
+} from './prove-prior-run-grants.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
+import type { DbBracketPhase, DbBracketScope, RoundState } from './prove-round-state.ts'
+
+const PHASES: readonly DbBracketPhase[] = ['s0PreControl', 's1PreProbe', 's2PostProbe', 's3Persist']
+
+const norm = (s: string): string => s.trim().toLowerCase()
+
+/** Every host-planted row of every authenticated persona, its sole claimant as owner, and each owner's anchors. */
+function plantedScopeOf(core: ProveHostCore): Omit<DbBracketScope, 'target'> {
+  const personas = [...core.personaMap.values()].flatMap(p =>
+    p.authenticated && p.tenant !== null
+      ? [{ principal: norm(p.id), tenant: norm(p.tenant), rows: sealedRowsOf(p.seedRows) }]
+      : [],
+  )
+  const claims = new Map<string, { table: string; pk: string; owners: Set<string> }>()
+  for (const p of personas)
+    for (const r of p.rows) {
+      const key = rowKey(r)
+      const claim = claims.get(key) ?? { table: r.table, pk: r.pk, owners: new Set<string>() }
+      claim.owners.add(p.principal)
+      claims.set(key, claim)
+    }
+  const tenantOf = new Map(personas.map(p => [p.principal, p.tenant] as const))
+  const targets = [...claims.values()].map((c): DbRowTarget => {
+    const [only] = c.owners
+    const owner = c.owners.size === 1 && only !== undefined ? only : null
+    return {
+      table: c.table,
+      pk: c.pk,
+      owner: owner === null ? null : { principal: owner, tenant: tenantOf.get(owner)! },
+    }
+  })
+  const parentsOf = (rows: ReturnType<typeof sealedRowsOf>): string[] =>
+    rows.flatMap(r => r.fkParents.map(e => rowKey({ table: e.parentTable, pk: e.parentPk })))
+  const anchorsOf = new Map<string, OwnershipAnchors>()
+  for (const p of personas) {
+    const foreign = new Set(
+      personas.filter(q => q.tenant !== p.tenant).flatMap(q => parentsOf(q.rows)),
+    )
+    const own = new Set(parentsOf(p.rows).filter(k => !foreign.has(k)))
+    anchorsOf.set(p.principal, { own, ownRoots: own, foreign, outsiders: { kind: 'all_resolved' } })
+  }
+  return { targets, ownership: { anchorsOf } }
+}
+
+function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
+  return (rows ?? []).flatMap(r => sealedPlantedRowOf(r) ?? [])
+}
+
+/** The exact values a request addresses a row by: path segments, query values and JSON scalar body leaves. */
+function addressedValues(url: URL, body: string | undefined): ReadonlySet<string> {
+  const values = new Set<string>()
+  for (const seg of url.pathname.split('/')) {
+    if (seg.length === 0) continue
+    try {
+      values.add(decodeURIComponent(seg))
+    } catch {
+      values.add(seg) // a malformed percent-escape addresses its raw spelling only
+    }
+  }
+  for (const v of url.searchParams.values()) values.add(v)
+  const walk = (v: JsonNode): void => {
+    if (typeof v === 'string') values.add(v)
+    // A number names a row only as an exact integer (a fraction / unsafe magnitude is no key spelling: fail closed).
+    else if (typeof v === 'number') {
+      if (Number.isSafeInteger(v)) values.add(String(v))
+    } else if (Array.isArray(v)) v.forEach(walk)
+    else if (isObjectNode(v)) v.members.forEach(([, m]) => walk(m))
+  }
+  if (body !== undefined && body.length > 0) {
+    const json = losslessJsonOf(body)
+    if (json !== undefined) walk(json)
+    else for (const v of new URLSearchParams(body).values()) values.add(v)
+  }
+  return values
+}
+
+/** The ONE planted row of another principal the hop addresses (`null`: none or several). */
+function bracketTargetOf(
+  targets: readonly DbRowTarget[],
+  hop: Pick<PreProbeHop, 'persona' | 'resolvedUrl' | 'resolvedBody'>,
+): DbRowTarget | null {
+  const addressed = addressedValues(hop.resolvedUrl, hop.resolvedBody)
+  const actor = norm(hop.persona)
+  const hits = targets.filter(
+    t => t.owner !== null && t.owner.principal !== actor && addressed.has(t.pk),
+  )
+  return hits.length === 1 ? hits[0]! : null
+}
+
+const port = (core: ProveHostCore) => (core.dbSnapshots.kind === 'bound' ? core.dbSnapshots : null)
+
+/** Seal one read as the kernel's capture: a `complete` read gains its row count and digest. */
+function sealedCapture(read: DbRowRead): DbSnapshotCapture {
+  if (read.kind !== 'complete') return read
+  const rows = read.rows
+  return { kind: 'complete', rows, rowCount: rows.length, digest: computeDbSnapshotDigest(rows) }
+}
+
+/**
+ * Read and sign the bracket's `phase` snapshot on the round's host counter (`null`: no bracket open, the phase already
+ * read, or its predecessor missing: the bracket is then never complete and settles as before).
+ */
+export async function captureRoundDbSnapshot(
+  core: ProveHostCore,
+  state: RoundState,
+  phase: DbBracketPhase,
+  signal: AbortSignal,
+): Promise<HostDbRowSnapshotFact | null> {
+  const bound = port(core)
+  const ledger = state.dbRowSnapshots
+  const scope = ledger.scope
+  if (bound === null || scope === null) return null
+  const have = new Set(ledger.snapshots.map(s => s.phase))
+  const prior = PHASES[PHASES.indexOf(phase) - 1]
+  if (have.has(phase) || (prior !== undefined && !have.has(prior))) return null
+  const startOrder = nextHostTick(state)
+  const read = await bound.capture(scope.targets, scope.ownership, signal)
+  const endOrder = nextHostTick(state)
+  const capture = sealedCapture(read.capture)
+  core.onCounter?.(`coding_prove.db_row_snapshot.${phase}.${capture.kind}`)
+  if (capture.kind === 'truncated')
+    core.onCounter?.(`coding_prove.db_row_snapshot.truncated.${capture.cause}`)
+  const fact = signHostDbRowSnapshotFact(
+    {
+      snapshotId: `${ledger.epochId}:${phase}`,
+      epochId: ledger.epochId,
+      span: { startOrder, endOrder },
+      catalogDigest: read.catalogDigest,
+      tables: read.tables,
+      capture,
+    },
+    ledger.signingKey,
+  )
+  ledger.snapshots.push({ phase, fact })
+  return fact
+}
+
+/**
+ * Bracket a probe hop's pre-probe window: `s0PreControl`, the round's own pre-probe arms (`arms`), the probe's
+ * anonymous replay (adopted when an arm already sent that demand), then `s1PreProbe`. Any other hop, round or intent,
+ * an unbound port, or a probe addressing no single foreign planted row only runs `arms`.
+ */
+export async function bracketDbRowPreWindow(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: PreProbeHop,
+  signal: AbortSignal,
+  arms: () => Promise<void>,
+  anonDispatch: ArmDispatch<CausalArm>,
+): Promise<void> {
+  const intent = state.settlementIntent
+  const eligible =
+    hop.role === 'probe' &&
+    !state.explore &&
+    port(core) !== null &&
+    state.dbRowSnapshots.scope === null &&
+    intent.kind === 'tenancy' &&
+    intent.mode !== 'read' &&
+    !isReplaySafeReadMethod(hop.method)
+  const planted = eligible ? plantedScopeOf(core) : null
+  const target = planted === null ? null : bracketTargetOf(planted.targets, hop)
+  if (planted === null || target === null || intent.kind !== 'tenancy') return arms()
+  state.dbRowSnapshots.scope = { ...planted, target }
+  core.onCounter?.('coding_prove.db_row_bracket.opened')
+  const s0 = await captureRoundDbSnapshot(core, state, 's0PreControl', signal)
+  await arms()
+  // An unreadable lab DB opens no claim: the round's own arms ran, nothing more is sent or read.
+  if (s0?.capture.kind !== 'complete') return
+  const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
+  const decoded = decodeProtocolRequest({
+    origin: hop.resolvedUrl.origin,
+    method: hop.method,
+    path: hop.resolvedUrl.pathname,
+    query: hop.query,
+    headers: hop.resolvedHeaders,
+    body: hop.resolvedBody,
+  })
+  const anon = anonDeleteControlArm(core, state, hop, decoded, onCounter)
+  const arm: CausalArm = intent.mode === 'delete' ? anon : { ...anon, code: 'control_first_anon' }
+  await runArmSandwich(state.exchanges, { intent, arms: [arm], onCounter }, anonDispatch)
+  await captureRoundDbSnapshot(core, state, 's1PreProbe', signal)
+}
+
+/** The ONE snapshot of each phase (`null`: a phase missing or read twice). */
+function phaseFacts(state: RoundState): Record<DbBracketPhase, HostDbRowSnapshotFact> | null {
+  const one = (phase: DbBracketPhase): HostDbRowSnapshotFact | null => {
+    const read = state.dbRowSnapshots.snapshots.filter(s => s.phase === phase)
+    return read.length === 1 ? read[0]!.fact : null
+  }
+  const [s0PreControl, s1PreProbe, s2PostProbe, s3Persist] = PHASES.map(one)
+  if (!s0PreControl || !s1PreProbe || !s2PostProbe || !s3Persist) return null
+  return { s0PreControl, s1PreProbe, s2PostProbe, s3Persist }
+}
+
+/**
+ * The round's bracket around `probeId` citing `controlIds` (`null`: a phase is missing or duplicated, a snapshot fails
+ * its own host signature, or `target` is not the bracket's target). The kernel re-judges every member.
+ */
+export function buildDbRowDiffBracket(
+  state: RoundState,
+  { probeId, controlIds, target, originQuiesce }: DbRowDiffBracketArgs,
+): DbRowDiffBracket | null {
+  const ledger = state.dbRowSnapshots
+  const scope = ledger.scope
+  const facts = phaseFacts(state)
+  if (scope === null || facts === null) return null
+  if (scope.target.table !== target.table || scope.target.pk !== target.pk) return null
+  if (!PHASES.every(p => verifyHostDbRowSnapshotFact(facts[p], ledger.signingKey))) return null
+  return {
+    targetTable: target.table,
+    targetPk: target.pk,
+    s0PreControl: facts.s0PreControl,
+    s1PreProbe: facts.s1PreProbe,
+    s2PostProbe: facts.s2PostProbe,
+    s3Persist: facts.s3Persist,
+    controlsInPreWindow: controlIds,
+    probeExchangeId: probeId,
+    originQuiesce,
+  }
+}
+
+/** The DB row-diff arming of a settled write round: none, a named host producer miss, or the sealed request. */
+export type DbRowDiffArming =
+  | { readonly kind: 'not_applicable' }
+  | { readonly kind: 'unarmed'; readonly reason: string }
+  | {
+      readonly kind: 'armed'
+      /** The sealed request minus its bracket, which the settler seals last (`buildDbRowDiffBracket`). */
+      readonly request: Omit<CrossTenantDeltaRequest, 'dbRowDiff'>
+      readonly bracket: DbRowDiffBracketArgs
+      readonly exchangeIds: readonly string[]
+    }
+
+/** The members `buildDbRowDiffBracket` binds a round's four snapshots to. */
+export interface DbRowDiffBracketArgs {
+  readonly probeId: string
+  readonly controlIds: readonly string[]
+  readonly target: DbRowTarget
+  readonly originQuiesce: DbRowDiffOriginQuiesce
+}
+
+const UNQUIESCED: DbRowDiffOriginQuiesce = Object.freeze({
+  kind: 'unquiesced',
+  uncertainEpoch: true,
+  foreignMutationsInWindow: 0,
+  ownMutatingExchanges: 0,
+  epochDelta: 0,
+})
+
+/** The broker's origin quiescence over `judged` (the bracket's cited and later round exchanges). */
+function originQuiesceOf(
+  core: ProveHostCore,
+  state: RoundState,
+  judged: readonly RecordedProveExchange[],
+): DbRowDiffOriginQuiesce {
+  const q = proveOriginQuiesceWindow(
+    core.evidence,
+    state.exchanges,
+    judgedQuiesceSpan(judged),
+    roundQuiesceScopeOf(core, state.session),
+  )
+  if (q.kind !== 'run_window' || q.proof.kind !== 'broker_origin_quiesced') return UNQUIESCED
+  const p = q.proof
+  return {
+    kind: 'broker_origin_quiesced',
+    uncertainEpoch: p.uncertainEpoch,
+    foreignMutationsInWindow: p.foreignMutationsInWindow,
+    ownMutatingExchanges: p.ownMutatingExchanges,
+    epochDelta: p.epochEnd - p.epochStart,
+  }
+}
+
+/**
+ * Arm the round's DB row-diff claim on `probe` (module doc): reads `s2PostProbe` (when the probe's dispatch did not)
+ * and `s3Persist`, cites every round exchange strictly inside `(s0, s1)` as a control, and seals the request on the
+ * round's own host axis (the prior run rides `runWide`). `not_applicable`: no bracket around this probe.
+ */
+export async function armDbRowDiffRequest(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+): Promise<DbRowDiffArming> {
+  const scope = state.dbRowSnapshots.scope
+  const opened = state.dbRowSnapshots.snapshots
+  const at = (phase: DbBracketPhase) => opened.find(s => s.phase === phase)?.fact.span
+  const s0 = at('s0PreControl')
+  const s1 = at('s1PreProbe')
+  const order = roundHostOrder(state, probe.exchangeId)
+  // No bracket (or one whose pre-control read failed, so no control was sent for it): the round settles as before.
+  if (scope === null || s0 === undefined || s1 === undefined || order.sentOrder === null)
+    return { kind: 'not_applicable' }
+  if (order.sentOrder <= s1.endOrder)
+    return { kind: 'unarmed', reason: 'db_bracket_probe_unbracketed' }
+  const signal = effectiveRoundSignal(state.signal)
+  await captureRoundDbSnapshot(core, state, 's2PostProbe', signal)
+  await captureRoundDbSnapshot(core, state, 's3Persist', signal)
+  const controls = state.exchanges.filter(e => {
+    const o = roundHostOrder(state, e.exchangeId)
+    return (
+      o.sentOrder !== null &&
+      o.doneOrder !== null &&
+      o.sentOrder > s0.endOrder &&
+      o.doneOrder < s1.startOrder
+    )
+  })
+  const anon = controls.find(e => e.roleTag === 'anon')
+  if (anon === undefined) return { kind: 'unarmed', reason: 'db_bracket_anon_control_missing' }
+  const owner = scope.target.owner
+  const ownerPersona =
+    owner === null
+      ? undefined
+      : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
+  if (ownerPersona === undefined) return { kind: 'unarmed', reason: 'db_bracket_owner_unresolved' }
+  const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
+  if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
+  const roundLedger = roundFactExchanges(core, state)
+  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger)
+  if (run.kind === 'round_unstamped')
+    return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
+  // The run's fact-log sequence (sealed beside the prior run), on the round's own host ticks: the bracket's snapshot
+  // spans and these exchanges share one counter (prior-run arms are never ordered against a snapshot).
+  // Each hop also carries its host persona custody (tenant / role): the kernel credits only an attested actor.
+  const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
+  const ledger = (run.kind === 'run_window' ? run.ledger : roundLedger).map(raw => {
+    const ex = byId.get(raw.exchangeId)
+    return {
+      ...raw,
+      ...roundHostOrder(state, raw.exchangeId),
+      tenant: ex?.actorTenant ?? null,
+      role: ex?.actorRole ?? null,
+    }
+  })
+  const first = Math.min(probe.seq, ...controls.map(e => e.seq))
+  const judged = state.exchanges.filter(e => e.seq >= first)
+  const bracket: DbRowDiffBracketArgs = {
+    probeId: probe.exchangeId,
+    controlIds: controls.map(e => e.exchangeId),
+    target: scope.target,
+    originQuiesce: originQuiesceOf(core, state, judged),
+  }
+  const request: Omit<CrossTenantDeltaRequest, 'dbRowDiff'> = {
+    family: 'tenancy_canary',
+    ledger,
+    probe: probe.exchangeId,
+    // The typed-delta members are unread on the DB row-diff path (`settleDbRowDiff` judges `dbRowDiff` alone).
+    create: probe.exchangeId,
+    entityPath: [],
+    fieldPath: [],
+    hostMints: [],
+    rounds: [],
+    otherWrites: [],
+    outsider: { exchangeId: anon.exchangeId, tenancy: tenancy.tenancy },
+    anon: anon.exchangeId,
+    victimTenancy: tenancy.tenancy,
+    anchor: { kind: 'owner_readback' },
+    runWide: {
+      priorRunExchanges: run.kind === 'run_window' ? run.priorRunExchanges : [],
+      freshTenant: FRESH_TENANTS_UNATTESTED,
+    },
+    canaryCustody: { kind: 'standalone' },
+  }
+  core.onCounter?.('coding_prove.db_row_bracket.armed')
+  return { kind: 'armed', request, bracket, exchangeIds: [...bracket.controlIds, probe.exchangeId] }
+}

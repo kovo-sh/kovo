@@ -1,0 +1,136 @@
+/**
+ * DJ-DBDIFF S1: host-attested database row snapshots (pure; `node:crypto` HMAC / SHA-256 only; kernel-manifest member).
+ *
+ * The prove host reads keyed rows of the lab database around a write probe (`db-row-diff-stage.ts` brackets them) and
+ * seals each read as one `HostDbRowSnapshotFact`: the rows it observed, typed by the engine catalog (`valueClass`, never
+ * a column-name guess), the host's owner-FK custody of each row, and the span of the read on the round's host counter.
+ * A capture that is not whole (`truncated` / `refused`) carries no rows at all, so no reader can credit a partial one.
+ *
+ * Integrity: `computeDbSnapshotDigest` is SHA-256 over a canonical encoding of the rows (object keys sorted, array
+ * order kept); `signHostDbRowSnapshotFact` HMAC-SHA256-signs the whole fact (minus its signature) under the host key;
+ * `verifyHostDbRowSnapshotFact` checks it in constant time, and without a key (a replay outside host custody) still
+ * requires a well-formed 256-bit signature. Pure and synchronous: no I/O, clock, randomness, or module-level state.
+ */
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
+
+/** The engine catalog's type of one column (`temporal`: a date / time / timestamp column, excluded from every diff). */
+export type DbRowValueClass =
+  | 'text'
+  | 'temporal'
+  | 'signed_int'
+  | 'unsigned_int'
+  | 'uuid'
+  | 'json'
+  | 'boolean'
+  | 'enum'
+  | 'other'
+
+/**
+ * Host custody of one row's owner, read through the catalog's foreign keys to the host's persona rows: `owned` (the FK
+ * resolves to one host persona and its tenant), `owner_fk_foreign` (it resolves to a row the host does not custody),
+ * `owner_fk_unproven` (the owner chain is ambiguous), `no_owner_fk` (the table has no owner FK: a shared / public row).
+ */
+export type RowOwnerCustody =
+  | { readonly kind: 'owned'; readonly principal: string; readonly tenant: string }
+  | { readonly kind: 'owner_fk_foreign' }
+  | { readonly kind: 'owner_fk_unproven'; readonly reason: 'U4' | 'U5' | 'U6' }
+  | { readonly kind: 'no_owner_fk' }
+
+/** One cell: the catalog column, its catalog value class and its canonical spelling (or SQL `NULL`). */
+export interface DbCellObservation {
+  readonly column: string
+  readonly valueClass: DbRowValueClass
+  readonly value: { readonly kind: 'text'; readonly spelling: string } | { readonly kind: 'null' }
+}
+
+/** One keyed row as the host read it (`absent`: the key was read and no row exists). */
+export interface DbRowObservation {
+  readonly table: string
+  readonly pk: string
+  readonly presence: 'present' | 'absent'
+  readonly owner: RowOwnerCustody
+  readonly cells: readonly DbCellObservation[]
+}
+
+/** A whole read (`complete`), or one that is not whole and carries no rows. */
+export type DbSnapshotCapture =
+  | {
+      readonly kind: 'complete'
+      readonly rows: readonly DbRowObservation[]
+      readonly rowCount: number
+      readonly digest: string
+    }
+  | {
+      readonly kind: 'truncated'
+      readonly cause: 'row_ceiling' | 'cell_ceiling' | 'read_aborted' | 'count_mismatch'
+    }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+/** One host-signed snapshot: its read span on the round's host counter, catalog scope and capture. */
+export interface HostDbRowSnapshotFact {
+  readonly snapshotId: string
+  readonly epochId: string
+  readonly span: { readonly startOrder: number; readonly endOrder: number }
+  readonly catalogDigest: string
+  readonly tables: readonly string[]
+  readonly capture: DbSnapshotCapture
+  readonly hostSignature: string
+}
+
+/** Canonical JSON: object keys sorted, `undefined` members dropped, array order kept. */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  const entries = Object.entries(value).filter(([, v]) => v !== undefined)
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`
+}
+
+/** SHA-256 (hex) of the canonical encoding of `rows`, in the order the host read them. */
+export function computeDbSnapshotDigest(rows: readonly DbRowObservation[]): string {
+  return createHash('sha256').update(canonicalJson(rows), 'utf8').digest('hex')
+}
+
+type UnsignedFact = Omit<HostDbRowSnapshotFact, 'hostSignature'>
+
+/** Exactly the signed members (a caller's extra members never ride into the HMAC). */
+const unsignedOf = (fact: UnsignedFact): UnsignedFact => ({
+  snapshotId: fact.snapshotId,
+  epochId: fact.epochId,
+  span: fact.span,
+  catalogDigest: fact.catalogDigest,
+  tables: fact.tables,
+  capture: fact.capture,
+})
+
+/** HMAC-SHA256 the fact (every member but the signature) under the host signing key. */
+export function signHostDbRowSnapshotFact(
+  fact: UnsignedFact,
+  signingKey: string,
+): HostDbRowSnapshotFact {
+  const unsigned = unsignedOf(fact)
+  const hostSignature = createHmac('sha256', signingKey)
+    .update(canonicalJson(unsigned), 'utf8')
+    .digest('hex')
+  return { ...unsigned, hostSignature }
+}
+
+const HEX_DIGITS = '0123456789abcdef'
+/** A lowercase 256-bit hex signature (shape only). */
+const isSha256Hex = (s: string): boolean =>
+  s.length === 64 && [...s].every(ch => HEX_DIGITS.includes(ch))
+
+/**
+ * The fact's host signature verifies under `signingKey` (constant time). `null` key: only a well-formed 256-bit
+ * signature is required (the host verified it on capture). An empty or malformed signature always fails.
+ */
+export function verifyHostDbRowSnapshotFact(
+  fact: HostDbRowSnapshotFact,
+  signingKey: string | null,
+): boolean {
+  if (typeof fact.hostSignature !== 'string' || !isSha256Hex(fact.hostSignature)) return false
+  if (signingKey === null) return true
+  const expected = Buffer.from(signHostDbRowSnapshotFact(fact, signingKey).hostSignature, 'hex')
+  const actual = Buffer.from(fact.hostSignature, 'hex')
+  return expected.length === actual.length && timingSafeEqual(expected, actual)
+}

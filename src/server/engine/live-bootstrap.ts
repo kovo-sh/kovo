@@ -12,7 +12,7 @@ import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
 import type { RunGraph } from '../core/ports/run-graph.ts'
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
-import type { GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
+import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import type { MissingRoleGuardLead } from '../discovery/audit/policy-model-extractor.ts'
 import { classifyPersonaMetadata } from '../persona-privilege.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -48,6 +48,7 @@ import type { RuntimeServerAction } from './probing-helpers.ts'
 import { armOnlyPrincipalIdsOf } from './prompt-views.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
+import type { ProveDbSnapshotPort } from '../verify/coding-prove/prove-host-ports.ts'
 
 export type V9TerminationReason = 'completed' | 'budget_exhausted' | 'timed_out' | 'aborted'
 
@@ -147,6 +148,8 @@ export interface LiveRunSession {
   readonly oobTarget: OobTargetScope
   /** The run's lab external-service resolver map (`LabRunner.extResolverFor`; empty when none): Mode 2 cross-site upstreams. */
   readonly labExtResolverMap: LabExtResolverMap
+  /** DJ-DBDIFF: the run's lab DB row snapshot port (`seam.v9DbSnapshot`; `unavailable`: no lab DB reachable). */
+  readonly dbSnapshot: ProveDbSnapshotPort
   close(input: LiveRunSessionClose): void
 }
 

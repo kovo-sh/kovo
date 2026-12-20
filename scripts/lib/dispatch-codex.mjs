@@ -47,7 +47,7 @@ import { OPS_MODE, OPS_OPENCODE_DIRECTIVE } from './dispatch-ops-mode.mjs'
 import { ABORT_EXIT_CODE, defaultGit } from './kovo-dispatch-results.mjs'
 import { withoutJobEnv } from './dispatch-job-env.mts'
 import { isKovoWorktree } from './dispatch-velocity-preamble.mts'
-import { preExitMechanicalLines } from './pre-exit-mechanical-fixer.mts'
+import { deliverablePinnedPaths, preExitMechanicalLines } from './pre-exit-mechanical-fixer.mts'
 import { excludeBrokerNodes } from './pool-registry.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
 import { codexInboxHookArgs } from './worker-inbox-hook.mts'
@@ -611,7 +611,7 @@ export async function runCodexWorker(o) {
   }
   // Same pre-exit mechanical pass as dispatch-worker: after the host commit, before pull-back / teardown.
   if (exitCode === 0 && startHead && isKovoWorktree(worktree))
-    preExitMech = preExitMechanicalLines(worktree, startHead)
+    preExitMech = preExitMechanicalLines(worktree, startHead, deliverablePinnedPaths(prompt))
   return result()
   function result() {
     const { text, usage, warnings, threadId, error } = r.events

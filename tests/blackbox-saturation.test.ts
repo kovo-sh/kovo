@@ -9,10 +9,7 @@ import {
   chao1LowerBound,
 } from '../src/server/core/coverage/blackbox-saturation.ts'
 import { indexSourceModules } from '../src/server/core/coverage/source-map-frontier.ts'
-import {
-  buildRepoSourceIndex,
-  repoWalkPriority,
-} from '../src/server/discovery/audit/data-access-obligations.ts'
+import { buildRepoSourceIndex, repoWalkPriority } from '../src/server/discovery/repo-walk.ts'
 import { extractResponseDiscoveryEdges } from '../src/server/discovery/blackbox/response-frontier-extractor.ts'
 
 const ORIGIN = 'https://app.test'

@@ -18,6 +18,7 @@ import type {
   LabSignalHookOptions, LabSignalHookTarget, PersistedLabContainerRef,
 } from './runtime/sandbox/container-supervisor.ts'
 import * as targetLogs from './runtime/lab/target-log-reader.ts'
+import { resolveLiveLabLogContext } from './runtime/lab/target-log-discovery.ts'
 import {
   LAB_DB_VOLUMES_ENV,
   LAB_LABELS,
@@ -272,21 +273,18 @@ export class LabRunner extends LabRunnerBase {
     return this.extServices.resolverFor(runId)
   }
   /**
-   * Sanitized server / SQL log reader of the run's target (`target-log-reader.ts`): the lab this runner booted, else the
-   * compose project publishing a loopback `attachOrigin`; any other origin can never be read (`null`: unbound). The
-   * reader discovers the target's own secrets (container env, DB logins). The caller disposes it (DB log restore).
+   * Sanitized log reader (facts: `resolveLiveLabLogContext`) of the lab booted or adopted (`adoptLabTarget`) for `runId`,
+   * else of a loopback `attachOrigin`'s compose project; any other origin is `null` (unbound). Caller disposes it.
    */
   targetLogReaderFor(runId: string, opts: targetLogs.TargetLogReaderOptions): targetLogs.TargetLogReaderPort | null {
-    const lab = this.getTarget(runId)
+    const labRunId = this.labLogRunIdFor(runId)
+    const lab = labRunId === undefined ? undefined : this.getTarget(labRunId)
     const target: targetLogs.TargetLogTarget | null = lab
       ? { kind: 'lab', serverContainer: lab.containerName, containers: lab.containerNames }
       : targetLogs.isAttachableOrigin(opts.attachOrigin) ? { kind: 'attach', origin: opts.attachOrigin } : null
     if (target === null) return null
-    return targetLogs.createTargetLogReader({
-      secrets: opts.secrets,
-      facts: (exec, signal) => targetLogs.discoverTargetLogFacts(exec, target, signal),
-      engine: targetLogs.labTargetLogEngine(this.env),
-    })
+    const facts: targetLogs.TargetLogReaderInput['facts'] = (exec, signal) => resolveLiveLabLogContext(exec, target, signal)
+    return targetLogs.createTargetLogReader({ secrets: opts.secrets, facts, engine: targetLogs.labTargetLogEngine(this.env) })
   }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {

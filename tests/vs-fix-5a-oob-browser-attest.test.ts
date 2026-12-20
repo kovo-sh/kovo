@@ -257,6 +257,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         fsSentinels: proveHostTestPorts().fsSentinels,
         credentialVault: proveHostTestPorts().credentialVault,
         targetLogs: proveHostTestPorts().targetLogs,
+        dbSnapshots: proveHostTestPorts().dbSnapshots,
       })
       const outcome = await host.runProofScript({
         oracle: 'oob_custody',

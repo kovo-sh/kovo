@@ -59,6 +59,8 @@
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
     "src/server/kernel/oracles/family-2.ts::serverBoundGrantTenant",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
+    "src/server/kernel/oracles/tenancy-count-delta-witness.ts::AGGREGATE_COUNT_ORACLE_ID",
+    "src/server/kernel/oracles/tenancy-count-delta-witness.ts::evaluateAggregateCountWitness",
     "src/server/kernel/receipts/composite-receipt-1.ts::CAUSAL_EDGE_KINDS",
     "src/server/kernel/receipts/composite-receipt-1.ts::REPLAY_MODES",
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
@@ -275,6 +277,18 @@
       "key": "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
       "owner": "bl-w12-k2-delete-evaluate-claims-engine",
       "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/oracles/tenancy-count-delta-witness.ts::AGGREGATE_COUNT_ORACLE_ID",
+      "owner": "dj-prove-s3-delete-dead-heuristics",
+      "ticket": "DJ-PROVE-KERNEL-AGGREGATE-COUNT-DELETE",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/oracles/tenancy-count-delta-witness.ts::evaluateAggregateCountWitness",
+      "owner": "dj-prove-s3-delete-dead-heuristics",
+      "ticket": "DJ-PROVE-KERNEL-AGGREGATE-COUNT-DELETE",
       "expires": "2027-01-31"
     },
     {

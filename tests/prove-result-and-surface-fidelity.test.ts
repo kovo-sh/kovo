@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import { collectCappedOutGaps } from '../src/server/discovery/audit/coverage-gaps-capped.ts'
+import { collectCappedOutGaps } from '../src/server/app/export/coverage-gaps/coverage-gaps-capped.ts'
 import { walkRouteIRFiles } from '../src/server/discovery/route-ir/walker.ts'
 import { buildSyntheticEnvArgs } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import { substituteUrlHandles } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'

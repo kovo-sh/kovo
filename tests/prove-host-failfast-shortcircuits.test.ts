@@ -4,8 +4,7 @@
  *
  * - SC-1 lazy hop-1 quiesce lease: a quiet-window (`tenancy_canary`) round whose script crashes before any traffic
  *   acquires 0 `OriginQuiesceBarrier` leases, so it neither queues behind nor blocks a sibling worker's hold.
- * - SC-2 crash guard: a crashed / timed-out script skips the auto refused-then-done alt-route replays (the end-to-end
- *   0-write pin over a real alternate-route twin lives in `prove-auto-refused-then-done.test.ts`).
+ * - SC-2 crash guard: a crashed / timed-out script's partial transcript skips the auto refused-then-done scan.
  * - SC-4 dry quiesce check: only a race-rejected tenancy evaluation the pure kernel would confirm on a clean window
  *   earns the real-HTTP replay; its kernel results are never a verdict (the end-to-end vuln / clean twin pins over the
  *   real kernel live in `prove-origin-quiesce-quiet-window.test.ts`).
@@ -83,7 +82,10 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
     assert.equal(counters.get('coding_prove.quiesce.lease_requested'), undefined)
     assert.equal(counters.get('coding_prove.quiesce.lease_at_round_open'), undefined)
     assert.equal(counters.get('coding_prove.round1.short_circuit.lazy_quiesce_unacquired'), 1)
-    assert.equal(counters.get('coding_prove.round1.short_circuit.crash_alt_route_skipped'), 1)
+    assert.equal(
+      counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'),
+      1,
+    )
     assert.equal(barrier.snapshotLease(sibling).holdsExclusive, true, 'the sibling hold is intact')
     barrier.releaseLease(sibling)
     barrier.dispose()
@@ -110,13 +112,16 @@ describe('SC-1 lazy hop-1 quiesce lease', () => {
       counters.get('coding_prove.round1.short_circuit.lazy_quiesce_unacquired'),
       undefined,
     )
-    assert.equal(counters.get('coding_prove.round1.short_circuit.crash_alt_route_skipped'), 1)
+    assert.equal(
+      counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'),
+      1,
+    )
     barrier.dispose()
   })
 })
 
-describe('SC-2 crash guard on alt-route replays', () => {
-  it('a timed-out script skips the alt-route phase', async () => {
+describe('SC-2 crash guard on the refused-then-done scan', () => {
+  it('a timed-out script skips the refused-then-done scan', async () => {
     const barrier = new OriginQuiesceBarrierRegistry().forRun('sc2-timeout')
     const { host, counters } = hostOver(barrier)
     const out = await host.runProofScript({
@@ -125,7 +130,10 @@ describe('SC-2 crash guard on alt-route replays', () => {
       script: `await new Promise(() => {})`,
     })
     assert.equal(out.reasonCode, 'sandbox_timeout', JSON.stringify(out))
-    assert.equal(counters.get('coding_prove.round1.short_circuit.crash_alt_route_skipped'), 1)
+    assert.equal(
+      counters.get('coding_prove.round1.short_circuit.crash_refused_then_done_skipped'),
+      1,
+    )
     assert.equal(counters.get('coding_prove.round1.short_circuit.lazy_quiesce_unacquired'), 1)
     barrier.dispose()
   })

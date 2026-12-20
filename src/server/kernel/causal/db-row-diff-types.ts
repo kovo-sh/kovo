@@ -1,0 +1,118 @@
+/**
+ * DJ-DBDIFF S1: the host's DB row-diff bracket around one cross-tenant write probe (type-only; `layer: kernel`).
+ *
+ * The host reads the victim row four times on the round's host counter: `s0PreControl` before the denied controls,
+ * `s1PreProbe` after them, `s2PostProbe` after the probe and `s3Persist` after that. `db-row-diff-stage.ts` judges the
+ * bracket; every member is a host fact (signed snapshots, sealed exchange ids), never a model claim.
+ */
+import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+
+/** The host snapshot facts the bracket carries (re-exported so the snapshot log stays a kernel-manifest member). */
+export type {
+  DbCellObservation,
+  DbRowObservation,
+  DbRowValueClass,
+  DbSnapshotCapture,
+  HostDbRowSnapshotFact,
+  RowOwnerCustody,
+} from '../../host-db-snapshot-log.ts'
+import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
+import type { PersonaTenancy } from './neg-control.ts'
+
+/**
+ * principal_a's own-row calibration of the probe's command: the actor ran the same operation on a row it owns, read
+ * before and after, entirely before the victim bracket. It attributes a bodyless typed transition to the command.
+ */
+export interface DbRowDiffCalibration {
+  readonly actorRowTable: string
+  readonly actorRowPk: string
+  readonly preSnapshot: HostDbRowSnapshotFact
+  readonly postSnapshot: HostDbRowSnapshotFact
+  readonly actorExchangeId: string
+}
+
+/** The broker's origin quiescence over the bracket (host custody of every mutating exchange on the origin). */
+export interface DbRowDiffOriginQuiesce {
+  readonly kind: 'broker_origin_quiesced' | 'unquiesced'
+  readonly uncertainEpoch: boolean
+  readonly foreignMutationsInWindow: number
+  readonly ownMutatingExchanges: number
+  readonly epochDelta: number
+}
+
+export interface DbRowDiffBracket {
+  readonly targetTable: string
+  readonly targetPk: string
+  readonly s0PreControl: HostDbRowSnapshotFact
+  readonly s1PreProbe: HostDbRowSnapshotFact
+  readonly s2PostProbe: HostDbRowSnapshotFact
+  readonly s3Persist: HostDbRowSnapshotFact
+  /** Cited exchange ids of the controls the host ran between `s0PreControl` and `s1PreProbe`. */
+  readonly controlsInPreWindow: readonly string[]
+  readonly probeExchangeId: string
+  /** A >= 128-bit host-minted text marker the probe alone carried (absent: no text-marker credit). */
+  readonly probeMarkerRef?: string
+  /** principal_a's own-row calibration of the command (absent: only the probe's own request values attribute). */
+  readonly calibration?: DbRowDiffCalibration
+  readonly originQuiesce: DbRowDiffOriginQuiesce
+}
+
+/** Every closed reject the stage emits (registered in `verify/leads/reject-codes/db-row-diff.ts`). */
+export type DbRowDiffRejectCode =
+  | 'db_row_diff_snapshot_truncated'
+  | 'db_row_diff_snapshot_unsigned'
+  | 'db_row_diff_snapshot_digest_mismatch'
+  | 'db_row_diff_snapshot_ambiguous'
+  | 'db_row_diff_scope_mismatch'
+  | 'db_row_diff_arm_reused'
+  | 'db_row_diff_order_violation'
+  | 'db_row_diff_origin_not_quiesced'
+  | 'db_row_diff_window_intruded'
+  | 'db_row_diff_probe_is_read'
+  | 'db_row_diff_probe_not_served'
+  | 'db_row_diff_probe_actor_unattested'
+  | 'db_row_diff_target_unobserved'
+  | 'db_row_diff_target_not_preexisting'
+  | 'db_row_diff_row_owner_unattested'
+  | 'db_row_diff_row_owned_by_actor'
+  | 'db_row_diff_control_not_denied'
+  | 'db_row_diff_victim_wire_write'
+  | 'db_row_diff_control_mutated_victim'
+  | 'db_row_diff_ambient_drift'
+  | 'db_row_diff_readback_unstable'
+  | 'db_row_diff_no_creditable_change'
+  | 'db_row_diff_unattributed_change'
+  | 'db_row_diff_marker_weak'
+  | 'db_row_diff_marker_preexisting'
+  | 'db_row_diff_marker_not_probe_only'
+  | 'db_row_diff_calibration_unsound'
+
+/** Which credit path confirmed the victim row's change. */
+export type DbRowDiffCredit =
+  | { readonly kind: 'delete' }
+  | { readonly kind: 'text_marker'; readonly column: string }
+  | { readonly kind: 'typed_intent'; readonly column: string }
+  | { readonly kind: 'typed_calibrated'; readonly column: string }
+
+/**
+ * The stage's sealed inputs: every arm is minted by ONE projection `p` (the sealer resolves the bracket's cited ids),
+ * `round` is the round's own ledger (the bracket's host counter) and `run` the whole sealed run (prior rounds too).
+ */
+export interface DbRowDiffStageInput {
+  readonly p: FactEvidenceProjection
+  readonly bracket: DbRowDiffBracket
+  readonly probe: CustodyArm
+  readonly controls: readonly CustodyArm[]
+  /** The calibration's actor exchange (`null`: no calibration cited). */
+  readonly calibrationActor: CustodyArm | null
+  readonly round: readonly CustodyArm[]
+  readonly run: readonly CustodyArm[]
+  /** Host persona custody of the owner against the actor (only `cross_tenant` credits). */
+  readonly victimTenancy: PersonaTenancy
+  /** The host snapshot signing key (`null`: a replay outside host custody checks signature shape only). */
+  readonly signingKey: string | null
+}
+
+export type DbRowDiffStageOutcome =
+  | { readonly confirmed: true; readonly credit: DbRowDiffCredit }
+  | { readonly confirmed: false; readonly reasonCode: DbRowDiffRejectCode }

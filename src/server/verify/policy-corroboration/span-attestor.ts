@@ -8,7 +8,7 @@
  *   workspace file) and then required to be a regular-file blob in the intake tree (`git ls-tree`: symlinks, gitlinks
  *   and trees fail closed).
  * - At least one non-blank cited line must be executable under the injected `SourceLiveness` grammar (the app layer
- *   wires the universal lexical grammar, `discovery/audit/dead-code-liveness.ts`); inline or leading comments inside a
+ *   wires the universal lexical grammar, `lexical-liveness.ts`); inline or leading comments inside a
  *   live block are allowed, while a pure comment, blank, docstring-interior or prose-document span fails closed as
  *   `prose_only`.
  * - A verified span carries `(commitSha, fileSha256, spanSha256)`: SHA-256 of the blob bytes and of lines

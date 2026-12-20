@@ -18,7 +18,7 @@ import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { renderProveTimelineLines } from '../src/server/core/text/prove-timeline-text.ts'
-import { DEAD_CODE_LIVENESS } from '../src/server/discovery/audit/dead-code-liveness.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { closeRunSession } from '../src/server/orchestration/run-session-close.ts'
 import {
@@ -95,7 +95,7 @@ const pinned = (repo: string): PinnedRepo => {
 }
 
 const verdictOf = (repo: PinnedRepo, cite: SpanCitation): string => {
-  const [check] = verifyCitedSpans(DEAD_CODE_LIVENESS, repo, [cite])
+  const [check] = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, repo, [cite])
   return check!.kind === 'verified' ? 'verified' : check!.reason
 }
 

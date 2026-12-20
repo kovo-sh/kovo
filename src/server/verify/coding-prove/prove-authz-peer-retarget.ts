@@ -21,7 +21,7 @@ import { settleRbacSmallDomainK6, type CausalDeltaClaim } from './prove-causal-a
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog, type ProveRoleWitnessPort } from './prove-host-ports.ts'
-import { factLogWireAuthCustody } from './prove-identity-binding-settlement.ts'
+import { factLogWireAuthCustody } from './prove-fact-exchange-views.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { priorRunGrantEpochFacts } from './prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'

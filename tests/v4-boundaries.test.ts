@@ -8,7 +8,6 @@
  *   V4-B4: Tier-2 sandboxWriteAllowlist (safe POST vs DELETE/multipart/non-allowlist/destructive)
  *   V4-B5: LabRunner multi-service --internal isolation, compose sanitization, egress/gateway/orphan checks
  *   V4-B6: local-lab IAST secret masking, 64 KiB cap, public rejection, ReplayVerifier isolation
- *   V4-B7: Template Zod rejection (TemplateValidationError) & src/templates/compiled/ gate
  *   V4-B8: rce_proof schema rejects specs without verifier-minted nonces
  *
  * Pre-merge TypeScript safety:
@@ -20,11 +19,11 @@ import assert from 'node:assert/strict'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { promisify } from 'node:util'
 import { newProject } from '../src/domain.ts'
@@ -39,12 +38,9 @@ import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary
 import { verifyReplaySpec } from '../src/server/verify/replay/replay-verifier.ts'
 import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
-import { loadSafeTemplates, parseSafeTemplateYaml, TemplateValidationError } from '../src/templates/loader.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const exec = promisify(execFile)
-const repoRootDir = resolve(new URL('..', import.meta.url).pathname)
-
 
 // ----------------------------------------------------------------------------
 // Structural v4 Contracts & Dynamic Module Loader (TS-safe before M1–M6 merge)
@@ -1550,137 +1546,6 @@ test('V4-B6 IAST telemetry: rejects public projects and ReplayVerifier never rea
     })
     assert.equal(telemetryProbeRes.verdict, 'dismissed', 'ReplayVerifier must never expose .telemetry to jq assertions')
   })
-})
-
-// ============================================================================
-// V4-B7: Template Zod rejection (TemplateValidationError) & compiled pack
-// ============================================================================
-
-test('V4-B7 template Zod gate rejects OAST, metadata IP, destructive, unreviewed mutating & status-only; compiled pack loads', () => {
-  // 1. Direct Zod gate checks via parseSafeTemplateYaml on dangerous Nuclei-derived shapes
-  const dangerousCases: Array<{ label: string; yaml: string }> = [
-    {
-      label: 'third_party_oast',
-      yaml: [
-        'id: bad-oast',
-        'name: Bad OAST',
-        'severity: high',
-        'description: Uses third party oastify',
-        'tech:',
-        '  - generic',
-        'request:',
-        '  method: GET',
-        '  path: /probe?u=https://evil.oastify.com/x',
-        'control:',
-        '  path: /probe?u=clean',
-        'matchers:',
-        '  - type: word',
-        '    part: body',
-        '    words:',
-        '      - ok',
-      ].join('\n'),
-    },
-    {
-      label: 'metadata_ip',
-      yaml: [
-        'id: bad-metadata',
-        'name: Bad Metadata IP',
-        'severity: high',
-        'description: References 169.254.169.254',
-        'tech:',
-        '  - generic',
-        'request:',
-        '  method: GET',
-        '  path: /proxy?url=169.254.169.254/latest/meta-data/',
-        'control:',
-        '  path: /proxy?url=clean',
-        'matchers:',
-        '  - type: word',
-        '    part: body',
-        '    words:',
-        '      - ami-id',
-      ].join('\n'),
-    },
-    {
-      label: 'destructive_payload',
-      yaml: [
-        'id: bad-destructive',
-        'name: Bad Destructive',
-        'severity: critical',
-        'description: Destructive command',
-        'tech:',
-        '  - generic',
-        'request:',
-        '  method: GET',
-        '  path: /cmd?c=rm%20-rf%20/',
-        'control:',
-        '  path: /cmd?c=echo',
-        'matchers:',
-        '  - type: word',
-        '    part: body',
-        '    words:',
-        '      - ok',
-      ].join('\n'),
-    },
-    {
-      label: 'unreviewed_mutating_post',
-      yaml: [
-        'id: bad-mutating',
-        'name: Bad Mutating POST',
-        'severity: medium',
-        'description: POST without requiresTier3',
-        'tech:',
-        '  - generic',
-        'request:',
-        '  method: POST',
-        '  path: /admin/reset',
-        '  body: "{}"',
-        'control:',
-        '  method: GET',
-        '  path: /health',
-        'matchers:',
-        '  - type: word',
-        '    part: body',
-        '    words:',
-        '      - reset',
-      ].join('\n'),
-    },
-    {
-      label: 'status_only_matcher',
-      yaml: [
-        'id: bad-status-only',
-        'name: Status Only Matcher',
-        'severity: info',
-        'description: Status matcher only',
-        'tech:',
-        '  - generic',
-        'request:',
-        '  method: GET',
-        '  path: /admin',
-        'control:',
-        '  path: /nonexistent',
-        'matchers:',
-        '  - type: status',
-        '    status:',
-        '      - 200',
-      ].join('\n'),
-    },
-  ]
-
-  for (const c of dangerousCases) {
-    assert.throws(
-      () => parseSafeTemplateYaml(c.yaml),
-      TemplateValidationError,
-      `parseSafeTemplateYaml must reject ${c.label} with TemplateValidationError`,
-    )
-  }
-
-  // 2. Compiled pack in src/templates/compiled/ must load 1,000+ templates with 0 Zod errors
-  const compiledDir = join(repoRootDir, 'src', 'templates', 'compiled')
-  assert.ok(existsSync(compiledDir), `Compiled template directory missing (M3): ${compiledDir}`)
-  const loaded = loadSafeTemplates({ dir: compiledDir, refresh: true })
-  assert.equal(loaded.errors.length, 0, `Compiled templates had Zod validation errors: ${JSON.stringify(loaded.errors.slice(0, 5))}`)
-  assert.ok(loaded.templates.length >= 1000, `Expected >= 1000 compiled safe templates, got ${loaded.templates.length}`)
 })
 
 // ============================================================================

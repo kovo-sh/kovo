@@ -175,6 +175,31 @@ function literalSpans(
   return { spans, open: null }
 }
 
+/**
+ * Postgres's error-detail grammar prints row values UNQUOTED: `Key (<cols>)=(<values>) ...` (unique / FK / exclusion
+ * violations) and `Failing row contains (<values>).` (NOT NULL / CHECK). Each value list is a span from its opening
+ * paren to the line's last `)` (a value may itself hold parens; over-masking the tail is fail closed) or, when the
+ * line holds none past it, to the end of the line (a value broken across lines).
+ */
+const PG_KEY_DETAIL = 'Key ('
+const PG_KEY_VALUES = ')=('
+const PG_FAILING_ROW = 'Failing row contains ('
+
+function pgDetailValueSpans(line: string): Span[] {
+  const spans: Span[] = []
+  const lastClose = line.lastIndexOf(')')
+  const valuesFrom = (open: number): void => {
+    spans.push({ start: open, end: lastClose > open ? lastClose + 1 : line.length })
+  }
+  for (let at = line.indexOf(PG_KEY_DETAIL); at !== -1; at = line.indexOf(PG_KEY_DETAIL, at + 1)) {
+    const values = line.indexOf(PG_KEY_VALUES, at + PG_KEY_DETAIL.length)
+    if (values !== -1) valuesFrom(values + PG_KEY_VALUES.length - 1)
+  }
+  const row = line.indexOf(PG_FAILING_ROW)
+  if (row !== -1) valuesFrom(row + PG_FAILING_ROW.length - 1)
+  return spans
+}
+
 /** `sql` with every (merged) span replaced by `?`. */
 function maskSpans(sql: string, unsorted: readonly Span[]): string {
   const spans = [...unsorted].sort((a, b) => a.start - b.start)
@@ -244,7 +269,7 @@ function createSqlLiteralLineMasker(): (line: string, clipped: boolean) => strin
           { backslashEscapes: true, entry: null },
           ...state.carried,
         ]
-        const spans: Span[] = []
+        const spans: Span[] = pgDetailValueSpans(line)
         const carried = new Map<string, LineHypothesis>()
         for (const h of hypotheses) {
           const lexed = literalSpans(line, h.backslashEscapes, h.entry)
@@ -264,7 +289,8 @@ function createSqlLiteralLineMasker(): (line: string, clipped: boolean) => strin
 
 /**
  * `rawSql` with every literal value replaced by `?`: `'..'` (`''` escapes), `E'..'` (`\'` escapes), `X'..'` / `B'..'` /
- * `N'..'`, `0x..`, `$tag$..$tag$` and the quoted values of a Postgres `DETAIL: parameters: $1 = '..'` record. Spans are
+ * `N'..'`, `0x..`, `$tag$..$tag$`, the quoted values of a Postgres `DETAIL: parameters: $1 = '..'` record and the
+ * unquoted value lists of a Postgres `Key (..)=(..)` / `Failing row contains (..)` detail (`pgDetailValueSpans`). Spans are
  * the union of both backslash conventions (fail closed); an unterminated literal masks to the end of the record. One
  * whole record only: a stream of physical log lines goes through `sqlLineSanitize` (literal state carried per line).
  */

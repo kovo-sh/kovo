@@ -1,6 +1,5 @@
 /**
- * Coordinator-chat prompt (`agentTurn`) plus the shared prompt-contract types (already-confirmed
- * refs, code-audit suspects, persona resource queues).
+ * Coordinator-chat prompt (`agentTurn`) and its scenario type.
  *
  * The v5–v8 worker-loop prompts, KOVO_VERIFY_* tool guidance, settlement / early-exit directives
  * and worker tool schemas were deleted with the v5–v8 host worker loop (KILL-DEAD-ENGINE Tier A);
@@ -9,17 +8,6 @@
  */
 import { DEFAULT_PROVIDER } from "../../../domain.ts"
 import type { CapabilityTier, RoleAffinity, ThinkingLevel } from "../../../domain.ts"
-
-export interface CodeAuditSuspectData {
-  subkind: 'code_audit_suspect'; repo: string; file: string; line: number; routeOrAction: string
-  authCheck: string; ownershipCheck: string
-  sinkKind: 'api_route' | 'server_action' | 'webhook' | 'db_query' | 'outbound_fetch' | 'redirect' | 'postmessage_iframe' | 'upload_storage' | 'auth_config' | 'other'
-  hypothesis: string; recommendedTier: 1 | 2 | 3
-}
-export interface PersonaResourceQueueItem {
-  factId?: string; origin: string; ownerPersona: string; resourceId: string; endpoint: string
-  method?: string; testAsPersonas?: readonly string[]; summary?: string
-}
 
 /** The coordinator chat is the only live `agentTurn` scenario (orchestration/planner). */
 export type AgentScenario = 'coordinator'
@@ -38,20 +26,6 @@ export function defaultThinkingForRole(role: RoleAffinity, profileThinking?: Thi
     case 'fast': return 'low'
     case 'any': return profileThinking ?? DEFAULT_PROVIDER.thinkingLevel
   }
-}
-
-// ---------------------------------------------------------------------------
-// Agentic prompt contract (read-only context + batched micro-task guidance)
-// ---------------------------------------------------------------------------
-
-export interface AlreadyConfirmedRef {
-  origin?: string | null
-  method?: string | null
-  path: string
-  param?: string | null
-  cwe?: string | null
-  probeClass?: string | null
-  findingId?: string | null
 }
 
 // ---------------------------------------------------------------------------

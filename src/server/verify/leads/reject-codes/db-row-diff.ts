@@ -1,0 +1,45 @@
+import type { DbRowDiffRejectCode } from '../../../kernel/causal/db-row-diff-types.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
+
+/**
+ * DJ-DBDIFF S1: the DB row-diff stage's closed rejects (`kernel/causal/db-row-diff-stage.ts`, surfaced as the `reason`
+ * of the stage's primitive miss). A snapshot that is not whole, signed, digest-bound, uniquely keyed and scoped to
+ * one catalog, a reused or misordered snapshot, and a read probe are integrity faults of the host's bracket; every
+ * other reject names evidence a fresh quiesced bracket, a denied control or a calibration can re-witness. None refutes.
+ */
+const KERNEL = {
+  db_row_diff_snapshot_truncated: 'integrity',
+  db_row_diff_snapshot_unsigned: 'integrity',
+  db_row_diff_snapshot_digest_mismatch: 'integrity',
+  db_row_diff_snapshot_ambiguous: 'integrity',
+  db_row_diff_scope_mismatch: 'integrity',
+  db_row_diff_arm_reused: 'integrity',
+  db_row_diff_order_violation: 'integrity',
+  db_row_diff_probe_is_read: 'integrity',
+  db_row_diff_target_unobserved: 'integrity',
+  db_row_diff_origin_not_quiesced: 'flash_suppliable',
+  db_row_diff_window_intruded: 'flash_suppliable',
+  db_row_diff_probe_not_served: 'flash_suppliable',
+  db_row_diff_probe_actor_unattested: 'flash_suppliable',
+  db_row_diff_target_not_preexisting: 'flash_suppliable',
+  db_row_diff_row_owner_unattested: 'flash_suppliable',
+  db_row_diff_row_owned_by_actor: 'flash_suppliable',
+  db_row_diff_control_not_denied: 'flash_suppliable',
+  db_row_diff_victim_wire_write: 'flash_suppliable',
+  db_row_diff_control_mutated_victim: 'flash_suppliable',
+  db_row_diff_ambient_drift: 'flash_suppliable',
+  db_row_diff_readback_unstable: 'flash_suppliable',
+  db_row_diff_no_creditable_change: 'flash_suppliable',
+  db_row_diff_unattributed_change: 'flash_suppliable',
+  db_row_diff_marker_weak: 'flash_suppliable',
+  db_row_diff_marker_preexisting: 'flash_suppliable',
+  db_row_diff_marker_not_probe_only: 'flash_suppliable',
+  db_row_diff_calibration_unsound: 'flash_suppliable',
+} as const satisfies Record<DbRowDiffRejectCode, NonRefutedRejectClass>
+
+export const DB_ROW_DIFF_REJECT_CODES: OracleRejectCodes = {
+  registry: 'db-row-diff',
+  kernel: KERNEL,
+  host: {},
+  refuted: {},
+}

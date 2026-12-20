@@ -17,7 +17,7 @@ import {
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
-import { renderHostFacts } from './host-facts.ts'
+import { ROOT_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
 import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -129,13 +129,6 @@ export class ProveRejectTally {
   }
 }
 
-/** ` reject_split(not_applicable=N gap=M transient=K)`; elided (`''`) while no prove was rejected. */
-function renderRejectSplit(s: RejectSplit): string {
-  return s.notApplicable + s.gap + s.transient === 0
-    ? ''
-    : ` reject_split(not_applicable=${s.notApplicable} gap=${s.gap} transient=${s.transient})`
-}
-
 /** The run ledger's brokered explore / floor sends and how many the target answered HTTP 403. */
 export interface ForbiddenShare {
   readonly forbidden: number
@@ -192,62 +185,126 @@ const routeCoverageOpen = (f: RootFooterFacts): boolean =>
   f.unproved2xxOps + f.untestedStrataOps + f.unprobedRoutes + f.notFoundOnlyRoutes > 0 ||
   f.topThrash !== null
 
+/** One rendered footer segment: its key and its exact text (`key=value`, `key(...)` or the runway). */
+interface RootFooterSegment {
+  readonly key: RootFooterKey
+  readonly text: string
+}
+
+/** A segment rendered by a sibling module with its own leading space (`''` = elided). */
+const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
+  text === '' ? [] : [{ key, text: text.trimStart() }]
+
+/** `key=value`, elided (lossless) while the value is `0`. */
+const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
+  n === 0 ? [] : [{ key, text: `${key}=${n}` }]
+
 /**
- * Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`, `unprobed_route_families`,
- * `unproved_2xx_ops`, `untested_strata_ops`, `unprobed_routes`, `notfound_only_routes`, `prove_thrash_max`) are
- * lossless `0`s / `none` (`route_coverage` is elided with all of them, or before the first spill); `dirs_touched` is
- * elided with no tracked directory (`0/0`, a black-box run).
+ * The footer's segments in render order. Elided segments (`transport_error_unresolved`, `reject_split`, `status_403`,
+ * `board_leads_unclaimed`, `unprobed_route_families`, `unproved_2xx_ops`, `untested_strata_ops`, `unprobed_routes`,
+ * `notfound_only_routes`, `prove_thrash_max`) are lossless `0`s / `none` (`route_coverage` is elided with all of
+ * them, or before the first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
  */
-export function renderRootFooter(f: RootFooterFacts): string {
-  const { forbidden: s } = f
+function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
+  const { forbidden: s, rejectSplit: r } = f
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
+  const rejects = r.notApplicable + r.gap + r.transient
+  const { inspected, total, dirsTouched, dirsTotal } = f.sourceModules
   return [
-    renderRunway(f),
-    `active_children=${f.activeChildren} idle_worker_slots=${Math.max(0, f.maxChildren - f.activeChildren)} ` +
-      `max_children=${f.maxChildren}`,
-    `proves_run=${renderSplit(f.provesRun)} confirmed=${renderSplit(f.confirmed)}` +
-      (f.transportErrorUnresolved === 0
-        ? ''
-        : ` transport_error_unresolved=${f.transportErrorUnresolved}`) +
-      renderRejectSplit(f.rejectSplit) +
-      (s.forbidden > 0 && s.sends > 0 ? ` status_403=${s.forbidden}/${s.sends} (${pct}%)` : '') +
-      renderPersonaExchanges(f.personaExchanges) +
-      renderPersonaAuth401Counts(f.authenticatedSends) +
-      f.surfaceCollapse,
-    renderHostFacts(
-      [
-        ...(f.boardLeadsUnclaimed === 0
-          ? []
-          : [{ key: 'board_leads_unclaimed', value: f.boardLeadsUnclaimed }]),
-        { key: 'tier0_open', value: f.tier0Open },
-        { key: 'source_modules', value: `${f.sourceModules.inspected}/${f.sourceModules.total}` },
-        ...(f.sourceModules.dirsTotal === 0
-          ? []
-          : [
-              {
-                key: 'dirs_touched',
-                value: `${f.sourceModules.dirsTouched}/${f.sourceModules.dirsTotal}`,
-              },
-            ]),
-        ...(f.unprobedRouteFamilies === 0
-          ? []
-          : [{ key: 'unprobed_route_families', value: f.unprobedRouteFamilies }]),
-        ...(f.unproved2xxOps === 0 ? [] : [{ key: 'unproved_2xx_ops', value: f.unproved2xxOps }]),
-        ...(f.untestedStrataOps === 0
-          ? []
-          : [{ key: 'untested_strata_ops', value: f.untestedStrataOps }]),
-        ...(f.unprobedRoutes === 0 ? [] : [{ key: 'unprobed_routes', value: f.unprobedRoutes }]),
-        ...(f.notFoundOnlyRoutes === 0
-          ? []
-          : [{ key: 'notfound_only_routes', value: f.notFoundOnlyRoutes }]),
-        ...(f.topThrash === null ? [] : [{ key: 'prove_thrash_max', value: f.topThrash }]),
-        ...(!routeCoverageOpen(f) || f.routeCoverageFile === null
-          ? []
-          : [{ key: 'route_coverage', value: f.routeCoverageFile }]),
-      ],
-      'assigned',
-    ),
-  ].join(' ')
+    { key: 'left', text: renderRunway(f) },
+    { key: 'active_children', text: `active_children=${f.activeChildren}` },
+    {
+      key: 'idle_worker_slots',
+      text: `idle_worker_slots=${Math.max(0, f.maxChildren - f.activeChildren)}`,
+    },
+    { key: 'max_children', text: `max_children=${f.maxChildren}` },
+    { key: 'proves_run', text: `proves_run=${renderSplit(f.provesRun)}` },
+    { key: 'confirmed', text: `confirmed=${renderSplit(f.confirmed)}` },
+    ...counted('transport_error_unresolved', f.transportErrorUnresolved),
+    ...(rejects === 0
+      ? []
+      : [
+          {
+            key: 'reject_split' as const,
+            text: `reject_split(not_applicable=${r.notApplicable} gap=${r.gap} transient=${r.transient})`,
+          },
+        ]),
+    ...(s.forbidden > 0 && s.sends > 0
+      ? [{ key: 'status_403' as const, text: `status_403=${s.forbidden}/${s.sends} (${pct}%)` }]
+      : []),
+    ...spaced('persona_exchanges', renderPersonaExchanges(f.personaExchanges)),
+    ...spaced('persona_401', renderPersonaAuth401Counts(f.authenticatedSends)),
+    ...spaced('target_surface_collapsed', f.surfaceCollapse),
+    ...counted('board_leads_unclaimed', f.boardLeadsUnclaimed),
+    { key: 'tier0_open', text: `tier0_open=${f.tier0Open}` },
+    { key: 'source_modules', text: `source_modules=${inspected}/${total}` },
+    ...(dirsTotal === 0
+      ? []
+      : [{ key: 'dirs_touched' as const, text: `dirs_touched=${dirsTouched}/${dirsTotal}` }]),
+    ...counted('unprobed_route_families', f.unprobedRouteFamilies),
+    ...counted('unproved_2xx_ops', f.unproved2xxOps),
+    ...counted('untested_strata_ops', f.untestedStrataOps),
+    ...counted('unprobed_routes', f.unprobedRoutes),
+    ...counted('notfound_only_routes', f.notFoundOnlyRoutes),
+    ...(f.topThrash === null
+      ? []
+      : [{ key: 'prove_thrash_max' as const, text: `prove_thrash_max=${f.topThrash}` }]),
+    ...(!routeCoverageOpen(f) || f.routeCoverageFile === null
+      ? []
+      : [{ key: 'route_coverage' as const, text: `route_coverage=${f.routeCoverageFile}` }]),
+  ]
+}
+
+/** The full footer (every host notice and the first `[host progress]` line of a session read it whole). */
+export function renderRootFooter(f: RootFooterFacts): string {
+  return rootFooterSegments(f)
+    .map(seg => seg.text)
+    .join(' ')
+}
+
+/**
+ * Split a rendered footer back into its segments: a space-separated token opens a new segment iff it starts with a
+ * {@link RootFooterKey} followed by `=` or `(` (the closed key vocabulary; no value token starts that way), so
+ * `segments.map(text).join(' ')` is the footer byte-for-byte.
+ */
+function splitRootFooter(footer: string): RootFooterSegment[] {
+  const out: { key: RootFooterKey; text: string }[] = []
+  for (const token of footer.split(' ')) {
+    const key = ROOT_FOOTER_KEYS.find(k => token.startsWith(`${k}=`) || token.startsWith(`${k}(`))
+    const last = out.at(-1)
+    if (key !== undefined) out.push({ key, text: token })
+    else if (last !== undefined) last.text += ` ${token}`
+    else throw new Error(`splitRootFooter: footer opens with a non-key token: ${token}`)
+  }
+  return out
+}
+
+/** The Root's per-session footer baseline: each shown segment's text by key (empty = a fresh session). */
+export interface RootFooterDeltaState {
+  readonly prev: ReadonlyMap<string, string>
+}
+
+/** A fresh session's baseline: its first `[host progress]` footer carries every segment. */
+export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
+
+/**
+ * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
+ * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
+ * `left` runway is never part of it: the `[host progress]` line it rides already carries `spend` and `elapsed`.
+ */
+export function renderRootFooterDelta(
+  footer: string,
+  state: RootFooterDeltaState,
+): { readonly text: string; readonly state: RootFooterDeltaState } {
+  const next = new Map<string, string>()
+  const out: string[] = []
+  for (const seg of splitRootFooter(footer)) {
+    if (seg.key === 'left') continue
+    next.set(seg.key, seg.text)
+    if (state.prev.get(seg.key) !== seg.text) out.push(seg.text)
+  }
+  for (const key of state.prev.keys()) if (!next.has(key)) out.push(`${key}=none`)
+  return { text: out.join(' '), state: { prev: next } }
 }
 
 /**

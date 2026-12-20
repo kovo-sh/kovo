@@ -25,7 +25,7 @@ import { constants as zlibConstants, gunzipSync } from 'node:zlib'
 import type { VerificationLead } from '../../src/lead.ts'
 import { splitLeadOperationKey } from '../../src/server/core/url/lead-operation-key.ts'
 import type { StoredVerificationLead } from '../../src/server/storage/repos/verification-leads.ts'
-import { DEAD_CODE_LIVENESS } from '../../src/server/discovery/audit/dead-code-liveness.ts'
+import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   runTier2JudgedPass,
   type AttorneyPort,
@@ -468,7 +468,7 @@ async function judgeRun(
     personaLabelOf: () => null, // replayed capsules carry no operator persona labels
     record: () => undefined, // replay is read-only: the summary carries every judged count
     attorney: judge.attorney,
-    liveness: DEAD_CODE_LIVENESS,
+    liveness: LEXICAL_SPAN_LIVENESS,
     random: { kind: 'seeded', seed: 0 },
     secrets: [],
     signal: new AbortController().signal,

@@ -31,7 +31,7 @@ import {
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
+import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { oracleModeContractsOf, resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {

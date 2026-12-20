@@ -187,12 +187,16 @@ describe('(c) live doctrine cues', () => {
     telemetry: { recordCounter: () => {} },
   })
 
-  it('every live opening tail reads strata via kovo.users.all and cues signed-in redirect sinks', () => {
-    for (const kind of ['root', 'child_verify'] as const) {
-      const tail = SESSION_OPENING_TAIL[kind]
-      assert.ok(tail.includes('kovo.users.all.map(u => u.fetch(url))'), kind)
-      assert.match(tail, /redirect \/ returnTo \/ next sinks[^.]*each signed-in persona/)
-      assert.ok(!tail.includes('kovo.matrix'), kind)
+  it('no opening tail or static head carries a strata / redirect-sink hunting hint (DJ-BL5 prompt diet)', () => {
+    for (const kind of ['root', 'child_audit', 'child_verify'] as const) {
+      for (const text of [
+        SESSION_OPENING_TAIL[kind],
+        buildWorkerSystemPrompt(runtime(true), TARGET, kind),
+      ]) {
+        assert.ok(!text.includes('kovo.users.all.map(u => u.fetch(url))'), kind)
+        assert.doesNotMatch(text, /redirect \/ returnTo \/ next sinks/, kind)
+        assert.ok(!text.includes('kovo.matrix'), kind)
+      }
     }
   })
 

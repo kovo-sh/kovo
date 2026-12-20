@@ -27,12 +27,11 @@ import {
   type StageResult,
 } from '../core/result/stage-result.ts'
 import {
-  buildRepoSourceIndex,
   obligationWalkExts,
   collectDataAccessObligations,
-  type GraphqlSdlOperation,
-  type RepoSourceFile,
 } from '../discovery/audit/data-access-obligations.ts'
+import { buildRepoSourceIndex, type RepoSourceFile } from '../discovery/repo-walk.ts'
+import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import { POLYGLOT_ORM_ADAPTERS } from '../discovery/audit/orm-adapters/polyglot-ruby-go-java.ts'
 import { pythonDjangoSqlaAdapter } from '../discovery/audit/orm-adapters/python-django-sqla.ts'
 import { tsPrismaTypeormAdapter } from '../discovery/audit/orm-adapters/ts-prisma-typeorm.ts'

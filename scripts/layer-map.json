@@ -57,7 +57,7 @@
           "globs": [
             "src/server/kernel/{custody,evidence-view}/**",
             "src/server/kernel/{wire-archive-leaves,wire-body-dispatch,wire-event-leaves,wire-html-leaves,wire-leaves}.ts",
-            "src/server/{evidence-provenance,host-fact-evidence-view,host-fact-log,nonce-ledger}.ts"
+            "src/server/{evidence-provenance,host-db-snapshot-log,host-fact-evidence-view,host-fact-log,nonce-ledger}.ts"
           ]
         },
         "k2": {
@@ -366,6 +366,7 @@
     "src/server/evidence-provenance.ts": "kernel",
     "src/server/execution.ts": "orchestration",
     "src/server/github-auth.ts": "remediation",
+    "src/server/host-db-snapshot-log.ts": "kernel",
     "src/server/host-fact-evidence-view.ts": "kernel",
     "src/server/host-fact-hmac.ts": "core",
     "src/server/host-fact-log.ts": "kernel",
@@ -429,7 +430,6 @@
     "src/server/verify-claims.ts": "kernel",
     "src/server/worker-session-reader.ts": "runtime",
     "src/step-status.ts": "shared",
-    "src/templates/**": "discovery",
     "src/vuln-taxonomy.ts": "shared"
   },
   "entrypoints": [

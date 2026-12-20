@@ -230,6 +230,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
         fsSentinels: ports.fsSentinels,
         credentialVault: ports.credentialVault,
         targetLogs: ports.targetLogs,
+        dbSnapshots: ports.dbSnapshots,
       },
     })
     using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(400)

@@ -9,7 +9,7 @@
  * Strictly read-only: it never enqueues work and never pre-harvests the repo. Ranking is purely structural (guard
  * evidence, stable ordering) — no vocabulary lists or semantic regexes.
  */
-import type { GraphqlSdlOperation } from '../discovery/audit/data-access-obligations.ts'
+import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import {
   bindServerActionsToPolicyLeads,
   type MissingRoleGuardLead,

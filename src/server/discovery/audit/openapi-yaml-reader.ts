@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import type { DataAccessObligationScanBudgets } from '../../run-safety-budgets.ts'
 import { isSecretWorkspacePath } from '../../static-workspace-snapshot.ts'
 import { parseJsonOrYaml } from '../providers/phase0/surface-parsers.ts'
-import { orderRepoWalkEntries } from './data-access-obligations.ts'
+import { orderRepoWalkEntries } from '../repo-walk.ts'
 
 /** A schema / spec source file (`ext` lower-cased with its dot). */
 export interface SchemaFile {

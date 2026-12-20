@@ -19,7 +19,7 @@ import type { MembershipArms, MembershipPair } from '../../kernel/support/field-
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
-import { roundFactExchanges, roundMintedCanaries } from './prove-identity-binding-settlement.ts'
+import { roundFactExchanges, roundMintedCanaries } from './prove-fact-exchange-views.ts'
 import { firstRoleArm, oracleModeContractsOf, resolveOracleRoute } from './prove-oracle-routing.ts'
 import {
   inferPathTemplate,

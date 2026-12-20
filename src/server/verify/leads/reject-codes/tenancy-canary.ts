@@ -1,8 +1,8 @@
 import type { OracleRejectCodes } from './types.ts'
 
 /**
- * PGT2-K4 `tenancy_aggregate_count` reject codes (`kernel/oracles/tenancy-count-delta-witness.ts`, relayed verbatim by
- * `prove-aggregate-count-route.ts`, whose own pre-kernel codes are the `host` table). A missing,
+ * PGT2-K4 `tenancy_aggregate_count` kernel reject codes (`kernel/oracles/tenancy-count-delta-witness.ts`; the kernel
+ * witness stays pinned by its own tests, while no prove route settles through it any more). A missing,
  * mis-ordered or noisy arm is a script / window fix; a truncated or untenanted capture never judged the claim. Only a
  * served, quiet, causally ordered round whose count did not step up per plant, or a count the anonymous read also serves, refutes.
  * Nothing confirms: a round passing every wire check settles `aggregate_count_plant_privacy_unproven` (inconclusive).
@@ -49,14 +49,8 @@ export const AGGREGATE_COUNT_REJECT_CODES: OracleRejectCodes = {
     // plant moves every reader's count alike): the kernel never confirms a count-only round.
     aggregate_count_plant_privacy_unproven: 'inconclusive',
   },
-  // Settlement stage codes (`prove-aggregate-count-route.ts`) before the kernel call.
-  host: {
-    aggregate_count_missing_witness_role: 'flash_suppliable',
-    aggregate_count_anon_control_missing: 'inconclusive',
-    aggregate_count_fact_log_unbound: 'inconclusive',
-    aggregate_count_persona_untenanted: 'flash_suppliable',
-    aggregate_count_plant_canary_missing: 'flash_suppliable',
-  },
+  // No host settlement stage: the route was deleted (its kernel witness never confirms).
+  host: {},
   refuted: {
     // A quiet, ordered round whose count did not step +1 per cross-tenant plant: the count is tenant-isolated.
     aggregate_count_non_unit_step: true,

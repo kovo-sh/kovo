@@ -21,7 +21,7 @@ import {
   type SealedCodecResponse,
 } from './prove-causal-codec-paths.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
+import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'

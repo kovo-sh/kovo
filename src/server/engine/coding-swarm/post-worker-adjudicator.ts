@@ -88,6 +88,8 @@ export function createPostWorkerAdjudicator(
     credentialVault: unavailable,
     // Read-only re-adjudication runs no explore round: `kovo.targetLogs` has no lab target to read.
     targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
+    // A read-only re-adjudication sends no probe: no write is ever bracketed by lab DB snapshots.
+    dbSnapshots: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     guardAnchors: unavailable,
     sourceRepo: unavailable,

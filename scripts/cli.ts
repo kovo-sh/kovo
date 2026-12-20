@@ -548,6 +548,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       workerMaxTurns: defaultWorkerMaxTurns,
     })
     scanSentinel.attach(runId)
+    if (labHandle) labRunner.adoptLabTarget(runId, labHandle.runId) // `kovo.targetLogs` reads the CLI-booted lab directly
     diag.runId = runId
     diag.stage = 'scan'
     if (seedGeneration) {

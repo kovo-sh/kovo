@@ -117,7 +117,7 @@ import {
 } from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
 import { formatPreExitChecklist } from './lib/dispatch-preflight.mts'
-import { preExitMechanicalLines } from './lib/pre-exit-mechanical-fixer.mts'
+import { deliverablePinnedPaths, preExitMechanicalLines } from './lib/pre-exit-mechanical-fixer.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import { WORKER_GUARD_ENV } from './lib/claude-hooks.mts'
 import { HEADLESS_CLAUDE_ARGS, HEADLESS_CLAUDE_ENV } from './lib/dispatch-headless-claude.mts'
@@ -1439,7 +1439,8 @@ async function runDispatchOnce(options, deps) {
     res = await lifecycle()
     // Mechanical pre-exit repairs (ticket-prefixed test rename) + unwired / contract-change summaries.
     if (opts.mode === 'implement' && res.exitCode === 0 && startHead && isKovoWorktree(worktree)) {
-      for (const line of preExitMechanicalLines(worktree, startHead)) writeLine(stderr, `[dispatch-worker] ${line}`)
+      const pinned = deliverablePinnedPaths(prompt)
+      for (const line of preExitMechanicalLines(worktree, startHead, pinned)) writeLine(stderr, `[dispatch-worker] ${line}`)
     }
   } finally {
     heartbeat.stop()

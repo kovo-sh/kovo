@@ -486,38 +486,13 @@ function unusableResponseFacts(
 const LISTING_PAGE_ADOPT_HINT =
   "new DOMParser().parseFromString(await res.text(), 'text/html').querySelector('<row selector>') over that page"
 
-/** After adopting from a listing page: the kernel binds an HTML owner readback only on a page whose path names the id. */
-const SHOW_PAGE_READBACK_HINT =
-  "then send two owner GETs of the object's own show page /<collection>/<id> (the adopted id in the path) that " +
-  'return the minted canary without sending it (a listing page never binds; the kernel skips the first owner response)'
-
-/**
- * Whether the response carries a `Location` and whether `{ from: 'location' }` can adopt an id from it (value never
- * echoed): a created Location naming no id-shaped segment (a listing redirect) points at the owner's readback page.
- */
+/** Whether the response carries a `Location` and whether `{ from: 'location' }` can adopt from it (value never echoed). */
 function locationFacts(ex: RecordedProveExchange): string {
-  const doc = createdLocationDocument(ex)
-  if (doc !== null && locationNamesId(doc))
+  if (createdLocationDocument(ex) !== null)
     return " location=adoptable ({ pointer: '/location/path/<i>', from: 'location' })"
-  if (doc !== null)
-    return (
-      ` location=id-less (names no id segment: read the id from the owner's 2xx listing page with ` +
-      `${LISTING_PAGE_ADOPT_HINT}, ${SHOW_PAGE_READBACK_HINT})`
-    )
   const present = Object.keys(ex.responseHeaders).some(k => k.toLowerCase() === 'location')
   return present ? ' location=present (not a same-origin created Location)' : ' location=none'
 }
-
-/** A created-`Location` segment shaped like an id: any token carrying a digit (decimal, UUID, prefixed, hex). */
-// @syntactic-regex: wire-grammar — RFC 3986 path segment containing an ASCII digit.
-const isIdShapedSegment = (s: string): boolean => /\d/.test(s)
-
-/**
- * Whether a created `Location` names an id-shaped path segment (a `/lists/` listing redirect names none; a query-only
- * Location is read deliberately with `{ from: 'location' }`).
- */
-const locationNamesId = (doc: CreatedLocationDocument): boolean =>
-  doc.location.path.some(isIdShapedSegment)
 
 /**
  * An `adoptRecordedValue` runtime content miss: a well-formed call whose recorded response does not carry the value
@@ -563,9 +538,8 @@ function adoptSourceOf(raw: unknown): ProveAdoptSource | undefined {
 /**
  * The document `adoptRecordedValue` reads: `from: 'location'` -> the created-object `Location` (`201` / `302` / `303`)
  * or a refusal; `from: 'body'` -> the JSON body of a 2xx; omitted -> the JSON body of a 2xx (a `201` JSON `location`
- * key is never shadowed), else a PRG `302` / `303` `Location` naming an id-shaped segment (an id-less listing redirect
- * is refused toward the owner's readback page; `from: 'location'` still reads it). A non-2xx without an adoptable
- * `Location` fails closed.
+ * key is never shadowed), else a PRG `302` / `303` created `Location` (the host never guesses which segment is an id:
+ * the script's pointer names it). A non-2xx without an adoptable `Location` fails closed.
  */
 function adoptDocumentOf(
   ex: RecordedProveExchange,
@@ -574,14 +548,6 @@ function adoptDocumentOf(
 ): CreatedLocationDocument | null {
   const ok = ex.status >= 200 && ex.status < 300
   const located = from === 'body' || (from === undefined && ok) ? null : createdLocationDocument(ex)
-  if (from === undefined && located !== null && !locationNamesId(located)) {
-    throw new ProveAdoptUnusableResponseError(
-      `adoptRecordedValue: ${ex.exchangeId}'s ${ex.status} Location names no id-shaped segment (a listing redirect), so it ` +
-        `cannot name the created object; read the id from the owner's 2xx listing page: ${LISTING_PAGE_ADOPT_HINT}, ` +
-        `${SHOW_PAGE_READBACK_HINT}; or pass { from: 'location' } to read a non-id segment deliberately ` +
-        `[${unusableResponseFacts(ex, maskMinted)}]`,
-    )
-  }
   if (from === 'location' && located === null) {
     throw new ProveAdoptUnusableResponseError(
       `adoptRecordedValue: ${ex.exchangeId} names no adoptable created Location (${unusableResponseFacts(ex, maskMinted)}); ` +
@@ -651,7 +617,7 @@ export function adoptRecordedValue(
   if (located === null && ex.responseJson === undefined) {
     const created = from === undefined ? createdLocationDocument(ex) : null
     const hint =
-      created !== null && locationNamesId(created)
+      created !== null
         ? `; its ${ex.status} names a created Location: { pointer: '/location/path/<i>', from: 'location' }`
         : ''
     // An empty body (a 204, a header-only 201) names nothing to read as text: point at the Location or a readback.
