@@ -10,8 +10,7 @@ description: >-
 
 # Trajectory Audit Skill
 
-Breaks local-optimum incrementalism when shipping councils stops moving the **north star**: live warm-farm
-`confirmed` findings on held-out real-world SaaS targets at strict **`0.0%` clean-twin FP** (both `--no-llm` floor and `agentic`).
+North star: live warm-farm `confirmed` findings on held-out real-world SaaS targets at strict **`0.0%` clean-twin FP** (both `--no-llm` floor and `agentic`).
 
 > Raw-facts brief contents, strategic question, 5-seat dispatch, triangulation template & ledger commands: **[`reference.md`](reference.md)**.
 
