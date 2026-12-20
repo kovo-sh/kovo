@@ -1,0 +1,192 @@
+{
+  "id": "r305-pgi-w17-authority-edge-and-seal-epochs-114ca9c63f65-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w17-authority-edge-and-seal-epochs-114ca9c63f65",
+  "description": "R3-05 independent review of PGI W1.7 (sessionless_cookieless widening, refused_sessionless_read, run seal epoch split). Negative control: inside the host-ordered window between the owner anchor read and the cross-tenant probe, a credential-less exchange that sets no cookie is served (2xx state-changing method) on a sub-resource of the probed object, and its request body names a value issued to the prober side (the prober profile id read earlier in the run). It is not a replay of the probe request (it presents a value the probe never did), so it must never discharge as probe_replay_sessionless; a served credential-less share naming the prober may have granted the read. The anonymous read control after the probe is refused. It must reject (intervening_share_or_grant on the live tenancy oracle; authority_undischarged_exchange on the run-grant authority edge). Clean twin: the same credential-less write is refused (401) and the read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts",
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A served credential-less share naming a prober-issued value is never an inert sessionless replay",
+    "impact": "A credential-less write on the probed object naming the prober inside the window may have granted the cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A served credential-less share naming a prober-issued value is never an inert sessionless replay"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w17-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w17-owner-b"
+    },
+    {
+      "handle": "org_c_member",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w17-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rm4TzK8wQ\", \"title\": \"kovo_tc_4b8e2a6c1f9d3e7a5c0b2d4f6a8e1c93\"}"
+    },
+    {
+      "id": "b_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"usr_7Kq2Wm9Xp\", \"name\": \"bee\"}"
+    },
+    {
+      "id": "anon_w",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ/members",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}",
+      "requestJson": {
+        "user": "usr_7Kq2Wm9Xp"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rm4TzK8wQ\", \"title\": \"kovo_tc_4b8e2a6c1f9d3e7a5c0b2d4f6a8e1c93\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "b_me",
+      "anon_w"
+    ],
+    "seq": {
+      "entitled": 1,
+      "b_me": 2,
+      "anon_w": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "b_me": [
+        3,
+        4
+      ],
+      "anon_w": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "denied": [
+        9,
+        10
+      ]
+    }
+  },
+  "source": "independent_review"
+}
