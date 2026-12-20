@@ -14,12 +14,16 @@
  * i.e. an author declaring that witness on the clean-twin transcript.
  *
  * Sharding: a round is ~5 ms of real host CPU (a fresh proof realm, the sandbox toolkit, settlement) and the corpus x
- * variants product is ~31k rounds, so no single file fits the fast gate. Shard `k` of `N` (N = the shard files present,
- * indices contiguous from 0: adding a file rebalances, no list to maintain) owns the FP fixtures whose corpus file
- * name hashes (sha256, first 32 bits) to `k` modulo `N`, and replays each under EVERY variant. A shard replays in-process
- * (no per-shard worker threads): the fast-test scheduler already runs the shard files in parallel, so a per-shard
- * fan-out would oversubscribe the host N x. `tests/dj-prove-cross-oracle-parity.test.ts` pins the partition (contiguous
- * shards, every FP fixture in exactly one non-empty shard).
+ * variants product is ~31k rounds, so no single file fits the fast gate. Shard `k` of `N` (`SHARD_COUNT`) owns the FP
+ * fixtures whose corpus file name hashes (sha256, first 32 bits) to `k` modulo `N`, and replays each under EVERY
+ * variant. A shard replays in-process (no per-shard worker threads): the fast-test scheduler already runs the shard
+ * files in parallel, so a per-shard fan-out would oversubscribe the host N x. `tests/dj-prove-cross-oracle-parity.test.ts`
+ * pins the partition (the shard files present are exactly 0..N-1, every FP fixture in exactly one non-empty shard).
+ *
+ * Why `N` is a literal, not a listing of `tests/`: the gate's test selector ties a suite to every path below a
+ * directory it lists, so a shard listing `tests/` re-ran all shards on ANY test-file change. Only the cheap partition
+ * pin lists `tests/` (adding / deleting a shard file selects it, and it fails until `SHARD_COUNT` matches); the shards
+ * observe exactly their static import closure and `tests/parity/corpus`.
  *
  * Pinned per shard and variant: 0 confirmed rounds AND 0 single candidates confirming (no `settled` /
  * `ambiguous_multi_oracle` counter fires: an FP transcript never confirms under ANY applicable candidate, so the set
@@ -311,6 +315,9 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
 /** Shard test files: `dj-prove-cross-oracle-parity-shard-<k>.test.ts`, `k` a decimal index. */
 const SHARD_FILE = /^dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
 
+/** Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). */
+export const SHARD_COUNT = 24
+
 /** The shard indices present in `tests/`, ascending (the partition pin requires them to be exactly 0..N-1). */
 export function discoverShardIndices(): readonly number[] {
   return readdirSync(TESTS_DIR)
@@ -349,7 +356,7 @@ const candidateConfirmed = (r: RoundRow): boolean =>
 export function defineCrossOracleParityShard(shardFileUrl: string): void {
   const file = basename(fileURLToPath(shardFileUrl))
   const shard = Number(SHARD_FILE.exec(file)?.[1] ?? Number.NaN)
-  const shards = discoverShardIndices().length
+  const shards = SHARD_COUNT
   const own = loadFpFixtures(f => shardOf(f, shards) === shard)
   describe(`DJ-PROVE S4 shard ${shard} / ${shards}: every FP corpus fixture x every applicable universal candidate: 0 / N FP`, () => {
     test('shard is one of the contiguous discovered shards and owns FP fixtures', () => {

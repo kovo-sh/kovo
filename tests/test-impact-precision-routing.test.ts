@@ -12,21 +12,30 @@
  *  5. The pre-enqueue check selects with the worker-preflight selector: hop-0 tests, mandatory pins, then the concrete
  *     closure within the wall-clock budget. Opaque loaders and over-budget closure suites stay the merge gate's, and
  *     the label is always `scoped:`.
- * Every case runs on a hermetic fixture repo (see `guardFixture`).
+ *  6. On the REAL repo, the merge-gate graph lane (`selectGraphTests`) runs the DJ-PROVE cross-oracle parity shards
+ *     (`tests/dj-prove-cross-oracle-parity-shard-<k>.test.ts`, ~200 CPU-s) only when their static import closure or
+ *     `tests/parity/corpus/**` changes, never for an unrelated scripts / test-file diff (each shard used to list
+ *     `tests/`, a directory edge every test-file change hit).
+ * Cases 1-5 run on a hermetic fixture repo (see `guardFixture`).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { selectGraphTests } from '../scripts/lib/gate-graph-select.mts'
 import { selectPreEnqueueScope } from '../scripts/lib/pre-enqueue-test-scope.mts'
 import {
   selectGatePreflightTests,
   selectPreEnqueueTests,
 } from '../scripts/lib/preflight-test-select.ts'
-import { computeImpactedTests, type ImpactResult } from '../scripts/lib/test-impact.ts'
+import {
+  computeImpactedTests,
+  listFastTests,
+  type ImpactResult,
+} from '../scripts/lib/test-impact.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SELECTOR = join(REPO_ROOT, 'scripts/lib/test-impact.ts')
@@ -328,5 +337,48 @@ describe('pre-enqueue scope: the worker-preflight selector (fixture repo)', () =
       pick.selection,
       /^scoped: preflight-affected: .*mandatory: tests\/kernel-parity-pin/,
     )
+  })
+})
+
+describe('real repo: the dj-prove parity shards run only when their closure or corpus changes', () => {
+  const SHARD = /^tests\/dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.ts$/
+  /** The shard suites the merge-gate graph lane selects for `changed` (FULL fails: it must stay scoped). */
+  const selectedShards = (changed: readonly string[]): readonly string[] => {
+    const sel = selectGraphTests(
+      REPO_ROOT,
+      changed,
+      () => ({ kind: 'scoped', newKernelTests: [] }),
+      {
+        kind: 'unknown',
+      },
+    )
+    assert.equal(sel.kind, 'graph', `expected a graph-scoped selection, got FULL: ${sel.reason}`)
+    return sel.kind === 'graph' ? sel.selectedTests.filter(t => SHARD.test(t)).sort() : []
+  }
+  const allShards = (): readonly string[] => {
+    const shards = listFastTests(REPO_ROOT).universe.filter(t => SHARD.test(t))
+    assert.ok(shards.length > 0, 'no dj-prove cross-oracle parity shard in the fast-test universe')
+    return shards.sort()
+  }
+
+  test('an unrelated scripts + test-file change selects no shard', () => {
+    const unrelated = [
+      'scripts/lib/arena-scoring.ts',
+      'tests/test-impact-precision-routing.test.ts',
+    ]
+    assert.deepEqual(selectedShards(unrelated), [])
+  })
+
+  test('a parity corpus file change selects every shard', () => {
+    const corpus = readdirSync(join(REPO_ROOT, 'tests/parity/corpus'))
+      .filter(f => f.endsWith('.json'))
+      .sort()[0]
+    assert.ok(corpus, 'no tests/parity/corpus/*.json')
+    assert.deepEqual(selectedShards([`tests/parity/corpus/${corpus}`]), allShards())
+  })
+
+  test("a change in the shard helper's import closure (the generated oracle index) selects every shard", () => {
+    const index = 'src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
+    assert.deepEqual(selectedShards([index]), allShards())
   })
 })
