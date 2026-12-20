@@ -13,12 +13,14 @@
  *     is answered with the raw reason. After the wrap-up notice, or when the model answered the previous notice
  *     without running a tool, the host grants ONE final write turn (`repo_map.final_write_retry.<kind>`) so the
  *     discovered map is never silently discarded; a reply after it without a valid file ends the recon (fail
- *     closed, no loop). A valid file written before the wall still publishes.
+ *     closed, no loop). A valid file written before the wall still publishes. A reply whose whole text is a valid map
+ *     with zero dropped refs is persisted to the scratch file and publishes; a tool-less reply cut at the output-token
+ *     limit never reaches `settle` (`runToolConversation` continues it), so it never burns the final write turn.
  *   - Publication: the jailed artifact (redacted) is written atomically to `/kovo-shared/repo-map.json` (read-only in
  *     every workspace); route gaps are computed on the host once the floor settled (`computeRepoMapCoverageGaps` over
  *     `openapi-routes.jsonl` and the observed surface). The promise never rejects: every fault is a `failed` outcome.
  *   - Telemetry: every launched recon appends ONE structured run event (`REPO_MAP_OUTCOME_EVENT`: outcome, reason,
- *     routes, distinct admitted repo files its shell read, turns, wall ms) beside the `repo_map.outcome.*` counters.
+ *     routes, distinct admitted repo files its shell read, turns, wall ms, last finish reason) beside the `repo_map.outcome.*` counters.
  */
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
@@ -124,6 +126,23 @@ type FileCheck =
 
 const SCRATCH_DOC = `/kovo-scratch/${REPO_MAP_DOC}`
 
+/** Validate one repo-map JSON text (`where` names its source in the raw reason). */
+function checkRepoMapText(text: string, repo: RepoIndex, where: string): FileCheck {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch (err) {
+    return { kind: 'malformed', detail: `${where} is not JSON (${(err as Error).message})` }
+  }
+  const valid = validateRepoMapArtifact(raw, repo.files, rel => repo.lineCount(rel))
+  if (valid === null)
+    return {
+      kind: 'malformed',
+      detail: `${where} is not a ${REPO_MAP_SCHEMA} object with routes / authFiles / highValue arrays`,
+    }
+  return { kind: 'valid', ...valid }
+}
+
 async function checkRepoMapFile(hostFile: string, repo: RepoIndex): Promise<FileCheck> {
   let text: string
   try {
@@ -133,19 +152,19 @@ async function checkRepoMapFile(hostFile: string, repo: RepoIndex): Promise<File
       return { kind: 'no_file', detail: `${SCRATCH_DOC} does not exist` }
     throw err
   }
-  let raw: unknown
-  try {
-    raw = JSON.parse(text)
-  } catch (err) {
-    return { kind: 'malformed', detail: `${SCRATCH_DOC} is not JSON (${(err as Error).message})` }
-  }
-  const valid = validateRepoMapArtifact(raw, repo.files, rel => repo.lineCount(rel))
-  if (valid === null)
-    return {
-      kind: 'malformed',
-      detail: `${SCRATCH_DOC} is not a ${REPO_MAP_SCHEMA} object with routes / authFiles / highValue arrays`,
-    }
-  return { kind: 'valid', ...valid }
+  return checkRepoMapText(text, repo, SCRATCH_DOC)
+}
+
+/**
+ * A reply whose whole text is the repo-map document (no file written): validated by the same checker and accepted
+ * only when every ref resolves (`refsDropped === 0`: one path outside repo-files.txt or past its file's end rejects
+ * the whole reply), then persisted atomically to the scratch file so the file stays the one source of truth.
+ */
+function adoptInlineMap(text: string, hostFile: string, repo: RepoIndex): Extract<FileCheck, { kind: 'valid' }> | null {
+  const inline = checkRepoMapText(text, repo, 'the reply')
+  if (inline.kind !== 'valid' || inline.refsDropped > 0) return null
+  writeFileAtomic(hostFile, text.endsWith('\n') ? text : `${text}\n`, SHARED_FILE_MODE)
+  return inline
 }
 
 const retryNotice = (c: Exclude<FileCheck, { kind: 'valid' }>): string =>
@@ -153,9 +172,10 @@ const retryNotice = (c: Exclude<FileCheck, { kind: 'valid' }>): string =>
 
 /** The ONE final write turn's notice (raw reason + the fact that the next reply without a valid file ends it). */
 const finalWriteNotice = (c: Exclude<FileCheck, { kind: 'valid' }>): string =>
-  `[host notice] ${c.detail}. Final write turn: write the ${REPO_MAP_SCHEMA} document there now with what you ` +
-  'already found (one python3 or heredoc command), then reply without a tool call. The recon ends at your next ' +
-  'reply without a valid file, discarding the map.'
+  `[host notice] ${c.detail}. Final write turn: write a compact ${REPO_MAP_SCHEMA} document there now with what ` +
+  'you already found (auth files and state-changing routes first; a short python3 command, or several small ' +
+  'appends, never one huge heredoc), then reply without a tool call. The recon ends at your next reply without a ' +
+  'valid file, discarding the map.'
 
 /** What a launched recon runs on (every member narrowed: the skip arms never reach it). */
 interface ReconBinding {
@@ -279,6 +299,7 @@ async function converseObserved(
       complete: async req => {
         const res = await b.llm.complete(req)
         tally.usd += res.usage.costUsd
+        tally.lastFinishReason = res.finishReason
         return res
       },
     },
@@ -293,6 +314,11 @@ async function converseObserved(
     settle: async t => {
       const check = await checkRepoMapFile(hostFile, repo)
       if (check.kind === 'valid') return { kind: 'done', value: check }
+      const inline = adoptInlineMap(t.text.trim(), hostFile, repo)
+      if (inline !== null) {
+        i.counter('repo_map.inline_adopted')
+        return { kind: 'done', value: inline }
+      }
       if (!noticed && retriedAtTurn !== t.turn - 1) {
         i.counter(`repo_map.settle_retry.${check.kind}`)
         retriedAtTurn = t.turn
@@ -340,6 +366,8 @@ interface ReconTally {
   filesRead: number
   turns: number
   wallMs: number
+  /** The provider's finish reason of the recon's last LLM turn (`null` = none ran or none reported). */
+  lastFinishReason: string | null
 }
 
 async function recon(
@@ -396,7 +424,12 @@ function recordOutcomeEvent(
   tally: ReconTally,
   event: RepoMapReconInput['event'],
 ): void {
-  const facts = { filesRead: tally.filesRead, turns: tally.turns, wallMs: tally.wallMs }
+  const facts = {
+    filesRead: tally.filesRead,
+    turns: tally.turns,
+    wallMs: tally.wallMs,
+    lastFinishReason: tally.lastFinishReason,
+  }
   switch (o.kind) {
     case 'published':
       return event(
@@ -443,7 +476,7 @@ export async function launchRepoMapRecon(i: RepoMapReconInput): Promise<RepoMapO
     countOutcome(skipped, i.counter)
     return skipped
   }
-  const tally: ReconTally = { usd: 0, filesRead: 0, turns: 0, wallMs: 0 }
+  const tally: ReconTally = { usd: 0, filesRead: 0, turns: 0, wallMs: 0, lastFinishReason: null }
   const outcome = await recon(i, binding.b, tally).catch((err: unknown): RepoMapOutcome => ({
     kind: 'failed',
     reason: 'workspace_error',

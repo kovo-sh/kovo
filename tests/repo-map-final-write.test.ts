@@ -4,13 +4,17 @@
  *     instead of ending `failed.no_file`;
  *   - a final write turn that again leaves no valid file ends the recon fail-closed (no loop);
  *   - every launched recon appends ONE structured run event (`coding_swarm.repo_map.outcome`) with outcome, reason,
- *     routes, distinct admitted files read, turns and wall ms.
+ *     routes, distinct admitted files read, turns, wall ms and the last finish reason;
+ *   - a tool-less reply cut at the output-token limit (`finishReason: length`) is continued, never settled, so it
+ *     never burns the final write turn; endless truncation still ends at the run / wall signal;
+ *   - a reply whose whole text is a valid map with zero dropped refs is persisted and publishes; one hallucinated
+ *     path rejects it (fail closed).
  *
  * The recon's injected clock runs SHIFT_MS behind the wall clock the conversation reads, so the wrap-up notice is due
  * on the very first later turn while the real 18s recon wall stays far away (deterministic, no sleeps).
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { REPO_MAP_OUTCOME_EVENT } from '../src/server/engine/coding-swarm/repo-map/repo-map-recon.ts'
@@ -40,6 +44,15 @@ function launchNearWrapUp(h: Harness, turns: readonly SwarmLlmResponse[]): Promi
   const now = () => Date.now() - SHIFT_MS
   return launch(h, scriptedLlm(h, fromList(turns)), { now, deadlineMs: now() + RUN_WALL_MS })
 }
+
+const lengthTurn = (text: string): SwarmLlmResponse => ({
+  text,
+  toolCalls: [],
+  finishReason: 'length',
+  usage: { inputTokens: 1, cachedInputTokens: 0, outputTokens: 4096, costUsd: 0.001 },
+  model: 'flash',
+})
+const LENGTH_NOTICE = /^\[host notice\] Your previous reply was cut off at the output-token limit/
 
 const WRAP_UP = /^\[host notice\] wall=\d+s\/18s remaining/
 const FINAL_WRITE =
@@ -75,6 +88,7 @@ describe('Turn-0 repo map: wrap-up final write turn', () => {
       refsDropped: 0,
       filesRead: 2, // distinct admitted files the recon's shell read
       turns: 4,
+      lastFinishReason: 'stop',
     })
     assert.ok(typeof wallMs === 'number' && wallMs >= 0)
   })
@@ -103,6 +117,7 @@ describe('Turn-0 repo map: wrap-up final write turn', () => {
       routes: 0,
       filesRead: 0,
       turns: 3,
+      lastFinishReason: 'stop',
     })
     assert.ok(typeof wallMs === 'number' && wallMs >= 0)
   })
@@ -121,5 +136,75 @@ describe('Turn-0 repo map: wrap-up final write turn', () => {
     assert.equal(h.counts.get('repo_map.final_write_retry.no_file'), 1)
     assert.equal(h.counts.get('repo_map.final_write_retry.malformed'), undefined)
     assert.equal(h.events[0]!.detail.reason, 'malformed')
+  })
+})
+
+describe('Turn-0 repo map: output-token truncation', () => {
+  test('two length-truncated empty turns are continued without burning the final write turn', async () => {
+    const h = harness()
+    const doc = turn0GoodMap('ruby-rails', 'ruby-rails/') as { routes: unknown[] }
+    const o = await launchNearWrapUp(h, [
+      bashTurn('true'),
+      lengthTurn(''),
+      lengthTurn(''),
+      bashTurn(writeMap(doc)),
+      textTurn('written'),
+    ])
+    assert.equal(o.kind, 'published', JSON.stringify(o))
+    assert.equal(o.artifact.routes.length, doc.routes.length)
+    assert.match(lastUser(h.requests[1]!), WRAP_UP)
+    assert.match(lastUser(h.requests[2]!), LENGTH_NOTICE)
+    assert.match(lastUser(h.requests[3]!), LENGTH_NOTICE)
+    assert.equal(h.counts.get('repo_map.llm.length_continuation'), 2)
+    assert.equal(h.counts.get('repo_map.final_write_retry.no_file'), undefined)
+    assert.equal(h.events[0]!.detail.lastFinishReason, 'stop')
+  })
+
+  test('endless length truncation ends at the run signal (no infinite loop)', async () => {
+    const h = harness()
+    const ac = new AbortController()
+    const llm = scriptedLlm(h, turn => {
+      if (turn === 4) ac.abort(new Error('run stopped'))
+      return lengthTurn('')
+    })
+    const o = await launch(h, llm, { signal: ac.signal })
+    assert.deepEqual(o, { kind: 'skipped', reason: 'stopped' })
+    assert.equal(h.requests.length, 5)
+    assert.equal(h.counts.get('repo_map.llm.length_continuation'), 5)
+    assert.equal(h.events.length, 1)
+    assert.equal(h.events[0]!.detail.lastFinishReason, 'length')
+  })
+
+  test('a reply whose text is a valid map is persisted and publishes', async () => {
+    const h = harness()
+    const doc = turn0GoodMap('ruby-rails', 'ruby-rails/') as { routes: unknown[] }
+    const o = await launch(h, scriptedLlm(h, fromList([bashTurn('true'), textTurn(JSON.stringify(doc))])))
+    assert.equal(o.kind, 'published', JSON.stringify(o))
+    assert.equal(o.artifact.routes.length, doc.routes.length)
+    assert.equal(h.counts.get('repo_map.inline_adopted'), 1)
+    assert.deepEqual(JSON.parse(readFileSync(join(h.scratch, 'repo-map.json'), 'utf8')), doc)
+    assert.ok(existsSync(join(h.plane, 'repo-map.json')))
+  })
+
+  test('an inline map with one hallucinated path fails closed', async () => {
+    const h = harness()
+    const doc = turn0GoodMap('ruby-rails', 'ruby-rails/') as { routes: unknown[] }
+    const ghost = {
+      method: 'GET',
+      path: '/ghost',
+      handler: { file: 'ruby-rails/app/ghost.rb', line: 1 },
+      guards: [],
+      stateChanging: false,
+    }
+    const bad = JSON.stringify({ ...doc, routes: [...doc.routes, ghost] })
+    const o = await launch(h, scriptedLlm(h, fromList([textTurn(bad), textTurn(bad), textTurn(bad)])))
+    assert.deepEqual(o, {
+      kind: 'failed',
+      reason: 'no_file',
+      detail: '/kovo-scratch/repo-map.json does not exist',
+    })
+    assert.equal(h.counts.get('repo_map.inline_adopted'), undefined)
+    assert.equal(existsSync(join(h.scratch, 'repo-map.json')), false)
+    assert.equal(existsSync(join(h.plane, 'repo-map.json')), false)
   })
 })
