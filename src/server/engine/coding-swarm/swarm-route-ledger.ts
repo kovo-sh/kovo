@@ -288,7 +288,10 @@ export class SwarmRouteLedger {
    * `METHOD /template` keys: raw `unprobedRoutes` / `route-coverage.json` telemetry only (no anomaly, no lead, never a gate).
    */
   seedRepoMapRoutes(routes: readonly RepoMapRoute[]): void {
-    const ordered = [...routes.filter(r => r.stateChanging), ...routes.filter(r => !r.stateChanging)]
+    const ordered = [
+      ...routes.filter(r => r.stateChanging),
+      ...routes.filter(r => !r.stateChanging),
+    ]
     // A served template (`/x/{id}`), never a URL: `new URL` would percent-encode its placeholder syntax.
     for (const r of ordered)
       this.discovered.add(`${canonicalMethod(r.method)} ${normalizePathTemplate(r.path)}`)

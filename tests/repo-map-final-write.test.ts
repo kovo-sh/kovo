@@ -224,9 +224,16 @@ describe('Turn-0 repo map: write-early wrap-up by 55% elapsed wall', () => {
     for (const run of [120_000, 1_200_000, 7_200_000]) {
       const { wallMs, wrapUpWindowMs } = resolveRepoMapWallMs(run)
       const elapsed55 = Math.ceil(wallMs * 0.55)
-      const notice = repoMapWrapUpNotice({ remainingMs: wallMs - elapsed55, wrapUpWindowMs, wallMs })
+      const notice = repoMapWrapUpNotice({
+        remainingMs: wallMs - elapsed55,
+        wrapUpWindowMs,
+        wallMs,
+      })
       assert.ok(notice !== null, `due by 55% elapsed of a ${wallMs}ms wall`)
-      assert.match(notice, /write a valid \/kovo-scratch\/repo-map\.json now with the routes found so far/)
+      assert.match(
+        notice,
+        /write a valid \/kovo-scratch\/repo-map\.json now with the routes found so far/,
+      )
       assert.match(notice, /refine it only if time remains/)
     }
   })
