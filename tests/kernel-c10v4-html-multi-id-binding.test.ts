@@ -271,7 +271,7 @@ describe('2. a disagreeing bare create binds the ONE unsent generic id', () => {
     const g = buildOracleFactGraph([i.victimSetupExchange!, i.probeExchange])
     const mf = g.exchangesById.get(oracleFactId(i.victimSetupExchange!))!
     const pf = g.exchangesById.get(oracleFactId(i.probeExchange))!
-    assert.equal(createdObjectIdForProbe(mf, i.probeExchange, pf, CANARY, g.exchanges), '8')
+    assert.equal(createdObjectIdForProbe(mf, i.probeExchange, pf, CANARY, g.exchanges, true), '8')
     assert.equal(verdictOf(i), 'confirmed')
     // The parent id sent in the request path is not fresh either.
     assert.equal(

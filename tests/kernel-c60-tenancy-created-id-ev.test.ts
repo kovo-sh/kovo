@@ -292,7 +292,7 @@ function genericCreatedId(
     actorPersona: 'member_b',
     actorTenant: 'tenant-b',
   }
-  return createdObjectIdForProbe(mf, probe, pf, CANARY, graph.exchanges)
+  return createdObjectIdForProbe(mf, probe, pf, CANARY, graph.exchanges, true)
 }
 
 test('C60-TCID: a generic root id binds only when the create request body is sealed whole', () => {
