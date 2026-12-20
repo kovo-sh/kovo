@@ -21,6 +21,7 @@ import {
 import { assessPeerTier, assessUnauthClaim } from './tenancy-peer-unauth.ts'
 import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
+import { bracketCreditedId } from '../support/object-binding-bracket-credit.ts'
 import { canaryEntityIds, canaryOwnershipVeto, responseLeaf } from './tenancy-context-swap.ts'
 import { baselineNotProber } from './tenancy-peer-binding.ts'
 import type { ConservationVerdict } from './boundary-witness.ts'
@@ -391,14 +392,16 @@ export function admitTenancyClaim(
   const uc = unauth ? assessUnauthClaim(anchor, anchorFact, probe, probeFact, input) : null
   if (uc?.kind === 'reject') return no(uc.code, 'unauth', ev)
   const made = unauth || subId ? null : createdObjectBinding(graph, mintedFactKey, input, peer) // W10
-  const node = {
+  const shape = { isBaseline, unauth, peer }
+  const n = {
     anchor,
     mintedFactKey,
     fallbackId: subId ?? made?.id ?? uc?.id ?? null, // CC-W1D
     pending,
     priorRun: buildOracleFactGraph(input.priorRunGrants ?? []), // OB-B1: sealed apart
   }
-  const bind = victimNodeBinding(graph, input, node, { isBaseline, unauth, peer }, VICTIM_NODE_PORT)
+  const fallbackId = n.fallbackId ?? bracketCreditedId(graph, input, n, shape, VICTIM_NODE_PORT) // OB R7-3
+  const bind = victimNodeBinding(graph, input, { ...n, fallbackId }, shape, VICTIM_NODE_PORT)
   if (bind.kind === 'refuted') return no(bind.code, bind.detail, ev) // OB-W1C: graph refutation
   const kind = unauth
     ? 'unauth'
