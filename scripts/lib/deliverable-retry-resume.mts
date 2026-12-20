@@ -5,7 +5,9 @@
  * pre-enqueue) once that check faults, because each later step is guarded by `result.exit === 0`. So the retry
  * re-runs the real `job-done` hook with `--resume-from deliverable` as an ASYNC child (the DAG leader's event loop
  * keeps its lease heartbeats, queue-wait polling and SIGTERM handling) and then settles the fresh result through the
- * caller's first-pass `settle` path (dirty-worktree refusal, R3-05 head admission, merge-train enqueue, auto-repair).
+ * caller's first-pass `settle` path (dirty-worktree refusal, R3-05 head admission, merge-train enqueue, auto-repair)
+ * AND its post-settle `landRow` (the --target-branch / node-target fast-merge onto the integration branch, which the
+ * first pass runs after executePlan returns, so `settle` alone never lands a target job: its exit 0 is no landing).
  * A crashed or result-less resume keeps the original no-verdict fault (fail closed).
  */
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -26,6 +28,13 @@ export interface ResumeBatchJob {
   readonly [k: string]: unknown
 }
 
+/** A settled summary row (`settle`'s row: stream, mode, branch, attestedHead, ...). */
+export interface ResumeSettledRow {
+  readonly exit: number
+  readonly detail: string | null
+  readonly [k: string]: unknown
+}
+
 export interface DeliverableResumeDeps {
   /** The run's scratch dir (removed again after each resume) holding `ctxFile` and `resultsDir`. */
   readonly tmp: string
@@ -38,7 +47,13 @@ export interface DeliverableResumeDeps {
   readonly env: Env
   readonly stderr: { write: (s: string) => unknown }
   /** The first-pass settle (+ auto-repair) of one batch job: the ONE landing path. */
-  readonly settleRow: (bj: ResumeBatchJob) => Promise<{ exit: number; detail: string | null }>
+  readonly settleRow: (bj: ResumeBatchJob) => Promise<ResumeSettledRow>
+  /**
+   * The first pass's post-settle landing of one settled row (kovo-dispatch.mjs landRowsOnTarget): the integration
+   * branch fast-merge of a target job; the identity for a main / held job. Required: a target job's `settle` exit 0
+   * lands nothing, so skipping this step would report an unlanded node green.
+   */
+  readonly landRow: (row: ResumeSettledRow) => Promise<ResumeSettledRow>
 }
 
 /**
@@ -88,7 +103,8 @@ async function resumeJobDone(
     }
     // node: null = no second post-job cooldown lease; the row keeps the hook's own node (JOB_NODE).
     const settled = await deps.settleRow({ ...bj, node: null })
-    return { exit: settled.exit, detail: settled.detail }
+    const landed = await deps.landRow(settled)
+    return { exit: landed.exit, detail: landed.detail }
   } finally {
     rmSync(tmp, { recursive: true, force: true })
   }

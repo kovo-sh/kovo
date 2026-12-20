@@ -1845,7 +1845,9 @@ async function executePlan(plan, opts, deps) {
       supersededP0Row(r, { say, env }) ?? landedRepairSkip(r, { repoRoot: plan.repoRoot, git, say }) ?? repairMergeFailedRow(r, repair)
     const settleRows = (bjs) => settleAndRepairRows(bjs, { settle, attempts, repairRow, env, say })
     const resume = { tmp, ctxFile, ctxJson, resultsDir, repoRoot: plan.repoRoot, self: SELF, env, stderr,
-      settleRow: async (bj) => (await settleRows([bj]))[0] } // a DAG deliverable-fault retry reruns this chain
+      settleRow: async (bj) => (await settleRows([bj]))[0], // a DAG deliverable-fault retry reruns this chain
+      // ...plus the integration-branch landing executeDispatch runs after executePlan (target jobs never deferMerge)
+      landRow: async (row) => (await landRowsOnTarget({ exitCode: row.exit, rows: [row] }, plan, deps, { env, say })).rows[0] }
     const rows = attachDeliverableResume(await settleRows(jobs), jobs, resume)
     deps.sessions.settled(rows)
     fileLeaseRebaseRows(rows, plan.jobs, { env, say }) // DAG_LEASE_VIOLATION (preserved) -> lease-rebase backlog row
