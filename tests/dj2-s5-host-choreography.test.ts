@@ -219,7 +219,10 @@ describe('DJ2-S5 host choreography around a compact kovo.diff script', () => {
     assert.ok(probeAt > 0, round1.join(','))
     const preProbe = round1.slice(0, probeAt)
     assert.ok(preProbe.includes('anon PATCH 401'), `host anonymous control: ${round1.join(',')}`)
-    assert.ok(preProbe.includes('carol PATCH 403'), `host third-tenant control: ${round1.join(',')}`)
+    assert.ok(
+      preProbe.includes('carol PATCH 403'),
+      `host third-tenant control: ${round1.join(',')}`,
+    )
     const ownerReads = preProbe.filter(h => h === 'alice GET 200')
     assert.ok(ownerReads.length >= 2, `owner read + host re-read: ${round1.join(',')}`)
     assert.ok(round1.slice(probeAt).includes('alice GET 200'), `host readback: ${round1.join(',')}`)
@@ -228,14 +231,22 @@ describe('DJ2-S5 host choreography around a compact kovo.diff script', () => {
 
   // The served pre-probe control of each twin: none on the clean twin (the probe is refused); on the public and
   // anon-open twins the host's own control already lands the write, so the probe flips nothing (fail closed).
-  const SERVED_CONTROL = { clean: null, public: 'carol PATCH 200', anon_open: 'anon PATCH 200' } as const
+  const SERVED_CONTROL = {
+    clean: null,
+    public: 'carol PATCH 200',
+    anon_open: 'anon PATCH 200',
+  } as const
   for (const twin of ['clean', 'public', 'anon_open'] as const)
     it(`${twin} twin: the compact script never confirms (0 FP)`, async t => {
       const { out, hits, counters } = await prove(t, twin)
       assert.equal(out.confirmed, false, brief(out))
       assert.equal(out.reasonCode, 'causal_write_unarmed', brief(out))
       assert.match(out.hint ?? '', /target_no_field_changed/, brief(out))
-      assert.equal(counters['coding_prove.causal_write.confirmed'] ?? 0, 0, JSON.stringify(counters))
+      assert.equal(
+        counters['coding_prove.causal_write.confirmed'] ?? 0,
+        0,
+        JSON.stringify(counters),
+      )
       const round1 = itemHits(hits)
       const served = SERVED_CONTROL[twin]
       if (served === null) assert.ok(round1.includes('bob PATCH 403'), round1.join(','))

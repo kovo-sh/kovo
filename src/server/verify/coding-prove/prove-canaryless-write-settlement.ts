@@ -136,7 +136,8 @@ export async function settleCanarylessCausalWrite(
   if (reads.beforeRead === undefined || readback === undefined)
     return unarmed('owner_readback_missing')
   if (baseline === undefined) return unarmed('planted_row_reread_missing')
-  if (baseline !== reads.beforeRead) core.onCounter?.('coding_prove.causal_write.planted_row_reread_rebased')
+  if (baseline !== reads.beforeRead)
+    core.onCounter?.('coding_prove.causal_write.planted_row_reread_rebased')
   const claim = { probe, create, baseline, readback }
   const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'standalone' })
   if (arming.kind === 'armed' && arming.request.entityTenant === undefined)

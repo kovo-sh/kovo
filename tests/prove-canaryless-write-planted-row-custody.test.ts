@@ -343,7 +343,11 @@ describe('canary-less write on a host-planted row (no HTTP create, empty prior r
     assert.ok(settled.kind === 'settled', JSON.stringify(settled))
     assert.equal(settled.result.reasonCode, 'causal_write_unarmed')
     assert.match(settled.result.hint ?? '', /planted_row_reread_missing/)
-    assert.equal(captured.length, 0, 'the kernel is never asked to judge an anchor-as-baseline claim')
+    assert.equal(
+      captured.length,
+      0,
+      'the kernel is never asked to judge an anchor-as-baseline claim',
+    )
   })
 
   test('0 FP: a refused write on a single owner read stays unconfirmed with the host re-read', async () => {
