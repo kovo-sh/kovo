@@ -7,10 +7,13 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import { bindHostReceiptPersistence, hostReceiptTargetOf } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { receiptProbeExchangeIdOf } from '../src/server/verify/coding-prove/prove-receipt-probe.ts'
+import {
+  receiptProbeExchangeIdOf,
+  withSettledProbe,
+} from '../src/server/verify/coding-prove/prove-receipt-probe.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 
@@ -89,7 +92,7 @@ function harness() {
     [origin],
     [],
   )
-  return { kernel, confirms, counters }
+  return { kernel, confirms, counters, factLog }
 }
 
 const confirmed: ProofScriptOutcome = {
@@ -134,4 +137,75 @@ test('defense in depth: a decisive probe outside the receipt never names the fin
   assert.notEqual(h.confirms[0]!.path, LEDGER)
   assert.equal(h.confirms[0]!.path, VAULT)
   assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), 1)
+})
+
+/**
+ * Untagged 4-exchange receipt: the kernel settled `probe` on the item route, but the round's last cited exchange is a
+ * trailing collection control. The settlement's stamped `probeExchangeId` names the item probe, never the control.
+ */
+const COLLECTION = '/api/v1/vaults'
+const untagged = [
+  { exchangeId: 'u-anchor', path: VAULT },
+  { exchangeId: 'u-probe', path: VAULT },
+  { exchangeId: 'u-anon-401', path: VAULT },
+  { exchangeId: 'u-trailing-control', path: COLLECTION },
+]
+const untaggedReceipt = { exchangeIds: untagged.map(e => e.exchangeId) }
+
+test('kernel-settled probe stamp wins over the trailing cited control on an untagged receipt', () => {
+  // Without a stamp the untagged round falls through to its last exchange: the trailing control.
+  assert.equal(receiptProbeExchangeIdOf(untagged, untaggedReceipt), 'u-trailing-control')
+  const settled = withSettledProbe({ confirmed: true, receipt: untaggedReceipt }, 'u-probe')
+  assert.equal(settled.receipt['probeExchangeId'], 'u-probe')
+  const probe = receiptProbeExchangeIdOf(untagged, settled.receipt)
+  assert.equal(probe, 'u-probe')
+  assert.equal(untagged.find(e => e.exchangeId === probe)!.path, VAULT)
+  assert.deepEqual(hostReceiptTargetOf(settled.receipt, probe), {
+    kind: 'probe_exchange',
+    exchangeId: 'u-probe',
+  })
+})
+
+test('clean twin: a probe stamp outside the receipt is never stamped nor honored (fail closed to cited)', () => {
+  // The stamp helper refuses an uncited probe and leaves rejections untouched.
+  const uncited = withSettledProbe({ confirmed: true, receipt: untaggedReceipt }, 'forged')
+  assert.equal(Object.hasOwn(uncited.receipt, 'probeExchangeId'), false)
+  const rejected = { confirmed: false, receipt: untaggedReceipt }
+  assert.equal(withSettledProbe(rejected, 'u-probe'), rejected)
+  // A forged stamp on the receipt itself is ignored: the answer stays a cited exchange.
+  const forged = { ...untaggedReceipt, probeExchangeId: 'r2-baseline' }
+  const probe = receiptProbeExchangeIdOf([...untagged, roundExchanges('r2')[0]!], forged)
+  assert.notEqual(probe, 'r2-baseline')
+  assert.ok(untaggedReceipt.exchangeIds.includes(probe!))
+})
+
+test('seam port persists a stamped untagged receipt on the item probe route, never the trailing control', async t => {
+  const h = harness()
+  for (const e of untagged)
+    h.factLog.recordExchange({
+      exchangeId: e.exchangeId,
+      origin,
+      method: 'GET',
+      pathAndQuery: e.path,
+      status: e.exchangeId === 'u-anon-401' ? 401 : 200,
+      actor: e.exchangeId === 'u-anon-401' ? 'anonymous' : 'alice',
+    })
+  const stamped = withSettledProbe({ confirmed: true, receipt: untaggedReceipt }, 'u-probe').receipt
+  t.mock.method(
+    CodingProveHost.prototype,
+    'runProofScriptDecisive',
+    async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
+      outcome: {
+        ...confirmed,
+        receiptId: `run-1:${untaggedReceipt.exchangeIds.join('+')}`,
+        receipt: { round1: stamped, round2: stamped },
+      },
+      probeExchangeId: receiptProbeExchangeIdOf(untagged, stamped),
+    }),
+  )
+  const out = await prove(h)
+  assert.equal(out.confirmed, true)
+  assert.equal(h.confirms.length, 1)
+  assert.equal(h.confirms[0]!.path, VAULT)
+  assert.equal(h.counters.get('kernel.script_probe_outside_receipt'), undefined)
 })
