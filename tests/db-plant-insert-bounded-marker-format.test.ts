@@ -94,7 +94,11 @@ describe('bounded text marker columns take the 30-char base64url canary', () => 
     if (out?.kind !== 'planted') return
     const canary = out.canary.plaintext
     assert.match(canary, BOUNDED)
-    assert.equal(Buffer.from(canary.slice('kovo_tc_'.length), 'base64url').length, 16, '128-bit draw')
+    assert.equal(
+      Buffer.from(canary.slice('kovo_tc_'.length), 'base64url').length,
+      16,
+      '128-bit draw',
+    )
     assert.ok(HOST_MARKER_RE.test(canary))
     assert.deepEqual(codes(file), [canary], 'exactly the planted row holds the canary')
   })
