@@ -48,7 +48,7 @@ import {
   spawnScopedReviewChild,
 } from './post-merge-review-spawn.mts'
 import { commitTerminalRows, recordOrphanedReviews } from './post-merge-review-writer.mts'
-import { outageGate, readOutage, recordOutage } from './review-proxy-outage.mts'
+import { claimOutageProbe, outageGate, readOutage } from './review-proxy-outage.mts'
 
 /** Error classes whose cause is reviewer infra (re-dispatched once the preflight passes) vs. a review outcome. */
 export const INFRA_ERROR_CLASS: Readonly<Record<ReviewErrorClass, boolean>> = {
@@ -128,27 +128,29 @@ export async function autoReplayErroredReviews(
     )
     return { kind: 'blind', fault: pf.fault, errored: due.length }
   }
-  const outage = readOutage(target.stateDir, 'reviewer')
-  const gate = outageGate('reviewer', outage, deps.nowMs)
-  if (gate.kind === 'skip') {
-    deps.say(
-      `REVIEWER_OUTAGE trigger=${deps.trigger} auto_replay=0 errored=${due.length} ${gate.note}`,
-    )
-    return { kind: 'outage', errored: due.length, note: gate.note }
+  const paused = (note: string): AutoReplayOutcome => {
+    deps.say(`REVIEWER_OUTAGE trigger=${deps.trigger} auto_replay=0 errored=${due.length} ${note}`)
+    return { kind: 'outage', errored: due.length, note }
   }
+  const gate = outageGate('reviewer', readOutage(target.stateDir, 'reviewer'), deps.nowMs)
+  if (gate.kind === 'skip') return paused(gate.note)
   const entries = await readReplayQueue(target.trainQueue, deps.env)
   const ledger = ledgerPath(target.stateDir)
   const planned = planReplay(readLedger(ledger).records, entries).filter(p =>
     isAutoReplayable(p.review),
   )
-  // A due probe replays one range; re-stamping first keeps every other trigger paused until it settles.
-  const plans = gate.probe ? planned.slice(0, 1) : planned
-  if (gate.probe && plans.length) {
-    const detail = outage.kind === 'outage' ? outage.detail : 'probe after unreadable outage state'
-    recordOutage(target.stateDir, 'reviewer', detail, deps.nowMs)
+  // A due probe replays one range; re-stamping first keeps every other trigger paused until it settles. The claim
+  // re-reads the state under the lock: a verdict that cleared the outage during the queue read is never undone.
+  const claim =
+    gate.probe && planned.length
+      ? claimOutageProbe(target.stateDir, 'reviewer', deps.nowMs)
+      : gate
+  if (claim.kind === 'skip') return paused(claim.note)
+  const plans = claim.probe ? planned.slice(0, 1) : planned
+  if (claim.probe && plans.length) {
     deps.say(
       `REVIEWER_OUTAGE_PROBE trigger=${deps.trigger} id=${plans[0]!.review.reviewId} ` +
-        `held=${planned.length - 1} ${gate.note}`,
+        `held=${planned.length - 1} ${claim.note}`,
     )
   }
   const ts = new Date(deps.nowMs).toISOString()

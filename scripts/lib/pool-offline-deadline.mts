@@ -32,6 +32,14 @@ export function poolNodesOfflineDeadlineMs(env: Env): number {
 }
 
 /**
+ * End `job`'s offline streak: a wait that is not a complete all-offline view, e.g. every eligible node reserved by a
+ * blocked job ahead of it (a partial view: those nodes may be up and merely busy).
+ */
+export function endOfflineStreak(job: DeadlineJob): void {
+  delete job.offlineSince
+}
+
+/**
  * Record one wait of `job` (`wait.offline`: pool-headroom `offlineEligibleNodes` of its decision; `wait.eligible`:
  * every eligible node name, each of which the decision must have rejected): an all-offline
  * wait opens (or extends) its offline streak, any other wait ends it. Returns the POOL_NODES_OFFLINE refusal once the
@@ -50,7 +58,7 @@ export function nodesOfflineRefusal(
   const judged = new Set((wait.rejected ?? []).map(r => r.node))
   const nodes = wait.offline && wait.eligible.every(n => judged.has(n)) ? wait.offline : null
   if (!nodes) {
-    delete job.offlineSince
+    endOfflineStreak(job)
     return null
   }
   job.offlineSince ??= nowMs
