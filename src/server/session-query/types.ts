@@ -189,11 +189,13 @@ export interface RoundCallSidecar {
   readonly sessionId: string
 }
 
-/** `browser/<visitId>.meta.json`: the exchanges one browser visit produced. */
+/**
+ * The join fields of `browser/<visitId>.meta.json` (`HarVisitMeta`, written by `har-scratch-sink.ts`): the exchanges
+ * one browser visit produced. It names no tool call; `joinToolCall` derives that through the shared exchange ids.
+ */
 export interface VisitMetaSidecar {
   readonly visitId: string
   readonly exchangeIds: readonly string[]
-  readonly toolCallId: string | null
 }
 
 /** Explore round `N` with its archived exchanges (`r<N>-e<M>.meta.json`), joined to its tool call when recorded. */
@@ -229,7 +231,6 @@ export type VisitLink =
       readonly visitId: string
       readonly frames: number
       readonly exchangeIds: readonly string[]
-      readonly toolCallId: string | null
     }
   | { readonly kind: 'meta_sidecar_absent'; readonly visitId: string; readonly frames: number }
   | {
@@ -259,7 +260,10 @@ export type TurnLookup =
   | { readonly kind: 'session_absent'; readonly path: string }
   | { readonly kind: 'not_found'; readonly id: string }
 
-/** A tool call resolved to its turn and to every explore round / visit it produced. */
+/**
+ * A tool call resolved to its turn, its explore rounds (`r<N>.call.json`), and every browser visit sharing an exchange
+ * id with one of those rounds.
+ */
 export interface ToolCallJoin {
   readonly toolCallId: string
   readonly turn: Lookup<SessionTurn>

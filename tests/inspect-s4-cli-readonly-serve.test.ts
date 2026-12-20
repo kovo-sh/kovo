@@ -3,15 +3,18 @@
  *
  *   1. `new Store(dir, { readOnly: true })` writes nothing: no mtime change, no `-wal` / `-shm`, no process lock, and
  *      every write attempt fails with SQLITE_READONLY.
- *   2. Real process `scripts/cli.ts inspect <summary|timeline|turn|why|exchange|diff> --json` prints the query JSON
- *      contract; `inspect export` is not registered (usage exit 8).
- *   3. `--overlay <path>` patches responses in memory only: the DB, the session DB and the overlay file stay untouched.
- *   4. `inspect serve` binds `127.0.0.1` only (refuses `0.0.0.0` / `localhost`), serves `/api/inspect/capabilities`,
- *      refuses writes and foreign `Host` headers, and leaves every file untouched.
+ *   2. Real process `scripts/cli.ts inspect <summary|timeline|turn|tool-call|why|exchange|diff> --json` prints the
+ *      `{ result, overlay }` JSON contract; `inspect export` is not registered (usage exit 8).
+ *   3. `--overlay <path>` is a Zod-validated `AnnotationOverlayV1` returned under `overlay` only: `result` is never
+ *      patched, malformed overlays fail closed (usage exit 8), and no file is touched.
+ *   4. `inspect serve` binds `127.0.0.1` only (refuses `0.0.0.0` / `localhost`), serves the read-only page at `/` and
+ *      `/api/inspect/*` (scratch sidecars auto-discovered at `<data-dir>/scratch`), refuses writes and foreign `Host`
+ *      headers, and leaves every file untouched.
+ *   5. Every CLI / serve run leaves each SQLite file SHA-256-identical and creates no `-wal` / `-shm` file.
  */
 import assert from 'node:assert/strict'
 import type { ChildProcess } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -128,8 +131,20 @@ function fixture(t: { after(fn: () => void): void }): Fixture {
     .prepare('INSERT INTO entries (id, commit_seq, record) VALUES (?, ?, ?)')
     .run('e1', 1, JSON.stringify({ model: [assistant] }))
   sdb.close()
-  const scratchDir = join(dir, 'scratch')
+  // `<data-dir>/scratch`: auto-discovered by every inspect query (and passed explicitly via `--scratch` below).
+  const scratchDir = join(dataDir, 'scratch')
   mkdirSync(join(scratchDir, 'exchanges'), { recursive: true })
+  mkdirSync(join(scratchDir, 'browser'), { recursive: true })
+  writeFileSync(join(scratchDir, 'browser', 'v1.jsonl'), '{"url":"/api/notes/n1"}\n')
+  writeFileSync(
+    join(scratchDir, 'browser', 'v1.meta.json'),
+    JSON.stringify({
+      visitId: 'v1',
+      har: '/kovo-scratch/browser/v1.jsonl',
+      frames: 1,
+      exchangeIds: ['ex-a'],
+    }),
+  )
   writeFileSync(
     join(scratchDir, 'exchanges', 'r1-e1.meta.json'),
     JSON.stringify({ exchangeId: 'ex-a' }),
@@ -151,6 +166,29 @@ function fileStates(dir: string): Record<string, string> {
     out[path] = `${st.mtimeMs}:${st.size}`
   }
   return out
+}
+
+/** SHA-256 of every SQLite file under `dir` plus every `-wal` / `-shm` / `-journal` sidecar present. */
+function sqliteState(dir: string): { digests: Record<string, string>; sidecars: string[] } {
+  const digests: Record<string, string> = {}
+  const sidecars: string[] = []
+  for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    const path = join(entry.parentPath, entry.name)
+    if (/-(wal|shm|journal)$/.test(entry.name)) sidecars.push(path)
+    else if (entry.name.endsWith('.sqlite'))
+      digests[path] = createHash('sha256').update(readFileSync(path)).digest('hex')
+  }
+  return { digests, sidecars }
+}
+
+/** Assert every SQLite file kept its SHA-256 and no `-wal` / `-shm` sidecar appeared. */
+function assertSqliteUntouched(before: ReturnType<typeof sqliteState>, dir: string): void {
+  assert.ok(Object.keys(before.digests).length >= 2, 'run DB + session DB are hashed')
+  assert.deepEqual(before.sidecars, [], 'fixture closes cleanly (no sidecars before)')
+  const after = sqliteState(dir)
+  assert.deepEqual(after.digests, before.digests, 'SQLite files are SHA-256-identical')
+  assert.deepEqual(after.sidecars, [], 'no -wal / -shm / -journal file was created')
 }
 
 interface CliResult {
@@ -225,88 +263,137 @@ test('read-only Store leaves kovo.sqlite, process lock, and sidecars byte-for-by
 test('kovo inspect <query> --json: real-process JSON contract, zero file mutation, no export subcommand', async t => {
   const f = fixture(t)
   const before = fileStates(f.dataDir)
-  const [summary, timeline, turn, why, exchange, diff, missing, exported] = await Promise.all([
-    cli(t, f, ['summary', f.runId, '--json']),
-    cli(t, f, ['timeline', f.runId, '--json']),
-    cli(t, f, ['turn', f.sessionId, '1', '--json']),
-    cli(t, f, ['why', f.runId, '--json']),
-    cli(t, f, ['exchange', f.runId, 'ex-a', '--scratch', f.scratchDir, '--json']),
-    cli(t, f, ['diff', f.runId, 'ex-a', 'ex-b', '--json']),
-    cli(t, f, ['summary', 'run-does-not-exist', '--json']),
-    cli(t, f, ['export', f.runId]),
-  ])
-  for (const r of [summary, timeline, turn, why, exchange, diff]) assert.equal(r.code, 0, r.stderr)
+  const sqlite = sqliteState(f.dataDir)
+  const [summary, timeline, turn, why, exchange, diff, missing, exported, toolCall, badScratch] =
+    await Promise.all([
+      cli(t, f, ['summary', f.runId, '--json']),
+      cli(t, f, ['timeline', f.runId, '--json']),
+      cli(t, f, ['turn', f.sessionId, '1', '--json']),
+      cli(t, f, ['why', f.runId, '--json']),
+      cli(t, f, ['exchange', f.runId, 'ex-a', '--scratch', f.scratchDir, '--json']),
+      cli(t, f, ['diff', f.runId, 'ex-a', 'ex-b', '--json']),
+      cli(t, f, ['summary', 'run-does-not-exist', '--json']),
+      cli(t, f, ['export', f.runId]),
+      cli(t, f, ['tool-call', f.sessionId, 'call-1', '--json']),
+      cli(t, f, ['summary', f.runId, '--scratch', join(f.dir, 'no-such-scratch')]),
+    ])
+  for (const r of [summary, timeline, turn, why, exchange, diff, toolCall])
+    assert.equal(r.code, 0, r.stderr)
+  const result = (r: CliResult) => {
+    const body = JSON.parse(r.stdout)
+    assert.deepEqual(body.overlay, { kind: 'none' })
+    return body.result
+  }
 
-  const s = JSON.parse(summary.stdout)
+  const s = result(summary)
   assert.equal(s.kind, 'found')
   assert.equal(s.value.runId, f.runId)
   assert.equal(s.value.counts.exchanges, 2)
-  const tl = JSON.parse(timeline.stdout)
+  const tl = result(timeline)
   assert.ok(Array.isArray(tl) && tl.some((e: { kind: string }) => e.kind === 'inspect.fixture'))
-  const tn = JSON.parse(turn.stdout)
+  const tn = result(turn)
   assert.equal(tn.kind, 'found')
   assert.deepEqual(tn.value.text, ['hello'])
   assert.equal(tn.value.toolCalls[0].id, 'call-1')
-  const w = JSON.parse(why.stdout)
+  const w = result(why)
   assert.equal(w.runId, f.runId)
   assert.equal(w.snapshots, 0)
-  const ex = JSON.parse(exchange.stdout)
+  const ex = result(exchange)
   assert.equal(ex.record.kind, 'found')
   assert.equal(ex.record.value.status, 200)
   assert.equal(ex.rounds[0].kind, 'linked')
   assert.equal(ex.rounds[0].toolCallId, 'call-1')
-  const d = JSON.parse(diff.stdout)
+  const tc = result(toolCall)
+  assert.equal(tc.turn.kind, 'found', 'tool call joins its turn')
+  assert.deepEqual(
+    tc.rounds.map((r: { round: number }) => r.round),
+    [1],
+    'auto-discovered <data-dir>/scratch',
+  )
+  assert.deepEqual(
+    tc.visits.map((v: { visitId: string }) => v.visitId),
+    ['v1'],
+  )
+  const d = result(diff)
   assert.equal(d.kind, 'found')
   assert.deepEqual(d.value.status, { a: 200, b: 403, same: false })
 
   assert.equal(missing.code, 1)
-  assert.deepEqual(JSON.parse(missing.stdout), { kind: 'not_found', id: 'run-does-not-exist' })
+  assert.deepEqual(JSON.parse(missing.stdout), {
+    result: { kind: 'not_found', id: 'run-does-not-exist' },
+    overlay: { kind: 'none' },
+  })
+  assert.equal(badScratch.code, 8)
+  assert.match(badScratch.stderr, /--scratch .*no-such-scratch: not a directory/)
   assert.equal(exported.code, 8, 'export is not a registered subcommand (usage exit)')
   assert.equal(exported.stdout, '')
   assert.match(
     exported.stderr,
-    /unknown subcommand "export" \(expected summary\|timeline\|turn\|why\|exchange\|diff\|serve\)/,
+    /unknown subcommand "export" \(expected summary\|timeline\|turn\|tool-call\|why\|exchange\|diff\|serve\)/,
   )
 
   assert.deepEqual(fileStates(f.dataDir), before, 'inspect queries never write the data dir')
+  assertSqliteUntouched(sqlite, f.dataDir)
 })
 
-test('kovo inspect --overlay patches responses in memory only', async t => {
+/** A valid `AnnotationOverlayV1` whose fields would collide with scan facts if it were ever merged in. */
+const ANNOTATION = {
+  schemaVersion: 1,
+  label: 'nightly triage',
+  expectedTargets: [{ method: 'GET', pathAndQuery: '/api/notes/n1', origin: ORIGIN }],
+  findingLabels: { 'finding-1': { verdict: 'false_positive', note: 'status: overlay-status' } },
+  compareBundlePath: 'bundles/prior.json',
+} as const
+
+test('kovo inspect --overlay: validated AnnotationOverlayV1 rides under `overlay`, never patches the result', async t => {
   const f = fixture(t)
   const overlayPath = join(f.dir, 'overlay.json')
-  writeFileSync(
-    overlayPath,
-    JSON.stringify({
-      [`/api/inspect/runs/${f.runId}/summary`]: { value: { status: 'overlay-status', goal: null } },
-    }),
-  )
+  writeFileSync(overlayPath, JSON.stringify(ANNOTATION))
   const before = { ...fileStates(f.dataDir), ...fileStates(f.dir) }
-  const [patched, plain, human] = await Promise.all([
+  const sqlite = sqliteState(f.dataDir)
+  const [annotated, plain, human] = await Promise.all([
     cli(t, f, ['summary', f.runId, '--json', '--overlay', overlayPath]),
     cli(t, f, ['summary', f.runId, '--json']),
     cli(t, f, ['summary', f.runId, '--overlay', overlayPath]),
   ])
-  assert.equal(patched.code, 0, patched.stderr)
-  const p = JSON.parse(patched.stdout)
-  assert.equal(p.value.status, 'overlay-status')
-  assert.equal('goal' in p.value, false, 'a null merge-patch member removes the key')
-  assert.equal(p.value.runId, f.runId)
-  const plainBody = JSON.parse(plain.stdout)
-  assert.notEqual(plainBody.value.status, 'overlay-status')
-  assert.equal(plainBody.value.goal, 'inspect')
+  assert.equal(annotated.code, 0, annotated.stderr)
+  const a = JSON.parse(annotated.stdout)
+  const p = JSON.parse(plain.stdout)
+  assert.deepEqual(Object.keys(a).sort(), ['overlay', 'result'])
+  assert.deepEqual(a.overlay, { kind: 'annotation', path: overlayPath, annotation: ANNOTATION })
+  assert.deepEqual(p.overlay, { kind: 'none' })
+  assert.deepEqual(a.result, p.result, 'scan facts are byte-identical with and without the overlay')
+  assert.equal(a.result.value.goal, 'inspect')
+  assert.notEqual(a.result.value.status, 'overlay-status')
   assert.equal(human.code, 0, human.stderr)
-  assert.match(human.stdout, /status: overlay-status/)
+  assert.match(human.stdout, /label: nightly triage/)
   assert.deepEqual(
     { ...fileStates(f.dataDir), ...fileStates(f.dir) },
     before,
     'overlay never touches DB, sidecars, or itself',
   )
+  assertSqliteUntouched(sqlite, f.dataDir)
 
-  const bad = join(f.dir, 'bad-overlay.json')
-  writeFileSync(bad, JSON.stringify({ '/api/runs': {} }))
-  const refused = await cli(t, f, ['summary', f.runId, '--overlay', bad])
-  assert.equal(refused.code, 8)
-  assert.match(refused.stderr, /is not an \/api\/inspect\/\* path/)
+  const malformed: Record<string, unknown> = {
+    'legacy-merge-patch': { [`/api/inspect/runs/${f.runId}/summary`]: { value: { status: 'x' } } },
+    'wrong-version': { ...ANNOTATION, schemaVersion: 2 },
+    'unknown-key': { ...ANNOTATION, status: 'overlay-status' },
+    'missing-targets': { schemaVersion: 1 },
+    'bad-method': { ...ANNOTATION, expectedTargets: [{ method: 'get', pathAndQuery: '/x' }] },
+    'bad-verdict': { ...ANNOTATION, findingLabels: { f: { verdict: 'maybe' } } },
+  }
+  const refused = await Promise.all(
+    Object.entries(malformed).map(([name, body]) => {
+      const path = join(f.dir, `${name}.json`)
+      writeFileSync(path, JSON.stringify(body))
+      return cli(t, f, ['summary', f.runId, '--overlay', path])
+    }),
+  )
+  for (const [i, r] of refused.entries()) {
+    assert.equal(r.code, 8, Object.keys(malformed)[i])
+    assert.equal(r.stdout, '')
+    assert.match(r.stderr, /not an AnnotationOverlayV1/)
+  }
 })
 
 test('kovo inspect serve refuses every non-127.0.0.1 bind host', async t => {
@@ -345,13 +432,9 @@ function rawGet(
 test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-memory overlay', async t => {
   const f = fixture(t)
   const overlayPath = join(f.dir, 'overlay.json')
-  writeFileSync(
-    overlayPath,
-    JSON.stringify({
-      [`/api/inspect/runs/${f.runId}/summary`]: { value: { phase: 'overlay-phase' } },
-    }),
-  )
+  writeFileSync(overlayPath, JSON.stringify(ANNOTATION))
   const before = { ...fileStates(f.dataDir), ...fileStates(f.dir) }
+  const sqlite = sqliteState(f.dataDir)
   const { child } = spawnDisposable(
     t,
     process.execPath,
@@ -397,16 +480,42 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
   assert.equal(capsBody.mode, 'inspect-serve')
   assert.equal(capsBody.readOnly, true)
   assert.equal(capsBody.host, '127.0.0.1')
-  assert.equal(capsBody.overlay.kind, 'overlay')
+  assert.deepEqual(capsBody.overlay, {
+    kind: 'overlay',
+    path: overlayPath,
+    keys: Object.keys(ANNOTATION),
+  })
+  assert.deepEqual(capsBody.scratch, { kind: 'scratch', dir: f.scratchDir })
+
+  const page = await rawGet(url, '/', host)
+  assert.equal(page.status, 200)
+  assert.match(page.body, /fetch\('\/api\/inspect\/capabilities'/)
 
   const summary = JSON.parse((await rawGet(url, `/api/inspect/runs/${f.runId}/summary`, host)).body)
-  assert.equal(summary.value.phase, 'overlay-phase')
-  assert.equal(summary.value.runId, f.runId)
+  assert.deepEqual(summary.overlay.annotation, ANNOTATION)
+  assert.equal(summary.result.value.runId, f.runId)
+  assert.notEqual(summary.result.value.status, 'overlay-status')
   const workspace = await rawGet(url, '/api/inspect/workspace', host)
   assert.equal(workspace.status, 200)
-  assert.ok(JSON.parse(workspace.body).projects.length >= 1)
+  assert.ok(JSON.parse(workspace.body).result.projects.length >= 1)
   const diff = await rawGet(url, `/api/inspect/runs/${f.runId}/diff/ex-a/ex-b`, host)
-  assert.equal(JSON.parse(diff.body).value.status.b, 403)
+  assert.equal(JSON.parse(diff.body).result.value.status.b, 403)
+  // `<data-dir>/scratch` is auto-discovered: S2/S3 sidecars (rounds, visits) resolve over HTTP.
+  const joined = JSON.parse(
+    (await rawGet(url, `/api/inspect/runs/${f.runId}/exchanges/ex-a`, host)).body,
+  )
+  assert.deepEqual(
+    [joined.result.rounds[0].toolCallId, joined.result.visits[0].visitId],
+    ['call-1', 'v1'],
+  )
+  const call = await rawGet(url, `/api/inspect/sessions/${f.sessionId}/tool-calls/call-1`, host)
+  assert.equal(call.status, 200)
+  assert.deepEqual(
+    JSON.parse(call.body).result.visits.map((v: { visitId: string }) => v.visitId),
+    ['v1'],
+  )
+  const noCall = `/api/inspect/sessions/${f.sessionId}/tool-calls/call-missing`
+  assert.equal((await rawGet(url, noCall, host)).status, 404)
   assert.equal((await rawGet(url, `/api/inspect/runs/${f.runId}/exchanges/nope`, host)).status, 404)
   assert.equal((await rawGet(url, '/api/inspect/sessions/..%2F..%2Fetc/turns/1', host)).status, 400)
   assert.equal((await rawGet(url, '/api/inspect/capabilities', host, 'POST')).status, 405)
@@ -423,6 +532,7 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
     before,
     'serve never writes the data dir or overlay',
   )
+  assertSqliteUntouched(sqlite, f.dataDir)
 })
 
 test('normal kovo serve never wires inspect mode or capabilities', () => {
