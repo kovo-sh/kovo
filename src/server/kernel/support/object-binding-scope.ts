@@ -31,6 +31,9 @@
  *   - (e) `ownerMutationReadback`: the owner's post-probe read of the object carries the prober's unique mutation
  *     canary verbatim (also the `write_lands` proof of every write).
  * A refusal whose only candidate is a 401 denial or a 5xx control lacking that extra proof is `unproven`.
+ * DJ-RCP S1: the leaf legs (b) and (c)'s 5xx witness live in `object-binding-minted-int-legs.ts`; a refusal pairs with
+ * the probe on its credential plane (`creditPlane`, `object-binding-lineage-seal.ts`): the exact fingerprint, or the
+ * sealed bracket of one rolling session jar.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -38,26 +41,38 @@ import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-import { carriesCanaryBytes } from './canary-bytes.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
-import { responseShowsIntKey } from './int-key-plane.ts'
-import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import type { TenantHandle } from './entity-handle.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
-import { bindEvidence, type EvidenceBinding } from './evidence-binding.ts'
 import { firstSight } from './first-sight.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
-import { requestOperation } from './observed-operation.ts'
 import { foldStatus } from './typed-outcome.ts'
 import type { RequestAddressSurface } from './object-address.ts'
 import type { AddressCarrier, AddressRequest, AddressSlot } from './object-address-planes.ts'
+import {
+  bodyCarriers,
+  deniedReadPair,
+  exchangeOperationBinding,
+  isBodyPlane,
+  missing,
+  noPersistWitness,
+  responseShowsKey,
+  textShowsKey,
+  unproven,
+} from './object-binding-minted-int-legs.ts'
+import type {
+  DirectKeySlot,
+  MintedIntLegCtx,
+  MintedIntQuery,
+  MintedIntRefusal,
+} from './object-binding-minted-int-legs.ts'
+import { creditPlane, sameJarLineageCore } from './object-binding-lineage-seal.ts'
 import {
   exchangeOf,
   isSuccess,
   rejected,
   requestCarries,
-  responseCarries,
   responseTextOf,
   statusOf,
   surelyBefore,
@@ -131,6 +146,10 @@ export interface ScopedAddress {
   readonly slots: readonly AddressSlot[]
 }
 
+/** Re-exported for the graph's address readers (the minted-int legs own them; see `object-binding-minted-int-legs.ts`). */
+export { exchangeOperationBinding, responseShowsKey } from './object-binding-minted-int-legs.ts'
+export type { MintedIntQuery, MintedIntRefusal }
+
 const TARGET_MARK = '/object'
 const scopeMark = (i: number): string => `/scope/${i}`
 
@@ -144,8 +163,6 @@ const anchorKey = (a: SlottedAnchorClaim): string | null =>
       ? a.tenant.id
       : null
     : foldIdentityText(a.value)
-
-const isBodyPlane = (c: AddressCarrier): boolean => c.plane === 'body_json' || c.plane === 'form'
 
 type TargetHit = { readonly kind: 'hit'; readonly slot: AddressSlot } | BindingRejection
 
@@ -268,16 +285,6 @@ const templateKey = (a: ScopedAddress): string =>
 export const sameAddressTemplate = (a: ScopedAddress, b: ScopedAddress): boolean =>
   templateKey(a) === templateKey(b)
 
-/** Whether a response shows an object key: the int-key plane for a decimal key, any encoded occurrence otherwise. */
-export function responseShowsKey(view: BindingView, x: BindingExchange, key: string): Presence {
-  const body = responseTextOf(view, x)
-  if (body.kind !== 'text') return body.kind === 'absent' ? 'absent' : 'unreadable'
-  return textShowsKey(body.text, key) ? 'present' : 'absent'
-}
-
-const textShowsKey = (text: string, key: string): boolean =>
-  isDecimalIntKey(key) ? responseShowsIntKey(text, key) : carriesCanaryBytes(text, key)
-
 /** A JSON scalar's text: a string, or a safe integer's decimal spelling (no other leaf can show an object key). */
 const leafText = (v: unknown): string | null =>
   typeof v === 'string' ? v : Number.isSafeInteger(v) ? String(v) : null
@@ -365,33 +372,6 @@ const isRefusal = (status: number): boolean => {
   )
 }
 
-const bodyCarriers = (s: RequestAddressSurface): string[] | null =>
-  s.kind === 'decoded'
-    ? s.slots.flatMap(x => (isBodyPlane(x.carrier) ? [JSON.stringify(x.carrier)] : [])).sort()
-    : null
-
-/** A sealed request's decoded operation; a duplicate header name or a pre-parsed-only body is unobserved (`null`). */
-function addressOperation(origin: string, r: AddressRequest): ReturnType<typeof requestOperation> {
-  if (r.headers.kind !== 'folded' || (r.body !== null && typeof r.body !== 'string')) return null
-  return requestOperation({
-    origin,
-    method: r.method,
-    pathAndQuery: r.target,
-    requestHeaders: Object.fromEntries(r.headers.entries),
-    requestBody: r.body ?? undefined,
-  })
-}
-
-/** C-BIND-2G: the `operation` binding of two exchanges' sealed requests through the shared evidence-binding layer. */
-export const exchangeOperationBinding = (a: BindingExchange, b: BindingExchange): EvidenceBinding =>
-  bindEvidence([
-    {
-      dimension: 'operation',
-      claim: addressOperation(a.origin, a.request),
-      citation: addressOperation(b.origin, b.request),
-    },
-  ])
-
 /**
  * Veto polarity: only a decoded *different* operation contradicts (an unobserved decode keeps the veto standing), so
  * a refusal of another operation on the same target never stands in for this one.
@@ -413,37 +393,52 @@ const addressSlotsBut = (s: RequestAddressSurface, keySlot: string): string | nu
       )
     : null
 
-/** A refused minted-integer leg; `unproven`: only a 401 denial pair / 5xx control was found, lacking its extra proof. */
-export interface MintedIntRefusal {
-  readonly rejection: BindingRejection
-  readonly proof: 'missing' | 'unproven'
-}
-
-const missing = (detail: string): MintedIntRefusal => ({
-  rejection: rejected('baseline_id_invalid', detail),
-  proof: 'missing',
-})
-const unproven = (detail: string): MintedIntRefusal => ({
-  rejection: rejected('baseline_id_invalid', detail),
-  proof: 'unproven',
-})
-
-/** The probe's own credential plane: same custody principal and the same recorded (fresh) credential fingerprint. */
-const onProberPlane = (probe: BindingExchange, x: BindingExchange): boolean =>
-  x.principal === probe.principal &&
-  x.credentialFingerprint !== null &&
-  x.credentialFingerprint === probe.credentialFingerprint
-
 const isServerError = (status: number): boolean => foldStatus(status).kind === 'error'
 
-/** Decoded body-plane slot values of a request (JSON literals aside); `[]` when the request never decodes. */
-const bodyValues = (r: AddressRequest): string[] => {
-  const s = extractRequestAddressSurface(r)
-  if (s.kind !== 'decoded') return []
-  const out = s.slots.flatMap(v =>
-    isBodyPlane(v.carrier) && v.valueType !== 'json_literal' ? [v.exact] : [],
-  )
-  return [...new Set(out)]
+/** `x` as an unissued-int control of the probe's operation (any credential plane): its swapped integer, else `null`. */
+function unissuedControlOf(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  probe: BindingExchange,
+  key: string,
+): (x: BindingExchange) => string | null {
+  const probeSurface = extractRequestAddressSurface(probe.request)
+  const shape = JSON.stringify(bodyCarriers(probeSurface))
+  const hit =
+    probeSurface.kind === 'decoded' ? probeSurface.slots.find(v => v.folded === key) : undefined
+  const keySlot = hit === undefined ? null : JSON.stringify(hit.carrier)
+  const bodyKey = hit !== undefined && isBodyPlane(hit.carrier)
+  return x => {
+    if (x === probe || x.principal !== probe.principal) return null
+    if (x.origin !== probe.origin || (bodyKey && x.request.target !== probe.request.target))
+      return null
+    if (canonicalMethod(x.request.method) !== canonicalMethod(probe.request.method)) return null
+    if (bodyKey && operationContradicted(x, probe)) return null
+    const status = statusOf(view, x)
+    if (!isRefusal(status) && !isServerError(status)) return null
+    const s = extractRequestAddressSurface(x.request)
+    if (s.kind !== 'decoded' || keySlot === null || JSON.stringify(bodyCarriers(s)) !== shape)
+      return null
+    if (addressSlotsBut(s, keySlot) !== addressSlotsBut(probeSurface, keySlot)) return null
+    if (s.slots.some(v => v.folded === key)) return null
+    const swapped = s.slots.find(v => JSON.stringify(v.carrier) === keySlot)?.folded
+    if (swapped === undefined || !isDecimalIntKey(swapped)) return null
+    return ledger.some(o => responseShowsKey(view, o, swapped) !== 'absent') ? null : swapped
+  }
+}
+
+/**
+ * DJ-RCP S1: the probe's refused same-operation unissued-int controls on the probe's own jar core, the controls a
+ * sealed lineage window (`sealedLineage`) admits between a credited refusal and the probe.
+ */
+function sameOpControlPred(
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  probe: BindingExchange,
+  key: string,
+): (x: BindingExchange) => boolean {
+  const control = unissuedControlOf(view, ledger, probe, key)
+  return x => sameJarLineageCore(probe, x) && isRefusal(statusOf(view, x)) && control(x) !== null
 }
 
 /**
@@ -451,6 +446,8 @@ const bodyValues = (r: AddressRequest): string[] => {
  * carried key keeps the raw target byte-identical; a path / query-carried key (OB-W1B: a read's `?id=2`) varies only
  * its own slot value, every other path / query slot equal. DJ-K2: when no such control was refused, a `5xx` one (it
  * may have committed) counts only with a no-persist listing witness (`noPersistWitness`); without it, `unproven`.
+ * DJ-RCP S1: the control rides the probe's credential plane (`creditPlane`: the exact fingerprint, or the sealed
+ * rolling-jar bracket of a clean refusal; a `5xx` control credits on the exact plane only).
  */
 export function unissuedIntRefusal(
   view: BindingView,
@@ -458,32 +455,15 @@ export function unissuedIntRefusal(
   probe: BindingExchange,
   key: string,
 ): MintedIntRefusal | null {
-  const probeSurface = extractRequestAddressSurface(probe.request)
-  const shape = JSON.stringify(bodyCarriers(probeSurface))
-  const hit =
-    probeSurface.kind === 'decoded' ? probeSurface.slots.find(v => v.folded === key) : undefined
-  const keySlot = hit === undefined ? null : JSON.stringify(hit.carrier)
-  const bodyKey = hit !== undefined && isBodyPlane(hit.carrier)
+  const control = unissuedControlOf(view, ledger, probe, key)
+  const pred = sameOpControlPred(view, ledger, probe, key)
   const errors: { readonly x: BindingExchange; readonly swapped: string }[] = []
   for (const x of ledger) {
-    if (x === probe || x.principal !== probe.principal) continue
-    if (x.credentialFingerprint === null || x.credentialFingerprint !== probe.credentialFingerprint)
-      continue
-    if (x.origin !== probe.origin || (bodyKey && x.request.target !== probe.request.target))
-      continue
-    if (canonicalMethod(x.request.method) !== canonicalMethod(probe.request.method)) continue
-    if (bodyKey && operationContradicted(x, probe)) continue
-    const status = statusOf(view, x)
-    if (!isRefusal(status) && !isServerError(status)) continue
-    const s = extractRequestAddressSurface(x.request)
-    if (s.kind !== 'decoded' || keySlot === null || JSON.stringify(bodyCarriers(s)) !== shape)
-      continue
-    if (addressSlotsBut(s, keySlot) !== addressSlotsBut(probeSurface, keySlot)) continue
-    if (s.slots.some(v => v.folded === key)) continue
-    const swapped = s.slots.find(v => JSON.stringify(v.carrier) === keySlot)?.folded
-    if (swapped === undefined || !isDecimalIntKey(swapped)) continue
-    if (ledger.some(o => responseShowsKey(view, o, swapped) !== 'absent')) continue
-    if (isRefusal(status)) return null
+    const swapped = control(x)
+    if (swapped === null) continue
+    const mode = surelyBefore(view, x, probe) ? 'before_probe' : 'after_read_probe'
+    if (!creditPlane(view, ledger, probe, x, { mode, sameOpControlPred: pred })) continue
+    if (isRefusal(statusOf(view, x))) return null
     errors.push({ x, swapped })
   }
   if (errors.length === 0)
@@ -493,140 +473,14 @@ export function unissuedIntRefusal(
     : unproven('small-int FK 5xx control lacks a no-persist listing witness')
 }
 
-/**
- * DJ-K2 (c): the 5xx control `p` (swapped integer `swapped`) persisted nothing: it sent high-entropy tokens and EVERY
- * one is absent from every response (one rendered token is wire proof the row committed), and a later prober-plane 2xx
- * read on its origin shows the row of another prober write of the probe's operation (that write's own high-entropy
- * token, sent by no other request) yet not `swapped`, so the read renders this operation's committed rows and the
- * control's is absent. The read's request names no body value that write sent (never scoped by its foreign key).
- */
-function noPersistWitness(
-  view: BindingView,
-  ledger: readonly BindingExchange[],
-  probe: BindingExchange,
-  p: BindingExchange,
-  swapped: string,
-): boolean {
-  const tokens = (x: BindingExchange): string[] =>
-    bodyValues(x.request).filter(t => isHighEntropyTenancyCanary(t))
-  const own = tokens(p)
-  if (
-    own.length === 0 ||
-    !own.every(t => ledger.every(o => responseCarries(view, o, t) === 'absent'))
-  )
-    return false
-  const shape = JSON.stringify(bodyCarriers(extractRequestAddressSurface(probe.request)))
-  const sameOperation = (w: BindingExchange): boolean =>
-    w.origin === probe.origin &&
-    w.request.target === probe.request.target &&
-    exchangeOperationBinding(w, probe).bound &&
-    JSON.stringify(bodyCarriers(extractRequestAddressSurface(w.request))) === shape
-  return ledger.some(
-    r =>
-      onProberPlane(probe, r) &&
-      isReplaySafeReadMethod(r.request.method) &&
-      isSuccess(statusOf(view, r)) &&
-      r.origin === p.origin &&
-      surelyBefore(view, p, r) &&
-      responseShowsKey(view, r, swapped) === 'absent' &&
-      ledger.some(
-        w =>
-          w !== p &&
-          w !== probe &&
-          onProberPlane(probe, w) &&
-          !isReplaySafeReadMethod(w.request.method) &&
-          isSuccess(statusOf(view, w)) &&
-          sameOperation(w) &&
-          surelyBefore(view, w, r) &&
-          bodyValues(w.request).every(v => requestCarries(r.request, v) === 'absent') &&
-          tokens(w).some(
-            u =>
-              !own.includes(u) &&
-              responseCarries(view, r, u) === 'present' &&
-              ledger.every(o => o === w || requestCarries(o.request, u) === 'absent'),
-          ),
-      ),
-  )
-}
-
-/** One small-int foreign-key claim: the probe, the owner's anchor exchange and custody key, and the integer key. */
-export interface MintedIntQuery {
-  readonly probe: BindingExchange
-  readonly anchor: BindingExchange
-  readonly owner: PrincipalCustodyKey
-  readonly key: AttestedObjectId
-}
-
-/** Every scalar JSON leaf of a complete, lossless response body (folded); `[]` otherwise. */
-function responseLeaves(view: BindingView, x: BindingExchange): string[] {
-  const body = responseTextOf(view, x)
-  if (body.kind !== 'text') return []
-  const wire = parseWireJsonText(body.text)
-  if (wire.kind !== 'unique') return []
-  const out = new Set<string>()
-  const walk = walkJsonBounded(
-    wire.value,
-    leafVisitor(v => {
-      const f = typeof v === 'boolean' ? null : foldIdentityText(String(v))
-      if (f !== null) out.add(f)
-    }),
-  )
-  return walk.kind === 'complete' ? [...out] : []
-}
-
-/**
- * The folded direct scalar members of every object of `x`'s complete, lossless JSON body that holds any of `oids` as a
- * direct scalar member; `null` when the body has no complete, numeral-exact reading (fails closed).
- */
-function recordsHolding(
-  view: BindingView,
-  x: BindingExchange,
-  oids: readonly string[],
-): (readonly string[])[] | null {
-  const body = responseTextOf(view, x)
-  if (body.kind !== 'text') return null
-  const wire = parseWireJsonText(body.text)
-  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return null
-  const out: (readonly string[])[] = []
-  const direct = (o: Readonly<Record<string, unknown>>): string[] =>
-    Object.values(o).flatMap(v =>
-      typeof v === 'string' || typeof v === 'number' ? (foldIdentityText(String(v)) ?? []) : [],
-    )
-  const walk = walkJsonBounded(
-    wire.value,
-    leafVisitor(() => undefined, {
-      onObjectEnd: o => {
-        const leaves = direct(o)
-        if (leaves.some(v => oids.includes(v))) out.push(leaves)
-      },
-    }),
-  )
-  return walk.kind === 'complete' ? out : null
-}
-
-/** `r` serves the write's own record `oid`: >= 1 object holds it and every one carries all `minted` values. */
-function servesRecord(
-  view: BindingView,
-  r: BindingExchange,
-  oid: string,
-  minted: readonly string[],
-): boolean {
-  const holders = recordsHolding(view, r, [oid])
-  return (
-    holders !== null && holders.length > 0 && holders.every(h => minted.every(v => h.includes(v)))
-  )
-}
-
-/** The decoded path of a read the template's target slot `at` replaces (`null` = not on the template). */
-function templateTarget(
-  template: readonly string[],
-  at: number,
-  x: BindingExchange,
-): string | null {
-  const segs = requestPathSegments(x.request.target)
-  if (segs === null || segs.length !== template.length) return null
-  return segs.every((g, j) => j === at || g === template[j]) ? foldIdentityText(segs[at]) : null
-}
+/** `resolveScopedAddress(request, key, [])` read as a direct key slot (the minted-int legs' one address read). */
+const directKeySlot =
+  (key: AttestedObjectId) =>
+  (request: AddressRequest): DirectKeySlot | null => {
+    const at = resolveScopedAddress(request, key, [])
+    if (at.kind !== 'scoped' || at.shape !== 'direct') return null
+    return { pathDepth: at.target.plane === 'path' ? at.target.depth : null }
+  }
 
 /** Legs (d), (a), (b), (c) of a small-int foreign-key claim, in that order (see the module header); `null` = proved. */
 export function mintedIntProof(
@@ -655,139 +509,14 @@ export function mintedIntProof(
     (mint !== anchor && !surelyBefore(view, mint, anchor))
   )
     return missing('small-int FK id has no in-run victim create mint')
-  const pair = deniedReadPair(view, ledger, q, mint)
-  return pair ?? unissuedIntRefusal(view, ledger, probe, key)
-}
-
-/** Leg (b) of {@link mintedIntProof}: the prober-denied / owner-served exact read pair after the mint. */
-function deniedReadPair(
-  view: BindingView,
-  ledger: readonly BindingExchange[],
-  q: MintedIntQuery,
-  mint: BindingExchange,
-): MintedIntRefusal | null {
-  const { probe, owner, key } = q
-  const read = (x: BindingExchange): boolean => isReplaySafeReadMethod(x.request.method)
-  const pairs = ledger.filter(d => {
-    const o = foldStatus(statusOf(view, d))
-    const at = resolveScopedAddress(d.request, key, [])
-    return (
-      onProberPlane(probe, d) &&
-      read(d) &&
-      (o.kind === 'unauthenticated' ||
-        o.kind === 'forbidden' ||
-        (o.kind === 'not_found' && !o.gone)) &&
-      at.kind === 'scoped' &&
-      at.shape === 'direct' &&
-      d.origin === mint.origin &&
-      surelyBefore(view, mint, d) &&
-      surelyBefore(view, d, probe) &&
-      ledger.some(
-        v =>
-          v.principal === owner &&
-          v.credentialFingerprint !== null &&
-          read(v) &&
-          isSuccess(statusOf(view, v)) &&
-          surelyBefore(view, mint, v) &&
-          v.origin === d.origin &&
-          v.request.target === d.request.target &&
-          exchangeOperationBinding(v, d).bound &&
-          responseShowsKey(view, v, key) === 'present',
-      )
-    )
-  })
-  const is401 = (x: BindingExchange): boolean =>
-    foldStatus(statusOf(view, x)).kind === 'unauthenticated'
-  if (pairs.some(d => !is401(d) || liveOwnRead(view, ledger, q, d))) return null
-  return pairs.length > 0
-    ? unproven('small-int FK 401 denial pair lacks a live-session own-record read on its template')
-    : missing('small-int FK id lacks prober-denied / victim-served exact read pair')
-}
-
-/**
- * DJ-K2 (b): the 401 `d` was its template's refusal of a live session: a later prober-plane 2xx read `r` on `d`'s origin
- * and path template (the key's path slot varied) of the prober's OWN record, so neither a dead session nor a route on
- * another credential explains the 401. OWN record (`ownRecords`): its id is a leaf first sighted as the prober's own mint
- * on its write (`firstSight`), the write's response holds its own mints in exactly one object (a second minting object,
- * e.g. an embedded parent / template record, leaves the write's own record ambiguous: no id of that write is credited),
- * and every object of `r` holding the id carries every value the write minted in that object: a reference leaf (a
- * parent / template id the write also first showed) names another record, whose read lacks the minted own id, so it
- * never proves liveness. Fails closed
- * on any same-plane non-2xx read `x` on that template not surely after `r` that is a `401` not surely before `d`, or
- * targets a prober-own record: the session / template refused the prober itself while `d` may have been answered.
- * After `r`, a `401` own-record read followed (not surely before) by a same-plane 2xx read on the template is a session
- * flap: the session is not monotone, so `r` never carries liveness back to `d`. A non-path key slot never proves it.
- */
-function liveOwnRead(
-  view: BindingView,
-  ledger: readonly BindingExchange[],
-  q: MintedIntQuery,
-  d: BindingExchange,
-): boolean {
-  const { probe, key } = q
-  const at = resolveScopedAddress(d.request, key, [])
-  const template = requestPathSegments(d.request.target)
-  if (at.kind !== 'scoped' || at.target.plane !== 'path' || template === null) return false
-  const slot = at.target.depth
-  const read = (x: BindingExchange): boolean =>
-    onProberPlane(probe, x) && isReplaySafeReadMethod(x.request.method) && x.origin === d.origin
-  const targetOf = (x: BindingExchange): string | null => templateTarget(template, slot, x)
-  const ownMints = ledger.flatMap(m => {
-    if (!onProberPlane(probe, m) || isReplaySafeReadMethod(m.request.method)) return []
-    if (!isSuccess(statusOf(view, m))) return []
-    const upTo = ledger.filter(x => x === m || surelyBefore(view, x, m))
-    return responseLeaves(view, m)
-      .filter(oid => {
-        if (oid === key) return false
-        const sight = firstSight(view, oid, upTo, probe.principal ?? '')
-        return sight.kind === 'observer_owns_mint' && sight.at === m.ref
-      })
-      .map(oid => ({ m, oid }))
-  })
-  const ownRecords = [...new Set(ownMints.map(o => o.m))].flatMap(m => {
-    const mints = ownMints.filter(o => o.m === m).map(o => o.oid)
-    const holders = recordsHolding(view, m, mints)
-    if (holders === null || holders.length !== 1) return []
-    const minted = mints.filter(v => holders[0]!.includes(v))
-    return minted.map(oid => ({ m, oid, minted }))
-  })
-  const targetsOwn = (x: BindingExchange): boolean =>
-    ownMints.some(({ m, oid }) => m.origin === x.origin && targetOf(x) === oid)
-  const is401 = (x: BindingExchange): boolean =>
-    foldStatus(statusOf(view, x)).kind === 'unauthenticated'
-  const onTemplate = (x: BindingExchange): boolean => read(x) && targetOf(x) !== null
-  return ledger.some(
-    r =>
-      onTemplate(r) &&
-      isSuccess(statusOf(view, r)) &&
-      surelyBefore(view, d, r) &&
-      responseShowsKey(view, r, key) === 'absent' &&
-      ownRecords.some(
-        ({ m, oid, minted }) =>
-          m.origin === r.origin &&
-          surelyBefore(view, m, r) &&
-          targetOf(r) === oid &&
-          servesRecord(view, r, oid, minted),
-      ) &&
-      !ledger.some(
-        x =>
-          x !== d &&
-          x !== r &&
-          onTemplate(x) &&
-          !isSuccess(statusOf(view, x)) &&
-          (!surelyBefore(view, r, x)
-            ? (is401(x) && !surelyBefore(view, x, d)) || targetsOwn(x)
-            : is401(x) &&
-              targetsOwn(x) &&
-              ledger.some(
-                s =>
-                  s !== x &&
-                  onTemplate(s) &&
-                  isSuccess(statusOf(view, s)) &&
-                  !surelyBefore(view, s, x),
-              )),
-      ),
-  )
+  const ctx: MintedIntLegCtx = {
+    view,
+    ledger,
+    q,
+    directSlot: directKeySlot(key),
+    sameOpControl: sameOpControlPred(view, ledger, probe, key),
+  }
+  return deniedReadPair(ctx, mint) ?? unissuedIntRefusal(view, ledger, probe, key)
 }
 
 export interface OwnerMutationClaim {

@@ -344,6 +344,8 @@
     "src/server/kernel/support/object-binding-graph.ts",
     "src/server/kernel/support/object-binding-id-plane.ts",
     "src/server/kernel/support/object-binding-legs.ts",
+    "src/server/kernel/support/object-binding-lineage-seal.ts",
+    "src/server/kernel/support/object-binding-minted-int-legs.ts",
     "src/server/kernel/support/object-binding-parent-guards.ts",
     "src/server/kernel/support/object-binding-path-swap.ts",
     "src/server/kernel/support/object-binding-prg-arms.ts",
@@ -5660,6 +5662,28 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/object-binding-lineage-seal.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/object-binding-minted-int-legs.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
       ]
     },
     {

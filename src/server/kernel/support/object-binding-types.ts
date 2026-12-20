@@ -23,6 +23,7 @@ import type {
   AttestedObjectId,
   EvidenceViewSeal,
 } from '../../../shared/brands.ts'
+import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import { requestTextPlanes } from './body-presence.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 import type { TenantHandle } from './entity-handle.ts'
@@ -272,7 +273,32 @@ export interface BindingExchange {
   readonly generation: 'current' | 'superseded'
   /** Every sealed response header value in recorded order (`null`: unobservable, read as holding anything). */
   readonly responseHeaderValues: readonly string[] | null
+  /**
+   * DJ-RCP S1: the host-sealed session-jar lineage of this hop (`freezeJarLineage`), set only on an `attested` lineage
+   * of a `current` generation; absent = no lineage credit (exact credential-fingerprint plane only).
+   */
+  readonly jarLineage?: JarLineage
 }
+
+/**
+ * DJ-RCP S1: why `sealedLineage` (`object-binding-lineage-seal.ts`) refused to bracket two hops on one rolling session
+ * jar. Kernel-internal detail of a minted-int leg refusal, never an `ObjectBindingRejectCode` of its own.
+ */
+export type LineageGap =
+  | 'lineage_mismatch:incarnation'
+  | 'lineage_mismatch:principal_epoch'
+  | 'lineage_mismatch:cookie_sources'
+  | 'lineage_mismatch:selector_context'
+  | 'lineage_mismatch:origin'
+  | 'lineage_unattested'
+  | 'lineage_unattested:cookie_shadowed'
+  | 'jar_in_flight_overlap'
+  | 'window_start_seq_gap'
+  | 'window_transition'
+  | 'window_foreign_mutation'
+  | 'post_control_probe_effect'
+  | 'credit_leg_unsealed'
+  | 'leg_spans_transition'
 
 type Unobserved = { readonly kind: 'unobserved'; readonly suffix: string }
 
