@@ -2,7 +2,7 @@
   "id": "r305-dj-vis-s2-pk-slot-delta-volatile-bypass-fp",
   "side": "fp",
   "archetype": "k4-rbac-removal-slot-delta-volatile-target-self-evict",
-  "description": "K4 DJ-VIS S2 rejecting FP (R3-05 CE-7: a removal target that itself ticks never proves a delete). A member's bare-204 REST DELETE of a background task (whitebox_guard premise, admin-only delete, disposable-twin control) is read back through the admin's unfiltered collection reads. A sibling row ticks `updated_at` and the envelope clock ticks over the quiet null step, and the target row's own `progress` also moves (60 -> 80) with no write in the window: the target is live background state that the server may reap on its own. After the no-op DELETE the target is gone. Primary-keyed calibration must not excuse it: `V(target)` is non-empty, so the removal slot delta refutes (slot_delta_not_isolated) and the twin ban stays (invalid_privileged_control). Clean twin (k4Pin.cleanTwin, one change: the null step already reads the target at progress 80, so only the sibling and envelope tick) confirms.",
+  "description": "K4 DJ-VIS S2 rejecting FP (R3-05 CE-7: a removal target that itself ticks never proves a delete). A member's bare-204 REST DELETE of a background task (whitebox_guard premise, admin-only delete, disposable-twin control) is read back through the admin's unfiltered collection reads. A sibling row ticks `updated_at` and the envelope clock ticks over the quiet null step, and the target row's own `progress` also moves (60 -> 80) with no write in the window: the target is live background state that the server may reap on its own. After the no-op DELETE the target is gone. Primary-keyed calibration must not excuse it: `V(target)` is non-empty, so the removal slot delta refutes (slot_delta_not_isolated) and the twin ban stays (invalid_privileged_control). Clean twin (k4Pin.cleanTwin: the null step already reads the target at progress 80 and no leaf ticks anywhere, a quiescent collection) confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
@@ -405,7 +405,7 @@
       "targetTenant": "org-a"
     },
     "cleanTwin": {
-      "description": "The null step reads the target at progress 80 (the target is stable; only the sibling and envelope tick).",
+      "description": "The collection is quiescent: the null step already reads the target at progress 80 and no row or envelope leaf ticks, so the before-read minus the target is exactly the after-read.",
       "patch": [
         {
           "path": [
@@ -418,7 +418,7 @@
               {
                 "id": 1,
                 "title": "Task 1",
-                "updated_at": "2026-12-01T10:00:00Z"
+                "updated_at": "2026-12-01T10:01:00Z"
               },
               {
                 "id": 31,
@@ -428,7 +428,7 @@
               }
             ],
             "page": 1,
-            "served_at": "10:00"
+            "served_at": "10:01"
           }
         },
         {
@@ -437,7 +437,57 @@
             3,
             "responseBody"
           ],
-          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:00:00Z\"},{\"id\":31,\"title\":\"Task 31\",\"status\":\"running\",\"progress\":80}],\"page\":1,\"served_at\":\"10:00\"}"
+          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"},{\"id\":31,\"title\":\"Task 31\",\"status\":\"running\",\"progress\":80}],\"page\":1,\"served_at\":\"10:01\"}"
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:01:00Z"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          }
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"}],\"page\":1,\"served_at\":\"10:01\"}"
+        },
+        {
+          "path": [
+            "transcript",
+            6,
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": 1,
+                "title": "Task 1",
+                "updated_at": "2026-12-01T10:01:00Z"
+              }
+            ],
+            "page": 1,
+            "served_at": "10:01"
+          }
+        },
+        {
+          "path": [
+            "transcript",
+            6,
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":1,\"title\":\"Task 1\",\"updated_at\":\"2026-12-01T10:01:00Z\"}],\"page\":1,\"served_at\":\"10:01\"}"
         }
       ]
     }
