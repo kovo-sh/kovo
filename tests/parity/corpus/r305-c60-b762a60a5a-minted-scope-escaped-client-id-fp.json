@@ -32,7 +32,7 @@
     "evaluateClaims": false,
     "composite": false,
     "floorInjectionRecipe": false,
-    "proofReceipt": false
+    "proofReceipt": true
   },
   "expected": {
     "confirmed": false
@@ -167,6 +167,12 @@
       "body": ""
     }
   ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/projects/55/items/4",
+    "claimedDelta": "A client-chosen percent-escaped scope id never mints a swappable PRG scope"
+  },
   "tenancyPin": {
     "mode": "read",
     "anchor": "setup",
