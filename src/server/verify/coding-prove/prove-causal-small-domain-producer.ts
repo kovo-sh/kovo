@@ -305,7 +305,11 @@ function probeFieldOf(
             before: c0.before.exchangeId,
             after: c0.after.exchangeId,
           }
-          return { kind: 'calibrated_command', calibration: { ...calibration, control }, afterAgain }
+          return {
+            kind: 'calibrated_command',
+            calibration: { ...calibration, control },
+            afterAgain,
+          }
         }
         default:
           return assertNever(settle, 'CommandSettleCustody')

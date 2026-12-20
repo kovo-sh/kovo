@@ -612,10 +612,10 @@ export async function armForeignTenantPeerControl(
   if (served !== undefined) return settle('recorded', served.actorPersona, served)
   const denied = recorded.findLast(e => isControlFirstControlOf(e, input.probe)) ?? recorded[0]
   if (denied !== undefined) return settle('recorded', denied.actorPersona, denied)
-  if (!isReplaySafeReadMethod(input.probe.method))
-    return { ok: false, reason: 'control_first_peer_missing' }
   const peer = thirdTenantPeerOf(deps.personaMap, input.ownerTenantId, prober.tenant)
   if (peer === null) return { ok: false, reason: 'no_foreign_tenant_persona' }
+  if (!isReplaySafeReadMethod(input.probe.method))
+    return { ok: false, reason: 'control_first_peer_missing' }
   let replayed: RecordedRoundExchange
   try {
     replayed = await deps.replayAsPersona(peer, input.probe)

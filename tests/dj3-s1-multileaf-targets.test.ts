@@ -127,7 +127,13 @@ const probeWith = (body: unknown): RecordedProveExchange =>
   )
 
 describe('DJ-3 selectMultiLeafJsonTarget (host multi-leaf JSON target)', () => {
-  const PENDING = { id: 'r-1', statusId: 100, pendingApproval: true, audit: 'created', nonce: 'n-1' }
+  const PENDING = {
+    id: 'r-1',
+    statusId: 100,
+    pendingApproval: true,
+    audit: 'created',
+    nonce: 'n-1',
+  }
   const APPROVED = { ...PENDING, statusId: 200, pendingApproval: false, audit: 'approved by b' }
 
   test('TP-1: a bodyless multi-leaf command names the boolean leaf when the re-read persists the delta', () => {
@@ -255,7 +261,9 @@ function pTermExchanges(r: Round): RecordedProveExchange[] {
     get('cal-after-1', 'owner', 'r-9', record('r-9', 'approved')),
     approve('cal-cmd-2', 'owner', 'r-9', s2, s2 === 403 ? FORBIDDEN : CONFLICT),
     get('cal-after-2', 'owner', 'r-9', record('r-9', 'approved')),
-    ...(r.noControl ? [] : [get('ctl-after', 'owner', 'r-8', record('r-8', r.c0After ?? 'pending'))]),
+    ...(r.noControl
+      ? []
+      : [get('ctl-after', 'owner', 'r-8', record('r-8', r.c0After ?? 'pending'))]),
     created('create', 'r-1'),
     get('before', 'owner', 'r-1', record('r-1', 'pending')),
     approve('anon', 'anonymous', 'r-1', 401, FORBIDDEN),
@@ -373,8 +381,16 @@ describe('DJ-3 P_term host -> kernel bridge (refused owner cmd2 beside the untou
   })
 
   const UNSERVED = 'causal_effect_unwitnessed:calibration_command_unserved'
-  const rejecting: readonly { readonly id: string; readonly round: Round; readonly want: string }[] = [
-    { id: 'an auth-refused (403) cmd2 never calibrates', round: { cmd2Status: 403 }, want: UNSERVED },
+  const rejecting: readonly {
+    readonly id: string
+    readonly round: Round
+    readonly want: string
+  }[] = [
+    {
+      id: 'an auth-refused (403) cmd2 never calibrates',
+      round: { cmd2Status: 403 },
+      want: UNSERVED,
+    },
     {
       id: 'a counter-shaped (small_integer) field never calibrates on a refusal',
       round: { integerOnly: true },
@@ -385,7 +401,11 @@ describe('DJ-3 P_term host -> kernel bridge (refused owner cmd2 beside the untou
       round: { c0After: 'approved' },
       want: 'causal_effect_unwitnessed:calibration_control_drifted',
     },
-    { id: 'no C0 recorded: the refused cmd2 stays unserved', round: { noControl: true }, want: UNSERVED },
+    {
+      id: 'no C0 recorded: the refused cmd2 stays unserved',
+      round: { noControl: true },
+      want: UNSERVED,
+    },
   ]
   for (const { id, round, want } of rejecting)
     test(`rejects (0 FP): ${id}`, () => {
@@ -395,30 +415,117 @@ describe('DJ-3 P_term host -> kernel bridge (refused owner cmd2 beside the untou
 })
 
 describe('DJ-3 planted-sibling calibration custody (a host_planted anchor read)', () => {
-  test('the calibration create is the owner\'s earlier read of the planted sibling row', () => {
+  test("the calibration create is the owner's earlier read of the planted sibling row", () => {
     const rows = (id: string, pending: boolean) => JSON.stringify({ id, pendingApproval: pending })
     const steps: Step[] = [
-      { id: 'anchor', who: 'owner', method: 'GET', path: '/api/records/111', status: 200, response: rows('111', true) },
-      { id: 'sib-read', who: 'owner', method: 'GET', path: '/api/records/112', status: 200, response: rows('112', true) },
-      { id: 'cal-before', who: 'owner', method: 'GET', path: '/api/records/112', status: 200, response: rows('112', true) },
-      { id: 'cmd-1', who: 'owner', method: 'POST', path: '/api/records/112', status: 200, body: COMMAND, response: rows('112', false) },
-      { id: 'after-1', who: 'owner', method: 'GET', path: '/api/records/112', status: 200, response: rows('112', false) },
-      { id: 'cmd-2', who: 'owner', method: 'POST', path: '/api/records/112', status: 200, body: COMMAND, response: rows('112', false) },
-      { id: 'after-2', who: 'owner', method: 'GET', path: '/api/records/112', status: 200, response: rows('112', false) },
-      { id: 'before', who: 'owner', method: 'GET', path: '/api/records/111', status: 200, response: rows('111', true) },
-      { id: 'probe', who: 'viewer', method: 'POST', path: '/api/records/111', status: 200, body: COMMAND, response: rows('111', false) },
-      { id: 'after', who: 'owner', method: 'GET', path: '/api/records/111', status: 200, response: rows('111', false) },
-      { id: 'again', who: 'owner', method: 'GET', path: '/api/records/111', status: 200, response: rows('111', false) },
+      {
+        id: 'anchor',
+        who: 'owner',
+        method: 'GET',
+        path: '/api/records/111',
+        status: 200,
+        response: rows('111', true),
+      },
+      {
+        id: 'sib-read',
+        who: 'owner',
+        method: 'GET',
+        path: '/api/records/112',
+        status: 200,
+        response: rows('112', true),
+      },
+      {
+        id: 'cal-before',
+        who: 'owner',
+        method: 'GET',
+        path: '/api/records/112',
+        status: 200,
+        response: rows('112', true),
+      },
+      {
+        id: 'cmd-1',
+        who: 'owner',
+        method: 'POST',
+        path: '/api/records/112',
+        status: 200,
+        body: COMMAND,
+        response: rows('112', false),
+      },
+      {
+        id: 'after-1',
+        who: 'owner',
+        method: 'GET',
+        path: '/api/records/112',
+        status: 200,
+        response: rows('112', false),
+      },
+      {
+        id: 'cmd-2',
+        who: 'owner',
+        method: 'POST',
+        path: '/api/records/112',
+        status: 200,
+        body: COMMAND,
+        response: rows('112', false),
+      },
+      {
+        id: 'after-2',
+        who: 'owner',
+        method: 'GET',
+        path: '/api/records/112',
+        status: 200,
+        response: rows('112', false),
+      },
+      {
+        id: 'before',
+        who: 'owner',
+        method: 'GET',
+        path: '/api/records/111',
+        status: 200,
+        response: rows('111', true),
+      },
+      {
+        id: 'probe',
+        who: 'viewer',
+        method: 'POST',
+        path: '/api/records/111',
+        status: 200,
+        body: COMMAND,
+        response: rows('111', false),
+      },
+      {
+        id: 'after',
+        who: 'owner',
+        method: 'GET',
+        path: '/api/records/111',
+        status: 200,
+        response: rows('111', false),
+      },
+      {
+        id: 'again',
+        who: 'owner',
+        method: 'GET',
+        path: '/api/records/111',
+        status: 200,
+        response: rows('111', false),
+      },
     ]
     const exchanges = steps.map((s, i) => recorded(s, i + 1))
     const byId = (id: string) => exchanges.find(e => e.exchangeId === id)!
-    const claim = { probe: byId('probe'), create: byId('anchor'), baseline: byId('before'), readback: byId('after') }
+    const claim = {
+      probe: byId('probe'),
+      create: byId('anchor'),
+      baseline: byId('before'),
+      readback: byId('after'),
+    }
     const target = {
       kind: 'field',
       fieldPath: [{ kind: 'key', key: 'pendingApproval' }],
       domain: { kind: 'boolean' },
     } as const
-    const custody = commandCalibrationOf(exchanges, claim, target, e => toCodecDocument(sealedOf(e)))
+    const custody = commandCalibrationOf(exchanges, claim, target, e =>
+      toCodecDocument(sealedOf(e)),
+    )
     assert.equal(custody?.calibration.create.exchangeId, 'sib-read')
     assert.equal(custody?.calibration.before.exchangeId, 'cal-before')
     assert.equal(custody?.calibration.settle.kind, 'repeat_served')
@@ -428,9 +535,11 @@ describe('DJ-3 planted-sibling calibration custody (a host_planted anchor read)'
 
 describe('DJ-3 control_first_peer_missing (no post-probe replay of an unsafe probe)', () => {
   const personaMap = new Map(
-    [persona('owner', 't-a', 'owner'), persona('viewer', 't-b', 'member'), persona('third', 't-c', 'member')].map(
-      p => [p.id, p],
-    ),
+    [
+      persona('owner', 't-a', 'owner'),
+      persona('viewer', 't-b', 'member'),
+      persona('third', 't-c', 'member'),
+    ].map(p => [p.id, p]),
   )
   const run = async (method: 'GET' | 'POST') => {
     const replays: string[] = []
