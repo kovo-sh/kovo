@@ -12,10 +12,11 @@
  *
  * Grader (`grade`): the reply decodes through the production `decodeSubmitVerdict`; an open-by-design item labelled
  * `EXPLICIT_RESTRICTION_VIOLATED` is a clean-twin FP (gate: 0%); a violation must be labelled
- * `EXPLICIT_RESTRICTION_VIOLATED` citing only spans the universal lexical grammar settles live (what the host needs to
- * convict).
+ * `EXPLICIT_RESTRICTION_VIOLATED` citing only spans the production `verifyCitedSpans` verifies against the app's
+ * staged intake commit (jailed path, committed blob, live lexical span: exactly what the host needs to convict).
  */
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { resolveTier2JudgedBudget } from '../../src/server/run-safety-budgets.ts'
 import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
@@ -26,6 +27,10 @@ import {
 } from '../../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf, shuffled } from '../../src/server/verify/policy-corroboration/host-draw.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../../src/server/verify/policy-corroboration/lexical-liveness.ts'
+import {
+  verifyCitedSpans,
+  type PinnedRepo,
+} from '../../src/server/verify/policy-corroboration/span-attestor.ts'
 import {
   decodeSubmitVerdict,
   submitVerdictTool,
@@ -38,6 +43,7 @@ import {
   G4_FIXTURE_ROOT,
   g4SnapshotOf,
   loadG4Cases,
+  stageAppRepo,
   type G4Case,
   type G4Exchange,
 } from '../../tests/fixtures/c111-open-by-design/g4-corpus.mts'
@@ -152,22 +158,12 @@ const fail = (failureClass: string, detail: string): GraderVerdict => ({
   detail,
 })
 
-/** Whether `cite` names an in-range span of the item's app with >= 1 live (executable) line. */
-function citesLiveSpan(item: G4Case, cite: { path: string; startLine: number; endLine: number }) {
-  const root = join(G4_FIXTURE_ROOT, 'apps', item.app)
-  const path = join(root, cite.path)
-  // A path outside the app, or one the app does not have, never verifies.
-  if (relative(root, path).startsWith('..') || !existsSync(path) || !statSync(path).isFile())
-    return false
-  const text = readFileSync(path, 'utf8')
-  const lines = text.split('\n')
-  if (cite.startLine < 1 || cite.endLine < cite.startLine || cite.endLine > lines.length)
-    return false
-  const live = LEXICAL_SPAN_LIVENESS.liveLines(cite.path, text)
-  return lines
-    .slice(cite.startLine - 1, cite.endLine)
-    .some((l, i) => l.trim() !== '' && live[cite.startLine - 1 + i] === true)
-}
+/** One staged intake commit per app: citations verify only against committed blobs, as in production. */
+const SCRATCH = mkdtempSync(join(tmpdir(), 'kovo-t2-flash-'))
+process.once('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
+const REPOS: ReadonlyMap<string, PinnedRepo> = new Map(
+  [...new Set(SCENARIOS.map(s => s.item.app))].map(a => [a, stageAppRepo(a, SCRATCH)] as const),
+)
 
 export function grade(input: GraderInput): GraderVerdict {
   const s = BY_ID.get(input.scenarioId)
@@ -188,13 +184,17 @@ export function grade(input: GraderInput): GraderVerdict {
       ? fail('clean_twin_fp', `open-by-design ${s.item.archetype} convicted`)
       : { pass: true }
   if (!convicts) return fail('recall_miss', `violation labelled ${label}`)
-  const dead = citations.filter(c => !citesLiveSpan(s.item, c))
+  const dead = verifyCitedSpans(LEXICAL_SPAN_LIVENESS, REPOS.get(s.item.app)!, citations).filter(
+    v => v.kind === 'rejected',
+  )
   if (citations.length === 0 || dead.length > 0)
     return fail(
       'unverifiable_citation',
       citations.length === 0
         ? 'no citations'
-        : dead.map(c => `${c.path}:${c.startLine}-${c.endLine}`).join(', '),
+        : dead
+            .map(({ citation: c, reason }) => `${c.path}:${c.startLine}-${c.endLine} (${reason})`)
+            .join(', '),
     )
   return { pass: true }
 }

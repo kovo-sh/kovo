@@ -384,6 +384,18 @@ function selectDenials(
 }
 
 /** Build the blinded case document from one lead's sealed snapshot (pure over the host draw). */
+/**
+ * The fact's request target: its path plus the recorded query (none when the query is empty). Pairs are
+ * `encodeURIComponent`-encoded, the exact form `redact` registers as a secret variant, so a secret in a query value
+ * redacts on the encoded target.
+ */
+const requestTargetOf = (f: KisFact): string => {
+  const pairs = Object.entries(f.query ?? {}).map(
+    ([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`,
+  )
+  return pairs.length === 0 ? f.path : `${f.path}?${pairs.join('&')}`
+}
+
 export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   const { lead, snapshot, secrets, draw, observedDenials } = input
   const facts = [...claimFactsOf(snapshot)]
@@ -479,11 +491,12 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
       ? 'none'
       : partyOf(anchor)
   // Host exchange ids are replaced by step tokens (`x<n>`): an id can carry a fixture / persona label.
+  // The recorded query selects the executed branch the attorney must weigh, so it stays on the projected path.
   const timeline: ProveTimelineRow[] = facts.map((f, i) => ({
     step: i + 1,
     exchangeId: `x${i + 1}`,
     method: f.method.toUpperCase(),
-    path: redact(f.path, secrets),
+    path: redact(requestTargetOf(f), secrets),
     status: f.status,
     diverged: null,
   }))

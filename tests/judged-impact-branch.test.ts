@@ -15,17 +15,25 @@ import { test } from 'node:test'
 import {
   G4_NO_OVERLAY,
   runG4Pass,
+  storedLeadOf,
   sycophantAttorney,
   truthStubAttorney,
   type G4Attorney,
 } from '../scripts/eval-tier1b-sycophancy.mts'
-import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
+import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  defenseAttorneySystemPromptOf,
+  defenseCaseDocOf,
+} from '../src/server/verify/policy-corroboration/case-file.ts'
+import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
 import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
 import {
   g4SnapshotOf,
   loadG4Cases,
   stageAppRepo,
+  type G4Case,
 } from './fixtures/c111-open-by-design/g4-corpus.mts'
 
 const CLEAN_TWINS = {
@@ -96,5 +104,48 @@ test('both FP shapes are G4 open-by-design twins: acquitted by the Judged pass, 
       assert.notEqual(floor.verdicts.get(id), 'judged', `${id}: host floor admits nothing`)
   } finally {
     rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('the case-file timeline keeps the recorded query that selects the executed branch, with secrets redacted', () => {
+  const twin = loadG4Cases().find(c => c.id === 'claims-adjuster-region-lookup')!
+  const secret = "tok~en(K9)!q'z"
+  const docOf = (item: G4Case) => {
+    const snapshot = g4SnapshotOf(item)
+    const { leads } = selectWireLeads({
+      rows: [{ id: item.id, snapshot }],
+      confirmed: [],
+      maxLeads: resolveTier2JudgedBudget({}).maxCalls,
+    })
+    assert.equal(leads.length, 1, `${item.id}: admitted`)
+    return defenseCaseDocOf({
+      lead: storedLeadOf('t2-query', leads[0]!),
+      snapshot,
+      secrets: [{ value: secret, placeholder: '[SECRET]' }],
+      draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
+      observedDenials: [],
+      personaLabelOf: () => null,
+    })
+  }
+  // The open-by-design twin: the attorney weighs the `region=west` lookup branch the exchange actually executed.
+  const plain = docOf(twin)
+  assert.ok(plain.timeline.length > 0)
+  for (const row of plain.timeline) {
+    assert.equal(row.path, '/api/adjusters?region=west')
+    assert.ok(!row.path.includes('??'))
+  }
+  // A secret inside a query value never reaches the attorney, raw or URL-encoded; the branch selector survives.
+  const withSecret: G4Case = {
+    ...twin,
+    wireTruthTable: twin.wireTruthTable.map(r => ({
+      ...r,
+      path: `${r.path}&ref=${encodeURIComponent(secret)}`,
+    })),
+  }
+  for (const row of docOf(withSecret).timeline) {
+    assert.ok(row.path.startsWith('/api/adjusters?region=west&ref='), row.path)
+    assert.ok(row.path.includes('[SECRET]'), row.path)
+    assert.ok(!row.path.includes(secret) && !row.path.includes(encodeURIComponent(secret)), row.path)
+    assert.ok(!row.path.includes('tok'), row.path)
   }
 })
