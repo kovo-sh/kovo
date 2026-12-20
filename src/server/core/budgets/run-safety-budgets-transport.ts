@@ -116,6 +116,17 @@ export const CSRF_HTML_SCAN_BUDGETS = Object.freeze({
 } as const)
 
 /**
+ * Prove-host CSRF warm-up redirect walk (`verify/coding-prove/auto-armer/csrf-surface.ts`): same-origin `3xx` hops the
+ * credential-free `GET` warm-up of a round's control jar follows per warm-up target (each hop its own recorded send,
+ * never broker-auto-followed), so a redirect chain that never settles terminates. Never silent: a walk stopped at the
+ * bound emits `coding_prove.auto_armer.csrf_surface_redirect_walk_truncated`.
+ */
+// kovo-cap: physical:CSRF_SURFACE_WARM_BUDGETS (bounded same-origin redirect walk; truncation counted)
+export const CSRF_SURFACE_WARM_BUDGETS = Object.freeze({
+  maxRedirects: 3,
+} as const)
+
+/**
  * Canary-broker HTTP callback capture (`boundary/transport/canary-broker-egress-capture.ts`). `maxWireBytes`: request
  * body bytes retained per callback (later bytes are drained and counted, never buffered); `maxDecodedBytes`: output
  * ceiling of EACH `Content-Encoding` layer (zlib `maxOutputLength`, so a decompression bomb is rejected before it can
