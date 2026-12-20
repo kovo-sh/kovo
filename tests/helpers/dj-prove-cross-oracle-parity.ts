@@ -296,7 +296,8 @@ export async function replayRound(fx: CorpusFixture, v: Variant): Promise<RoundR
     script: replayScript(fx, v),
   })
   const rejected = /^universal candidates rejected \(([^)]*)\)/m.exec(out.hint ?? '')?.[1]
-  const lines = rejected?.split('; ').map(l => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]) ?? []
+  const lines =
+    rejected?.split('; ').map(l => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 2)]) ?? []
   return {
     id: fx.id,
     confirmed: out.confirmed,

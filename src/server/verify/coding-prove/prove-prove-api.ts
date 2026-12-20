@@ -130,7 +130,9 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       if (control?.kind === 'thunk')
         throw misuse('a control thunk needs a probe thunk (control < probe)')
       if (before?.kind === 'thunk')
-        throw misuse('a before thunk needs a probe thunk (before < probe): pass the recorded readback')
+        throw misuse(
+          'a before thunk needs a probe thunk (before < probe): pass the recorded readback',
+        )
       if (observe !== undefined)
         throw misuse('observe needs a probe thunk (the host brackets the probe)')
       const seq = probe.ex.seq
@@ -172,7 +174,9 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
       throw misuse('after was recorded before the probe thunk runs: pass after as a thunk')
     // Host order is control < before < probe: a recorded before cannot follow a control the host has yet to run.
     if (before?.kind === 'recorded' && control?.kind === 'thunk')
-      throw misuse('a recorded before precedes the control thunk (control < before): pass before as a thunk')
+      throw misuse(
+        'a recorded before precedes the control thunk (control < before): pass before as a thunk',
+      )
     // Recorded arms sent before the probe thunk bind first, so its pre-probe host arms read them.
     const preBound = {
       ...(victimSetup === null ? {} : { victimSetup }),
@@ -181,7 +185,8 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     }
     if (Object.keys(preBound).length > 0) deps.diff.bind(preBound)
     const calls: DiffCallRecord[] = []
-    const thunkOf = (a: ProveArm | null): ScriptCallback | null => (a?.kind === 'thunk' ? a.fn : null)
+    const thunkOf = (a: ProveArm | null): ScriptCallback | null =>
+      a?.kind === 'thunk' ? a.fn : null
     const readback = observe === undefined ? null : (observe as ScriptCallback)
     const ran = await runDiffArms(
       {

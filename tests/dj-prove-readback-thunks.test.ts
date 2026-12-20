@@ -40,7 +40,8 @@ function recordsApp(wire: string[], twin: 'vulnerable' | 'clean') {
       return [201, rec]
     }
     const rec = records.get(url.pathname.split('/')[3] ?? '')
-    const foreign = rec !== undefined && rec.tenant !== PERSONAS.find(p => p.handle === actor)!.tenant
+    const foreign =
+      rec !== undefined && rec.tenant !== PERSONAS.find(p => p.handle === actor)!.tenant
     return rec && !(twin === 'clean' && foreign) ? [200, rec] : [404, { error: 'not_found' }]
   }
 }
@@ -75,7 +76,8 @@ async function prove(
 const HOST_OWNER_REPLAY = 'owner GET probe'
 
 /** One round's script-phase wire order (each script runs twice: both rounds share it). */
-const oneRound = (phases: readonly string[]): readonly string[] => phases.slice(0, phases.length / 2)
+const oneRound = (phases: readonly string[]): readonly string[] =>
+  phases.slice(0, phases.length / 2)
 
 describe('kovo.prove before / after: a thunk or a recorded response, host order control < before < probe < after', () => {
   it('{ before: recorded, probe: thunk } (the live hmac-replay cell): settles with no misuse', async t => {
@@ -171,6 +173,7 @@ describe('kovo.prove before / after: a thunk or a recorded response, host order 
       assert.equal(out.reasonCode, 'sandbox_api_misuse', JSON.stringify(out))
       assert.match(out.hint ?? '', why)
       // A thunk probe never ran: the refusal precedes every host-run arm.
-      if (body.includes("probe: () =>")) assert.ok(!phases.includes('peer GET probe'), phases.join())
+      if (body.includes('probe: () =>'))
+        assert.ok(!phases.includes('peer GET probe'), phases.join())
     })
 })

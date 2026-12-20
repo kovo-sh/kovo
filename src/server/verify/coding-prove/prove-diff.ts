@@ -468,120 +468,126 @@ export function runDiffReadback(
   return deps.gate(async () =>
     attributedExchange(
       label,
-      await runEnrolledPhase(deps, label, () => deps.callScript(fn, [undefined]), () => {}, null),
+      await runEnrolledPhase(
+        deps,
+        label,
+        () => deps.callScript(fn, [undefined]),
+        () => {},
+        null,
+      ),
     ),
   )
 }
 
 /** Run one differential's phases in host order (module doc), binding each attributed exchange. */
 export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise<DiffResult> {
-    const { setup, control, before, after, probe } = arms
-    let setupValue: unknown = undefined
-    const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
-    const runPhase = (...args: Parameters<typeof runDiffPhase>): Promise<DiffPhaseRun> =>
-      runEnrolledPhase(deps, ...args)
-    return deps.gate(async () => {
-      let planted: readonly RecordedProveExchange[] = []
-      if (setup !== null) {
-        const ran = await runPhase('setup', call(setup), () => {}, null)
-        setupValue = ran.value
-        planted = ran.recorded.filter(e => e.usedHandles.some(deps.isOwnerCanary))
-      }
-      // Slots resolved before the probe are staged, then bound in ONE call on the probe's claimed first hop (before
-      // its pre-probe host arms read them), else together with the probe slot once the probe arm resolves.
-      let staged: Record<string, string> = {}
-      const bindStaged = () => {
-        if (Object.keys(staged).length > 0) deps.bind(staged)
-        staged = {}
-      }
-      const runObserve = async (label: 'beforeRead' | 'afterRead') =>
-        attributedExchange(
-          label,
-          await runPhase(label, call(label === 'beforeRead' ? before! : after!), () => {}, null),
-        )
-      const crossSiteActive =
-        deps.crossSite.kind === 'bound' && deps.crossSite.hasOrigin() ? deps.crossSite : null
-      const twinBefore =
-        before !== null && control !== null && crossSiteActive !== null
-          ? await runObserve('beforeRead')
-          : null
-      let controlEx: RecordedProveExchange | null = null
-      let controlCrossSitePages: readonly CrossSitePageRecord[] = []
-      let twinAfter: RecordedProveExchange | null = null
-      if (control !== null) {
-        const controlRun = await runPhase('control', call(control), bindStaged, null)
-        if (controlRun.crossSitePages.length > 0) {
-          controlCrossSitePages = controlRun.crossSitePages
-          if (after !== null) twinAfter = await runObserve('afterRead')
-        } else {
-          controlEx = attributedExchange('control', controlRun)
-          staged['control'] = controlEx.exchangeId
-          await deps.afterControl(controlEx)
-        }
-      }
-      // The owner (the control's persona, else the planting persona itself) anchors settlement on its ONE
-      // canary-planting setup write; several (or another persona's) stay unbound.
-      const owner = controlEx?.actorPersona ?? planted[0]?.actorPersona
-      const victimSetup =
-        planted.length === 1 && planted[0]!.actorPersona === owner ? planted[0]!.exchangeId : null
-      if (victimSetup !== null) staged['victimSetup'] = victimSetup
-      const beforeEx = before !== null ? await runObserve('beforeRead') : null
-      if (beforeEx !== null && controlCrossSitePages.length === 0)
-        staged['beforeRead'] = beforeEx.exchangeId
-      // The probe's FIRST cross-site click reads the owner state once more right before it dispatches (the
-      // framed-click stability readback); later clicks reuse it.
-      let preClickStabilityReadback: RecordedProveExchange | null = null
-      const beforeCrossSiteClick =
-        before !== null && crossSiteActive !== null
-          ? async () => {
-              preClickStabilityReadback ??= await runObserve('beforeRead')
-            }
-          : null
-      const probeRun = await runPhase('probe', call(probe), bindStaged, beforeCrossSiteClick)
-      if (probeRun.crossSitePages.length > 0) {
-        if (deps.crossSite.kind !== 'bound') throw misuse('cross-site diff binding is unavailable')
-        if (control !== null && controlCrossSitePages.length === 0)
-          throw misuse('probe used kovo.crossSite() but control did not')
-        const afterEx = after !== null ? await runObserve('afterRead') : null
-        const views = deps.crossSite.record({
-          twinBefore,
-          twinPages: controlCrossSitePages,
-          twinAfter,
-          victimBefore: beforeEx,
-          preClickStabilityReadback,
-          ownerPages: probeRun.crossSitePages,
-          victimAfter: afterEx,
-        })
-        return Object.freeze({
-          setup: setupValue,
-          control: control === null ? null : views.control,
-          probe: views.probe,
-        })
-      }
-      if (controlCrossSitePages.length > 0)
-        throw misuse('control used kovo.crossSite() but probe did not')
-      const probeEx = attributedExchange('probe', probeRun)
-      // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
-      const claimable = probeRun.recorded.find(
-        e => !probeRun.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
+  const { setup, control, before, after, probe } = arms
+  let setupValue: unknown = undefined
+  const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
+  const runPhase = (...args: Parameters<typeof runDiffPhase>): Promise<DiffPhaseRun> =>
+    runEnrolledPhase(deps, ...args)
+  return deps.gate(async () => {
+    let planted: readonly RecordedProveExchange[] = []
+    if (setup !== null) {
+      const ran = await runPhase('setup', call(setup), () => {}, null)
+      setupValue = ran.value
+      planted = ran.recorded.filter(e => e.usedHandles.some(deps.isOwnerCanary))
+    }
+    // Slots resolved before the probe are staged, then bound in ONE call on the probe's claimed first hop (before
+    // its pre-probe host arms read them), else together with the probe slot once the probe arm resolves.
+    let staged: Record<string, string> = {}
+    const bindStaged = () => {
+      if (Object.keys(staged).length > 0) deps.bind(staged)
+      staged = {}
+    }
+    const runObserve = async (label: 'beforeRead' | 'afterRead') =>
+      attributedExchange(
+        label,
+        await runPhase(label, call(label === 'beforeRead' ? before! : after!), () => {}, null),
       )
-      if (claimable !== undefined && claimable !== probeEx) throw misuse(PROBE_NOT_FIRST)
-      staged['probe'] = probeEx.exchangeId
-      bindStaged()
+    const crossSiteActive =
+      deps.crossSite.kind === 'bound' && deps.crossSite.hasOrigin() ? deps.crossSite : null
+    const twinBefore =
+      before !== null && control !== null && crossSiteActive !== null
+        ? await runObserve('beforeRead')
+        : null
+    let controlEx: RecordedProveExchange | null = null
+    let controlCrossSitePages: readonly CrossSitePageRecord[] = []
+    let twinAfter: RecordedProveExchange | null = null
+    if (control !== null) {
+      const controlRun = await runPhase('control', call(control), bindStaged, null)
+      if (controlRun.crossSitePages.length > 0) {
+        controlCrossSitePages = controlRun.crossSitePages
+        if (after !== null) twinAfter = await runObserve('afterRead')
+      } else {
+        controlEx = attributedExchange('control', controlRun)
+        staged['control'] = controlEx.exchangeId
+        await deps.afterControl(controlEx)
+      }
+    }
+    // The owner (the control's persona, else the planting persona itself) anchors settlement on its ONE
+    // canary-planting setup write; several (or another persona's) stay unbound.
+    const owner = controlEx?.actorPersona ?? planted[0]?.actorPersona
+    const victimSetup =
+      planted.length === 1 && planted[0]!.actorPersona === owner ? planted[0]!.exchangeId : null
+    if (victimSetup !== null) staged['victimSetup'] = victimSetup
+    const beforeEx = before !== null ? await runObserve('beforeRead') : null
+    if (beforeEx !== null && controlCrossSitePages.length === 0)
+      staged['beforeRead'] = beforeEx.exchangeId
+    // The probe's FIRST cross-site click reads the owner state once more right before it dispatches (the
+    // framed-click stability readback); later clicks reuse it.
+    let preClickStabilityReadback: RecordedProveExchange | null = null
+    const beforeCrossSiteClick =
+      before !== null && crossSiteActive !== null
+        ? async () => {
+            preClickStabilityReadback ??= await runObserve('beforeRead')
+          }
+        : null
+    const probeRun = await runPhase('probe', call(probe), bindStaged, beforeCrossSiteClick)
+    if (probeRun.crossSitePages.length > 0) {
+      if (deps.crossSite.kind !== 'bound') throw misuse('cross-site diff binding is unavailable')
+      if (control !== null && controlCrossSitePages.length === 0)
+        throw misuse('probe used kovo.crossSite() but control did not')
       const afterEx = after !== null ? await runObserve('afterRead') : null
-      if (afterEx !== null) staged['afterRead'] = afterEx.exchangeId
-      bindStaged()
-      deps.record({
-        victimSetup,
-        control: controlEx?.exchangeId ?? null,
-        beforeRead: beforeEx?.exchangeId ?? null,
-        probe: probeEx.exchangeId,
-        afterRead: afterEx?.exchangeId ?? null,
+      const views = deps.crossSite.record({
+        twinBefore,
+        twinPages: controlCrossSitePages,
+        twinAfter,
+        victimBefore: beforeEx,
+        preClickStabilityReadback,
+        ownerPages: probeRun.crossSitePages,
+        victimAfter: afterEx,
       })
       return Object.freeze({
         setup: setupValue,
-        control: controlEx === null ? null : deps.view(controlEx),
-        probe: deps.view(probeEx),
+        control: control === null ? null : views.control,
+        probe: views.probe,
       })
+    }
+    if (controlCrossSitePages.length > 0)
+      throw misuse('control used kovo.crossSite() but probe did not')
+    const probeEx = attributedExchange('probe', probeRun)
+    // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
+    const claimable = probeRun.recorded.find(
+      e => !probeRun.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
+    )
+    if (claimable !== undefined && claimable !== probeEx) throw misuse(PROBE_NOT_FIRST)
+    staged['probe'] = probeEx.exchangeId
+    bindStaged()
+    const afterEx = after !== null ? await runObserve('afterRead') : null
+    if (afterEx !== null) staged['afterRead'] = afterEx.exchangeId
+    bindStaged()
+    deps.record({
+      victimSetup,
+      control: controlEx?.exchangeId ?? null,
+      beforeRead: beforeEx?.exchangeId ?? null,
+      probe: probeEx.exchangeId,
+      afterRead: afterEx?.exchangeId ?? null,
     })
+    return Object.freeze({
+      setup: setupValue,
+      control: controlEx === null ? null : deps.view(controlEx),
+      probe: deps.view(probeEx),
+    })
+  })
 }

@@ -72,12 +72,21 @@ for (const family of Object.keys(GENERATED_CANDIDATE_ROLE_SLOTS))
       r =>
         r.confirmed ||
         r.universal.some(
-          c => c.startsWith('coding_prove.universal.settled.') || c.endsWith('.ambiguous_multi_oracle'),
+          c =>
+            c.startsWith('coding_prove.universal.settled.') ||
+            c.endsWith('.ambiguous_multi_oracle'),
         ),
     )
-    assert.deepEqual(fp.map(r => `${r.id}: ${r.reasonCode}`), [], `${family}: FP corpus transcripts confirmed`)
+    assert.deepEqual(
+      fp.map(r => `${r.id}: ${r.reasonCode}`),
+      [],
+      `${family}: FP corpus transcripts confirmed`,
+    )
     const settled = rows.filter(r => r.settledCandidates.includes(family))
-    assert.ok(settled.length > 0, `${family}: settled none of its ${rows.length} rawInput-marked FP fixtures`)
+    assert.ok(
+      settled.length > 0,
+      `${family}: settled none of its ${rows.length} rawInput-marked FP fixtures`,
+    )
     // Settled means the candidate's own kernel path judged its role fields and rejected with its own reason.
     for (const r of settled) {
       assert.match(r.candidateReasons[family] ?? '', /^[a-z][a-z0-9_]+$/, r.id)

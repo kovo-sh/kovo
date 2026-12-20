@@ -143,10 +143,13 @@ function tenancyOf(
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
 ): SealedRoundTenancy {
   const authed = exchanges.filter(e => personas.get(e.actorPersona)?.authenticated === true)
-  const named = new Set(authed.flatMap(e => (isNamedTenant(e.actorTenant) ? [norm(e.actorTenant)] : [])))
+  const named = new Set(
+    authed.flatMap(e => (isNamedTenant(e.actorTenant) ? [norm(e.actorTenant)] : [])),
+  )
   if (named.size > 1) return { kind: 'cross', tenants: named.size }
   const [tenant] = named
-  if (tenant === undefined || authed.some(e => !isNamedTenant(e.actorTenant))) return { kind: 'unknown' }
+  if (tenant === undefined || authed.some(e => !isNamedTenant(e.actorTenant)))
+    return { kind: 'unknown' }
   return { kind: 'single', tenant }
 }
 

@@ -321,7 +321,7 @@ describe('check 2: prompt kovo.<verb> parity with kovo.d.ts and /kovo-sdk', () =
       recommended.set(verb, [...(recommended.get(verb) ?? []), surface])
 
   it('the extractor and corpus are never vacuous', () => {
-    assert.ok(recommended.has('diff'), 'the system prompts recommend kovo.diff')
+    assert.ok(recommended.has('prove'), 'the system prompts recommend kovo.prove')
     assert.ok(declared.has('http') && declared.has('diff') && declared.size >= 10)
     assert.deepEqual(kovoVerbs('cat /kovo-shared/kovo.d.ts; kovo.http(a); kovo.users.owner'), [
       'http',

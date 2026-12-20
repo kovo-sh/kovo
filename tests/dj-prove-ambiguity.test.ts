@@ -677,7 +677,10 @@ describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 con
     const personas = [...TENANCY_PERSONAS, ...SIGNED_PERSONAS]
     const origin = await startJsonFixture(t, personas, twoProofApp())
     const { host, counters } = loopbackProveHost(t, origin, personas)
-    const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: TWO_PROOF_SCRIPT })
+    const out = await host.runProofScript({
+      oracle: UNIVERSAL_PROVE_ORACLE,
+      script: TWO_PROOF_SCRIPT,
+    })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'ambiguous_multi_oracle', JSON.stringify(out))
     assert.equal(out.failedStage, 'ambiguous_multi_oracle')
