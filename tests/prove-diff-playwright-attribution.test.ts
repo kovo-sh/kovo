@@ -57,6 +57,7 @@ function roundOf(deleteIntent = false) {
     runId: 'run-diff-attribution',
     targetOrigin: APP,
     allowedOrigins: new Set([APP]),
+    evidence: { kind: 'unbound', reason: 'test_no_fact_log' },
     personaMap: new Map([
       [
         'owner',
