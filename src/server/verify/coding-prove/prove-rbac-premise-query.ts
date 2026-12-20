@@ -21,6 +21,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../run-status.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
+import { isRoleDenialWitness } from '../inline/live-dynamic-role-premises-helpers.ts'
 import type { ProveRoleWitnessPort, ProveRoleWitnesses } from './prove-host-ports.ts'
 import { resolveProbeLivePremise } from './prove-rbac-cutover-wiring.ts'
 import { adviseNamedAnchor, autoResolvedGuardPremise } from './prove-rbac-premise-source.ts'
@@ -63,12 +64,17 @@ export function ledgerWitnessesOf(
   }
 }
 
-/** The settlement's persona privilege order: declared roles + the whole live ledger (declared roles alone without one). */
+/**
+ * The settlement's persona privilege order: declared roles + the live ledger's ROLE plane (declared roles alone without
+ * one). A `visibility_not_found` witness (ownership 404) never orders personas nor vetoes a real dominance pair.
+ */
 export function settlementPersonaOrder(
   deps: Pick<RbacPremiseQueryDeps, 'roleWitnesses' | 'personaInfoOf'>,
 ): PersonaRankPort {
   return createPersonaRankPort({
-    witnesses: ledgerWitnessesOf(deps.roleWitnesses, undefined)?.list ?? [],
+    witnesses: (ledgerWitnessesOf(deps.roleWitnesses, undefined)?.list ?? []).filter(
+      isRoleDenialWitness,
+    ),
     roleOf: p => deps.personaInfoOf(p).role,
   })
 }

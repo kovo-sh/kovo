@@ -34,6 +34,7 @@ import {
   samePathAndQueryStr,
   aliveSelfIdentity,
   collectProbeTokens,
+  isRoleDenialWitness,
   roundAliveCandidates,
   type LiveDynamicDenialWitness,
   type ResolveDynamicPremiseInput,
@@ -260,7 +261,7 @@ export function resolveLiveDynamicRolePremise(
   }
   const roundAlive = roundAliveCandidates(input, probeOrigin, probeActor, tenant)
   // DJ-VIS S1: a `visibility_not_found` (GET 404) witness never binds a write-probe tier.
-  const roleWitnesses = witnesses.filter(w => w.kind !== 'visibility_not_found')
+  const roleWitnesses = witnesses.filter(isRoleDenialWitness)
   if (roleWitnesses.length === 0) return unresolvedOutcome('no_denial_witnesses')
   const eligible = roleWitnesses.flatMap((w): EligibleWitness[] => {
     if (normalizeOrigin(w.origin) !== probeOrigin || norm(w.tenant) !== tenant)
