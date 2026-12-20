@@ -202,7 +202,8 @@ export function temporalSharedSubjectPreWireRefusal(
   if (kind === null || !revocationActsOnAccount(kind)) return null
   if (roundSubjectCustodyOf(core, state) === 'provisioned_subject_held') return null
   const subject = temporalSubjectPersonaOf(state.exchanges)
-  if (subject === null || roundPersonaProvenanceOf(core, state, subject).kind !== 'shared') return null
+  if (subject === null || roundPersonaProvenanceOf(core, state, subject).kind !== 'shared')
+    return null
   core.onCounter?.('coding_prove.temporal_revocation.shared_subject_refused')
   return sharedSubjectHint(kind, subject)
 }

@@ -326,7 +326,11 @@ describe('DJ-SSM S3 temporal revocation custody on a real loopback host', () => 
     // No provisioned subject and a shared first reader: the round's structural refusal fires before the broker shield.
     assert.match(r.brief, /temporal_subject_is_shared_persona/, r.brief)
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.shared_subject_refused'))
-    assert.deepEqual(r.writes, [], 'no state-changing request against a shared subject reached the target')
+    assert.deepEqual(
+      r.writes,
+      [],
+      'no state-changing request against a shared subject reached the target',
+    )
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.shared_principal_shield_open'))
     assert.equal(r.shieldOpenAfter, false)
   })
