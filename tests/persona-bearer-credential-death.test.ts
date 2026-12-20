@@ -67,7 +67,13 @@ function exchange(
   return {
     ...{ runKey: RUN, personaKey: personaSessionKeeperKey(RUN, handle, null), handle, persona: p },
     ...{ origin: ORIGIN, pathAndQuery: template.replace('{id}', '7'), template, method },
-    ...{ mutating: method !== 'GET', status, startedAt, wireCookies: NO_JAR, callerAuthHeaders: [] },
+    ...{
+      mutating: method !== 'GET',
+      status,
+      startedAt,
+      wireCookies: NO_JAR,
+      callerAuthHeaders: [],
+    },
   }
 }
 
@@ -80,7 +86,11 @@ const recover = (c: PersonaAuthCustody, x: CustodyExchange, host: CustodyHost) =
   c.recover(x, { Authorization: 'Bearer t' }, STATIC, false, host)
 
 test('a same-tenant 2xx mutation followed by a 401 on the known-2xx liveness route is blamed and quarantined', async () => {
-  const [member, owner, other] = [bearer('member', 't1'), bearer('owner', 'T1 '), bearer('other', 't2')]
+  const [member, owner, other] = [
+    bearer('member', 't1'),
+    bearer('owner', 'T1 '),
+    bearer('other', 't2'),
+  ]
   const custody = new PersonaAuthCustody()
   const { host, all, set } = fakeHost()
   set(10)
@@ -107,9 +117,15 @@ test('a same-tenant 2xx mutation followed by a 401 on the known-2xx liveness rou
   }
   assert.equal((other as { tenantRef: string }).tenantRef, 't2', 'quarantine crosses tenants')
   assert.equal(custody.preWireDenial(hop('other', ROUTE_C, 'DELETE'), {}, 40), null)
-  assert.equal(custody.preWireDenial(hop('other', ROUTE_B, 'DELETE'), {}, 40)?.reasonCode, 'broker_denied')
+  assert.equal(
+    custody.preWireDenial(hop('other', ROUTE_B, 'DELETE'), {}, 40)?.reasonCode,
+    'broker_denied',
+  )
   // Isolated sessions and explicit opt-ins stay admitted; the quarantine is run-scoped.
-  assert.equal(custody.preWireDenial({ ...hop('other', ROUTE_B, 'DELETE'), isolated: true }, {}, 40), null)
+  assert.equal(
+    custody.preWireDenial({ ...hop('other', ROUTE_B, 'DELETE'), isolated: true }, {}, 40),
+    null,
+  )
   custody.disposeRun(RUN)
   assert.equal(custody.preWireDenial(hop('other', ROUTE_B, 'DELETE'), {}, 40), null)
 })
@@ -154,7 +170,7 @@ test('FP pin: a shareable public 200 on route A never counts as credential-depen
   custody.disposeRun(RUN)
 })
 
-test('FP pin: another declared tenant\'s 2xx mutation is never blamed as the credential killer', async () => {
+test("FP pin: another declared tenant's 2xx mutation is never blamed as the credential killer", async () => {
   const [member, foreign] = [bearer('member', 't1'), bearer('foreign', 't2')]
   const custody = new PersonaAuthCustody()
   const { host, all, set } = fakeHost()

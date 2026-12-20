@@ -731,7 +731,11 @@ export class PersonaAuthCustody {
    * evicted by the re-mint, not bricked by the mutation (no quarantine). A header-carried credential (no cookie kill)
    * also blames its tenancy scope's newest `2xx` mutation, quarantined for every shared persona of the run.
    */
-  private quarantineSuspect(x: CustodyExchange, liveness: LivenessTemplate, host: CustodyHost): void {
+  private quarantineSuspect(
+    x: CustodyExchange,
+    liveness: LivenessTemplate,
+    host: CustodyHost,
+  ): void {
     const pk = x.personaKey
     const own = this.suspects.get(pk)
     const lastOk = this.lastOkSentAt.get(pk) ?? Number.NEGATIVE_INFINITY
@@ -757,7 +761,8 @@ export class PersonaAuthCustody {
     this.quarantined.add(`${suspect.personaKey}\0${suspect.method}\0${suspect.template}`)
     if (killer) this.attribution.quarantineSharedRoute(x.runKey, x.handle, killer, host)
     const dead = { handle: x.handle, livenessTemplate: liveness.template }
-    if (revoker && !evicted(revoker.at)) this.attribution.credentialDied(x.runKey, dead, revoker, host)
+    if (revoker && !evicted(revoker.at))
+      this.attribution.credentialDied(x.runKey, dead, revoker, host)
     host.event(
       'broker.session_self_brick_quarantined',
       `Persona "${x.handle}" session died after ${suspect.method} ${suspect.template}; quarantined for this run.`,

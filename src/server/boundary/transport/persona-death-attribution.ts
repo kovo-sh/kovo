@@ -222,7 +222,12 @@ export class PersonaDeathAttribution {
     const evidence = ok && !shareable && effect === null
     if (ok && x.mutating)
       this.credentialKills.set(tenancyScope(x), {
-        ...{ personaKey: pk, handle: x.handle, method: x.method.toUpperCase(), template: x.template },
+        ...{
+          personaKey: pk,
+          handle: x.handle,
+          method: x.method.toUpperCase(),
+          template: x.template,
+        },
         ...{ at: host.now(), origin: x.origin, pathAndQuery: x.pathAndQuery },
       })
     const prior = this.cookieKills.get(pk)
@@ -280,7 +285,11 @@ export class PersonaDeathAttribution {
       `Persona "${dead.handle}" credential died on its known-2xx ${dead.livenessTemplate} after same-tenant ` +
         `${killer.method} ${killer.template}; quarantined for every shared persona of the run.`,
       {
-        ...{ persona: dead.handle, livenessTemplate: dead.livenessTemplate, blamedPersona: killer.handle },
+        ...{
+          persona: dead.handle,
+          livenessTemplate: dead.livenessTemplate,
+          blamedPersona: killer.handle,
+        },
         ...{ method: killer.method, template: killer.template, origin: killer.origin },
         pathname: killer.pathAndQuery.split('?')[0] ?? killer.pathAndQuery,
       },
@@ -346,7 +355,12 @@ export class PersonaDeathAttribution {
     const prefix = `${runKey}\0`
     for (const key of [...this.sharedRouteKills])
       if (key.startsWith(prefix)) this.sharedRouteKills.delete(key)
-    const stores = [this.cookieKills, this.shareableRefused, this.sessionCookieRefused, this.credentialKills]
+    const stores = [
+      this.cookieKills,
+      this.shareableRefused,
+      this.sessionCookieRefused,
+      this.credentialKills,
+    ]
     for (const store of stores)
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
   }
