@@ -63,7 +63,10 @@ const anonReplayArm = (graphField: string, dir = 'src/server/kernel/oracles'): F
 test('kernel arm: optional sealed EvidenceFactGraph flags, required passes', () => {
   const v = violationsOf(anonReplayArm('readonly graph?: EvidenceFactGraph'))
   assert.equal(v.length, 1, v.join('\n'))
-  assert.match(v[0]!, /^OPTIONAL_CONTROL_FIELD: src\/server\/kernel\/oracles\/anon-replay\.ts:\d+ AnonReplayArm\.graph\?/)
+  assert.match(
+    v[0]!,
+    /^OPTIONAL_CONTROL_FIELD: src\/server\/kernel\/oracles\/anon-replay\.ts:\d+ AnonReplayArm\.graph\?/,
+  )
   assert.match(v[0]!, /sealed EvidenceFactGraph/)
   assert.deepEqual(violationsOf(anonReplayArm('readonly graph: EvidenceFactGraph')), [])
 })
@@ -76,12 +79,20 @@ test('kernel input/context: optional sealed ledger/view/custody flags through Re
       '  readonly graph?: FactGraph\n}\n',
   })
   assert.equal(v.length, 4, v.join('\n'))
-  for (const m of ['ProbeInput.ledger?', 'ProbeContext.view?', 'ProbeContext.custody?', 'ProbeContext.graph?'])
+  for (const m of [
+    'ProbeInput.ledger?',
+    'ProbeContext.view?',
+    'ProbeContext.custody?',
+    'ProbeContext.graph?',
+  ])
     assert.equal(v.filter(x => x.includes(m)).length, 1, v.join('\n'))
 })
 
 test('sealed-field scan stays kernel-only and host-name scoped (no false positive)', () => {
-  assert.deepEqual(violationsOf(anonReplayArm('readonly graph?: EvidenceFactGraph', 'src/server/verify')), [])
+  assert.deepEqual(
+    violationsOf(anonReplayArm('readonly graph?: EvidenceFactGraph', 'src/server/verify')),
+    [],
+  )
   assert.deepEqual(
     violationsOf({
       'src/server/kernel/support/t.ts':
