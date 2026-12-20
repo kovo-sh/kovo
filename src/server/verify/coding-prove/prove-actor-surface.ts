@@ -238,8 +238,15 @@ const REDIRECT_STATUSES: ReadonlySet<unknown> = new Set([301, 302, 303, 307, 308
 function pageRequestReplayOf(pages: UserPagesPort, input: unknown, init: unknown): unknown {
   const req = pages.replayRequest(input, init)
   const redirect = (init as { readonly redirect?: unknown } | undefined)?.redirect
-  if (redirect !== undefined && redirect !== 'manual' && redirect !== 'error' && redirect !== 'follow')
-    throw userFetchMisuse(`redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`)
+  if (
+    redirect !== undefined &&
+    redirect !== 'manual' &&
+    redirect !== 'error' &&
+    redirect !== 'follow'
+  )
+    throw userFetchMisuse(
+      `redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`,
+    )
   return redirect === 'follow' ? { ...req, followRedirects: true } : req
 }
 
@@ -260,7 +267,8 @@ function userFetch(
   const sent = replay
     ? http(persona, pageRequestReplayOf(deps.pages, url, init))
     : http(persona, url, userFetchInit(init))
-  if ((init as { readonly redirect?: unknown } | null | undefined)?.redirect !== 'error') return sent
+  if ((init as { readonly redirect?: unknown } | null | undefined)?.redirect !== 'error')
+    return sent
   // A host async frame awaits the round's (realm) promise and returns a HOST promise, which the membrane settles
   // inside a realm drain (a host `.then` on the realm promise would settle on the host queue, undrained).
   return (async () => {

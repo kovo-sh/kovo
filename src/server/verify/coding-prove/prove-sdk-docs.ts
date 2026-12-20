@@ -293,7 +293,7 @@ const browserPlaywright = (): string =>
     '',
     ...fence(
       'const page = await owner.newPage()',
-      "await page.goto('/items/' + id)",
+      "await page.goto('/items')",
       "await page.route('**/items/**', r => (r.request().method() === 'POST' ? r.abort() : r.continue()))",
       'const [req] = await Promise.all([',
       "  page.waitForRequest(r => r.method() === 'POST'),",

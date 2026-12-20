@@ -157,7 +157,10 @@ export interface ScopedLivePage extends ScopedLiveLocatorFactory {
     options?: LiveTimeoutOptions,
   ): Promise<ScopedLiveResponse>
   /** Playwright `page.waitForRequest`: the next request the page issues (before any route handler settles it). */
-  waitForRequest(matcher: LiveRequestMatcher, options?: LiveTimeoutOptions): Promise<ScopedLiveRequest>
+  waitForRequest(
+    matcher: LiveRequestMatcher,
+    options?: LiveTimeoutOptions,
+  ): Promise<ScopedLiveRequest>
   /** `'popup'`: the next page this page opens; `'close'`: this page, once it has closed (at once if it already has). */
   waitForEvent(event: 'popup' | 'close', options?: LiveTimeoutOptions): Promise<ScopedLivePage>
   keyboardPress(key: string): Promise<void>

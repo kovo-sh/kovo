@@ -67,7 +67,8 @@ const ARCHIVE_DECLARATIONS = [
 /** `KovoJar.fetch` also takes a captured `KovoPageRequest` (one union signature, so interface merging never shadows it). */
 const JAR_FETCH = 'fetch(url: string, init?: KovoFetchInit): Promise<KovoResponse>'
 const supportDeclarations = (decl: string): string => {
-  if (!decl.includes(JAR_FETCH)) throw new Error(`kovo.d.ts: KovoJar lost its "${JAR_FETCH}" signature`)
+  if (!decl.includes(JAR_FETCH))
+    throw new Error(`kovo.d.ts: KovoJar lost its "${JAR_FETCH}" signature`)
   return decl.replace(JAR_FETCH, JAR_FETCH.replace('url: string', 'url: string | KovoPageRequest'))
 }
 
