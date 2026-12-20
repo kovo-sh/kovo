@@ -418,7 +418,7 @@ export type RoundHarArtifact =
 /**
  * One kernel-filed SAME-TENANT-R2 "refused, then done anyway" candidate of a finished round: `actor`'s refused write
  * `endpoint` (`<METHOD> <origin><path template>`) read back by `readbackPersona`; an alternate-route candidate's
- * `endpoint` is the bypassed alternate route (its receipt target; the hypothesis names the refused primary route). The
+ * `endpoint` is the circumventing alternate route (its receipt target; the hypothesis names the refused primary route). The
  * host files it (`kernel_confirmed` or `rejected`); the run seam persists a confirmation through its FindingSink (`persisted` / `sink_refused`).
  */
 export interface AutoRefusedThenDoneRow {

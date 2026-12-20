@@ -93,7 +93,7 @@ export interface UntrustedComputePoolOptions {
   resourceLimits?: ResourceLimits
   /** Recycle a worker after this many completed tasks (defaults to 100). */
   maxTasksPerWorker?: number
-  /** Maximum serialized payload size accepted per task in bytes (defaults to 4 MiB). */
+  /** Maximum serialized body size accepted per task in bytes (defaults to 4 MiB). */
   maxPayloadBytes?: number
   /** Optional custom worker script URL/path (defaults to `../../parser-worker-entry.ts`). */
   workerEntry?: URL | string

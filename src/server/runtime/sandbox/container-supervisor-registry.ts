@@ -39,7 +39,7 @@ type LabRunResources = Omit<
   'version' | 'runId' | 'updatedAt' | 'pid' | 'pidNs' | 'pidStartTime' | 'sessionId'
 >
 
-/** Resources a `cleanupDockerArtifacts` pass left behind (its `cleanup_pending` payload). */
+/** Resources a `cleanupDockerArtifacts` pass left behind (its `cleanup_pending` body). */
 type LabArtifactResidual = Omit<LabArtifactCleanup, 'status'>
 
 /** Resolved construction inputs; `ContainerSupervisor` resolves them from its options. */

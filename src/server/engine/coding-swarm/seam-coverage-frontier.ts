@@ -10,7 +10,7 @@
  *             ledger with its prior outcome, attempt count and (`confirmed`) receipt id BEFORE any `/surface/` seed, so
  *             owed work is owed again and a settled row stays settled (the idempotent seed never re-mints it `open`).
  *
- * Rows are recognised by the host-minted item-key namespace and a fail-closed payload validator — never by content.
+ * Rows are recognised by the host-minted item-key namespace and a fail-closed body validator — never by content.
  */
 import type {
   CoverageObligation,
@@ -79,7 +79,7 @@ interface ParsedMirroredRow {
 }
 
 /**
- * Untrusted (resumed) payload -> signature + tier + receipt id; `null` on any malformed field (fail closed). A payload
+ * Untrusted (resumed) body -> signature + tier + receipt id; `null` on any malformed field (fail closed). A body
  * mirrored before receipt ids were persisted has none (`null`): its owed rows still resume, a confirmation is rejected.
  */
 function parsePayload(payload: unknown): ParsedMirroredRow | null {
@@ -117,7 +117,7 @@ export interface CoverageResumeResult {
   /** Settled rows re-registered as their terminal witness, so the post-resume seed never re-owes them. */
   readonly settled: number
   /**
-   * Mirrored rows whose payload, status or attempt count failed validation (incl. a receipt-less `confirmed`), whose
+   * Mirrored rows whose body, status or attempt count failed validation (incl. a receipt-less `confirmed`), whose
    * signature the ledger refused, or that name a static build asset (a pre-filter run may have mirrored one).
    */
   readonly rejected: number
@@ -150,7 +150,7 @@ export function resumeCoverageFromFrontier(
         continue
       }
       const { signature, tier } = parsed
-      // Only a payload whose exact key matches its row is re-owed (no key / a drifted key never mints an obligation).
+      // Only a body whose exact key matches its row is re-owed (no key / a drifted key never mints an obligation).
       if (`${ITEM_KEY_PREFIX}${coverageObligationKey(signature) ?? ''}` !== row.itemKey) {
         rejected += 1
         continue

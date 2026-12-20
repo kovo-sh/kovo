@@ -110,7 +110,7 @@ function reader(buf: Buffer) {
     slice: (at: number, n: number) => (need(at, n), buf.subarray(at, at + n)),
   }
 }
-/** Extra-field blocks (`id`, payload); the blocks must tile the field exactly and no id may repeat. */
+/** Extra-field blocks (`id`, data); the blocks must tile the field exactly and no id may repeat. */
 function extraFields(extra: Buffer): ReadonlyMap<number, Buffer> {
   const r = reader(extra),
     out = new Map<number, Buffer>()

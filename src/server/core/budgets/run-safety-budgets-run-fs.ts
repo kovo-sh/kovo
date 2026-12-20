@@ -12,11 +12,11 @@
 export const RUN_FS_BUDGETS = Object.freeze({
   // kovo-cap: physical:RUN_FS_SLICE_BYTES — default byte window per slice reply (operator viewer page).
   defaultSliceBytes: 64 * 1024,
-  // kovo-cap: physical:RUN_FS_SLICE_BYTES — hard per-reply byte ceiling (RPC payload / render bound).
+  // kovo-cap: physical:RUN_FS_SLICE_BYTES — hard per-reply byte ceiling (RPC body / render bound).
   maxSliceBytes: 1024 * 1024,
   // kovo-cap: physical:RUN_FS_SCRUB_OOM_GUARD — whole-file scrub ceiling (file is read + redacted in memory).
   maxScrubFileBytes: 32 * 1024 * 1024,
-  // kovo-cap: physical:RUN_FS_LIST_PAGE — directory entries per listing page (lstat work + payload bound).
+  // kovo-cap: physical:RUN_FS_LIST_PAGE — directory entries per listing page (lstat work + body bound).
   defaultListPageEntries: 500,
   // kovo-cap: physical:RUN_FS_LIST_PAGE — hard per-page entry ceiling.
   maxListPageEntries: 2_000,

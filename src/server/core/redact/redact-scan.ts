@@ -246,7 +246,7 @@ function isSecretLeafValue(value: string): boolean {
 }
 
 /**
- * Field paths derive from attacker-influenceable JSON keys / header names. Never let a secret value ride along inside
+ * Field paths derive from caller-influenceable JSON keys / header names. Never let a secret value ride along inside
  * structured metadata: drop to a generic path when the path itself looks like (or contains) a secret.
  */
 function safeMetadataPathOrGeneric(
@@ -260,7 +260,7 @@ function safeMetadataPathOrGeneric(
 const metadataPathPattern = /^[A-Za-z0-9_.\[\]<> -]{1,256}$/
 
 /**
- * Field paths are attacker-influenced (JSON keys / header names), so metadata paths must be
+ * Field paths are caller-influenced (JSON keys / header names), so metadata paths must be
  * structurally boring: printable identifiers only, no secret shapes, no registered secrets, and no
  * high-entropy blobs. Anything else is dropped by callers rather than persisted.
  */
@@ -376,7 +376,7 @@ function tryJsonStringLeaves(text: string): JsonStringLeaf[] | null {
 }
 
 function cleanPathSegment(key: string): string {
-  // Key names are attacker-influenced. Strip control characters, bound length, and replace
+  // Key names are caller-influenced. Strip control characters, bound length, and replace
   // high-entropy blobs so the metadata stays log-safe even when a response uses pathological keys.
   const cleaned = key
     .replace(/[\u0000-\u001f\u007f]/g, '')

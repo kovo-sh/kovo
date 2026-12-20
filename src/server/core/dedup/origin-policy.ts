@@ -233,7 +233,7 @@ function isAliasUtilityRoute(pathAndQuery: string): boolean {
   return isSharedUtilityRoute(pathAndQuery) || STATIC_ASSET_RE.test(exchangePath(pathAndQuery).split('?', 1)[0]!)
 }
 
-/** 2xx with a recorded digest and a non-trivial body: run-minted ids, or a non-trivial structured payload. */
+/** 2xx with a recorded digest and a non-trivial body: run-minted ids, or a non-trivial structured wire body. */
 function isAliasWitnessResponse(ex: TranscriptOriginExchange): boolean {
   if (typeof ex.status !== 'number' || ex.status < 200 || ex.status > 299 || !ex.bodyDigest?.trim()) return false
   if ((ex.mintedIds ?? []).some(id => typeof id === 'string' && id.trim())) return true

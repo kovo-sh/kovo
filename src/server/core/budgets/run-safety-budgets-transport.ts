@@ -138,7 +138,7 @@ export const CANARY_CALLBACK_CAPTURE_BUDGETS = Object.freeze({
  * Broker WebSocket capture ceilings (`boundary/transport/broker-ws.ts`, `transport-websocket.ts` `FrameLog`), the hard
  * clamp every caller envelope (e.g. `RUNTIME_PROVE_WS_BUDGETS`) is clamped to again. `defaultMaxFrames` / `maxFrames`:
  * received frames read per conversation (the frame log holds up to twice that, sent + received); `defaultMaxBytes` /
- * `minBytes`: total recorded frame payload bytes (also the session's buffered-byte ceiling); `defaultTimeoutMs` /
+ * `minBytes`: total recorded frame body bytes (also the session's buffered-byte ceiling); `defaultTimeoutMs` /
  * `minTimeoutMs` / `maxTimeoutMs` clamp the wire deadline and `deadlineGraceMs` is the extra abort headroom past it;
  * `replyQuietMs` is the idle server-silence window that settles a raw probe once every sent frame drew a reply;
  * `closeReasonPreviewChars` bounds the recorded close-frame reason; `readTimeoutMs` is the `WebSocketSession` per-read

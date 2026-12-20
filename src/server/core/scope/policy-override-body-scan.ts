@@ -193,7 +193,7 @@ function paramsContainMethodName(body: string, start: number, end: number): bool
 /**
  * Strictly O(n) single-pass CRLF/LF multipart `Content-Disposition` tokenizer (`R4-H-14`).
  *
- * Replaces the quadratic `[^\r\n]*\bname` regex so even adversarial 2 MiB single-line bodies
+ * Replaces the quadratic `[^\r\n]*\bname` regex so even non-compliant 2 MiB single-line bodies
  * with repeated disposition prefixes finish in a few milliseconds with zero backtracking and
  * zero whole-body string lowercasing.
  */

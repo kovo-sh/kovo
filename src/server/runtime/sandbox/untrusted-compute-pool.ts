@@ -88,7 +88,7 @@ const HOST_COMPUTE_POOL_OPTIONS: Readonly<UntrustedComputePoolOptions> = Object.
 
 /**
  * WebAssembly grammar lane: host-compute heap limits, with the registered `POLYGLOT_PARSE_BUDGETS` call deadline and
- * batch payload ceiling. Wasm linear memory is outside `resourceLimits`; callers recycle via the port's `teardown`.
+ * batch body ceiling. Wasm linear memory is outside `resourceLimits`; callers recycle via the port's `teardown`.
  */
 const WASM_PARSE_POOL_OPTIONS: Readonly<UntrustedComputePoolOptions> = Object.freeze({
   ...HOST_COMPUTE_POOL_OPTIONS,
@@ -192,7 +192,7 @@ function poolForRoute(route: ComputeTaskRoute): UntrustedComputePool {
   return pool
 }
 
-/** Per-call payload ceiling: the wasm lane never admits more than its registered batch ceiling. */
+/** Per-call body ceiling: the wasm lane never admits more than its registered batch ceiling. */
 function routePayloadBytes(route: ComputeTaskRoute, requested: number | undefined): number {
   if (route.lane === 'wasm-parse') {
     return Math.min(requested ?? POLYGLOT_PARSE_BUDGETS.maxBatchBytes, POLYGLOT_PARSE_BUDGETS.maxBatchBytes)

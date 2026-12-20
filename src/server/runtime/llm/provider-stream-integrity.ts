@@ -1,5 +1,5 @@
 /**
- * Fail-closed structural integrity verifiers for locally scrubbed provider payloads: outbound
+ * Fail-closed structural integrity verifiers for locally scrubbed provider bodies: outbound
  * requests (R3-H-10) and inbound SSE frames (R4-H-17) must keep keys, protected protocol fields,
  * and placeholder-free protocol metadata intact.
  */

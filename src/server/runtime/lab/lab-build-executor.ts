@@ -354,8 +354,8 @@ const HEREDOC_WORD = /^\d*<<(-?)(?:([\w][\w.-]*)|'([\w][\w.-]*)'|"([\w][\w.-]*)"
 
 /**
  * Fail-closed pre-build boundary for an untrusted Dockerfile: every directive or instruction that makes the daemon
- * fetch on the HOST network (bypassing the build's `--network none`) or mounts host credentials is a violation.
- * Continuation-joined logical instructions are checked (a split `ADD \` + URL cannot hide), as are `ONBUILD` payloads.
+ * fetch on the HOST network (circumventing the build's `--network none`) or mounts host credentials is a violation.
+ * Continuation-joined logical instructions are checked (a split `ADD \` + URL cannot hide), as are `ONBUILD` instruction bodies.
  * `FROM` bases stay allowed (pulled anonymously) only from public registries: an explicit registry host that is
  * `localhost` / a non-public IP literal, or that a variable could choose, is `non_public_registry` (DNS-named hosts
  * are resolved by {@link assertPublicLabBaseImageRegistries}); every `--from` must name an earlier-declared stage.

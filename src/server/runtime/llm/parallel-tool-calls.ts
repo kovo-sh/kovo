@@ -13,7 +13,7 @@
  *     OFF via `tool_choice.disable_parallel_tool_use`, so the body is left untouched.
  *
  * Only a top-level request option is added (never message/tool content), so byte-stable prompt prefixes and
- * the outbound integrity guard (which compares SDK payload vs. scrubbed payload, before this runs) are unaffected.
+ * the outbound integrity guard (which compares SDK body vs. scrubbed body, before this runs) are unaffected.
  * An explicit caller-provided `parallel_tool_calls` value is respected.
  */
 import { assertNever } from '../../run-status.ts'

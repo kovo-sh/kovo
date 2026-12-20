@@ -127,7 +127,7 @@ interface FlightRefState {
 
 /**
  * NF-03: memoized, cycle-safe, depth-bounded `$@<id>`/`$<id>` resolution; `__proto__`-safe. `strict` (codec): typed refs
- * resolve, missing-row refs drop the payload, other sentinels are no data; else unresolved tokens stay raw (stub reads).
+ * resolve, missing-row refs drop the wire body, other sentinels are no data; else unresolved tokens stay raw (stub reads).
  * Expanded size (memo hits add subtree size) is capped at the body ceiling, so shared-ref DAGs never amplify.
  */
 function resolveFlightValue(

@@ -1,5 +1,5 @@
 /**
- * Signed scope manifests (v7 M4): payload shapes, canonical JSON and HMAC-SHA256 / Ed25519 verification.
+ * Signed scope manifests (v7 M4): body shapes, canonical JSON and HMAC-SHA256 / Ed25519 verification.
  * Split out of `policy.ts`, which re-exports the public surface unchanged.
  */
 import { createHmac, timingSafeEqual, verify as cryptoVerify } from 'node:crypto'
