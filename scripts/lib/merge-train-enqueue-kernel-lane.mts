@@ -102,11 +102,17 @@ export function runEnqueueKernelLane(
     return refuse(false, `stamped head ${head.slice(0, SHORT)} does not descend from --sha`)
   // Compare-and-swap from `sha`: never a force update. A failed swap is a verdict only when the tip did move.
   const msg = `merge-train enqueue: Post-review: pending ${result.postReviewId}`
-  const swap = gitStepFault(trainGit(repo, ['update-ref', '-m', msg, ref, head, sha], env), 'git update-ref')
+  const swap = gitStepFault(
+    trainGit(repo, ['update-ref', '-m', msg, ref, head, sha], env),
+    'git update-ref',
+  )
   if (swap !== null) {
     const now = tipOf()
     if ('tip' in now && now.tip !== sha)
-      return refuse(false, `branch moved to ${String(now.tip).slice(0, SHORT)} during the lane: not fast-forwarded`)
+      return refuse(
+        false,
+        `branch moved to ${String(now.tip).slice(0, SHORT)} during the lane: not fast-forwarded`,
+      )
     return refuse(true, `${swap.fault}: ${swap.detail}`)
   }
   say(
