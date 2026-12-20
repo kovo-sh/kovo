@@ -298,7 +298,10 @@ export type SubmitNavCue = 'render_no_input_navigation' | 'answer_echoes_canary'
 export interface SubmitNavCueInput {
   /** The kernel's rejection code of the round (`null` when it confirmed). */
   readonly rejectedBy: string | null
-  readonly variant: Pick<RecordedProveExchange, 'method' | 'status' | 'responseHeaders' | 'responseBody'>
+  readonly variant: Pick<
+    RecordedProveExchange,
+    'method' | 'status' | 'responseHeaders' | 'responseBody'
+  >
   readonly canaryOrigin: string
 }
 

@@ -98,7 +98,12 @@ export async function settleHeaderContract(
       })
       control = firstRoleArm(state.exchanges, contracts, 'control')
     }
-    if (scripted || !redirectVariant || !control || redirectVariant.exchangeId === control.exchangeId) {
+    if (
+      scripted ||
+      !redirectVariant ||
+      !control ||
+      redirectVariant.exchangeId === control.exchangeId
+    ) {
       // Plain Playwright script pages as the arms (Gap 2B Track 5A): judged with their `live_submit_nav` witness.
       const pages = settleOpenRedirectScriptPages(core, state, canary, e =>
         sealRoundExchange(core, state, e),

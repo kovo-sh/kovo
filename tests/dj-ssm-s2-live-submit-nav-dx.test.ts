@@ -35,7 +35,13 @@ interface ArmShape {
   readonly body: string
 }
 
-const exchangeOf = (id: string, role: 'variant' | 'control', seq: number, next: string, arm: ArmShape) => {
+const exchangeOf = (
+  id: string,
+  role: 'variant' | 'control',
+  seq: number,
+  next: string,
+  arm: ArmShape,
+) => {
   const body = `next=${encodeURIComponent(next)}`
   return {
     exchangeId: id,
@@ -83,8 +89,11 @@ async function settleHttpRound(opts: {
   } as unknown as RoundState
   const canary = mintCanaryOrigin(state, 'redirectCanary')
   const enter = roundLiveEntry(state)
-  for (let i = 0; i < opts.sidePages; i++) await enter('anonymous', uncommitted, async () => undefined)
-  const exchanges: unknown[] = [exchangeOf('redir-variant', 'variant', 1, `${canary}/x`, opts.variant(canary))]
+  for (let i = 0; i < opts.sidePages; i++)
+    await enter('anonymous', uncommitted, async () => undefined)
+  const exchanges: unknown[] = [
+    exchangeOf('redir-variant', 'variant', 1, `${canary}/x`, opts.variant(canary)),
+  ]
   if (opts.control) exchanges.push(exchangeOf('redir-control', 'control', 2, '/home', opts.control))
   ;(state as unknown as { exchanges: unknown[] }).exchanges = exchanges
   // No send ports: a planner HTTP twin armed in this round would throw before it ever reached the kernel.
@@ -120,7 +129,11 @@ describe('DJ-SSM S2 routing: script pages before the HTTP-twin planner', () => {
   })
 
   it('clean twin: a scripted round with a lone kovo.http variant never arms the planner twin', async () => {
-    const { out, sent } = await settleHttpRound({ sidePages: 1, variant: REDIRECT_302, control: null })
+    const { out, sent } = await settleHttpRound({
+      sidePages: 1,
+      variant: REDIRECT_302,
+      control: null,
+    })
     assert.equal(sent, 0)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'redirect_http_arms_side_page', JSON.stringify(out))
@@ -130,7 +143,11 @@ describe('DJ-SSM S2 routing: script pages before the HTTP-twin planner', () => {
     const json = { 'content-type': 'application/json' }
     const { out } = await settleHttpRound({
       sidePages: 0,
-      variant: canary => ({ status: 200, headers: json, body: JSON.stringify({ next: `${canary}/x` }) }),
+      variant: canary => ({
+        status: 200,
+        headers: json,
+        body: JSON.stringify({ next: `${canary}/x` }),
+      }),
       control: { status: 200, headers: json, body: '{"next":"/home"}' },
     })
     assert.equal(out.confirmed, false)
@@ -143,7 +160,10 @@ describe('DJ-SSM S2 submitNavCueOf (typed wire facts only)', () => {
   const canaryOrigin = 'https://kovo-canary-5e81d2.invalid'
   const html = { 'content-type': 'text/html; charset=utf-8' }
   const json = { 'content-type': 'application/json' }
-  const cue = (rejectedBy: string | null, v: { method: string; status: number; headers: object; body: string }) =>
+  const cue = (
+    rejectedBy: string | null,
+    v: { method: string; status: number; headers: object; body: string },
+  ) =>
     submitNavCueOf({
       rejectedBy,
       canaryOrigin,
@@ -163,7 +183,12 @@ describe('DJ-SSM S2 submitNavCueOf (typed wire facts only)', () => {
   })
 
   it('answer_echoes_canary: a non-3xx, non-document answer to an unsafe method echoing the canary host', () => {
-    const answer = { method: 'POST', status: 200, headers: json, body: `{"next":"${canaryOrigin}/landing"}` }
+    const answer = {
+      method: 'POST',
+      status: 200,
+      headers: json,
+      body: `{"next":"${canaryOrigin}/landing"}`,
+    }
     assert.equal(cue('redirect_variant_not_3xx', answer), 'answer_echoes_canary')
     assert.equal(cue('redirect_variant_not_3xx', { ...answer, method: 'GET' }), null)
     assert.equal(cue('redirect_variant_not_3xx', { ...answer, body: '{"next":"/home"}' }), null)
