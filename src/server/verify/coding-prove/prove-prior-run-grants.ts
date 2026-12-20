@@ -57,8 +57,10 @@ import {
 import {
   factCredentialCustodyOf,
   factCredentialFingerprintOf,
+  factJarLineageOf,
   type FactCredentialCustody,
 } from '../fact-credential-custody.ts'
+import type { JarLineage } from '../../core/ports/kernel-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
   PRIOR_RUN_WIRE_AUTH_PROJECTED,
@@ -211,6 +213,8 @@ interface PriorRunPersonaCustody {
   readonly fingerprint: string | null
   readonly tenant: string | null
   readonly role: string | null
+  /** DJ-RCP S3: the fact's exchange-time jar lineage, only when `fingerprint` is the wire-attested one. */
+  readonly jarLineage: JarLineage | undefined
 }
 
 function priorRunPersonaCustodyOf(
@@ -229,7 +233,12 @@ function priorRunPersonaCustodyOf(
   const fingerprint = persona ? (wireFingerprint ?? host?.incarnation.fingerprint ?? null) : null
   const at = fact ? { seq: fact.seq, fingerprint } : null
   const info = persona ? dir.personaInfoOf(persona, at) : { tenant: null, role: null }
-  return { persona, fingerprint, tenant: info.tenant, role: info.role }
+  // DJ-RCP S3: never on the host-incarnation fallback (that fingerprint was not attested on this hop's wire).
+  const jarLineage =
+    persona && wireFingerprint !== null && custody.kind === 'recorded'
+      ? factJarLineageOf(custody.snapshot)
+      : undefined
+  return { persona, fingerprint, tenant: info.tenant, role: info.role, jarLineage }
 }
 
 function toPriorRunGrant(
@@ -241,7 +250,7 @@ function toPriorRunGrant(
 ): TenancyCanaryExchange {
   const fact = factLog.getExchange(ex.exchangeId)
   const url = new URL(ex.pathAndQuery, ex.origin)
-  const { persona, fingerprint, ...info } = priorRunPersonaCustodyOf(
+  const { persona, fingerprint, jarLineage, ...info } = priorRunPersonaCustodyOf(
     fact,
     ex.persona ?? null,
     dir,
@@ -270,6 +279,7 @@ function toPriorRunGrant(
     actorRole: info.role,
     // EP-PROBE-ISO P0-2: the credential this exchange rode, as attested when it landed (never the persona's latest).
     credentialFingerprint: fingerprint,
+    ...(jarLineage ? { jarLineage } : {}),
     // C10V16-P0-3: the proof pool's run-wide axis (`seq` included); a candidate with no fact keeps its index, unstamped.
     ...(fact ? runAxisStampsOf(factLog, fact) : {}),
   }
