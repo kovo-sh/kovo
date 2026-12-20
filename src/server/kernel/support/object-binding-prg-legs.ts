@@ -71,6 +71,7 @@ import {
   scopeSwap,
   tenantRefMatch,
 } from './object-binding-prg-arms.ts'
+import { PUBLIC_TENANTS } from './tenant-identity.ts'
 import type {
   PrgArm,
   PrgClaim,
@@ -545,9 +546,15 @@ function wizardSource(
 
 /**
  * The node's ONE PRG source, in the legacy order (`prgCreatedObject`): the create's own fresh `Location` id, else the
- * 1a fresh collection show page, else the C10V4 filled object, else the wizard commit (`null`: none).
+ * 1a fresh collection show page, else the C10V4 filled object, else the wizard commit (`null`: none). An id spelling a
+ * public / anonymous tenant label ({@link PUBLIC_TENANTS}) is never a principal-private handle: no source, for every arm.
  */
 function prgSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null {
+  const src = firstPrgSource(c, mint)
+  return src === null || PUBLIC_TENANTS.has(foldIdentityText(siteId(src.page)) ?? '') ? null : src
+}
+
+function firstPrgSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null {
   const line = lineageReads(c, mint)
   const { lineage, reads } = line
   const direct = redirectSite(c.view, mint)
