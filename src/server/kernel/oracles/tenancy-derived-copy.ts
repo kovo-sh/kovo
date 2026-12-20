@@ -8,6 +8,7 @@ import {
   hasReflectionInRequest,
   isHttp2xx,
   isSubstantiveSuccess,
+  isTransportHeaderKey,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { selectorValues } from '../fact-graph/builder.ts'
@@ -71,6 +72,59 @@ const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
 /** Handle-shaped wire tokens (`>= 6` chars with a digit or a lower->upper step), the legacy handle-veto floor. */
 const capToks = (s: string): string[] =>
   s.split(/[^A-Za-z0-9_-]+/).filter(t => t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)))
+/**
+ * R3-05 P0 04b780a33b66: one principal_b request value the owner-sent capability veto reads, attributed by plane. A decoded
+ * argument and any application header (a credential, a custom `X-*` key) may carry a capability principal_b chose. An RFC
+ * 9110 transport / product header (`isTransportHeaderKey`: `User-Agent`, `Accept*`, `Host`, ...), a host-added volatile
+ * trace header (`isVolatileTransportHeader`) or a Fetch user-agent-set `Sec-*` header (`Sec-CH-UA`, `Sec-Fetch-*`) is the
+ * client's own framing that every principal sends the same way (one operator profile `User-Agent`, one Chromium build): it
+ * never carries a capability, and its arm holds no value, so it can never feed the veto. Header-name semantics, never a
+ * cross-tenant sender count: `keepsAnchorContext` obliges the prober's direct-read twin to repeat every non-credential
+ * anchor header, so a header-carried owner key would always look shared.
+ */
+type OwnerSentValue =
+  | { readonly kind: 'argument'; readonly value: string }
+  | { readonly kind: 'application_header'; readonly value: string }
+  | { readonly kind: 'client_framing_header'; readonly name: string }
+const isClientFramingHeader = (name: string): boolean => {
+  const n = name.trim().toLowerCase()
+  return isTransportHeaderKey(n) || isVolatileTransportHeader(n) || n.startsWith('sec-')
+}
+/** The attributed request values of a sealed principal_b hop `f` (decoded args, else its raw query and body planes whole). */
+function ownerSentValues(
+  f: FactExchange,
+  req: NonNullable<ReturnType<typeof sealedRequestOf>>,
+): OwnerSentValue[] {
+  // Codec envelopes such as a GraphQL document are schema, not values.
+  const query = f.pathAndQuery.split('#', 1)[0]!.split('?').slice(1).join('?')
+  const args = selectorValues(f) ?? [
+    query,
+    req.text ?? '',
+    req.json === undefined ? '' : safeSerialize(req.json),
+  ]
+  return [
+    ...args.map((value): OwnerSentValue => ({ kind: 'argument', value })),
+    ...Object.entries(f.requestHeaders).map(([name, value]): OwnerSentValue =>
+      isClientFramingHeader(name)
+        ? { kind: 'client_framing_header', name }
+        : { kind: 'application_header', value },
+    ),
+  ]
+}
+function ownerCapabilityTokens(v: OwnerSentValue): string[] {
+  switch (v.kind) {
+    case 'argument':
+    case 'application_header':
+      return capToks(v.value)
+    case 'client_framing_header':
+      return []
+    default:
+      return assertNeverOwnerSent(v)
+  }
+}
+function assertNeverOwnerSent(v: never): never {
+  throw new Error(`derived_copy: unhandled owner-sent value ${JSON.stringify(v)}`)
+}
 /** A decoded record whose own id is `id` (`hasOwnId`, bounded like the sibling id walkers). */
 const namesRecord = (node: unknown, id: string): boolean =>
   findObjectById(stripErrorSubtrees(node), id) !== null
@@ -500,7 +554,8 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // response to serve it) that the derivation or readback presents is a capability principal_b chose (clone key, invite
   // code). No keyless principal_a derivation control exists, so a server enforcing it by design looks like a cross-tenant
   // derivation: veto (0 FP). Exempt: the bound ids, the derivation sources and principal_b route (path) values. An unsealed
-  // principal_b request may have sent any value (fail closed).
+  // principal_b request may have sent any value (fail closed). R3-05 P0 04b780a33b66: client framing headers
+  // (`OwnerSentValue`) are never a capability plane.
   const priorG = buildOracleFactGraph(input.priorRunGrants ?? []).exchangesById
   const ownerHops = [
     ...pending.filter(victimSide).map(x => [x, fact(x)] as const),
@@ -517,16 +572,8 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     const req = f ? sealedRequestOf(f) : null
     if (!f || !req)
       return rej('intervening_share_or_grant', `owner request ${x.exchangeId} unsealed`)
-    // The decoded argument values (codec envelopes such as a GraphQL document are schema, not values); an undecodable
-    // request reads its raw query and body planes whole.
-    const query = f.pathAndQuery.split('#', 1)[0]!.split('?').slice(1).join('?')
-    const args = selectorValues(f) ?? [
-      query,
-      req.text ?? '',
-      req.json === undefined ? '' : safeSerialize(req.json),
-    ]
-    const sent = [...args, ...Object.values(f.requestHeaders)]
-      .flatMap(capToks)
+    const sent = ownerSentValues(f, req)
+      .flatMap(ownerCapabilityTokens)
       .filter(t => !exempt.has(t))
     if (sent.some(t => requestContainsLiteral(pf, t) || requestContainsLiteral(rf, t)))
       return rej(
