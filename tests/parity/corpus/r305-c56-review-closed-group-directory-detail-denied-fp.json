@@ -171,6 +171,14 @@
       "anon": 4,
       "own": 5,
       "direct": 6
+    },
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
     }
   }
 }

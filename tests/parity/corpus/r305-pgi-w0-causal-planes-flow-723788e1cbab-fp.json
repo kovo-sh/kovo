@@ -136,7 +136,15 @@
     "after": "after",
     "anon": [
       "anon_same_object"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   },
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: victim_canary_not_deleted\" }"

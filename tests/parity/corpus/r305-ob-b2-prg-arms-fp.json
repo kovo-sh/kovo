@@ -187,6 +187,17 @@
       "read2": "fp-owner-a",
       "prb": "fp-member-b",
       "third": "fp-member-c"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
     }
   }
 }

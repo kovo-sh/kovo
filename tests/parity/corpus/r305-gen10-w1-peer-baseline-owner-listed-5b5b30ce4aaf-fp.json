@@ -138,6 +138,14 @@
     "mode": "read",
     "anchor": "setup",
     "attackerBaseline": "peer_list",
-    "peerIsolation": true
+    "peerIsolation": true,
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   }
 }

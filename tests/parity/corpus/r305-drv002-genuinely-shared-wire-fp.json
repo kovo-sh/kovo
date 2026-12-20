@@ -196,6 +196,17 @@
     ],
     "controls": [
       "pre_outsider"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "outsider_c": [
+        "outsider_c"
+      ]
+    }
   }
 }

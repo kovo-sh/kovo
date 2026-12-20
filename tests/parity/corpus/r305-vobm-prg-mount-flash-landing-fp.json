@@ -51,6 +51,14 @@
       "prb": "fp-member-b",
       "read2": "fp-owner-a",
       "land": "fp-owner-a"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "personas": [

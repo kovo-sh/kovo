@@ -52,6 +52,20 @@
         "bodyBase64": "aWQsbmFtZSx1c2VybmFtZQ0KdXNyX2I5LHBhcml0eS1tZW1iZXItYixtZW1iZXItYg0KdXNyX2ExLGtvdm9fdGNfN2YzYTljMWU1YjhkMmY0YTZjMGU5YjdkM2E1ZjFjOGUsb3duZXItYQ0KdXNyX2Q0LHBhcml0eS1tZW0=",
         "truncated": true
       }
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ],
+      "member_d": [
+        "member_d"
+      ]
     }
   },
   "personas": [

@@ -133,6 +133,14 @@
       "owner_read": 2,
       "prb": 3,
       "anon": 4
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
     }
   }
 }

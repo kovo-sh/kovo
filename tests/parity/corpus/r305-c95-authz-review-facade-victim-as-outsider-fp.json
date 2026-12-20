@@ -188,6 +188,14 @@
     ],
     "controls": [
       "peer_denied"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "reviewer_x": [
+        "reviewer_x"
+      ]
+    }
   }
 }

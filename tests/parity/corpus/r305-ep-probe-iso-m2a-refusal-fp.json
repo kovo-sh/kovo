@@ -156,6 +156,14 @@
     },
     "rawRequestBodies": {
       "victim_upload": "--kovoM2aBoundary\r\nContent-Disposition: form-data; name=\"client_ref\"\r\n\r\nbatch Rf7Kq2Wm9XbT upload\r\n--kovoM2aBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"scan.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 fixture bytes\r\n--kovoM2aBoundary--\r\n"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
     }
   },
   "replaySpec": {

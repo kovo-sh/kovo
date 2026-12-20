@@ -166,6 +166,14 @@
       "prb": 4,
       "readback": 5,
       "denied": 6
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

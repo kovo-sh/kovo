@@ -159,6 +159,14 @@
     },
     "rawRequestBodies": {
       "r1_create": "{\"parentId\":7,\"amount\":100}"
+    },
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
     }
   },
   "replaySpec": {

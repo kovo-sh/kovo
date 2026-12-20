@@ -235,6 +235,14 @@
       "before": "fp-a1",
       "after": "fp-a1",
       "prb": "fp-b1"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
     }
   }
 }

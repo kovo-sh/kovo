@@ -153,6 +153,17 @@
     },
     "rawRequestBodies": {
       "r1_share": "{\"tenantId\":\"tenant-a\",\"role\":\"viewer\"}"
+    },
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_b2": [
+        "principal_b2"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
     }
   },
   "replaySpec": {

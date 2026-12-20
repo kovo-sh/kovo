@@ -188,6 +188,17 @@
       "member_me",
       "admin_join",
       "admin_add"
-    ]
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ],
+      "admin_c": [
+        "admin_c"
+      ]
+    }
   }
 }

@@ -104,6 +104,7 @@
     "anchor": "setup",
     "anon": [
       "anon_other_object"
-    ]
+    ],
+    "identities": {"owner_a": ["owner_a"], "member_b": ["member_b"]}
   }
 }

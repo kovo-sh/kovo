@@ -125,6 +125,7 @@
       "anon_same_object": 2,
       "delete_probe": 3,
       "after_other_persona": 4
-    }
+    },
+    "identities": {"owner_a": ["owner_a"], "member_a": ["member_a"], "member_b": ["member_b"]}
   }
 }

@@ -149,6 +149,14 @@
       "after": 3,
       "denied": 4,
       "anon_trpc_deep": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

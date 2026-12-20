@@ -184,6 +184,14 @@
       "setup": "{\"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}",
       "prb": "{\"query\": \"query { list(id: \\\"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\\\") { id list_id notes } }\", \"query(id)\": \"zq8x7w6v5u\"}",
       "denied": "{\"query\": \"query { list(id: \\\"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\\\") { id list_id notes } }\", \"query(id)\": \"zq8x7w6v5u\"}"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "source": "independent_review"

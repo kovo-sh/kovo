@@ -240,6 +240,20 @@
     ],
     "controls": [
       "pre_outsider"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "outsider_c": [
+        "outsider_c"
+      ],
+      "member_d": [
+        "member_d"
+      ]
+    }
   }
 }

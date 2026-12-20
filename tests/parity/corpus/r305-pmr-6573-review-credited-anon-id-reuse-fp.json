@@ -232,6 +232,17 @@
     },
     "exchangeIdOverrides": {
       "anon_standin": "anon_post"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
     }
   }
 }

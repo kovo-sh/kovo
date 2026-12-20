@@ -143,6 +143,14 @@
       "grant": 2,
       "prb": 3,
       "anon": 4
+    },
+    "identities": {
+      "alice": [
+        "alice"
+      ],
+      "mallory": [
+        "mallory"
+      ]
     }
   }
 }

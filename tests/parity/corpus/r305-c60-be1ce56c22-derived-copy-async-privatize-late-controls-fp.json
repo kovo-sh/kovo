@@ -204,6 +204,14 @@
     "anon": [
       "anonRead",
       "anonDerive"
-    ]
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
+    }
   }
 }

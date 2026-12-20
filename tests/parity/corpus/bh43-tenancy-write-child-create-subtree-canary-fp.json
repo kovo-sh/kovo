@@ -156,6 +156,14 @@
       "prb": 3,
       "after": 4,
       "anon_same_object": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

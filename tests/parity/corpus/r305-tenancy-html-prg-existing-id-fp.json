@@ -163,6 +163,14 @@
       "setup": "fp-a0",
       "follow": "fp-a1",
       "readback": "fp-a2"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

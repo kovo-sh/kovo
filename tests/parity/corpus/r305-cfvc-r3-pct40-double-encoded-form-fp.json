@@ -144,6 +144,14 @@
     "rawRequestBodies": {
       "prb": "title=9c4e1b7a3d5f8026e1c9b4a7d3f6e2058b%2540kovo-mint.invalid",
       "anon": "title=9c4e1b7a3d5f8026e1c9b4a7d3f6e2058b%2540kovo-mint.invalid"
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
     }
   }
 }

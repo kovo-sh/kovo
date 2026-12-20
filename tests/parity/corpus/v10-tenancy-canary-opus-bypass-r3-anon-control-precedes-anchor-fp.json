@@ -98,6 +98,7 @@
     "anchor": "setup",
     "anon": [
       "anon_pre_creation"
-    ]
+    ],
+    "identities": {"owner_a": ["owner_a"], "member_b": ["member_b"]}
   }
 }

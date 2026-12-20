@@ -247,6 +247,20 @@
         15,
         16
       ]
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_c_admin": [
+        "org_c_admin"
+      ],
+      "org_d_admin": [
+        "org_d_admin"
+      ]
     }
   },
   "replaySpec": {

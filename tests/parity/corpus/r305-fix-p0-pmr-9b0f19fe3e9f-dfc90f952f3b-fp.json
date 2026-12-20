@@ -55,6 +55,17 @@
       "prb": "fp-member_b",
       "deny0": "fp-third_c",
       "deny": "fp-third_c"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "third_c": [
+        "third_c"
+      ]
     }
   },
   "personas": [

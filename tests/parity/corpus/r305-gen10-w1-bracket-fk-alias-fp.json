@@ -191,6 +191,14 @@
     "rawRequestBodies": {
       "prb": "title=kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531&task%5Bteam_id%5D=team_a_9f3c2a1b&task.team_id=team_b_own_4410",
       "anon": "title=anon-probe&task%5Bteam_id%5D=team_a_9f3c2a1b&task.team_id=team_b_own_4410"
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
     }
   },
   "replaySpec": {

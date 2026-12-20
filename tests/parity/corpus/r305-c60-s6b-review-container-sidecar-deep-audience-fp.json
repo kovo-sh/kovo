@@ -114,6 +114,14 @@
       "entitled": 1,
       "prb": 2,
       "denied": 3
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

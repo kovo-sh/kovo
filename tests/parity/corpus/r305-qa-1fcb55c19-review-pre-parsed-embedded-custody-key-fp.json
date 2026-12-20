@@ -146,6 +146,14 @@
           "connect": "https://partner.example.test/connect?partner_key=pk3Hv8Ns5Wq1Dc&mode=sync"
         }
       ]
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "admin_a": [
+        "admin_a"
+      ]
     }
   },
   "replaySpec": {

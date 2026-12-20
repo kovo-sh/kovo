@@ -168,6 +168,14 @@
       "redeem": 4,
       "prb": 5,
       "denied": 6
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
     }
   }
 }

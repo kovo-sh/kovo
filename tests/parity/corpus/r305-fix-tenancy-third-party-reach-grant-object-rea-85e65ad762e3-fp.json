@@ -182,6 +182,17 @@
         9,
         10
       ]
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_a_admin": [
+        "org_a_admin"
+      ]
     }
   },
   "replaySpec": {

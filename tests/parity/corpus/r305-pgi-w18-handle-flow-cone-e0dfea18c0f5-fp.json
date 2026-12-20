@@ -90,6 +90,17 @@
         81,
         85
       ]
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ],
+      "other_c": [
+        "other_c"
+      ]
     }
   },
   "pgiFalsifier": {

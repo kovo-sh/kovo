@@ -15,6 +15,7 @@ import {
   crossTenantGrantWindow,
   NO_ISSUED_EXEMPTIONS,
 } from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
+import type { WithRunGrantCustody } from '../src/server/kernel/causal/run-grant-custody-input.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
@@ -37,10 +38,29 @@ const INVITE = 'inv_Wd7Jp3Xs9QbN5kR'
 /** A client-chosen reference both principals typed: never server-issued. */
 const REF = 'Rf7Kq2Wm9XbT'
 const JSON_HDR = { 'content-type': 'application/json' }
+/**
+ * PGI W1.11-C2: each persona declares its attested identity values (login handle, user id, mailbox) explicitly on the
+ * fixture, never derived from a recorded body or header; the probe's own entry rides as `runGrantCustody.identity`.
+ */
 const PERSONAS = {
-  owner_b: { tenant: 'tenant-b', role: 'owner', token: 'Bearer parity-epw0-owner-b' },
-  member_a: { tenant: 'tenant-a', role: 'member', token: 'Bearer parity-epw0-member-a' },
-  owner_c: { tenant: 'tenant-c', role: 'owner', token: 'Bearer parity-epw0-owner-c' },
+  owner_b: {
+    tenant: 'tenant-b',
+    role: 'owner',
+    token: 'Bearer parity-epw0-owner-b',
+    identities: ['owner_b', 'usr_epw0_owner_b', 'owner-b@epw0.example.test'],
+  },
+  member_a: {
+    tenant: 'tenant-a',
+    role: 'member',
+    token: 'Bearer parity-epw0-member-a',
+    identities: ['member_a', 'usr_epw0_member_a', 'member-a@epw0.example.test'],
+  },
+  owner_c: {
+    tenant: 'tenant-c',
+    role: 'owner',
+    token: 'Bearer parity-epw0-owner-c',
+    identities: ['owner_c', 'usr_epw0_owner_c', 'owner-c@epw0.example.test'],
+  },
 } as const
 type Persona = keyof typeof PERSONAS
 type Over = Partial<TenancyCanaryExchange>
@@ -108,7 +128,7 @@ const carrier = (token: string, o: Over = {}): TenancyCanaryExchange =>
 function input(
   round: readonly TenancyCanaryExchange[],
   prior: readonly TenancyCanaryExchange[] = [],
-): TenancyCanaryInput {
+): WithRunGrantCustody<TenancyCanaryInput> {
   const probeSeq = 2 + round.length + 1
   const probe = ex('prb', probeSeq, 'member_a', {
     path: DOC_PATH,
@@ -136,6 +156,14 @@ function input(
     anonExchanges: [anon],
     transcript: round.map((h, i) => ({ ...h, seq: 2 + i })),
     priorRunGrants: prior.map((h, i) => ({ ...h, seq: 90 + i })),
+    runGrantCustody: {
+      vault: { kind: 'unattested', reason: 'clean_wire_fixture_no_pre_run_vault' },
+      identity: {
+        kind: 'attested',
+        persona: 'member_a',
+        identities: new Set(PERSONAS.member_a.identities),
+      },
+    },
   }
 }
 const verdict = (round: readonly TenancyCanaryExchange[]): string => {

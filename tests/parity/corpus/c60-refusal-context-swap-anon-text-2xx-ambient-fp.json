@@ -111,6 +111,14 @@
       "entitled": 1,
       "prb": 3,
       "denied": 4
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
     }
   },
   "replaySpec": {

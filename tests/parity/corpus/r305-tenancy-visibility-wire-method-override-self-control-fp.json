@@ -156,6 +156,14 @@
       "self_same_object": 3,
       "prb": 4,
       "anon_after_probe": 5
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

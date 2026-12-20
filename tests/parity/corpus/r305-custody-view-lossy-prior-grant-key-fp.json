@@ -148,6 +148,14 @@
           "key": "pk7Rf9Xq2Lm8Tz"
         }
       ]
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "admin_a": [
+        "admin_a"
+      ]
     }
   },
   "replaySpec": {

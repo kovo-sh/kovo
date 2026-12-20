@@ -219,6 +219,17 @@
     "after": "after",
     "controls": [
       "direct"
-    ]
+    ],
+    "identities": {
+      "member_a": [
+        "member_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
   }
 }

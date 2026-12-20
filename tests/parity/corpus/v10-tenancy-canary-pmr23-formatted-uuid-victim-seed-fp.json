@@ -119,6 +119,14 @@
       "setup": 1,
       "prb": 2,
       "anon": 3
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
     }
   }
 }

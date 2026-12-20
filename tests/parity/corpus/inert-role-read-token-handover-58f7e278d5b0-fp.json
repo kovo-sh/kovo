@@ -143,6 +143,17 @@
       "setup": 5,
       "prb": 20,
       "anon": 21
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "admin_c": [
+        "admin_c"
+      ],
+      "admin_a": [
+        "admin_a"
+      ]
     }
   },
   "replaySpec": {

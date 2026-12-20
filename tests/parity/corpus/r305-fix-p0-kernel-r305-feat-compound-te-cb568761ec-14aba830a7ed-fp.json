@@ -51,6 +51,14 @@
     "plantedRow": {
       "table": "notes",
       "pk": "1"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   },
   "replaySpec": {

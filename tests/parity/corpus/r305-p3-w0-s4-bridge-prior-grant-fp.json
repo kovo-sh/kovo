@@ -169,6 +169,14 @@
       "prb": 4,
       "after": 5,
       "denied": 6
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
     }
   }
 }

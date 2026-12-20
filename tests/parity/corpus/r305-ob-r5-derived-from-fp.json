@@ -215,6 +215,14 @@
     "controls": [
       "direct",
       "parent_read"
-    ]
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
+    }
   }
 }

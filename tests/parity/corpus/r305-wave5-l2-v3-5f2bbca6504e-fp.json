@@ -61,6 +61,17 @@
       "third_denied": "fp-c0",
       "third_served": "fp-c0",
       "third_logout": "fp-c0"
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ],
+      "member_c": [
+        "member_c"
+      ]
     }
   },
   "personas": [

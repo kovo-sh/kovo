@@ -168,7 +168,15 @@
     },
     "priorRunGrants": [
       "prior"
-    ]
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
   },
   "personas": [
     {
