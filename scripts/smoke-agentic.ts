@@ -15,7 +15,12 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { INFRA_FAULT_EXIT, childVerdict, gateVerdict } from './lib/merge-infra-verdict.mts'
+import {
+  INFRA_FAULT_EXIT,
+  childVerdict,
+  gateVerdict,
+  WORKER_GATE_EXITS,
+} from './lib/merge-infra-verdict.mts'
 import { resolveLiftBaseline } from './lib/smoke-agentic-accounting.ts'
 import {
   emptyCell,
@@ -326,11 +331,11 @@ async function runTierZero(opts: SmokeArgs, report: SmokeReport): Promise<void> 
     })
     const label = 'Tier 0 worker-gate'
     const verdict = result.exit.kind === 'exited'
-      ? gateVerdict(result.exit.code, label, code => code === 0)
-      : childVerdict<boolean>(result.exit, label, () => null)
+      ? gateVerdict(result.exit.code, label, WORKER_GATE_EXITS)
+      : childVerdict<number>(result.exit, label, () => null)
     if (verdict.kind === 'conclusive') {
-      report.tier0.workerGate = verdict.value ? 'pass' : 'fail'
-      gatePass = corpus.pass && verdict.value
+      report.tier0.workerGate = verdict.value === 0 ? 'pass' : 'fail'
+      gatePass = corpus.pass && verdict.value === 0
     } else {
       report.tier0.workerGate = 'inconclusive'
       gatePass = null

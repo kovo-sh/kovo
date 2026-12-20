@@ -15,7 +15,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { foldInfraVerdict } from './merge-infra-verdict.mts'
+import { foldInfraVerdict, verdictExits } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 
 type Env = Record<string, string | undefined>
@@ -87,8 +87,8 @@ function runCheck(
     timeout: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
   })
   const tail = `${r.stderr ?? ''}${r.stdout ?? ''}`.trim().split('\n').slice(-2).join(' | ')
-  const exit = (code: number) =>
-    code === 0 ? { clean: true } : code === 1 ? { clean: false } : null
+  // check-oxfmt-changed.mjs: 0 clean, 1 findings; 2 (a caught exception) names no verdict.
+  const exit = verdictExits({ 0: { clean: true }, 1: { clean: false } })
   return foldInfraVerdict<
     { clean: boolean },
     { clean: boolean; stdout: string } | { error: string }

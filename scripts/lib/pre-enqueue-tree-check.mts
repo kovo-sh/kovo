@@ -15,7 +15,13 @@ import { phaseClock } from './pre-enqueue-phase-ms.mts'
 import { pinSignatureFailure } from './pre-enqueue-pin-signature-guard.mts'
 import { proofGtReplayFailure } from './pre-enqueue-proof-gt-replay.mts'
 import { recallRatchetFailure } from './pre-enqueue-recall-ratchet.mts'
-import { assertNever, conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  assertNever,
+  conclusive,
+  inconclusive,
+  type InfraVerdict,
+  verdictExits,
+} from './merge-infra-verdict.mts'
 import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
 import type {
   PreEnqueueDeps,
@@ -30,6 +36,22 @@ import { needsBuild, selectPreEnqueueTests } from './preflight-test-select.ts'
 type Env = NodeJS.ProcessEnv
 export const PRE_ENQUEUE_TSC_TIMEOUT_MS = 120_000
 const TSC_HEAP_MB = 8192
+/** TypeScript's ExitStatus: 0 clean, 1 / 2 diagnostics (outputs skipped / generated), 3 invalid project, 4 ref cycle. */
+const TSC_EXITS = verdictExits({
+  0: 'clean',
+  1: 'diagnostics',
+  2: 'diagnostics',
+  3: 'invalid-project',
+  4: 'invalid-project',
+})
+/** `npm run build` (vite): 0 built, 1 build error; any other exit names no verdict. */
+const BUILD_EXITS = verdictExits({ 0: 'built', 1: 'failed' })
+/** run-fast-tests.sh: 0 pass, 1 FAIL, NODE_RUNTIME_MISMATCH_EXIT (78) off-pin node; 2 (usage) names no verdict. */
+const FAST_TEST_EXITS = verdictExits({
+  0: 'pass',
+  1: 'fail',
+  [NODE_RUNTIME_MISMATCH_EXIT]: 'node-runtime',
+})
 const TAIL_LINES = 40
 const TSC_ERROR_RE = /error TS\d+:/
 /** `<file>(<line>,<col>): error TS…` (tsc `--pretty false`). */
@@ -175,9 +197,9 @@ function checkMergedTreeTimed(
   const bundle = join(wt, 'build/server/server.js')
   if (!existsSync(bundle) && tests.some(t => existsSync(join(wt, t)) && needsBuild(wt, t))) {
     const build = run('npm', ['run', 'build'], {})
-    const verdict = syncGateVerdict(build, 'production bundle build', code => code)
+    const verdict = syncGateVerdict(build, 'production bundle build', BUILD_EXITS)
     if (verdict.kind === 'inconclusive') return verdict
-    if (verdict.value !== 0 || !existsSync(bundle)) {
+    if (verdict.value !== 'built' || !existsSync(bundle)) {
       const output = [build.stderr, build.stdout].filter(Boolean).join('\n')
       const firstError = 'npm run build did not produce the production server bundle'
       return conclusive({
@@ -198,7 +220,7 @@ function checkMergedTreeTimed(
     prep.main,
     (...args) => {
       const child = run(...args)
-      const verdict = syncGateVerdict(child, 'fast-test runner', code => code)
+      const verdict = syncGateVerdict(child, 'fast-test runner', FAST_TEST_EXITS)
       if (verdict.kind === 'conclusive') return child
       runnerFault = verdict
       return { ...child, stdout: '' }
@@ -255,9 +277,9 @@ function typecheck(
         PRE_ENQUEUE_TSC_TIMEOUT_MS,
       ),
   })
-  const verdict = syncGateVerdict(tsc, 'typecheck', code => code)
+  const verdict = syncGateVerdict(tsc, 'typecheck', TSC_EXITS)
   if (verdict.kind === 'inconclusive') return verdict
-  if (verdict.value === 0) {
+  if (verdict.value === 'clean') {
     const budget = gateTscBudgetVerdict(tsc)
     switch (budget.kind) {
       case 'pass':
@@ -280,7 +302,7 @@ function typecheck(
   const output = [tsc.stdout, tsc.stderr].filter(Boolean).join('\n')
   const lines = output.split('\n').filter(line => TSC_ERROR_RE.test(line))
   const detail =
-    preEnqueueOutputTail(lines.length ? lines.join('\n') : output) || `tsc exited ${verdict.value}`
+    preEnqueueOutputTail(lines.length ? lines.join('\n') : output) || `tsc exited ${tsc.status}`
   return conclusive({
     ok: false,
     reason: 'tsc',

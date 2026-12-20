@@ -45,6 +45,9 @@ import {
   inconclusive,
   INFRA_FAULT_EXIT,
   type InfraVerdict,
+  STATIC_CHECK_EXITS,
+  verdictExits,
+  verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { openGateMemo, staticMemoCheck } from './gate-memo.mts'
@@ -128,7 +131,11 @@ export function gateStaticSpecs(
   const args = [GATE, '--print-static-checks', '--with-unwired']
   const r = run('bash', args, { KOVO_GATE_BASE_REF: main }, GATE_SPECS_TIMEOUT_MS)
   const label = 'worker-gate.sh --print-static-checks'
-  const printed = syncGateVerdict(r, label, code => (code === 0 ? String(r.stdout ?? '') : null))
+  const printed = syncGateVerdict(
+    r,
+    label,
+    verdictExitsReading([0], () => String(r.stdout ?? '')),
+  )
   if (printed.kind === 'inconclusive') return printed
   try {
     return conclusive(parseStaticCheckSpecs(printed.value))
@@ -310,13 +317,17 @@ function daemonParseRequest(
 ): InfraVerdict<{ tree: string; paths: string[] }> {
   const diffArgs = ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=d', main, 'HEAD']
   const diff = run('git', diffArgs, {})
-  const changed = syncGateVerdict(diff, 'git diff (changed scripts)', c =>
-    c === 0 ? String(diff.stdout ?? '') : null,
+  const changed = syncGateVerdict(
+    diff,
+    'git diff (changed scripts)',
+    verdictExitsReading([0], () => String(diff.stdout ?? '')),
   )
   if (changed.kind === 'inconclusive') return changed
   const rev = run('git', ['rev-parse', 'HEAD^{tree}'], {})
-  const tree = syncGateVerdict(rev, 'git rev-parse HEAD^{tree}', c =>
-    c === 0 ? String(rev.stdout ?? '').trim() : null,
+  const tree = syncGateVerdict(
+    rev,
+    'git rev-parse HEAD^{tree}',
+    verdictExitsReading([0], () => String(rev.stdout ?? '').trim()),
   )
   if (tree.kind === 'inconclusive') return tree
   const paths = changed.value
@@ -519,19 +530,19 @@ function settleRunner(
   const label = `static ratchets lane ${k}/${n} (${out || 'no output'})`
   const rc = readRc(join(dir, 'rc'))
   if (rc === null) return inconclusive('no_verdict', `${label}: unreadable exit status`)
-  const status = gateVerdict(rc, label, code => (code === 0 || code === 1 ? code : null))
+  const status = gateVerdict(rc, label, STATIC_CHECK_EXITS)
   if (status.kind === 'inconclusive') return status
   const failed: Array<CheckFailure & { index: number }> = []
   for (const [i, spec] of specs.entries()) {
     if (laneOf[i] !== k) continue
     const checkRc = readRc(join(logDir, `static-${i}.rc`))
     if (checkRc === null) return inconclusive('no_verdict', `static check ${spec.label}: no result`)
-    const verdict = gateVerdict(checkRc, `static check ${spec.label}`, code => code)
+    const verdict = gateVerdict(checkRc, `static check ${spec.label}`, STATIC_CHECK_EXITS)
     if (verdict.kind === 'inconclusive') return verdict
-    if (verdict.value !== 0)
+    if (verdict.value === 'fail')
       failed.push({ index: i, spec, output: readText(join(logDir, `static-${i}.log`)) ?? '' })
   }
-  if (failed.length > 0 !== (status.value === 1))
+  if (failed.length > 0 !== (status.value === 'fail'))
     return inconclusive('no_verdict', `${label}: exit ${rc} disagrees with its per-check results`)
   return conclusive(failed)
 }
@@ -548,7 +559,7 @@ function settleDaemonParse(
   const label = `${DAEMON_LABEL} (${tail(stderr).slice(-1).join('') || 'no output'})`
   const rc = readRc(join(dir, 'rc'))
   if (rc === null) return inconclusive('no_verdict', `${label}: unreadable exit status`)
-  const status = gateVerdict(rc, label, code => (code === 0 ? code : null))
+  const status = gateVerdict(rc, label, verdictExits({ 0: 'replied' }))
   if (status.kind === 'inconclusive') return status
   let res: GateDaemonRun
   try {
@@ -658,14 +669,15 @@ export function runKernelFastGuard(
   for (const step of steps) {
     const r = run(process.execPath, step.argv, {}, step.timeout)
     const label = `kernel fast guard: ${step.label}`
-    const verdict = syncGateVerdict(r, label, code => code)
+    // Static checks and `node --test` suites alike: 0 pass, 1 fail; any other exit names no verdict.
+    const verdict = syncGateVerdict(r, label, STATIC_CHECK_EXITS)
     if (verdict.kind === 'inconclusive') return { kind: 'fault', detail: verdict.detail }
     const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`
     const suite = step.argv[0] === '--test' ? step.label : undefined
     // A suite exiting 0 after running no test is no evidence (e.g. an inherited test-runner context).
-    if (verdict.value === 0 && suite && guardSuiteTestCount(output, suite) === 0)
+    if (verdict.value === 'pass' && suite && guardSuiteTestCount(output, suite) === 0)
       return { kind: 'fault', detail: `${label}: exit 0 with no test run` }
-    if (verdict.value === 0) continue
+    if (verdict.value === 'pass') continue
     const secret = step.argv[0]?.endsWith('check-provider-secrets.mts')
     const reason = suite ? 'fast-test' : secret ? 'provider-secret' : 'static'
     failed.push({ label: step.label, reason, file: suite, output })

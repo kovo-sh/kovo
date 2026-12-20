@@ -34,8 +34,21 @@ import {
   parsePostReviewPendingTrailers,
 } from './kernel-post-review.ts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { foldInfraVerdict, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  foldInfraVerdict,
+  type InfraVerdict,
+  verdictExits,
+  verdictExitsReading,
+} from './merge-infra-verdict.mts'
 import { KERNEL_GUARD_SUITES, type KernelFastGuardVerdict } from './pre-enqueue-static-ratchets.mts'
+
+/**
+ * scripts/check-kernel-review.ts's exit contract: 0 ok, 1 violation / pending. 2 (usage) and 3 (gate-git.mts: a git
+ * read failed) name no verdict: retried once, then the hook throws (R3-05 fails closed, never a pass).
+ */
+const RANGE_CHECK_EXITS = [0, 1] as const
+/** `git commit`: 0 written, 1 refused (a hook, nothing to commit); 128 (fatal: index.lock, ENOSPC) names no verdict. */
+const COMMIT_EXITS = verdictExits({ 0: 0, 1: 1 })
 
 /** The verdict line marker in the reviewer's final message (single-line JSON follows it). */
 export const REVIEW_VERDICT_MARKER = 'KERNEL_REVIEW_VERDICT'
@@ -230,7 +243,11 @@ function checkReviewRange(
 ): { passed: boolean; code: number; output: string } {
   const check = () => {
     const r = runInWorktree(c, c.baseGate)
-    return syncGateVerdict(r, label, code => ({ passed: code === 0, code, output: tail(r) }))
+    return syncGateVerdict(
+      r,
+      label,
+      verdictExitsReading(RANGE_CHECK_EXITS, code => ({ passed: code === 0, code, output: tail(r) })),
+    )
   }
   // The range check is read-only, so a transient fault can be retried even after the host commit.
   return foldInfraVerdict(check(), {
@@ -430,12 +447,14 @@ export function commitReviewVerdict(c: ReviewCommitInput): ReviewCommitOutcome {
   const closesPostReviews = [...new Set([...open.map(p => p.id), ...parents])]
   const message = buildReviewCommitMessage({ ...c, closesPostReviews })
   const commit = git(c, ['commit', '-q', '--allow-empty', '-m', message])
-  const written = requireReviewVerdict(syncGateVerdict(commit, 'git commit', code => code))
+  const written = requireReviewVerdict(syncGateVerdict(commit, 'git commit', COMMIT_EXITS))
   if (written !== 0) return failed(`git commit exit=${written}: ${tail(commit)}`)
   const head = git(c, ['rev-parse', 'HEAD'])
   const sha = requireReviewVerdict(
-    syncGateVerdict(head, 'git rev-parse HEAD after host commit', code =>
-      code === 0 ? text(head.stdout).trim() || null : null,
+    syncGateVerdict(
+      head,
+      'git rev-parse HEAD after host commit',
+      verdictExitsReading([0], () => text(head.stdout).trim() || null),
     ),
   )
   const checked = checkReviewRange(c, `${gateLabel} after host commit`)

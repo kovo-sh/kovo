@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type BacklogInput, BACKLOG_FILENAME, addItem, mutateBacklog } from './coord-backlog.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { assertNever, foldInfraVerdict } from './merge-infra-verdict.mts'
+import { assertNever, foldInfraVerdict, verdictExits } from './merge-infra-verdict.mts'
 import { kernelP0Id } from './post-merge-p0-id.mts'
 import {
   type FindingRecord,
@@ -33,13 +33,13 @@ const R305_REJECTED = 'R305_REJECTED'
 const R305_ADVISORY = 'R305_ADVISORY'
 const nowIso = () => new Date().toISOString()
 
-/** A child's plain exit code, or the infra fault (spawn error, signal, timeout) that reached no verdict. */
+/** 0 for a step that succeeded, else the detail of how it ended (a non-zero exit or an infra fault). */
 export const exitOf = (
   r: { status: number | null; signal?: string | null; error?: Error },
   label: string,
 ): number | string =>
   foldInfraVerdict<number, number | string>(
-    syncGateVerdict(r, label, code => code),
+    syncGateVerdict(r, label, verdictExits({ 0: 0 })),
     {
       conclusive: code => code,
       inconclusive: (_fault, detail) => detail,
@@ -139,11 +139,10 @@ export function recutCloserOnMain(
         out: `git ${args.join(' ')} ${why}: ${String(r.stderr).trim().slice(-300)}`,
       }) as const
     // A git fault (spawn error, signal, timeout) is inconclusive: it fails the recut closed, never a clean result.
-    return foldInfraVerdict(
-      syncGateVerdict(r, `git ${args[0]}`, code => code === 0),
+    return foldInfraVerdict<'ok', ReturnType<typeof fail> | { readonly ok: true; readonly out: string }>(
+      syncGateVerdict(r, `git ${args[0]}`, verdictExits({ 0: 'ok' })),
       {
-        conclusive: clean =>
-          clean ? ({ ok: true, out: String(r.stdout).trim() } as const) : fail(`exit=${r.status}`),
+        conclusive: () => ({ ok: true, out: String(r.stdout).trim() }) as const,
         inconclusive: (_fault, detail) => fail(detail),
       },
     )

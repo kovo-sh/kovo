@@ -18,8 +18,17 @@
  *     fault, a killed or timed-out run, unparseable reporter output, or a red exit with no leaf failure recorded.
  */
 import { spawnSync } from 'node:child_process'
-import { gateVerdict, type InfraVerdict, conclusive, inconclusive } from './merge-infra-verdict.mts'
+import {
+  gateVerdict,
+  type InfraVerdict,
+  conclusive,
+  inconclusive,
+  verdictExits,
+} from './merge-infra-verdict.mts'
+
 import { type PoolRemoteRun, type VerifierPool, poolRemoteRun } from './post-land-pool-verifier.mts'
+/** The fuzz suite's `node --test` exit (the last phase's): 0 pass, 1 fail; any other exit names no verdict. */
+const FUZZ_EXITS = verdictExits({ 0: 0, 1: 1 })
 
 export const TEST_BUDGET_OVERRUN = 'ERR_TEST_BUDGET_OVERRUN'
 
@@ -124,7 +133,7 @@ function classifyPoolFuzz(
   phase2: boolean,
   leaves: Leaves,
 ): InfraVerdict<readonly string[]> {
-  const exit = gateVerdict(rc, phase2 ? 'fuzz phase 2 (frozen clocks)' : 'fuzz', code => code)
+  const exit = gateVerdict(rc, phase2 ? 'fuzz phase 2 (frozen clocks)' : 'fuzz', FUZZ_EXITS)
   if (exit.kind === 'inconclusive') return exit
   if (!phase2)
     return exit.value === 0

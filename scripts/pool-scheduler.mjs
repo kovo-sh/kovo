@@ -152,7 +152,7 @@ import {
 } from './lib/node-boot-identity.mts'
 import { REMOTE_OUT_KEPT_FILE, remoteTmpGcLaunchSh } from './lib/remote-tmp-gc.mts'
 import { recordStrandedBundle, recoverStrandedBundles } from './lib/remote-stranded-bundles.mts'
-import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT, foldInfraVerdict, gateVerdict, inconclusive } from './lib/merge-infra-verdict.mts'
+import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT, WORKER_GATE_EXITS, foldInfraVerdict, gateVerdict, inconclusive } from './lib/merge-infra-verdict.mts'
 import { remoteJobEndExit } from './lib/merge-infra-verdict.mts'
 import { REMOTE_GATE_SCRIPT_PID_LINE, armRemoteGateCeiling, remoteGateRunLines } from './lib/remote-gate-ceiling.mts'
 import {
@@ -1249,7 +1249,7 @@ async function runRemoteGateOverMux({
     // A setup-phase fault (REMOTE_GATE_SETUP_FAULT) is no verdict whatever status the script exited with.
     const verdict = ceilingVerdict ?? setupFault ?? (runRes.code === null
       ? inconclusive('spawn', `remote gate @${host}: ssh spawn failed (${runRes.error ?? 'unknown'})`)
-      : gateVerdict(runRes.code, `remote gate @${host}`, (code) => code))
+      : gateVerdict(runRes.code, `remote gate @${host}`, WORKER_GATE_EXITS))
     return foldInfraVerdict(verdict, {
       inconclusive: (fault, detail) => noVerdict(`gate_infra_${fault}`, detail),
       conclusive: (code) => ({

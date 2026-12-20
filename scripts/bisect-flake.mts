@@ -34,6 +34,7 @@ import {
   conclusive,
   gateVerdict,
   type InfraVerdict,
+  verdictExitsReading,
 } from './lib/merge-infra-verdict.mts'
 
 /** Untracked dependency dirs symlinked into the temp worktree so imports resolve at any commit. */
@@ -213,9 +214,14 @@ export async function measureFlakeRate(opts: {
       const label = `${testPath} run ${index + 1}`
       const verdict =
         exit.kind === 'exited' && 'exitCode' in raw
-          ? gateVerdict(exit.code, label, code => ({
-              errorLine: code === 0 ? null : extractFirstErrorLine(raw),
-            }))
+          ? gateVerdict(
+              exit.code,
+              label,
+              // `node --test`: 0 pass, 1 fail; any other exit names no verdict (an inconclusive run).
+              verdictExitsReading([0, 1], code => ({
+                errorLine: code === 0 ? null : extractFirstErrorLine(raw),
+              })),
+            )
           : childVerdict<never>(exit, label, () => null)
       results[index] = { verdict, elapsedMs: round1(raw.elapsedMs) }
     }

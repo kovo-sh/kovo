@@ -20,7 +20,7 @@
 import type { SpawnSyncReturns } from 'node:child_process'
 import { runBasePinnedGrader } from './base-pinned-grader.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { conclusive, type InfraVerdict, verdictExits } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -34,6 +34,8 @@ export const RECALL_RATCHET_TAG = 'PRE_ENQUEUE_RECALL_RATCHET'
 /** Liveness bound of the grader (~4s offline, base-pinned): an overrun is `inconclusive('timeout')`. */
 export const RECALL_RATCHET_BUDGET_MS = 15_000
 const GRADER_MAX_BUFFER_BYTES = 64 << 20
+/** scripts/eval-tier2-judged-replay.mts's exit contract: 0 pass, 1 failures; 2 (usage / runtime throw) is no verdict. */
+const GRADER_EXITS = verdictExits({ 0: 'pass', 1: 'fail' })
 const TAIL_LINES = 20
 /** The system under test the base grader reads from the candidate; any other path is graded by the base itself. */
 const SUBJECT = 'src'
@@ -82,10 +84,10 @@ export function runPreEnqueueRecallRatchet(
     maxBufferBytes: GRADER_MAX_BUFFER_BYTES,
     ...(input.spawn ? { spawn: input.spawn } : {}),
   })
-  const verdict = syncGateVerdict(r, `recall-ratchet ${g.entry}`, code => code)
+  const verdict = syncGateVerdict(r, `recall-ratchet ${g.entry}`, GRADER_EXITS)
   if (verdict.kind === 'inconclusive') return verdict
-  const ok = verdict.value === 0
-  const line = `node ${g.entry}@${input.base.slice(0, 12)} ${g.args.join(' ')} -> exit ${verdict.value}`
+  const ok = verdict.value === 'pass'
+  const line = `node ${g.entry}@${input.base.slice(0, 12)} ${g.args.join(' ')} -> exit 1`
   return conclusive({
     ok,
     elapsedMs: now() - started,

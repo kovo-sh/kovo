@@ -32,7 +32,7 @@ import { reviewMemoPreservedLine } from './kovo-dispatch-pre-r305-static-gate.mt
 import { jobDoneHeavyRunner, withPreGateOxfmtLock } from './job-done-offload.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { withoutMergeLockLease } from './kovo-dispatch-merge-lock.mjs'
-import { closeExit, exitStatus, gateVerdict } from './merge-infra-verdict.mts'
+import { closeExit, exitFault, exitStatus } from './merge-infra-verdict.mts'
 import { isNoVerdictRecord } from './merge-train-terminal-state.mts'
 import {
   extractOpusFindings,
@@ -47,7 +47,7 @@ import { classifyGatePhases, KERNEL_REVIEW } from './merge-gate-phases.mts'
 import { redMainVerdict, structuredMergeVerdict } from './kovo-dispatch-red-main.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
-import { runProofGtEnqueueGates } from './proof-gt-enqueue-gates.mts'
+import { PROVE_FLIP_INFRA_FAULT, runProofGtEnqueueGates } from './proof-gt-enqueue-gates.mts'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
 import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
@@ -293,9 +293,10 @@ export function mergeFailureDetail(merge) {
   if (status === MERGE_STATUS.STILL_QUEUED) return STILL_QUEUED
   if (status === MERGE_STATUS.DROPPED) return DROPPED
   if (redMainVerdict(merge).red) return BLOCKED_RED_MAIN
-  const rc = merge?.exit // the merge child's own exit: 75 / 124 / 127 / 128+n named no verdict
-  const childFault =
-    Number.isInteger(rc) && gateVerdict(rc, 'merge', c => c).kind === 'inconclusive'
+  // The merge child's own exit: 75 / 76 / 124 / 126 / 127 / 128+n named no verdict (merge-stream.sh relays its gates'
+  // verdict exits, so only the fault table decides here; the merge-failed row is the merge's own verdict).
+  const rc = merge?.exit
+  const childFault = Number.isInteger(rc) && exitFault(rc, 'merge') !== null
   return childFault || isNoVerdictRecord(merge) ? MERGE_UNSETTLED : MERGE_FAILED
 }
 
@@ -784,15 +785,18 @@ export async function runJobDone(argv, deps = {}) {
     const attest = review => {
       if (review.ok && typeof review.head === 'string') result.attestedHead = review.head
     }
-    // Proof-GT enqueue gates (cutover deferral, prove-flip) fail closed BEFORE R3-05 and the pre-enqueue check.
+    // Proof-GT enqueue gates (cutover deferral, prove-flip) fail closed BEFORE R3-05 and the pre-enqueue check: a
+    // `fail` verdict is the merge-failed row; a `fault` (no verdict) is never one: not landed, not auto-repaired.
     const proofGt = job.autoMerge
       ? (deps.proofGtEnqueueGates ?? runProofGtEnqueueGates)(job, preDeps)
-      : null
+      : { kind: 'pass' }
     const formatFirst = Boolean(job.autoMerge && job.kernelLane)
-    if (formatFirst && !proofGt) preGate()
+    if (formatFirst && proofGt.kind === 'pass') preGate()
     // The ~seconds post-merge lane (R305-POST-MERGE-POLICY a) runs serially: only a synchronous reviewer overlaps.
     const overlap = formatFirst && kernelReviewModeOf(job) === 'sync'
-    if (proofGt) mergeFailedRow(proofGt)
+    if (proofGt.kind === 'fail') mergeFailedRow(proofGt.failure)
+    else if (proofGt.kind === 'fault') Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
+    else if (proofGt.kind !== 'pass') throw new Error(`job-done: unknown Proof-GT outcome ${JSON.stringify(proofGt)}`)
     else if (job.kernelReview && overlap) {
       const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
       const both = await runKernelReviewOverlap(job, {

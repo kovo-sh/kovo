@@ -28,7 +28,12 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { conclusive, INFRA_FAULT_EXIT, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  conclusive,
+  INFRA_FAULT_EXIT,
+  type InfraVerdict,
+  verdictExitsReading,
+} from './merge-infra-verdict.mts'
 
 /** Recent first-parent landings of the target whose content a branch may not silently restore. */
 const STALE_REVERT_WINDOW_COMMITS = 200 // kovo-cap: physical:STALE_REVERT_WINDOW_COMMITS
@@ -50,23 +55,30 @@ export interface StaleRevert {
 }
 
 type Verdict<T> = InfraVerdict<T>
-type Git = <T>(args: string[], parse: (code: number, stdout: string) => T | null) => Verdict<T>
+/** One git read: only an exit in `codes` (git's documented verdict exits for the command) reaches `parse`. */
+type Git = <T>(
+  args: string[],
+  codes: readonly number[],
+  parse: (code: number, stdout: string) => T | null,
+) => Verdict<T>
 
 function gitIn(repo: string): Git {
-  return (args, parse) => {
+  return (args, codes, parse) => {
     const r = spawnSync('git', ['-C', repo, ...args], {
       encoding: 'utf8',
       timeout: STALE_REVERT_GIT_TIMEOUT_MS,
       killSignal: 'SIGKILL',
       maxBuffer: STALE_REVERT_GIT_MAX_BUFFER_BYTES,
     })
-    return syncGateVerdict(r, `stale-revert guard: git ${args[0]}`, code =>
-      parse(code, r.stdout ?? ''),
+    return syncGateVerdict(
+      r,
+      `stale-revert guard: git ${args[0]}`,
+      verdictExitsReading(codes, code => parse(code, r.stdout ?? '')),
     )
   }
 }
 
-const text = (code: number, out: string) => (code === 0 ? out : null)
+const text = (_code: number, out: string) => out
 
 /** Shrink-only ratchet baseline JSON files (entries may only be removed; numeric budgets may only fall). */
 const SHRINK_ONLY_BASELINES: ReadonlySet<string> = new Set([
@@ -134,7 +146,7 @@ function windowLandings(git: Git, target: string): Verdict<Landing[]> {
     `--max-count=${STALE_REVERT_WINDOW_COMMITS}`,
     target,
   ]
-  const out = git(fmt, text)
+  const out = git(fmt, [0], text)
   if (out.kind === 'inconclusive') return out
   const landings = out.value
     .split('\x01')
@@ -149,9 +161,7 @@ function windowLandings(git: Git, target: string): Verdict<Landing[]> {
 
 /** `--is-ancestor`: exit 0 yes, 1 no; anything else is a fault. */
 function isAncestor(git: Git, a: string, b: string): Verdict<boolean> {
-  return git(['merge-base', '--is-ancestor', a, b], code =>
-    code === 0 || code === 1 ? code === 0 : null,
-  )
+  return git(['merge-base', '--is-ancestor', a, b], [0, 1], code => code === 0)
 }
 
 /** An explicit revert: one commit (`Revert-of: <sha>`, `This reverts commit <sha>`) or a range (`Revert-of: <a>..<b>`). */
@@ -162,15 +172,15 @@ interface Reverted {
 
 /** Reverts named in `base..tip` commit messages, resolved (a name that resolves to no commit exempts nothing). */
 function revertedCommits(git: Git, base: string, tip: string): Verdict<Reverted[]> {
-  const log = git(['log', '-z', '--format=%B', `${base}..${tip}`], text)
+  const log = git(['log', '-z', '--format=%B', `${base}..${tip}`], [0], text)
   if (log.kind === 'inconclusive') return log
   const named = new Map<string, [string | null, string]>()
   for (const m of log.value.matchAll(REVERT_OF_RE))
     named.set(m[0], m[2] ? [m[1]!, m[2]] : [null, m[1]!])
   for (const m of log.value.matchAll(GIT_REVERT_RE)) named.set(m[0], [null, m[1]!])
   const resolve = (name: string) =>
-    git(['rev-parse', '--verify', '--quiet', `${name}^{commit}`], (code, out) =>
-      code === 0 ? out.trim() : code === 1 ? '' : null,
+    git(['rev-parse', '--verify', '--quiet', `${name}^{commit}`], [0, 1], (code, out) =>
+      code === 0 ? out.trim() : '',
     )
   const out: Reverted[] = []
   for (const [fromName, toName] of named.values()) {
@@ -213,8 +223,7 @@ const ABSENT_BLOB = /^0+$/
 /** Source paths of the renames git detects in `base..tip` (`-M`, default similarity): `R<score>\0<old>\0<new>`. */
 function renamedFrom(git: Git, base: string, tip: string): Verdict<ReadonlySet<string>> {
   const args = ['diff', '--name-status', '-z', '-M', '--diff-filter=R', base, tip]
-  return git(args, (code, out) => {
-    if (code !== 0) return null
+  return git(args, [0], (_code, out) => {
     const tokens = out.split('\0').filter(Boolean)
     const from = new Set<string>()
     for (let i = 0; i < tokens.length; i += 3) {
@@ -229,7 +238,7 @@ function renamedFrom(git: Git, base: string, tip: string): Verdict<ReadonlySet<s
 /** The branch's baseline blob is a JSON shrink of the target's current blob (absent/unparseable: not a shrink). */
 function baselineShrinks(git: Git, blob: string, current: string): Verdict<boolean> {
   if (ABSENT_BLOB.test(blob) || ABSENT_BLOB.test(current)) return conclusive(false)
-  const read = (sha: string) => git(['cat-file', 'blob', sha], text)
+  const read = (sha: string) => git(['cat-file', 'blob', sha], [0], text)
   const b = read(blob)
   if (b.kind === 'inconclusive') return b
   const t = read(current)
@@ -252,13 +261,11 @@ export function findStaleReverts(input: {
   tip: string
 }): Verdict<StaleRevert[]> {
   const git = gitIn(input.repo)
-  const base = git(['merge-base', input.target, input.tip], (code, out) =>
-    code === 0 ? out.trim() : null,
-  )
+  const base = git(['merge-base', input.target, input.tip], [0], (_code, out) => out.trim())
   if (base.kind === 'inconclusive') return base
   const diff = (to: string) =>
-    git(['diff', '--raw', '-z', '--no-renames', '--no-abbrev', base.value, to], (code, out) =>
-      code === 0 ? rawEntries(out.split('\0').filter(t => t.trim())) : null,
+    git(['diff', '--raw', '-z', '--no-renames', '--no-abbrev', base.value, to], [0], (_code, out) =>
+      rawEntries(out.split('\0').filter(t => t.trim())),
     )
   const branch = diff(input.tip)
   if (branch.kind === 'inconclusive') return branch

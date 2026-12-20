@@ -4,7 +4,10 @@
  *  - the No-Cutover-Deferral guard (`cutover-deferral-guard.mts`, cheap git on this host), then
  *  - the Prove-a-Flip gate (`prove-flip-gate.mts replay`) on the branch merged with current main, on a REMOTE pool
  *    node only (`pool-scheduler.mjs remote-gate`; forbid-local-heavy: a local / unplaced placement fails closed).
- * Either failure is a typed `PRE_ENQUEUE_FAIL reason=cutover-deferral|prove-flip-not-met` merge-failed row.
+ * Either failure is a typed `PRE_ENQUEUE_FAIL reason=cutover-deferral|prove-flip-not-met` merge-failed row. A gate
+ * that named no verdict (an unresolvable ref, an inconclusive merge with main, an unplaced / local placement, a remote
+ * gate lost to ssh, exit 75 or a `no-report`) is a typed `fault`: never `prove-flip-not-met`, never a merge-failed row
+ * (job-done settles it PROVE_FLIP_INFRA_FAULT: not landed, not auto-repaired, re-run on the next dispatch).
  *
  * Also owns the dispatch job fields: DAG `"proveFlip": [<case-id>...]` / `--prove-flip <csv>`, and
  * `"allowPlanDoc": true` / `--allow-plan-doc`, carried through the job plan into the job-done ctx.
@@ -26,6 +29,8 @@ import {
   withPostJobPlacement,
 } from './post-job-placement.mts'
 import { formatPreEnqueueLine, type PreEnqueueResult } from './pre-enqueue-check.mts'
+import { foldInfraVerdict, verdictExitsReading } from './merge-infra-verdict.mts'
+import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { preEnqueueMergedCommit } from './pre-enqueue-merged-commit.mts'
 import {
   formatProveFlipLine,
@@ -45,6 +50,20 @@ type SpawnText = (
 ) => SpawnSyncReturns<string>
 type Failure = Extract<PreEnqueueResult, { ok: false }>
 type UsageErrorCtor = new (message: string) => Error
+
+/** The job-done row detail of a Proof-GT gate that named no verdict (never MERGE_FAILED, never auto-repaired). */
+export const PROVE_FLIP_INFRA_FAULT = 'prove-flip-infra-fault'
+/** One job-done branch's Proof-GT gates: `pass` (or not applicable), the typed `fail` verdict, or a `fault`. */
+export type ProofGtGateOutcome =
+  | { readonly kind: 'pass' }
+  | { readonly kind: 'fail'; readonly failure: Failure }
+  | { readonly kind: 'fault'; readonly detail: string }
+/** A remote prove-flip run: its verdict, or why it named none. */
+type RemoteProveFlip =
+  | { readonly kind: 'verdict'; readonly verdict: Exclude<ProveFlipVerdict, { kind: 'no-report' }> }
+  | { readonly kind: 'fault'; readonly why: string }
+/** prove-flip-gate.mts's exit contract (runProveFlipCli): 0 met, 1 not met / no report; 2 (usage) names none. */
+const PROVE_FLIP_EXITS = [0, 1] as const
 
 /** The grader entry, read from the BASE tree (never the stream's copy: see `proveFlipPinnedGateCmd`). */
 const GATE_SCRIPT = 'scripts/lib/prove-flip-gate.mts'
@@ -136,38 +155,47 @@ const failure = (
 })
 
 /**
- * Both gates for one job-done branch: null = passed or not applicable (a non-Proof-GT stream without
- * `proveFlip` costs nothing), else the typed failure the caller turns into a merge-failed row.
+ * Both gates for one job-done branch: `pass` = passed or not applicable (a non-Proof-GT stream without `proveFlip`
+ * costs nothing), `fail` = the typed failure the caller turns into a merge-failed row, `fault` = no verdict.
  */
-export function runProofGtEnqueueGates(job: ProofGtGateJob, deps: ProofGtGateDeps): Failure | null {
-  const fail = proofGtGateFailure(job, deps)
-  if (fail) deps.say(`[kovo-dispatch] ${formatPreEnqueueLine(`job=${job.stream}`, fail)}`)
-  return fail
+export function runProofGtEnqueueGates(
+  job: ProofGtGateJob,
+  deps: ProofGtGateDeps,
+): ProofGtGateOutcome {
+  const out = proofGtGateOutcome(job, deps)
+  if (out.kind === 'fail')
+    deps.say(`[kovo-dispatch] ${formatPreEnqueueLine(`job=${job.stream}`, out.failure)}`)
+  if (out.kind === 'fault')
+    deps.say(
+      `[kovo-dispatch] PROVE_FLIP_INFRA_FAULT job=${job.stream} detail=${JSON.stringify(out.detail)}`,
+    )
+  return out
 }
 
-function proofGtGateFailure(job: ProofGtGateJob, deps: ProofGtGateDeps): Failure | null {
+const PASS: ProofGtGateOutcome = { kind: 'pass' }
+const fault = (detail: string): ProofGtGateOutcome => ({ kind: 'fault', detail })
+const failed = (f: Failure): ProofGtGateOutcome => ({ kind: 'fail', failure: f })
+
+function proofGtGateOutcome(job: ProofGtGateJob, deps: ProofGtGateDeps): ProofGtGateOutcome {
   const now = deps.now ?? Date.now
   const started = now()
   const cases = job.proveFlip ?? []
   const cutover = isCutoverStream(job.stream, job.drum ?? null)
-  if (!cutover && cases.length === 0) return null
+  if (!cutover && cases.length === 0) return PASS
   const rev = (ref: string) =>
     deps.git(deps.repoRoot, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
   const main = rev(MAIN_REF)
   const tip = rev(`refs/heads/${job.branch}`)
   const elapsed = () => now() - started
-  if (main.code !== 0 || tip.code !== 0) {
-    const why = `cannot resolve ${MAIN_REF} or ${job.branch} in ${deps.repoRoot}`
-    return failure(cases.length ? 'prove-flip-not-met' : 'cutover-deferral', why, elapsed())
-  }
+  if (main.code !== 0 || tip.code !== 0)
+    return fault(`cannot resolve ${MAIN_REF} or ${job.branch} in ${deps.repoRoot}`)
   if (cutover) {
     const diff = deps.git(
       deps.repoRoot,
       ['diff', '--name-status', '-z', '--no-renames', `${main.stdout}...${tip.stdout}`],
       GIT_TIMEOUT_MS,
     )
-    if (diff.code !== 0)
-      return failure('cutover-deferral', `git diff failed: ${diff.stderr ?? ''}`.trim(), elapsed())
+    if (diff.code !== 0) return fault(`git diff exit ${diff.code}: ${diff.stderr ?? ''}`.trim())
     // NUL-separated `<status>\0<path>\0` pairs (--no-renames: one path each): git never quotes a -z path, so an
     // unusual file name cannot slip past the plans/ match.
     const fields = diff.stdout.split('\0')
@@ -188,7 +216,9 @@ function proofGtGateFailure(job: ProofGtGateJob, deps: ProofGtGateDeps): Failure
     }
     const v = checkCutoverDeferral(input)
     if (v.kind === 'forbidden')
-      return failure('cutover-deferral', formatCutoverDeferral(job.stream, v.planDocs), elapsed())
+      return failed(
+        failure('cutover-deferral', formatCutoverDeferral(job.stream, v.planDocs), elapsed()),
+      )
     if (v.kind === 'allowed' && v.planDocs.length) {
       const why = input.allowPlanDoc ? '--allow-plan-doc' : 'ships production code'
       deps.say(
@@ -196,7 +226,7 @@ function proofGtGateFailure(job: ProofGtGateJob, deps: ProofGtGateDeps): Failure
       )
     }
   }
-  if (cases.length === 0) return null
+  if (cases.length === 0) return PASS
   const refs = { repoRoot: deps.repoRoot, branch: job.branch, main: main.stdout, tip: tip.stdout }
   const merged = preEnqueueMergedCommit(deps.git, refs, deps.env)
   if ('conflict' in merged) {
@@ -206,22 +236,21 @@ function proofGtGateFailure(job: ProofGtGateJob, deps: ProofGtGateDeps): Failure
       deferredBuild: 0,
       selection: 'merge-conflict',
     }
-    return { ok: false, ...merged.conflict, ...stats }
+    return failed({ ok: false, ...merged.conflict, ...stats })
   }
-  if ('inconclusive' in merged) {
-    const why = `prove-flip: merge with main named no verdict (${merged.inconclusive.detail})`
-    return failure('prove-flip-not-met', why, elapsed())
-  }
-  const verdict = remoteProveFlip(job, cases, { head: merged.sha, base: main.stdout }, deps)
+  if ('inconclusive' in merged)
+    return fault(`prove-flip: merge with main named no verdict (${merged.inconclusive.detail})`)
+  const run = remoteProveFlip(job, cases, { head: merged.sha, base: main.stdout }, deps)
+  if (run.kind === 'fault') return fault(`prove-flip: no replay verdict (${run.why})`)
+  const { verdict } = run
   deps.say(
     `[kovo-dispatch] ${formatProveFlipLine(verdict)} job=${job.stream} merged=${merged.sha.slice(0, 12)}`,
   )
-  if (verdict.kind === 'met') return null
-  const detail =
-    verdict.kind === 'no-report'
-      ? `prove-flip: no replay verdict (${verdict.why})`
-      : `prove-flip not met: ${verdict.reasons.join('; ')}`
-  return failure('prove-flip-not-met', `${detail}\n${formatProveFlipLine(verdict)}`, elapsed())
+  if (verdict.kind === 'met') return PASS
+  const detail = `prove-flip not met: ${verdict.reasons.join('; ')}`
+  return failed(
+    failure('prove-flip-not-met', `${detail}\n${formatProveFlipLine(verdict)}`, elapsed()),
+  )
 }
 
 /** `prove-flip-gate.mts replay` on the merged commit at a remote pool node; any non-remote placement fails closed. */
@@ -230,7 +259,7 @@ function remoteProveFlip(
   cases: readonly string[],
   range: { head: string; base: string },
   deps: ProofGtGateDeps,
-): ProveFlipVerdict {
+): RemoteProveFlip {
   const spawn = deps.spawnSync ?? (nodeSpawnSync as SpawnText)
   const post: PostJobDeps = {
     repoRoot: deps.repoRoot,
@@ -247,23 +276,31 @@ function remoteProveFlip(
     ...(job.postJobPool ? { postJobPool: job.postJobPool } : {}),
   }
   return withPostJobPlacement(ref, POST_JOB_KIND.preEnqueue, post, (p, step) => {
-    if (p.where === 'unplaced')
-      return { kind: 'no-report', why: `no pool node placed: ${p.reason}` }
+    if (p.where === 'unplaced') return { kind: 'fault', why: `no pool node placed: ${p.reason}` }
     if (p.where === 'local')
-      return {
-        kind: 'no-report',
-        why: `placed on the dispatcher host (forbid-local-heavy): ${p.why}`,
-      }
+      return { kind: 'fault', why: `placed on the dispatcher host (forbid-local-heavy): ${p.why}` }
     const gateCmd = proveFlipPinnedGateCmd({ base: range.base, cases })
     const timeoutMs = PRE_ENQUEUE_REMOTE_TIMEOUT_MS
     const spec = postJobGateSpec(p, { ...range, baseRef: 'main', gateCmd, timeoutMs }, post)
     const r = step(timeoutMs, () => spawn(spec.cmd, spec.args, { ...spec.opts }))
     const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`
-    const v = proveFlipVerdictOf(output)
-    // A verdict only counts when the gate exit agrees with it (exit 0 <=> met); else no verdict.
-    if (v && (v.kind === 'met') === (r.status === 0)) return v
-    const why = r.error?.message ?? `exit ${r.status ?? r.signal}: ${output.trim().slice(-400)}`
-    return { kind: 'no-report', why: `remote gate on ${p.host} returned no verdict (${why})` }
+    const label = `remote prove-flip gate on ${p.host}`
+    // A verdict only counts when the gate exit agrees with it (exit 0 <=> met); a `no-report`, an exit off the
+    // contract (75: unreachable node / ungraded base, ssh loss, a kill) or a disagreeing exit names none.
+    const read = verdictExitsReading(PROVE_FLIP_EXITS, code => {
+      const v = proveFlipVerdictOf(output)
+      return v && v.kind !== 'no-report' && (v.kind === 'met') === (code === 0) ? v : null
+    })
+    return foldInfraVerdict<
+      Exclude<ProveFlipVerdict, { kind: 'no-report' }>,
+      RemoteProveFlip
+    >(syncGateVerdict(r, label, read), {
+      conclusive: verdict => ({ kind: 'verdict', verdict }),
+      inconclusive: (_fault, detail) => ({
+        kind: 'fault',
+        why: `${detail}: ${output.trim().slice(-400)}`,
+      }),
+    })
   })
 }
 

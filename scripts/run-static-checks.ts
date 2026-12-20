@@ -67,7 +67,13 @@ import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { shadowStaticLane, UNIT_INDICES_FLAG } from './lib/gate-unit-cache-static.mts'
-import { INFRA_FAULT_EXIT, closeExit, exitStatus, gateVerdict } from './lib/merge-infra-verdict.mts'
+import {
+  INFRA_FAULT_EXIT,
+  closeExit,
+  exitStatus,
+  gateVerdict,
+  STATIC_CHECK_EXITS,
+} from './lib/merge-infra-verdict.mts'
 import type * as StaticProgramCache from './lib/static-program-cache.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 import {
@@ -669,8 +675,10 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     onResult: r => {
       // A shared tree relabeled for a direct caller gets its absolute name back before the next check's programs.
       for (const [sf, name] of restoreNames) sf.fileName = name
-      const verdict = gateVerdict(r.code, r.label, code => code === 0)
-      const status = verdict.kind === 'inconclusive' ? 'INCONCLUSIVE' : verdict.value ? 'ok' : 'FAIL'
+      // A check's own contract (STATIC_CHECK_EXITS): 0 ok, 1 FAIL; 2 (usage / setup) or a fault is INCONCLUSIVE.
+      const verdict = gateVerdict(r.code, r.label, STATIC_CHECK_EXITS)
+      const status =
+        verdict.kind === 'inconclusive' ? 'INCONCLUSIVE' : verdict.value === 'pass' ? 'ok' : 'FAIL'
       if (verdict.kind === 'inconclusive') inconclusive.push(verdict.detail)
       if (logDir) {
         writeFileSync(resolve(logDir, `static-${r.index}.log`), r.output)

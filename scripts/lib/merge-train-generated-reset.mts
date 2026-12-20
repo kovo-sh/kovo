@@ -51,6 +51,7 @@ import {
   foldInfraVerdict,
   gateVerdict,
   outcomeExitCode,
+  verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import {
   type GeneratedJsonRegen,
@@ -232,7 +233,11 @@ function fenceReset(
     return { kind: 'infra_fault', reason: `subset check: ${check.detail}` }
   // The ONE shell-status verdict map (gateVerdict): 75 / 126 / 127 (e.g. a remote run with no attested rc) name no verdict.
   return foldInfraVerdict(
-    gateVerdict(exitStatus(check.exit), `${row.path} check`, () => check.detail),
+    gateVerdict(
+      exitStatus(check.exit),
+      `${row.path} check`,
+      verdictExitsReading([RATCHET_REFUSAL_EXIT], () => check.detail),
+    ),
     {
       conclusive: detail =>
         refused(
@@ -276,7 +281,7 @@ function resetRow(
           return { kind: 'infra_fault', reason: out.detail }
         case 'failed': {
           // Only the fence's own exit is a verdict; 75 / 126 / 127, spawn error, timeout, kill or any other exit is not.
-          const fence = (code: number) => (code === RATCHET_REFUSAL_EXIT ? out.detail : null)
+          const fence = verdictExitsReading([RATCHET_REFUSAL_EXIT], () => out.detail)
           return foldInfraVerdict(gateVerdict(exitStatus(out.exit), row.path, fence), {
             conclusive: refused,
             inconclusive: (fault, detail) => ({

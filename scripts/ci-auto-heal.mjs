@@ -79,7 +79,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AGGREGATOR_STEP_RE, FAILED_CONCLUSIONS, TEST_STEP_RE, splitLogLine, verifyLocalFiles } from './lib/ci-heal-local-verify.mts'
 import { ciLockVerdict, execVerdict, healVerifyPlacement, reusableWorkerVerdict, verifyCiOnlyFailure } from './lib/ci-heal-local-verify.mts'
-import { closeExit, inconclusive } from './lib/merge-infra-verdict.mts'
+import { closeExit, inconclusive, verdictExits } from './lib/merge-infra-verdict.mts'
 import { ciHealMayWaiveRedLock, readRedLock, retireCiRedLock } from './lib/main-red-lock-ownership.mts'
 import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT } from './lib/ci-red-status.mts'
 import { classifyFailedLogRead, keepsRunnerLost } from './lib/ci-log-readability.mts'
@@ -113,6 +113,11 @@ export const MAX_LOG_BYTES = 16 * 1024 * 1024
 const DISPATCH_USAGE_EXIT_CODE = 2
 // Dispatch never ran a heal (quota-gated / no pool node / remote unreachable): defer, never burn an attempt.
 const DISPATCH_INFRA_EXIT_CODES = new Set([WAIT_EXIT_CODE, POOL_UNAVAILABLE_EXIT_CODE, REMOTE_UNREACHABLE_EXIT_CODE])
+/** kovo-dispatch.mjs's job verdict exits: 0 ok, 1 failed, 2 usage refusal, 42 handoff; any other exit names none. */
+const DISPATCH_EXITS = verdictExits({ 0: 0, 1: 1, 2: 2, 42: 42 })
+/** merge-stream.sh's verdict exits: 0 landed, 1 rejected (conflict / red main / gate FAIL), 2 FAIL / usage, 3 precheck
+ *  conflict (merge-train-land.mts); 75 GATE_UNAVAILABLE and every crash / kill exit name none. */
+const MERGE_STREAM_EXITS = verdictExits({ 0: 0, 1: 1, 2: 2, 3: 3 })
 const MAX_DISPATCH_STDERR_TAIL_CHARS = 16 * 1024 // kovo-cap: render:lane=stderr-diagnostic
 const DISPATCH_EXEC_OPTIONS = { reportStderr: true, maxBuffer: 64 * 1024 * 1024 }
 // Every origin / GitHub round-trip (`git fetch|push`, `gh`) is bounded by the registered landing-git budget: a
@@ -793,7 +798,7 @@ export function runCiAutoHeal(opts, deps = {}) {
     const dispatchOpts = { ...DISPATCH_EXEC_OPTIONS, cwd: root }
     const dispatch = (r, label) => DISPATCH_INFRA_EXIT_CODES.has(r.code)
       ? inconclusive('setup', `${label}: exit ${r.code} (dispatch unavailable)`)
-      : execVerdict(r, label)
+      : execVerdict(r, label, DISPATCH_EXITS)
     // KOVO_DEFER_RED_LOCK_CLEAR: merge-stream skips the waived main-red.lock but leaves it in place: a
     // merge_batch_main_red lock is retired by our own gates, never by a GitHub-run heal.
     const mergeEnv = { ...process.env, ...env, KOVO_DEFER_RED_LOCK_CLEAR: '1' }
@@ -827,7 +832,7 @@ export function runCiAutoHeal(opts, deps = {}) {
         event({ type: 'heal_landing_conflict_sync', ...base, attempt: job.attempt, sync })
         if (sync.kind === 'merged') m = land()
       }
-      const merged = execVerdict(m, 'heal merge')
+      const merged = execVerdict(m, 'heal merge', MERGE_STREAM_EXITS)
       if (merged.kind === 'inconclusive') return job.defer('merge', m, merged)
       if (merged.value !== 0) {
         const mj = mergeStreamJson(m.stdout)

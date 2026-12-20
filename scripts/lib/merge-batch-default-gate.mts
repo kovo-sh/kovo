@@ -23,6 +23,7 @@ import {
   type ChildExit,
   INFRA_FAULT_EXIT,
   gateVerdict,
+  WORKER_GATE_EXITS,
   spawnSyncExit,
 } from './merge-infra-verdict.mts'
 import { promoteCheckoutSeeds } from './tsc-seed.mts'
@@ -775,7 +776,7 @@ export function makeDefaultGate(
           shardList,
           role: gateUnitRoleOfLane(priorityLane),
         })
-        const v = gateVerdict(r.rc, `remote gate @${host}`, code => code)
+        const v = gateVerdict(r.rc, `remote gate @${host}`, WORKER_GATE_EXITS)
         if (v.kind === 'conclusive') return { ok: v.value === 0, host, rc: r.rc, logPath }
         // remote-gate's own last stderr lines (its `no verdict ... reason= error=` line) name the cause.
         const fault = r.tail ? `${v.detail}; remote-gate: ${r.tail}` : v.detail

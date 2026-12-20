@@ -1,6 +1,12 @@
 import { createRequire } from 'node:module'
 import type { preEnqueueTscSkip } from './incremental-tsc.mts'
-import { gateVerdict, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  gateVerdict,
+  inconclusive,
+  type InfraVerdict,
+  verdictExits,
+  verdictExitsReading,
+} from './merge-infra-verdict.mts'
 import type { PreEnqueueFailReason, PreEnqueueResult } from './pre-enqueue-check.mts'
 import { parsePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { preEnqueueOutputTail } from './pre-enqueue-tree-check.mts'
@@ -13,6 +19,8 @@ const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-ga
 }
 
 export const RESULT_MARKER = 'PRE_ENQUEUE_RESULT '
+/** `pre-enqueue-check.mts tree`'s exit contract (runPreEnqueueTreeCli): 0 pass, 1 fail; 2 (usage) / 75 name none. */
+export const TREE_CLI_EXITS = verdictExits({ 0: 0, 1: 1 })
 
 export const CHECKS_PASSED_MARKER = 'PRE_ENQUEUE_CHECKS_PASSED '
 export type CheckedTsc = 'ok' | NonNullable<ReturnType<typeof preEnqueueTscSkip>>
@@ -35,11 +43,15 @@ export function remoteTreeVerdict(
   host: string,
 ): InfraVerdict<PreEnqueueResult> {
   const label = `pre-enqueue: remote check on ${host} returned no verdict`
-  const exit = gateVerdict(status, label, code => {
-    const line = output.split('\n').findLast(l => l.startsWith(RESULT_MARKER))
-    const result = line ? parseTreeResult(line.slice(RESULT_MARKER.length)) : null
-    return result?.ok === (code === 0) ? result : null
-  })
+  const exit = gateVerdict(
+    status,
+    label,
+    verdictExitsReading(TREE_CLI_EXITS.codes, code => {
+      const line = output.split('\n').findLast(l => l.startsWith(RESULT_MARKER))
+      const result = line ? parseTreeResult(line.slice(RESULT_MARKER.length)) : null
+      return result?.ok === (code === 0) ? result : null
+    }),
+  )
   if (exit.kind === 'conclusive') return exit
   const detail = exit.fault === 'no_verdict' ? `${label} (exit ${status})` : exit.detail
   return inconclusive(exit.fault, `${detail}: ${preEnqueueOutputTail(output, 8)}`)

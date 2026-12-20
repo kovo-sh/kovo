@@ -39,7 +39,13 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { BATCH_POLL_MS, createBatchDispatch, type BatchDispatch } from './gate-batch-dispatch.mts'
 import { medianExpectedMs, readPlacementTimings } from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
-import { gateVerdict, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import {
+  gateVerdict,
+  inconclusive,
+  type InfraVerdict,
+  verdictExitsReading,
+  WORKER_GATE_EXITS,
+} from './merge-infra-verdict.mts'
 import { nodeRole } from './pool-profiles.mjs'
 import {
   checkLaneProblems,
@@ -297,7 +303,11 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
 function shardVerdict(lost: string | null, code: number, output: string, label: string) {
   const v: InfraVerdict<true> = lost
     ? inconclusive('no_verdict', `${label}: ${lost}`)
-    : gateVerdict(code, label, () => (GATE_VERDICT_RE.test(output) ? true : null))
+    : gateVerdict(
+        code,
+        label,
+        verdictExitsReading(WORKER_GATE_EXITS.codes, () => (GATE_VERDICT_RE.test(output) ? true : null)),
+      )
   return v
 }
 

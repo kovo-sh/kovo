@@ -57,6 +57,7 @@ import {
   gateVerdict,
   INFRA_FAULT_EXIT,
   shellExit,
+  verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import {
   GENERATED_JSON_REGISTRY,
@@ -340,7 +341,8 @@ function toolFail(out: RowToolOutcome): MergeFail | null {
       return faultOutcome('setup', out.detail)
     case 'failed':
       return foldInfraVerdict(
-        gateVerdict(exitStatus(out.exit), 'row tool', () => out.detail),
+        // A row tool (generator / check / `node --test`) names a failure only with exit 1; 2 (usage / setup) names none.
+        gateVerdict(exitStatus(out.exit), 'row tool', verdictExitsReading([1], () => out.detail)),
         {
           conclusive: (note): MergeFail => ({ kind: 'violation', note }),
           inconclusive: (fault, detail) => faultOutcome(fault, `${detail}: ${out.detail}`),

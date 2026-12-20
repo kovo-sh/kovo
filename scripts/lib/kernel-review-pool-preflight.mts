@@ -8,12 +8,17 @@
  * The node's checkout has no `main`, so the gate's base is exported as `KOVO_GATE_BASE_REF=<base sha>` (the caller
  * passes the merge-base the local `main` default resolved to). The gate child runs under `timeout -k` for the
  * caller's step budget. Verdict (`InfraVerdict<number>`, merge-infra-verdict `gateVerdict`):
- *   conclusive(rc): the gate ran to an exit code on a node (0 = green);
+ *   conclusive(rc): the gate ran to a verdict exit on a node (0 = green, 1 = red; WORKER_GATE_EXITS);
  *   inconclusive: no pool node (`wait` picks until the step budget expires, or an unreachable remote), a transport fault, a timed-out / killed
  *     gate, or the gate's own INFRA_FAULT exit. There is NO local fallback: the caller stops without a verdict.
  * Test hook: `KOVO_R305_POOL_SCHEDULER_BIN` (a pool-scheduler.mjs stand-in with the same pick / remote-exec / release CLI).
  */
-import { gateVerdict, type InfraVerdict, inconclusive } from './merge-infra-verdict.mts'
+import {
+  gateVerdict,
+  type InfraVerdict,
+  inconclusive,
+  WORKER_GATE_EXITS,
+} from './merge-infra-verdict.mts'
 import { type VerifierPool, poolRemoteRun, schedulerPool } from './post-land-pool-verifier.mts'
 
 /** The approval gate's command, as it runs on the node. */
@@ -77,7 +82,7 @@ export async function runPoolPreflight(
   if (run.kind === 'error')
     return { verdict: inconclusive('remote', `${label}: ${run.detail}`), node: null, output: '' }
   return {
-    verdict: gateVerdict(run.rc, `${label} ${run.node}`, code => code),
+    verdict: gateVerdict(run.rc, `${label} ${run.node}`, WORKER_GATE_EXITS),
     node: run.node,
     output: run.output,
   }
