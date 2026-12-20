@@ -111,6 +111,7 @@ describe('intervening_share_or_grant: run-wide vs in-window grant facts', () => 
         exchanges,
         mintKinds: ['victimCanary'],
         browserRoleTags: [],
+        boundParams: [],
         console: [],
         scrub: (t: string) => t,
       },

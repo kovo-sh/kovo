@@ -87,6 +87,7 @@ const record = (
   exchanges: exchanges(round, list),
   mintKinds,
   browserRoleTags: [],
+  boundParams: [],
   console: [],
   scrub,
 })

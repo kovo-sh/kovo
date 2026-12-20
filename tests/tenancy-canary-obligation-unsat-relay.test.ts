@@ -217,6 +217,7 @@ describe('tenancy obligation UNSAT diff relay (round result -> obligation witnes
         exchanges: recorded,
         mintKinds: ['victimCanary'],
         browserRoleTags: [],
+        boundParams: [],
         console: [],
         scrub: t => t,
       },

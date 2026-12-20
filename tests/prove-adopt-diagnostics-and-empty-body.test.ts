@@ -144,7 +144,14 @@ describe('mid-script adopt_unusable_response fixes only the failing line', () =>
     const setup = ex({ exchangeId: 'hx-setup', method: 'POST', roleTag: 'victimSetup' })
     const out = rejectedProofOutcome({
       round: 1,
-      round1: { exchanges: [setup], mintKinds: [], browserRoleTags: [], console: [], scrub: mask },
+      round1: {
+        exchanges: [setup],
+        mintKinds: [],
+        browserRoleTags: [],
+        boundParams: [],
+        console: [],
+        scrub: mask,
+      },
       input: {
         oracle: 'tenancy_canary',
         script:

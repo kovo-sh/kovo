@@ -182,6 +182,7 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
       exchanges: [grantHop, redeemerProbe],
       mintKinds: ['victimCanary'],
       browserRoleTags: [],
+      boundParams: [],
       console: [],
       scrub: (text: string) => text,
     }

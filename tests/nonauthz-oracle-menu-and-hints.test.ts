@@ -124,9 +124,13 @@ describe('protocol_state rejections lead with the concrete arm / canary gap', ()
     assert.equal(out.confirmed, false)
     assert.ok(out.hint?.startsWith('Fix first (serial_twin_race): missing '), String(out.hint))
     const fixFirst = out.hint!.split('. ')[0]!
-    for (const role of ['freshState', 'beforeRead', 'serial', 'afterRead']) {
+    for (const role of ['freshState', 'beforeRead', 'afterRead']) {
       assert.ok(fixFirst.includes(`kovo.bind({ ${role}: await user.fetch(url, init) })`), role)
     }
+    // `serial` is an array slot: a bare exchange there throws `kovo.bind serial: expected an array`.
+    const serial =
+      'kovo.bind({ serial: [await user.fetch(url, init), await user.fetch(url, init)] })'
+    assert.ok(fixFirst.includes(serial), fixFirst)
     assert.ok(!fixFirst.includes('parallel'), String(out.hint))
   })
 

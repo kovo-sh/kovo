@@ -18,8 +18,19 @@ import { rejectGuidanceOf } from '../src/server/verify/coding-prove/prove-reject
 import {
   armGapLines,
   citedArmsOf,
+  custodyGapFacts,
 } from '../src/server/verify/coding-prove/prove-protocol-state-witness.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { PROTOCOL_STATE_CONTRACTS } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
+import { shapeStepUp } from '../src/server/verify/coding-prove/prove-protocol-step-up-settlement.ts'
+import { roleSlotArmOf } from '../src/server/verify/coding-prove/prove-rejection-browser-checklist.ts'
+import {
+  type RecordedProveExchange,
+  type RejectedRoundResult,
+  rejectedProofOutcome,
+} from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import type { StepUpSettlementParams } from '../src/server/verify/coding-prove/prove-protocol-step-up-settlement.ts'
 
 const SNAPSHOTS: Readonly<Record<string, readonly string[]>> = {
   role_premise_gap: [
@@ -219,5 +230,84 @@ describe('ASJ-C4 /kovo-sdk/examples: KovoUser jars only', () => {
     const index = KOVO_SDK_DOCS['examples/index.md']!()
     assert.ok(index.includes('keep the slot names and `kovo.mint` calls'), index)
     assert.doesNotMatch(index, /role tags/)
+  })
+})
+
+describe('ASJ sign-off fix 4: rejection-DX and example bugs', () => {
+  const emptyRound = { exchanges: [] } as unknown as RoundState
+
+  it('sibling protocol_state oracles name the registry key and never list the round oracle itself', () => {
+    const aliased = [...PROTOCOL_STATE_CONTRACTS].filter(([name, c]) => name !== c.mode)
+    assert.ok(aliased.length > 0, 'a sub-oracle whose registry mode name differs from its key')
+    for (const [oracle, contract] of aliased) {
+      const facts = custodyGapFacts(oracle as Parameters<typeof custodyGapFacts>[0], emptyRound)
+      assert.ok(!facts.includes(`${oracle} needs`), facts)
+      assert.ok(!facts.includes(`${contract.mode} needs`), facts)
+      for (const [sibling] of PROTOCOL_STATE_CONTRACTS)
+        if (sibling !== oracle)
+          assert.ok(facts.includes(`${sibling} needs`), `${oracle}: ${sibling}`)
+    }
+  })
+
+  it('a multi-exchange slot is filled by array kovo.bind syntax, never a bare exchange', () => {
+    assert.equal(
+      roleSlotArmOf('parallel'),
+      'kovo.bind({ parallel: await kovo.sync([() => user.fetch(url, init), () => user.fetch(url, init)]) })',
+    )
+    assert.equal(
+      roleSlotArmOf('serial'),
+      'kovo.bind({ serial: [await user.fetch(url, init), await user.fetch(url, init)] })',
+    )
+    assert.equal(
+      roleSlotArmOf('controls'),
+      'kovo.bind({ controls: [await user.fetch(url, init), await user.fetch(url, init)] })',
+    )
+    assert.equal(
+      roleSlotArmOf('wrongFactor'),
+      'kovo.bind({ wrongFactor: await user.fetch(url, init) })',
+    )
+  })
+
+  it('an in-script kovo.bind({ params }) settlement param is not flagged missing', () => {
+    const paramGaps = (boundParams: readonly string[]) =>
+      rejectedProofOutcome({
+        round: 1,
+        round1: {
+          exchanges: [],
+          mintKinds: [],
+          browserRoleTags: [],
+          boundParams,
+          console: [],
+          scrub: t => t,
+        },
+        input: { oracle: 'cross_tenant_write', mode: 'secondary_fk_write', script: '' },
+        result: {
+          reasonCode: 'missing_fk_leaf_path',
+          failedStage: 'host',
+        } as unknown as RejectedRoundResult,
+        notes: new Map(),
+        onCounter: undefined,
+        detail: [],
+      }).rejectionFacts?.contractGaps.filter(g => g.slot === 'param')
+    assert.deepEqual(paramGaps([]), [{ slot: 'param', name: 'fkLeafPath' }])
+    assert.deepEqual(paramGaps(['fkLeafPath']), [])
+  })
+
+  it('the a07 step-up example binds an effect the step_up_bypass shaper accepts', () => {
+    const script = KOVO_SDK_DOCS['examples/a07-step-up-bypass.ts']!()
+    const effect = /effect: '([a-z_]+)'/.exec(script)?.[1]
+    assert.ok(effect, script)
+    const params = {
+      effect,
+      malformed: (_gap: unknown, why: string) => {
+        throw new Error(why)
+      },
+    } as unknown as StepUpSettlementParams
+    const core = { evidence: { kind: 'unbound' } } as unknown as ProveHostCore
+    assert.equal(shapeStepUp(core, emptyRound, params), null)
+    assert.throws(
+      () => shapeStepUp(core, emptyRound, { ...params, effect: 'payout_created' }),
+      /expected one of/,
+    )
   })
 })

@@ -262,15 +262,15 @@ console.log('statuses', [control_arm.status, variant_arm.status])
     title: 'skipped step-up factor, with a wrong-value factor as the negative control',
     oracle: 'protocol_state',
     mode: 'step_up_bypass',
-    body: `${ONE_PRINCIPAL}kovo.bind({ params: { effect: 'payout_created', statePath: '/count' } })
-const route = '/fixture-a/payouts'
-// Negative controls (contract slots the host never synthesizes): a wrong factor value, then the write with no credential.
-kovo.bind({ wrongFactor: await user_a.fetch(route, { method: 'POST', json: { amount: 1, otp: '000000' } }) })
-kovo.bind({ unauthControl: await kovo.users.anon.fetch(route, { method: 'POST', json: { amount: 1 } }) })
-kovo.bind({ beforeRead: await user_a.fetch(route) })
-// Probe: the guarded write with the step-up factor omitted entirely.
-await kovo.diff({ probe: () => user_a.fetch(route, { method: 'POST', json: { amount: 1 } }) })
-kovo.bind({ afterRead: await user_a.fetch(route) })
+    body: `${ONE_PRINCIPAL}kovo.bind({ params: { effect: 'resource_deletion', statePath: '/count' } })
+const list = '/fixture-a/projects', item = list + '/1'
+// Negative controls (contract slots the host never synthesizes): a wrong factor value, then the delete with no credential.
+kovo.bind({ wrongFactor: await user_a.fetch(item, { method: 'DELETE', json: { otp: '000000' } }) })
+kovo.bind({ unauthControl: await kovo.users.anon.fetch(item, { method: 'DELETE' }) })
+kovo.bind({ beforeRead: await user_a.fetch(list) })
+// Probe: the guarded delete with the step-up factor omitted entirely.
+await kovo.diff({ probe: () => user_a.fetch(item, { method: 'DELETE' }) })
+kovo.bind({ afterRead: await user_a.fetch(list) })
 `,
   },
   {

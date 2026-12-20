@@ -126,6 +126,8 @@ export interface ProveRoundOut {
   lines: readonly string[]
   mintKinds: readonly string[]
   browserRoleTags: readonly (string | null)[]
+  /** Settlement-param names the round's script bound in-script (`kovo.bind({ params })`). */
+  boundParams: readonly string[]
   scrub: (text: string) => string
   quietWindowRace: QuietWindowRaceOut
   /** The round's auto refused-then-done kernel filings (`prove-auto-refused-then-done.ts`). */
@@ -148,6 +150,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   lines: [],
   mintKinds: [],
   browserRoleTags: [],
+  boundParams: [],
   quietWindowRace: 'none',
   autoRefusedThenDone: [],
   cleanupWarnings: [],
@@ -165,6 +168,7 @@ export const roundRecordOf = (
   console: out.lines,
   mintKinds: out.mintKinds,
   browserRoleTags: out.browserRoleTags,
+  boundParams: out.boundParams,
   scrub: out.scrub,
 })
 
@@ -265,6 +269,7 @@ async function runIsolatedRound(
     roundOut.lines = state.console.snapshot()
     roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
     roundOut.browserRoleTags = state.browserAttestations.map(r => r.roleTag)
+    roundOut.boundParams = [...state.bindings.params.keys()]
   }
 }
 

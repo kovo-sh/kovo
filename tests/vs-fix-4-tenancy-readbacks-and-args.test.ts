@@ -268,6 +268,7 @@ describe('VS-FIX-4 compute_expr expected roles', () => {
       exchanges: [],
       mintKinds: [],
       browserRoleTags: [],
+      boundParams: [],
       console: [],
       scrub: (t: string) => t,
     }
