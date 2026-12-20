@@ -7,8 +7,14 @@ import type { Assignment, Coverage, FindingRow, RunEvent } from './model.ts'
 
 // ---------------------------------------------------------------- persona auth issues (recovery-aware)
 
-const AUTH_FAILURE_KINDS: ReadonlySet<string> = new Set(['persona.auth_failed', 'persona.refresh_failed'])
-const AUTH_RECOVERY_KINDS: ReadonlySet<string> = new Set(['persona.authenticated', 'persona.refresh_succeeded'])
+const AUTH_FAILURE_KINDS: ReadonlySet<string> = new Set([
+  'persona.auth_failed',
+  'persona.refresh_failed',
+])
+const AUTH_RECOVERY_KINDS: ReadonlySet<string> = new Set([
+  'persona.authenticated',
+  'persona.refresh_succeeded',
+])
 /** Broker traffic kinds that prove a persona's session works when attributed to it with a 2xx/3xx status. */
 const AUTH_TRAFFIC_KINDS: ReadonlySet<string> = new Set(['broker.exchange', 'broker.allowed'])
 /** Key for auth failures that name no persona; any later persona (re-)authentication clears it. */
@@ -82,12 +88,21 @@ export function activeAuthIssues(events: readonly RunEvent[]): RunEvent[] {
 // ---------------------------------------------------------------- small selectors
 
 export function worstSeverity(list: readonly FindingRow[]): Severity {
-  return list.reduce<Severity>((s, f) => (SEV_ORDER[f.severity] < SEV_ORDER[s] ? f.severity : s), 'informational')
+  return list.reduce<Severity>(
+    (s, f) => (SEV_ORDER[f.severity] < SEV_ORDER[s] ? f.severity : s),
+    'informational',
+  )
 }
 
 /** Coverage counts by status, in display order. */
 export function coverageCounts(cov: readonly Coverage[]) {
-  const order = ['reported', 'needs_follow_up', 'no_issue_found', 'ruled_out', 'not_applicable'] as const
+  const order = [
+    'reported',
+    'needs_follow_up',
+    'no_issue_found',
+    'ruled_out',
+    'not_applicable',
+  ] as const
   const ct: Record<string, number> = {}
   for (const x of cov) ct[x.status] = (ct[x.status] ?? 0) + 1
   return order.filter(k => ct[k]).map(k => ({ status: k, label: COV_L[k], count: ct[k] }))
@@ -100,7 +115,8 @@ export const SPARK_QUIET_MS = 10 * 60_000
 const SPARK_MAX_BUCKETS = 60
 
 /** Target-side refusals and errors drawn as red ticks (proxy denials are counted separately by kind). */
-export const isDeniedHttpStatus = (status: number) => status === 403 || status === 429 || status >= 500
+export const isDeniedHttpStatus = (status: number) =>
+  status === 403 || status === 429 || status >= 500
 
 export interface TrafficBucket {
   /** Bucket start (ms epoch). */
@@ -158,7 +174,8 @@ export function buildTrafficSparkline(input: {
     else if (e.kind === 'broker.denied') deniedAt.push(e.createdAt)
   }
   const sent = allowedEv.length ? allowedEv : input.exchanges.map(e => e.createdAt).filter(finite)
-  for (const e of input.exchanges) if (finite(e.createdAt) && isDeniedHttpStatus(Number(e.status))) deniedAt.push(e.createdAt)
+  for (const e of input.exchanges)
+    if (finite(e.createdAt) && isDeniedHttpStatus(Number(e.status))) deniedAt.push(e.createdAt)
   let lastAt: number | null = null
   for (const t of [...sent, ...deniedAt]) if (lastAt == null || t > lastAt) lastAt = t
   const live = runLifecycleMeta[runLifecycleOf(input.status)].live
@@ -179,18 +196,39 @@ export function buildTrafficSparkline(input: {
     bucketMs = Math.max(60_000, Math.ceil((tEnd - t0) / SPARK_MAX_BUCKETS))
     n = Math.max(1, Math.min(SPARK_MAX_BUCKETS, Math.ceil((tEnd - t0) / bucketMs)))
   }
-  const buckets: TrafficBucket[] = Array.from({ length: n }, (_, i) => ({ t: t0 + i * bucketMs, count: 0, perMin: 0, denied: 0 }))
+  const buckets: TrafficBucket[] = Array.from({ length: n }, (_, i) => ({
+    t: t0 + i * bucketMs,
+    count: 0,
+    perMin: 0,
+    denied: 0,
+  }))
   const slot = (t: number) => {
     const i = Math.floor((t - t0) / bucketMs)
-    return i >= 0 && i < n ? buckets[i] : window === 'full' ? buckets[Math.min(n - 1, Math.max(0, i))] : undefined
+    return i >= 0 && i < n
+      ? buckets[i]
+      : window === 'full'
+        ? buckets[Math.min(n - 1, Math.max(0, i))]
+        : undefined
   }
   let total = 0
   let denied = 0
-  for (const t of sent) { const b = slot(t); if (b) { b.count += 1; total += 1 } }
-  for (const t of deniedAt) { const b = slot(t); if (b) { b.denied += 1; denied += 1 } }
+  for (const t of sent) {
+    const b = slot(t)
+    if (b) {
+      b.count += 1
+      total += 1
+    }
+  }
+  for (const t of deniedAt) {
+    const b = slot(t)
+    if (b) {
+      b.denied += 1
+      denied += 1
+    }
+  }
   let peak = 0
   for (const b of buckets) {
-    b.perMin = Math.round(b.count / (bucketMs / 60_000) * 10) / 10
+    b.perMin = Math.round((b.count / (bucketMs / 60_000)) * 10) / 10
     if (b.perMin > peak) peak = b.perMin
   }
   const capPerMin = input.maxRpsPerOrigin > 0 ? input.maxRpsPerOrigin * 60 : 0
@@ -198,7 +236,22 @@ export function buildTrafficSparkline(input: {
   const yMax = Math.max(1, peak * 1.15, capInScale ? capPerMin * 1.1 : 0)
   const empty = sent.length === 0 && deniedAt.length === 0
   const quiet = live && !empty && (lastAt == null || input.now - lastAt > SPARK_QUIET_MS)
-  return { window, t0, t1: t0 + n * bucketMs, bucketMs, buckets, capPerMin, capInScale, peakPerMin: peak, yMax, total, denied, lastAt, empty, quiet }
+  return {
+    window,
+    t0,
+    t1: t0 + n * bucketMs,
+    bucketMs,
+    buckets,
+    capPerMin,
+    capInScale,
+    peakPerMin: peak,
+    yMax,
+    total,
+    denied,
+    lastAt,
+    empty,
+    quiet,
+  }
 }
 
 // ---------------------------------------------------------------- state-aware run hero ([U4])
@@ -219,10 +272,14 @@ export interface RunHeroModel {
 /** "Awaiting approval — discovery consent" / "— scope review": shared by the hero and the consent sheet. */
 export function awaitingApprovalTitle(phase: string): string {
   const label = runLifecycleMeta.awaiting_approval.label
-  return phase === 'consent' ? `${label} — discovery consent` : phase === 'review' ? `${label} — scope review` : label
+  return phase === 'consent'
+    ? `${label} — discovery consent`
+    : phase === 'review'
+      ? `${label} — scope review`
+      : label
 }
 
-const grouped = (n: number) => Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '0'
+const grouped = (n: number) => (Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '0')
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
 const workersWord = (n: number) => `${grouped(n)} ${n === 1 ? 'worker' : 'workers'}`
 
@@ -248,11 +305,21 @@ export function deriveRunHero(input: {
   const lifecycle = runLifecycleOf(input.status)
   const tone = runLifecycleMeta[lifecycle].tone
   const failed = input.workers.filter(w => w.status === 'failed')
-  const parked = input.workers.filter(w => w.status === 'paused' || w.status === 'waiting_approval').length
+  const parked = input.workers.filter(
+    w => w.status === 'paused' || w.status === 'waiting_approval',
+  ).length
   const running = input.workers.filter(w => w.status === 'running').length
-  const ctx = (extra: readonly (string | null | undefined | false)[]) => [...extra, ...(input.context ?? [])].filter(Boolean).join(' · ')
-  const phase = PHASE_LABEL[input.phase] ?? (input.phase ? capF(input.phase.replace(/_/g, ' ')) : 'Running')
-  const showFailed = failed.length > 0 ? { id: 'show_failed' as const, label: failed.length === 1 ? 'Show failed worker' : 'Show failed workers' } : null
+  const ctx = (extra: readonly (string | null | undefined | false)[]) =>
+    [...extra, ...(input.context ?? [])].filter(Boolean).join(' · ')
+  const phase =
+    PHASE_LABEL[input.phase] ?? (input.phase ? capF(input.phase.replace(/_/g, ' ')) : 'Running')
+  const showFailed =
+    failed.length > 0
+      ? {
+          id: 'show_failed' as const,
+          label: failed.length === 1 ? 'Show failed worker' : 'Show failed workers',
+        }
+      : null
   const base = { lifecycle, tone }
   switch (lifecycle) {
     case 'awaiting_approval': {
@@ -271,7 +338,10 @@ export function deriveRunHero(input: {
       return {
         ...base,
         title: `Running — ${phase}`,
-        detail: ctx([input.liveSummary || `Round ${grouped(input.roundNo)}`, failed.length > 0 && `${workersWord(failed.length)} failed`]),
+        detail: ctx([
+          input.liveSummary || `Round ${grouped(input.roundNo)}`,
+          failed.length > 0 && `${workersWord(failed.length)} failed`,
+        ]),
         primary: null,
         secondary: showFailed ?? (running > 0 ? { id: 'inspect', label: 'Inspect' } : null),
       }
@@ -284,12 +354,21 @@ export function deriveRunHero(input: {
           : usdHit
             ? `Paused at spend budget — ${usd.format(input.spentUsd)} / ${usd.format(input.budgetUsd)}`
             : 'Paused at budget'
-        return { ...base, title, detail: ctx(['Partial report saved', 'raise the cap to resume where testing stopped']), primary: { id: 'raise_budget', label: 'Raise budget' }, secondary: null }
+        return {
+          ...base,
+          title,
+          detail: ctx(['Partial report saved', 'raise the cap to resume where testing stopped']),
+          primary: { id: 'raise_budget', label: 'Raise budget' },
+          secondary: null,
+        }
       }
       return {
         ...base,
         title: 'Paused — ready to resume',
-        detail: ctx([parked > 0 && `${workersWord(parked)} parked`, `Round ${grouped(input.roundNo)}`]),
+        detail: ctx([
+          parked > 0 && `${workersWord(parked)} parked`,
+          `Round ${grouped(input.roundNo)}`,
+        ]),
         primary: input.phase === 'complete' ? null : { id: 'resume', label: 'Resume' },
         secondary: showFailed,
       }
@@ -298,16 +377,31 @@ export function deriveRunHero(input: {
       const reason = failed.map(w => stripFailurePrefix(w.outcome)).find(Boolean)
       return {
         ...base,
-        title: failed.length > 0 ? `Failed — ${workersWord(failed.length)} exited` : 'Failed — the run stopped on an error',
+        title:
+          failed.length > 0
+            ? `Failed — ${workersWord(failed.length)} exited`
+            : 'Failed — the run stopped on an error',
         detail: ctx([reason ? firstSentence(reason) : null, input.reportLabel]),
         primary: showFailed,
         secondary: null,
       }
     }
     case 'stopped':
-      return { ...base, title: `Stopped ${input.fmtWhen(input.endedAt)}`, detail: ctx([input.reportLabel ?? 'No report saved']), primary: null, secondary: showFailed }
+      return {
+        ...base,
+        title: `Stopped ${input.fmtWhen(input.endedAt)}`,
+        detail: ctx([input.reportLabel ?? 'No report saved']),
+        primary: null,
+        secondary: showFailed,
+      }
     case 'complete':
-      return { ...base, title: `Complete — finished ${input.fmtWhen(input.endedAt)}`, detail: ctx([input.reportLabel]), primary: null, secondary: null }
+      return {
+        ...base,
+        title: `Complete — finished ${input.fmtWhen(input.endedAt)}`,
+        detail: ctx([input.reportLabel]),
+        primary: null,
+        secondary: null,
+      }
     default: {
       const never: never = lifecycle
       return never
@@ -318,7 +412,10 @@ export function deriveRunHero(input: {
 // ---------------------------------------------------------------- worker triage ([U6])
 
 /** Outcome text without the redundant "Worker failed:" lead-in. */
-const stripFailurePrefix = (outcome: string | null | undefined) => String(outcome ?? '').replace(/^\s*worker failed:\s*/i, '').trim()
+const stripFailurePrefix = (outcome: string | null | undefined) =>
+  String(outcome ?? '')
+    .replace(/^\s*worker failed:\s*/i, '')
+    .trim()
 
 /** Active-now rows shown before the "Show all {n}" toggle. */
 export const ACTIVE_NOW_CAP = 6
@@ -347,7 +444,10 @@ export function failureSignature(outcome: string | null | undefined): string {
     .replace(/https?:\/\/\S+/gi, '<url>')
     .replace(/(["'`]).*?\1/g, '…')
     .replace(/\b[0-9a-f]{8,}\b/gi, '<id>')
-    .replace(/\b(?![1-5]\d\d\b)\d[\d,._:]*(ms|s|m|h|kb|mb|gb)?\b/gi, (_m, unit: string | undefined) => 'N' + (unit ?? ''))
+    .replace(
+      /\b(?![1-5]\d\d\b)\d[\d,._:]*(ms|s|m|h|kb|mb|gb)?\b/gi,
+      (_m, unit: string | undefined) => 'N' + (unit ?? ''),
+    )
     .replace(/\s+/g, ' ')
   return capF(folded.length > 96 ? folded.slice(0, 95).trimEnd() + '…' : folded)
 }
@@ -357,7 +457,10 @@ export function failureSignature(outcome: string | null | undefined): string {
  * and stalled workers (paused while the run itself is running). Returns the member ids so the
  * phase groups below can exclude them (each worker is listed exactly once).
  */
-export function buildAttentionLane(workers: readonly Assignment[], runStatus: string): { groups: AttentionGroup[]; ids: Set<string> } {
+export function buildAttentionLane(
+  workers: readonly Assignment[],
+  runStatus: string,
+): { groups: AttentionGroup[]; ids: Set<string> } {
   const runLive = runLifecycleOf(runStatus) === 'running'
   const terminal = !runLifecycleMeta[runLifecycleOf(runStatus)].live
   const by = new Map<string, AttentionGroup>()
@@ -378,13 +481,22 @@ export function buildAttentionLane(workers: readonly Assignment[], runStatus: st
     }
   }
   const rank: Record<AttentionKind, number> = { failed: 0, approval: 1, stalled: 2 }
-  const groups = [...by.values()].sort((x, y) => rank[x.kind] - rank[y.kind] || y.workers.length - x.workers.length || x.signature.localeCompare(y.signature))
+  const groups = [...by.values()].sort(
+    (x, y) =>
+      rank[x.kind] - rank[y.kind] ||
+      y.workers.length - x.workers.length ||
+      x.signature.localeCompare(y.signature),
+  )
   for (const g of groups) g.workers.sort((x, y) => x.createdAt - y.createdAt)
   return { groups, ids: new Set(groups.flatMap(g => g.workers.map(a => a.id))) }
 }
 
 /** Active-now rows: the first `cap` unless expanded, plus how many are folded behind "Show all". */
-export function capActiveNow<T>(items: readonly T[], showAll: boolean, cap = ACTIVE_NOW_CAP): { shown: T[]; hidden: number } {
+export function capActiveNow<T>(
+  items: readonly T[],
+  showAll: boolean,
+  cap = ACTIVE_NOW_CAP,
+): { shown: T[]; hidden: number } {
   if (showAll || items.length <= cap) return { shown: items.slice(), hidden: 0 }
   return { shown: items.slice(0, cap), hidden: items.length - cap }
 }
@@ -416,10 +528,22 @@ export interface TimelineRow {
  * One rail row per turn with a proportional duration bar whose segments are the turn's tool calls
  * coloured by outcome. Missing durations fall back to equal ticks, so the rail never collapses.
  */
-export function buildTurnTimeline(turns: readonly TimelineTurnInput[]): { rows: TimelineRow[]; counts: Record<TurnFilter, number>; proportional: boolean } {
+export function buildTurnTimeline(turns: readonly TimelineTurnInput[]): {
+  rows: TimelineRow[]
+  counts: Record<TurnFilter, number>
+  proportional: boolean
+} {
   const dur = (t: TimelineTurnInput) => {
-    if (typeof t.durationMs === 'number' && Number.isFinite(t.durationMs) && t.durationMs >= 0) return t.durationMs
-    const sum = t.tools.reduce((s, x) => s + (typeof x.durationMs === 'number' && Number.isFinite(x.durationMs) ? Math.max(0, x.durationMs) : 0), 0)
+    if (typeof t.durationMs === 'number' && Number.isFinite(t.durationMs) && t.durationMs >= 0)
+      return t.durationMs
+    const sum = t.tools.reduce(
+      (s, x) =>
+        s +
+        (typeof x.durationMs === 'number' && Number.isFinite(x.durationMs)
+          ? Math.max(0, x.durationMs)
+          : 0),
+      0,
+    )
     return sum > 0 ? sum : null
   }
   const ds = turns.map(dur)
@@ -427,9 +551,17 @@ export function buildTurnTimeline(turns: readonly TimelineTurnInput[]): { rows: 
   const maxD = Math.max(1, ...ds.map(d => d ?? 0))
   const rows = turns.map((t, i): TimelineRow => {
     const d = ds[i] ?? null
-    const known = t.tools.map(x => (typeof x.durationMs === 'number' && Number.isFinite(x.durationMs) ? Math.max(0, x.durationMs) : 0))
+    const known = t.tools.map(x =>
+      typeof x.durationMs === 'number' && Number.isFinite(x.durationMs)
+        ? Math.max(0, x.durationMs)
+        : 0,
+    )
     const knownSum = known.reduce((a, b) => a + b, 0)
-    const segments = t.tools.map((x, k) => ({ id: x.id, status: x.status, share: knownSum > 0 ? known[k]! / knownSum : 1 / Math.max(1, t.tools.length) }))
+    const segments = t.tools.map((x, k) => ({
+      id: x.id,
+      status: x.status,
+      share: knownSum > 0 ? known[k]! / knownSum : 1 / Math.max(1, t.tools.length),
+    }))
     return {
       turn: t.turn,
       width: proportional ? Math.max(0.04, (d ?? 0) / maxD) : 1,
@@ -449,8 +581,14 @@ export function buildTurnTimeline(turns: readonly TimelineTurnInput[]): { rows: 
   return { rows, counts, proportional }
 }
 
-export function matchesTurnFilter(row: Pick<TimelineRow, 'errors' | 'findings' | 'slow'>, filter: TurnFilter): boolean {
-  return filter === 'all' || (filter === 'errors' ? row.errors > 0 : filter === 'findings' ? row.findings > 0 : row.slow)
+export function matchesTurnFilter(
+  row: Pick<TimelineRow, 'errors' | 'findings' | 'slow'>,
+  filter: TurnFilter,
+): boolean {
+  return (
+    filter === 'all' ||
+    (filter === 'errors' ? row.errors > 0 : filter === 'findings' ? row.findings > 0 : row.slow)
+  )
 }
 
 /** Successful tool calls collapse to one line; errors and findings open by default. */
@@ -458,7 +596,11 @@ export const toolOpenByDefault = (status: ToolStatus) => status === 'error' || s
 
 /** Window a long trace: render only rows near the viewport once a trace passes `threshold` turns. */
 export const TRACE_WINDOW_THRESHOLD = 40
-export function traceWindow(total: number, firstVisible: number, opts: { threshold?: number; size?: number; overscan?: number } = {}): { start: number; end: number; windowed: boolean } {
+export function traceWindow(
+  total: number,
+  firstVisible: number,
+  opts: { threshold?: number; size?: number; overscan?: number } = {},
+): { start: number; end: number; windowed: boolean } {
   const threshold = opts.threshold ?? TRACE_WINDOW_THRESHOLD
   if (total <= threshold) return { start: 0, end: total, windowed: false }
   const size = opts.size ?? 24
@@ -470,5 +612,11 @@ export function traceWindow(total: number, firstVisible: number, opts: { thresho
 /** Aggregate status of a group of workers (paused/waiting beats running beats failed beats complete). */
 export function aggStatus(list: readonly { status: string }[]) {
   const has = (s: string) => list.some(a => a.status === s)
-  return has('paused') || has('waiting_approval') ? 'paused' : has('running') ? 'running' : has('failed') ? 'failed' : 'complete'
+  return has('paused') || has('waiting_approval')
+    ? 'paused'
+    : has('running')
+      ? 'running'
+      : has('failed')
+        ? 'failed'
+        : 'complete'
 }
