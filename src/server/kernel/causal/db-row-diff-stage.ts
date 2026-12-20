@@ -566,7 +566,8 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   )
   const discharges = controlsSafe ? peerDischarges(input, owner, actor) : []
   if (discharges.length === 0) return reject('db_row_diff_control_not_denied')
-  if (victimWrote(input, owner)) return reject('db_row_diff_victim_wire_write')
+  if (victimWrote(input, owner, actor, discharges, roundIds))
+    return reject('db_row_diff_victim_wire_write')
   const cal = b.calibration
   const reads =
     cal === undefined ? null : calibrationReads(input, br.s0, cal, actor, owner, roundIds)
