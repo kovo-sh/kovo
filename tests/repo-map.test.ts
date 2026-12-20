@@ -14,28 +14,17 @@
  *     no-workspace / stopped runs skip with their reason.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
-import type { RuntimeSandboxExecOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { launchRepoMapRecon } from '../src/server/engine/coding-swarm/repo-map/repo-map-recon.ts'
 import type {
   RepoMapHighValue,
   RepoMapOutcome,
   RepoMapRoute,
 } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import { validateRepoMapArtifact } from '../src/server/engine/coding-swarm/repo-map/repo-map-validator.ts'
-import type {
-  SwarmSandboxPort,
-  SwarmWorkspace,
-} from '../src/server/engine/coding-swarm/run-artifacts.ts'
-import type {
-  SwarmLlmPort,
-  SwarmLlmRequest,
-  SwarmLlmResponse,
-} from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
+import type { SwarmSandboxPort } from '../src/server/engine/coding-swarm/run-artifacts.ts'
+import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { SessionShell } from '../src/server/engine/coding-swarm/session-shell.ts'
 import {
@@ -49,215 +38,24 @@ import {
 } from '../src/server/engine/coding-swarm/tool-conversation.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { TURN0_STACKS, turn0GoodMap } from './helpers/turn0-repo-map-fixtures.ts'
 import {
-  TURN0_STACKS,
-  turn0GoodMap,
-  turn0ScenarioFiles,
-} from './helpers/turn0-repo-map-fixtures.ts'
+  bashTurn,
+  fromList,
+  harness,
+  type Harness,
+  hostBash,
+  lastUser,
+  launch,
+  mergedMap,
+  nextCallId,
+  removeTurn0TempDirs,
+  scriptedLlm,
+  textTurn,
+  writeMap,
+} from './helpers/turn0-repo-map-harness.ts'
 
-const dirs: string[] = []
-after(() => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
-})
-const tempDir = (tag: string): string => {
-  const d = mkdtempSync(join(tmpdir(), `kovo-turn0-${tag}-`))
-  dirs.push(d)
-  return d
-}
-
-/** A polyglot repo: each stack's files under `<stack>/`, plus a secret `.env` the walk listed. */
-function polyglotRepo(): { readonly root: string; readonly files: string[] } {
-  const root = tempDir('repo')
-  const files: string[] = []
-  for (const stack of TURN0_STACKS)
-    for (const [rel, text] of turn0ScenarioFiles(stack)) {
-      const path = `${stack}/${rel}`
-      mkdirSync(dirname(join(root, path)), { recursive: true })
-      writeFileSync(join(root, path), text)
-      files.push(path)
-    }
-  writeFileSync(join(root, '.env'), 'TOKEN=x\n')
-  files.push('.env')
-  return { root, files }
-}
-
-const mergedMap = (): Record<string, unknown> => {
-  const maps = TURN0_STACKS.map(s => turn0GoodMap(s, `${s}/`) as Record<string, unknown[]>)
-  return {
-    schema: 'kovo-repo-map/v1',
-    routes: maps.flatMap(m => m.routes),
-    authFiles: maps.flatMap(m => m.authFiles),
-    tenancy: { ...(turn0GoodMap('java-spring').tenancy as object), principalFrom: [] },
-    highValue: maps.flatMap(m => m.highValue),
-  }
-}
-
-interface Harness {
-  readonly rt: MinimalSwarmRuntime
-  readonly plane: string
-  readonly scratch: string
-  readonly counts: Map<string, number>
-  readonly requests: SwarmLlmRequest[]
-  readonly released: PromiseWithResolvers<void>
-  opened: number
-  releasedCount: number
-}
-
-/** The fake workspace shell: real `bash`, the container mounts rewritten to the harness's host dirs. */
-function hostBash(repo: string, plane: string, scratch: string) {
-  return async (req: { command: string }): Promise<RuntimeSandboxExecOutcome> => {
-    const command = req.command
-      .replaceAll('/kovo-scratch', scratch)
-      .replaceAll('/kovo-shared', plane)
-      .replaceAll('/repos', repo)
-    const r = spawnSync('bash', ['-c', command], { encoding: 'utf8' })
-    const out = `${r.stdout}${r.stderr}`
-    return {
-      exitCode: r.status ?? 1,
-      signal: null,
-      timedOut: false,
-      durationMs: 1,
-      totalBytes: Buffer.byteLength(out),
-      truncated: false,
-      stdout: r.stdout,
-      stderr: r.stderr,
-    }
-  }
-}
-
-function harness(
-  opts: { readonly repoFiles?: boolean; readonly observed?: string[] } = {},
-): Harness {
-  const repo = polyglotRepo()
-  const plane = tempDir('plane')
-  const scratch = tempDir('scratch')
-  if (opts.repoFiles !== false)
-    writeFileSync(join(plane, 'repo-files.txt'), `${repo.files.join('\n')}\n`)
-  const declared = [
-    { method: 'DELETE', pathTemplate: '/api/v1/orgs/{orgId}/invoices/{id}' },
-    { method: 'GET', pathTemplate: '/health' },
-  ]
-  writeFileSync(
-    join(plane, 'openapi-routes.jsonl'),
-    declared.map(r => `${JSON.stringify(r)}\n`).join(''),
-  )
-  const h: Harness = {
-    rt: null as unknown as MinimalSwarmRuntime,
-    plane,
-    scratch,
-    counts: new Map(),
-    requests: [],
-    released: Promise.withResolvers<void>(),
-    opened: 0,
-    releasedCount: 0,
-  }
-  const workspace: SwarmWorkspace = {
-    scratchDir: scratch,
-    mountedAt: '/kovo-scratch',
-    shared: { hostDir: plane, mountedAt: '/kovo-shared' },
-    sandbox: { execBash: hostBash(repo.root, plane, scratch) },
-    bindBuiltinRelayDispatcher: () => () => undefined,
-    release: async () => {
-      h.releasedCount += 1
-      h.released.resolve()
-    },
-  }
-  const observed = (opts.observed ?? []).map(t => {
-    const [method = '', pathTemplate = ''] = t.split(' ')
-    return { method, pathTemplate }
-  })
-  const rt = {
-    runId: 'run-1',
-    repo: { rootDir: repo.root, readSlice: async () => '' },
-    vault: { listTemplates: () => observed },
-    surface: { read: () => null },
-    openWorkspace: async () => {
-      h.opened += 1
-      return workspace
-    },
-  }
-  return Object.assign(h, { rt: rt as unknown as MinimalSwarmRuntime })
-}
-
-const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0.001 }
-let callSeq = 0
-const bashTurn = (command: string): SwarmLlmResponse => ({
-  text: '',
-  toolCalls: [
-    {
-      id: `c${++callSeq}`,
-      type: 'function',
-      function: { name: 'bash', arguments: JSON.stringify({ command }) },
-    },
-  ],
-  finishReason: 'tool_calls',
-  usage,
-  model: 'flash',
-})
-const textTurn = (text: string): SwarmLlmResponse => ({
-  text,
-  toolCalls: [],
-  finishReason: 'stop',
-  usage,
-  model: 'flash',
-})
-const writeMap = (doc: unknown): string =>
-  `cat > /kovo-scratch/repo-map.json <<'EOF'\n${typeof doc === 'string' ? doc : JSON.stringify(doc)}\nEOF`
-
-/** A scripted LLM: each request is recorded, then answered by `next(turn, req)`. */
-function scriptedLlm(
-  h: Harness,
-  next: (turn: number, req: SwarmLlmRequest) => Promise<SwarmLlmResponse> | SwarmLlmResponse,
-): SwarmLlmPort {
-  return {
-    model: 'flash',
-    complete: async req => {
-      h.requests.push(req)
-      return next(req.conversation?.turn ?? -1, req)
-    },
-    calls: () => h.requests.length,
-    spendUsd: () => 0,
-  }
-}
-const fromList =
-  (turns: readonly SwarmLlmResponse[]) =>
-  (turn: number): SwarmLlmResponse => {
-    const r = turns[turn]
-    if (r === undefined) throw new Error(`unscripted turn ${turn}`)
-    return r
-  }
-
-function launch(
-  h: Harness,
-  llm: SwarmLlmPort | null,
-  o: {
-    readonly signal?: AbortSignal
-    readonly floor?: Promise<void>
-    readonly deadlineMs?: number
-    readonly focusReport?: { sharedDoc: string }
-    readonly rt?: MinimalSwarmRuntime
-  } = {},
-): Promise<RepoMapOutcome> {
-  return launchRepoMapRecon({
-    srt: o.rt ?? h.rt,
-    cfg: {
-      target: 'http://app-a.test',
-      ...(o.deadlineMs !== undefined ? { deadlineMs: o.deadlineMs } : {}),
-      ...(o.focusReport ? { focusReport: o.focusReport } : {}),
-    },
-    llm,
-    signal: o.signal ?? new AbortController().signal,
-    floorSettled: o.floor ?? Promise.resolve(),
-    counter: (name, delta = 1) => h.counts.set(name, (h.counts.get(name) ?? 0) + delta),
-    now: Date.now,
-  })
-}
-
-const lastUser = (req: SwarmLlmRequest): string => {
-  const m = req.messages[req.messages.length - 1]
-  assert.equal(m?.role, 'user')
-  return m?.content ?? ''
-}
+after(removeTurn0TempDirs)
 
 describe('Turn-0 repo map: TP (polyglot recon)', () => {
   test('TP-1/TP-2: five stacks map with exact refs, unguarded siblings flagged, published after the floor', async () => {
@@ -362,7 +160,7 @@ describe('Turn-0 repo map: TP (polyglot recon)', () => {
     assert.equal(h.counts.get('repo_map.settle_retry.malformed'), 1)
   })
 
-  test('a text-only answer to the notice ran no tool: the recon ends instead of repeating the notice', async () => {
+  test('a text-only answer to the notice ran no tool: one final write turn, then the recon ends', async () => {
     const h = harness()
     const llm = scriptedLlm(h, () => textTurn('I mapped it.'))
     const o = await launch(h, llm)
@@ -371,13 +169,18 @@ describe('Turn-0 repo map: TP (polyglot recon)', () => {
       reason: 'no_file',
       detail: '/kovo-scratch/repo-map.json does not exist',
     })
-    assert.equal(h.requests.length, 2)
+    assert.equal(h.requests.length, 3)
     assert.match(
       lastUser(h.requests[1]!),
-      /^\[host notice\] \/kovo-scratch\/repo-map\.json does not exist/,
+      /^\[host notice\] \/kovo-scratch\/repo-map\.json does not exist: write/,
+    )
+    assert.match(
+      lastUser(h.requests[2]!),
+      /^\[host notice\] \/kovo-scratch\/repo-map\.json does not exist\. Final write turn/,
     )
     assert.equal(h.counts.get('repo_map.settle_retry.no_file'), 1)
-    assert.equal(h.counts.get('repo_map.turns'), 2)
+    assert.equal(h.counts.get('repo_map.final_write_retry.no_file'), 1)
+    assert.equal(h.counts.get('repo_map.turns'), 3)
   })
 })
 
@@ -597,7 +400,7 @@ describe('runToolConversation', () => {
     const call = (name: string, args: string) => ({
       ...bashTurn('true'),
       toolCalls: [
-        { id: `x${++callSeq}`, type: 'function' as const, function: { name, arguments: args } },
+        { id: nextCallId('x'), type: 'function' as const, function: { name, arguments: args } },
       ],
     })
     const llm = scriptedLlm(
@@ -638,7 +441,7 @@ describe('runToolConversation', () => {
       ...bashTurn('true'),
       toolCalls: [
         {
-          id: `p${++callSeq}`,
+          id: nextCallId('p'),
           type: 'function' as const,
           function: { name: 'bash', arguments: JSON.stringify(args) },
         },

@@ -20,14 +20,15 @@ describe('resolveRepoMapWallMs', () => {
     const cases: Array<[number, number]> = [
       [60_000, 12_000],
       [72_800, 12_000],
-      [120_000, 12_000],
-      [900_000, 90_000],
+      [120_000, 18_000],
+      [900_000, 135_000],
+      [1_200_000, 180_000],
     ]
     for (const [run, expected] of cases) {
       const { wallMs, wrapUpWindowMs } = resolveRepoMapWallMs(run)
       assert.equal(wallMs, expected, `run=${run}`)
       assert.ok(wallMs <= run * 0.2, `run=${run} share=${wallMs / run}`)
-      assert.equal(wrapUpWindowMs, Math.floor(wallMs * 0.3))
+      assert.equal(wrapUpWindowMs, Math.floor(wallMs * 0.35))
     }
     assert.equal(resolveRepoMapWallMs(72_000).wallMs, 12_000)
   })
@@ -51,6 +52,8 @@ describe('Turn-0 recon prompt', () => {
     const prompt = renderRepoMapSystemPrompt()
     assert.match(prompt, /batch the source scan into 1-2 commands/)
     assert.match(prompt, /authFiles, tenancy, highValue/)
+    assert.match(prompt, /several bash calls in one turn/)
+    assert.match(prompt, /write a first valid document early, then overwrite it/)
   })
 })
 

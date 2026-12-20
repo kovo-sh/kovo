@@ -586,6 +586,7 @@ async function runCodingSwarmCoordinator(
     signal: gate.signal,
     floorSettled: floorDone.promise,
     counter,
+    event: hostRt.telemetry.recordEvent.bind(hostRt.telemetry),
     now,
   }
   const repoMap = launchRepoMapRecon(recon) // Turn-0 repo map beside the `$0` floor (never rejects)

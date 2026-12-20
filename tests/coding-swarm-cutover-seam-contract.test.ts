@@ -178,6 +178,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
     repo: whitebox ? { rootDir: repoRoot, readSlice: async () => '' } : null,
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
+      recordEvent: () => undefined,
       recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
       spendUsd: () => 0,
       elapsedSec: () => 1,

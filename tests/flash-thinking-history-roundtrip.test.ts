@@ -102,7 +102,7 @@ function workerRuntime(): MinimalSwarmRuntime {
       execBash: async ({ command }) => ({ exitCode: 0, stdout: `out:${command}`, stderr: '' }),
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
+    telemetry: { recordEvent: () => undefined, recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 0 },
   }
 }
 

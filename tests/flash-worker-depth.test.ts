@@ -107,6 +107,7 @@ async function runWorker(
     sandbox: { execBash: async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }) },
     transcript: { recordTurn: () => {}, flush: async () => {} },
     telemetry: {
+      recordEvent: () => undefined,
       recordCounter: (name, delta = 1) =>
         void counters.set(name, (counters.get(name) ?? 0) + delta),
       spendUsd: () => 0,

@@ -108,7 +108,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       repo: null,
       sandbox: { execBash: async () => ({ exitCode: 0, stdout: 'ok\n', stderr: '' }) },
       transcript: { recordTurn: () => {}, flush: async () => {} },
-      telemetry: { recordCounter: () => {}, spendUsd: () => 0.1, elapsedSec: () => 20 },
+      telemetry: { recordEvent: () => undefined, recordCounter: () => {}, spendUsd: () => 0.1, elapsedSec: () => 20 },
     }
     const activity = new WorkerActivity()
     const rt = observeWorkerRuntime(base, activity, () => {})

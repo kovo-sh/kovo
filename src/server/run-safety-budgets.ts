@@ -103,9 +103,10 @@ export function resolveTier2JudgedWallMs(maxDurationMs: number, leadCount: numbe
 // its wall is a proportional share of the run's remaining wall: the larger of `wallFraction` and `minMs`, never more
 // than `maxWallFraction` of the remaining wall (the Root keeps >= 80% on short scans) or the hard ceiling (monotonic
 // non-decreasing in the run wall). No turn limit; one soft `[host notice]` is appended once the remaining recon wall is
-// within `wrapUpFraction` of it.
+// within `wrapUpFraction` of it (wide enough for a multi-thousand-file repo's large document write plus the recon's ONE
+// final write turn after it; a 20m run: 180s wall, notice at 63s left).
 const REPO_MAP_WALL_DEFAULTS = {
-  minMs: 12_000, wallFraction: 0.1, maxWallFraction: 0.2, wrapUpFraction: 0.3,
+  minMs: 12_000, wallFraction: 0.15, maxWallFraction: 0.2, wrapUpFraction: 0.35,
 } as const
 const REPO_MAP_WALL_HARD_CEILINGS = { maxWallMs: 600_000 } as const
 export function resolveRepoMapWallMs(remainingRunWallMs: number): {

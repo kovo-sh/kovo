@@ -189,7 +189,7 @@ function workerRuntime(
       },
     },
     transcript: { recordTurn: () => {}, flush: async () => {} },
-    telemetry: { recordCounter: c.bump, spendUsd: () => 0.25, elapsedSec: () => 12 },
+    telemetry: { recordEvent: () => undefined, recordCounter: c.bump, spendUsd: () => 0.25, elapsedSec: () => 12 },
   }
   return { rt, counters: c.m }
 }

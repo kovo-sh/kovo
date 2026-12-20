@@ -124,7 +124,7 @@ describe('PassiveRunFactsLedger: host-side kernel filings', () => {
     assert.equal(await rt.kernel.runExploreScript({ script: '' } as never), EXPLORED)
     assert.equal(await rt.kernel.runProofScript({ oracle: 'x', script: '' }), PROVED)
     const summary = facts.summarize(
-      { recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
+      { recordEvent: () => undefined, recordCounter: () => {}, spendUsd: () => 0, elapsedSec: () => 1 },
       {
         distinct2xxOps: 0,
         stopReason: 'completed',

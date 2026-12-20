@@ -165,6 +165,7 @@ describe('worker explore round: route-observation spill, structural tail, no scr
       repo: null,
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
+        recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
         elapsedSec: () => 1,

@@ -155,6 +155,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
       repo: null,
       transcript: { recordTurn: () => {}, flush: async () => {} },
       telemetry: {
+        recordEvent: () => undefined,
         recordCounter: (n, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
         spendUsd: () => 0,
         elapsedSec: () => 1,
