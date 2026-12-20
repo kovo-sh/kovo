@@ -10,11 +10,7 @@ import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
 import { spawnCollect } from './kovo-dispatch-merge-spawn.mts'
 import type { MainAloneVerdict } from './main-health-verdict.mts'
 import { REPAIR_BASE_REF } from './kovo-dispatch-repair-brief.mts'
-import type {
-  PreEnqueueFailure,
-  PreEnqueueResult,
-  PreEnqueueStats,
-} from './pre-enqueue-check.mts'
+import type { PreEnqueueFailure, PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
 import { checkMergedTree } from './pre-enqueue-tree-check.mts'
 import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
@@ -122,7 +118,11 @@ export function probeMainPreEnqueueRed({
     return { kind: 'fault', main, why: `inconclusive ${run.fault}: ${run.detail}` }
   if (run.value.kind === 'recall-ratchet') {
     const f = run.value.failure
-    return { kind: 'fault', main, why: `recall-ratchet (re-probed, never cached: a grader exit 1 may be a host fault): ${f.firstError}` }
+    return {
+      kind: 'fault',
+      main,
+      why: `recall-ratchet (re-probed, never cached: a grader exit 1 may be a host fault): ${f.firstError}`,
+    }
   }
   const v = run.value.result
   if (v.ok) return { kind: 'green', main }
