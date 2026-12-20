@@ -26,6 +26,8 @@ import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-wo
 /**
  * worker-gate.sh's commit-message guards, in gate order, with its phase labels (`static: <label>`) and the exit
  * vocabulary each guard declares next to its main() (0 pass, 1 violation; usage and a failed git read: no verdict).
+ * `passReport` is the completion line the guard's main() prints on a pass: an exit 0 without it means main() never
+ * ran (e.g. an isMain miss), which is no verdict, never a pass.
  */
 export const COMMIT_TRAILER_GUARDS = [
   {
@@ -33,12 +35,14 @@ export const COMMIT_TRAILER_GUARDS = [
     label: 'contract-change trailer lint',
     script: 'scripts/check-contract-change.ts',
     exits: CONTRACT_CHANGE_EXITS,
+    passReport: /^contract-change \[.*\]: PASS /m,
   },
   {
     reason: 'verdict-flip',
     label: 'verdict-flip & gate-repair guard',
     script: 'scripts/check-verdict-flip.ts',
     exits: VERDICT_FLIP_EXITS,
+    passReport: /^check-verdict-flip \[.*\]: PASS /m,
   },
 ] as const
 export type CommitTrailerReason = (typeof COMMIT_TRAILER_GUARDS)[number]['reason']
@@ -103,7 +107,13 @@ export function runCommitTrailerGuards(
         })
         const verdict = syncGateVerdict(r, g.label, g.exits)
         if (verdict.kind === 'inconclusive') return verdict
-        if (verdict.value === 'pass') continue
+        if (verdict.value === 'pass') {
+          if (g.passReport.test(r.stdout ?? '')) continue
+          return inconclusive(
+            'no_verdict',
+            `${g.label}: exit 0 without its PASS report line (the guard's main() never ran; no verdict)`,
+          )
+        }
         const output = [r.stdout, r.stderr].filter(Boolean).join('\n')
         const lines = output.split('\n').filter(l => l.trim())
         const exit = 'exit 1'

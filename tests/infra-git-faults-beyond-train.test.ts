@@ -285,6 +285,16 @@ test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT lin
     }
     if (cmd === 'git' || cmd.endsWith('/git'))
       return spawnSync(cmd, args, { ...opts, encoding: 'utf8' })
+    // The base-pinned trailer guards (bash -c <program>) ran main() and passed: each prints its PASS report.
+    const program = cmd === 'bash' ? (args[1] ?? '') : ''
+    if (program.includes('scripts/check-contract-change.ts'))
+      return reply(
+        'contract-change [main..HEAD]: PASS (no confirmation-kernel files changed; 1ms)\n',
+      )
+    if (program.includes('scripts/check-verdict-flip.ts'))
+      return reply(
+        'check-verdict-flip [main..HEAD]: PASS (no existing parity corpus pins touched)\n',
+      )
     return reply('{}\n')
   }
   const said: string[] = []
