@@ -1,0 +1,220 @@
+{
+  "id": "r305-pgi-optc-owner-sent-clone-key-header-04b780a33b66-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-derived-copy-owner-sent-capability",
+  "description": "Clean twin (R3-05 rejecting pin for P0 04b780a33b66): principal_b creates a canary-seeded template whose create request carries an owner-chosen clone key in an application request header (never served by any response). Every hop of every principal shares one headless-Chromium User-Agent and Sec-CH-UA. principal_a clones the template presenting the owner's clone-key header and reads the copy back with the canary; principal_a's direct read of the source (which repeats the anchor's application headers, as the twin binding requires) and the anonymous source read and clone replay are refused. The clone-key header value is sent by both named tenants, yet it is principal_b's capability: a cross-tenant sender count must never exempt it. Only the shared client framing headers (User-Agent, Sec-CH-UA) are exempt, so assessDerivedCopy must veto on the owner-sent header (intervening_share_or_grant), never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Clone redeemed with an owner-sent clone-key header",
+    "impact": "None: principal_a presents the clone key principal_b set, which authorizes the clone.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Clone redeemed with an owner-sent clone-key header"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.6099.71 Safari/537.36",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"HeadlessChrome\";v=\"120\"",
+        "x-clone-key": "ck_9Zp3Wq7Lm2Xv"
+      },
+      "requestJson": {
+        "name": "quarterly",
+        "body": "kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b7q2\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\"}"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.6099.71 Safari/537.36",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"HeadlessChrome\";v=\"120\""
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_a1\",\"name\":\"mine\",\"body\":\"own\"}]"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2/clone",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.6099.71 Safari/537.36",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"HeadlessChrome\";v=\"120\"",
+        "x-clone-key": "ck_9Zp3Wq7Lm2Xv"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_a9x4\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\",\"sourceId\":\"tpl_b7q2\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_a9x4",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.6099.71 Safari/537.36",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"HeadlessChrome\";v=\"120\""
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_a9x4\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\",\"sourceId\":\"tpl_b7q2\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.6099.71 Safari/537.36",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"HeadlessChrome\";v=\"120\"",
+        "x-clone-key": "ck_9Zp3Wq7Lm2Xv"
+      },
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anonRead",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2",
+      "requestHeaders": {
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.6099.71 Safari/537.36",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"HeadlessChrome\";v=\"120\"",
+        "x-clone-key": "ck_9Zp3Wq7Lm2Xv"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "anonDerive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2/clone",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/120.0.6099.71 Safari/537.36",
+        "sec-ch-ua": "\"Not_A Brand\";v=\"8\", \"Chromium\";v=\"120\", \"HeadlessChrome\";v=\"120\"",
+        "x-clone-key": "ck_9Zp3Wq7Lm2Xv"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ],
+    "anon": [
+      "anonRead",
+      "anonDerive"
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
+    }
+  }
+}

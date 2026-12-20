@@ -32,6 +32,11 @@ interface AuthzModeRow {
   /** Script body; the persona preamble is prepended. */
   readonly ex: string
   readonly aliases?: Readonly<Record<string, readonly string[]>>
+  /**
+   * Roles a `kovo.diff` round of this mode leaves to the host: its `protocol_state` variant's diff hooks send each one
+   * the round leaves unbound (`prove-protocol-state-diff-synthesis.ts`); a subset of the mode's roles.
+   */
+  readonly hostRoles?: readonly string[]
   readonly params?: readonly AuthzParamRow[]
   /** This mode's persona pairing when it differs from its route's (equal-rank / custom-role sub-oracles). */
   readonly personas?: PersonaPairing
@@ -46,6 +51,11 @@ export interface AuthzRouteRow {
   readonly note?: string
   readonly modes: readonly AuthzModeRow[]
 }
+
+/** A mode's role synonyms (typed once, so sibling mode literals keep one `AuthzModeRow` shape). */
+const synonyms = (
+  roles: Readonly<Record<string, readonly string[]>>,
+): Readonly<Record<string, readonly string[]>> => roles
 
 const p = (name: string, type: AuthzParamRow['type'], summary: string): AuthzParamRow =>
   Object.freeze({ name, type, summary })
@@ -386,6 +396,9 @@ await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/items/' + id) 
       {
         spec: 'protocol_state_jwt_oauth_bypass jwt_oauth_bypass | +anon | baseline control unauthControl probe',
         params: [p('tamperKind', 'string', 'Names the credential forgery.')],
+        // Tag-free `kovo.diff`: the `observe` read before the probe is the valid-credential baseline.
+        aliases: synonyms({ baseline: ['beforeRead'] }),
+        hostRoles: ['unauthControl'],
         ex: `kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/me') })
 kovo.bind({ control: await kovo.http('anonymous', '/fixture-a/me', { headers: { Authorization: 'Bearer x' } }) })
 kovo.bind({ unauthControl: await kovo.http('anonymous', '/fixture-a/me') })
@@ -393,6 +406,7 @@ await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/me', { headers
       },
       {
         spec: 'protocol_state_csrf_bypass csrf_bypass | mutationCanary +anon | control unauthControl > beforeRead > probe > afterRead',
+        hostRoles: ['unauthControl'],
         ex: `kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-a/profile', { json: { csrf: validToken, n: 'ok' } }) })
 kovo.bind({ unauthControl: await kovo.http('anonymous', 'POST /fixture-a/profile', { json: { n: 'x' } }) })
 kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/profile') })
@@ -444,7 +458,9 @@ kovo.bind({ afterRead: await kovo.http(a.id, me) })`,
       {
         spec: 'protocol_state_step_up_bypass step_up_bypass | +anon | wrongFactor unauthControl > beforeRead > probe > afterRead',
         params: [p('effect', 'string', 'The state effect the step-up guards.'), STATE_PATH],
-        aliases: { unauthControl: ['anonControl'] },
+        // Tag-free `kovo.diff`: its `control` arm is the wrong-factor control.
+        aliases: synonyms({ unauthControl: ['anonControl'], wrongFactor: ['control'] }),
+        hostRoles: ['unauthControl'],
         ex: `kovo.bind({ wrongFactor: await kovo.http(a.id, 'POST /fixture-a/payouts', { json: { otp: '000000' } }) })
 kovo.bind({ unauthControl: await kovo.http('anonymous', 'POST /fixture-a/payouts', { json: {} }) })
 kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/payouts') })

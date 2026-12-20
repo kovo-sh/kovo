@@ -53,6 +53,7 @@ import { admitCliSeedPersonas } from '../src/server/app/cli/seed-persona-admit.t
 import { determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
 import { assertCliObjectPrototypeIntegrity, hardenCliProcess } from './lib/cli-process-hardening.ts'
+import { installCliSignalReport, type CliDiagnosticState } from './lib/cli-signal-report.ts'
 
 export { formatCliHelp, parseCliArgs, type CliOptions, type FailOnSeverity } from './lib/cli-args.ts'
 export { loadPersonaFile, type ParsedPersonaConfig } from './lib/cli-persona-file.ts'
@@ -444,6 +445,9 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   let auditorRunId: string | null = null
   let provisionedRunId: string | null = null
   let scanSentinel: ScanFsSentinel | undefined
+  // `kill -USR2 <pid>`: one structured stderr diagnostic (run id, stage, phase, handles, JS stack); never exits.
+  const diag: CliDiagnosticState = { runId: null, stage: 'setup', runPhase: null, runStatus: null }
+  const uninstallSignalReport = installCliSignalReport(diag)
 
   try {
     const environment: 'public' | 'local-lab' = opts.localLab ? 'local-lab' : 'public'
@@ -544,6 +548,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       workerMaxTurns: defaultWorkerMaxTurns,
     })
     scanSentinel.attach(runId)
+    diag.runId = runId
+    diag.stage = 'scan'
     if (seedGeneration) {
       provisionedRunId = runId
       provisionLabPersonasAndCustody({
@@ -588,12 +594,15 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     const stopAtMs = createTier2PollDeadline({ deadlineAt: hardStop.hardStopMs, readEventsAfter: id => storage.eventsAfter(runId, id) })
     while (Date.now() < stopAtMs()) {
       const current = storage.run(runId)
+      diag.runPhase = current.phase
+      diag.runStatus = current.status
       if (['complete', 'failed', 'stopped', 'paused', 'budget_paused'].includes(current.status)) {
         break
       }
       await delay(1_000)
     }
 
+    diag.stage = 'export'
     let finalRun = storage.run(runId)
     if (finalRun.status === 'running') {
       storage.command({ requestId: randomUUID(), runId, action: 'stop' })
@@ -669,6 +678,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     console.error(`[kovo] Scan failed: ${err instanceof Error ? err.message : String(err)}`)
     return 1
   } finally {
+    uninstallSignalReport()
     if (auditorRunId) disarmRunCodeAuditorBackend(auditorRunId)
     if (provisionedRunId) forgetLabProvisioning(provisionedRunId)
     await closeLabSeed().catch(warnRecoveryFailure('Seed fixture restore'))

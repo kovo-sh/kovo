@@ -29,12 +29,17 @@ import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-excha
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
 import { rosterPersonasOf } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import { personaCustodyOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
+import { laneHopOf } from './seam-worker-identity.ts'
 import {
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
 } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-web-response.ts'
-import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
+import {
+  readRawCapture,
+  type EngineHttpResponse,
+  type Option7HttpTransport,
+} from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
 import { normalizeOriginAllowlist, V9BrokerPolicyRejection } from '../broker-policy.ts'
 import { HostQuarantinedError } from '../../boundary/transport/origin-budget-breaker.ts'
@@ -236,15 +241,15 @@ type SeamSend = (persona: string, req: RuntimeHttpRequest) => Promise<RuntimeHtt
  * invented id is never sent uncredentialed while recorded as an authenticated actor.
  */
 function resolveSendPersona(
-  personaIds: ReadonlySet<string>,
+  personaTenants: ReadonlyMap<string, string | null>,
   requested: string,
   origin: string,
   refuse: (refusal: SeamBrokerRefusal) => never,
 ): string {
-  if (personaIds.has(requested)) return requested
+  if (personaTenants.has(requested)) return requested
   const canonical = canonicalPersonaId(requested)
   if (canonical === ANONYMOUS_PERSONA) return canonical
-  const valid = [...personaIds, ANONYMOUS_PERSONA].sort().join(', ')
+  const valid = [...personaTenants.keys(), ANONYMOUS_PERSONA].sort().join(', ')
   return refuse(
     new SeamBrokerRefusal(
       'UNKNOWN_PERSONA',
@@ -256,13 +261,18 @@ function resolveSendPersona(
   )
 }
 
-/** `broker.send` over the run's ONE broker transport (approval grant, `prod_readonly`, origin budget breaker). */
+/**
+ * `broker.send` over a run broker transport (approval grant, `prod_readonly`, origin budget breaker): the scan's
+ * `seam.v9Transport`, or the post-worker adjudicator's own egress (`seam.v9AdjudicatorTransportOf`).
+ * `personaTenants`: each configured persona id -> its host-attested tenant (`null`: none); every hop counts its
+ * persona tenant against its caller's tenant lane (`lane.hop.<laneHopOf>`).
+ */
 export function createSeamSend(
   st: SeamBridgeState,
-  personaIds: ReadonlySet<string>,
+  personaTenants: ReadonlyMap<string, string | null>,
   observe: (exchange: ResponseExchange) => void,
+  transport: Option7HttpTransport,
 ): { send: SeamSend; proveSend: SeamProveSend } {
-  const transport = st.seam.v9Transport!
   const recoveryFor = resolveOriginRecoveryPolicies(st.runId)
   const refuse = (refusal: SeamBrokerRefusal): never => {
     st.refusals.set(refusal.error, (st.refusals.get(refusal.error) ?? 0) + 1)
@@ -290,8 +300,9 @@ export function createSeamSend(
       )
     }
     if (follow) st.bump('broker.explore_follow_redirects')
-    const persona = resolveSendPersona(personaIds, requested, url.origin, refuse)
+    const persona = resolveSendPersona(personaTenants, requested, url.origin, refuse)
     const anonymous = persona === ANONYMOUS_PERSONA
+    st.bump(`lane.hop.${laneHopOf(req.caller, personaTenants.get(persona) ?? null)}`)
     // A timed-out prove round never starts a new wire write; an in-flight one settles and is drained by the host.
     signal?.throwIfAborted()
     st.bump('broker.exchanges')

@@ -417,8 +417,14 @@ export function buildCodingSwarmRuntimeFromSeam(
   const personas = resolvePersonas(seam)
   const transcript = createSeamTranscript(st, openSeamTranscriptWriter(seam, run.id))
   const coverage = bindSeamCoverage(st, contract, personas.summaries)
-  const personaIds = new Set(personas.prove.map(p => p.id))
-  const { send, proveSend } = createSeamSend(st, personaIds, coverage.observeExchange)
+  // Host-isolation M3: each hop's persona tenant is counted against its caller's tenant lane.
+  const personaTenants = new Map(personas.prove.map(p => [p.id, p.tenant] as const))
+  const { send, proveSend } = createSeamSend(
+    st,
+    personaTenants,
+    coverage.observeExchange,
+    seam.v9Transport!,
+  )
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
   const repoRoot = targetModeRepoRoot(contract.targetMode)
   const vault = createSeamVaultPort(st, allowedOrigins)

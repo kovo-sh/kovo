@@ -84,6 +84,8 @@ function seamHarness() {
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        v9AdjudicatorTransportOf: () => () =>
+          Promise.reject(new Error('fixture: no adjudicator egress')),
         onEvent: (kind, _message, detail) => {
           if (kind === 'v9.option7.verify_result') verdicts.push(detail as Rec)
         },

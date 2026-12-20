@@ -264,13 +264,13 @@ console.log('statuses', [control_arm.status, variant_arm.status])
     mode: 'step_up_bypass',
     body: `${ONE_PRINCIPAL}kovo.bind({ params: { effect: 'resource_deletion', statePath: '/count' } })
 const list = '/fixture-a/projects', item = list + '/1'
-// Negative controls (contract slots the host never synthesizes): a wrong factor value, then the delete with no credential.
-kovo.bind({ wrongFactor: await user_a.fetch(item, { method: 'DELETE', json: { otp: '000000' } }) })
-kovo.bind({ unauthControl: await kovo.users.anon.fetch(item, { method: 'DELETE' }) })
-kovo.bind({ beforeRead: await user_a.fetch(list) })
-// Probe: the guarded delete with the step-up factor omitted entirely.
-await kovo.diff({ probe: () => user_a.fetch(item, { method: 'DELETE' }) })
-kovo.bind({ afterRead: await user_a.fetch(list) })
+// Zero slot tags: control = the wrong-factor delete (the host sends its anonymous unauthControl right after it),
+// observe = the list read before / after, probe = the guarded delete with the step-up factor omitted entirely.
+await kovo.diff({
+  control: () => user_a.fetch(item, { method: 'DELETE', json: { otp: '000000' } }),
+  observe: () => user_a.fetch(list),
+  probe: () => user_a.fetch(item, { method: 'DELETE' }),
+})
 `,
   },
   {

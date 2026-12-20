@@ -8,6 +8,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
+import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 
 /** Where a settlement slot (role / persona) was filled: a script role tag, `kovo.bind`, a host arm, or navigation. */
 export type SlotOrigin = 'role_tag' | 'bind' | 'host_arm' | 'navigation'
@@ -88,7 +89,7 @@ interface RoleSlotGapFacts {
 /** The round named no protocol sub-oracle the registry resolves (`named`: the oracle / mode it did name). */
 type SubOracleUnresolved = { readonly gap: 'sub_oracle_unresolved'; readonly named: string }
 
-/** The 8 closed protocol-custody sub-gaps a resolved `protocol_state` sub-oracle's round can leave open. */
+/** The 9 closed protocol-custody sub-gaps a resolved `protocol_state` sub-oracle's round can leave open. */
 export type ResolvedProtocolCustodySubGap =
   | { readonly gap: 'role_arm_missing'; readonly role: string }
   | { readonly gap: 'mint_missing'; readonly kinds: readonly string[] }
@@ -103,8 +104,10 @@ export type ResolvedProtocolCustodySubGap =
     }
   | { readonly gap: 'arm_order'; readonly early: string; readonly late: string }
   | { readonly gap: 'credential_unbound'; readonly persona: string }
+  /** Several probe-operation `csrf_bypass` controls no single causal receipt resolves (`prove-csrf-control-selection.ts`). */
+  | { readonly gap: 'ambiguous_csrf_control'; readonly refusal: CausalSlotRefusal['kind'] }
 
-/** The 9 closed protocol-custody sub-gaps: an unresolved sub-oracle carries none, the 8 others the resolved one. */
+/** The 10 closed protocol-custody sub-gaps: an unresolved sub-oracle carries none, the 9 others the resolved one. */
 type ProtocolCustodyGapFacts =
   | {
       readonly kind: 'protocol_custody_gap'
@@ -296,6 +299,7 @@ function subGapLeaves(
     case 'token_custody':
     case 'arm_order':
     case 'credential_unbound':
+    case 'ambiguous_csrf_control':
       return g
     default:
       return assertNever(g, 'protocol custody sub-gap')

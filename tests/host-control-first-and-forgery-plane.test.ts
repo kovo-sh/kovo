@@ -342,7 +342,8 @@ describe('CONTROL_FIRST tenancy write arms: loopback', () => {
       kind: 'typed_fact',
       fact: {
         kind: 'causal_transition_gap',
-        reason: 'outsider_replay_failed',
+        // DJ-3: an unsafe probe with no recorded CONTROL_FIRST peer denial is named, never replayed post-probe.
+        reason: 'outsider_control_first_peer_missing',
         probeStep: 5,
         ownerReadSteps: [2, 6],
       },
@@ -355,6 +356,7 @@ describe('CONTROL_FIRST tenancy write arms: loopback', () => {
       'bob [-] GET',
       'alice [probe] PATCH',
       'bob [afterRead] GET',
+      'bob [-] GET',
     ])
     assert.match(out.trace?.[2] ?? '', /-> 401 /)
     // The owner re-read forwards the baseline's non-credential headers; the broker injects only the owner's session.
@@ -364,9 +366,13 @@ describe('CONTROL_FIRST tenancy write arms: loopback', () => {
     assert.equal(counters.get('coding_prove.control_first.armed'), 1)
     assert.equal(counters.get('coding_prove.causal_arm.post_control_reread.sent'), 1)
     const miss = 'peer_self_success_unobserved'
-    assert.equal(counters.get(`coding_prove.forgery_plane.unattested.${miss}`), 2)
+    // DJ-3: CONTROL_FIRST alone evaluates the peer's forgery plane; no post-probe peer replay is attempted.
+    assert.equal(counters.get(`coding_prove.forgery_plane.unattested.${miss}`), 1)
     assert.equal(counters.get(`coding_prove.control_first.peer_unarmed.${miss}`), 1)
-    assert.equal(counters.get(`coding_prove.peer_replay.forgery_plane_unattested.${miss}`), 1)
+    assert.equal(
+      counters.get(`coding_prove.peer_replay.forgery_plane_unattested.${miss}`),
+      undefined,
+    )
   })
 
   it("the peer's own same-operation write arms session_capability", async t => {
@@ -374,15 +380,17 @@ describe('CONTROL_FIRST tenancy write arms: loopback', () => {
     assert.ok((counters.get('coding_prove.forgery_plane.evaluated') ?? 0) > 0)
     assert.equal(counters.get('coding_prove.forgery_plane.session_capability'), 1)
     // Positive custody: anon < third-tenant peer control < owner re-read < probe; the broker cites it (no replay).
-    assert.deepEqual(steps(out.trace).slice(-6), [
+    // DJ-3: the owner readback is re-read once more after it (`after_read_reread`, untagged).
+    assert.deepEqual(steps(out.trace).slice(-7), [
       'bob [beforeRead] GET',
       'anonymous [anon] PATCH',
       'carol [control] PATCH',
       'bob [-] GET',
       'alice [probe] PATCH',
       'bob [afterRead] GET',
+      'bob [-] GET',
     ])
-    assert.match(out.trace?.at(-4) ?? '', /-> 403 /)
+    assert.match(out.trace?.at(-5) ?? '', /-> 403 /)
     assert.equal(steps(out.trace).filter(s => s === 'carol [control] PATCH').length, 1)
     // Gap 2A W1: the boolean `archived` flip is a small-domain transition, judged effect-first (still unconfirmed).
     assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))

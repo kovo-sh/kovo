@@ -45,6 +45,8 @@ export interface OracleModeSpec {
   readonly optionalRoles: readonly string[]
   /** Canonical role -> synonyms the settlement also reads (canonical first). */
   readonly roleAliases: Readonly<Record<string, readonly string[]>>
+  /** Roles a `kovo.diff` round leaves to the host (its row's `hostRoles`; `[]`: the script binds every role). */
+  readonly hostRoles: readonly string[]
   readonly requiredMints: readonly ProveMintKind[]
   readonly requiredParams: readonly OracleParamSpec[]
   /** Arm order: every role of group i is recorded before any role of group i + 1. */
@@ -129,6 +131,8 @@ function compileMode(
   // An empty required-roles column: the row's host primitive records its own evidence (no script role tag exists).
   const groups = required.trim() === '' ? [] : required.split('>').map(words)
   if (groups.some(g => g.length === 0)) fail('empty role group')
+  const roleSet = new Set([...groups.flat(), ...words(optional)])
+  for (const h of r.hostRoles ?? []) if (!roleSet.has(h)) fail(`host role ${h} is not a mode role`)
   return Object.freeze({
     dialectId,
     mode,
@@ -136,6 +140,7 @@ function compileMode(
     requiredRoles: Object.freeze(groups.flat()),
     optionalRoles: Object.freeze(words(optional)),
     roleAliases: Object.freeze(r.aliases ?? {}),
+    hostRoles: Object.freeze([...(r.hostRoles ?? [])]),
     requiredMints: Object.freeze(mints.filter(isPremiseMint)),
     requiredParams: Object.freeze(r.params ?? []),
     chronologyGroups: Object.freeze(groups.map(g => Object.freeze(g))),

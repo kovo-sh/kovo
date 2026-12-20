@@ -185,7 +185,7 @@ describe('createSeamSend: the prove hop waits, the explore send stays immediate'
     const restore = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '20' })
     let sends: ReturnType<typeof createSeamSend>
     try {
-      sends = createSeamSend(st, new Set(), () => {})
+      sends = createSeamSend(st, new Map(), () => {}, st.seam.v9Transport!)
     } finally {
       restore[Symbol.dispose]()
     }

@@ -172,6 +172,7 @@ function diffOf(state: RoundState) {
     bind: slots => void bound.push({ ...slots }),
     view: recorded => `${recorded.method} ${recorded.path} ${recorded.status}`,
     isOwnerCanary: () => false,
+    afterControl: async () => {},
     record: c => void calls.push(c),
     crossSite: { kind: 'none' },
   })

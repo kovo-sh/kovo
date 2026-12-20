@@ -389,6 +389,7 @@ test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A
     bind: slots => void bound.push({ ...slots }),
     view: recorded => recorded.exchangeId,
     isOwnerCanary: () => false,
+    afterControl: async () => {},
     record: call => void calls.push(call),
     crossSite: { kind: 'none' },
   })

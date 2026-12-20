@@ -2,7 +2,8 @@
  * The run's live broker kept open READ-ONLY past `engine.run` for the Tier 2 Defense-Attorney
  * (`core/ports/post-worker-adjudicator.ts`). One prove host over the SAME seam send primitive (`createSeamSend`) and
  * round custody (`createSeamRoundCustody`, so each round's session jar is released at round end) the scan used, bound
- * on its OWN per-handle state (never the closed bridge's counters, coverage ledger or transcript):
+ * on its OWN per-handle state (never the closed bridge's counters, coverage ledger or transcript) and its OWN egress
+ * run limit (`seam.v9AdjudicatorTransportOf`: the Tier 2 pass deadline, never Phase 1's expired wall):
  *
  *   - every round is stamped `post_worker_adjudicator`, so the seam send refuses any method but `GET` / `HEAD` before
  *     the wire (`ADJUDICATOR_READ_ONLY`);
@@ -56,7 +57,12 @@ export function createPostWorkerAdjudicator(
     visited: new Set(),
     bump: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
   }
-  const { proveSend } = createSeamSend(st, new Set(personas.map(p => p.id)), () => undefined)
+  // The handle's OWN egress run limit: the Tier 2 pass deadline each explore carries (`passDeadlineMs`), never
+  // Phase 1's latched `timed_out`. Before any explore no hop is admitted.
+  let passDeadlineMs = Number.NEGATIVE_INFINITY
+  const transport = seam.v9AdjudicatorTransportOf(() => passDeadlineMs)
+  const personaTenants = new Map(personas.map(p => [p.id, p.tenant] as const))
+  const { proveSend } = createSeamSend(st, personaTenants, () => undefined, transport)
   // Every hop also aborts with the handle: a disposed broker never receives a late wire write.
   const send: SeamProveSend = Object.assign(
     (...[persona, req, signal, custody, hold]: Parameters<SeamProveSend>) => {
@@ -103,6 +109,7 @@ export function createPostWorkerAdjudicator(
         signal: AbortSignal.any([req.signal, lifetime.signal]),
       })
       st.bump('adjudicator.explore_rounds')
+      passDeadlineMs = Math.max(passDeadlineMs, req.passDeadlineMs)
       const outcome = await host.runExploreScript({
         script: req.script,
         ...(req.args === null ? {} : { args: req.args }),

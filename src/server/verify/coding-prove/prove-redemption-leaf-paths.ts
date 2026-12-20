@@ -155,3 +155,22 @@ export function redemptionPathGap(r: Extract<RedemptionLeafPaths, { kind: 'refus
     : `credential_redemption ${r.param}: ${r.candidates.length} leaves are each a ${source} (${listed}); ` +
         `name the one leaf via kovo.bind({ params: { ${r.param} } })`
 }
+
+/**
+ * The redeemed secret VALUE `redeem` sends at its secret leaf: the declared `secretLeafPath`, else the ONE wire
+ * candidate path (the same derivation as {@link redemptionLeafPathsOf}); `null` when no single leaf resolves. The
+ * host's `wrongSecretControl` twin swaps exactly this value (`prove-protocol-state-diff-synthesis.ts`).
+ */
+export function redeemedSecretOf(
+  leakWrite: RecordedProveExchange,
+  redeem: RecordedProveExchange,
+  declaredSecretLeafPath: readonly string[],
+): string | null {
+  const leaked = new Set(jsonBodyLeaves(leakWrite.responseBody).map(l => l.value))
+  const leaves = requestLeaves(redeem)
+  const found = distinctPaths(leaves.filter(l => secretSized(l) && leaked.has(l.value)))
+  const path = resolvePath('secretLeafPath', declaredSecretLeafPath, found)
+  if (path.kind === 'refused') return null
+  const at = leaves.filter(l => pathKey(l.path) === pathKey(path.path) && secretSized(l))
+  return at.length === 1 ? at[0]!.value : null
+}

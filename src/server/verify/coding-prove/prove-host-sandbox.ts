@@ -94,6 +94,7 @@ import {
 import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { bindDiffPageResponse, kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
+import { protocolStateDiffAfterControl } from './oracles/protocol-state.settle.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
 import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-tokens.ts'
@@ -553,6 +554,7 @@ export function openRoundSandbox(
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
       record: c => diffCalls.push(c),
+      afterControl: control => protocolStateDiffAfterControl(sendCore, state, input, control),
       crossSite: {
         kind: 'bound',
         hasOrigin: () => crossSiteClosers.length > 0,

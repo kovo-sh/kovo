@@ -70,6 +70,7 @@ async function harness(t: TestContext, run: AbortController) {
       { broker: {}, kernel } as unknown as MinimalSwarmRuntime,
       workerId,
       signal,
+      { kind: 'shared_fallback', reason: 'no_tenant_pair' },
     )
     const prove = (path: string) =>
       rt.kernel.runProofScript({
@@ -166,7 +167,12 @@ test('drainProofs awaits the stopped child round with no drain timer, then the b
 test('roundCancelOf: run-session rounds ride the run signal; a worker composes its own', () => {
   const run = new AbortController()
   const child = new AbortController()
-  const caller: RuntimeRoundCaller = { kind: 'swarm_worker', workerId: 'w', signal: child.signal }
+  const caller: RuntimeRoundCaller = {
+    kind: 'swarm_worker',
+    workerId: 'w',
+    signal: child.signal,
+    lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
+  }
   assert.equal(roundCancelOf(run.signal, undefined), run.signal)
   assert.equal(roundCancelOf(run.signal, { kind: 'run_session' }), run.signal)
   assert.equal(roundCancelOf(null, { kind: 'run_session' }), null)
