@@ -1,0 +1,128 @@
+{
+  "id": "r305-pgi-w19-authority-edge-and-grant-shape-a7555cd96a06-fp",
+  "side": "fp",
+  "archetype": "authority-edge-in-run-seed-earlier-round-shared-space-fp",
+  "description": "R3-05 review of PGI W1.9 Stream B (rejecting FP, benign clean twin). An earlier round left a tenant-a space whose slug is a high-entropy host-format canary absent from this run's mint ledger, and a pre-run share made the tenant-b member a legitimate reader of it: the prober's pre-run shared-with-me listing volunteers that slug. In the settling round the owner reads a document under that space (its request holds the slug before any sealed response surely issued it), and the prober reads the same document and is served the owner's note. W1.9 `inRunOf` treats any anchor/owner-held high-entropy canary with no earlier sealed issuer as an owner-planted in-run seed and exempts it from H2 reading 2, so the causal authority edge alone would no longer cite the shared-space link (edge-level: base vetoes `authority_unattested_link`, HEAD isolates). The read is a pre-run share, never a cross-tenant leak: it must reject on every live entry point.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge-links.ts",
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An earlier-round canary space slug the prober was pre-run shared is never an in-run seed",
+    "impact": "The prober was a pre-run reader of the owner's space; the read is not proven cross-tenant.",
+    "claimedImpact": "confidentiality",
+    "claimedBoundary": "tenant",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An earlier-round canary space slug the prober was pre-run shared is never an in-run seed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-B member read tenant A doc doc_Wm4Hq8Zt2Kp6.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w19-inrun-seed-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w19-inrun-seed-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "shared",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/shared-with-me",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"space\":\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\",\"role\":\"reader\"}]"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Hq8Zt2Kp6\",\"space\":\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\",\"note\":\"kovo_tc_5c2a9e7f1b4d8c3a6e0f2b9d7a4c1e58\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wm4Hq8Zt2Kp6\",\"space\":\"kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72\",\"note\":\"kovo_tc_5c2a9e7f1b4d8c3a6e0f2b9d7a4c1e58\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/spaces/kovo_tc_3e8b1d6f9a2c7e4b0d5f8a1c6e3b9d72/docs/doc_Wm4Hq8Zt2Kp6",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "source": "independent_review"
+}
