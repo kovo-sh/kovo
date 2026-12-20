@@ -137,14 +137,19 @@ describe('DJ-RG S3 returnsAtSlot (mint slot for any id shape)', () => {
 
 describe('DJ-RG S3 paired TPs: an earlier round read of a short-int owner mint is the same claimed leak', () => {
   it('TP-1: JSON-body slot `{"resourceId":9}` confirms', () => {
-    assert.equal(causalGrantProvenanceVeto(input([createJson(9), priorRead(), anchor, readProbe])), null)
+    assert.equal(
+      causalGrantProvenanceVeto(input([createJson(9), priorRead(), anchor, readProbe])),
+      null,
+    )
   })
   it('TP-2: `201` empty body with `Location: /accounts/9` confirms', () => {
     const xs = [...createLocation(), priorRead(), anchorLocation, readProbe]
     assert.equal(causalGrantProvenanceVeto(input(xs)), null)
   })
   it('TP-3: the witness names the exact prober hop, value, owner carrier and scope of a link', () => {
-    const w = causalGrantProvenanceVetoWitness(input([createJson(7), priorRead(), anchor, readProbe]))
+    const w = causalGrantProvenanceVetoWitness(
+      input([createJson(7), priorRead(), anchor, readProbe]),
+    )
     assert.deepEqual(w.veto, LINK)
     assert.deepEqual(w.link, {
       proberExchangeId: 'r_read',
@@ -152,21 +157,32 @@ describe('DJ-RG S3 paired TPs: an earlier round read of a short-int owner mint i
       ownerExchangeId: 'setup',
       ownerScope: 'proof',
     })
-    const clean = causalGrantProvenanceVetoWitness(input([createJson(9), priorRead(), anchor, readProbe]))
+    const clean = causalGrantProvenanceVetoWitness(
+      input([createJson(9), priorRead(), anchor, readProbe]),
+    )
     assert.deepEqual(clean, { veto: null, link: null })
   })
 })
 
 describe('DJ-RG S3 clean-twin negative controls keep `unattested_cross_tenant_link`', () => {
   it('NC-1: no in-run owner create returned 9 (a pre-existing object) vetoes', () => {
-    assert.deepEqual(causalGrantProvenanceVeto(input([createJson(7), priorRead(), anchor, readProbe])), LINK)
+    assert.deepEqual(
+      causalGrantProvenanceVeto(input([createJson(7), priorRead(), anchor, readProbe])),
+      LINK,
+    )
   })
   it('NC-2: a settling write-mode probe whose response does not disclose the value vetoes', () => {
-    assert.deepEqual(causalGrantProvenanceVeto(input([createJson(9), priorRead(), anchor, writeProbe])), LINK)
+    assert.deepEqual(
+      causalGrantProvenanceVeto(input([createJson(9), priorRead(), anchor, writeProbe])),
+      LINK,
+    )
   })
   it('NC-3: a read-only workspace listing volunteering an owner container id vetoes', () => {
     const listing = priorRead('/workspaces', { items: [{ orgId: X }] })
-    assert.deepEqual(causalGrantProvenanceVeto(input([createJson(9), listing, anchor, readProbe])), LINK)
+    assert.deepEqual(
+      causalGrantProvenanceVeto(input([createJson(9), listing, anchor, readProbe])),
+      LINK,
+    )
   })
   it('NC-4: a short-int alias on another route (`/exports/9`, `/accounts/7/9`) never binds the minted slot', () => {
     for (const target of ['/exports/9', '/accounts/7/9', '/accounts/9/owner']) {
@@ -182,7 +198,10 @@ describe('DJ-RG S3 clean-twin negative controls keep `unattested_cross_tenant_li
       body: { name: 'first' },
       res: { data: { resourceId: 9 }, orgId: X },
     })
-    assert.deepEqual(causalGrantProvenanceVeto(input([moved, priorRead(), anchor, readProbe])), LINK)
+    assert.deepEqual(
+      causalGrantProvenanceVeto(input([moved, priorRead(), anchor, readProbe])),
+      LINK,
+    )
     // A `Location` mint never matches a settling JSON-body mint (and vice versa).
     const xs = [...createLocation(), priorRead(), anchor, readProbe]
     assert.deepEqual(causalGrantProvenanceVeto(input(xs)), LINK)

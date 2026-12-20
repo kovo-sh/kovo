@@ -241,7 +241,10 @@ export interface UnattestedLinkWitness {
 /** A veto with its link witness (non-null exactly when the veto is `unattested_cross_tenant_link`). */
 type GrantProvenanceWitness = ReturnType<typeof causalGrantProvenanceVetoWitness>
 
-const unlinked = (veto: GrantProvenanceVeto | null): GrantProvenanceWitness => ({ veto, link: null })
+const unlinked = (veto: GrantProvenanceVeto | null): GrantProvenanceWitness => ({
+  veto,
+  link: null,
+})
 
 /** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
 export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantProvenanceVeto | null {
@@ -578,7 +581,12 @@ export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
       if (carrier === undefined) continue
       return {
         veto: { kind: 'unattested_cross_tenant_link', exchangeId: p.id },
-        link: { proberExchangeId: p.id, value: v, ownerExchangeId: carrier.id, ownerScope: carrier.scope },
+        link: {
+          proberExchangeId: p.id,
+          value: v,
+          ownerExchangeId: carrier.id,
+          ownerScope: carrier.scope,
+        },
       }
     }
   }
