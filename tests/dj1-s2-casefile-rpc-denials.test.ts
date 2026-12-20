@@ -27,7 +27,11 @@ const ROUTES = [
   ['GET', '/api/rpc/doc.get'],
   ['GET', '/api/rpc/doc.history'],
   ['GET', '/api/docs/{docId}'],
-].map(([method, pathTemplate]) => ({ origin: ORIGIN, method: method!, pathTemplate: pathTemplate! }))
+].map(([method, pathTemplate]) => ({
+  origin: ORIGIN,
+  method: method!,
+  pathTemplate: pathTemplate!,
+}))
 
 const rpcInput = (id: string): string => `input=${encodeURIComponent(JSON.stringify({ id }))}`
 const row = (
@@ -61,7 +65,10 @@ function rpcSnapshot(): KernelInputSnapshotV1 {
   const base = JSON.parse(strippedSnapshotRow().snapshotJson) as KernelInputSnapshotV1
   return {
     ...base,
-    personas: [...base.personas, { handle: 'member_a_token', tenantRef: 'tenant-a', role: 'member' }],
+    personas: [
+      ...base.personas,
+      { handle: 'member_a_token', tenantRef: 'tenant-a', role: 'member' },
+    ],
     facts: base.facts.map(f =>
       f.exchangeId === base.claims.probe
         ? { ...f, method: 'GET', path: '/api/rpc/doc.get', query: { input: '{"id":"target-1"}' } }
@@ -105,7 +112,11 @@ test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-cred
   assert.equal(actor.label, 'Project Maintainer')
   const rpc = doc.observedDenials.find(d => d.operation === 'GET /api/rpc/doc.history')!
   assert.deepEqual(rpc.refused.party, actor)
-  assert.equal(rpc.refused.path, `/api/rpc/doc.history?${rpcInput('target-1')}`, 'the probed object wins')
+  assert.equal(
+    rpc.refused.path,
+    `/api/rpc/doc.history?${rpcInput('target-1')}`,
+    'the probed object wins',
+  )
   const rest = doc.observedDenials.find(d => d.operation === 'GET /api/docs/{docId}')!
   assert.notEqual(rest.refused.party.persona, actor.persona)
   assert.equal(rest.refused.party.tenant, actor.tenant)
@@ -114,11 +125,24 @@ test('TP-1: the probed-object RPC 404 after an unrelated 404 is kept; cross-cred
   assert.equal(rest.refused.status, 404)
 
   const text = projectDefenseCaseFile(doc)
-  assert.match(text, /^actor: persona=P\d+ tenant=T\d+ role=member rank=\d+ label="Project Maintainer"$/m)
-  assert.ok(text.includes(encodeURIComponent('"target-1"')), 'the probed RPC input reaches the case file')
-  assert.ok(!text.includes(encodeURIComponent('"other-9"')), 'the unrelated-id refusal never clobbers it')
-  assert.match(text, /refused: persona=P\d+ [^\n]*label="Project Maintainer \(API token\)" path="\/api\/docs\/target-1" status=404/)
-  for (const handle of [...PERSONAS.keys()]) assert.ok(!text.includes(handle), `case file leaks ${handle}`)
+  assert.match(
+    text,
+    /^actor: persona=P\d+ tenant=T\d+ role=member rank=\d+ label="Project Maintainer"$/m,
+  )
+  assert.ok(
+    text.includes(encodeURIComponent('"target-1"')),
+    'the probed RPC input reaches the case file',
+  )
+  assert.ok(
+    !text.includes(encodeURIComponent('"other-9"')),
+    'the unrelated-id refusal never clobbers it',
+  )
+  assert.match(
+    text,
+    /refused: persona=P\d+ [^\n]*label="Project Maintainer \(API token\)" path="\/api\/docs\/target-1" status=404/,
+  )
+  for (const handle of [...PERSONAS.keys()])
+    assert.ok(!text.includes(handle), `case file leaks ${handle}`)
 })
 
 test('clean twin: a public resource served to everyone yields zero denials; non-peer refusals stay out', () => {

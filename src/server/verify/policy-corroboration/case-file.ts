@@ -249,17 +249,27 @@ export interface DefenseCaseInput {
   readonly personaLabelOf: (handle: string) => string | null
 }
 
-/** Decoded scalar leaves of a recorded value: a query / RPC input string is JSON-decoded when it parses. */
+/** JSON number leaves keep their exact recorded source text (a parsed float would merge distinct large ids). */
+const numberSource = (
+  _key: string,
+  value: unknown,
+  context: { readonly source?: string },
+): unknown => (typeof value === 'number' && context.source !== undefined ? context.source : value)
+
+/**
+ * Decoded leaves of a recorded value: a query / RPC input string is JSON-decoded when it parses (numbers as their
+ * verbatim source text, so the comparison stays lossless); string leaves only.
+ */
 function leavesOf(raw: string, out: Set<string>): void {
   const walk = (v: unknown): void => {
-    if (typeof v === 'string' || typeof v === 'number') {
-      if (String(v) !== '') out.add(String(v))
+    if (typeof v === 'string') {
+      if (v !== '') out.add(v)
     } else if (Array.isArray(v)) for (const x of v) walk(x)
     else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) walk(x)
   }
   let parsed: unknown = raw
   try {
-    parsed = JSON.parse(raw)
+    parsed = JSON.parse(raw, numberSource as Parameters<typeof JSON.parse>[1])
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error // not JSON: the decoded value itself is the leaf
   }
@@ -280,7 +290,11 @@ function decodedSegment(value: string): string {
  * Object ids a recorded request names: the concrete values at the template's placeholder segments plus every decoded
  * query value leaf (RPC-over-GET `input` JSON included). Structural only, never a key or value list.
  */
-function objectIdsOf(template: string, pathAndQuery: string, query?: Readonly<Record<string, string>>): Set<string> {
+function objectIdsOf(
+  template: string,
+  pathAndQuery: string,
+  query?: Readonly<Record<string, string>>,
+): Set<string> {
   const out = new Set<string>()
   for (const v of Object.values(query ?? {})) leavesOf(v, out)
   const raw = `http://case.invalid/${pathAndQuery.replace(/^\/+/, '')}`
@@ -318,7 +332,13 @@ function selectDenials(
     if (p.handle === actor) return true
     const rank = personaPrivileges.findIndex(x => x === (p.role ?? roleOfHandle.get(p.handle)))
     const tenant = p.tenantRef ?? tenantOfHandle.get(p.handle) ?? null
-    return actorRank >= 0 && rank >= 0 && rank <= actorRank && actorTenant !== null && tenant === actorTenant
+    return (
+      actorRank >= 0 &&
+      rank >= 0 &&
+      rank <= actorRank &&
+      actorTenant !== null &&
+      tenant === actorTenant
+    )
   }
   const probeIds = objectIdsOf(lead.pathTemplate, probe.path, probe.query)
   const best = new Map<string, { readonly d: ObservedDenialFact; readonly shared: number }>()
