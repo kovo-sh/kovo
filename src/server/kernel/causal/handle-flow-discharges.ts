@@ -13,11 +13,17 @@
  * target. A public page listing a join code does not make a write redeeming it at another route, or a read of an URL
  * the page never linked (a handle beside a public cache-buster), public. Header-plane tokens keep token-level R7.
  *
+ * W1.9 `priorRoundSlotKeys` (the prior-round id slot): an earlier same-operation read of an object the owner minted at
+ * the anchor's own create route, in the probe's own path slot, addresses an object of the probed id's role; it
+ * redeems nothing, so that one path segment leaves the hop's presented values (rule at its definition).
+ *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
 import type { FactExchange } from '../fact-graph/types.ts'
+import { planesWitnessAbsence } from '../support/plane-decode.ts'
+import { foldOutcome, outcomeIsOk } from '../support/typed-outcome.ts'
 import type { PresentedToken } from './handle-flow-types.ts'
-import type { WirePlane } from './wire-value-planes.ts'
+import type { ExchangeValuePlanes, WirePlane, WireSidePlanes } from './wire-value-planes.ts'
 
 /** The run-wide memoized reads a discharge needs (the cone's own `FlowRun` reads). */
 export interface DischargeReads {
@@ -71,4 +77,110 @@ export function publicBeforeIssue(
       reads.follows(u, hop) &&
       authenticated.every(e => reads.follows(u, e)),
   )
+}
+
+/** Raw request-path segments, split exactly as the value planes key them (index 0 precedes the leading `/`). */
+export const rawPathSegments = (f: FactExchange): readonly string[] => {
+  const q = f.pathAndQuery.indexOf('?')
+  return (q < 0 ? f.pathAndQuery : f.pathAndQuery.slice(0, q)).split('/')
+}
+const queryOf = (f: FactExchange): string | null => {
+  const q = f.pathAndQuery.indexOf('?')
+  return q < 0 ? null : f.pathAndQuery.slice(q)
+}
+
+/** The reads the prior-round id slot needs (the cone's own `FlowRun` reads). */
+export interface PriorRoundSlotReads {
+  readonly follows: DischargeReads['follows']
+  readonly refused: DischargeReads['refused']
+  readonly safeRead: DischargeReads['safeRead']
+  readonly planes: (f: FactExchange) => ExchangeValuePlanes
+  /** `v` is `mint`'s first sight: no other issuer not provably after `mint` served (or may have served) it. */
+  readonly firstSight: (v: string, mint: FactExchange) => boolean
+}
+
+/** The one decoded value a request path segment holds (`null`: several readings, e.g. a percent-escaped segment). */
+function soleSegment(side: WireSidePlanes, key: string): string | null {
+  const vs = side.values.filter(v => v.plane === 'path' && v.key === key && v.role === 'value')
+  return vs.length === 1 ? vs[0]!.value : null
+}
+
+/** The body keys at which a complete response serves exactly `v` (none for a blind response). */
+const bodyKeysOf = (side: WireSidePlanes, v: string): ReadonlySet<string> =>
+  new Set(
+    side.kind === 'complete'
+      ? side.values.flatMap(x =>
+          x.plane === 'response_body' && x.role === 'value' && x.value === v ? [x.key] : [],
+        )
+      : [],
+  )
+
+/** Some value of `side` names one of `needles` (case-folded) in any decoded view; a decode ceiling names it. */
+const names = (side: WireSidePlanes, needles: readonly string[]): boolean =>
+  !planesWitnessAbsence(
+    side.values.map(v => v.value),
+    view => needles.some(n => view.toLowerCase().includes(n.toLowerCase())),
+    'every',
+  )
+
+/**
+ * W1.9 prior-round id slot (the pure port of `tenancy-prior-round-id-slot.ts`): the path keys `k` of the prober's
+ * principal `hop` (never the probe) that leave its presented values. One key at most, and only when every wire fact holds:
+ *  - `hop` is a same-origin, same-method safe read whose raw request target differs from the probe's ONLY at path
+ *    segment `k` (same segment count, same query), the probe's segment `vid` is a bound anchor id, and the hop's is
+ *    `x` (each one unescaped reading; neither contains the other);
+ *  - the anchor's complete body serves `vid` under exactly one key `K`;
+ *  - an owner twin (the anchor's persona, at the anchor's exact origin, method and request target; a complete, non-refused
+ *    `ok` outcome) served `x` under exactly `K` and nowhere else in its body, on first sight; its whole request never named `x`
+ *    and its response never named an anchor id (case-folded, every decoded view; a decode ceiling names them);
+ *  - B1: the twin completed before the hop was sent, and the hop completed before the anchor was sent.
+ * An earlier round's probe of an object the owner's same create minted addresses an object of `vid`'s role, so it redeems
+ * nothing. Any doubt (unordered, blind, ambiguous key, escaped segment) keeps every value presented.
+ */
+export function priorRoundSlotKeys(
+  reads: PriorRoundSlotReads,
+  hop: FactExchange,
+  probe: FactExchange,
+  anchor: FactExchange,
+  anchorIds: ReadonlySet<string>,
+  issuers: readonly FactExchange[],
+): ReadonlySet<string> {
+  const none = new Set<string>()
+  const same =
+    hop.origin === probe.origin && hop.method.toUpperCase() === probe.method.toUpperCase()
+  if (hop === probe || !same || queryOf(hop) !== queryOf(probe) || !reads.safeRead(hop)) return none
+  if (!reads.follows(hop, anchor)) return none
+  const [h, p] = [rawPathSegments(hop), rawPathSegments(probe)]
+  const diff = h.length === p.length ? [...h.keys()].filter(i => h[i] !== p[i]) : []
+  if (diff.length !== 1) return none
+  const k = `${diff[0]}`
+  const vid = soleSegment(reads.planes(probe).request, k)
+  const x = soleSegment(reads.planes(hop).request, k)
+  if (vid === null || x === null || !anchorIds.has(vid) || x.includes(vid) || vid.includes(x))
+    return none
+  const keys = bodyKeysOf(reads.planes(anchor).response, vid)
+  if (keys.size !== 1) return none
+  const ids = [...anchorIds]
+  const twin = (t: FactExchange): boolean => {
+    const { request, response } = reads.planes(t)
+    const served = bodyKeysOf(response, x)
+    return (
+      t !== anchor &&
+      t.actorPersona !== null &&
+      t.actorPersona === anchor.actorPersona &&
+      t.origin === anchor.origin &&
+      t.method === anchor.method &&
+      t.pathAndQuery === anchor.pathAndQuery &&
+      outcomeIsOk(foldOutcome(t)) &&
+      !reads.refused(t) &&
+      served.size === 1 &&
+      [...keys].every(key => served.has(key)) &&
+      request.kind === 'complete' &&
+      reads.follows(t, hop) &&
+      reads.firstSight(x, t) &&
+      !names(request, [x]) &&
+      !names(response, ids)
+    )
+  }
+  return issuers.some(twin) ? new Set([k]) : none
 }

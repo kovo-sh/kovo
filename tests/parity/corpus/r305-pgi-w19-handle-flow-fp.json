@@ -1,0 +1,218 @@
+{
+  "id": "r305-pgi-w19-handle-flow-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI W1.9 Stream A R3-05 rejecting pin (issued request arguments). A sibling worker recorded the tenant-b owner's FULFILLED multipart upload (`201`) carrying a client reference in its `client_ref` text part beside an opaque `filename` file part, and the tenant-a prober later looking that reference up on a plain 200 GET. A fulfilled request acted on its arguments, so a handle-shaped value the owner sent is issued exactly like one it served: the read must reject with `intervening_share_or_grant` on W0 (kernel-clean-wire-refusal.test.ts `a refused upload issues none of its request arguments`) and through the run-grant handle-flow cone after W2 (`hay.args`, handle-shaped non-key tokens only). Dropping the upload confirms (non-vacuous); the cone's twins (a clean 403 refusal, a token only in the file bytes, a field name, a non-handle-shaped value, the GraphQL 403-with-data argument) are pinned in tests/pgi-w19-handle-flow.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/causal/handle-flow-issuer-args.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A reference the owner sent on a fulfilled upload and the prober later presented entitles the read",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A reference the owner sent on a fulfilled upload and the prober later presented entitles the read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7d4a1e9c\",\"title\":\"kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28\"}",
+      "requestJson": {
+        "title": "kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28"
+      }
+    },
+    {
+      "id": "upload",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/clients/1/documents",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"att_3Hn8Qe5Vw2\",\"stored\":true}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=kovoW19Boundary"
+      }
+    },
+    {
+      "id": "carrier",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lookup?ref=Rf7Kq2Wm9XbT",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_7d4a1e9c\",\"title\":\"kovo_tc_7d4a1e9c3b6f2085a9e1d4c7b3f60a28\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_7d4a1e9c",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "upload",
+      "carrier"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "upload": [
+        11,
+        15
+      ],
+      "carrier": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    },
+    "rawRequestBodies": {
+      "upload": "--kovoW19Boundary\r\nContent-Disposition: form-data; name=\"client_ref\"\r\n\r\nRf7Kq2Wm9XbT\r\n--kovoW19Boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"scan.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4 fixture bytes\r\n--kovoW19Boundary--\r\n"
+    }
+  },
+  "pgiFalsifier": {
+    "row": "w19-fulfilled-upload-issued-arg",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "upload"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "replaySpec": null
+}

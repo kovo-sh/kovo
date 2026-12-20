@@ -63,7 +63,13 @@
     "src/server/kernel/causal/handle-flow-cone.ts::redeemerCone",
     "src/server/kernel/causal/handle-flow-cone.ts::tokenReadings",
     "src/server/kernel/causal/handle-flow-cone.ts::valueReadings",
+    "src/server/kernel/causal/handle-flow-discharges.ts::priorRoundSlotKeys",
     "src/server/kernel/causal/handle-flow-discharges.ts::publicBeforeIssue",
+    "src/server/kernel/causal/handle-flow-discharges.ts::rawPathSegments",
+    "src/server/kernel/causal/handle-flow-issuer-args.ts::decodedSighting",
+    "src/server/kernel/causal/handle-flow-issuer-args.ts::issuedArgText",
+    "src/server/kernel/causal/handle-flow-issuer-args.ts::issuerHay",
+    "src/server/kernel/causal/handle-flow-issuer-args.ts::percentDecodedOnce",
     "src/server/kernel/causal/handle-flow.ts::traceCausalHandleFlow",
     "src/server/kernel/causal/run-grant-isolation.ts::evaluateRunGrantIsolation",
     "src/server/kernel/causal/wire-value-planes.ts::codecNamedMediaType",
@@ -321,8 +327,44 @@
       "expires": "2027-01-31"
     },
     {
+      "key": "src/server/kernel/causal/handle-flow-discharges.ts::priorRoundSlotKeys",
+      "owner": "pgi-w19-handle-flow",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
       "key": "src/server/kernel/causal/handle-flow-discharges.ts::publicBeforeIssue",
       "owner": "pgi-w15-run-grant-hotfix",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-discharges.ts::rawPathSegments",
+      "owner": "pgi-w19-handle-flow",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-issuer-args.ts::decodedSighting",
+      "owner": "pgi-w19-handle-flow",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-issuer-args.ts::issuedArgText",
+      "owner": "pgi-w19-handle-flow",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-issuer-args.ts::issuerHay",
+      "owner": "pgi-w19-handle-flow",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow-issuer-args.ts::percentDecodedOnce",
+      "owner": "pgi-w19-handle-flow",
       "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
       "expires": "2027-01-31"
     },
