@@ -46,7 +46,10 @@ function keyCheckFromStatus(status: number): ProviderKeyCheck {
 }
 
 export async function probeProviderKey(target: ProviderKeyTarget): Promise<ProviderKeyCheck> {
-  const url = new URL('models', target.endpoint.endsWith('/') ? target.endpoint : `${target.endpoint}/`).href
+  const url = new URL(
+    'models',
+    target.endpoint.endsWith('/') ? target.endpoint : `${target.endpoint}/`,
+  ).href
   let status: number
   try {
     const response = await providerEgressGet(
