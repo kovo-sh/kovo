@@ -139,7 +139,11 @@ import {
 } from './kovo-dispatch-red-main.mts'
 import { recheckDeferredBranch } from './kovo-dispatch-red-main-recheck.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
-import { REPAIR_BASE_REF, autoRepairBrief, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
+import {
+  REPAIR_BASE_REF,
+  autoRepairBrief,
+  buildRepairPrompt,
+} from './kovo-dispatch-repair-brief.mts'
 import { REPAIR_OWNED_DETAIL, awaitRepairOwnedLanding } from './kovo-dispatch-repair-claim.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
 import { parseLeaseOrigin } from './merge-train-lease-source.mts'
@@ -909,10 +913,16 @@ export async function repairMergeFailedRow(row, deps) {
         say,
       })
     } catch (err) {
-      dispatched = { kind: 'escalate', reason: 'deliverable_check_unbuildable', detail: String(err?.message ?? err) }
+      dispatched = {
+        kind: 'escalate',
+        reason: 'deliverable_check_unbuildable',
+        detail: String(err?.message ?? err),
+      }
     }
     if (dispatched.kind === 'escalate') {
-      say(`[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${dispatched.reason} (${dispatched.detail})`)
+      say(
+        `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=${dispatched.reason} (${dispatched.detail})`,
+      )
       return { exit: 1, detail: 'repair-deliverable-unbuildable', merge: null }
     }
     const promptFile = join(tmp, `repair-${k}.md`)

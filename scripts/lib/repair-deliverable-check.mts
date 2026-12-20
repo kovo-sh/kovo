@@ -35,7 +35,9 @@ export type OriginalBrief =
   | { readonly kind: 'brief'; readonly from: string; readonly text: string }
   | { readonly kind: 'unreadable'; readonly where: string; readonly error: string }
 
-export type RepairDeliverable = { readonly kind: 'section'; readonly text: string } | EscalateDecision
+export type RepairDeliverable =
+  | { readonly kind: 'section'; readonly text: string }
+  | EscalateDecision
 
 export interface RepairDeliverableInput {
   /** The repair stream the brief is dispatched on (the lint keys `deliverable-check-required` on it). */

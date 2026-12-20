@@ -12,7 +12,11 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { parseDeliverableCheck } from '../scripts/lib/cutover-manifest-check.mts'
 import type { ProcessRow } from '../scripts/lib/merge-train-dispatch-owners.mts'
-import { type BriefFinding, buildP0Brief, repoP0Brief } from '../scripts/lib/post-merge-p0-brief.mts'
+import {
+  type BriefFinding,
+  buildP0Brief,
+  repoP0Brief,
+} from '../scripts/lib/post-merge-p0-brief.mts'
 import { p0Stream } from '../scripts/lib/post-merge-p0-superseded.mts'
 
 const { lintDispatchJobs } = (await import(
@@ -87,7 +91,10 @@ function fixture(t: TestContext) {
 test('a -delete- P0 brief carries the landing branch-path Deliverable Check and passes the dispatch lint', t => {
   const f = fixture(t)
   const says: string[] = []
-  const built = repoP0Brief(f.repo, f.finding, f.opts, { processes: () => [], say: l => says.push(l) })
+  const built = repoP0Brief(f.repo, f.finding, f.opts, {
+    processes: () => [],
+    say: l => says.push(l),
+  })
   assert.equal(built.kind, 'brief', JSON.stringify(built))
   if (built.kind !== 'brief') return
   const parsed = parseDeliverableCheck(built.brief.text)
@@ -98,7 +105,9 @@ test('a -delete- P0 brief carries the landing branch-path Deliverable Check and 
     must_not_exist: [{ kind: 'file', path: 'src/old.ts' }],
     exit_commands: [],
   })
-  assert.ok(built.brief.text.indexOf('## Deliverable Check') < built.brief.text.indexOf('## Quoted'))
+  assert.ok(
+    built.brief.text.indexOf('## Deliverable Check') < built.brief.text.indexOf('## Quoted'),
+  )
   assert.equal(f.lint(built.brief.text).status, 'pass')
 
   // Negative control (main before this fix): the same brief without the section is rejected.
@@ -122,7 +131,12 @@ test("the blamed branch's live dispatcher brief section is copied verbatim", t =
     {
       pid: 4242,
       ppid: 1,
-      argv: [process.execPath, '/opt/kovo/scripts/kovo-dispatch.mjs', '--dag', 'wave/wave.dag.json'],
+      argv: [
+        process.execPath,
+        '/opt/kovo/scripts/kovo-dispatch.mjs',
+        '--dag',
+        'wave/wave.dag.json',
+      ],
       cwd: f.root,
     },
   ]

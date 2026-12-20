@@ -64,7 +64,7 @@ const writesPromptFile = (sf: ts.SourceFile): boolean =>
 /** `rel` reaches the primitive through value imports (breadth-first over the resolved repo import graph). */
 function reachesPrimitive(ctx: RepoInvariantContext, rel: string): boolean {
   const seen = new Set([rel])
-  for (const queue = [rel]; queue.length; ) {
+  for (const queue = [rel]; queue.length;) {
     for (const e of ctx.imports(queue.shift()!)) {
       if (e.kind !== 'value' || !e.resolved || seen.has(e.resolved)) continue
       if (e.resolved === PRIMITIVE) return true
@@ -98,7 +98,8 @@ function violations(ctx: RepoInvariantContext): string[] {
   return out
 }
 
-const PRIMITIVE_OK = 'export function repairDeliverableCheck(i) { return { kind: "section", text: "" } }\n'
+const PRIMITIVE_OK =
+  'export function repairDeliverableCheck(i) { return { kind: "section", text: "" } }\n'
 const BUILDER_OK = `import { repairDeliverableCheck } from './repair-deliverable-check.mts'
 export const brief = s => repairDeliverableCheck({ stream: s }).text
 `

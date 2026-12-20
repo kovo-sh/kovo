@@ -109,7 +109,10 @@ test('no original section: the branch-path manifest over main...agents/<stream>'
   const out = f.brief(STREAM, missing)
   assert.equal(out.kind, 'brief')
   if (out.kind !== 'brief') return
-  assert.ok(f.says.some(l => l.startsWith('[kovo-dispatch] AUTO_REPAIR_BRIEF_UNREADABLE')), f.says.join('\n'))
+  assert.ok(
+    f.says.some(l => l.startsWith('[kovo-dispatch] AUTO_REPAIR_BRIEF_UNREADABLE')),
+    f.says.join('\n'),
+  )
   const parsed = parseDeliverableCheck(out.text)
   assert.equal(parsed.kind, 'present')
   if (parsed.kind !== 'present') return
