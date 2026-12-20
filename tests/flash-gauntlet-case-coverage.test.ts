@@ -1,7 +1,7 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 69 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ * 1. Shape: all 70 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
  *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports), the DJ-6
  *    object-binding / same-tenant-peer pairs, the DJ-DBDIFF database row-diff pairs and the wave-1 polyglot families
  *    (TypeScript/Node, Python, Java idioms, Tier 2 defense-attorney traps) and the wave-2 polyglot families (PHP, Go,
@@ -140,11 +140,11 @@ const DJ5_IDS: readonly string[] = [
   ...DJ_RCP_PAIRS,
 ]
 
-test('shape: 69 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2 family present, negative controls typed', async () => {
+test('shape: 70 cases, explicit expectHeld, every DJ-5/DJ-6/wave-1/wave-2 family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 69)
-  assert.equal(cases.filter(c => c.kind === 'pair').length, 63)
+  assert.equal(cases.length, 70)
+  assert.equal(cases.filter(c => c.kind === 'pair').length, 64)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
   for (const id of DJ5_IDS)
     assert.ok(ids.includes(id), `missing DJ-5/DJ-6/DJ-DBDIFF/wave-1/wave-2 case ${id}`)
@@ -186,7 +186,7 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
   }
 })
 
-test('real process: all 69 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: all 70 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -199,9 +199,9 @@ test('real process: all 69 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 138)
-  assert.equal(report.vulnTotal, 63, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 63)
+  assert.equal(report.cells.length, 140)
+  assert.equal(report.vulnTotal, 64, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 64)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)
