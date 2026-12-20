@@ -115,6 +115,14 @@ const HOST_AUTO_BROKERED_ARMS: Readonly<Record<TenancyHopMode, readonly HostAuto
       role: 'afterRead',
       premise: 'no afterRead and an owner GET / HEAD beforeRead (same-operation readback pair)',
     },
+    {
+      code: 'after_read_reread',
+      placement: 'post_probe',
+      role: 'untagged',
+      premise:
+        "an owner GET / HEAD afterRead (recorded or replayed) and no owner re-read of it: that readback replayed " +
+        'once more after it (the persistence witness of a multi-leaf delta or a calibrated command)',
+    },
   ],
   delete: [
     {

@@ -85,6 +85,7 @@ type AudienceControlIneligible =
   | 'control_already_recorded'
   | 'prober_tenant_unattested'
   | 'no_foreign_tenant_persona'
+  | 'control_first_peer_missing'
   | 'replay_failed'
 
 type AudienceControlOutcome =
@@ -171,6 +172,7 @@ async function audienceControlOutcome(
       return { kind: 'outsider_served' }
     case 'prober_tenant_unattested':
     case 'no_foreign_tenant_persona':
+    case 'control_first_peer_missing':
     case 'replay_failed':
       return ineligible(control.reason)
     default:

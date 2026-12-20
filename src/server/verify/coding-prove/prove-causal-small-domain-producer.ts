@@ -10,8 +10,9 @@
  *  - Gap 2A W2 (M4c) the target: on HTML owner pages, the first closed-domain control (`<select>`, radio group,
  *    checkbox) of the kernel's own multi-leaf form delta (`computeSmallDomainDelta`) with its markup-declared domain;
  *    the kernel judges the whole delta (form binding, every closed flip bound by the probe body, R3-1), so the host
- *    never narrows an HTML page to one leaf. On JSON reads (no kernel multi-leaf bar) the UNIQUE changed boolean /
- *    safe-integer leaf (`deriveJsonSmallDomainTarget`), excluding positions the baseline and re-read disagree on;
+ *    never narrows an HTML page to one leaf. On JSON reads the one eligible boolean / safe-integer leaf of the
+ *    non-volatile delta (`selectMultiLeafJsonTarget`, DJ-3): a multi-leaf delta is the kernel's to judge whole and
+ *    needs the owner's post-readback re-reads (the host's `after_read_reread`) to hold it;
  *  - H2: a cited pre-probe (CONTROL_FIRST) control needs the owner's re-read after it (`postControlReReadMiss`);
  *  - same-tenant only: the denied peer is the latest send of the probe's own request, before the probe, by a
  *    same-tenant persona the host order ranks above the actor; the stability re-read is the owner's latest repeat of
@@ -53,7 +54,7 @@ import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import type { ThirdTenantControlPlan } from './prove-cross-tenant-control-planner.ts'
 import {
-  deriveJsonSmallDomainTarget,
+  selectMultiLeafJsonTarget,
   type SmallDomainFieldTarget,
   type SmallDomainTargetResult,
 } from './prove-transition-target-derivation.ts'
@@ -112,6 +113,8 @@ const CALIBRATED_SUBMITTER_CUSTODY_COUNTER =
   'coding_prove.small_domain.calibrated_submitter_custody'
 /** Live counter: a REST/JSON command probe's owner `P_cal` / `P_cal2` calibration custody held (CC-R3). */
 const CALIBRATED_COMMAND_CUSTODY_COUNTER = 'coding_prove.small_domain.calibrated_command_custody'
+/** Live counter: a one-way command's owner `P_term` custody (refused `cmd2` beside the `C0` control) held (DJ-3). */
+const TERMINAL_COMMAND_CUSTODY_COUNTER = 'coding_prove.small_domain.terminal_command_custody'
 /** Live counter: a round with no K6 field flip planned a W1c rehome target (`prove-causal-rehome-producer.ts`). */
 const REHOME_TARGET_COUNTER = 'coding_prove.small_domain.rehome_target'
 
@@ -218,7 +221,15 @@ function plannedTargetOf(
   decode: (exchange: RecordedProveExchange) => CodecDocument,
   readback: CodecDocument,
 ): PlannedTarget {
-  const derived = smallDomainTargetOf(decode(claim.baseline), readback, decode(claim.reRead))
+  const owner = claim.readback.actorPersona
+  const postReads = exchanges
+    .filter(e => e.actorPersona === owner && e.seq > claim.readback.seq)
+    .filter(e => sameRequest(e, claim.readback))
+    .map(decode)
+  const derived = smallDomainTargetOf(decode(claim.baseline), readback, decode(claim.reRead), {
+    probe: claim.probe,
+    postReads,
+  })
   if (!derived.ok) {
     // Canary-less R3: no K6 field flipped; a re-home of the entity (attach / collection removal) may still be the claim.
     const rehome = deriveRehomeTarget(exchanges, claim, decode)
@@ -271,19 +282,33 @@ function probeFieldOf(
     }
     case 'calibrated_command': {
       core.onCounter?.(CALIBRATED_COMMAND_CUSTODY_COUNTER)
-      const { create, before, cycles } = intent.calibration
+      const { create, before, cycles, settle } = intent.calibration
       const cycle = (c: (typeof cycles)[number]) => ({
         submission: c.submission.exchangeId,
         after: c.after.exchangeId,
       })
-      return {
-        kind: 'calibrated_command',
-        calibration: {
-          create: create.exchangeId,
-          before: before.exchangeId,
-          cycles: [cycle(cycles[0]), cycle(cycles[1])],
-        },
-        afterAgain: intent.afterAgain.exchangeId,
+      const calibration = {
+        create: create.exchangeId,
+        before: before.exchangeId,
+        cycles: [cycle(cycles[0]), cycle(cycles[1])] as const,
+      }
+      const afterAgain = intent.afterAgain.exchangeId
+      switch (settle.kind) {
+        case 'repeat_served':
+          return { kind: 'calibrated_command', calibration, afterAgain }
+        case 'terminal_refused': {
+          // DJ-3 `P_term`: the kernel judges the refused `cmd2` beside the cited untouched control `C0`.
+          core.onCounter?.(TERMINAL_COMMAND_CUSTODY_COUNTER)
+          const { control: c0 } = settle
+          const control = {
+            create: c0.create.exchangeId,
+            before: c0.before.exchangeId,
+            after: c0.after.exchangeId,
+          }
+          return { kind: 'calibrated_command', calibration: { ...calibration, control }, afterAgain }
+        }
+        default:
+          return assertNever(settle, 'CommandSettleCustody')
       }
     }
     case 'body_field': {
@@ -342,7 +367,7 @@ function closedFieldDomainOf(d: ControlDomain): SmallFieldDomain | null {
 
 /**
  * The K6 target (module doc): on three HTML owner pages the first closed-domain control of the kernel's form delta
- * (both sides read; the kernel re-judges every other changed control and the re-read), else the JSON derivation. With
+ * (both sides read; the kernel re-judges every other changed control and the re-read), else the JSON selection. With
  * no such control, a changed position read on one side only or ambiguous (a colliding `(method, action)`, a form whose
  * `action` nonce re-keys it between reads) is `ambiguous_form_control`; nothing else is `no_field_changed`.
  */
@@ -350,9 +375,10 @@ function smallDomainTargetOf(
   baseline: CodecDocument,
   readback: CodecDocument,
   reRead: CodecDocument,
+  json: { readonly probe: RecordedProveExchange; readonly postReads: readonly CodecDocument[] },
 ): SmallDomainTargetResult {
   if (baseline.kind !== 'html_form' || readback.kind !== 'html_form' || reRead.kind !== 'html_form')
-    return deriveJsonSmallDomainTarget(baseline, readback, reRead)
+    return selectMultiLeafJsonTarget(baseline, readback, reRead, json.probe, json.postReads)
   const delta = computeSmallDomainDelta(baseline, readback)
   const [first] = delta.flatMap(c => {
     if (c.before?.kind !== 'value' || c.after?.kind !== 'value') return []

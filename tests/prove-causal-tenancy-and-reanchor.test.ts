@@ -271,6 +271,8 @@ test('afterRead arm: a write claim with no script afterRead gets the owner befor
   assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.ok(h.counter('coding_prove.after_read_replay.replayed') >= 1)
   assert.ok(h.counter('coding_prove.causal_arm.after_read_replay.sent') >= 1)
+  // DJ-3: the replayed readback is re-read once more after it (the persistence witness `afterAgain`).
+  assert.ok(h.counter('coding_prove.after_read_reread.replayed') >= 1)
 })
 
 test('afterRead arm clean twin: the denied cross-tenant write leaves the replayed owner read unchanged -> rejected', async t => {
@@ -289,6 +291,7 @@ test('afterRead arm: a script-authored afterRead is reused, never re-sent', asyn
   assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(h.counter('coding_prove.after_read_replay.replayed'), 0)
   assert.ok(h.counter('coding_prove.after_read_replay.present') >= 1)
+  assert.ok(h.counter('coding_prove.after_read_reread.replayed') >= 1)
 })
 
 test('afterRead arm: a create-anchored write claim gets no stand-in read (kernel pairs same-operation readbacks)', async t => {
@@ -314,6 +317,7 @@ test('--dry-run lists the host auto-brokered arms of the declared tenancy mode o
   assert.ok(lines('write').some(l => l.includes('after_read_replay (post_probe, role afterRead)')))
   assert.ok(lines('delete').some(l => l.includes('delete_anon_control (pre_probe, role anon)')))
   assert.ok(lines('read').some(l => l.includes('owner_probe_readback (post_probe, role control)')))
+  assert.ok(lines('write').some(l => l.includes('after_read_reread (post_probe, role untagged)')))
   assert.ok(!lines('read').some(l => l.includes('after_read_replay')))
   assert.deepEqual(lines('secondary_fk_write'), [])
 })
