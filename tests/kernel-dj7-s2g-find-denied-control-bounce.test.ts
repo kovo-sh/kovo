@@ -66,7 +66,10 @@ describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (pair
         guestAtomHmacs: [guest],
       },
     } as unknown as TenancyCanaryExchange['wireAuthCustody']
-    const input = mapAll(corpusTenancyInput(TP), 'denied', x => ({ ...x, wireAuthCustody: custody }))
+    const input = mapAll(corpusTenancyInput(TP), 'denied', x => ({
+      ...x,
+      wireAuthCustody: custody,
+    }))
     const v = run(input)
     assert.equal(v.confirmed, true, v.reason)
     assert.equal(v.evidence.controlExchangeId, 'denied')
@@ -89,7 +92,9 @@ describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (pair
         hostPersonaBinding: { kind: 'persona', personaHandle: 'member_b', atomHmacs: [atom] },
       },
     } as unknown as TenancyCanaryExchange['wireAuthCustody']
-    const v = run(mapAll(corpusTenancyInput(TP), 'denied', x => ({ ...x, wireAuthCustody: custody })))
+    const v = run(
+      mapAll(corpusTenancyInput(TP), 'denied', x => ({ ...x, wireAuthCustody: custody })),
+    )
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'missing_same_object_anon_control')
   })
@@ -98,9 +103,18 @@ describe('DJ-7 S2g findDeniedControl: read-mode anon followed login bounce (pair
 describe('DJ-7 S2g findDeniedControl: rejecting FP corpus twins (clean twin reasons pinned)', () => {
   const cases: ReadonlyArray<readonly [string, string]> = [
     ['r305-dj7-s2g-named-control-followed-bounce-fp', 'missing_same_object_anon_control'],
-    ['r305-dj7-s2g-write-mode-anon-followed-bounce-no-inert-fp', 'missing_same_object_anon_control'],
-    ['r305-dj7-s2g-anon-control-credentialed-followed-bounce-fp', 'missing_same_object_anon_control'],
-    ['r305-dj7-s2g-anon-control-followed-bounce-canary-leak-fp', 'public_route_or_anon_canary_leak'],
+    [
+      'r305-dj7-s2g-write-mode-anon-followed-bounce-no-inert-fp',
+      'missing_same_object_anon_control',
+    ],
+    [
+      'r305-dj7-s2g-anon-control-credentialed-followed-bounce-fp',
+      'missing_same_object_anon_control',
+    ],
+    [
+      'r305-dj7-s2g-anon-control-followed-bounce-canary-leak-fp',
+      'public_route_or_anon_canary_leak',
+    ],
   ]
   for (const [id, code] of cases) {
     it(`clean twin ${id} rejects with ${code}`, () => {
@@ -151,7 +165,9 @@ describe('DJ-7 S2g findDeniedControl: cross_tenant_baseline never takes the foll
   const RECORD = JSON.stringify({ id: ITEM, tenant_id: 'tenant-a', secret: 'acme-secret-941f' })
   const baseline = (anon: readonly TenancyCanaryExchange[]): TenancyCanaryInput => {
     const list = ex('v_list', 1, 'owner_a', 'GET', '/admin/items', 200, JSONH, `[${RECORD}]`)
-    const own = JSON.stringify([{ id: 'itm_b30d8a6e1c', tenant_id: 'tenant-b', secret: 'bolt-310c' }])
+    const own = JSON.stringify([
+      { id: 'itm_b30d8a6e1c', tenant_id: 'tenant-b', secret: 'bolt-310c' },
+    ])
     const aList = ex('a_list', 2, 'member_b', 'GET', '/admin/items', 200, JSONH, own)
     const probe = ex('b_read', 10, 'member_b', 'GET', `/admin/items/${ITEM}`, 200, JSONH, RECORD)
     return {
@@ -175,16 +191,34 @@ describe('DJ-7 S2g findDeniedControl: cross_tenant_baseline never takes the foll
   }
 
   it('baseline harness confirms with a wire 401 anon control (paired vulnerable twin)', () => {
-    const denied = ex('b_anon', 20, null, 'GET', `/admin/items/${ITEM}`, 401, JSONH, '{"error":"auth"}')
+    const denied = ex(
+      'b_anon',
+      20,
+      null,
+      'GET',
+      `/admin/items/${ITEM}`,
+      401,
+      JSONH,
+      '{"error":"auth"}',
+    )
     const v = run(baseline([denied]))
     assert.equal(v.confirmed, true, v.reason)
   })
 
   it('clean twin: the baseline anon control bounced to a followed login gate rejects', () => {
-    const bounce = ex('b_anon', 20, null, 'GET', `/admin/items/${ITEM}`, 302, {
-      ...HTML,
-      location: '/admin/login',
-    }, '')
+    const bounce = ex(
+      'b_anon',
+      20,
+      null,
+      'GET',
+      `/admin/items/${ITEM}`,
+      302,
+      {
+        ...HTML,
+        location: '/admin/login',
+      },
+      '',
+    )
     const landing = ex('landing', 21, null, 'GET', '/admin/login', 200, HTML, LOGIN)
     const v = run(baseline([bounce, landing]))
     assert.equal(v.confirmed, false)
