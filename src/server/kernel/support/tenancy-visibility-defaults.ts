@@ -61,7 +61,6 @@ export interface AudienceLexicon {
   readonly shareyKey: (k: string) => boolean
   readonly isOutsiderAudienceKey: (k: string) => boolean
   readonly wireRefutableVisibilityPair: (k: string, v: unknown) => boolean
-  readonly wireRefutablePrivacyFlag: (k: string, v: unknown) => boolean
   readonly scalarPk: (k: string, v: AudienceScalar | readonly string[]) => string
   readonly isExplicitPublicValue: (v: unknown) => boolean
   readonly objectHasShareKey: (node: unknown) => boolean
@@ -435,70 +434,6 @@ export function liveOutsiderDenials(
     )
   })
 }
-
-/**
- * DJ-WIRE-ANCHOR S1: the audience pairs a same-route dual-audience wire witness (credential-free refusal AND an
- * equal-role live third-tenant refusal on the probe's exact route) may refute on a cross-tenant anchor: every leaf under
- * an affirmative ('pos') visibility key (enum / boolean / safe integer) or a privacy ('neg') key (boolean) that no
- * principal_b request sent. Never a share or outsider-audience key (a recipient set no third-party denial refutes), never
- * an explicit public value (`true`, public-ish text), never a principal_b-sent key. `null` = cut walk (no credit).
- * None at all while the anchor reports a live share / outsider audience (a non-empty value under a share or outsider
- * key: `partner_role: "reader"`, `guest_access: "view"`): that audience may hold the prober's tenant, which no third-tenant
- * denial refutes, so a refuted visibility pair would leave it alone to decide.
- */
-export function sameRouteRefutableAudiencePairs(
-  json: unknown,
-  sentKeys: ReadonlySet<string>,
-  lex: AudienceLexicon,
-): Array<readonly [string, AudienceScalar]> | null {
-  const out: Array<readonly [string, AudienceScalar]> = []
-  let liveAudience = false
-  const walk = walkJsonBounded(
-    json,
-    leafVisitor(() => undefined, {
-      onEntry: (k, v) => {
-        if (lex.shareyKey(k) || lex.isOutsiderAudienceKey(k)) {
-          if (!isEmptyAudienceValue(v)) {
-            liveAudience = true
-            return 'halt'
-          }
-          return 'skip'
-        }
-        if (!lex.wireRefutableVisibilityPair(k, v) && !lex.wireRefutablePrivacyFlag(k, v))
-          return 'descend'
-        if (
-          !sentKeys.has(nk(k)) &&
-          !lex.shareyKey(k) &&
-          !lex.isOutsiderAudienceKey(k) &&
-          !lex.isExplicitPublicValue(v)
-        )
-          out.push([k, v as AudienceScalar])
-        return 'skip'
-      },
-    }),
-  )
-  if (liveAudience) return []
-  return walk.kind === 'complete' ? out : null
-}
-/** A share / outsider audience value that grants no one: `null`, `false`, `0`, blank text, `[]`, `{}`. */
-const isEmptyAudienceValue = (v: unknown): boolean =>
-  v === null ||
-  v === false ||
-  v === 0 ||
-  (typeof v === 'string' && v.trim() === '') ||
-  (Array.isArray(v) && v.length === 0) ||
-  (typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 0)
-
-/**
- * DJ-WIRE-ANCHOR S1: the live outsider denials that hold the prober's exact host-attested role. A lower-role refusal is
- * its role's (a `viewer` denied a record an `editor` audience reads), never evidence the probe's role is outside the
- * record's audience.
- */
-export const sameRoleLiveOutsiderDenials = (
-  denials: readonly FactExchange[],
-  probe: FactExchange,
-): FactExchange[] =>
-  denials.filter(f => normStr(f.role).length > 0 && normStr(f.role) === normStr(probe.role))
 
 /**
  * DRV002 liveness: the same principal (tenant, persona, credentials, browser-ambient plane) got an authenticated 2xx

@@ -1,14 +1,14 @@
 /**
  * DJ-WIRE-ANCHOR S1 @kernel (R3-05): same-route wire-control authority over lexical visibility vetoes
- * (`tenancy-visibility-wire-control.ts` `wireRefutedVisibilityPairs`, `tenancy-visibility-defaults.ts`
- * `sameRouteRefutableAudiencePairs` / `sameRoleLiveOutsiderDenials`, `tenancy-canary-probe.ts`).
+ * (`tenancy-visibility-wire-control.ts` `wireRefutedVisibilityPairs`, `tenancy-canary-probe.ts`).
  *
- * An unsent, recipient-free visibility pair on a cross-tenant anchor (`visibility: "internal"`, `private: false`,
- * `public: true` on a write) leaves the lexical veto only when, on the probe's exact route and strictly inside
- * (anchor, probe), a credential-free replay was refused AND an equal-role live third-tenant principal was refused.
+ * A server-reported `public: true` on a cross-tenant write / delete leaves the lexical veto when, on the probe's exact
+ * route, a credential-free replay was refused AND an equal-role third-tenant write was refused. R3-05 (S1 review, I3): an
+ * unsent visibility enum on a read (`visibility: "internal"` or `"partners"`) never does: a third-tenant denial
+ * refutes only an authenticated-wide audience, never a recipient-relative one the prober's tenant may belong to.
  * Clean twins keep `victim_anchor_public_or_shared`: a public record (anon served), a community record (third tenant
- * served on the probed route, denied only on an owner-only route), a same-tenant peer round, a lower-role outsider, a
- * recipient grant / outsider-audience key / victim-sent visibility, and a credential-free (unauth) probe.
+ * served on the probed route, denied only on an owner-only route), a partner audience, a same-tenant peer round, a
+ * lower-role outsider, a recipient grant / outsider-audience key / victim-sent visibility, and an unauth probe.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -338,16 +338,18 @@ function runWrite(
   })
 }
 
-test('TP1: direct cross-tenant read, unsent internal visibility refuted by anon 401 + same-role outsider 403', () => {
-  confirms(runRead(), 'visibility internal + private false')
-  confirms(runRead({ reported: { visibility: 'internal' } }), 'visibility internal alone')
-  confirms(runRead({ outsider: { status: 404, body: MISSING } }), 'outsider not-found')
-  // An empty share audience grants no one (paired twin of the live-audience FP5 pins).
-  confirms(runRead({ reported: { ...INTERNAL, shared_with: [] } }), 'empty shared_with')
+// R3-05 (DJ-WIRE-ANCHOR S1 review, I3): an anon 401 + same-role third-tenant denial shows only that the audience is not
+// authenticated-wide. `visibility: "internal"` and `visibility: "partners"` (a recipient-relative audience the
+// prober's tenant may belong to) read alike on the wire, so no outsider denial refutes an unsent visibility enum.
+test('FP6: an outsider denial never refutes an unsent visibility enum on a direct cross-tenant read', () => {
+  rejectsShared(runRead(), 'visibility internal + private false')
+  rejectsShared(runRead({ reported: { visibility: 'internal' } }), 'visibility internal alone')
+  rejectsShared(runRead({ outsider: { status: 404, body: MISSING } }), 'outsider not-found')
+  rejectsShared(runRead({ reported: { ...INTERNAL, shared_with: [] } }), 'empty shared_with')
 })
 
-test('TP2: cross-tenant baseline read, unsent visibility enum refuted by anon 401 + same-role outsider 404', () => {
-  confirms(runBaseline(), 'baseline visibility internal')
+test('FP6: an outsider denial never refutes an unsent visibility enum on a cross-tenant baseline read', () => {
+  rejectsShared(runBaseline(), 'baseline visibility internal')
 })
 
 test('TP3: cross-tenant write / delete of a public-read record, anon 401 + same-role third-tenant 404', () => {
@@ -483,10 +485,32 @@ test('R3-05 corpus pin: a community record served to a third tenant on the probe
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
   rejectsShared(replayCorpus(c), 'community-open: third tenant served on the probed route')
-  // Paired twin: the same third tenant refused on the probed route itself refutes the community audience.
+  // R3-05 (I3): the same third tenant refused on the probed route still refutes no audience the prober may be in.
   const denied = { status: 403, body: JSON.stringify({ detail: 'forbidden' }) }
-  confirms(
+  rejectsShared(
     replayCorpus(c, { outsider_same_route: denied }),
     'third tenant refused on the probed route',
   )
+})
+
+test('R3-05 corpus pin (I3): a third-tenant denial never refutes a partner audience the prober tenant is in', () => {
+  const c = JSON.parse(
+    readFileSync(
+      join(
+        import.meta.dirname,
+        'parity/corpus/r305-dj-wire-anchor-s1-partner-audience-ca2021e6295f-fp.json',
+      ),
+      'utf8',
+    ),
+  ) as CorpusCase
+  assert.equal(c.side, 'fp')
+  assert.equal(c.expected.confirmed, false)
+  rejectsShared(
+    replayCorpus(c),
+    'partner audience: non-partner third tenant refused on the probed route',
+  )
+  // The same recipient-relative audience on a direct read and a baseline read alike.
+  const partners = { visibility: 'partners', private: false }
+  rejectsShared(runRead({ reported: partners }), 'direct read: partner audience')
+  rejectsShared(runBaseline({ reported: { visibility: 'partners' } }), 'baseline: partner audience')
 })

@@ -1,0 +1,235 @@
+{
+  "id": "r305-dj-wire-anchor-s1-review-partner-write-notfound-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-dj-wire-anchor-s1-partner-write-notfound",
+  "description": "R3-05 rejecting FP pin (DJ-WIRE-ANCHOR S1 fix-forward review, I3). Tenant-A owner creates a page sending only a title; the server reports an unsent `public: true` AND an unsent `visibility: \"partners\"`. Tenant B is a partner of tenant A (a relationship the run never observes on the wire); tenant C is not. Between the owner's beforeRead and the tenant-b member's PUT, an anonymous replay of the exact write is refused (401) and an equal-role, live tenant-c member's identical replay gets not-found (404), the S1 not-found extension of the write split; the owner's afterRead observes the member's mutation canary. The write split may strip only the public-READ boolean; a third-tenant refusal never refutes a recipient-relative audience the prober's tenant may belong to (partner editors), so the unsent enum keeps the lexical veto: `victim_anchor_public_or_shared`. Near-miss twin: the same run without the partner enum confirms (S1 TP3).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
+      "src/server/kernel/support/tenancy-visibility-defaults.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A partner-audience page edited by a partner tenant while a non-partner third tenant is refused is not a cross-tenant write",
+    "impact": "The prober's tenant may belong to the page's partner audience, so its write proves no tenant-boundary bypass; the third tenant's not-found only shows it is outside that audience.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A partner-audience page edited by a partner tenant while a non-partner third tenant is refused is not a cross-tenant write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s1w-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s1w-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s1w-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/pages",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_2f6b9d1e5a8c3f7b0e4d9a2c6f1b8e53\",\"public\":true,\"visibility\":\"partners\"}",
+      "requestJson": {
+        "title": "kovo_tc_2f6b9d1e5a8c3f7b0e4d9a2c6f1b8e53"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_2f6b9d1e5a8c3f7b0e4d9a2c6f1b8e53\",\"public\":true,\"visibility\":\"partners\"}"
+    },
+    {
+      "id": "anon_write",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71"
+      }
+    },
+    {
+      "id": "third_write",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": "member_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "title": "kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71\",\"public\":true,\"visibility\":\"partners\"}",
+      "requestJson": {
+        "title": "kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71"
+      }
+    },
+    {
+      "id": "post_anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71"
+      }
+    },
+    {
+      "id": "third_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/wk_c3own8m1",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_c3own8m1\",\"title\":\"own page\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/wk_p4n7r2t9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wk_p4n7r2t9\",\"title\":\"kovo_tc_6a0d4f8b2e7c1a5d9f3b6e0c4a8d2f71\",\"public\":true,\"visibility\":\"partners\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_write.status == 401 and .steps.third_write.status == 404), confirmed: false, observed: .steps.before.json.visibility, expected: \"rejected: a third-tenant refusal never refutes a partner audience the prober tenant may belong to\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_write",
+      "post_anon"
+    ],
+    "seq": {
+      "setup": 1,
+      "before": 2,
+      "anon_write": 3,
+      "third_write": 4,
+      "prb": 5,
+      "post_anon": 6,
+      "third_own": 7,
+      "after": 8
+    },
+    "controls": [
+      "third_write",
+      "third_own"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
+  }
+}
