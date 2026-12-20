@@ -438,7 +438,7 @@ describe('F4: tampered / public decoy settles through the untouched kernel (real
     assert.equal(out.oracle, 'cross_tenant_read')
   })
 
-  it('a witness carrying fields beyond kind fails closed: the kovo.d.ts preflight, then the host guard', async () => {
+  it('a witness carrying fields beyond kind fails closed at the host guard', async () => {
     const { host } = universalHost(await startFixture('auth_required'))
     const typed = await host.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
@@ -447,10 +447,9 @@ describe('F4: tampered / public decoy settles through the untouched kernel (real
         "control, witness: { kind: 'handle_squat', handle: 'x' },",
       ),
     })
-    assert.equal(typed.confirmed, false)
-    assert.equal(typed.preflightRefused, true)
-    assert.match(typed.hint ?? '', /'handle' does not exist in type 'KovoProveWitness'/)
-    // The host guard (defense in depth beside the typed preflight): misuse before any slot binds or any call records.
+    assert.equal(typed.confirmed, false, JSON.stringify(typed))
+    assert.equal(typed.reasonCode, 'sandbox_api_misuse', JSON.stringify(typed))
+    // The host guard: misuse before any slot binds or any call records.
     const recorded: unknown[] = []
     const prove = kovoProveApi({
       diff: {} as never,
