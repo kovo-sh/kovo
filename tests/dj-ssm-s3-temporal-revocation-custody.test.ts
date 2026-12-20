@@ -41,7 +41,12 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 import { temporalSubjectCustodyOf } from '../src/server/verify/coding-prove/prove-temporal-subject-custody.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  attestedPersonas,
+  proveHostTestPorts,
+  sessionEndingRoundsOver,
+} from './helpers/prove-host-test-ports.ts'
+import type { ProveSessionEndingRoundPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 
 const TENANT = 'org-a'
 const PERSONAS: CodingProveHostOptions['personas'] = [
@@ -251,13 +256,9 @@ async function proveRound(
     send: recording.send,
     personas: attestedPersonas(PERSONAS),
     onCounter: name => counters.push(name),
-    sessionEndingRounds: {
-      kind: 'bound',
-      open: shared => {
-        protectedDuringRound.push([...shared].sort())
-        return custody.leases.openSessionEndingRound(RUN, shared)
-      },
-    },
+    sessionEndingRounds: sessionEndingRoundsOver(custody, RUN, shared =>
+      protectedDuringRound.push([...shared].sort()),
+    ),
   })
   const out = await host.runProofScript({
     oracle: 'temporal_revocation',
@@ -385,15 +386,28 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     ...{ id, tenant: null, role: null, authenticated: true, routingHeaders: {} },
   })
   const ALL = [...PERSONAS, signIn(SIGNED_UP), signIn(SIGNED_IN_ALICE)]
-  /** [role, persona|null, method, path, status, body]; tag-free core arms, explicit grant tags. */
-  type Row = readonly [string | undefined, string | null, string, string, number, unknown]
+  /** [role, persona|null, method, path, status, body, extra response headers?]; tag-free core arms, explicit grant tags. */
+  type Row = readonly [
+    string | undefined,
+    string | null,
+    string,
+    string,
+    number,
+    unknown,
+    Readonly<Record<string, string>>?,
+  ]
+  const NO_BROKER: ProveSessionEndingRoundPort = { kind: 'unavailable', reason: 'retest_no_broker' }
   function settle(
     rows: readonly Row[],
-    opts: { readonly kind?: string; readonly signIns?: readonly string[] } = {},
+    opts: {
+      readonly kind?: string
+      readonly signIns?: readonly string[]
+      readonly sessionEndingRounds?: ProveSessionEndingRoundPort
+    } = {},
   ) {
     const facts = new Map<string, unknown>()
     const exchanges = rows.map(
-      ([role, persona, method, path, status, json], i): RecordedProveExchange => {
+      ([role, persona, method, path, status, json, extra], i): RecordedProveExchange => {
         const seq = i + 1
         const exchangeId = `rec-${seq}`
         const headers: Record<string, string> = persona
@@ -401,7 +415,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
           : {}
         const body = JSON.stringify(json)
         const requestBody = method === 'GET' ? '' : '{}'
-        const responseHeaders = { 'content-type': 'application/json' }
+        const responseHeaders = { 'content-type': 'application/json', ...extra }
         facts.set(exchangeId, {
           seq,
           exchangeId,
@@ -466,6 +480,7 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
       },
       personaMap: new Map(ALL.map(p => [p.id, p])),
       hostPersonaSessions,
+      wire: { sessionEndingRounds: opts.sessionEndingRounds ?? NO_BROKER },
       onCounter: undefined,
     } as unknown as ProveHostCore
     return {
@@ -561,6 +576,38 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
     // The same sign-up rows minus the host registration (another round's sign-in): shared, refused.
     const unregistered = settle([signUp, ...rows(SIGNED_UP, MINTED)])
     assert.equal(unregistered.result.reasonCode, 'temporal_subject_is_shared_persona')
+  })
+
+  test('(d) G3 FP trap: an anonymous login write echoing a shared id with no prior read stays shared', () => {
+    // No earlier read shows alice's id: the anonymous login's response is its first appearance in the round.
+    const cookie = { 'set-cookie': 'sid=s-a1; Path=/; HttpOnly' }
+    const login: Row = ['setup', null, 'POST', '/api/session', 200, { id: ID.alice }, cookie]
+    const bound = sessionEndingRoundsOver(attestedCustody(ORIGIN), RUN)
+    for (const kind of ['account_disable', 'grant_revoke'])
+      for (const sessionEndingRounds of [bound, NO_BROKER]) {
+        const { result } = settle([login, ...rows(SIGNED_IN_ALICE, ID.alice)], {
+          ...{ kind, signIns: [SIGNED_IN_ALICE], sessionEndingRounds },
+        })
+        assert.equal(result.confirmed, false, `${kind} ${sessionEndingRounds.kind}`)
+        assert.equal(result.reasonCode, 'temporal_subject_is_shared_persona', result.hint ?? '')
+      }
+    // Each guard holds alone: the broker ledger names alice's principal whatever the login sets ...
+    const bare: Row = ['setup', null, 'POST', '/api/session', 200, { id: ID.alice }]
+    const viaLedger = settle([bare, ...rows(SIGNED_IN_ALICE, ID.alice)], {
+      ...{ signIns: [SIGNED_IN_ALICE], sessionEndingRounds: bound },
+    })
+    assert.equal(viaLedger.result.reasonCode, 'temporal_subject_is_shared_persona')
+    // ... and broker-less, an id spelled as a shared persona's handle never counts as minted.
+    const handle: Row = ['setup', null, 'POST', '/api/session', 200, { id: 'alice' }]
+    const viaHandle = settle([handle, ...rows(SIGNED_IN_ALICE, 'alice')], {
+      signIns: [SIGNED_IN_ALICE],
+    })
+    assert.equal(viaHandle.result.reasonCode, 'temporal_subject_is_shared_persona')
+    // Paired TP: the round's own sign-up write (a fresh id no ledger attests) still confirms with the broker bound.
+    const tp = settle([signUp, ...rows(SIGNED_UP, MINTED)], {
+      ...{ signIns: [SIGNED_UP], sessionEndingRounds: bound },
+    })
+    assert.equal(tp.result.confirmed, true, tp.result.hint ?? '')
   })
 
   test('(e) P2-4 TP: the revoker listing users before the revocation never becomes a subject arm', () => {

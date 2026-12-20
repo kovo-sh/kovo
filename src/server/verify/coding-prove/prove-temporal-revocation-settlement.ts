@@ -46,7 +46,11 @@ import {
   type TemporalDiffAnchor,
 } from './prove-temporal-diff-synthesis.ts'
 import { adjudicateRoundProbe } from './prove-round-probe.ts'
-import { personaProvenanceOf, temporalSubjectCustodyOf } from './prove-temporal-subject-custody.ts'
+import {
+  personaProvenanceOf,
+  revocationAddressesSharedPrincipal,
+  temporalSubjectCustodyOf,
+} from './prove-temporal-subject-custody.ts'
 import { revocationEndsOwnLogin } from './prove-session-lifecycle-custody.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -329,9 +333,11 @@ export function settleTemporalSameSurface(
   }
   adjudicateRoundProbe(state.exchanges, arms.get('revocationEvent')!, arms.values())
   // DJ-SSM S3: an account-scoped revocation of a shared run persona is a host gap, never kernel evidence.
+  // A revocation addressing a shared persona's attested own principal is `shared`, whatever wire echoed that id earlier.
   const revocation = arms.get('revocationEvent')!
+  const addressesShared = revocationAddressesSharedPrincipal(core, revocation)
   const subject = temporalSubjectCustodyOf(revocationKind, arms, p =>
-    personaProvenanceOf(core, state, revocation, p),
+    addressesShared ? { kind: 'shared' } : personaProvenanceOf(core, state, revocation, p),
   )
   if (subject.kind === 'refused') return reject(subject.code, subject.hint)
   const unrecorded = [...arms.values()].filter(a => factLog.getExchange(a.exchangeId) === undefined)
