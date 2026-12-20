@@ -116,14 +116,20 @@ test('a confirmed universal tenancy proof persists under its settled canonical r
   assert.equal(payload['oracle'], 'cross_tenant_read')
   assert.equal(h.confirms[0]!.vulnClass, 'bola')
   assert.equal(h.counters.get('kernel.script_host_receipt_persisted'), 1)
-  assert.equal(h.counters.get('kernel.script_sink_rejected.host_receipt_target_unrecorded'), undefined)
+  assert.equal(
+    h.counters.get('kernel.script_sink_rejected.host_receipt_target_unrecorded'),
+    undefined,
+  )
   // The verdict event attributes the confirming child oracle, never `universal`.
   assert.equal(h.verdicts.at(-1)?.['oracleId'], 'tenancy_canary')
 })
 
 test('the confirming round host-settled sub-class and settled witness win over the verdict oracle', async t => {
   const h = harness()
-  const round = { vulnClass: 'cross_tenant_read', witness: { kind: 'settled', oracle: 'cross_tenant_read' } }
+  const round = {
+    vulnClass: 'cross_tenant_read',
+    witness: { kind: 'settled', oracle: 'cross_tenant_read' },
+  }
   stubHost(t, { ...confirmedUniversal('cross_tenant_read', round) })
   const out = await prove(h)
   assert.equal(out.confirmed, true)
@@ -154,7 +160,10 @@ test('clean twin: a universal outcome naming no settled child oracle fails close
     assert.equal(out.reasonCode, 'oracle_not_settled_identity')
     assert.equal(h.confirms.length, 0)
     assert.equal(h.counters.get('kernel.script_sink_rejected.oracle_not_settled_identity'), 1)
-    assert.equal(h.counters.get('kernel.script_sink_rejected.host_receipt_target_unrecorded'), undefined)
+    assert.equal(
+      h.counters.get('kernel.script_sink_rejected.host_receipt_target_unrecorded'),
+      undefined,
+    )
     assert.equal(h.verdicts.at(-1)?.['oracleId'], UNIVERSAL_PROVE_ORACLE)
   }
 })

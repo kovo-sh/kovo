@@ -217,7 +217,10 @@ function confirmingRound(outcome: ProofScriptOutcome): Record<string, unknown> |
 /** The identity a confirmed receipt persists under, or the typed reason the host refuses to persist it. */
 type HostReceiptIdentity =
   | { readonly kind: 'settled'; readonly oracle: string; readonly vulnClass: string }
-  | { readonly kind: 'refused'; readonly reasonCode: 'oracle_not_routable' | 'oracle_not_settled_identity' }
+  | {
+      readonly kind: 'refused'
+      readonly reasonCode: 'oracle_not_routable' | 'oracle_not_settled_identity'
+    }
 
 /**
  * The child oracle a confirmed universal (`--prove` without `<oracle>`) outcome settled through: the confirming
@@ -230,7 +233,9 @@ function universalSettledOracleOf(
 ): string | null {
   const witness = round?.['witness'] as { kind?: unknown; oracle?: unknown } | null | undefined
   const settled =
-    witness && typeof witness === 'object' && witness.kind === 'settled' ? witness.oracle : outcome.oracle
+    witness && typeof witness === 'object' && witness.kind === 'settled'
+      ? witness.oracle
+      : outcome.oracle
   return typeof settled === 'string' && settled && !isUniversalProveOracle(settled) ? settled : null
 }
 
@@ -652,7 +657,9 @@ export function createSeamKernelPort(
    */
   function hostReceiptIdentity(oracle: string, outcome: ProofScriptOutcome): HostReceiptIdentity {
     const round = confirmingRound(outcome)
-    const declared = isUniversalProveOracle(oracle) ? universalSettledOracleOf(round, outcome) : oracle
+    const declared = isUniversalProveOracle(oracle)
+      ? universalSettledOracleOf(round, outcome)
+      : oracle
     if (declared === null) return { kind: 'refused', reasonCode: 'oracle_not_settled_identity' }
     const route = resolveOracleRoute(declared)
     const settledClass = round?.['vulnClass']
