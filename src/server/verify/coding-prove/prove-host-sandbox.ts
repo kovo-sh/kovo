@@ -65,7 +65,11 @@ import {
   sandboxPersonaViewOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import { roundPersonasOf, sendablePersonasOf } from './prove-host-persona-sessions.ts'
+import {
+  roundExternalSignInsOf,
+  roundPersonasOf,
+  sendablePersonasOf,
+} from './prove-host-persona-sessions.ts'
 import { oracleReadsQuiesceWindow } from './prove-quiet-window.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { upstreamLoginSessionKey } from '../../broker-session-isolation.ts'
@@ -569,9 +573,11 @@ export function openRoundSandbox(
     loginAs: target =>
       callGate(async signal => {
         const info = await handshake.loginAs(target, signal)
+        // This round's own external sign-in is explore-sendable here (`roundExternalSignInsOf`), as in `kovo.personas`.
         return sandboxPersonaViewOf(
           info,
-          exploreSendableIdsOf(core.personaMap.values()).has(info.id),
+          exploreSendableIdsOf(core.personaMap.values()).has(info.id) ||
+            roundExternalSignInsOf(core.hostPersonaSessions, state).has(info.id),
         )
       }),
     disposable: handshake.disposable,

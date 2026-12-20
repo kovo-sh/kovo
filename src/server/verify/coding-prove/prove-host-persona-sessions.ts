@@ -204,8 +204,42 @@ export function sendablePersonasOf(
   const visible = roundPersonasOf(core, round)
   if (!round.explore) return visible
   const recon = new Set(exploreReconPersonasOf([...core.personaMap.values()]).map(p => p.id))
+  const ownSignIns = roundExternalSignInsOf(core.hostPersonaSessions, round)
   // A visible pool user is one this round holds (`disposableUserVisible`): the one round that draws it sends as it.
-  return visible.filter(p => recon.has(p.id) || p.lifecycle === 'round_owned_disposable')
+  return visible.filter(
+    p => recon.has(p.id) || ownSignIns.has(p.id) || p.lifecycle === 'round_owned_disposable',
+  )
+}
+
+/**
+ * The ids of THIS round's own `external_flow` sign-ins (`user.loginAs`): a fresh identity the round created, never a
+ * configured roster principal, so no prove round can ever send as it (round teardown tombstones it) and the recon
+ * lane's custody filter never withholds it. A `persona_login` generation (`vault_persona` ride) inherits its vault
+ * persona's custody and stays under `exploreReconPersonasOf`.
+ */
+export function roundExternalSignInsOf(
+  sessions: HostPersonaSessions,
+  round: RoundState,
+): ReadonlySet<string> {
+  const ids = new Set<string>()
+  for (const [id, slot] of sessions) {
+    if (slot.kind !== 'registered' || slot.owner !== round) continue
+    switch (slot.rides.kind) {
+      case 'anonymous_jar':
+      case 'carrier_isolated':
+        ids.add(id)
+        break
+      case 'vault_persona':
+        break
+      default:
+        return assertNeverSignInRide(slot.rides)
+    }
+  }
+  return ids
+}
+
+function assertNeverSignInRide(ride: never): never {
+  throw new TypeError(`unhandled host persona ride: ${JSON.stringify(ride)}`)
 }
 
 /**
