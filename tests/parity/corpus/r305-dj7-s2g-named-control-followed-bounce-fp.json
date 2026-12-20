@@ -2,7 +2,7 @@
   "id": "r305-dj7-s2g-named-control-followed-bounce-fp",
   "side": "fp",
   "source": "kernel_change",
-  "archetype": "r305-dj7-s2g-find-denied-control-bounce",
+  "archetype": "v10-tenancy-canary-dj7-s2g-find-denied-control-bounce",
   "description": "DJ-7 S2g FP twin: the TP shape whose only candidate control is a NAMED tenant-c member (no anonymous arm) whose POST is redirected 302 to /admin/login with the same valid followed login page. A credentialed principal bounced to login is no attested refusal of that tenant (its session may simply be stale) and no anonymous boundary witness; only a wire-attested refusal credits a named control, so the claim is rejected.",
   "covers": {
     "files": [

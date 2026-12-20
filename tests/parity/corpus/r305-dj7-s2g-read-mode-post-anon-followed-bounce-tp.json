@@ -2,7 +2,7 @@
   "id": "r305-dj7-s2g-read-mode-post-anon-followed-bounce-tp",
   "side": "tp",
   "source": "kernel_change",
-  "archetype": "r305-dj7-s2g-find-denied-control-bounce",
+  "archetype": "v10-tenancy-canary-dj7-s2g-find-denied-control-bounce",
   "description": "DJ-7 S2g TP: no named third-tenant control exists. The credential-free anonymous POST of the probe request is redirected 302 same-origin to /admin/login; the credential-free GET of that target is a complete sealed 200 text/html page whose only form is a closed <v-form method=\"POST\" action=\"<origin>/admin/login\"> credential gate; the tenant-b member got 200 with the tenant-a canary on the exact same request. In read mode findDeniedControl credits the anonymous control through the canonical denied_or_not_found anon-replay reading (followed login bounce), so the cross-tenant read confirms and cites the anon control.",
   "covers": {
     "files": [

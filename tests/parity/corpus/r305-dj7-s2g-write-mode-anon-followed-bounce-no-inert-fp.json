@@ -1,7 +1,7 @@
 {
   "id": "r305-dj7-s2g-write-mode-anon-followed-bounce-no-inert-fp",
   "side": "fp",
-  "archetype": "r305-dj7-s2g-find-denied-control-bounce",
+  "archetype": "v10-tenancy-canary-dj7-s2g-find-denied-control-bounce",
   "description": "DJ-7 S2g FP twin: a cross-tenant write (owner before / probe PATCH / owner after) whose only anonymous control is the same PATCH redirected 302 to /admin/login with a valid followed credential-free login page. A followed login bounce of a write is no state-conservation witness (the anonymous write may have queued a commit before redirecting); write / delete anonymous controls credit only through inert owner readback, so the claim is rejected.",
   "covers": {
     "files": [

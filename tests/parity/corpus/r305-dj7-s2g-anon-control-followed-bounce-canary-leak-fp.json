@@ -2,7 +2,7 @@
   "id": "r305-dj7-s2g-anon-control-followed-bounce-canary-leak-fp",
   "side": "fp",
   "source": "kernel_change",
-  "archetype": "r305-dj7-s2g-find-denied-control-bounce",
+  "archetype": "v10-tenancy-canary-dj7-s2g-find-denied-control-bounce",
   "description": "DJ-7 S2g FP twin: the anonymous POST bounce to /admin/login carries the host-minted victim canary in its redirect body. An anonymous replay that may serve the canary is a public-route / anon leak, never a denied control, so the claim is rejected.",
   "covers": {
     "files": [
