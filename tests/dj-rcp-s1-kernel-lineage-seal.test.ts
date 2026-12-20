@@ -10,8 +10,10 @@
  * gap-free lineage they do. Every CE twin below is a one-change edit of that TP that must reject at the minted-int
  * legs (`baseline_id_invalid` / `small_int_fk`), and the bearer plane proves lineage never changes an exact-plane
  * verdict. Branch 2 (a refusal after a read-only probe) and the per-gap seal reads run on the real sealed view
- * (`sealedRun`). Auto-discovers every `tests/parity/corpus/r305-dj-rcp-s1-*.json` pin and replays its
- * `lineageReplay` variants with a sealed lineage on the prober's hops.
+ * (`sealedRun`). Auto-discovers every `tests/parity/corpus/r305-dj-rcp-{s1,fix1}-*.json` pin and replays its
+ * `lineageReplay` variants with a sealed lineage on the prober's hops. DJ-RCP FIX1: a Branch 1 probe is sealed
+ * send-side only (`probeSendGap`), so a rolling-cookie write probe whose own `Set-Cookie` moves its settle counters
+ * still brackets, while a jar start during it, a redirect hop or a send with a jar request in flight never does.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -28,6 +30,7 @@ import {
   creditPlane,
   mayHaveSetCookie,
   mayLieInBindingWindow,
+  probeSendGap,
   sameJarLineageCore,
   sealedLineage,
   vetoPlane,
@@ -567,6 +570,40 @@ describe('DJ-RCP S1 rolling-cookie plane through the secondary-FK admission prod
     )
   })
 
+  it('FIX1 rolling write probe: its own settle counters move (S4 shape) and it still brackets; a send-side gap never does', () => {
+    // The probe's 201 + Set-Cookie rolls the jar after the server authorized it (incarnation +2, principal epoch +1).
+    const moved = { incarnationAtSettle: 3, principalEpochAtSettle: 2 }
+    confirms({ ...ROLLING, lineageOver: { prb: moved } }, 'rolling write probe')
+    rejectsAtMintedInt(
+      { ...ROLLING, lineageOver: { prb: { ...moved, startSeqAtSettle: 6 } } },
+      'Trace B: a jar start while the probe is in flight',
+      NO_PAIR,
+    )
+    rejectsAtMintedInt(
+      { ...ROLLING, lineageOver: { prb: { ...moved, redirectHopCount: 1 } } },
+      'probe across a redirect hop',
+      NO_PAIR,
+    )
+    rejectsAtMintedInt(
+      { ...ROLLING, lineageOver: { prb: { ...moved, inFlightAtSend: 1 } } },
+      'probe sent with a jar request in flight',
+      NO_PAIR,
+    )
+    // The refusal side keeps the full quiet hop: a moved settle counter on the denial never brackets.
+    rejectsAtMintedInt(
+      {
+        ...ROLLING,
+        lineageOver: {
+          prober_team_denied: { incarnationAtSettle: 2 },
+          prober_control: { incarnationAtSend: 2, incarnationAtSettle: 2 },
+          prb: { incarnationAtSend: 2, incarnationAtSettle: 4 },
+        },
+      },
+      'refusal settle moved',
+      NO_PAIR,
+    )
+  })
+
   it('a superseded-generation refusal never carries lineage credit', () => {
     const stale = {
       prober_team_denied: { evidenceInvalid: 'stale_generation' },
@@ -657,6 +694,30 @@ describe('DJ-RCP S1 sealedLineage / creditPlane on the sealed view', () => {
     assert.equal(mayLieInBindingWindow(view, at('prober_tasks_before'), d, probe), false)
   })
 
+  it('FIX1 Branch 1 probe leg: send-side seal (probeSendGap) on the sealed view', () => {
+    const moved = { incarnationAtSettle: 3, principalEpochAtSettle: 2 }
+    const sealOf = (prb: Partial<Attested>): string => {
+      const { view, ledger, at } = sealedOf({ ...ROLLING, lineageOver: { prb } })
+      const d = at('prober_team_denied'),
+        c = at('prober_control'),
+        probe = at('prb')
+      const sealed = gapOf(sealedLineage(view, ledger, d, probe, probe, x => x === c))
+      const credit = creditPlane(view, ledger, probe, d, {
+        mode: 'before_probe',
+        sameOpControlPred: x => x === c,
+      })
+      assert.equal(credit, sealed === 'sealed', `creditPlane agrees with the seal: ${sealed}`)
+      return sealed
+    }
+    assert.equal(sealOf(moved), 'sealed')
+    assert.equal(sealOf({ ...moved, startSeqAtSettle: 6 }), 'leg_spans_transition')
+    assert.equal(sealOf({ ...moved, redirectHopCount: 1 }), 'leg_spans_transition')
+    assert.equal(sealOf({ ...moved, inFlightAtSend: 1 }), 'jar_in_flight_overlap')
+    const send = lineageOf(5, moved)
+    assert.equal(probeSendGap(send), null)
+    assert.equal(probeSendGap({ ...send, startSeqAtSettle: 6 }), 'leg_spans_transition')
+  })
+
   it('CE-11 overlap-inclusive window: an owner write settling after the denial was sent vetoes (concurrent / unordered)', () => {
     const rows = insertAfter('prober_tasks_before', OWNER_WRITE)
     const sealOver = (exOver?: Variant['exOver']) => {
@@ -725,6 +786,24 @@ describe('DJ-RCP S1 sealedLineage / creditPlane on the sealed view', () => {
       gapOf(sealedLineage(quiet.view, quiet.ledger, probe, cAfter, probe)),
       'credit_leg_unsealed',
     )
+    // FIX1: Branch 2 keeps the full quiet hop on the read probe: a moved incarnation never brackets.
+    const rolledRead = sealedOf({
+      ...ROLLING,
+      exOver: { prober_tasks_before: { responseHeaders: { 'content-type': 'application/json' } } },
+      lineageOver: { prober_tasks_before: { incarnationAtSettle: 2 } },
+    })
+    const rolledProbe = rolledRead.at('prober_tasks_before'),
+      rolledDenied = rolledRead.at('prober_team_denied')
+    assert.equal(
+      gapOf(sealedLineage(rolledRead.view, rolledRead.ledger, rolledProbe, rolledDenied, rolledProbe)),
+      'leg_spans_transition',
+    )
+    assert.equal(
+      creditPlane(rolledRead.view, rolledRead.ledger, rolledProbe, rolledDenied, {
+        mode: 'after_read_probe',
+      }),
+      false,
+    )
     // A write probe never opens Branch 2.
     const w = quiet.at('prober_team_create')
     assert.equal(gapOf(sealedLineage(quiet.view, quiet.ledger, w, probe, w)), 'credit_leg_unsealed')
@@ -780,6 +859,8 @@ interface PinVariant {
   readonly drop: readonly string[]
   /** Renumber the prober's jar starts after the drop (a dropped hop otherwise leaves a `startSeq` gap). */
   readonly resequence?: boolean
+  /** Per-hop lineage edits on top of the replayed prober lineage (e.g. the probe's own settle counters). */
+  readonly lineageOver?: Readonly<Record<string, Partial<Attested>>>
   readonly expectedRejectedBy?: string
   readonly expectedSubReason?: string
 }
@@ -825,7 +906,7 @@ interface LineagePin {
 }
 
 const PINS: readonly LineagePin[] = readdirSync(CORPUS)
-  .filter(f => /^r305-dj-rcp-s1-.*\.json$/.test(f))
+  .filter(f => /^r305-dj-rcp-(s1|fix1)-.*\.json$/.test(f))
   .sort()
   .map(f => JSON.parse(readFileSync(join(CORPUS, f), 'utf8')) as LineagePin)
 
@@ -887,6 +968,7 @@ function pinInput(c: LineagePin, v: PinVariant): TenancyCanaryInput {
                 entryKeyHmac: hmac(x.entryKeyLabel),
               })),
               nonCookieContextHeaderDigest: hmac(l.contextLabel),
+              ...(v.lineageOver?.[e.id] ?? {}),
             } as Partial<Attested>),
           }),
     }
@@ -922,6 +1004,7 @@ function pinInput(c: LineagePin, v: PinVariant): TenancyCanaryInput {
 describe('DJ-RCP S1 R3-05 lineage-seal bypass pins (corpus + sealed-lineage replay)', () => {
   it('discovers the mandatory DJ-RCP S1 bypass pin', () => {
     assert.ok(PINS.some(c => c.id === 'r305-dj-rcp-s1-lineage-seal-fp'))
+    assert.ok(PINS.some(c => c.id === 'r305-dj-rcp-fix1-probe-send-seal-fp'))
   })
 
   for (const c of PINS) {
