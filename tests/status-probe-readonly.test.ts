@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript-v6'
 import { acquireRepairClaim, repairClaimPath } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 import { invariant } from '../scripts/static-invariants/no-lock-acquire-as-probe.mts'
 
@@ -159,6 +160,8 @@ test('no-lock-acquire-as-probe: the violating fixture fails, the clean fixture p
     invariant.check({
       files: () => Object.keys(files),
       read: (rel: string) => files[rel] ?? '',
+      sourceFile: (rel: string) =>
+        ts.createSourceFile(rel, files[rel] ?? '', ts.ScriptTarget.Latest, true),
     } as never)
   assert.equal(run(invariant.fixtures.violating).length, 2)
   assert.deepEqual(run(invariant.fixtures.clean), [])

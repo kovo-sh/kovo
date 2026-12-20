@@ -72,9 +72,8 @@ function releasedBeforeWork(stmts: readonly ts.Statement[], at: number, name: st
   return false
 }
 
-/** `line: text` of every acquire-and-release-at-once lock probe in `src`. */
-export function lockAcquireProbes(src: string, fileName = 'x.mts'): string[] {
-  const sf = ts.createSourceFile(fileName, src, ts.ScriptTarget.Latest, true)
+/** `line: text` of every acquire-and-release-at-once lock probe in `sf` (parsed with parent nodes). */
+function lockAcquireProbes(sf: ts.SourceFile): string[] {
   const out: string[] = []
   const visit = (n: ts.Node): void => {
     if (
@@ -105,7 +104,7 @@ function violations(ctx: RepoInvariantContext): string[] {
     if (!SCRIPT_FILE.test(rel) || DECL_FILE.test(rel)) continue
     const src = ctx.read(rel)
     if (!src.includes('.release(') || ![...ACQUIRERS].some(a => src.includes(`${a}(`))) continue
-    for (const hit of lockAcquireProbes(src, rel))
+    for (const hit of lockAcquireProbes(ctx.sourceFile(rel)))
       out.push(
         `${rel}:${hit} (probe held/free with the read-only flockHeld, never acquire-and-release)`,
       )
