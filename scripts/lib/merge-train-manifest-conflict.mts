@@ -271,13 +271,9 @@ function runOnRowHost(
   env: Env,
   say: (line: string) => void,
 ): RowToolOutcome {
-  const base = rowToolBasePins(wt, env)
-  if (base.kind === 'unresolved') {
-    // The tool never ran: the base it would compare against is unreadable here, so no host can give a verdict.
-    const detail = `${argv.join(' ')}: gate base unresolved: ${base.detail}`
-    return { kind: 'failed', detail, exit: { kind: 'exited', code: INFRA_FAULT_EXIT } }
-  }
-  const tool = attestRowTool(argv, base.prefix)
+  // The remote route reads the caller's base (resolved here), never the snapshot the job script pins; a local run
+  // reads `env` itself.
+  const tool = attestRowTool(argv, rowToolBasePins(wt, env))
   const run = { label: host.label, cwd: wt, env, timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS, say }
   const out = offloadWithCapacityWait({ ...run, clock: wallClock }, () =>
     runOffloadedPostJobCommand({

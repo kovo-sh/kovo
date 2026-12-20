@@ -64,10 +64,22 @@ export function rowToolBasePins(wt: string, env: Env): RowToolBasePins {
   return { kind: 'pinned', prefix: ['env', ...unset, ...set] }
 }
 
-export function attestRowTool(argv: readonly string[], base: readonly string[]): AttestedRowTool {
+/** The remote run of a base this host cannot resolve: the reason on stderr, INFRA_FAULT_EXIT (setup, no verdict). */
+const UNRESOLVED_BASE_SCRIPT = `printf '%s\\n' "$1" >&2; exit ${INFRA_FAULT_EXIT}`
+
+/** `argv` attested for the remote route, under the caller's `base` env (an unresolved base never runs the tool). */
+export function attestRowTool(argv: readonly string[], base: RowToolBasePins): AttestedRowTool {
   const nonce = `KOVO_ROW_TOOL_EXIT_${randomBytes(12).toString('hex')}=`
   const [head = '', ...rest] = argv
-  const tool = [...base, head === process.execPath ? 'node' : head, ...rest]
+  const pinned = (prefix: readonly string[]) => [
+    ...prefix,
+    head === process.execPath ? 'node' : head,
+    ...rest,
+  ]
+  const tool =
+    base.kind === 'pinned'
+      ? pinned(base.prefix)
+      : ['sh', '-c', UNRESOLVED_BASE_SCRIPT, 'kovo-row-tool-base', `gate base unresolved: ${base.detail}`]
   const lastRcLine = (stderr: string) => stderr.lastIndexOf(`\n${nonce}`)
   return {
     argv: ['sh', '-c', ATTEST_SCRIPT, nonce, ...tool],

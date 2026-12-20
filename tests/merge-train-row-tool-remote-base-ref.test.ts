@@ -160,16 +160,20 @@ test('clean twin: the same offloaded check passes on an unraised baseline', t =>
   assert.deepEqual(out, { kind: 'passed' })
 })
 
-test('a gate base that does not resolve here is a setup fault before any host runs the tool', t => {
+test('a gate base that does not resolve here stays a setup fault on the remote: the tool never runs, never a pass', t => {
   const { out, stderr } = sandbox(t, 1).run({ KOVO_GATE_BASE_REF: 'no-such-base' })
+  assert.match(stderr, new RegExp(`POST_JOB_OFFLOAD host=${NODE} .*reason=local_disabled`))
   assert.equal(out.kind, 'failed')
   assert.deepEqual(out.exit, { kind: 'exited', code: 75 })
-  assert.match(out.detail ?? '', /KOVO_GATE_BASE_REF no-such-base does not resolve to a commit/)
-  assert.doesNotMatch(stderr, /POST_JOB_OFFLOAD/)
+  assert.match(out.detail ?? '', /gate base unresolved: KOVO_GATE_BASE_REF no-such-base does not resolve/)
+  assert.doesNotMatch(out.detail ?? '', /checked/)
 })
 
 test('generated-reset ledger line keeps every line of a reason (the stderr tail after the exit)', () => {
-  const line = formatGeneratedResetFailedLine('x.json', 'no_verdict: x check: exited 2\nbase unreadable\n')
+  const line = formatGeneratedResetFailedLine(
+    'x.json',
+    'no_verdict: x check: exited 2\nbase unreadable\n',
+  )
   assert.equal(
     line,
     'GENERATED_RESET_FAILED path=x.json reason=no_verdict: x check: exited 2 | base unreadable',
