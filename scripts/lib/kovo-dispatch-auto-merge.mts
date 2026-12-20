@@ -34,15 +34,12 @@ import { BranchChangesError, branchOwnChanges } from './dispatch-branch-changes.
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import {
   foldUnplacedJobDoneHeavy,
-  JOB_DONE_HEAVY,
   type JobDoneHeavyPlacer,
   jobDoneHeavyPlacer,
 } from './job-done-offload.mts'
 import { TICKET_PRIORITIES, type TicketPriority } from './merge-train-priority.mts'
 import { resolveTicketDrum } from './merge-train-drum.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
-import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
-import { type WaitClock, wallClock } from './post-job-placement.mts'
 import { mergedCommit, type PreEnqueueResult } from './pre-enqueue-check.mts'
 import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
 import { recordFlakeRecheckOutcome } from './pre-enqueue-deferral.mts'
@@ -255,15 +252,13 @@ type SpawnText = (
   opts: Record<string, unknown>,
 ) => SpawnSyncReturns<string>
 
-/** Where the isolated retry is placed (job-done-offload.mts) and the clock its capacity wait sleeps on. */
+/** Where the isolated retry is placed (job-done-offload.mts; its capacity wait included). */
 export interface FlakeRecheckOffload {
   readonly place: JobDoneHeavyPlacer
-  readonly clock: WaitClock
   readonly say: (line: string) => void
 }
 const defaultOffload = (say: (line: string) => void): FlakeRecheckOffload => ({
   place: jobDoneHeavyPlacer(),
-  clock: wallClock,
   say,
 })
 
@@ -271,7 +266,7 @@ const defaultOffload = (say: (line: string) => void): FlakeRecheckOffload => ({
  * Re-run `files` once with `node --test` in a scratch worktree of the current main merged with the branch tip
  * (the tree shape the pre-enqueue check tested). Throws when the refs or the scratch worktree are unavailable.
  * The retry runs where job-done-offload.mts places it (a pool remote when `local` is disabled, never this host).
- * A `capacity` miss is re-picked (post-job-capacity-wait.mts) until it places; a spent wait is `no_capacity`, a
+ * A `capacity` miss is re-picked by the placer (job-done-offload.mts) until it places; a spent wait is `no_capacity`, a
  * `routing` miss is a failed retry (the original failure stands).
  */
 export function rerunIsolatedOnMergedTree(
@@ -324,11 +319,7 @@ export function rerunIsolatedOnMergedTree(
       runLocal,
       say: offload.say,
     } as const
-    const { label } = JOB_DONE_HEAVY.flakeRecheck
-    const wait = { label, cwd: wt, env: childEnv, timeoutMs: FLAKE_RECHECK_TIMEOUT_MS }
-    const out = offloadWithCapacityWait({ ...wait, clock: offload.clock, say: offload.say }, () =>
-      offload.place(spec),
-    )
+    const out = offload.place(spec)
     // An unplaced retry folds into status null (never a pass). A spent capacity wait never ran it, so no code
     // verdict exists (`no_capacity`); a routing miss (no later pick could place it) is a failed retry.
     const t =

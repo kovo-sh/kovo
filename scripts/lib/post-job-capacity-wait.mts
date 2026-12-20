@@ -1,6 +1,7 @@
 /**
  * The post-job offload capacity wait shared by every caller of post-job-remote-offload.mts that cannot run local:
- * the R3-05 kernel checks (kernel-check-offload.mts) and the merge train's generated-JSON row
+ * the R3-05 kernel checks (kernel-check-offload.mts), every job-done heavy child (job-done-offload.mts: salvage checks,
+ * flake recheck, deliverable exit commands) and the merge train's generated-JSON row
  * tools (merge-train-manifest-conflict.mts `runOnRowHost`).
  *
  * An `unplaced` outcome with `cause: 'capacity'` (pool-headroom CAPACITY_WAIT_REASONS, e.g. `pick: pool_saturated`)

@@ -5,8 +5,7 @@
  *  - `salvageChecks`: the summary-exit-42 salvage fork-join (`tsc --noEmit` + `bash scripts/sim-gate.sh`,
  *    kovo-dispatch-velocity.mjs `runConcurrentChecks`);
  *  - `flakeRecheck`: the isolated merged-tree `node --test` retry (kovo-dispatch-auto-merge.mts
- *    `rerunIsolatedOnMergedTree`, through `jobDoneHeavyPlacer`: it waits out a `capacity` miss via
- *    post-job-capacity-wait.mts before folding the outcome);
+ *    `rerunIsolatedOnMergedTree`, through `jobDoneHeavyPlacer`: it tells a spent capacity wait from a routing miss);
  *  - `deliverableExitCmd`: the brief's `## Deliverable Check` with `exit_commands` (host-deliverable-gate.mts
  *    `runHostDeliverableGate`, `scripts/check-cutover-manifest.mts --manifest-b64` in a branch-tip scratch worktree).
  * `gen-kernel-manifest.ts --write` (enqueue autofix) routes through the generated-JSON registry's own `post-job`
@@ -16,10 +15,14 @@
  * kovo-dispatch-velocity.mjs stays free of this module's top-level-await graph (it is `require`d synchronously): its
  * job-done caller (kovo-dispatch-results.mjs) injects `jobDoneHeavyRunner()` as the required `runHeavy` port.
  *
- * Fail closed: with `local` disabled and no reachable remote the command is NOT run here; it folds into a status-null
- * RunResult (a failed check, never a pass), logged `JOB_DONE_OFFLOAD_UNPLACED`. Every local run holds the host-wide
+ * Every kind waits out a busy pool the same way: a `capacity` miss (e.g. `pick: pool_saturated`) is re-picked through
+ * post-job-capacity-wait.mts (`POST_JOB_OFFLOAD_WAIT`) within the child's own `timeoutMs`, never a verdict.
+ * Fail closed: with `local` disabled and no reachable remote (a routing miss, or a spent capacity wait) the command is
+ * NOT run here; it folds into a status-null RunResult (a failed check, never a pass), logged `JOB_DONE_OFFLOAD_UNPLACED`. Every local run holds the host-wide
  * post-job lock of its label (concurrency 1), and the local pre-gate oxfmt pass holds `pre-gate-oxfmt`.
  */
+import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
+import { type WaitClock, wallClock } from './post-job-placement.mts'
 import {
   type LocalRunner,
   type OffloadOutcome,
@@ -53,24 +56,34 @@ export interface JobDoneHeavySpec {
   readonly env: Env
   readonly runLocal: LocalRunner
   readonly scheduler: SchedulerSpawn
+  /** The capacity wait's clock (production: post-job-placement `wallClock`). */
+  readonly clock: WaitClock
   readonly say: (line: string) => void
 }
+/** The per-call part of a spec: the transport and clock are bound once by `jobDoneHeavyRunner` / `jobDoneHeavyPlacer`. */
+export type JobDoneHeavyCall = Omit<JobDoneHeavySpec, 'scheduler' | 'clock'>
 
-/** Place one heavy job-done child (the ONE placement path); `unplaced` never runs here. */
+/**
+ * Place one heavy job-done child (the ONE placement path): a `capacity` miss is re-picked until it places or
+ * `s.timeoutMs` is spent (post-job-capacity-wait.mts); `unplaced` never runs here.
+ */
 function placeJobDoneHeavy(s: JobDoneHeavySpec): OffloadOutcome {
   const { label, jobKind } = JOB_DONE_HEAVY[s.kind]
-  return runOffloadedPostJobCommand({
-    label,
-    jobKind,
-    cwd: s.cwd,
-    argv: s.argv,
-    writes: [],
-    timeoutMs: s.timeoutMs,
-    env: s.env,
-    runLocal: s.runLocal,
-    scheduler: s.scheduler,
-    say: s.say,
-  })
+  const wait = { label, cwd: s.cwd, env: s.env, timeoutMs: s.timeoutMs, clock: s.clock, say: s.say }
+  return offloadWithCapacityWait(wait, () =>
+    runOffloadedPostJobCommand({
+      label,
+      jobKind,
+      cwd: s.cwd,
+      argv: s.argv,
+      writes: [],
+      timeoutMs: s.timeoutMs,
+      env: s.env,
+      runLocal: s.runLocal,
+      scheduler: s.scheduler,
+      say: s.say,
+    }),
+  )
 }
 
 /** An `unplaced` heavy child as the status-null RunResult it folds into (fail closed, never a pass). */
@@ -85,28 +98,30 @@ export function foldUnplacedJobDoneHeavy(
 }
 
 /** Run one heavy job-done child where the pool places it; `unplaced` is status null (fail closed, never local). */
-export function runJobDoneHeavy(s: JobDoneHeavySpec): RunResult {
+function runJobDoneHeavy(s: JobDoneHeavySpec): RunResult {
   const out = placeJobDoneHeavy(s)
   return out.where === 'unplaced' ? foldUnplacedJobDoneHeavy(s.kind, out, s.say) : out.result
 }
 
-/** A job-done heavy runner bound to one pool-scheduler transport (the port velocity / auto-merge callers take). */
-export type JobDoneHeavyRunner = (s: Omit<JobDoneHeavySpec, 'scheduler'>) => RunResult
+/** A job-done heavy runner bound to one pool-scheduler transport + wait clock (the velocity / deliverable port). */
+export type JobDoneHeavyRunner = (s: JobDoneHeavyCall) => RunResult
 export function jobDoneHeavyRunner(
   scheduler: SchedulerSpawn = spawnPoolScheduler,
+  clock: WaitClock = wallClock,
 ): JobDoneHeavyRunner {
-  return s => runJobDoneHeavy({ ...s, scheduler })
+  return s => runJobDoneHeavy({ ...s, scheduler, clock })
 }
 
 /**
- * A job-done heavy placement bound to one pool-scheduler transport: the raw OffloadOutcome, so a caller that waits out
- * a capacity miss (post-job-capacity-wait.mts; the auto-merge flake recheck) can tell `capacity` from `routing`.
+ * A job-done heavy placement bound to one pool-scheduler transport + wait clock: the raw OffloadOutcome (after the
+ * same capacity wait), so a caller (the auto-merge flake recheck) can tell a spent capacity wait from `routing`.
  */
-export type JobDoneHeavyPlacer = (s: Omit<JobDoneHeavySpec, 'scheduler'>) => OffloadOutcome
+export type JobDoneHeavyPlacer = (s: JobDoneHeavyCall) => OffloadOutcome
 export function jobDoneHeavyPlacer(
   scheduler: SchedulerSpawn = spawnPoolScheduler,
+  clock: WaitClock = wallClock,
 ): JobDoneHeavyPlacer {
-  return s => placeJobDoneHeavy({ ...s, scheduler })
+  return s => placeJobDoneHeavy({ ...s, scheduler, clock })
 }
 
 /** The pre-gate oxfmt pass (light, always local) at host-wide concurrency 1 across job-done processes. */
