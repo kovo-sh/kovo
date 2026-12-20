@@ -11,8 +11,13 @@
  *
  * Crash resilience: a disconnected process is evicted and a fresh one launched on the next acquire; a process that dies
  * between acquire and `newContext` (no context state exists yet) is replaced once transparently, any other failure
- * propagates (fail closed). `close()` (run teardown) is idempotent and reaps a launch still in flight.
+ * propagates (fail closed). `close()` (run teardown) is idempotent, reaps a launch still in flight, and settles within
+ * `BROWSER_TEARDOWN_STEP_DEADLINE_MS` (`disposeBounded`): a wedged Chromium never hangs run teardown.
+ *
+ * {@link ContextSlotSemaphore} is the one global bound on contexts open at once across every caller of a `ScopedBrowser`
+ * (`resolveMaxPooledBrowserContexts`); a caller past it waits FIFO for a released slot or its abort signal.
  */
+import { disposeBounded } from './browser-resource-custody.ts'
 import { newHardenedBrowserContext, type HardenedBrowserContextOptions } from './launch.ts'
 import type { PlaywrightBrowserLike, PlaywrightContext } from './scoped-browser-types.ts'
 
@@ -49,7 +54,7 @@ export class PooledChromium {
   async close(): Promise<void> {
     const prior = this.state
     if (prior.kind === 'closed') return await prior.teardown
-    const teardown = closePoolState(prior)
+    const teardown = disposeBounded('pooled Chromium', () => closePoolState(prior))
     this.state = { kind: 'closed', teardown }
     await teardown
   }
@@ -94,9 +99,7 @@ export class PooledChromium {
   /** Drop a disconnected process from the pool and reap it (Playwright resolves `close()` on a dead process). */
   private async evict(browser: PlaywrightBrowserLike): Promise<void> {
     if (this.state.kind === 'warm' && this.state.browser === browser) this.state = { kind: 'cold' }
-    await browser.close().catch((err: unknown) => {
-      process.emitWarning(`pooled Chromium reap after disconnect failed: ${String(err)}`)
-    })
+    await disposeBounded('disconnected pooled Chromium', () => browser.close())
   }
 }
 
@@ -118,6 +121,74 @@ async function closePoolState(state: Exclude<PoolState, { kind: 'closed' }>): Pr
     default: {
       const unhandled: never = state
       throw new Error(`unhandled Chromium pool state: ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+/** One queued {@link ContextSlotSemaphore.acquire}: handed the slot on release, or dropped when its signal aborts. */
+interface SlotWaiter {
+  readonly admit: () => void
+}
+
+/**
+ * Global FIFO counting semaphore over the browser contexts one `ScopedBrowser` holds open (isolated visits, live pages,
+ * cross-site sessions). `acquire` resolves to an idempotent release; a released slot passes straight to the oldest
+ * waiter. A waiter whose signal aborts leaves the queue and rejects with the abort reason (it never holds a slot).
+ */
+export class ContextSlotSemaphore {
+  readonly capacity: number
+  private held = 0
+  private readonly waiters: SlotWaiter[] = []
+
+  constructor(capacity: number) {
+    if (!Number.isInteger(capacity) || capacity < 1)
+      throw new RangeError(`ContextSlotSemaphore capacity must be a positive integer, got ${capacity}`)
+    this.capacity = capacity
+  }
+
+  /** Slots currently held (informational; a slot handed to a waiter stays held). */
+  get inUse(): number {
+    return this.held
+  }
+
+  /** Callers queued for a slot. */
+  get waiting(): number {
+    return this.waiters.length
+  }
+
+  async acquire(signal: AbortSignal): Promise<() => void> {
+    signal.throwIfAborted()
+    if (this.held < this.capacity && this.waiters.length === 0) {
+      this.held += 1
+      return this.releaser()
+    }
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = (): void => {
+        const at = this.waiters.indexOf(waiter)
+        if (at >= 0) this.waiters.splice(at, 1)
+        reject(signal.reason)
+      }
+      const waiter: SlotWaiter = {
+        admit: () => {
+          signal.removeEventListener('abort', onAbort)
+          resolve()
+        },
+      }
+      this.waiters.push(waiter)
+      signal.addEventListener('abort', onAbort, { once: true })
+    })
+    return this.releaser()
+  }
+
+  private releaser(): () => void {
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const next = this.waiters.shift()
+      // The slot passes straight to the oldest waiter (`held` unchanged), else it frees.
+      if (next) next.admit()
+      else this.held -= 1
     }
   }
 }

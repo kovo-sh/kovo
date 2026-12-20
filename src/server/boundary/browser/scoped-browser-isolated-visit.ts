@@ -31,6 +31,13 @@ import {
 } from './scoped-browser-launch-guards.ts'
 import { BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
+import {
+  PASSIVE_SUBRESOURCE_PIN_BYTES,
+  PASSIVE_SUBRESOURCE_PIN_ENTRIES,
+  subresourcePinsFor,
+  type PinnedSubresource,
+  type SubresourcePins,
+} from './scoped-browser-subresource-pins.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { attachPassiveDialogObserver, DIALOG_NONCE_SEEN_EVENT } from './scoped-browser-attestor.ts'
@@ -223,38 +230,6 @@ export function captureConsoleMessages(
       })
     }
   })
-}
-
-/** Read-through pin of one document-referenced subresource: the first fetched 2xx bytes every later visit sees. */
-interface PinnedSubresource {
-  readonly status: number
-  readonly headers: Record<string, string> | undefined
-  readonly contentType: string | undefined
-  readonly bytes: Buffer
-  readonly sha256: string
-}
-
-// kovo-cap: physical:BROWSER_PASSIVE_SUBRESOURCE_PINS — per-grant pinned subresource entries / total body bytes.
-const PASSIVE_SUBRESOURCE_PIN_ENTRIES = 512
-// kovo-cap: physical:BROWSER_PASSIVE_SUBRESOURCE_PINS
-const PASSIVE_SUBRESOURCE_PIN_BYTES = 33_554_432
-
-interface SubresourcePins {
-  readonly entries: Map<string, PinnedSubresource>
-  bytes: number
-}
-
-/**
- * Host read-through pin cache keyed by the visit grant (one bound grant spans a round's probe AND control visits) and
- * the exact subresource URL: both arms execute byte-identical (SHA-256 pinned) third-party code, and a re-visit never
- * re-fetches it (offline / no-egress benches stay deterministic). Collected with the grant.
- */
-const subresourcePins = new WeakMap<Grant, SubresourcePins>()
-
-function subresourcePinsFor(grant: Grant): SubresourcePins {
-  let pins = subresourcePins.get(grant)
-  if (!pins) subresourcePins.set(grant, (pins = { entries: new Map(), bytes: 0 }))
-  return pins
 }
 
 type WireTapHandler = (route: WireTapRoute) => Promise<void> | void
@@ -486,7 +461,7 @@ export async function runIsolatedVisit(
     origin =>
       attested &&
       isUnscopedSubresourceOrigin(origin, grant, host.assetScopeFor(req), allowLocalLab),
-    subresourcePinsFor(grant),
+    subresourcePinsFor(grant, req.runId),
     origin => {
       grant.audit('denied', origin)
       onDenied(origin)

@@ -10,6 +10,7 @@
  * sub-module owns its tables (defaults, hard ceilings, env keys) together with the resolvers that read them and is
  * re-exported here, so call sites import from one place and no resolver takes its tables as a parameter.
  */
+import { availableParallelism } from 'node:os'
 import {
   DEFAULT_MAX_TUNNEL_LIFETIME_MS,
   parseBoundedBudgetEnv,
@@ -570,3 +571,32 @@ export const TIMING_DOSE_DEADLINE_CEILING_RATIO = 0.8 // kovo-cap: physical:TIMI
  */
 // kovo-cap: physical:BROWSER_TEARDOWN_STEP_DEADLINE (wedged close step; abandoned with a warning, teardown proceeds)
 export const BROWSER_TEARDOWN_STEP_DEADLINE_MS = 10_000
+
+// ---- Pooled browser contexts (`boundary/browser/scoped-browser.ts` global context semaphore) ----
+/**
+ * Physical ceiling on BrowserContexts one `ScopedBrowser` holds open at once across isolated visits, live pages and
+ * cross-site sessions: each context owns its own renderer processes, loopback proxy and WireTap, so the ceiling bounds
+ * Chromium RSS / renderer count for the whole run host (not per seam). A context past it waits for a free slot (its
+ * caller's abort signal cancels the wait), never opens.
+ */
+// kovo-cap: physical:POOLED_BROWSER_CONTEXTS (Chromium renderer / RSS ceiling across one warm pooled process)
+export const MAX_POOLED_BROWSER_CONTEXTS_HARD = 32
+const POOLED_BROWSER_CONTEXTS_PER_CORE = 2
+const POOLED_BROWSER_CONTEXTS_ENV_KEY = 'KOVO_MAX_POOLED_BROWSER_CONTEXTS'
+/**
+ * `KOVO_MAX_POOLED_BROWSER_CONTEXTS` > {@link POOLED_BROWSER_CONTEXTS_PER_CORE} x host cores, clamped to
+ * `[1, MAX_POOLED_BROWSER_CONTEXTS_HARD]`.
+ */
+export function resolveMaxPooledBrowserContexts(
+  cores: number = availableParallelism(),
+  env?: Readonly<Record<string, string | undefined>>,
+): number {
+  const hostCores = Number.isFinite(cores) && cores >= 1 ? Math.floor(cores) : 1
+  return resolveBoundedBudgetCap(
+    undefined,
+    POOLED_BROWSER_CONTEXTS_ENV_KEY,
+    hostCores * POOLED_BROWSER_CONTEXTS_PER_CORE,
+    MAX_POOLED_BROWSER_CONTEXTS_HARD,
+    env,
+  )
+}
