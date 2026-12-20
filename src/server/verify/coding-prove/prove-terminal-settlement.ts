@@ -84,8 +84,10 @@ function oobHostArmPort(
         onCounter: core.onCounter,
       }),
     sinkPersonasOf: actor =>
-      storedSinkPersonasOf(roundPersonasOf(core, state), actor, p =>
-        credentialFingerprintOf(core, p),
+      storedSinkPersonasOf(
+        { run: [...core.personaMap.values()], round: roundPersonasOf(core, state) },
+        actor,
+        p => credentialFingerprintOf(core, p),
       ),
     onCounter: name => core.onCounter?.(name),
   }

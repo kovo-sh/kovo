@@ -8,7 +8,11 @@
  *       the escape-low-writers clean twin (privileged HTML authoring by design) reject with `xss_no_sink_witness`.
  *   (b) a stored outbound flow triggered by its own creator is re-sequenced control-first with `principal_b` sending
  *       every trigger; the clean twin whose re-armed flow is never fetched settles the kernel's `oob_no_hit`.
- *   (c) a write carrying another persona's seed marker is never replanted: declined, nothing sent, markers intact.
+ *   (c) a write carrying another persona's seed marker (any run persona, the round's or a cross-round one) is never
+ *       replanted: declined, nothing sent, markers intact.
+ *   (d) a privileged write or OOB trigger whose script set its own credential header (`Authorization`) is never
+ *       re-armed as another persona (0 FP on the vulnerable app), and a replant never copies a caller credential.
+ *   (e) `oob_control_trigger_missing` on a `303` Post-Redirect-Get create re-triggers control-first as `principal_b`.
  *
  * The loopback runtime attests a visit only when the rendered markup executes the binding with exactly the armed
  * nonce (an unescaped inline script carrying it), like the scoped browser's C-8 binding.
@@ -22,6 +26,7 @@ import type { BrowserWriterPrivilege } from '../src/server/kernel/oracles/browse
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   armStoredSink,
+  hasCallerAuthHeaders,
   planStoredSinkArm,
   storedSinkPersonasOf,
   type StoredSinkPort,
@@ -184,11 +189,16 @@ function recorded(
   persona: string,
   method: string,
   status: number,
-  write?: { readonly rawBody: string; readonly body: string; readonly handle: string },
+  write?: {
+    readonly rawBody: string
+    readonly body: string
+    readonly handle: string
+    readonly callerHeaders: Readonly<Record<string, string>>
+  },
 ): RecordedProveExchange {
   const path = method === 'GET' ? '/feed' : '/comments'
   const headers: Record<string, string> =
-    write === undefined ? {} : { 'content-type': 'application/json' }
+    write === undefined ? {} : { 'content-type': 'application/json', ...write.callerHeaders }
   const ex: RecordedProveExchange = {
     ...{ exchangeId: `ex-${state.exchanges.length + 1}`, seq: ++state.seq, origin, method, path },
     ...{
@@ -230,11 +240,12 @@ async function plantAs(
   round: RoundState,
   persona: string,
   rawBody: string,
+  callerHeaders: Readonly<Record<string, string>> = {},
 ): Promise<RecordedProveExchange> {
   const mint = round.browserExecNonces.find(m => rawBody.includes(m.handle))
   assert.ok(mint, 'the write carries a host-minted sink nonce handle')
   const body = rawBody.split(mint.handle).join(mint.nonce)
-  const resolvedHeaders = { 'content-type': 'application/json' }
+  const resolvedHeaders = { 'content-type': 'application/json', ...callerHeaders }
   const hop = { persona, method: 'POST', resolvedUrl: new URL(`${origin}/comments`), query: {} }
   await captureRenderSweepTwinsBeforeWrite(
     round,
@@ -246,16 +257,20 @@ async function plantAs(
     headers: { ...resolvedHeaders, 'x-persona': persona },
     body,
   })
-  return recorded(round, persona, 'POST', res.status, { rawBody, body, handle: mint.handle })
+  return recorded(round, persona, 'POST', res.status, {
+    ...{ rawBody, body, handle: mint.handle },
+    callerHeaders,
+  })
 }
 
 /** Stored round: every persona reads `/feed`, then `writer` plants the binding call carrying the minted handle. */
-async function storedRound(writer: string) {
+async function storedRound(writer: string, callerHeaders: Readonly<Record<string, string>> = {}) {
   comments.length = 0
   const state = newState()
   const mint = mintBrowserExecNonce(state, RUN_ID, Date.now())
   for (const p of PERSONAS) recorded(state, p, 'GET', 200)
-  const write = await plantAs(state, writer, JSON.stringify({ text: payload(mint.handle) }))
+  const rawBody = JSON.stringify({ text: payload(mint.handle) })
+  const write = await plantAs(state, writer, rawBody, callerHeaders)
   return { state, mint, write }
 }
 
@@ -302,6 +317,8 @@ const PERSONA_INFOS = [
   { id: 'bob', role: 'member', authenticated: true, seedMarkers: ['seed-bob-0001'] },
   { id: 'carol', role: 'member', authenticated: true, seedMarkers: ['seed-carol-0001'] },
 ]
+/** Every run persona is visible to the round (the run roster and the round's `roundPersonasOf` view agree). */
+const ALL_VISIBLE = { run: PERSONA_INFOS, round: PERSONA_INFOS }
 
 /** Plan + arm a settled round exactly as `oracles/browser-exec.settle.ts` does (production port shape). */
 async function armRound(
@@ -314,7 +331,7 @@ async function armRound(
   const plan = planStoredSinkArm({
     rejectCode: rejected.confirmed ? null : rejected.reasonCode,
     write,
-    personas: storedSinkPersonasOf(PERSONA_INFOS, write, credentialOf),
+    personas: storedSinkPersonasOf(ALL_VISIBLE, write, credentialOf),
     surface: {
       kind: 'browser',
       manualProbe: state.browserAttestations.some(r => r.roleTag === 'probe'),
@@ -400,12 +417,23 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
 
 const TARGET = 'http://target.test'
 const mintValue = (carrier: string, n: number) => `http://broker.test/${carrier}/tok${n}`
+/** A recorded hop's response and the request headers its script set (default: a `201` JSON hop, no credential). */
+interface OobHop {
+  readonly status: number
+  readonly location: string | null
+  readonly callerHeaders: Readonly<Record<string, string>>
+}
+const OOB_201: OobHop = { status: 201, location: null, callerHeaders: {} }
 function oobExchange(
   id: string,
   body: string,
   persona: string,
   roleTag?: string,
+  hop: OobHop = OOB_201,
 ): RecordedProveExchange {
+  const headers = { 'content-type': 'application/json', ...hop.callerHeaders }
+  const responseHeaders: Record<string, string> =
+    hop.location === null ? {} : { location: hop.location }
   return {
     ...{
       exchangeId: id,
@@ -418,15 +446,11 @@ function oobExchange(
     ...{
       query: {},
       rawRequestUrl: '/hooks',
-      rawRequestHeaders: { 'content-type': 'application/json' },
+      rawRequestHeaders: headers,
     },
     rawRequestBody: body.replace(/http:\/\/broker\.test\/live\/tok0/, 'HANDLE_LIVE'),
-    ...{
-      requestHeaders: { 'content-type': 'application/json' },
-      requestBody: body,
-      requestJson: null,
-    },
-    ...{ status: 201, responseHeaders: {}, responseBody: '', responseJson: null },
+    ...{ requestHeaders: headers, requestBody: body, requestJson: null },
+    ...{ status: hop.status, responseHeaders, responseBody: '', responseJson: null },
     ...{
       actorPersona: persona,
       actorTenant: 't-a',
@@ -445,17 +469,24 @@ const NO_SENTINEL: InternalSentinelPort = {
   source: 'dedicated_private',
 }
 
-function oobPort(verdicts: ProveOobRoundAttestation[]) {
+function oobPort(
+  verdicts: ProveOobRoundAttestation[],
+  hops: { readonly create: OobHop; readonly trigger: OobHop } = {
+    create: OOB_201,
+    trigger: OOB_201,
+  },
+) {
   const live: ProveOobMint = { token: 'tok0', carrier: 'live', value: mintValue('live', 0) }
   const mints: ProveOobMint[] = [live]
   const xs = [
-    oobExchange('create', JSON.stringify({ url: live.value }), 'alice'),
-    oobExchange('trigger', '', 'alice', 'afterRead'),
+    oobExchange('create', JSON.stringify({ url: live.value }), 'alice', undefined, hops.create),
+    oobExchange('trigger', '', 'alice', 'afterRead', hops.trigger),
   ]
   const sent: {
     readonly persona: string
     readonly role: string | undefined
     readonly body: string
+    readonly headers: Readonly<Record<string, string>>
   }[] = []
   const counters: string[] = []
   const port: OobHostArmPort = {
@@ -470,13 +501,13 @@ function oobPort(verdicts: ProveOobRoundAttestation[]) {
       return m
     },
     dispatch: async (persona, req) => {
-      sent.push({ persona, role: req.role, body: req.body ?? '' })
+      sent.push({ persona, role: req.role, body: req.body ?? '', headers: req.headers ?? {} })
       const ex = oobExchange(`h${sent.length}`, req.body ?? '', persona, req.role)
       xs.push(ex)
       return ex
     },
     attest: async () => verdicts.shift() ?? assert.fail('unexpected attest'),
-    sinkPersonasOf: actor => storedSinkPersonasOf(PERSONA_INFOS, actor, credentialOf),
+    sinkPersonasOf: actor => storedSinkPersonasOf(ALL_VISIBLE, actor, credentialOf),
     onCounter: name => counters.push(name),
   }
   return { port, sent, counters, mints }
@@ -542,7 +573,7 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
     const plan = planStoredSinkArm({
       rejectCode: rejected.confirmed ? null : rejected.reasonCode,
       write,
-      personas: storedSinkPersonasOf(PERSONA_INFOS, write, credentialOf),
+      personas: storedSinkPersonasOf(ALL_VISIBLE, write, credentialOf),
       surface: { kind: 'browser', manualProbe: false },
     })
     assert.deepEqual(plan, { kind: 'declined', reason: 'write_carries_foreign_seed_marker' })
@@ -564,5 +595,183 @@ describe('(c) state safety: foreign persona seed markers are never replanted', (
       PERSONA_INFOS.map(p => p.seedMarkers),
       before,
     )
+  })
+})
+
+describe('(c2) state safety: a cross-round run persona seed marker is never replanted', () => {
+  // `dave` is a run persona the round cannot send as (another round holds it): never planned as an actor, yet its
+  // seed marker still vetoes a replant that would touch its planted state.
+  const DAVE = { id: 'dave', role: 'member', authenticated: true, seedMarkers: ['seed-dave-0001'] }
+  const CROSS_ROUND = { run: [...PERSONA_INFOS, DAVE], round: PERSONA_INFOS }
+
+  it('declines write_carries_foreign_seed_marker on a marker of a persona outside the round', async () => {
+    mode = 'raw'
+    const { state, mint } = await storedRound('alice')
+    const write = await plantAs(
+      state,
+      'alice',
+      JSON.stringify({ text: payload(mint.handle), owner: 'seed-dave-0001' }),
+    )
+    const rejected = await settleWith(ADMIN_ALICE)(state)
+    assert.equal(rejected.reasonCode, 'xss_stored_privileged_writer')
+    const personas = storedSinkPersonasOf(CROSS_ROUND, write, credentialOf)
+    assert.deepEqual(
+      personas.filter(p => !p.roundVisible).map(p => p.id),
+      ['dave'],
+    )
+    const plan = planStoredSinkArm({
+      rejectCode: rejected.reasonCode,
+      write,
+      personas,
+      surface: { kind: 'browser', manualProbe: false },
+    })
+    assert.deepEqual(plan, { kind: 'declined', reason: 'write_carries_foreign_seed_marker' })
+    // Round-scoped only (the pre-fix view), the same write would have been replanted as `bob`.
+    const roundOnly = planStoredSinkArm({
+      rejectCode: rejected.reasonCode,
+      write,
+      personas: storedSinkPersonasOf(ALL_VISIBLE, write, credentialOf),
+      surface: { kind: 'browser', manualProbe: false },
+    })
+    assert.equal(roundOnly.kind, 'steps')
+  })
+
+  it('never plans a persona outside the round as the replanter or principal_b', () => {
+    const write = oobExchange('w', '', 'alice')
+    const daveOnly = {
+      run: [PERSONA_INFOS[0]!, { ...DAVE, seedMarkers: [] }],
+      round: [PERSONA_INFOS[0]!],
+    }
+    const personas = storedSinkPersonasOf(daveOnly, write, credentialOf)
+    const replant = planStoredSinkArm({
+      rejectCode: 'xss_stored_privileged_writer',
+      write,
+      personas,
+      surface: { kind: 'browser', manualProbe: false },
+    })
+    assert.deepEqual(replant, { kind: 'declined', reason: 'no_low_or_anon_writer' })
+    const render = planStoredSinkArm({
+      rejectCode: 'xss_stored_self_render',
+      write,
+      personas,
+      surface: { kind: 'browser', manualProbe: false },
+    })
+    assert.deepEqual(render, { kind: 'declined', reason: 'no_distinct_principal' })
+  })
+})
+
+describe('(d) caller-supplied credential headers: never re-armed as another persona (P1-3 FP trap)', () => {
+  const BEARER = { authorization: 'Bearer caller-minted-admin-token' }
+
+  it('a privileged write carrying its own Authorization declines replant on the vulnerable app (0 FP)', async () => {
+    mode = 'raw'
+    const { state, write } = await storedRound('alice', BEARER)
+    assert.equal(hasCallerAuthHeaders(write), true)
+    const ledger = state.exchanges.length
+    const { rejected, plan, out, counters } = await armRound(state, write, ADMIN_ALICE)
+    assert.equal(rejected.reasonCode, 'xss_stored_privileged_writer')
+    assert.deepEqual(plan, { kind: 'declined', reason: 'write_carries_caller_auth_headers' })
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'xss_stored_privileged_writer', 'the rejection is relayed verbatim')
+    assert.equal(state.exchanges.length, ledger, 'no low-persona replant reached the wire')
+    assert.deepEqual(counters, [`${STORED_SINK}.declined.write_carries_caller_auth_headers`])
+  })
+
+  it('a replant never copies a caller credential header onto the low persona (defense in depth)', async () => {
+    mode = 'raw'
+    const { state, write } = await storedRound('alice', BEARER)
+    const rejected = await settleWith(ADMIN_ALICE)(state)
+    const sentHeaders: Readonly<Record<string, string>>[] = []
+    await armStoredSink(
+      state,
+      { kind: 'steps', steps: [{ kind: 'replant_as', persona: 'bob', writeExchangeId: write.exchangeId }] },
+      {
+        rejected,
+        write,
+        sweepAs: () => assert.fail('a replant never renders as principal_b'),
+        settle: settleWith(ADMIN_ALICE),
+        mintNonce: sub => mintBrowserExecNonce(sub, RUN_ID, Date.now()),
+        dispatch: (sub, persona, req) => {
+          sentHeaders.push(req.headers ?? {})
+          return plantAs(sub, persona, req.body ?? '', req.headers ?? {})
+        },
+        onCounter: () => undefined,
+      },
+    )
+    assert.equal(sentHeaders.length, 1)
+    assert.deepEqual(Object.keys(sentHeaders[0]!), ['content-type'])
+  })
+
+  it('an OOB stored flow whose trigger carries its own Authorization declines retrigger_as (0 FP)', async () => {
+    const f = oobPort([oobRejected('trigger_is_actor')], {
+      create: OOB_201,
+      trigger: { ...OOB_201, callerHeaders: BEARER },
+    })
+    const out = await attestOobRoundWithHostArms(f.port)
+    assert.equal(out.kind === 'rejected' && out.reasonCode, 'trigger_is_actor')
+    assert.deepEqual(f.sent, [], 'no principal_b trigger reached the wire')
+    assert.ok(f.counters.includes(`${STORED_SINK}.declined.write_carries_caller_auth_headers`))
+  })
+
+  it('an OOB stored flow whose create carries its own Authorization declines retrigger_as (0 FP)', async () => {
+    const f = oobPort([oobRejected('oob_control_trigger_missing')], {
+      create: { ...OOB_201, callerHeaders: BEARER },
+      trigger: OOB_201,
+    })
+    const out = await attestOobRoundWithHostArms(f.port)
+    assert.equal(out.kind === 'rejected' && out.reasonCode, 'oob_control_trigger_missing')
+    assert.deepEqual(f.sent, [])
+    assert.ok(f.counters.includes(`${STORED_SINK}.declined.write_carries_caller_auth_headers`))
+  })
+})
+
+describe('(e) oob_control_trigger_missing on a 303 Post-Redirect-Get create', () => {
+  const PRG = {
+    create: { status: 303, location: '/hooks/1', callerHeaders: {} },
+    trigger: OOB_201,
+  }
+
+  it('re-triggers control-first as principal_b and relays the kernel confirmation', async () => {
+    const attested: ProveOobRoundAttestation = {
+      kind: 'attested',
+      oobEventIds: ['e'],
+      carrierExchangeId: 'h3',
+    }
+    const f = oobPort([oobRejected('oob_control_trigger_missing'), attested], PRG)
+    const out = await attestOobRoundWithHostArms(f.port)
+    assert.deepEqual(out, attested)
+    assert.deepEqual(
+      f.mints.slice(1).map(m => m.carrier),
+      ['inert', 'live'],
+    )
+    assert.deepEqual(
+      f.sent.map(s => [s.persona, s.role]),
+      [
+        ['alice', 'setup'],
+        ['bob', 'afterRead'],
+        ['alice', 'setup'],
+        ['bob', 'afterRead'],
+      ],
+    )
+    assert.ok(f.counters.includes(`${STORED_SINK}.confirmed`))
+  })
+
+  it('non-fetched clean twin: the re-armed PRG flow settles the kernel oob_no_hit (0 FP)', async () => {
+    const f = oobPort([oobRejected('oob_control_trigger_missing'), oobRejected('oob_no_hit')], PRG)
+    const out = await attestOobRoundWithHostArms(f.port)
+    assert.equal(out.kind, 'rejected')
+    assert.equal(out.kind === 'rejected' && out.reasonCode, 'oob_no_hit')
+    assert.ok(f.counters.includes(`${STORED_SINK}.rejected.oob_no_hit`))
+  })
+
+  it('a non-PRG redirect create (an auth bounce off-origin) is not a committed write', async () => {
+    const f = oobPort([oobRejected('oob_control_trigger_missing')], {
+      create: { status: 302, location: 'http://sso.test/login', callerHeaders: {} },
+      trigger: OOB_201,
+    })
+    const out = await attestOobRoundWithHostArms(f.port)
+    assert.equal(out.kind === 'rejected' && out.reasonCode, 'oob_control_trigger_missing')
+    assert.deepEqual(f.sent, [])
+    assert.ok(f.counters.includes(`${STORED_SINK}.declined.no_host_minted_committed_write`))
   })
 })

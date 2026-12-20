@@ -27,9 +27,10 @@ import { escalateOobArms } from './auto-armer/families/oob.ts'
 import {
   planStoredSinkArm,
   STORED_SINK_COUNTER,
+  withoutCallerAuthHeaders,
   type StoredSinkPersona,
 } from './auto-armer/families/stored-sink.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
+import { plantingWriteCommitOf } from './prove-browser-planting-write.ts'
 import type { InternalSentinelPort, ProveOobCarrier, ProveOobMint } from './prove-host-ports.ts'
 import type { ProveOobRoundAttestation } from './prove-oob-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -160,6 +161,7 @@ function swappedReplay(
   from: { readonly value: string; readonly handle: string | null },
   to: string,
   role: string,
+  headers: Readonly<Record<string, string>> = e.rawRequestHeaders,
 ): ProveHttpRequest {
   const pairs: [string, string][] = [
     [from.value, to],
@@ -170,7 +172,7 @@ function swappedReplay(
   return {
     method: e.method,
     url: swap(e.rawRequestUrl),
-    headers: Object.fromEntries(Object.entries(e.rawRequestHeaders).map(([k, v]) => [k, swap(v)])),
+    headers: Object.fromEntries(Object.entries(headers).map(([k, v]) => [k, swap(v)])),
     body: e.rawRequestBody === undefined ? undefined : swap(e.rawRequestBody),
     ...replayProveWireBody(e, swap),
     role,
@@ -200,8 +202,12 @@ async function replayWith(
   )
   if (!carries(sent, next.token) || carries(sent, c.mint.token)) return false
   for (const t of c.followUps) {
-    const persona = trigger.kind === 'override' ? trigger.persona : t.actorPersona
-    await port.dispatch(persona, swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG))
+    // An override persona never inherits the recorded caller's credential header (the planner declines such a flow).
+    const [persona, headers] =
+      trigger.kind === 'override'
+        ? [trigger.persona, withoutCallerAuthHeaders(t.rawRequestHeaders)]
+        : [t.actorPersona, t.rawRequestHeaders]
+    await port.dispatch(persona, swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG, headers))
   }
   return true
 }
@@ -281,12 +287,14 @@ async function retriggerAsPrincipalB(
   rejected: Extract<ProveOobRoundAttestation, { kind: 'rejected' }>,
 ): Promise<ProveOobRoundAttestation> {
   const c = probeCarriage(port)
-  const write = c.kind === 'stored_flow' && isHttp2xx(c.exchange.status) ? c.exchange : null
+  // A committed create: `2xx`, or the kernel's same-origin `302` / `303` Post-Redirect-Get (as a browser planting write).
+  const committed = c.kind === 'stored_flow' && plantingWriteCommitOf(c.exchange) !== null
+  const write = committed ? c.exchange : null
   const plan = planStoredSinkArm({
     rejectCode: rejected.reasonCode,
     write,
     personas: write === null ? [] : port.sinkPersonasOf(write),
-    surface: { kind: 'oob' },
+    surface: { kind: 'oob', triggers: committed ? c.followUps : [] },
   })
   if (plan.kind === 'declined') {
     port.onCounter(`${STORED_SINK_COUNTER}.declined.${plan.reason}`)
