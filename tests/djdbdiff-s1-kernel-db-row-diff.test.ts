@@ -1806,7 +1806,10 @@ describe('DJ-DBDIFF S8c: an owner or actor safe-method exchange inside [s0, peer
   })
 
   test('clean twin: an owner served GET between s3 and peerOwn vetoes', () => {
-    const timeline = (p: Raw): readonly Entry[] => [...DEFAULT_TIMELINE(p), ex('extra', ownerRead())]
+    const timeline = (p: Raw): readonly Entry[] => [
+      ...DEFAULT_TIMELINE(p),
+      ex('extra', ownerRead()),
+    ]
     assert.equal(reason({ ...flipped, timeline }), 'db_row_diff_victim_wire_write')
   })
 
