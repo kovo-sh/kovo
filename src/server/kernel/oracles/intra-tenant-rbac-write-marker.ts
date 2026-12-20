@@ -12,7 +12,11 @@ import {
   readerIsolatedFromProber,
   type MarkerReadbackOutcome,
 } from '../support/rbac-markup-readback.ts'
-import { bindProbeReadbackMarker, hasFieldWithMarker, valueAt } from '../support/rbac-probe-marker.ts'
+import {
+  bindProbeReadbackMarker,
+  hasFieldWithMarker,
+  valueAt,
+} from '../support/rbac-probe-marker.ts'
 import { assessRowCreationSlotDelta } from '../support/rbac-slot-delta.ts'
 import { foldStatus, outcomeIsClientRejection } from '../support/typed-outcome.ts'
 import { samePathAndQuery, serializedState } from '../support/rbac-wire-premise-kit.ts'

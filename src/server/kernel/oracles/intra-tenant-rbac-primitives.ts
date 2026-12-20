@@ -33,7 +33,6 @@ import { isLossyWireJson } from '../support/wire-collision.ts'
 import type { DynamicRolePremise } from '../causal/rbac-dynamic-premise-eval.ts'
 import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
 import type { KernelCitations } from './tenancy-prior-grant-scope.ts'
-import { servedMayHold } from './tenancy-canary-primitives.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
 import {
   buildOracleFactGraph,
@@ -45,6 +44,7 @@ import {
   sameBodyReading,
   sameConcreteTarget,
   sameQueryReading,
+  servedCustodyMayHold,
 } from './tenancy-visibility.ts'
 
 export type RoleDefiningEffectKind =
@@ -425,7 +425,9 @@ function rbacPreBirthVeto(input: IntraTenantRbacInput, record: HostCanaryMintRec
         const [fx, b] = [f(x), body(x)]
         return fx && b ? [fx.pathAndQuery, b.text] : null
       },
-      mayServe: x => servedMayHold(x, record.canary),
+      // Veto polarity: the k2 any-decode-depth custody matcher; a value under its opaque floor (never an admitted
+      // formatted draw) may serve (fail closed).
+      mayServe: x => servedCustodyMayHold(x, record.canary) ?? true,
       responseHeaderValues: x => Object.values(x.responseHeaders ?? {}),
       surelyBefore: (a, b) => orderedIds(v, oracleFactId(a), oracleFactId(b)),
     }

@@ -99,7 +99,10 @@ const list = (...rows: Row[]) => ({ items: rows, page: 1 })
 const KEEP: Row = { id: K, name: 'Keep', scope: 'read' }
 
 /** The ledger record the host stamps for a member probe's formatted marker (`rbacMarkerLedgerOf`). */
-const record = (marker: string, over: Partial<HostCanaryMintRecord> = {}): HostCanaryMintRecord => ({
+const record = (
+  marker: string,
+  over: Partial<HostCanaryMintRecord> = {},
+): HostCanaryMintRecord => ({
   canary: marker,
   purpose: 'attacker_mutation',
   ownerPersona: MEMBER,
@@ -203,10 +206,26 @@ describe('@kernel CFVC R3 RBAC formatted readback marker custody', () => {
       ['no host draw (grammar-only record)', email, [record(email)]],
       ['slug record without a draw', MINTS.slug, [record(MINTS.slug)]],
       ['draw names another format', MINTS.slug, [record(MINTS.slug, drawn('email'))]],
-      ['owned by the admin, not the probe actor', email, [record(email, { ownerPersona: 'org-a:admin', ...drawn('email') })]],
-      ['owned in another tenant', email, [record(email, { ownerTenant: 'org-b', ...drawn('email') })]],
-      ['victim_seed purpose', email, [record(email, { purpose: 'victim_seed', ...drawn('email') })]],
-      ['victim_baseline_id purpose', email, [record(email, { purpose: 'victim_baseline_id', ...drawn('email') })]],
+      [
+        'owned by the admin, not the probe actor',
+        email,
+        [record(email, { ownerPersona: 'org-a:admin', ...drawn('email') })],
+      ],
+      [
+        'owned in another tenant',
+        email,
+        [record(email, { ownerTenant: 'org-b', ...drawn('email') })],
+      ],
+      [
+        'victim_seed purpose',
+        email,
+        [record(email, { purpose: 'victim_seed', ...drawn('email') })],
+      ],
+      [
+        'victim_baseline_id purpose',
+        email,
+        [record(email, { purpose: 'victim_baseline_id', ...drawn('email') })],
+      ],
       ['a record for another value', email, [record(MINTS.httpsUrl, drawn('httpsUrl'))]],
       ['uuid draw below the 128-bit mutation bar', MINTS.uuid, [record(MINTS.uuid, drawn('uuid'))]],
     ]
@@ -226,7 +245,7 @@ describe('@kernel CFVC R3 RBAC formatted readback marker custody', () => {
     const v = evaluateIntraTenantRbac(laundered)
     assert.equal(v.confirmed, false, v.reason)
     // The create-slot binding refuses an unadmitted marker before any landing is judged.
-        assert.equal(v.rejectedBy, 'missing_readback_field')
+    assert.equal(v.rejectedBy, 'missing_readback_field')
     // The same exchange serving no secret: the twin confirms.
     assert.equal(verdict({ marker, ledger }).confirmed, true)
   })
@@ -242,7 +261,11 @@ describe('@kernel CFVC R3 RBAC formatted readback marker custody', () => {
 })
 
 describe('CFVC R3 RBAC host mint ledger', () => {
-  const probe = (usedHandles: readonly string[], persona = MEMBER, tenant: string | null = 'org-a') =>
+  const probe = (
+    usedHandles: readonly string[],
+    persona = MEMBER,
+    tenant: string | null = 'org-a',
+  ) =>
     ({
       exchangeId: 'probe',
       seq: 8,
@@ -282,7 +305,9 @@ describe('CFVC R3 RBAC host mint ledger', () => {
     // A capsule with no ledger hydrates none (legacy RBAC capsules replay unchanged).
     const bare = createInput({ marker: MINTS.prefixed })
     const bareSnap = captureIntraTenantRbacSnapshot(bare, evaluateIntraTenantRbac(bare))
-    const bareParsed = parseKernelInputSnapshot(JSON.stringify(sanitizeKernelInputSnapshot(bareSnap)))
+    const bareParsed = parseKernelInputSnapshot(
+      JSON.stringify(sanitizeKernelInputSnapshot(bareSnap)),
+    )
     assert.ok(bareParsed)
     assert.equal(hydrateIntraTenantRbacInput(bareParsed).hostMintLedger, undefined)
   })
