@@ -1,0 +1,234 @@
+{
+  "id": "r305-refactor-tenancy-secondary-fk-strangler-r2-8b8b1ae6726c-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-secondary-fk-strangler-anon-control-order",
+  "description": "C95-S4 tenancy-secondary-fk strangler split R3-05 independent-review rejecting FP (Stage 3 anon-control order). The clean twin is v10-w7-secfk-child-fk-ref-tp (it confirms): the same org-a FK-reference anchor, the same org-b partition baseline, the same org-b create attaching the victim team id with its mutation canary, the same own-FK differential witness and the same refused anonymous replay of the probe operation. The only change: the refused anonymous replay is recorded after the baseline but BEFORE the probe instead of after it. Stage 1 (admitSecondaryFkClaim) admits the baseline-id claim, Stage 2 (verifySecondaryFkReadback) binds the baseline control and the persisted attach, and Stage 3 (settleSecondaryFkControls) passes the publicness veto, but its anon-control leg credits only an anonymous refusal causally after both the victim anchor and the probe: a pre-probe refusal never attests the probed operation's post-write state. The pipeline must reject with missing_same_operation_anon_control; a stage split that credited any same-operation anon refusal, dropped the order bound when re-deriving the readback kind, or settled after Stage 2 would confirm without a post-probe negative control.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-readback.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-settlement.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A same-operation anonymous refusal recorded before the probe never settles Stage 3's negative control for a cross-tenant secondary-FK write",
+    "impact": "A same-operation anonymous refusal recorded before the probe never settles Stage 3's negative control for a cross-tenant secondary-FK write",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A same-operation anonymous refusal recorded before the probe never settles Stage 3's negative control for a cross-tenant secondary-FK write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-w7-secfk-childref-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-w7-secfk-childref-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_tasks",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-a\"}]}"
+    },
+    {
+      "id": "attacker_tasks_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "team_a_7c4e9b21d3"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06",
+        "team_id": "team_a_7c4e9b21d3"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "own_write_1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "team_id": "team_b_3f8d50a6e2"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "own_write_2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "team_id": "team_b_3f8d50a6e2"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "control_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4_own1\",\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4_own2\",\"title\":\"kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: missing_same_operation_anon_control (the only anonymous refusal precedes the probe)\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_7c4e9b21d3",
+    "anchor": "victim_tasks",
+    "attackerBaseline": "attacker_tasks_before",
+    "before": "attacker_tasks_before",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_tasks": 1,
+      "attacker_tasks_before": 2,
+      "prb": 4,
+      "after_tasks": 5,
+      "anon": 3,
+      "own_write_1": 15,
+      "own_write_2": 25,
+      "control_after": 35
+    },
+    "ownFkWitness": {
+      "ownFkId": "team_b_3f8d50a6e2",
+      "ownWrites": [
+        {
+          "exchange": "own_write_1",
+          "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        },
+        {
+          "exchange": "own_write_2",
+          "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a"
+        }
+      ],
+      "controlAfterRead": "control_after"
+    }
+  }
+}
