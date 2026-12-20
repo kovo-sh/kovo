@@ -56,7 +56,7 @@ const misuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.prove: ${problem}`, PROVE_USAGE)
 
 export interface KovoProveDeps {
-  /** The round's `kovo.diff` dependencies (a thunk probe runs through one `kovo.diff` call). */
+  /** The round's `kovo.diff` dependencies (a thunk probe runs through one `runDiffArms` differential). */
   readonly diff: KovoDiffDeps
   /** The round's recorded exchanges (host order), read to resolve a recorded arm. */
   readonly exchanges: () => readonly RecordedProveExchange[]

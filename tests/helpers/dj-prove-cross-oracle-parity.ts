@@ -114,7 +114,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
       // marked arms, so it is admitted per fixture (`v8CandidateArms`) and never by these synthesized facts.
       arms: { kind: 'none' },
       // Unknown tenancy: the tenant-gated candidates stay admitted, settled per fixture on its own personas.
-      tenancy: { kind: 'unknown' },
+      tenancy: 'unknown',
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))
       if (canSettle(facts)) out.add(oracle)

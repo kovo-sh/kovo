@@ -72,10 +72,7 @@ export type SealedProveArms =
  * every authenticated exchange of the round was sent from ONE named tenant, `cross` when 2+ named tenants acted,
  * `unknown` when no authenticated exchange was sent or one came from a persona with no named tenant.
  */
-export type SealedRoundTenancy =
-  | { readonly kind: 'single'; readonly tenant: string }
-  | { readonly kind: 'cross'; readonly tenants: number }
-  | { readonly kind: 'unknown' }
+export type SealedRoundTenancy = 'single' | 'cross' | 'unknown'
 
 export interface SealedRoundFacts {
   /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
@@ -146,11 +143,8 @@ function tenancyOf(
   const named = new Set(
     authed.flatMap(e => (isNamedTenant(e.actorTenant) ? [norm(e.actorTenant)] : [])),
   )
-  if (named.size > 1) return { kind: 'cross', tenants: named.size }
-  const [tenant] = named
-  if (tenant === undefined || authed.some(e => !isNamedTenant(e.actorTenant)))
-    return { kind: 'unknown' }
-  return { kind: 'single', tenant }
+  if (named.size > 1) return 'cross'
+  return named.size === 1 && authed.every(e => isNamedTenant(e.actorTenant)) ? 'single' : 'unknown'
 }
 
 /** The recorded arms of the round's single `kovo.prove` call (`none`: zero or several calls, or an unrecorded probe). */
@@ -178,7 +172,7 @@ export const minted = (f: SealedRoundFacts, ...kinds: readonly string[]): boolea
  * Whether every authenticated exchange of the round acted from ONE named tenant: no foreign-tenant persona acted (so
  * none planted a foreign canary), and a cross-tenant candidate has no foreign owner to settle against.
  */
-export const singleTenantRound = (f: SealedRoundFacts): boolean => f.tenancy.kind === 'single'
+export const singleTenantRound = (f: SealedRoundFacts): boolean => f.tenancy === 'single'
 
 /** The single bound probe (`null`: none or several, so no candidate can settle it). */
 export const singleProbe = (f: SealedRoundFacts): Extract<SealedProbe, { kind: 'one' }> | null =>
