@@ -21,7 +21,7 @@ export function factLogWireAuthCustody(
   exchangeId: string,
 ): WireAuthCustodyPlane {
   const factLog = evidenceFactLog(core.evidence)
-  return wireAuthCustodyPlane(factLog !== undefined, factLog?.getExchange(exchangeId))
+  return wireAuthCustodyPlane(factLog, factLog?.getExchange(exchangeId), core.onCounter)
 }
 
 /**
@@ -53,7 +53,7 @@ export function roundFactExchanges(
       responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
       responseBody: fact?.rawResponseBody ?? ex.responseBody,
       ...roundHostOrder(state, ex.exchangeId),
-      wireAuthCustody: wireAuthCustodyPlane(factLog !== undefined, fact),
+      wireAuthCustody: wireAuthCustodyPlane(factLog, fact, core.onCounter),
     }
   })
   const plumbed = out.filter(f => f.wireAuthCustody.kind === 'projected').length

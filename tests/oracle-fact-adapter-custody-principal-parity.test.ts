@@ -67,6 +67,9 @@ function record(log: HostFactLog, custody: BrokerWireAuthCustody, h: Hop): void 
     secrets: [],
     rawResponseHeaders: {},
     nowMs: 1_800_000_000_000,
+    jar: { kind: 'other' },
+    callerAuthHeaderNames: [],
+    authMutated: false,
     vault: vaultCredentialValuesOf({
       includePersona: true,
       personaHandle: h.persona,

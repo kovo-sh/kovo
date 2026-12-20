@@ -10,6 +10,7 @@ import type {
   HostWireAuthCustody,
   SetCookieTransition,
   WireAuthCustodyPlane,
+  WireBindingHmac,
   WireCredentialAtom,
 } from '../../core/ports/kernel-host-ports.ts'
 
@@ -72,10 +73,26 @@ function sealAll<T>(
   return Object.freeze(out)
 }
 /**
+ * DJ-7 S2: the sealed guest cookie atoms of one custody: only HMACs of `cookie` atoms the request carried and the persona
+ * binding never claims. A non-array or any malformed member seals as none (`[]`: every atom stays a credential).
+ */
+function sealGuestAtomHmacs(
+  raw: unknown,
+  atoms: readonly WireCredentialAtom[],
+  personaAtoms: readonly string[],
+): readonly WireBindingHmac[] {
+  if (!Array.isArray(raw) || !(raw as readonly unknown[]).every(nonBlank)) return Object.freeze([])
+  const cookies = new Set<string>(atoms.filter(a => a.carrier === 'cookie').map(a => a.valueHmac))
+  const persona = new Set(personaAtoms)
+  const kept = (raw as readonly string[]).filter(h => cookies.has(h) && !persona.has(h))
+  return Object.freeze([...new Set(kept)]) as readonly WireBindingHmac[]
+}
+/**
  * C104a W0-A1: seal the host's broker wire-auth custody plane (`WireAuthCustodyPlane`). Only a well-formed `projected`
  * custody seals; `unprojected`, absent, or malformed records (blank HMAC / name / handle, non-array plane, a `persona`
  * binding atom the request never carried, a withheld liveness-ablated atom that still rode the wire) seal as `null`:
- * a partial attestation is never credited, and no field is fabricated.
+ * a partial attestation is never credited, and no field is fabricated. DJ-7 S2 `guestAtomHmacs` seals fail-closed on
+ * its own ({@link sealGuestAtomHmacs}): written only when non-empty, absent reads as none.
  */
 export function sealWireAuthCustody(
   raw: WireAuthCustodyPlane | null | undefined,
@@ -105,11 +122,17 @@ export function sealWireAuthCustody(
       atomHmacs,
     }) as HostWireAuthCustody['hostPersonaBinding']
   } else return null
+  const guestAtomHmacs = sealGuestAtomHmacs(
+    c.guestAtomHmacs,
+    wireCredentialAtoms,
+    hostPersonaBinding.kind === 'persona' ? hostPersonaBinding.atomHmacs : [],
+  )
   return Object.freeze({
     wireCredentialAtoms,
     setCookieTransitions,
     livenessAblatedAtomHmac: withheld as HostWireAuthCustody['livenessAblatedAtomHmac'],
     hostPersonaBinding,
+    ...(guestAtomHmacs.length > 0 ? { guestAtomHmacs } : {}),
   })
 }
 /**

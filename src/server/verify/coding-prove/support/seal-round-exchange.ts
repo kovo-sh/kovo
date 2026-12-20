@@ -26,7 +26,7 @@ export function roundWireAuthCustodyOf(
   exchangeId: string,
 ): WireAuthCustodyPlane {
   const factLog = evidenceFactLog(core.evidence)
-  return wireAuthCustodyPlane(factLog !== undefined, factLog?.getExchange(exchangeId))
+  return wireAuthCustodyPlane(factLog, factLog?.getExchange(exchangeId), core.onCounter)
 }
 
 /** Seal one host-recorded round exchange into a Plane-1 `WitnessedWireExchange` (hydrated from fact log when bound). */

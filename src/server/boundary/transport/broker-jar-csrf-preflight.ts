@@ -14,33 +14,30 @@ import {
 } from '../../core/http/csrf-extract.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { setCookiePairs } from '../../core/http/html-wire-codec.ts'
-import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
+import {
+  isRoundEphemeralJarSession,
+  ROUND_EPHEMERAL_JAR_CLASSES,
+  roundEphemeralJarSessionKey,
+  type RoundEphemeralJarClass,
+  roundReadbackJarSessionKey,
+} from '../../broker-session-isolation.ts'
+
+export { roundEphemeralJarSessionKey, type RoundEphemeralJarClass }
 
 /**
- * Class of a round's ephemeral anonymous jar: `control` (the anonymous control's anti-forgery surface, warmed before the
- * round's window opens) and `closure` (a credential-free redirect closure: only the cookies its `Location` hop sets).
+ * DJ-7 S2: whether `session` is a host-minted round-ephemeral `control` / `closure` jar session: its raw round key
+ * (`jar:<class>\0<round>`, {@link roundEphemeralJarSessionKey}) or the broker handle every prove transport maps it to
+ * (`roundSessionBrokerHandle`: `jar-<class>-<20 hex>`). A caller round key always maps onto a pure-hex round jar id, so
+ * only the host's own round choreography names such a jar.
  */
-export type RoundEphemeralJarClass = 'control' | 'closure'
-
-const EPHEMERAL_JAR_CLASSES: readonly RoundEphemeralJarClass[] = ['control', 'closure']
-
-/**
- * The round session key of `roundKey`'s ephemeral `jarClass` jar (distinct per class, derived only from the round). The
- * class leads the key, so even an `upstream_login` round's control jar resolves as a plain round jar (never a login).
- */
-export function roundEphemeralJarSessionKey(
-  roundKey: string,
-  jarClass: RoundEphemeralJarClass,
-): string {
-  if (roundKey.trim().length === 0)
-    throw new TypeError('round session key must be a non-empty string.')
-  return `jar:${jarClass}\0${roundKey}`
+export function isRoundEphemeralJarSessionKey(session: string | undefined): boolean {
+  return isRoundEphemeralJarSession(session)
 }
 
 /** Every ephemeral jar session key a round may have minted, its frozen readback jar's too (round-end disposal). */
 export function roundEphemeralJarSessionKeys(roundKey: string): readonly string[] {
   return [
-    ...EPHEMERAL_JAR_CLASSES.map(c => roundEphemeralJarSessionKey(roundKey, c)),
+    ...ROUND_EPHEMERAL_JAR_CLASSES.map(c => roundEphemeralJarSessionKey(roundKey, c)),
     roundReadbackJarSessionKey(roundKey),
   ]
 }

@@ -33,6 +33,7 @@ import {
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { projectWireAuthCustody, vaultCredentialValuesOf } from './wire-auth-atoms.ts'
+import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { projectBrokerSseCapture } from './broker-sse-projection.ts'
 import { redactWithCrossPersonaWitness } from './broker-cross-persona-witness.ts'
@@ -436,6 +437,13 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
         personaHeaderValue: name => headerCI(s.personaHeaders, name),
         ...{ vaultCookies: s.vaultCookies, provenance: s.wireCredentialProvenance },
       }),
+      // DJ-7 S2: a host-minted round control / closure jar stamps guest cookies by provenance (never by name).
+      jar:
+        req.session !== undefined && isRoundEphemeralJarSessionKey(req.session)
+          ? { kind: 'round_ephemeral', session: req.session }
+          : { kind: 'other' },
+      callerAuthHeaderNames: s.wireCredentialProvenance.callerAuthHeaderNames,
+      authMutated: s.wireCredentialProvenance.authMutated,
     })
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
     const principalCredentialFingerprint = computeCredentialFingerprint(
