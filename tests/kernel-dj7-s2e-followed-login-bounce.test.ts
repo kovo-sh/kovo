@@ -513,7 +513,7 @@ describe('DJ-7 S2f custom-element form wrapper under the credential gate', () =>
     for (const html of cases) assert.equal(gate(html), 'not_credential_gate', html)
   })
 
-  it('anonReplayRefusal: a guest_bound bounce to a <v-form> gate credits STATUS; its dialog twin does not', () => {
+  it('anonReplayRefusal: a guest_bound bounce to a <v-form> gate credits via its landing; its dialog twin does not', () => {
     const guest = '6'.repeat(64)
     const custody = {
       kind: 'projected',
@@ -531,10 +531,10 @@ describe('DJ-7 S2f custom-element form wrapper under the credential gate', () =>
       return anonArmOf(w.ex('denied'), w.fact('denied'), w.graph)
     }
     assert.equal(anonIdentityOf(arm(V_LOGIN)), 'guest_bound')
-    assert.deepEqual(anonReplayRefusal(arm(V_LOGIN), DENIED, false), STATUS)
+    assert.deepEqual(anonReplayRefusal(arm(V_LOGIN), DENIED, false), VIA_LANDING('landing#4'))
     assert.deepEqual(
       anonReplayRefusal(arm(page(`<dialog>${vForm(POSTS)}</dialog>`)), DENIED, false),
-      NOT_REFUSED,
+      { kind: 'not_refused', cause: 'not_credential_gate' },
     )
   })
 })
