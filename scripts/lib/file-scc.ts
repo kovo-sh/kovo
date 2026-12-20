@@ -170,7 +170,8 @@ function isSourcePath(path: unknown): path is string {
   )
 }
 
-function parseBaseline(text: string, label: string): FileGateBaseline {
+/** Shape-only parse: also reads a base ref's baseline that predates the F3 ban (`parseBaseline` is the strict one). */
+function parseBaselineShape(text: string, label: string): FileGateBaseline {
   const raw: unknown = JSON.parse(text)
   const invalid = (detail: string) => new Error(`${label}: invalid file cycle baseline (${detail})`)
   if (
@@ -217,6 +218,34 @@ function parseBaseline(text: string, label: string): FileGateBaseline {
       baseline.exceptions[kind][file] = [...targets].sort()
     }
   }
+  return baseline
+}
+
+const PROOF_KERNEL_PREFIX = 'src/server/proof-kernel/'
+
+/**
+ * DJ-BL4 S3 F3: the committed baseline never names a `src/server/proof-kernel/**` file (an SCC member, an exception
+ * file or an exception target): a proof-kernel cycle is non-baselinable forever (`PROOF_KERNEL_CYCLE_FORBIDDEN`), so
+ * the only fix is to break the cycle. The base-ref ratchet reads its side with `parseBaselineShape`: a base that
+ * predates F3 still parses, and the shrink-only compare plus this ban keep the branch side clean.
+ */
+function parseBaseline(text: string, label: string): FileGateBaseline {
+  const baseline = parseBaselineShape(text, label)
+  const named = [
+    ...baseline.fileSccs.flat(),
+    ...EXCEPTION_KINDS.flatMap(kind =>
+      Object.entries(baseline.exceptions[kind]).flatMap(([file, targets]) => [
+        file,
+        ...targets.map(target => target.slice(target.indexOf(':') + 1)),
+      ]),
+    ),
+  ]
+  const forbidden = [...new Set(named.filter(path => path.startsWith(PROOF_KERNEL_PREFIX)))].sort()
+  if (forbidden.length > 0)
+    throw new Error(
+      `${label}: PROOF_KERNEL_CYCLE_FORBIDDEN: proof-kernel files are never baselinable ` +
+        `(${forbidden.join(', ')}); break the cycle instead`,
+    )
   return baseline
 }
 
@@ -425,7 +454,7 @@ export function checkFileGate(input: FileGateInput) {
       root: input.root,
       baselineRel: FILE_CYCLE_BASELINE,
       candidate: baseline,
-      parse: parseBaseline,
+      parse: parseBaselineShape,
       compare: (base, candidate) => compareBaselines(base, candidate, input.ledger, liveShims),
       baseRef,
     })
