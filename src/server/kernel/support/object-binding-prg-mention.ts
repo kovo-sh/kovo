@@ -9,10 +9,10 @@
  *     declared form TEXT body the slot decoder does not model (a multipart envelope of text parts, a repeated form key)
  *     no longer makes the WHOLE request undecidable: its target and headers keep their slot reading and the body alone
  *     is read as whole tokens, raw and under every one-layer ASCII decoding. Any other undecidable body (an undeclared
- *     or non-form media type, a multipart part declaring a non-text media type, a JSON gap) reads `unreadable`. A body
- *     token, a repeated header, a lossy body, nested escapes, a transfer-encoded part, a NUL byte or a digest-only
- *     (hashed, never read) upload reads `unreadable`, never `mentioned`: a veto caller (`!== 'absent'`) and an
- *     exemption caller (`=== 'mentioned'`) both fail closed on it.
+ *     or non-form media type, a multipart part declaring a non-text media type, a `_charset_` field, a JSON gap) reads
+ *     `unreadable`. A body token, a repeated header, a lossy body, nested escapes, a transfer-encoded part, a NUL byte
+ *     or a digest-only (hashed, never read) upload reads `unreadable`, never `mentioned`: a veto caller (`!== 'absent'`)
+ *     and an exemption caller (`=== 'mentioned'`) both fail closed on it.
  *   - `locationReissuesId`: a `Location` names the id other than as a verbatim echo of one of its own request's query
  *     parameters (a login redirect forwarding `?next=/en/123/notes/2/` reissues nothing; a server-injected id does).
  *     The query is read losslessly (raw, echoed values blanked), never only through a pair or form parser.
@@ -113,7 +113,7 @@ function declaresFormText(headers: ReadonlyMap<string, string>, body: string): b
   if (declared === undefined) return false
   const media = declared.split(';')[0]!.trim().toLowerCase()
   const params = mediaParams(declared)
-  if (params === null) return false
+  if (params === null || redeclaresCharset(body)) return false
   if (media === 'application/x-www-form-urlencoded') return params.every(isTextCharset)
   if (media !== 'multipart/form-data') return false
   const boundaries = params.filter(([k]) => k === 'boundary')
@@ -147,6 +147,16 @@ function isTextPart(head: string): boolean {
     const media = value.split(';')[0]!.trim().toLowerCase()
     return media === 'text/plain' && params !== null && params.every(isTextCharset)
   })
+}
+
+/**
+ * RFC 7578 §4.6 / HTML form submission: a `_charset_` field declares the charset of every form value and untyped text
+ * part, so a body spelling that field name anywhere (raw or under any one-layer ASCII decoding, an undecodable body
+ * included) may declare a non-ASCII-compatible charset and is not declared ASCII text.
+ */
+function redeclaresCharset(body: string): boolean {
+  const decoded = asciiDecodings(body)
+  return decoded === null || [body, ...decoded].some(t => t.toLowerCase().includes('_charset_'))
 }
 
 /** A `charset` parameter spelling ASCII as ASCII (`utf-8`, `us-ascii`): every ASCII id token reads verbatim. */

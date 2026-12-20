@@ -148,6 +148,15 @@ describe('OB-R7-1 P0: only a declared form envelope is read as body tokens by PR
       UNBOUND,
     )
   })
+  // RFC 7578 §4.6: a `_charset_` field re-declares every untyped part (and urlencoded value) as cp037, where `÷÷` is 77.
+  it('FP twin: a multipart create whose _charset_ field declares cp037 for an untyped part never binds', () => {
+    const body = `${part('_charset_', 'cp037')}${upload}${CANARY}\r\n${part('ref', '\u00f7\u00f7')}--${B}--\r\n`
+    assert.equal(verdict(body, `multipart/form-data; boundary=${B}`), UNBOUND)
+  })
+  it('FP twin: a repeated-key urlencoded create whose _charset_ field declares cp037 never binds', () => {
+    const body = `title=${CANARY}&%5Fcharset%5F=cp037&ref=%F7%F7&tag=a&tag=b`
+    assert.equal(verdict(body, 'application/x-www-form-urlencoded'), UNBOUND)
+  })
   it('TP: the same multipart create with a text/plain; charset=utf-8 part not naming the id confirms', () => {
     const body = `${upload}${CANARY}\r\n${typed('text/plain; charset=UTF-8', 'note')}--${B}--\r\n`
     assert.equal(verdict(body, `multipart/form-data; boundary=${B}`), 'confirmed')
