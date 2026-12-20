@@ -246,11 +246,21 @@ export function assessSiblingCanaryAbsence(
     normStr(ex.actorPersona) === owner &&
     normStr(ex.actorTenant) === ownerTenant &&
     !isStaleGenerationEvidence(ex)
+  // Cross-principal read binding (DET-M2 `holderConfinesValue` parity): one origin, Host and negotiated representation,
+  // one decoded operation, query and body reading, and the `requestPlane` evidence dimension (every non-credential
+  // header); the credential planes differ by construction.
   const sameRead = (a: (typeof all)[number], b: (typeof all)[number]): boolean =>
     a.f.isReadOperation &&
     b.f.isReadOperation &&
-    bindEvidence([operationRequirement(a.f, b.f)]).bound &&
-    sameRequestPlane(a.ex, a.f, b.ex, b.f) &&
+    normStr(a.f.origin) === normStr(b.f.origin) &&
+    ['host', 'accept', 'accept-language'].every(h => rawHdr(a.ex, h) === rawHdr(b.ex, h)) &&
+    !hasQueryConflict(a.ex) &&
+    !hasQueryConflict(b.ex) &&
+    sameQueryReading(a.f.pathAndQuery, b.f.pathAndQuery) &&
+    bindEvidence([
+      operationRequirement(a.f, b.f),
+      { dimension: 'requestPlane', claim: a.f, citation: b.f },
+    ]).bound &&
     sameBodyReading(a.f, b.f) &&
     sameBodyReading(b.f, a.f)
   const ownerSees = (r: (typeof all)[number], c: string): boolean =>

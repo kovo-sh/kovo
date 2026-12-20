@@ -27,6 +27,11 @@ const REJECT_REASON_CODE_TABLE = Object.freeze({
   // Structural verdicts the oracle cannot apply to this signature.
   not_applicable: true,
   same_tenant_not_cross_tenant: true,
+  // DJ6-S3 tenant boundary relation: a same-tenant pair off the equal peer tier (kernel) / a non-peer same-tenant FK
+  // owner the host planner refused; a peer FK attach witnessed only prober-side (kernel, re-scriptable).
+  peer_tier_asymmetric: true,
+  same_tenant_non_peer_probe: true,
+  peer_attach_not_owner_side: true,
   missing_role_restriction_premise: true,
   actor_role_not_below_required: true,
   oracle_not_routable: true,

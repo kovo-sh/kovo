@@ -35,6 +35,7 @@ import {
 import { foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
 import { isAnonExchange } from '../support/tenant-identity.ts'
 import { findOwnerSentCapability } from '../support/owner-sent-capability.ts'
+import { citationOf } from '../support/kernel-citations.ts'
 import { hostMinted } from '../support/tenancy-host-minted.ts'
 import { isDeniedOrNotFoundFact } from '../support/tenancy-visibility-helpers.ts'
 import { boundarySideOf, onOwnerSide } from '../support/tenant-boundary-relation.ts'
@@ -375,18 +376,22 @@ export function settleSecondaryFkControls(
     [victimFkId, probeFact.origin, ...hostMinted(input.hostMintLedger)],
     isVictimReadback ? [probeFact] : [probeFact, beforeFact, afterFact],
   )
-  if (owned)
-    return fail(
-      'intervening_share_or_grant',
-      `${owned.kind === 'unsealed' ? 'owner request' : 'victim-issued handle'} ${owned.exchangeId}`,
-      { ...evPub, interveningShareFree: false },
-    )
-  // DJ6-S3 strict peer FK soundness: a same-tenant peer attach credits only owner-side (principal_b's own before / after
-  // readback of the FK object carries the prober's canary) beside the prober's refused direct read of that object, and
-  // no third same-tenant principal was served the FK object before the probe (a shared team resource).
+  if (owned?.kind === 'unsealed')
+    return fail('intervening_share_or_grant', `owner request ${owned.exchangeId} unsealed`, {
+      ...evPub,
+      interveningShareFree: false,
+    })
+  if (owned?.kind === 'presented')
+    return {
+      ...fail('intervening_share_or_grant', `victim-issued handle ${owned.exchangeId}`, {
+        ...evPub,
+        interveningShareFree: false,
+      }),
+      citations: citationOf('grant', owned.exchangeId),
+    }
+  // DJ6-S3 strict peer FK soundness: a same-tenant peer attach (owner-side only, Stage 2) also needs the prober's
+  // refused direct read of the FK object, and no third same-tenant principal served the FK object before the probe.
   if (relation.kind === 'same_tenant_peer') {
-    if (!isVictimReadback)
-      return fail('peer_attach_not_owner_side', 'peer attach needs the owner readback', evPub)
     for (const ex of pending) {
       const f = graph.exchangesById.get(oracleFactId(ex))
       if (

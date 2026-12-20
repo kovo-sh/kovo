@@ -6,9 +6,11 @@
  */
 import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
 import type { HostTenancySettlementInput } from '../../kernel/oracles/tenancy-canary.ts'
-import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
-import { normStr } from '../../kernel/support/tenant-identity.ts'
+import {
+  assessTenantBoundaryRelation,
+  boundaryPartyOf,
+} from '../../kernel/support/tenant-boundary-relation.ts'
 import {
   bracketSpanClaims,
   containmentChainClaims,
@@ -154,15 +156,14 @@ export function tenancyKernelInputOf(
     ),
   ]
   // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
-  // mint, the probe in the owner's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
+  // mint and the kernel's own tenant boundary relation over the anchor / probe actors (DJ6-S3: one relation module).
   const kernelAnchor = mode === 'read' ? victimSetup : beforeRead
   const peerIsolation =
     ownerMint !== undefined &&
     kernelAnchor !== undefined &&
-    normStr(probe.actorTenant) !== '' &&
-    normStr(probe.actorTenant) === normStr(ownerTenant) &&
-    normStr(kernelAnchor.actorPersona) !== normStr(probe.actorPersona) &&
-    assessPeerTier(kernelAnchor.actorRole, probe.actorRole)
+    assessTenantBoundaryRelation(boundaryPartyOf(kernelAnchor), boundaryPartyOf(probe), {
+      sameTenantPeer: 'claimed',
+    }).kind === 'same_tenant_peer'
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
   // C53 host stamps + BH95 host event order
   const toKernel = roundKernelView(core.evidence, state, n => core.onCounter?.(n))

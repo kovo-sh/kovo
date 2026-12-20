@@ -215,6 +215,10 @@ export function verifySecondaryFkReadback(
   if (beforeSide !== 'prober' && !isVictimReadback) {
     return fail('before_readback_tenant_mismatch', 'beforeRead tenant mismatch', ev)
   }
+  // DJ6-S3 strict peer FK soundness: a same-tenant peer attach credits only owner-side (principal_b's own readback);
+  // the prober's own readback of its link never proves the boundary was crossed.
+  if (relation.kind === 'same_tenant_peer' && !isVictimReadback)
+    return fail('peer_attach_not_owner_side', 'peer attach needs the owner readback', ev)
   // C85-W1-K1: the first unmet order obligation (beforeRead -> probe, then anchor -> victim readback) rides the reject.
   const beforeFirst = order.beforeObligation(beforeFact, probeFact)
   const rbFirst =

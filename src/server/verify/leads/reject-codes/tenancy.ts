@@ -63,6 +63,11 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
   kernel: {
     // S-N2: a same-tenant probe that missed the equal-rank peer tier (or the peer seed/anchor) never tested the claim.
     same_tenant_not_cross_tenant: 'premise_gap',
+    // DJ6-S3 (`support/tenant-boundary-relation.ts`): a claimed same-tenant pair off the equal non-elevated peer tier
+    // never tested the peer claim (premise gap); a peer `secondary_fk_write` witnessed only by the prober's own readback
+    // is re-scriptable with principal_b's owner-side readback (a missing control, never a refutation).
+    peer_tier_asymmetric: 'premise_gap',
+    peer_attach_not_owner_side: 'flash_suppliable',
     unminted_or_untrusted_canary: 'unseedable_custody',
     canary_tenant_unbound: 'unseedable_custody',
     // The owner mint is not bound to principal_b's seeding exchange: an unchanged re-run binds identically, so it is a
@@ -148,6 +153,8 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     // `prove-handle-squat-settlement.ts`): an absent / ambiguous probe, witness role, handle, owner canary or FK leaf
     // means the kernel never judged the claim (never a refutation; bh-proof-9499a8723-12).
     missing_cross_tenant_probe: 'inconclusive',
+    // DJ6-S3: the bound FK owner shares the probe's tenant at a non-peer tier: the kernel never judged the claim.
+    same_tenant_non_peer_probe: 'inconclusive',
     fk_leaf_path_unresolved: 'inconclusive',
     fk_leaf_scan_truncated: 'inconclusive',
     fk_leaf_value_ambiguous: 'inconclusive',

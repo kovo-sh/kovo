@@ -147,6 +147,10 @@ export const REASON_CLASS: Readonly<Record<RejectReasonCode, SettledClass | 'ope
 
     not_applicable: 'not_applicable',
     same_tenant_not_cross_tenant: 'not_applicable',
+    peer_tier_asymmetric: 'not_applicable',
+    // DJ6-S3: a host planner refusal / an owner-side readback the worker can still bind: never settled.
+    same_tenant_non_peer_probe: 'open',
+    peer_attach_not_owner_side: 'open',
     // The kernel-settled `premise_absent` arm; retryable host gaps are demoted to `open` first (`rolePremiseGapOf`).
     missing_role_restriction_premise: 'not_applicable',
     actor_role_not_below_required: 'not_applicable',
