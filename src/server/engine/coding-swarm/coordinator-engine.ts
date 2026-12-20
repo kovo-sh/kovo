@@ -30,10 +30,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import {
-  personaAuthHealthFeed,
-  type PersonaAuthHealthEvent,
-} from '../../boundary/transport/persona-auth-custody.ts'
-import {
   resolveSwarmSessionBriefMaxBytes,
   resolveToolOutputMaxBytes,
 } from '../../core/budgets/run-safety-budgets-llm.ts'
@@ -53,6 +49,8 @@ import { ensureRunScratchRoot } from '../../core/scratch/run-scratch-root.ts'
 import { resolveProfileContextWindow } from '../../provider-runtime-policy.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { renderRootBrief } from './coordinator-prompts.ts'
+import { launchRepoMapRecon } from './repo-map/repo-map-recon.ts'
+import type { RepoMapOutcome } from './repo-map/repo-map-types.ts'
 import { boardFloorConfirmations, reconcileBoardLedger } from './host-confirmation-boarding.ts'
 import { runFocusReportAuthPreflight } from './focus-report-boot.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
@@ -77,6 +75,7 @@ import {
 import { bindOriginLiveness, type OriginLivenessMonitor } from './origin-liveness.ts'
 import { authenticatedPersonaSends } from './persona-auth-401-rate.ts'
 import { personaExchangeCounts } from './persona-exchange-coverage.ts'
+import { bindPersonaAuthNotes, type PersonaAuthNotesBinding } from './persona-auth-notes.ts'
 import { sharedWireIndexFile, WorkerScratch, type SwarmWorkspace } from './run-artifacts.ts'
 import { classifySwarmRunFailure, SwarmRunFailedError } from './run-failure-settlement.ts'
 import { deadShellAtRunEnd } from './shell-health.ts'
@@ -180,6 +179,8 @@ interface AgenticContext {
   readonly receiptCapsules: SharedReceiptCapsules
   /** The depth-0 browser / bundle seed running beside Root Turn 0 (never rejects; settled before plane release). */
   readonly seed: Promise<void>
+  /** The Turn-0 repo-map recon launched beside the floor (never rejects; settled before the Root's workspace opens). */
+  readonly repoMap: Promise<RepoMapOutcome>
 }
 
 /** What the Root's brief needs beyond the run context. */
@@ -188,6 +189,7 @@ interface RootBriefInput {
   readonly scratch: WorkerScratch
   readonly maxChildren: number
   readonly contextWindow: number
+  readonly repoMap: RepoMapOutcome
 }
 
 /**
@@ -210,6 +212,7 @@ function renderRootBriefFor(i: RootBriefInput): string {
     planeHostDir: plane.hostDir,
     observed,
     floorSummary: i.ctx.floorSummary,
+    repoMap: i.repoMap,
     maxBytes: resolveSwarmSessionBriefMaxBytes(i.contextWindow),
   })
   counter('opening.orientation_card_bytes', card.bytes)
@@ -380,6 +383,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)
+    const repoMap = await ctx.repoMap // its workspace is released before the Root's opens (+0 sandbox concurrency)
     try {
       workspace = srt.openWorkspace ? await srt.openWorkspace(ROOT_ID, gate.signal) : undefined
     } catch (err) {
@@ -395,7 +399,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     ctx.factMirror.bindPlane(scratch.shared)
     ctx.receiptCapsules.bindPlane(scratch.shared)
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
-    const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow })
+    const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow, repoMap })
     const activity = new WorkerActivity()
     const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
     let rootExit: MinimalWorkerStopReason | null = null
@@ -459,71 +463,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       if (runRoot === null) await rm(scratchRoot, { recursive: true, force: true })
     }
   }
-}
-
-/** Every worker confirmation is on the board, and the ledger total equals the board's confirmations. */
-function renderPersonaAuthNote(e: PersonaAuthHealthEvent): string {
-  switch (e.kind) {
-    case 'degraded':
-      return (
-        `[auth_degraded] persona=${e.persona} generation=${e.generation} reason=${e.reason}: its session is confirmed ` +
-        'dead (its known-good liveness endpoint answers 401/419/440, or its re-login failed) and could not be healed; ' +
-        'its sends are refused pre-wire (`persona_degraded`, retried once per refresh interval) and any 401 it got is ' +
-        'NOT authorization evidence.'
-      )
-    case 'healed':
-      return `[auth_healed] persona=${e.persona} generation=${e.generation} via=${e.via}: its session is live again.`
-    default:
-      return assertNever(e, 'PersonaAuthHealthEvent')
-  }
-}
-
-export interface PersonaAuthNotesBinding {
-  /** Unsubscribe from the run's persona auth health feed (idempotent). */
-  unbind(): void
-  /** Personas whose latest health event (highest generation) is `degraded`. */
-  degradedActive(): number
-  /** Each persona's latest health kind (read by the `$0` custody preflight). */
-  health(): ReadonlyMap<string, PersonaAuthHealthEvent['kind']>
-}
-
-/**
- * Post ONE host system alert (delivered to every worker's scoped view) per persona health TRANSITION from the broker's
- * run-keyed persona auth health feed (`broker.persona_auth.degraded` / `.healed`) and track each persona's latest
- * health state. A transition is a newer generation or a kind flip at the same generation (an isolated heal keeps the
- * generation, so degrade -> heal -> degrade repeats one generation); a re-published duplicate or an older generation
- * never posts. A runtime without a run id has no feed.
- */
-export function bindPersonaAuthNotes(
-  srt: MinimalSwarmRuntime,
-  board: SwarmBoard,
-  counter: Counter,
-): PersonaAuthNotesBinding {
-  if (srt.runId === undefined) {
-    counter('persona_auth.feed_unbound')
-    return { unbind: () => undefined, degradedActive: () => 0, health: () => new Map() }
-  }
-  const latest = new Map<string, { generation: number; kind: PersonaAuthHealthEvent['kind'] }>()
-  const unbind = personaAuthHealthFeed.subscribe(srt.runId, event => {
-    const prior = latest.get(event.persona)
-    if (prior !== undefined && !personaHealthTransition(prior, event)) return
-    latest.set(event.persona, { generation: event.generation, kind: event.kind })
-    counter(`persona_auth.${event.kind}`)
-    board.postSystemAlert(HOST_ID, renderPersonaAuthNote(event))
-  })
-  return {
-    unbind,
-    degradedActive: () => [...latest.values()].filter(s => s.kind === 'degraded').length,
-    health: () => new Map([...latest].map(([persona, s]) => [persona, s.kind])),
-  }
-}
-
-function personaHealthTransition(
-  prior: { readonly generation: number; readonly kind: PersonaAuthHealthEvent['kind'] },
-  event: PersonaAuthHealthEvent,
-): boolean {
-  if (event.generation !== prior.generation) return event.generation > prior.generation
-  return event.kind !== prior.kind
 }
 
 /** The engine's terminal facts for the host summary (a frontier read failure propagates to the summary's guard). */
@@ -639,6 +578,17 @@ async function runCodingSwarmCoordinator(
   let summaryError: unknown = null
   let agentic: AgenticOutcome | null = null
   let seed: Promise<void> = Promise.resolve()
+  const floorDone = Promise.withResolvers<void>() // resolved once the floor ran (repo-map route gaps read after it)
+  const recon = {
+    srt,
+    cfg,
+    llm,
+    signal: gate.signal,
+    floorSettled: floorDone.promise,
+    counter,
+    now,
+  }
+  const repoMap = launchRepoMapRecon(recon) // Turn-0 repo map beside the `$0` floor (never rejects)
   try {
     const boot = {
       rt: srt,
@@ -662,6 +612,7 @@ async function runCodingSwarmCoordinator(
       floorSummary = await runFocusReportAuthPreflight({ ...boot, shouldStop, counter, sharedDoc })
     }
     board.postNote(FLOOR_ID, floorSummary)
+    floorDone.resolve()
     const authenticated = (srt.personas ?? []).filter(p => p.authenticated).map(p => p.id)
     const seeded = authenticatedPersonaSends(ledger.sendsByPersona, srt.personas)
     const preflight = personaAuthPreflight({ authenticated, health: authNotes.health(), seeded })
@@ -694,7 +645,7 @@ async function runCodingSwarmCoordinator(
     else if (!gate.open()) counter('agentic.skipped_stopped')
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
-      const live = { liveness: liveness.monitor, factMirror, receiptCapsules, seed }
+      const live = { liveness: liveness.monitor, factMirror, receiptCapsules, seed, repoMap }
       agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
     await seed
@@ -714,6 +665,8 @@ async function runCodingSwarmCoordinator(
     }
   } finally {
     await seed // settled before any shared-plane / board teardown on every exit path (it never rejects)
+    floorDone.resolve()
+    await repoMap // never rejects; its workspace is released on every exit path
     cfg.signal?.removeEventListener('abort', upstreamAbort)
     // ONE stop reason on every exit path: the gate's first trip, else how the body ended.
     const failed = !bodyCompleted || failures.length > 0

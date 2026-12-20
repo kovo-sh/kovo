@@ -470,9 +470,9 @@ describe('surface entrypoint sink index', () => {
     writeEntrypointSinkIndex(index, runDir)
     assert.equal(publishStagedEntrypointSinkIndex(runDir, planeDir), true)
     assert.equal(readFileSync(join(planeDir, ENTRYPOINT_SINK_INDEX_DOC), 'utf8'), index.text)
-    const readme = renderSharedPlaneReadme()
-    for (const file of readdirSync(planeDir))
-      assert.ok(readme.includes(`## /kovo-shared/${file}`), `${file} not in README`)
+    // The README points at the Turn-0 repo-map.json; the staged index stays a disk-only plane file.
+    assert.deepEqual(readdirSync(planeDir), [ENTRYPOINT_SINK_INDEX_DOC])
+    assert.equal(renderSharedPlaneReadme().includes(ENTRYPOINT_SINK_INDEX_DOC), false)
   })
 })
 

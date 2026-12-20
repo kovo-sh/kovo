@@ -251,7 +251,7 @@ describe('cam guard asymmetry map', () => {
     assert.ok(doc.trimEnd().endsWith(`rows: jq on ${ENTRYPOINT_SINK_INDEX_DOC}`), doc.slice(-200))
   })
 
-  test('plane wiring: the sandbox publishes the map beside the staged index; card + README name it', async () => {
+  test('plane wiring: the sandbox publishes the map beside the staged index; card + README point at repo-map.json', async () => {
     const base = tempDir()
     const runScratchDir = resolveRunScratchRoot(join(base, 'data'), 'run_asym_0001', {})
     assert.ok(runScratchDir !== null)
@@ -274,22 +274,19 @@ describe('cam guard asymmetry map', () => {
         planeHostDir: ws.shared.hostDir,
         observed: [],
         floorSummary: 'floor ok',
+        repoMap: { kind: 'skipped', reason: 'no_workspace' },
         maxBytes: 8_000,
       })
-      assert.ok(
-        card.text.includes(
-          `/kovo-shared/${AST_GUARD_ASYMMETRY_DOC} (access-control sibling-guard asymmetry): ` +
-            'controllers=1 handler_rows=3 unguarded_rows=1',
-        ),
-        card.text,
-      )
+      // The Root card and README point at the Turn-0 repo-map.json instead (the asymmetry doc stays disk-only).
+      assert.equal(card.text.includes(AST_GUARD_ASYMMETRY_DOC), false, card.text)
       assert.equal(card.text.includes('## src/routes.ts'), false, 'rows stay on disk')
-      assert.ok(renderSharedPlaneReadme().includes(`## /kovo-shared/${AST_GUARD_ASYMMETRY_DOC}`))
+      assert.equal(renderSharedPlaneReadme().includes(AST_GUARD_ASYMMETRY_DOC), false)
       const black = buildRootOrientationCard({
         repoTree: null,
         planeHostDir: ws.shared.hostDir,
         observed: [],
         floorSummary: 'floor ok',
+        repoMap: { kind: 'skipped', reason: 'no_workspace' },
         maxBytes: 8_000,
       })
       assert.ok(!black.text.includes(AST_GUARD_ASYMMETRY_DOC), 'black-box cards never render it')
