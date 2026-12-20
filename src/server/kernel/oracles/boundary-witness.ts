@@ -67,6 +67,7 @@ import {
 import { sameConcreteObject } from './tenancy-visibility.ts'
 import {
   anonArmOf,
+  anonIdentityArmOf,
   isAnonReplayRefused,
   isCredentialFreeAnon,
   type AnonRefusalScope,
@@ -250,7 +251,7 @@ const exactReplayRefusal400 = (
  */
 const anonReturnToRefusal: typeof exactReplayRefusal400 = (x, f, pf, v) => {
   const residue =
-    isCredentialFreeAnon(anonArmOf(x, f)) &&
+    isCredentialFreeAnon(anonIdentityArmOf(x, f)) &&
     f.isReadOperation &&
     pf.isReadOperation &&
     isHttp2xx(pf.status) &&

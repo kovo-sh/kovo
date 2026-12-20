@@ -169,7 +169,7 @@ export function anonStateRefusal(
     before(anchorFact, af) &&
     (mode === 'write' ? before(pf, af) : before(af, pf)) &&
     isAnonReplayRefused(
-      anonArmOf(anon, af),
+      anonArmOf(anon, af, graph),
       {
         kind: 'state',
         witness: {
@@ -317,7 +317,7 @@ export function settleSecondaryFkControls(
       continue
     // DJ-K1: the canonical anonymous refusal (credential-free, not overridden, canary-free data payload); the login
     // bounce stays a secondary-FK extra under the same identity and leak bars.
-    const arm = anonArmOf(anon, af),
+    const arm = anonArmOf(anon, af, graph),
       leaks = dataPayloadMayContainCanary(anon, af, victimFkId)
     if (
       isAnonReplayRefused(arm, ANON_AUTH_DENIED, leaks) ||

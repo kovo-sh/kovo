@@ -892,7 +892,7 @@ export function tenantContextSwap(w: TenantContextSwapInput): string | null {
     if (!xf || !isAnonExchange(x) || xf.operationKey !== pf.operationKey || !sameContext(w, pf, xf))
       continue
     if (isHttp2xx(xf.status) && lists(x, xf)) return 'public_route_or_anon_canary_leak'
-    const refused = isAnonReplayRefused(anonArmOf(x, xf), DENIED_OR_NOT_FOUND, lists(x, xf))
+    const refused = isAnonReplayRefused(anonArmOf(x, xf, graph), DENIED_OR_NOT_FOUND, lists(x, xf))
     if (refused && !isStaleGenerationEvidence(x)) denied = true
   }
   return denied ? 'ok' : 'tenant_context_anon_not_denied'

@@ -7,6 +7,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
   anonIdentityOf,
   anonReplayRefusal,
@@ -31,10 +32,13 @@ const fact = (over: Partial<Record<keyof FactExchange, unknown>>): FactExchange 
     isSubstantive: false,
     ...over,
   }) as unknown as FactExchange
+/** No recorded exchange beside the stub fact: the arm's graph proves no followed login bounce (S2e). */
+const NO_GRAPH_EVIDENCE = buildOracleFactGraph([])
 const arm = (f: FactExchange, fingerprint: string | null = null): AnonReplayArm => ({
   labelledAnon: true,
   fingerprint,
   fact: f,
+  graph: NO_GRAPH_EVIDENCE,
 })
 const atom = { carrier: 'query', name: 'k', valueHmac: 'h'.repeat(64) }
 const custody = (atoms: readonly unknown[]) => ({

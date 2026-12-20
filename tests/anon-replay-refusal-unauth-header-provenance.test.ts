@@ -14,6 +14,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
   anonIdentityOf,
   anonReplayRefusal,
@@ -186,10 +187,13 @@ describe('anonReplayRefusal `unauthenticated` scope', () => {
       isSubstantive: false,
       ...over,
     }) as unknown as FactExchange
+  // No recorded exchange beside the stub fact: the arm's graph proves no followed login bounce (S2e).
+  const graph = buildOracleFactGraph([])
   const arm = (f: FactExchange): AnonReplayArm => ({
     labelledAnon: true,
     fingerprint: null,
     fact: f,
+    graph,
   })
   const SCOPE = { kind: 'unauthenticated' } as const
   const guest = (guestCustody as { custody: unknown }).custody
