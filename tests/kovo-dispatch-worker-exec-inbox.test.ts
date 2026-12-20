@@ -5,6 +5,10 @@
  * writes the checkout's `info/exclude`: a read-only mirror used to crash the audit with EACCES before the worker
  * spawned, and a shared repo root handed one inbox (and cursor) to every concurrent job, so a steer reached the wrong
  * stream. A `codex` shim boundary (KOVO_DISPATCH_CODEX_BIN) stands in for the worker.
+ *
+ * Also pins the implement-mode pre-exit mechanical fixer wiring: a ticket-prefixed test the brief's
+ * `## Deliverable Check` pins (must_exist or an exit_commands argv argument) is reported, never renamed; an unpinned
+ * one is still renamed (the brief lives outside the repo, so the fixer's `git grep` reference check cannot see it).
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -74,7 +78,7 @@ function workerExec(
   t: TestContext,
   env: Record<string, string>,
   cwd: string,
-  o: { mode: string; model: string; base: string; extra?: string[] },
+  o: { mode: string; model: string; base: string; extra?: string[]; brief?: string },
 ) {
   const args = [
     DISPATCH,
@@ -88,7 +92,7 @@ function workerExec(
     '--base',
     o.base,
     '--prompt-b64',
-    Buffer.from('brief').toString('base64'),
+    Buffer.from(o.brief ?? 'brief').toString('base64'),
     ...(o.extra ?? []),
   ]
   return spawnAsync(t, process.execPath, args, { cwd, env, signal: t.signal })
@@ -137,3 +141,46 @@ describe(
     })
   },
 )
+
+/** A codex implement shim that adds three ticket-prefixed tests (the host commits them, then runs the pre-exit fixer). */
+const CODEX_ADD_TESTS_SHIM = `#!/usr/bin/env node
+const fs = require('node:fs')
+fs.mkdirSync('tests', { recursive: true })
+for (const n of ['zq9-must-map', 'zq9-argv-map', 'zq9-free-map']) fs.writeFileSync('tests/' + n + '.test.ts', 'export {}\\n')
+${CODEX_SHIM.split('\n').slice(1).join('\n')}`
+
+test('a codex implement job never renames a test the brief Deliverable Check pins (real process)', async t => {
+  const h = host(t)
+  const env = { ...h.env, KOVO_DISPATCH_CODEX_BIN: shim(h.root, 'codex-add-tests', CODEX_ADD_TESTS_SHIM) }
+  const cwd = join(h.root, 'repo')
+  mkdirSync(join(cwd, 'scripts'), { recursive: true })
+  writeFileSync(join(cwd, 'scripts', 'worker-gate.sh'), '') // isKovoWorktree marker
+  const wtNew = '[ "$1" = --reuse ] && shift\nexec git worktree add -q -b "$1" "$2" "$3"\n'
+  writeFileSync(join(cwd, 'scripts', 'wt-new.sh'), wtNew)
+  repo(cwd, env)
+  execFileSync('git', ['add', '.'], { cwd, env })
+  execFileSync('git', ['commit', '-q', '-m', 'scripts'], { cwd, env })
+  const manifest = {
+    must_exist: [{ kind: 'file', path: 'tests/zq9-must-map.test.ts' }],
+    exit_commands: [{ id: 't', cmd: ['node', '--test', 'zq9-argv-map.test.ts'], cwd: 'tests' }],
+  }
+  const brief = ['# job', '', '## Deliverable Check', '', '```json', JSON.stringify(manifest), '```', ''].join('\n')
+  const wt = join(h.root, 'wt')
+  const r = await workerExec(t, env, cwd, {
+    mode: 'implement',
+    model: 'sol',
+    base: execFileSync('git', ['rev-parse', 'HEAD'], { cwd, env, encoding: 'utf8' }).trim(),
+    extra: ['--local-worktree', wt],
+    brief,
+  })
+  const out = `${r.stdout}\n${r.stderr}`
+  assert.ok(r.stdout.includes(`${DONE} status=clean`), out)
+  const pinned = "reason=\"pinned by the brief's Deliverable Check\""
+  for (const name of ['must', 'argv']) {
+    const from = `tests/zq9-${name}-map.test.ts`
+    assert.ok(out.includes(`action=test_rename_needed from=${from} to=tests/${name}-map.test.ts ${pinned}`), out)
+    assert.ok(existsSync(join(wt, from)), `${from} stays in place`)
+  }
+  assert.ok(out.includes('action=test_renamed from=tests/zq9-free-map.test.ts to=tests/free-map.test.ts'), out)
+  assert.ok(existsSync(join(wt, 'tests/free-map.test.ts')))
+})
