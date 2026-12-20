@@ -7,8 +7,10 @@
  * - `path` is a repo-relative POSIX path, jailed lexically (no absolute path, `..` segment, backslash, NUL, or secret
  *   workspace file) and then required to be a regular-file blob in the intake tree (`git ls-tree`: symlinks, gitlinks
  *   and trees fail closed).
- * - Every non-blank cited line must be executable under the injected `SourceLiveness` grammar (the app layer wires
- *   the universal lexical grammar, `discovery/audit/dead-code-liveness.ts`), and at least one must exist.
+ * - At least one non-blank cited line must be executable under the injected `SourceLiveness` grammar (the app layer
+ *   wires the universal lexical grammar, `discovery/audit/dead-code-liveness.ts`); inline or leading comments inside a
+ *   live block are allowed, while a pure comment, blank, docstring-interior or prose-document span fails closed as
+ *   `prose_only`.
  * - A verified span carries `(commitSha, fileSha256, spanSha256)`: SHA-256 of the blob bytes and of lines
  *   `startLine..endLine` (1-based, inclusive) joined with `\n`.
  * - Intake object store: a root that IS a git toplevel with a `HEAD` commit pins that commit in its own object store
@@ -250,9 +252,7 @@ function verifyOne(
   const live = liveness.liveLines(path, text)
   let executable = 0
   for (let i = startLine - 1; i < endLine; i++) {
-    if ((lines[i] ?? '').trim() === '') continue
-    if (live[i] !== true) return reject('prose_only')
-    executable += 1
+    if ((lines[i] ?? '').trim() !== '' && live[i] === true) executable += 1
   }
   if (executable === 0) return reject('prose_only')
   const spanText = lines.slice(startLine - 1, endLine).join('\n')
