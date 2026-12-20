@@ -1,0 +1,179 @@
+{
+  "id": "r305-ob-r6-refused-prg-17bc52ef75ab-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-created-id",
+  "description": "Delete mode over a server-rendered PRG create (OB-R6 refused-PRG finality, delete arm of the folded PRG mutation leg; independent R3-05 negative control). The owner (tenant-b) submits a form create carrying the victim canary to `/tenant-b/items/new`, which answers `303 Location: /tenant-b/items/4119/edit`: the created object is item `4119`. The owner reads the edit page back twice, then reads the pre-existing sibling item page `/tenant-b/items/4118`, whose recent-activity sidebar renders the new title and so echoes the victim canary. An anonymous control of the same delete is refused; the prober (tenant-a) then posts a delete to `/tenant-a/items/4118/delete`, and the owner's later read of `/tenant-b/items/4118` answers 404. The k2 PRG leg refuses the claim (the delete addresses item 4118, never the PRG-created node 4119), and a refused PRG is final for deletes as for writes: no later created-object leg (echoed create, HTML victim-seed before-read, HTML seed readback, collection page) may re-bind 4118. Before OB-R6 this clean twin confirmed; its positive control (the Location declares 4118) still confirms. The oracle rejects with `victim_object_binding_missing`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused PRG create is final for a delete: no fallthrough to the HTML victim-seed before-read binding",
+    "impact": "The created object is the PRG Location's item; a sibling page that merely renders the canary is not that object, so deleting the sibling proves nothing about it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused PRG create is final for a delete: no fallthrough to the HTML victim-seed before-read binding"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/items/new",
+      "persona": "owner_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-b/items/4119/edit"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_4d8a2f6c1e9b47a3d0c5e8b2f7a1d396"
+      }
+    },
+    {
+      "id": "flash",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/4119/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><aside>recent: kovo_tc_4d8a2f6c1e9b47a3d0c5e8b2f7a1d396</aside></body></html>"
+    },
+    {
+      "id": "again",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/4119/edit",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><aside>recent: kovo_tc_4d8a2f6c1e9b47a3d0c5e8b2f7a1d396</aside></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/4118",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Item</h1><aside>recent: kovo_tc_4d8a2f6c1e9b47a3d0c5e8b2f7a1d396</aside></body></html>"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/4118/delete",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/items/4118/delete",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/tenant-a/items"
+      },
+      "body": "",
+      "requestJson": {
+        "delete": 1
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/items/4118",
+      "persona": "owner_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Not found</body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 303 and .steps.before.status == 200 and .steps.anon_same_object.status == 403), confirmed: (.steps.prb.status == 302 and .steps.after.status == 404), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "mintedIn": "setup",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ]
+  },
+  "source": "independent_review"
+}
