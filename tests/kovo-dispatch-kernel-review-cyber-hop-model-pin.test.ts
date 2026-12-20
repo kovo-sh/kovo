@@ -124,7 +124,10 @@ test('the cyber hop argv pins the expected reviewer model', () => {
 test('a cyber custody pin naming another model refuses the hop (proxy-model-mismatch), no session runs', t => {
   const { r, calls } = cyberHop(t, 'claude-sonnet-5-5')
   assert.equal(r.status, 1, r.stderr)
-  assert.match(r.stderr, /proxy-model-mismatch: proxy pins "claude-sonnet-5-5", expected model is claude-opus-5-5/)
+  assert.match(
+    r.stderr,
+    /proxy-model-mismatch: proxy pins "claude-sonnet-5-5", expected model is claude-opus-5-5/,
+  )
   assert.equal(calls.length, 0, 'no claude session ran on the mismatched model')
 })
 
