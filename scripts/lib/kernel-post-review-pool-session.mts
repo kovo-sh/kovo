@@ -176,7 +176,11 @@ function readSession(output: string, nonce: string): SessionRead {
     SESSION_FILES.some(n => f[n] !== null && !isDigest(f[n]))
   )
     return sessionFault('malformed_frame', 'malformed session frame')
-  const text: Record<SessionFileName, string | null> = { stdout: '', dispatchLog: null, verdict: null }
+  const text: Record<SessionFileName, string | null> = {
+    stdout: '',
+    dispatchLog: null,
+    verdict: null,
+  }
   for (const name of SESSION_FILES) {
     const digest = f[name]
     if (!isDigest(digest)) continue // null: the node had no such file
@@ -185,7 +189,11 @@ function readSession(output: string, nonce: string): SessionRead {
     text[name] = got
   }
   const { stdout, dispatchLog, verdict } = text
-  return { kind: 'session', frame: { code, timedOut, ended }, files: { stdout: stdout ?? '', dispatchLog, verdict } }
+  return {
+    kind: 'session',
+    frame: { code, timedOut, ended },
+    files: { stdout: stdout ?? '', dispatchLog, verdict },
+  }
 }
 
 /** The remote-exec summary (the last stdout line): the branch / sha of the commits it pulled back, if any. */
@@ -364,7 +372,8 @@ function poolRedblueDispatch(o: {
         `session timed out on ${run.node} after ${grantedMs}ms of its ${spec.timeoutMs}ms --dispatch-timeout-ms (pool wait)`,
       )
     const hostVerdict = spec.extraEnv.KOVO_REDBLUE_VERDICT_FILE
-    if (hostVerdict !== undefined && files.verdict !== null) writeFileSync(hostVerdict, files.verdict)
+    if (hostVerdict !== undefined && files.verdict !== null)
+      writeFileSync(hostVerdict, files.verdict)
     const back = pulledBack(run.output)
     if (back !== null) {
       const ff = git(spec.worktree, ['merge', '--ff-only', '--quiet', back.sha])

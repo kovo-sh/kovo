@@ -90,7 +90,10 @@ test('a multi-MB session stdout comes back whole: small frame, bounded part line
   const lines: string[] = []
   const res = await runPooledRedblue({ argv, env, pool: spy, say: l => void lines.push(l) })
   assert.equal(res.transportFault, null, lines.join('\n'))
-  assert.ok(lines.some(l => l.includes('R305_POOL_REVIEW_SESSION role=')), lines.join('\n'))
+  assert.ok(
+    lines.some(l => l.includes('R305_POOL_REVIEW_SESSION role=')),
+    lines.join('\n'),
+  )
   // Structure, not a cap: the frame and every part line stay far below the session's own output size.
   const framed = nodeOutput
     .split('\n')
@@ -100,7 +103,10 @@ test('a multi-MB session stdout comes back whole: small frame, bounded part line
   const logs = readdirSync(logDir).filter(f => f.endsWith('.stdout.log'))
   assert.ok(logs.length > 0, readdirSync(logDir).join(','))
   const log = readFileSync(join(logDir, logs[0]!), 'utf8')
-  assert.ok(log.includes(`${'x'.repeat(BIG_LINE_CHARS)}${TAIL}`), `host log has ${log.length} chars`)
+  assert.ok(
+    log.includes(`${'x'.repeat(BIG_LINE_CHARS)}${TAIL}`),
+    `host log has ${log.length} chars`,
+  )
 })
 
 test('a session part lost in transit is a typed infra fault, never a verdict', async t => {
@@ -114,7 +120,10 @@ test('a session part lost in transit is a typed infra fault, never a verdict', a
   )
   const res = await runPooledRedblue({ argv, env, pool: lossy, say: () => {} })
   assert.equal(dropped, true)
-  assert.match(res.transportFault ?? '', /^session_incomplete_file: session file stdout part 0\/\d+ missing/)
+  assert.match(
+    res.transportFault ?? '',
+    /^session_incomplete_file: session file stdout part 0\/\d+ missing/,
+  )
   assert.notEqual(res.exit, 0)
 })
 
