@@ -677,8 +677,7 @@ export function createTargetLogReader(input: TargetLogReaderInput): TargetLogRea
     signal?: AbortSignal,
   ): Promise<TargetLogReadResult> => {
     const source = query.source ?? 'server'
-    if (secrets === undefined)
-      return { available: false, source, reason: 'sanitizer_unavailable' }
+    if (secrets === undefined) return { available: false, source, reason: 'sanitizer_unavailable' }
     const timeout = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
     const sig = signal ? AbortSignal.any([signal, timeout]) : timeout
     try {

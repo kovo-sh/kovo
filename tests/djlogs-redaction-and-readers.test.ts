@@ -81,7 +81,11 @@ function sources(overrides: Partial<TargetLogSecretSources> = {}): TargetLogSecr
 /** Fixed facts of a lab target whose server container is `web` (the live path discovers them). */
 const labFacts =
   (dbConnections: readonly DbConnection[], containerEnvValues: readonly string[] = []) =>
-  async (): Promise<TargetLogFacts> => ({ serverContainer: 'web', dbConnections, containerEnvValues })
+  async (): Promise<TargetLogFacts> => ({
+    serverContainer: 'web',
+    dbConnections,
+    containerEnvValues,
+  })
 
 const SECRET_FORMS = (value: string): string[] => [
   value,

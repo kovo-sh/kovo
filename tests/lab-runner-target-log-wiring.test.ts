@@ -37,9 +37,15 @@ describe('LabRunner.targetLogReaderFor', () => {
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const runner = new LabRunner({ docker: async () => '', stateDir: join(dir, 'state') })
     for (const origin of ['https://app-a.example.test', 'http://10.0.0.5:8080', 'not a url'])
-      assert.equal(runner.targetLogReaderFor('run-none', { secrets: runSecrets, attachOrigin: origin }), null)
+      assert.equal(
+        runner.targetLogReaderFor('run-none', { secrets: runSecrets, attachOrigin: origin }),
+        null,
+      )
     assert.notEqual(
-      runner.targetLogReaderFor('run-none', { secrets: runSecrets, attachOrigin: 'http://127.0.0.1:18080' }),
+      runner.targetLogReaderFor('run-none', {
+        secrets: runSecrets,
+        attachOrigin: 'http://127.0.0.1:18080',
+      }),
       null,
       'positive control: a loopback origin is an attach target',
     )
@@ -89,7 +95,11 @@ describe('LabRunner.targetLogReaderFor', () => {
       secrets: runSecrets,
       attachOrigin: 'http://127.0.0.1:18080',
     })!
-    assert.deepEqual(await fresh.read({}), { available: false, source: 'server', reason: 'read_error' })
+    assert.deepEqual(await fresh.read({}), {
+      available: false,
+      source: 'server',
+      reason: 'read_error',
+    })
   })
 })
 
