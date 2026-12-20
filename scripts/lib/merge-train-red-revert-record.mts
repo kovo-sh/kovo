@@ -176,7 +176,9 @@ export function failedRecord(
   const retried = prev?.lockKey === base.lockKey && prev.outcome === 'INFRA_RETRY' ? prev : null
   const repeated = reason === 'git_exit' && retried?.reason === reason && retried.detail === detail
   if (!isInfraRetryReason(reason) || repeated) {
-    const why = repeated ? `${detail} (repeated on attempt ${retried.attempt + 1}: deterministic git fault)` : detail
+    const why = repeated
+      ? `${detail} (repeated on attempt ${retried.attempt + 1}: deterministic git fault)`
+      : detail
     return { ...base, outcome: 'FAIL_CLOSED', reason, detail: why, culprit }
   }
   const attempt = retried ? retried.attempt + 1 : 1

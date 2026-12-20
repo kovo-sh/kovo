@@ -54,9 +54,17 @@ async function fixture(t: TestContext) {
     autoReplayErroredReviews(
       { repo: dir, stateDir: dir, trainQueue: join(dir, 'train-queue.json') },
       {
-        ...{ trigger: 'landing', env: { ...process.env, KOVO_GATE_STATE_DIR: dir }, nowMs: probeAt },
+        ...{
+          trigger: 'landing',
+          env: { ...process.env, KOVO_GATE_STATE_DIR: dir },
+          nowMs: probeAt,
+        },
         ...{ backstopSec: 60, preflight: () => ({ kind: 'ready' }), spawnChild, say },
-        scopeProbe: { env: {}, run: () => ({ status: 1, stdout: '', stderr: '' }), platform: 'darwin' },
+        scopeProbe: {
+          env: {},
+          run: () => ({ status: 1, stdout: '', stderr: '' }),
+          platform: 'darwin',
+        },
       },
     )
   return { dir, said, spawned, probeAt, replay }
@@ -69,7 +77,11 @@ test('a clearOutage that lands during the queue read is never undone by the prob
   const r = await pass
   assert.equal(readOutage(f.dir, 'reviewer').kind, 'none', 'the cleared outage stays cleared')
   assert.equal(r.kind, 'replayed')
-  assert.equal(r.kind === 'replayed' && r.reviewIds.length, 2, 'no outage left: every range replays')
+  assert.equal(
+    r.kind === 'replayed' && r.reviewIds.length,
+    2,
+    'no outage left: every range replays',
+  )
   assert.equal(f.spawned.length, 2)
   assert.ok(!f.said.some(l => l.startsWith('REVIEWER_OUTAGE_PROBE ')), f.said.join('\n'))
 })

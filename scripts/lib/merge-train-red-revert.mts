@@ -148,7 +148,10 @@ function git(repo: string, args: readonly string[], codes: readonly number[]) {
   const run = trainGit(repo, args, process.env)
   const r = gitVerdict(run, `git ${args[0] ?? ''}`, codes)
   if (r.kind !== 'verdict')
-    throw new FailClosed(run.kind === 'exited' ? 'git_exit' : 'inconclusive', `${r.fault}: ${r.detail}`)
+    throw new FailClosed(
+      run.kind === 'exited' ? 'git_exit' : 'inconclusive',
+      `${r.fault}: ${r.detail}`,
+    )
   return { code: r.code, out: r.stdout.trim(), err: r.stderr.trim() }
 }
 

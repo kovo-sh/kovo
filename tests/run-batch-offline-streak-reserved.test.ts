@@ -15,12 +15,21 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { createAdmissionBoard } from '../scripts/lib/run-batch-admission.mjs'
 import {
   POOL_NODES_OFFLINE,
   POOL_NODES_OFFLINE_DEADLINE_ENV,
 } from '../scripts/lib/pool-offline-deadline.mts'
-import { parseArgs, runBatch } from '../scripts/run-batch.mjs'
+
+type Job = { name: string; exit: number | null }
+type Board = { order<J extends { name: string }>(jobs: J[]): J[] } & Record<string, unknown>
+// run-batch ships no typings.
+const { createAdmissionBoard } = (await import('../scripts/lib/run-batch-admission.mjs' as string)) as {
+  createAdmissionBoard(deps: object): Board
+}
+const { parseArgs, runBatch } = (await import('../scripts/run-batch.mjs' as string)) as {
+  parseArgs(argv: string[], o: object): object
+  runBatch(opts: object, deps: object): Promise<{ exitCode: number; jobs: Job[] }>
+}
 
 const GB = 1024 * 1024
 const DEADLINE_MS = 600
@@ -92,8 +101,8 @@ test('run-batch: an all-reserved empty view ends the offline streak (no stale PO
     admissionBoard: { ...real, order },
   })
   assert.ok(phase3, `the test reached its third phase:\n${err}`)
-  const pinned = res.jobs.find((j: { name: string }) => j.name === 'pinned')
+  const pinned = res.jobs.find(j => j.name === 'pinned')
   assert.doesNotMatch(err, new RegExp(`${POOL_NODES_OFFLINE} .*job=pinned`), err)
-  assert.notEqual(pinned.exit, 69, err)
+  assert.notEqual(pinned?.exit, 69, err)
   assert.equal(res.exitCode, 143)
 })

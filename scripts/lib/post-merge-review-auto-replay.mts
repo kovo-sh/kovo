@@ -142,9 +142,7 @@ export async function autoReplayErroredReviews(
   // A due probe replays one range; re-stamping first keeps every other trigger paused until it settles. The claim
   // re-reads the state under the lock: a verdict that cleared the outage during the queue read is never undone.
   const claim =
-    gate.probe && planned.length
-      ? claimOutageProbe(target.stateDir, 'reviewer', deps.nowMs)
-      : gate
+    gate.probe && planned.length ? claimOutageProbe(target.stateDir, 'reviewer', deps.nowMs) : gate
   if (claim.kind === 'skip') return paused(claim.note)
   const plans = claim.probe ? planned.slice(0, 1) : planned
   if (claim.probe && plans.length) {

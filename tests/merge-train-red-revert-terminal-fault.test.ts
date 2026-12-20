@@ -147,14 +147,21 @@ test('attemptRedRevert: a deterministic git exit 128 retries once after a backof
   assert.equal(first.reason, 'git_exit')
   assert.match(first.detail, /exited 128: fatal: bad object deadbeef/)
   assert.equal(first.at, new Date(startedAt).toISOString())
-  assert.equal(first.retryAt, new Date(startedAt + ATTEMPT_MS + 60_000).toISOString(), 'backoff from the failure')
+  assert.equal(
+    first.retryAt,
+    new Date(startedAt + ATTEMPT_MS + 60_000).toISOString(),
+    'backoff from the failure',
+  )
   // Right after the failure the retry is not yet due (the old start-based retryAt had already passed).
   assert.equal(await attemptRedRevert(deps), null)
   nowMs += 61_000
   const second = await attemptRedRevert(deps)
   assert.ok(second?.outcome === 'FAIL_CLOSED', lines.join('\n'))
   assert.equal(second.reason, 'git_exit')
-  assert.ok(lines.some(l => /^RED_REVERT_FAIL_CLOSED reason=git_exit .*deterministic git fault/.test(l)), lines.join('\n'))
+  assert.ok(
+    lines.some(l => /^RED_REVERT_FAIL_CLOSED reason=git_exit .*deterministic git fault/.test(l)),
+    lines.join('\n'),
+  )
   assert.deepEqual(readRedRevertRecord(stateDir), second)
   // Terminal: the lock is never re-attempted, however long the train waits.
   nowMs += 24 * 60 * 60_000
