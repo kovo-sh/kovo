@@ -305,7 +305,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
 
 /** `--key-prompt` gave no key: no TTY (an agent ran it), the user cancelled, or the input was not a key. */
 function emitKeyPromptIssue(ctx, emit, got) {
-  const command = keyPromptCommand(ctx.platform)
+  const command = keyPromptCommand(ctx)
   const relay = remediation('The user (not the agent) runs this in their own terminal', command)
   switch (got.kind) {
     case 'no_tty':

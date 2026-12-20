@@ -149,7 +149,9 @@ test('the remote envelope leads with the keys page and the key-prompt line, with
     ['linux', '~/.kovo/bin/kovo setup --key-prompt'],
     ['win32', '& "$HOME\\.kovo\\bin\\kovo.cmd" setup --key-prompt'],
   ]) {
-    const steps = auth.remoteKeySteps(platform)
+    const steps = auth.remoteKeySteps(
+      util.createContext({ env: {}, homedir: '/nonexistent', platform }),
+    )
     assert.ok(
       steps.startsWith(
         `Create a key at ${auth.OPENROUTER_KEYS_URL}, then run this in your own terminal`,
