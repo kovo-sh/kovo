@@ -39,7 +39,9 @@
  * header_contract; the CSO-R2c2 Mode 2 `browser_sso` (cross-site SSO callback) route adds its own row; the DJ-2 v8
  * family summaries (each family's registered negative-control contract) re-pinned every v8 family; the ASJ fix3
  * per-route `isolation` / `nonAuthz` declarations (replacing the settlement-kind switches) re-pinned every route,
- * the rest of each spec byte-identical.
+ * the rest of each spec byte-identical; the WRU Gap 1 `missing_authentication --mode read` row (anonymous
+ * private-object read) re-pinned missing_authentication, and its compiled `probePrincipal` (`+anonprobe`: an
+ * anonymous-only probe kovo.diff auto-settle never fits to an attested persona's match) re-pinned every spec.
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
@@ -59,43 +61,43 @@ const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex
 
 /** Pre-split digests (first 16 hex of sha256(JSON.stringify(spec))), in registry order. */
 const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
-  ['route:cross_tenant_read', '3a6282a10c1d9613'],
-  ['route:cross_tenant_write', '205307a6e7b7b33d'],
-  ['route:tenancy_handle_squat', 'ee7a944a6746446d'],
-  ['route:tenancy_aggregate_count', '8b2c3e094cc35672'],
-  ['route:intra_tenant_rbac', '144b96a96d72341e'],
-  ['route:field_scope_rls', '92e910a9b39544a1'],
-  ['route:sensitive_disclosure', '48b4b6612d9c0f21'],
-  ['route:query_differential', '8afee881aa317a77'],
-  ['route:compute_expr', '62ac5e1cec0d23c2'],
-  ['route:oob_custody', '6c64ba04640dec26'],
-  ['route:file_boundary', '0d141388a1433b39'],
-  ['route:auth_state_machine', '48d3becae95fc5b8'],
-  ['route:header_contract', '170b46bfbc64f00f'],
-  ['route:missing_authentication', '463e4edde61b4b50'],
-  ['route:anti_abuse_parity', '0799252c0c799687'],
-  ['route:signed_url_upload_policy', '4a9d98f55a73e427'],
-  ['route:egress_exfil', '362b9a77bdae9d58'],
-  ['route:protocol_state', '1b625c33e4bed1fe'],
-  ['route:forced_session_invalidation', 'a16c2fd0185bc2be'],
-  ['route:credential_redemption', '915a01cdf47c3b54'],
-  ['route:timing_dose', '8b58e5442e1cdc4f'],
-  ['route:blind_exec_sentinel', '93794bfe4d5f829c'],
-  ['route:auth_bypass', 'fac637fccdb787b3'],
-  ['route:xff_ratelimit_bypass', 'c57775713f4f56fb'],
-  ['route:app_stated_limits', '5cd9ab60789d815e'],
-  ['route:browser_csrf', 'e7b751569dfbb02f'],
-  ['route:browser_clickjacking', '1469a33af876f648'],
-  ['route:browser_sso', '8f616f1cd193d945'],
-  ['route:xss_stored', 'ca94d3aac750e487'],
-  ['v8_family:dual_tenant_abac', 'fa58c385b68d22c0'],
-  ['v8_family:temporal_revocation', 'b99361016621b57a'],
-  ['v8_family:economic_conservation', '8b54ffa28f2e2edf'],
-  ['v8_family:cryptographic_scope_replay', 'e1f679a2c136419a'],
-  ['v8_family:parser_cache_differential', '10426d06d93b1150'],
+  ['route:cross_tenant_read', '780b2273d444bd66'],
+  ['route:cross_tenant_write', '3aeb8c54cfd85fa1'],
+  ['route:tenancy_handle_squat', 'fe26403f7d11dd10'],
+  ['route:tenancy_aggregate_count', 'ba22095fda193e9e'],
+  ['route:intra_tenant_rbac', '8ff94211a029190e'],
+  ['route:field_scope_rls', '657f28e357259577'],
+  ['route:sensitive_disclosure', '50fb83658c3381fa'],
+  ['route:query_differential', '561a4af9f90e3eb2'],
+  ['route:compute_expr', '016b908fb6fc3510'],
+  ['route:oob_custody', 'ea7cc62b5ba0d8bc'],
+  ['route:file_boundary', '88103a48f6606e16'],
+  ['route:auth_state_machine', '0e71a4538bc168d0'],
+  ['route:header_contract', 'b10643d2cc24d6ec'],
+  ['route:missing_authentication', '6255297c94cff46c'],
+  ['route:anti_abuse_parity', 'f401f813670574a3'],
+  ['route:signed_url_upload_policy', 'e3e0e2d38aff98d0'],
+  ['route:egress_exfil', '73932d78662f331e'],
+  ['route:protocol_state', 'c7bfbeef68ef4fe2'],
+  ['route:forced_session_invalidation', '48283dce357c3acb'],
+  ['route:credential_redemption', '019bf2c5d4b924d4'],
+  ['route:timing_dose', 'e2842fabc6f57e26'],
+  ['route:blind_exec_sentinel', '9f820053fdbed65b'],
+  ['route:auth_bypass', 'be8d40cdca2f76d4'],
+  ['route:xff_ratelimit_bypass', 'c5f5a672de402f93'],
+  ['route:app_stated_limits', '4737ae78b46302ec'],
+  ['route:browser_csrf', '2701760b34052879'],
+  ['route:browser_clickjacking', 'a9a843b4c74ac0ce'],
+  ['route:browser_sso', 'c3f26f2558f24aa1'],
+  ['route:xss_stored', '9339a2d538fdf028'],
+  ['v8_family:dual_tenant_abac', '10edbb0f43c3cd08'],
+  ['v8_family:temporal_revocation', 'd56561c489301851'],
+  ['v8_family:economic_conservation', 'b2a765d1cf318955'],
+  ['v8_family:cryptographic_scope_replay', '04b4fccc59e93d89'],
+  ['v8_family:parser_cache_differential', '5e5ba0a8dac1d5b0'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '0381ff891a348a703f71cebed151d47b17583a7439999bb9e616afb192b7c598'
+const PRE_SPLIT_REGISTRY_SHA256 = 'cc3a9027e947b18663627d696a7545ffd0e53e717c4122960d235444867154ab'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

@@ -1,0 +1,503 @@
+/**
+ * CWE-306 `unauthenticated_private_canary` arm of the `tenancy_canary` read kernel (pure, sync, fail-closed; split out of
+ * `tenancy-peer-unauth.ts` verbatim), the arm `missing_authentication --mode read` and an anonymous `cross_tenant_read`
+ * probe both settle through: an anonymous read of a fresh seed object whose setup write was auth-guarded and on which a
+ * named non-principal_b tenant is denied. DJ-K1: the probe's request headers carry wire-attested credential provenance
+ * (never a header-name wordlist): every pair is host-volatile, the authority, or carried verbatim, all together, by ONE
+ * credential-free anonymous request the server refused `401` on the probe's authority; an anchor-response id (W5-L3
+ * file body, HTML href) binds only with a peer `403` capability-URL witness.
+ */
+import { isHttp2xx, isObjectIdKey } from '../fact-graph/predicates.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import { requestPlanesWitnessAbsence } from '../support/decoded-request-plane.ts'
+import type { TenancyCanaryExchange, TenancyCanaryInput } from '../support/tenancy-types.ts'
+import { innermostCanaryObjectId, responseLeaf } from './tenancy-context-swap.ts'
+import { sealFactTranscript, sealedRequestBody } from '../support/tenancy-wire-primitives.ts'
+import { stripErrorSubtrees } from '../support/tenancy-response-leaf-primitives.ts'
+import { responseCanaryPresence, targetsExactObject } from './tenancy-secondary-fk.ts'
+import { buildOracleFactGraph, sameConcreteObject } from './tenancy-visibility.ts'
+import {
+  CAPABILITY_FLOOR_CHARS,
+  isDeniedOrNotFoundFact,
+  isMethodOverridden,
+  requestContainsLiteral,
+  sameBodyReading,
+  sameConcreteTarget,
+  sameQueryReading,
+} from '../support/tenancy-visibility-helpers.ts'
+import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
+import {
+  anonArmOf,
+  isAnonReplayRefused,
+  isCredentialFreeAnon,
+} from '../support/anon-replay-refusal.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
+import { evaluateObligationTree, need } from '../primitives/index.ts'
+import { decodeHtmlAttrPlane } from '../support/html-attr-planes.ts'
+import {
+  exchangeAuthHeaderPredicate,
+  isVolatileTransportHeader,
+} from '../support/request-credentials.ts'
+import { foldStatus } from '../support/typed-outcome.ts'
+import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import {
+  AUTH_DENIED,
+  authorityOf,
+  factOf,
+  isStale,
+  objPath,
+  rawHdr,
+  refIn,
+  sealFacts,
+} from '../support/missing-authentication-request-authority.ts'
+import {
+  capabilitySized,
+  credParts,
+  declaredKeys,
+  decodedPlane,
+  probeTokens,
+  segDecoded,
+  unissuedCapabilityGap,
+} from './missing-authentication-unauth-tokens.ts'
+
+type Ex = TenancyCanaryExchange
+/** Index of `id`'s path segment (raw or percent-decoded), or `undefined` (not a non-root segment of `path`). */
+const idSegmentAt = (path: string, id: string): number | undefined => {
+  const at = path.split('/').findIndex(s => s === id || segDecoded(s) === id)
+  return at > 0 ? at : undefined
+}
+
+/** CWE-306 claim reject codes {@link assessUnauthClaim} emits. */
+type UnauthRejectCode =
+  | 'victim_anchor_unverified'
+  | 'unauth_probe_not_credential_free'
+  | 'unauth_capability_provenance_unproven'
+
+const UNAUTHENTICATED = Object.freeze({ kind: 'unauthenticated' as const })
+const pairKey = (k: string, v: unknown): string => `${k.trim().toLowerCase()}\n${String(v).trim()}`
+/** Raw header pairs the wire never needs to attest: host-volatile transport, and Host (bound by authority). */
+const TCHARS = "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyz"
+/** RFC 9110 `token` (case-folded). */
+const isToken = (t: string): boolean =>
+  t !== '' && [...t.toLowerCase()].every(c => TCHARS.includes(c))
+/**
+ * RFC 9110 §8.3 body framing: a bare `type/subtype` media type whose every `name=value` parameter is a token pair with a
+ * sub-floor value, or a value that frames `body` as its multipart delimiter (`--value`). No capability-sized token rides it.
+ */
+function framingMediaType(v: string, body: string): boolean {
+  const [essence = '', ...params] = v.split(';').map(p => p.trim())
+  const [type = '', sub = '', ...rest] = essence.split('/')
+  return (
+    rest.length === 0 &&
+    isToken(type) &&
+    isToken(sub) &&
+    params.every(p => {
+      const eq = p.indexOf('='),
+        val = p.slice(eq + 1)
+      return (
+        eq > 0 &&
+        isToken(p.slice(0, eq)) &&
+        isToken(val) &&
+        (!capabilitySized(val) || body.includes(`--${val}`))
+      )
+    })
+  )
+}
+/**
+ * Raw header pairs the wire never needs to attest: host-volatile transport, Host (bound by authority), and a
+ * `Content-Type` that is pure body framing ({@link framingMediaType} over the request's own body text).
+ */
+const selfAttested = (k: string, v: unknown, body: string): boolean => {
+  const lower = k.trim().toLowerCase()
+  return (
+    lower === 'host' ||
+    isVolatileTransportHeader(lower) ||
+    (lower === 'content-type' && framingMediaType(String(v).trim(), body))
+  )
+}
+
+/**
+ * Wire-attested header provenance of the anonymous probe: `attested` carries the probe's own non-self-attested header
+ * pairs ({@link pairKey}), all of which ONE credential-free, fresh anonymous request of `round` sent together while the
+ * server refused it `401` on the probe's authority. Pairs are never unioned across controls: two halves of a multi-header
+ * credential each refused alone say nothing about the pair together.
+ */
+type UnauthHeaderProvenance =
+  | { readonly kind: 'attested'; readonly pairs: ReadonlySet<string> }
+  | { readonly kind: 'unattested' }
+
+/** {@link UnauthHeaderProvenance} of `probe` over `round` (see module doc). */
+function unauthHeaderProvenance(
+  probe: Ex,
+  probeFact: FactExchange,
+  probeBody: string,
+  round: readonly Ex[],
+): UnauthHeaderProvenance {
+  const need = new Set(
+    Object.entries(probe.requestHeaders ?? {})
+      .filter(([k, v]) => !selfAttested(k, v, probeBody))
+      .map(([k, v]) => pairKey(k, v)),
+  )
+  if (need.size === 0) return { kind: 'attested', pairs: need }
+  const graph = buildOracleFactGraph(round)
+  const auth = authorityOf(probeFact, rawHdr(probe, 'host'))
+  const witnessed = round.some(x => {
+    const f = graph.exchangesById.get(oracleFactId(x))
+    if (
+      !f ||
+      isStale(x) ||
+      authorityOf(f, rawHdr(x, 'host')) !== auth ||
+      !isAnonReplayRefused(anonArmOf(x, f), UNAUTHENTICATED, false)
+    )
+      return false
+    const carried = new Set(Object.entries(x.requestHeaders ?? {}).map(([k, v]) => pairKey(k, v)))
+    return [...need].every(p => carried.has(p))
+  })
+  return witnessed ? { kind: 'attested', pairs: need } : { kind: 'unattested' }
+}
+
+/**
+ * Principal header values that may carry a credential: every non-self-attested pair the probe's witness never carried,
+ * and always the principal's own host-custodied credential headers (a `401` elsewhere never un-custodies a credential).
+ */
+const principalHeaderValues = (ex: Ex, attested: ReadonlySet<string>): readonly string[] => {
+  const isCred = exchangeAuthHeaderPredicate({ attestedAuthHeaders: ex.attestedAuthHeaders ?? [] })
+  return Object.entries(ex.requestHeaders ?? {}).flatMap(([k, v]) =>
+    selfAttested(k, v, '') || (attested.has(pairKey(k, v)) && !isCred(k)) ? [] : [String(v)],
+  )
+}
+
+const ANCHOR_BEFORE = need(
+  { kind: 'before', a: 'anchor', b: 'peer' },
+  'peer_denial_not_after_anchor',
+)
+const pathSegs = (pq: string): string[] =>
+  (pq.split('#')[0] ?? '').split('?')[0]!.split('/').filter(Boolean)
+const hostOf = (ex: Ex, f: FactExchange): string => `${normStr(f.origin)} ${rawHdr(ex, 'host')}`
+/** A distinct authenticated principal: non-anonymous, another persona and credential than the anchor owner. */
+const isNonOwner = (ex: Ex, anchor: Ex): boolean =>
+  !isAnonExchange(ex) &&
+  !!normStr(ex.actorPersona) &&
+  normStr(ex.actorPersona) !== normStr(anchor.actorPersona) &&
+  !!normStr(ex.credentialFingerprint) &&
+  normStr(ex.credentialFingerprint) !== normStr(anchor.credentialFingerprint)
+
+/**
+ * Peer capability-URL witness for an anchor-response id `id` addressed by the probe: an authenticated non-owner of this
+ * `round`, sealed strictly after the anchor (`Before`), was refused `forbidden` on the probe's exact request (same
+ * concrete object, single query / body reading, same origin and Host). Any non-owner authenticated `2xx` on that target
+ * in `principals` (incl. prior runs) vetoes: the URL then serves whoever holds it.
+ */
+function peerCapabilityWitness(
+  anchor: Ex,
+  probe: Ex,
+  probeFact: FactExchange,
+  id: string,
+  round: readonly Ex[],
+  principals: readonly Ex[],
+): boolean {
+  const graph = buildOracleFactGraph(principals)
+  const factOf = (ex: Ex): FactExchange | undefined => graph.exchangesById.get(oracleFactId(ex))
+  const vetoed = principals.some(ex => {
+    const f = factOf(ex)
+    return !f || (isNonOwner(ex, anchor) && isHttp2xx(f.status) && sameConcreteTarget(f, probeFact))
+  })
+  const af = factOf(anchor)
+  if (vetoed || !af) return false
+  const afterAnchor = (f: FactExchange): boolean => {
+    const v = sealFactTranscript([af, f])
+    return (
+      !!v &&
+      evaluateObligationTree(ANCHOR_BEFORE, v, {
+        arms: { anchor: af.exchangeId, peer: f.exchangeId },
+        groups: {},
+      }).ok
+    )
+  }
+  return round.some(ex => {
+    const f = factOf(ex)
+    return (
+      !!f &&
+      foldStatus(f.status).kind === 'forbidden' &&
+      isNonOwner(ex, anchor) &&
+      !isStale(ex) &&
+      !isMethodOverridden(f) &&
+      hostOf(ex, f) === hostOf(probe, probeFact) &&
+      sameConcreteObject(f, probeFact, [id]) &&
+      sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery) &&
+      sameBodyReading(f, probeFact) &&
+      afterAnchor(f)
+    )
+  })
+}
+
+/** The anchor response root record's ONE own object-id scalar, else `null` (array, wrapper, zero or several ids). */
+function anchorOwnId(anchorFact: FactExchange): string | null {
+  const r = stripErrorSubtrees(responseLeaf(anchorFact))
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null
+  const ids = new Set(
+    Object.entries(r as Record<string, unknown>).flatMap(([k, v]) =>
+      isObjectIdKey(k) &&
+      (typeof v === 'string' || (typeof v === 'number' && Number.isSafeInteger(v)))
+        ? [String(v).trim()]
+        : [],
+    ),
+  )
+  const [id] = [...ids]
+  return ids.size === 1 && id ? id : null
+}
+
+/** The sub-floor id spelled as exactly one non-root probe path segment (else `null`). */
+const singleProbeSegment = (probeFact: FactExchange, id: string | null): string | null => {
+  if (!id || id.length >= CAPABILITY_FLOOR_CHARS) return null
+  const segs = pathSegs(probeFact.pathAndQuery)
+  return segs.filter(s => s === id).length === 1 && segs[0] !== id ? id : null
+}
+
+/** One anchor-response id binding's inputs (`round` / `principals` as `assessUnauthClaim` assembles them). */
+interface UnauthAnchorBinding {
+  readonly anchor: Ex
+  readonly anchorFact: FactExchange
+  readonly probe: Ex
+  readonly probeFact: FactExchange
+  readonly input: TenancyCanaryInput
+  readonly round: readonly Ex[]
+  readonly principals: readonly Ex[]
+}
+
+/**
+ * W5-L3-UNAUTH-FILE-BODY-ID: when the victim canary rides inside uploaded file bytes, the anchor's own created-record id
+ * binds the object (else `null`, fail closed) only when: (1) the canary is provably absent from the whole anchor
+ * response, the upload request carried it, and the anonymous probe response serves it; (2) the anchor response root is
+ * one record with exactly ONE own object-id scalar, below the capability floor and spelled as exactly one non-root probe
+ * path segment; (3) {@link peerCapabilityWitness}.
+ */
+function fileBodyAnchorId(b: UnauthAnchorBinding): string | null {
+  const canary = b.input.victimCanary
+  if (
+    !canary ||
+    responseCanaryPresence(b.anchor, canary) !== 'absent' ||
+    responseCanaryPresence(b.probe, canary) !== 'present' ||
+    !requestContainsLiteral(b.anchorFact, canary)
+  )
+    return null
+  const id = singleProbeSegment(b.probeFact, anchorOwnId(b.anchorFact))
+  return id && peerCapabilityWitness(b.anchor, b.probe, b.probeFact, id, b.round, b.principals)
+    ? id
+    : null
+}
+
+/**
+ * DJ-K1 HTML href binding: a non-JSON anchor response (a server-rendered create page) binds the object (else `null`)
+ * only when: (1) the anchor request carried the canary and the anonymous probe response serves it; (2) the sealed anchor
+ * body decodes to one HTML attribute plane holding an `href` (no character reference) that resolves onto the probe's own
+ * origin and path; (3) exactly ONE probe path segment is absent from the anchor's own request (the id the create minted),
+ * sub-floor and spelled once, non-root; (4) {@link peerCapabilityWitness}.
+ */
+function htmlHrefAnchorId(b: UnauthAnchorBinding): string | null {
+  const canary = b.input.victimCanary,
+    af = b.anchorFact,
+    pf = b.probeFact
+  if (
+    !canary ||
+    af.responseJson !== undefined ||
+    responseCanaryPresence(b.probe, canary) !== 'present' ||
+    !requestContainsLiteral(af, canary)
+  )
+    return null
+  const text = sealFactCustodyView([af])?.responseText(af) ?? null
+  const plane = text ? decodeHtmlAttrPlane(text) : null
+  const base = URL.parse(af.pathAndQuery, normStr(af.origin)),
+    target = URL.parse(pf.pathAndQuery, normStr(pf.origin))
+  if (plane?.kind !== 'decoded' || !base || !target) return null
+  const linked = plane.attrs.some(a => {
+    if (a.name !== 'href' || a.value.includes('&')) return false
+    const u = URL.parse(a.value.trim(), base)
+    return (
+      !!u &&
+      u.origin === target.origin &&
+      u.pathname.replace(/\/+$/, '') === target.pathname.replace(/\/+$/, '')
+    )
+  })
+  if (!linked) return null
+  const minted = new Set(
+    pathSegs(pf.pathAndQuery)
+      .slice(1)
+      .filter(s => !requestContainsLiteral(af, s)),
+  )
+  const [only] = [...minted]
+  const id = minted.size === 1 ? singleProbeSegment(pf, only ?? null) : null
+  return id && peerCapabilityWitness(b.anchor, b.probe, pf, id, b.round, b.principals) ? id : null
+}
+
+/** {@link assessUnauthClaim} verdict: a reject code, or acceptance with any anchor-response bound id (else `null`). */
+type UnauthClaim =
+  | { readonly kind: 'reject'; readonly code: UnauthRejectCode }
+  | { readonly kind: 'accept'; readonly id: string | null }
+const rejectUnauth = (code: UnauthRejectCode): UnauthClaim => ({ kind: 'reject', code })
+/**
+ * CWE-306 claim shape (reject code, or acceptance with any {@link fileBodyAnchorId} / {@link htmlHrefAnchorId} id).
+ * Anchor: an authenticated 2xx non-DELETE write. Probe (`unauth_probe_not_credential_free` otherwise): wire-attested
+ * credential-free ({@link isCredentialFreeAnon}), no URL userinfo or unobservable body, every request header pair
+ * wire-attested ({@link unauthHeaderProvenance}), and no principal header value the wire never attested (or bearer /
+ * cookie part) in the decoded request. Provenance (`unauth_capability_provenance_unproven` otherwise):
+ * {@link unissuedCapabilityGap} for every path / query / body token (ORACLE-SHAPE-C: id in any position).
+ */
+export function assessUnauthClaim(
+  anchor: Ex,
+  anchorFact: FactExchange,
+  probe: Ex,
+  probeFact: FactExchange,
+  input: TenancyCanaryInput,
+): UnauthClaim {
+  const write =
+    anchorFact.method.toUpperCase() !== 'DELETE' &&
+    !anchorFact.isReadOperation &&
+    isHttp2xx(anchorFact.status)
+  if (!isCredentialFreeAnon(anonArmOf(probe, probeFact)))
+    return rejectUnauth('unauth_probe_not_credential_free')
+  if (!write || isAnonExchange(anchor)) return rejectUnauth('victim_anchor_unverified')
+  // C60: the probe body as the sealed view shows it; an unobservable (lossy, unsealed) body is never credential-free.
+  const pv = sealFacts([probeFact]),
+    body = pv ? sealedRequestBody(pv, probeFact) : null
+  const round = [
+    anchor,
+    input.victimSetupExchange,
+    input.attackerBaselineExchange,
+    input.afterReadExchange,
+    ...(input.controlExchanges ?? []),
+    ...(input.anonExchanges ?? []),
+    ...(input.transcript ?? []),
+  ].filter((ex): ex is Ex => !!ex && oracleFactId(ex) !== oracleFactId(probe))
+  const prov = body ? unauthHeaderProvenance(probe, probeFact, body.text, round) : null
+  if (!body || normStr(probe.origin).includes('@') || prov?.kind !== 'attested')
+    return rejectUnauth('unauth_probe_not_credential_free')
+  const principals = [
+    ...round,
+    ...input.priorRunGrants.map((ex, i) => ({ ...ex, exchangeId: `prior#${i}#${ex.exchangeId}` })),
+  ]
+  const id = innermostCanaryObjectId(
+    stripErrorSubtrees(responseLeaf(anchorFact)),
+    input.victimCanary,
+  )
+  const binding = { anchor, anchorFact, probe, probeFact, input, round, principals }
+  const boundId = fileBodyAnchorId(binding) ?? htmlHrefAnchorId(binding)
+  if (
+    unissuedCapabilityGap(probeFact, body, principals, id ?? boundId, normStr(anchor.actorTenant))
+  )
+    return rejectUnauth('unauth_capability_provenance_unproven')
+  const secrets = principals
+    .filter(ex => !isAnonExchange(ex) || !!normStr(ex.credentialFingerprint))
+    .flatMap(ex => principalHeaderValues(ex, prov.pairs).flatMap(credParts))
+    .map(v => v.trim())
+    .filter(capabilitySized)
+  const planes = [
+    probeFact.pathAndQuery,
+    safeSerialize(probe.requestHeaders ?? {}),
+    body.text,
+    safeSerialize(body.json ?? ''),
+  ]
+  return requestPlanesWitnessAbsence(planes, secrets)
+    ? { kind: 'accept', id: boundId }
+    : rejectUnauth('unauth_probe_not_credential_free')
+}
+
+/**
+ * CWE-306 private-object witness: an anonymous 401/403 on the victim's setup-write operation AND a named non-victim
+ * tenant denied on the probed object itself. Returns the witness exchange id, or null (a public route /
+ * public-by-design object never yields one). WRU-K1: an anonymous denial of the parent collection never credits — a
+ * private listing says nothing about a public child (a published item under an owner-only collection).
+ * R3-05: a tenant denial counts only after setup (not a pre-creation 404) while the object is unmutated; a non-victim
+ * tenant 2xx read voids it.
+ * QA 9f2b16c94 n10: every credit (setup denial, tenant denial) is on the probe's own origin and Host
+ * authority (the setup denial also on the setup write's): another host's blanket 401 says nothing about this object.
+ * Vetoes stay origin-blind (fail closed).
+ */
+export function assessUnauthPrivateWitness(
+  graph: EvidenceFactGraph,
+  pool: readonly Ex[],
+  setupFact: FactExchange,
+  probeFact: FactExchange,
+  victimTenant: string,
+  victimId: string,
+): string | null {
+  let setupGuarded = false,
+    tenantWitness: string | null = null,
+    objectMutated = false
+  const poolFacts = pool.flatMap(ex => {
+      const f = factOf(graph, ex)
+      return f && f.exchangeId !== probeFact.exchangeId ? [f] : []
+    }),
+    v = sealFacts([setupFact, ...poolFacts]),
+    stale = new Set(pool.filter(isStale).map(oracleFactId)),
+    rs = refIn(v, setupFact),
+    pv = sealFacts([probeFact]),
+    probeBody = pv ? sealedRequestBody(pv, probeFact) : null,
+    probeToks = probeBody ? probeTokens(probeFact, probeBody, victimId) : null,
+    keys = declaredKeys([setupFact, ...poolFacts]),
+    probePlane = probeToks ? JSON.stringify(probeToks) : null,
+    // ORACLE-SHAPE-C residue: an undeclared query / body key or non-id value (sub-floor and never served, per
+    // assessUnauthClaim) has unknown origin: only a named-tenant denial with the identical decoded plane credits.
+    residue =
+      !probeToks ||
+      probeToks.some(t =>
+        t.at === 'key' ? !keys.has(t.text) : t.at === 'value' && t.text !== victimId,
+      )
+  for (const ex of pool) {
+    const f = factOf(graph, ex),
+      tenant = normStr(ex.actorTenant)
+    if (!f || f.exchangeId === probeFact.exchangeId) continue
+    // C60 sealed host order: a tenant denial credits only provably after setup; a mutation vetoes unless provably before.
+    const rf = refIn(v, f),
+      rel = v && rs && rf ? v.order(rs, rf) : 'unordered',
+      afterSetup = rel === 'before',
+      notBeforeSetup = f.exchangeId !== setupFact.exchangeId && rel !== 'after'
+    if (
+      notBeforeSetup &&
+      !f.isReadOperation &&
+      isHttp2xx(f.status) &&
+      (objPath(f) === objPath(probeFact) || targetsExactObject(ex, victimId, f))
+    )
+      objectMutated = true
+    if (
+      !isAnonExchange(ex) &&
+      tenant !== victimTenant &&
+      isHttp2xx(f.status) &&
+      sameConcreteTarget(f, probeFact)
+    )
+      return null
+    const authority = authorityOf(f, rawHdr(ex, 'host')),
+      onProbeOrigin = authority === authorityOf(probeFact)
+    const exact = targetsExactObject(ex, victimId, f) || !!idSegmentAt(objPath(f), victimId)
+    if (residue && exact && isAnonExchange(ex) && isDeniedOrNotFoundFact(f)) return null // H3-P5 #20 (origin-blind)
+    const arm = anonArmOf(ex, f)
+    if (isCredentialFreeAnon(arm)) {
+      if (!onProbeOrigin || stale.has(f.exchangeId) || isMethodOverridden(f)) continue
+      // The setup denial addresses another operation than the probed one: the probe's own leak is the caller's.
+      if (
+        f.operationKey === setupFact.operationKey &&
+        authority === authorityOf(setupFact) &&
+        isAnonReplayRefused(arm, AUTH_DENIED, false)
+      )
+        setupGuarded = true
+    } else if (
+      onProbeOrigin &&
+      !stale.has(f.exchangeId) &&
+      !isAnonExchange(ex) &&
+      isNamedTenant(tenant) &&
+      tenant !== victimTenant &&
+      afterSetup &&
+      !isMethodOverridden(f) &&
+      sameConcreteObject(f, probeFact, [victimId]) &&
+      // QA d3b9c4fcf (CREDIT polarity): a repeated-key query or ambiguous/injected body never credits.
+      sameQueryReading(f.pathAndQuery, probeFact.pathAndQuery) &&
+      sameBodyReading(f, probeFact) &&
+      isDeniedOrNotFoundFact(f) &&
+      (!residue ||
+        (probePlane !== null && JSON.stringify(decodedPlane(v, f, victimId)) === probePlane))
+    ) {
+      tenantWitness ??= ex.exchangeId
+    }
+  }
+  return setupGuarded && !objectMutated ? tenantWitness : null
+}

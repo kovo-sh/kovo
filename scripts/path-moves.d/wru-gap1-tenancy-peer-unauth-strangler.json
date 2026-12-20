@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "to": "src/server/kernel/oracles/tenancy-peer-isolation.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["sameRequestPlane", "assessPeerTier", "PeerIsolationInput", "assessPeerIsolation"],
+      "liveShimUntil": "wru-gap1-s2"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "to": "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["assessUnauthClaim", "assessUnauthPrivateWitness"],
+      "liveShimUntil": "wru-gap1-s2"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "to": "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "credParts",
+        "capabilitySized",
+        "segDecoded",
+        "ProbeToken",
+        "declaredKeys",
+        "probeTokens",
+        "unissuedCapabilityGap",
+        "decodedPlane"
+      ],
+      "liveShimUntil": "wru-gap1-s2"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "to": "src/server/kernel/support/missing-authentication-request-authority.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "objPath",
+        "AUTH_DENIED",
+        "factOf",
+        "sealFacts",
+        "refIn",
+        "isRec",
+        "rawHdr",
+        "authorityOf",
+        "isStale"
+      ],
+      "liveShimUntil": "wru-gap1-s2"
+    }
+  ]
+}

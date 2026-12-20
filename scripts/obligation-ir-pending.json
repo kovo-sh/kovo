@@ -4,6 +4,7 @@
     "src/server/kernel/oracles/family-3.ts",
     "src/server/kernel/oracles/family-5.ts",
     "src/server/kernel/oracles/intra-tenant-rbac-controls.ts",
+    "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
     "src/server/kernel/oracles/protocol-state-mass-premise.ts",
     "src/server/kernel/oracles/protocol-state-mixed-race.ts",
@@ -20,7 +21,7 @@
     "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
     "src/server/kernel/oracles/tenancy-handle-squat.ts",
     "src/server/kernel/oracles/tenancy-handle-veto.ts",
-    "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+    "src/server/kernel/oracles/tenancy-peer-isolation.ts",
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
     "src/server/kernel/oracles/tenancy-probe-window.ts",
     "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts"
