@@ -9,8 +9,10 @@
  *   - ONE sealed `bracket_span` on the mint crossing into the kernel as the owner's, with one broker-attested credential
  *     on `L0` / `L1` (`ledgerBracketOrigin`: none or two fail closed);
  *   - the candidate is the ONE value `L1` newly shows over `L0` in every slot role (`bracketFreshId`), never a static
- *     route word (`edit` off `/notes/4820/edit`: a route word names an action, never an object; OB R8) and never a
- *     value any prior-run exchange sighted (`priorRunSighted`, veto polarity: a prior-run id is no fresh mint; OB R8);
+ *     route word (`edit` off `/notes/4820/edit`: a route word names an action, never an object; OB R8), never a
+ *     value any prior-run exchange sighted (`priorRunSighted`, veto polarity: a prior-run id is no fresh mint; OB R8),
+ *     and linked on `L1` only in the member slot of the mint's own collection (`POST /notes` -> `/notes/<id>`): a new
+ *     row linking a pre-existing object elsewhere (`/users/77`, `/folders/9`) is newly LINKED, never MINTED (OB R9);
  *   - `bindCreationBracket` re-proves the bracket on that id (host order, intruding writes, freshness, one new id,
  *     small-integer controls, record bleed) and returns `bracketed`;
  *   - the probe spells the bracketed key in its own address slots, in exactly one spelling.
@@ -63,8 +65,9 @@ export function bracketCreditedId(
   }
   const span = ledgerBracketOrigin(k, run.mintRow, null)
   const l0 = span && exchangeOf(run.ledger, span.listBefore)
+  const mint = span && exchangeOf(run.ledger, span.mintRef)
   const l1 = span && exchangeOf(run.ledger, span.listAfter)
-  const key = span && l0 && l1 ? bracketFreshId(run.view, l0, l1) : null
+  const key = span && l0 && mint && l1 ? bracketFreshId(run.view, l0, mint, l1) : null
   if (span === null || key === null || isPrgRouteWord(key) || alias.priorRunSighted(input, key))
     return null
   const proof = bindCreationBracket({
