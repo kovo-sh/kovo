@@ -21,11 +21,20 @@
  *                                paired `production_caller` / `member_caller` rule or a "`<name>`: non-runtime — <why>"
  *                                justification line (a new seam symbol can otherwise land with zero non-test callers)
  *   DJ_FP_REDTEAM_MISSING        a lease row touching a `scripts/kernel-manifest.json` file without a
- *                                `Pre-Code FP Red-Team` / `Adversarial FP Red-Team` heading carrying >= 2 concrete
+ *                                `Pre-Code FP Red-Team` / `Adversarial FP Red-Team` heading carrying >= 3 concrete
  *                                list/table items (clean-twin bypass / seal cases). A brief with NO `Lease` heading
  *                                falls back to the Deliverable Check `must_exist` paths (`path` / `file` / non-default
  *                                `callerGlob`) and the `Caller Fan-Out Table` rows, so dropping the heading never
  *                                silently skips the gate
+ *   DJ_E2E_CHAIN_TEST_MISSING    a scope path (lease rows, or the same no-`Lease` fallback) under a producer/consumer
+ *                                seam dir (`SEAM_DIRS`) without an `End-to-End Chain Test` heading / line naming a
+ *                                non-test `src/` / `worker/` producer entrypoint path (hand-built ledgers and
+ *                                `() => []` adapter stubs name none), or a `--skip-e2e-chain <justification>` line
+ *   DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING
+ *                                a scope path whose lowercase text carries a codec token (`CODEC_PATH_TOKENS`: parser,
+ *                                classifier, hint predicate, route/spec converter) without a `Single-Source Codec
+ *                                Audit` heading / line naming the authoritative helper (backticked symbol or path)
+ *                                reused or deleted in the same stream
  *   DJ_KERNEL_INPUT_HOST_CALLER_MISSING
  *                                a `must_exist` `export` / `member` rule on a `src/server/kernel/**` file whose paired
  *                                `production_caller` / `member_caller` rules exist but none is rooted under a host dir
@@ -60,6 +69,8 @@ export const DESIGN_JAM_GATE_CODES = Object.freeze([
   'DJ_PRODUCTION_CALLER_MISSING',
   'DJ_FP_REDTEAM_MISSING',
   'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
+  'DJ_E2E_CHAIN_TEST_MISSING',
+  'DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING',
   'DELIVERABLE_VACUOUS_ON_BASE',
   'LEASE_REGENERATED_BASELINE',
 ] as const)
@@ -302,18 +313,127 @@ export function designJamGateFindings(brief: string): DesignJamGateFinding[] {
     )
   out.push(...productionCallerFindings(lines, brief))
   out.push(...kernelHostCallerFindings(lines, brief))
-  const kernelLease = kernelScopeTokens(lines, brief).find(touchesKernel)
+  const scope = scopeTokens(lines, brief)
+  const kernelLease = scope.find(touchesKernel)
   if (kernelLease !== undefined && !fpRedTeamPresent(lines))
     out.push(
       finding(
         'DJ_FP_REDTEAM_MISSING',
         1,
         `kernel lease ${kernelLease} without a Pre-Code FP Red-Team section`,
-        'a "## Pre-Code FP Red-Team" (or "## Adversarial FP Red-Team") section listing >= 2 concrete clean-twin ' +
-          'bypass / seal cases (one list item or table row each)',
+        `a "## Pre-Code FP Red-Team" (or "## Adversarial FP Red-Team") section listing >= ${FP_REDTEAM_MIN_ITEMS} ` +
+          'concrete clean-twin bypass / seal cases (one list item or table row each)',
+      ),
+    )
+  const seam = scope.find(touchesSeam)
+  if (seam !== undefined && !e2eChainTestPresent(lines))
+    out.push(
+      finding(
+        'DJ_E2E_CHAIN_TEST_MISSING',
+        1,
+        `producer/consumer seam path ${seam} without an End-to-End Chain Test naming a production producer`,
+        'a "## End-to-End Chain Test" section (or "- End-to-End Chain Test: ..." line) naming the real production ' +
+          'producer entrypoint the test drives (a non-test `src/...` / `worker/...` path, not a hand-built ledger ' +
+          'or `() => []` stub), or a line "--skip-e2e-chain <why no producer/consumer chain changes>"',
+      ),
+    )
+  const codec = scope.find(isCodecPath)
+  if (codec !== undefined && !codecAuditPresent(lines))
+    out.push(
+      finding(
+        'DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING',
+        1,
+        `codec/parser/classifier path ${codec} without a Single-Source Codec Audit line`,
+        'a line "Single-Source Codec Audit: reuses `<authoritativeHelper>` (<path>)" or "... deletes `<oldHelper>` ' +
+          'in this stream" naming the one authoritative helper',
       ),
     )
   return out
+}
+
+/** Producer/consumer seam dirs: a stream touching one must prove the real producer -> consumer chain end to end. */
+const SEAM_DIRS = Object.freeze([
+  'src/server/verify/',
+  'src/server/boundary/',
+  'src/server/kernel/',
+  'src/domain/',
+])
+
+/** A scope path / dir / glob inside a seam dir, or a dir / glob whose literal root contains one. */
+function touchesSeam(token: string): boolean {
+  const root = token.split('*')[0]!
+  const dirLike = root !== token || token.endsWith('/')
+  return SEAM_DIRS.some(
+    d => root.startsWith(d) || (dirLike && root.length > 0 && d.startsWith(root)),
+  )
+}
+
+/** A non-test `src/` / `worker/` path token: a production producer entrypoint. */
+const PRODUCTION_PATH = /(?:^|[^\w./-])(?:\.\/)?(?:src|worker)\/[\w./-]*\w/g
+
+function namesProductionPath(text: string): boolean {
+  return [...text.matchAll(PRODUCTION_PATH)].some(
+    m => !/(?:\.test\.|\/tests?\/|\/__tests__\/)/.test(m[0]),
+  )
+}
+
+/** A `--skip-<flag>` line carrying a written reason. */
+function skipJustified(lines: readonly BriefLine[], flag: string): boolean {
+  return lines.some(l => {
+    const at = l.text.indexOf(`--skip-${flag}`)
+    return !l.fenced && at >= 0 && /[A-Za-z]{3,}/.test(l.text.slice(at + flag.length + 7))
+  })
+}
+
+/**
+ * A labelled heading whose section (or a labelled prose / list line itself) satisfies `ok`. Fenced lines never count,
+ * so a pasted example block cannot stand in for the stream's own section.
+ */
+function labelledEvidence(
+  lines: readonly BriefLine[],
+  label: RegExp,
+  ok: (text: string) => boolean,
+): boolean {
+  return lines.some((l, i) => {
+    if (l.fenced || !label.test(l.text)) return false
+    if (headingLevel(l) === 0) return ok(l.text)
+    return sectionAfter(lines, i).some(r => !r.fenced && ok(r.text))
+  })
+}
+
+function e2eChainTestPresent(lines: readonly BriefLine[]): boolean {
+  return (
+    skipJustified(lines, 'e2e-chain') ||
+    labelledEvidence(lines, /\bend[\s-]to[\s-]end\s+chain\s+test\b/i, namesProductionPath)
+  )
+}
+
+/** Lowercase scope-path tokens of a parser, classifier, hint predicate, or route/spec converter. */
+const CODEC_PATH_TOKENS = Object.freeze([
+  'codec',
+  'parser',
+  'classifier',
+  'openapi',
+  'route-ir',
+  'hint',
+])
+
+function isCodecPath(token: string): boolean {
+  const lower = token.toLowerCase()
+  return CODEC_PATH_TOKENS.some(t => lower.includes(t))
+}
+
+const NAMED_HELPER = /`[^`\s]*[\w$][^`\s]*`|[\w.-]*\/[\w./-]*\w/
+const REUSE_OR_DELETE = /\b(?:reus(?:e|es|ed|ing)|delet(?:e|es|ed|ing))\b/i
+
+function codecAuditPresent(lines: readonly BriefLine[]): boolean {
+  return labelledEvidence(
+    lines,
+    /\bsingle[\s-]source\s+codec\s+audit\b/i,
+    t =>
+      REUSE_OR_DELETE.test(t) &&
+      NAMED_HELPER.test(t.replace(/^.*single[\s-]source\s+codec\s+audit\b/i, '')),
+  )
 }
 
 /** A `src/` export / member a Deliverable Check `must_exist` declares, with the caller rule that pairs it. */
@@ -456,11 +576,12 @@ function rowPathTokens(rows: readonly BriefLine[]): string[] {
 }
 
 /**
- * Paths whose kernel overlap decides DJ_FP_REDTEAM_MISSING: the `Lease` rows, or (no `Lease` heading at all) the
+ * Paths whose kernel / seam / codec overlap decides DJ_FP_REDTEAM_MISSING, DJ_E2E_CHAIN_TEST_MISSING and
+ * DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING: the `Lease` rows, or (no `Lease` heading at all) the
  * Deliverable Check `must_exist` paths plus the `Caller Fan-Out Table` rows. The parser-filled default `callerGlob`
  * (`src/**\/*.ts`) names no stream path and is skipped.
  */
-function kernelScopeTokens(lines: readonly BriefLine[], brief: string): string[] {
+function scopeTokens(lines: readonly BriefLine[], brief: string): string[] {
   if (lines.some(l => headingLevel(l) > 0 && /\blease\b/i.test(l.text))) return leaseTokens(lines)
   const parsed = parseDeliverableCheck(brief)
   const manifestPaths =
@@ -501,7 +622,10 @@ function touchesKernel(token: string): boolean {
   )
 }
 
-/** A `Pre-Code FP Red-Team` / `Adversarial FP Red-Team` heading followed by >= 2 concrete list items / table rows. */
+/** Design-Jam Step 2.5: concrete clean-twin bypass / seal counterexamples a kernel stream lists before coding. */
+const FP_REDTEAM_MIN_ITEMS = 3
+
+/** A `Pre-Code FP Red-Team` / `Adversarial FP Red-Team` heading followed by >= 3 concrete list items / table rows. */
 function fpRedTeamPresent(lines: readonly BriefLine[]): boolean {
   return lines.some((l, i) => {
     if (headingLevel(l) === 0 || !/\b(?:pre-code|adversarial)\s+FP\s+red[\s-]?team\b/i.test(l.text))
@@ -513,7 +637,7 @@ function fpRedTeamPresent(lines: readonly BriefLine[]): boolean {
       // A table's first row is its header and the separator row is markup.
       ...tableRows.slice(1).filter(r => !TABLE_SEPARATOR.test(r.text)),
     ]
-    return items.filter(r => isConcreteItem(r.text)).length >= 2
+    return items.filter(r => isConcreteItem(r.text)).length >= FP_REDTEAM_MIN_ITEMS
   })
 }
 
