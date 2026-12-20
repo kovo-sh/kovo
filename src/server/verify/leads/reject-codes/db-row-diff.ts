@@ -27,6 +27,7 @@ const KERNEL = {
   db_row_diff_row_owned_by_actor: 'flash_suppliable',
   db_row_diff_control_not_denied: 'flash_suppliable',
   db_row_diff_victim_wire_write: 'flash_suppliable',
+  db_row_diff_actor_prior_write: 'flash_suppliable',
   db_row_diff_control_mutated_victim: 'flash_suppliable',
   db_row_diff_ambient_drift: 'flash_suppliable',
   db_row_diff_readback_unstable: 'flash_suppliable',

@@ -57,6 +57,7 @@
     "src/server/kernel/causal/count-dose.ts",
     "src/server/kernel/causal/credential-custody.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
+    "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
     "src/server/kernel/causal/db-row-diff-stage.ts",
     "src/server/kernel/causal/db-row-diff-types.ts",
     "src/server/kernel/causal/delta-witness.ts",
@@ -1562,6 +1563,17 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/causal/neg-control.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/db-row-diff-stage.ts::re-export"
       ]
     },
     {
