@@ -341,8 +341,6 @@ export interface RestRegate {
   readonly ejected: ReadonlyMap<string, string>
   readonly owners: readonly RecheckTicket[]
   readonly rest: readonly RecheckTicket[]
-  /** Static checks (registry labels) the rest must also pass; empty for a typecheck-only regate. */
-  readonly checks: readonly string[]
 }
 /** The group typecheck once any rest re-check settled: what each ticket's verdict reads. */
 export type SettledTypecheck = Exclude<GroupTypecheck, RestRegate>
@@ -392,7 +390,7 @@ export function groupTypecheckVerdict(
     const diagnostics = files.flatMap(f => errors.lines.get(f) ?? [])
     ejected.set(t.id, `${ejectionNote(files, mainSha, sibs)}:\n${diagnostics.join('\n')}`)
   }
-  return { kind: 'regate', secs: run.secs, ejected, owners, rest, checks: [] }
+  return { kind: 'regate', secs: run.secs, ejected, owners, rest }
 }
 
 /** The rest re-check of a `regate`: its batch's frames, or why it never ran (fold / placement / transport). */
