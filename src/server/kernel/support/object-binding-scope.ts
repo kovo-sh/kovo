@@ -147,7 +147,7 @@ export interface ScopedAddress {
 }
 
 /** Re-exported for the graph's address readers (the minted-int legs own them; see `object-binding-minted-int-legs.ts`). */
-export { exchangeOperationBinding, responseShowsKey }
+export { exchangeOperationBinding, responseShowsKey } from './object-binding-minted-int-legs.ts'
 export type { MintedIntQuery, MintedIntRefusal }
 
 const TARGET_MARK = '/object'
