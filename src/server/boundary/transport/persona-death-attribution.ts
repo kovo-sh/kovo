@@ -21,6 +21,11 @@
  *   quarantines its origin-qualified `(method, template)` for EVERY shared persona of the run (the route kills any
  *   shared session, whatever its spelling: e.g. a non-English logout `/abmelden`) and emits
  *   `broker.session_route_quarantined`. Wire evidence is the only session-destructive judge: no path vocabulary.
+ * - Header-credential death (bearer / API-key / Basic: no cookie to watch): a death CONFIRMED on the persona's
+ *   credential-dependent known-`2xx` liveness template (never a one-off `401` on another route) blames the newest `2xx`
+ *   mutation of its tenancy scope (any persona of its operator-declared `tenantRef`, else the persona itself) sent
+ *   after its last credential-dependent success, quarantines that `(method, template)` for every shared persona of the
+ *   run and emits `broker.persona_credential_died` (a cascade delete revoking sibling tokens, no path vocabulary).
  */
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -32,6 +37,8 @@ import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
 
 /** Storage event of a cookie-kill route quarantined for every shared persona of the run. */
 const SESSION_ROUTE_QUARANTINED_EVENT = 'broker.session_route_quarantined'
+/** Storage event of a header-carried credential death blamed on a same-tenant `2xx` mutation (route quarantined). */
+const PERSONA_CREDENTIAL_DIED_EVENT = 'broker.persona_credential_died'
 
 /** Whether a `2xx` response is credential-dependent evidence (not declared shareable across principals). */
 export function credentialDependentResponse(headers: HeaderBag): boolean {
@@ -156,6 +163,12 @@ export interface CookieKillSuspect extends SuspectMutation {
   readonly pathAndQuery: string
 }
 
+/** The newest `2xx` mutation of one tenancy scope (blamed on a header-carried credential's confirmed death). */
+export interface CredentialKillSuspect extends SuspectMutation {
+  readonly origin: string
+  readonly pathAndQuery: string
+}
+
 interface AttributedExchange {
   readonly runKey: string
   readonly personaKey: string
@@ -165,9 +178,19 @@ interface AttributedExchange {
   readonly pathAndQuery: string
   readonly template: string
   readonly method: string
+  readonly mutating: boolean
   readonly status: number
   readonly startedAt: number
   readonly wireCookies: WireSessionCookies
+}
+
+/**
+ * Tenancy scope of an exchange's persona: its operator-declared `tenantRef` (every persona of the tenant shares it),
+ * else the persona alone (an undeclared tenant never pools blame across personas).
+ */
+function tenancyScope(x: Pick<AttributedExchange, 'runKey' | 'personaKey' | 'persona'>): string {
+  const tenant = (x.persona?.tenantRef ?? '').trim().toLowerCase()
+  return tenant ? `${x.runKey}\0tenant\0${tenant}` : `${x.personaKey}\0self`
 }
 
 /** Run-scoped death-attribution ledger (keys carry the `runKey\0` prefix; released by `disposeRun`). */
@@ -181,6 +204,8 @@ export class PersonaDeathAttribution {
   private readonly witnessMissing = new Map<string, number>()
   /** `runKey\0METHOD\0template` cookie-kill routes quarantined for every shared persona of the run. */
   private readonly sharedRouteKills = new Set<string>()
+  /** Tenancy scope ({@link tenancyScope}, `runKey\0` prefix) -> its newest `2xx` mutation (header-credential blame). */
+  private readonly credentialKills = new Map<string, CredentialKillSuspect>()
 
   /**
    * One non-expired persona exchange: records a cookie-kill suspect (any method) and returns whether its `2xx` is
@@ -195,6 +220,11 @@ export class PersonaDeathAttribution {
     if (shareable && x.method.toUpperCase() === 'GET')
       this.shareableRefused.set(pk, (this.shareableRefused.get(pk) ?? 0) + 1)
     const evidence = ok && !shareable && effect === null
+    if (ok && x.mutating)
+      this.credentialKills.set(tenancyScope(x), {
+        ...{ personaKey: pk, handle: x.handle, method: x.method.toUpperCase(), template: x.template },
+        ...{ at: host.now(), origin: x.origin, pathAndQuery: x.pathAndQuery },
+      })
     const prior = this.cookieKills.get(pk)
     if (evidence && prior && x.startedAt > prior.at) this.cookieKills.delete(pk)
     if (effect === null) return evidence
@@ -214,6 +244,47 @@ export class PersonaDeathAttribution {
     if (!suspect) return null
     this.cookieKills.delete(personaKey)
     return suspect.at >= lastOkSentAt ? suspect : null
+  }
+
+  /**
+   * The newest `2xx` mutation of a header-carried persona's tenancy scope sent after its last credential-dependent
+   * success (`null` for a cookie / bundle session, whose death the cookie-kill suspect explains).
+   */
+  takeCredentialKill(
+    x: Pick<AttributedExchange, 'runKey' | 'personaKey' | 'persona'>,
+    lastOkSentAt: number,
+  ): CredentialKillSuspect | null {
+    if (personaCredentialCarrier(x.persona)?.kind !== 'header') return null
+    const scope = tenancyScope(x)
+    const suspect = this.credentialKills.get(scope)
+    if (!suspect || suspect.at < lastOkSentAt) return null
+    this.credentialKills.delete(scope)
+    return suspect
+  }
+
+  /**
+   * A header-carried persona's death confirmed on its known-`2xx` liveness template, blamed on `killer`: quarantine the
+   * killer's `(method, template)` for every shared persona of the run, reported as {@link PERSONA_CREDENTIAL_DIED_EVENT}.
+   */
+  credentialDied(
+    runKey: string,
+    dead: { readonly handle: string; readonly livenessTemplate: string },
+    killer: CredentialKillSuspect,
+    host: CustodyHost,
+  ): void {
+    const key = `${runKey}\0${killer.method}\0${killer.template}`
+    if (this.sharedRouteKills.has(key)) return
+    this.sharedRouteKills.add(key)
+    host.event(
+      PERSONA_CREDENTIAL_DIED_EVENT,
+      `Persona "${dead.handle}" credential died on its known-2xx ${dead.livenessTemplate} after same-tenant ` +
+        `${killer.method} ${killer.template}; quarantined for every shared persona of the run.`,
+      {
+        ...{ persona: dead.handle, livenessTemplate: dead.livenessTemplate, blamedPersona: killer.handle },
+        ...{ method: killer.method, template: killer.template, origin: killer.origin },
+        pathname: killer.pathAndQuery.split('?')[0] ?? killer.pathAndQuery,
+      },
+    )
   }
 
   /**
@@ -275,7 +346,8 @@ export class PersonaDeathAttribution {
     const prefix = `${runKey}\0`
     for (const key of [...this.sharedRouteKills])
       if (key.startsWith(prefix)) this.sharedRouteKills.delete(key)
-    for (const store of [this.cookieKills, this.shareableRefused, this.sessionCookieRefused])
+    const stores = [this.cookieKills, this.shareableRefused, this.sessionCookieRefused, this.credentialKills]
+    for (const store of stores)
       for (const key of [...store.keys()]) if (key.startsWith(prefix)) store.delete(key)
   }
 }
