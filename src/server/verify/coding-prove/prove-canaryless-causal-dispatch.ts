@@ -32,10 +32,7 @@ import {
   stepOf,
 } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import type {
-  SettlementProbeSelection,
-  OwnerBaselineBinding,
-} from './prove-tenant-choreography.ts'
+import type { SettlementProbeSelection, OwnerBaselineBinding } from './prove-tenant-choreography.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
 

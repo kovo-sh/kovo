@@ -122,10 +122,7 @@ describe('VS-FIX-4 adopted ids from a write re-anchor on the same persona tagged
       'create',
     )
     const blind = { ...reread, responseBody: '{}' }
-    assert.equal(
-      adoptedOwnerBinding([created, blind, probe], adopted)?.anchor.exchangeId,
-      'create',
-    )
+    assert.equal(adoptedOwnerBinding([created, blind, probe], adopted)?.anchor.exchangeId, 'create')
   })
 })
 

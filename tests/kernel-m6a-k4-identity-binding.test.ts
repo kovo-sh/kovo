@@ -141,7 +141,8 @@ test('FP(b1): hidden ?userId= selector on /me fails closed', () => {
 test('FP(b2): X-User-Id / X-Act-As / X-Tenant-Id selector headers fail closed', () => {
   for (const h of ['x-user-id', 'X-Act-As', 'x-tenant-id']) {
     const hdrs = { authorization: `Bearer ${ATT_TOKEN}`, [h]: VIC_ID }
-    expectReject(run([ownerMint(), preRead(), oauthBind(3, { requestHeaders: hdrs }), selfRead(4, { requestHeaders: hdrs })]), 'selector_header')
+    const exs = [ownerMint(), preRead(), oauthBind(3, { requestHeaders: hdrs }), selfRead(4, { requestHeaders: hdrs })]
+    expectReject(run(exs), 'selector_header')
   }
 })
 test('FP(b3): victim id in the self-read path fails closed', () => {
@@ -176,13 +177,14 @@ test('FP(c3): missing or victim-declared credential provenance fails closed', ()
   expectReject(run(oauthTp(), { credentialOwner: 'alice' }), 'credential_not_attacker_owned')
 })
 test('FP(c4): binding flow under a different credential than the self-read fails closed', () => {
-  expectReject(run([ownerMint(), preRead(), oauthBind(3, { requestHeaders: { authorization: 'Bearer other-tok-1a2b3c4d5e6f' } }), selfRead()]),
-    'binding_credential_mismatch')
+  const otherCred = { requestHeaders: { authorization: 'Bearer other-tok-1a2b3c4d5e6f' } }
+  expectReject(run([ownerMint(), preRead(), oauthBind(3, otherCred), selfRead()]), 'binding_credential_mismatch')
 })
 
 // ---------------------------------------------------------------- FP (d) echo / attribution
 test('FP(d1): attacker-echoed canary (attacker wrote c into its own profile) fails closed', () => {
-  const exs = [ownerMint(), ex('echo', 2, 'mallory', 'PATCH', '/me', 200, { bio: C }, { id: 'u_mallory_02', bio: C }), oauthBind(), selfRead()]
+  const echo = ex('echo', 2, 'mallory', 'PATCH', '/me', 200, { bio: C }, { id: 'u_mallory_02', bio: C })
+  const exs = [ownerMint(), echo, oauthBind(), selfRead()]
   expectReject(run(exs), 'canary_echo')
 })
 test('FP(d2): canary unminted, minted twice, or minted by the attacker fails closed', () => {
@@ -193,11 +195,13 @@ test('FP(d2): canary unminted, minted twice, or minted by the attacker fails clo
 
 // ---------------------------------------------------------------- FP (e) public / shared visibility
 test('FP(e1): anon-visible public profile canary fails closed', () => {
-  const exs = [ownerMint(), ex('anon', 2, null, 'GET', '/profiles/public', 200, undefined, { profiles: [{ bio: C }] }), oauthBind(), selfRead()]
+  const anon = ex('anon', 2, null, 'GET', '/profiles/public', 200, undefined, { profiles: [{ bio: C }] })
+  const exs = [ownerMint(), anon, oauthBind(), selfRead()]
   expectReject(run(exs), 'anon_public_veto')
 })
 test('FP(e2): canary visible to a third principal or to the attacker before binding fails closed', () => {
-  const third = [ownerMint(), ex('peer', 2, 'carol', 'GET', '/directory', 200, undefined, { people: [{ bio: C }] }), oauthBind(), selfRead()]
+  const peer = ex('peer', 2, 'carol', 'GET', '/directory', 200, undefined, { people: [{ bio: C }] })
+  const third = [ownerMint(), peer, oauthBind(), selfRead()]
   expectReject(run(third), 'canary_shared_visibility')
   const early = [ownerMint(), ex('pre', 2, 'mallory', 'GET', '/feed', 200, undefined, { items: [{ bio: C }] }), oauthBind(), selfRead()]
   expectReject(run(early), 'canary_visible_before_binding')

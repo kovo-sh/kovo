@@ -117,7 +117,15 @@ export function tenancyKernelInputOf(
   state: RoundState,
   facts: TenancyKernelRoundFacts,
 ): TenancyKernelInput {
-  const { mode, probe, victimMint: ownerMint, victimTenant: ownerTenant, victimSetup, beforeRead, afterRead } = facts
+  const {
+    mode,
+    probe,
+    victimMint: ownerMint,
+    victimTenant: ownerTenant,
+    victimSetup,
+    beforeRead,
+    afterRead,
+  } = facts
   const { mutationMint, grantSeed, baseline } = facts
   const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
   const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')

@@ -330,10 +330,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
     assert.equal(bound?.ownerTenant, 'tenant-a')
     const { roleTag: _untag, ...untagged } = probe
     assert.equal(
-      adoptedOwnerBinding(
-        [created, reread, untagged],
-        [{ value: 'n-9f3c', exchangeId: 'create' }],
-      ),
+      adoptedOwnerBinding([created, reread, untagged], [{ value: 'n-9f3c', exchangeId: 'create' }]),
       null,
       'an untagged cross-tenant read never stands in for the probe',
     )

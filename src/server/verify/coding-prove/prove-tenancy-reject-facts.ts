@@ -92,8 +92,7 @@ function grantVetoFactsOf(
     citedExchangeId,
     grantActorIsProbePersona: normStr(grant.actorPersona) === normStr(probe.actorPersona),
     sameCredentialFingerprint: probeFp !== null && grant.credentialFingerprint === probeFp,
-    grantTenantIsOwner:
-      ownerTenant !== null && normStr(grant.actorTenant) === normStr(ownerTenant),
+    grantTenantIsOwner: ownerTenant !== null && normStr(grant.actorTenant) === normStr(ownerTenant),
     reanchor:
       other === undefined ? { kind: 'none' } : { kind: 'in_window_grant', exchangeId: other },
   }

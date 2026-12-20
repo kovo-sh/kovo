@@ -543,8 +543,7 @@ describe('grant seed binding: rank admission, anti-forgery and untagged probes',
     ]
     const untagged = probe('member', { roleTag: undefined, actorTenant: 'team-b' })
     assert.equal(
-      mintOf(grantSeedOwnerMint(personas, [ownerRead('member'), untagged], []))
-        ?.mintedInExchangeId,
+      mintOf(grantSeedOwnerMint(personas, [ownerRead('member'), untagged], []))?.mintedInExchangeId,
       'owner-read',
     )
     const twoTags = [

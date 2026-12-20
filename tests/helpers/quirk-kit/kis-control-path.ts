@@ -51,7 +51,11 @@ function controlPathOf(s: KernelInputSnapshotV1, capsuleId: string): ControlPath
   const factual = replay(s)
   if (!factual.confirmed)
     throw new Error(`KIS ${capsuleId}: replay no longer confirms (${factual.rejectedBy})`)
-  const { victimTenant: ownerTenant, attackerTenant: callerTenant, controlExchangeId } = factual.evidence
+  const {
+    victimTenant: ownerTenant,
+    attackerTenant: callerTenant,
+    controlExchangeId,
+  } = factual.evidence
   const counterfactual = replay(withoutThirdTenantFingerprints(s, ownerTenant, callerTenant))
   return counterfactual.confirmed && counterfactual.evidence.controlExchangeId === controlExchangeId
     ? 'strict-fallback'

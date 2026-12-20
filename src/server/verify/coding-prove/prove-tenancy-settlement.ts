@@ -264,7 +264,15 @@ export async function settleTenancy(
   })
   const afterRead = arms.afterRead ?? readbacks.afterRead
   // The bound round facts -> the kernel's input (the one assembly seam: `prove-tenancy-kernel-input.ts`).
-  const bound = { mode, probe, victimCanary, victimMint: ownerMint, victimTenant: ownerTenant, victimSetup, baseline }
+  const bound = {
+    mode,
+    probe,
+    victimCanary,
+    victimMint: ownerMint,
+    victimTenant: ownerTenant,
+    victimSetup,
+    baseline,
+  }
   const extras = { grantSeed, mutationMint, beforeRead, afterRead }
   const { input: kernelInput, kernelAnchor } = tenancyKernelInputOf(core, state, {
     ...bound,

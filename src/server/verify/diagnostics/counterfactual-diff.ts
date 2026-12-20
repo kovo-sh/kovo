@@ -342,7 +342,13 @@ const PAIRS: ReadonlyArray<readonly [CounterfactualEdit, CounterfactualEdit]> = 
 /** Total, consistent string order (`-1 | 0 | 1`), so equal keys never swap and sorts are deterministic. */
 const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
-interface Bucket { editSet: CounterfactualEdit[]; unlocked: number; ops: Set<string>; reasons: Map<string, number>; pins: Map<string, CounterfactualNegativeControlPin> }
+interface Bucket {
+  editSet: CounterfactualEdit[]
+  unlocked: number
+  ops: Set<string>
+  reasons: Map<string, number>
+  pins: Map<string, CounterfactualNegativeControlPin>
+}
 
 /**
  * Ranked minimal unlock explanations for the rejected snapshots (unlockedCount desc, smaller edit sets first).
