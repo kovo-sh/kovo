@@ -419,9 +419,13 @@ function check(ctx: RepoInvariantContext): string[] {
     if (!ctx.exists(`tests/${stem}.test.ts`)) continue
     const used = legacy.get(stem) ?? []
     if (used.length > allowed)
-      out.push(...used.map(m => `${m} (LEGACY_DEBT['${stem}'] = ${allowed} is full; un-park it instead)`))
+      out.push(
+        ...used.map(m => `${m} (LEGACY_DEBT['${stem}'] = ${allowed} is full; un-park it instead)`),
+      )
     else if (used.length < allowed)
-      out.push(`stale LEGACY_DEBT['${stem}'] = ${allowed}; ${used.length} parked case(s) remain, shrink it`)
+      out.push(
+        `stale LEGACY_DEBT['${stem}'] = ${allowed}; ${used.length} parked case(s) remain, shrink it`,
+      )
   }
   return out
 }

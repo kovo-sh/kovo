@@ -83,14 +83,7 @@ describe('PARKED-LOOPBACK-TP', () => {
 })
 
 const brief = (trailer: string): string =>
-  [
-    '# Close post-merge finding pmr-12345678',
-    '',
-    '## Commit trailers',
-    '',
-    trailer,
-    '',
-  ].join('\n')
+  ['# Close post-merge finding pmr-12345678', '', '## Commit trailers', '', trailer, ''].join('\n')
 const driftOf = (text: string) =>
   lintWorkerBrief(text, { stream: 'v6-trailer' }).findings.filter(
     f => f.id === 'DJ_POST_MERGE_TRAILER_DRIFT',
