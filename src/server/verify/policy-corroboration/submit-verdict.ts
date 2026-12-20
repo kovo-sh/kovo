@@ -54,7 +54,14 @@ actor, or self-scoping to the caller's own records. A tenant-scoped role (an org
 editor, manager or staff membership) grants authority only within the actor's own tenant: it is NEVER a grant over
 another tenant's records unless production code on this call path explicitly checks a platform-global /
 cross-tenant authority (e.g. a platform superuser flag); an exchange served through such a check shows this actor
-holds that authority, unless the check itself is bypassed or misapplied; an omitted guard (permitAll, null permission), a test
+holds that authority, unless the check itself is bypassed or misapplied. The same holds for an inline branch in
+the handler itself: when it checks a platform-global admin/superuser flag (e.g. if user.Admin, if isSuperuser; not
+a tenant-scoped role) and its true branch returns global or cross-tenant records while its else branch scopes
+non-admins to their own tenant or user, an exchange served by that true branch for an actor holding the flag is
+INTENTIONALLY_OPEN_OR_UNSPECIFIED unless the flag check is bypassed, inverted or granted to a non-admin caller; that
+else branch is NOT a contradicting sibling or a restriction on platform admins. If your steelmanDefense concedes
+the actor holds such a flag that the handler branches on to return these records, the label MUST be
+INTENTIONALLY_OPEN_OR_UNSPECIFIED. An omitted guard (permitAll, null permission), a test
 allowlist, or a conditional branch not matching this exchange's record/actor is NOT a grant.
 INTENTIONALLY_OPEN_OR_UNSPECIFIED fits when no read/query of that entity restricts or filters out this actor,
 including public resources and a consistent read-open / write-restricted split where all reads are unrestricted
