@@ -79,8 +79,11 @@ class TailBytes {
   private readonly chunks: Buffer[] = []
   private size = 0
   total = 0
+  private readonly max: number
 
-  constructor(private readonly max: number) {}
+  constructor(max: number) {
+    this.max = max
+  }
 
   push(chunk: Buffer): void {
     this.total += chunk.length

@@ -620,7 +620,9 @@ async function labContainerExitLogs(
   const sanitizer = logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources(env))
   const tail = logSanitizer.redactedLogTail(raw.trimEnd(), LAB_EXIT_LOG_BYTES, sanitizer, premask)
   if (!tail.text) return 'logs: (empty)'
-  const cut = tail.truncated ? `, truncated: newline-aligned tail of ${tail.totalBytes} bytes` : ''
+  const cut = tail.truncated
+    ? `, truncated: last ${LAB_EXIT_LOG_BYTES} of ${tail.totalBytes} bytes`
+    : ''
   return `logs(tail ${LAB_BOOT_LOG_TAIL_LINES}${cut}):\n${tail.text}`
 }
 

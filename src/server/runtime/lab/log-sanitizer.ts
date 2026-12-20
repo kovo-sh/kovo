@@ -340,7 +340,7 @@ export function redactedLogTail(
 }
 
 /**
- * The env values of `container` (`inspect {{json .Config.Env}}`; a null / non-list env is empty), the lab-env secret
+ * The env values of `container` (`inspect {{json .Config.Env}}`; an empty / null / non-list env is empty), the lab-env secret
  * source of a boot-failure excerpt. Throws when the engine cannot answer: the caller withholds the logs.
  */
 export async function labContainerEnvValues(
@@ -348,9 +348,10 @@ export async function labContainerEnvValues(
   container: string,
   signal: AbortSignal,
 ): Promise<string[]> {
-  const raw = JSON.parse(
-    (await docker(['inspect', '--format', '{{json .Config.Env}}', container], signal)).trim(),
-  ) as unknown
+  const out = (
+    await docker(['inspect', '--format', '{{json .Config.Env}}', container], signal)
+  ).trim()
+  const raw = out.length === 0 ? null : (JSON.parse(out) as unknown)
   if (!Array.isArray(raw)) return []
   return raw
     .filter((kv): kv is string => typeof kv === 'string' && kv.includes('='))

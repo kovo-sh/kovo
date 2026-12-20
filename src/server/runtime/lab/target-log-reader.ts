@@ -92,8 +92,11 @@ type SqlStatus =
 const NS_PER_MS = 1_000_000n
 
 class TargetLogUnavailable extends Error {
-  constructor(readonly reason: TargetLogUnavailableReason) {
+  readonly reason: TargetLogUnavailableReason
+
+  constructor(reason: TargetLogUnavailableReason) {
     super(`target log unavailable: ${reason}`)
+    this.reason = reason
   }
 }
 
