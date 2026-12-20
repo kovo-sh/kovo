@@ -82,7 +82,14 @@ function harness(o: { active: number; families: readonly string[] }) {
     openFrontier: () => ({ tier0Open: [lead('GET', '/api/items/:id')] }),
     sourceModulesProgress: () => ({ inspected: 3, total: 9, dirsTouched: 2, dirsTotal: 5 }),
     unprobedRouteFamilies: () => o.families,
-    routeCoverage: () => ({ unprovedLive2xxOps: [], routeStrataGaps: [], untouchedDirs: [] }),
+    routeCoverage: () => ({
+      unprovedLive2xxOps: [],
+      routeStrataGaps: [],
+      untouchedDirs: [],
+      unprobedRoutes: [],
+      notFoundOnlyRoutes: [],
+      thrashRoutes: [],
+    }),
     spendUsd: () => 0.25,
     elapsedSec: () => 30,
     counter: () => {},
@@ -117,8 +124,12 @@ describe('Root untouched-surface raw facts', () => {
     assert.deepEqual(open.idle, [
       {
         idleWorkerSlots: 1,
+        remainingWallSec: 600,
         tier0Open: ['GET /api/items/:id cross_tenant_read'],
         unprobedRouteFamilies: ['/api/orders'],
+        unprobedRoutes: [],
+        notFoundOnlyRoutes: [],
+        thrashRoutes: [],
       },
     ])
     assert.match(out.kind === 'output' ? out.text : '', /"\/api\/orders"/)

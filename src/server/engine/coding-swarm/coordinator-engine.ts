@@ -57,6 +57,7 @@ import { boardFloorConfirmations, reconcileBoardLedger } from './host-confirmati
 import { runFocusReportAuthPreflight } from './focus-report-boot.ts'
 import { absorbRootProviderOutages } from './root-provider-outage.ts'
 import { ProveRejectTally, ProveTransportErrorLedger } from './root-finish-telemetry.ts'
+import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
 import { postWireFactLead } from './source-leads.ts'
@@ -270,6 +271,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     const { provesRun } = ctx
     const transportErrors = new ProveTransportErrorLedger()
     const rejectClasses = new ProveRejectTally()
+    const thrash = new ProveThrashTally()
     const personas = srt.personas ?? []
     // C98 M1a + Flash W1: every explore round of every worker folds into ONE run-shared route ledger / anomaly index;
     // each bound, unretired anomaly is posted once as a host `wire_fact` lead the Root reads on its board.
@@ -285,7 +287,9 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         else provesRun.authz += 1
         const outcome = ctx.liveness.classifyProve(await srt.kernel.runProofScript(input))
         transportErrors.settle(input, outcome)
-        routeLedger.settleProve(proveDispositionOf(input, outcome)) // run-wide `settledOps`
+        const disposition = proveDispositionOf(input, outcome)
+        routeLedger.settleProve(disposition) // run-wide `settledOps`
+        thrash.settle(disposition)
         rejectClasses.settle(outcome, { input, workerId: callerWorkerIdOf(input.caller, ROOT_ID) })
         return outcome
       },
@@ -366,6 +370,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         routeCoverage: () => ({
           ...routeLedger.coverage(),
           untouchedDirs: coverage.untouchedDirs(),
+          thrashRoutes: thrash.routes(),
         }),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),

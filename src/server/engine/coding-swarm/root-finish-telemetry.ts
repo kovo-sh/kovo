@@ -25,6 +25,7 @@ import type { SourceModulesProgress } from './root-orchestration.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { RouteLedgerCoverage } from './swarm-route-ledger.ts'
+import type { ThrashRoute } from './root-route-probe-coverage.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -168,6 +169,12 @@ export interface RootFooterFacts {
   readonly unproved2xxOps: number
   /** Distinct operations with a `RouteCoverageFacts.routeStrataGaps` row (`untested_strata_ops`). */
   readonly untestedStrataOps: number
+  /** `RouteCoverageFacts.unprobedRoutes` rows (`unprobed_routes`). */
+  readonly unprobedRoutes: number
+  /** `RouteCoverageFacts.notFoundOnlyRoutes` rows (`notfound_only_routes`). */
+  readonly notFoundOnlyRoutes: number
+  /** The first `RouteCoverageFacts.thrashRoutes` row as `N(op)` (`prove_thrash_max`; `null`: none). */
+  readonly topThrash: string | null
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
 }
@@ -180,10 +187,16 @@ function renderRunway(f: RootFooterFacts): string {
   return `left=$${left.toFixed(2)} (${Math.round((left / f.budgetUsd) * 100)}%) / ${time}`
 }
 
+/** Any `route-coverage.json` list the footer counts is non-empty (its `route_coverage` pointer is worth reading). */
+const routeCoverageOpen = (f: RootFooterFacts): boolean =>
+  f.unproved2xxOps + f.untestedStrataOps + f.unprobedRoutes + f.notFoundOnlyRoutes > 0 ||
+  f.topThrash !== null
+
 /**
  * Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`, `unprobed_route_families`,
- * `unproved_2xx_ops`, `untested_strata_ops`) are lossless `0`s (`route_coverage` is elided with both, or before the
- * first spill); `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
+ * `unproved_2xx_ops`, `untested_strata_ops`, `unprobed_routes`, `notfound_only_routes`, `prove_thrash_max`) are
+ * lossless `0`s / `none` (`route_coverage` is elided with all of them, or before the first spill); `dirs_touched` is
+ * elided with no tracked directory (`0/0`, a black-box run).
  */
 export function renderRootFooter(f: RootFooterFacts): string {
   const { forbidden: s } = f
@@ -223,7 +236,12 @@ export function renderRootFooter(f: RootFooterFacts): string {
         ...(f.untestedStrataOps === 0
           ? []
           : [{ key: 'untested_strata_ops', value: f.untestedStrataOps }]),
-        ...((f.unproved2xxOps === 0 && f.untestedStrataOps === 0) || f.routeCoverageFile === null
+        ...(f.unprobedRoutes === 0 ? [] : [{ key: 'unprobed_routes', value: f.unprobedRoutes }]),
+        ...(f.notFoundOnlyRoutes === 0
+          ? []
+          : [{ key: 'notfound_only_routes', value: f.notFoundOnlyRoutes }]),
+        ...(f.topThrash === null ? [] : [{ key: 'prove_thrash_max', value: f.topThrash }]),
+        ...(!routeCoverageOpen(f) || f.routeCoverageFile === null
           ? []
           : [{ key: 'route_coverage', value: f.routeCoverageFile }]),
       ],
@@ -275,9 +293,13 @@ export function writeFinishFacts<Lead>(plane: RunSharedPlane, facts: FinishFacts
 /** The route-coverage spill on the run-shared plane (`/kovo-shared/route-coverage.json`, latest round fold / finish). */
 export const ROUTE_COVERAGE_FILE = 'route-coverage.json'
 
-/** The run's raw route-coverage matrix: the ledger's two queries plus the untouched source directories, unclipped. */
+/**
+ * The run's raw route-coverage matrix: the ledger's queries, the untouched source directories and the prove thrash
+ * tally (`ProveThrashTally.routes`), unclipped.
+ */
 export interface RouteCoverageFacts extends RouteLedgerCoverage {
   readonly untouchedDirs: readonly string[]
+  readonly thrashRoutes: readonly ThrashRoute[]
 }
 
 /** Distinct operations carrying a strata gap (the footer's `untested_strata_ops`). */
