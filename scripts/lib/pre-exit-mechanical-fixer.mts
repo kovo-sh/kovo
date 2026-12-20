@@ -171,7 +171,8 @@ export function deliverablePinnedPaths(brief: string): ReadonlySet<string> {
   const parsed = parseDeliverableCheck(brief)
   if (parsed.kind !== 'present') return new Set()
   const pinned = new Set<string>()
-  for (const rule of parsed.manifest.must_exist) pinned.add(rule.kind === 'file' ? rule.path : rule.file)
+  for (const rule of parsed.manifest.must_exist)
+    pinned.add(rule.kind === 'file' ? rule.path : rule.file)
   for (const rule of parsed.manifest.exit_commands) {
     for (const arg of rule.cmd) pinned.add(posix.normalize(posix.join(rule.cwd, arg)))
   }

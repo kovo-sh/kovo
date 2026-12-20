@@ -151,7 +151,10 @@ ${CODEX_SHIM.split('\n').slice(1).join('\n')}`
 
 test('a codex implement job never renames a test the brief Deliverable Check pins (real process)', async t => {
   const h = host(t)
-  const env = { ...h.env, KOVO_DISPATCH_CODEX_BIN: shim(h.root, 'codex-add-tests', CODEX_ADD_TESTS_SHIM) }
+  const env = {
+    ...h.env,
+    KOVO_DISPATCH_CODEX_BIN: shim(h.root, 'codex-add-tests', CODEX_ADD_TESTS_SHIM),
+  }
   const cwd = join(h.root, 'repo')
   mkdirSync(join(cwd, 'scripts'), { recursive: true })
   writeFileSync(join(cwd, 'scripts', 'worker-gate.sh'), '') // isKovoWorktree marker
@@ -164,7 +167,16 @@ test('a codex implement job never renames a test the brief Deliverable Check pin
     must_exist: [{ kind: 'file', path: 'tests/zq9-must-map.test.ts' }],
     exit_commands: [{ id: 't', cmd: ['node', '--test', 'zq9-argv-map.test.ts'], cwd: 'tests' }],
   }
-  const brief = ['# job', '', '## Deliverable Check', '', '```json', JSON.stringify(manifest), '```', ''].join('\n')
+  const brief = [
+    '# job',
+    '',
+    '## Deliverable Check',
+    '',
+    '```json',
+    JSON.stringify(manifest),
+    '```',
+    '',
+  ].join('\n')
   const wt = join(h.root, 'wt')
   const r = await workerExec(t, env, cwd, {
     mode: 'implement',
@@ -175,12 +187,18 @@ test('a codex implement job never renames a test the brief Deliverable Check pin
   })
   const out = `${r.stdout}\n${r.stderr}`
   assert.ok(r.stdout.includes(`${DONE} status=clean`), out)
-  const pinned = "reason=\"pinned by the brief's Deliverable Check\""
+  const pinned = 'reason="pinned by the brief\'s Deliverable Check"'
   for (const name of ['must', 'argv']) {
     const from = `tests/zq9-${name}-map.test.ts`
-    assert.ok(out.includes(`action=test_rename_needed from=${from} to=tests/${name}-map.test.ts ${pinned}`), out)
+    assert.ok(
+      out.includes(`action=test_rename_needed from=${from} to=tests/${name}-map.test.ts ${pinned}`),
+      out,
+    )
     assert.ok(existsSync(join(wt, from)), `${from} stays in place`)
   }
-  assert.ok(out.includes('action=test_renamed from=tests/zq9-free-map.test.ts to=tests/free-map.test.ts'), out)
+  assert.ok(
+    out.includes('action=test_renamed from=tests/zq9-free-map.test.ts to=tests/free-map.test.ts'),
+    out,
+  )
   assert.ok(existsSync(join(wt, 'tests/free-map.test.ts')))
 })
