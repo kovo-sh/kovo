@@ -56,7 +56,7 @@ const counter = (mode: string, leg: string): string =>
 const hostOwns = (contract: OracleModeSpec, role: string): boolean => contract.hostRoles.includes(role)
 
 /** True when the round binds `role`, or one of its registry synonyms, to any exchange. */
-export function roundBindsRole(
+function roundBindsRole(
   state: Pick<RoundState, 'exchanges'>,
   contract: OracleModeSpec,
   role: string,
