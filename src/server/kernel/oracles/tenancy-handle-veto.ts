@@ -23,8 +23,9 @@ import {
   outcomeIsRedirect,
   type TypedOutcome,
 } from '../support/typed-outcome.ts'
-// C-BIND-2G: `siblingReadSlotToken` (`support/tenancy-sibling-read-slot.ts`) binds the sibling hop to the probe's decoded
-// operation via `bindEvidence`; `tenancy-canary.ts` binds its own citations via `bindEvidence`.
+// C-BIND-2G: `siblingSlotToken` binds the sibling hop to the probe's decoded operation via `bindEvidence` (the
+// `sameOperation` read of `support/tenancy-sibling-read-slot.ts`); `tenancy-canary.ts` binds its own citations via `bindEvidence`.
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import {
   extractMailboxes,
@@ -1225,6 +1226,7 @@ function siblingSlotToken(
     unesc,
     bodyNamesShort,
     deniedOrNotFound: g => isDeniedOrNotFoundFact(g),
+    sameOperation: (p, g) => bindEvidence([operationRequirement(p, g)]).bound,
     jsonContainer: t => {
       const p = wireJson(t)
       return !!p && typeof p === 'object'

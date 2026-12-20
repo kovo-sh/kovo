@@ -17,7 +17,6 @@
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { respHdr } from './tenancy-static-media.ts'
 import { foldStatus, outcomeIsOk } from './typed-outcome.ts'
 
@@ -61,6 +60,8 @@ export interface ReadSlotReads {
   readonly deniedOrNotFound: (f: FactExchange) => boolean
   /** `s` parses as a JSON object or array (a stringified JSON container). */
   readonly jsonContainer: (s: string) => boolean
+  /** The hop performs the probe's own decoded operation (the oracle's `bindEvidence` operation agreement). */
+  readonly sameOperation: (probe: FactExchange, hop: FactExchange) => boolean
 }
 
 const isDecimal = (s: string): boolean => s.length > 0 && [...s].every(c => c >= '0' && c <= '9')
@@ -92,11 +93,7 @@ const scalarMatchesDecimal = (v: unknown, t: string, exact?: string): boolean =>
 /** A sealed wire JSON body served object `x`: complete, unambiguous (zero duplicate keys anywhere via `parseWireJsonText`)
  * single JSON object holding `x`, never `vid` (incl. zero-padded or exact 64-bit spellings), as a direct scalar member.
  * Non-JSON (HTML / text / XSSI-prefixed / clipped), duplicate keys, lists, or records naming `vid` fail closed (`null`). */
-function servedRoot(
-  raw: string,
-  x: string,
-  vid: string,
-): readonly [string, unknown][] | null {
+function servedRoot(raw: string, x: string, vid: string): readonly [string, unknown][] | null {
   const wj = parseWireJsonText(raw)
   if (wj.kind !== 'unique') return null
   const root = wj.value
@@ -183,7 +180,7 @@ export function siblingReadSlotToken(
     b = plainSegs(f.pathAndQuery),
     diff = a.flatMap((s, i) => (s === b[i] ? [] : [i]))
   const x =
-    bindEvidence([operationRequirement(pf, f)]).bound &&
+    reads.sameOperation(pf, f) &&
     sameSegs(a, plainSegs(probe.path)) &&
     sameSegs(b, plainSegs(hop.path)) &&
     diff.length === 1 &&
