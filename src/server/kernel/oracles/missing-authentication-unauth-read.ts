@@ -28,6 +28,7 @@ import {
 import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import {
   anonArmOf,
+  anonIdentityArmOf,
   isAnonReplayRefused,
   isCredentialFreeAnon,
 } from '../support/anon-replay-refusal.ts'
@@ -147,7 +148,7 @@ function unauthHeaderProvenance(
       !f ||
       isStale(x) ||
       authorityOf(f, rawHdr(x, 'host')) !== auth ||
-      !isAnonReplayRefused(anonArmOf(x, f), UNAUTHENTICATED, false)
+      !isAnonReplayRefused(anonArmOf(x, f, graph), UNAUTHENTICATED, false)
     )
       return false
     const carried = new Set(Object.entries(x.requestHeaders ?? {}).map(([k, v]) => pairKey(k, v)))
@@ -354,7 +355,7 @@ export function assessUnauthClaim(
     anchorFact.method.toUpperCase() !== 'DELETE' &&
     !anchorFact.isReadOperation &&
     isHttp2xx(anchorFact.status)
-  if (!isCredentialFreeAnon(anonArmOf(probe, probeFact)))
+  if (!isCredentialFreeAnon(anonIdentityArmOf(probe, probeFact)))
     return rejectUnauth('unauth_probe_not_credential_free')
   if (!write || isAnonExchange(anchor)) return rejectUnauth('victim_anchor_unverified')
   // C60: the probe body as the sealed view shows it; an unobservable (lossy, unsealed) body is never credential-free.
@@ -470,7 +471,7 @@ export function assessUnauthPrivateWitness(
       onProbeOrigin = authority === authorityOf(probeFact)
     const exact = targetsExactObject(ex, victimId, f) || !!idSegmentAt(objPath(f), victimId)
     if (residue && exact && isAnonExchange(ex) && isDeniedOrNotFoundFact(f)) return null // H3-P5 #20 (origin-blind)
-    const arm = anonArmOf(ex, f)
+    const arm = anonArmOf(ex, f, graph)
     if (isCredentialFreeAnon(arm)) {
       if (!onProbeOrigin || stale.has(f.exchangeId) || isMethodOverridden(f)) continue
       // The setup denial addresses another operation than the probed one: the probe's own leak is the caller's.

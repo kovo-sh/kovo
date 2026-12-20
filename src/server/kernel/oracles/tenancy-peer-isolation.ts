@@ -185,8 +185,13 @@ const LOGIN_BOUNCE_REFUSAL = Object.freeze({ kind: 'denied_or_not_found' as cons
  * login / IdP bounce, both through the one anonymous-replay refusal primitive (credential-free identity, no method
  * override, canary-free).
  */
-const peerAnonRefused = (a: Ex, f: FactExchange, leaks: boolean): boolean => {
-  const arm = anonArmOf(a, f)
+const peerAnonRefused = (
+  graph: EvidenceFactGraph,
+  a: Ex,
+  f: FactExchange,
+  leaks: boolean,
+): boolean => {
+  const arm = anonArmOf(a, f, graph)
   return (
     isAnonReplayRefused(arm, AUTH_DENIED, leaks) ||
     (isLoginBounce(f) && isAnonReplayRefused(arm, LOGIN_BOUNCE_REFUSAL, leaks))
@@ -469,7 +474,7 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
       !f ||
       isStale(a) ||
       authorityOf(f, rawHdr(a, 'host')) !== probeAuth ||
-      !peerAnonRefused(a, f, rawResponseContainsCanary(a, victimCanary))
+      !peerAnonRefused(w.graph, a, f, rawResponseContainsCanary(a, victimCanary))
     )
       return false
     const av = sealFacts([af, f]),

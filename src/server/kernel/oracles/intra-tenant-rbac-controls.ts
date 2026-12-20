@@ -110,9 +110,14 @@ function sealedResponseMediaType(
  * `markerSwapControl` or header drift keeps `assessBoundDenialControl` from reaching media-type parity). An unsealable
  * pair or an anon arm whose own sealed outcome does not fold never credits a denial.
  */
-function sealedAnonDenied(anon: Ex, aFact: FactExchange, probeFact: FactExchange): boolean {
+function sealedAnonDenied(
+  graph: EvidenceFactGraph,
+  anon: Ex,
+  aFact: FactExchange,
+  probeFact: FactExchange,
+): boolean {
   // c60-4dbb02aa5b: the canonical anon refusal (credential-free arm, no 2xx soft denial on a write).
-  if (!isAnonReplayRefused(anonArmOf(anon, aFact), DENIED_OR_NOT_FOUND, false)) return false
+  if (!isAnonReplayRefused(anonArmOf(anon, aFact, graph), DENIED_OR_NOT_FOUND, false)) return false
   const s = sealedAnonPair(aFact, probeFact)
   if (!s) return false
   const ao = foldSealedOutcome(s.p.view, s.a.ref)
@@ -375,7 +380,7 @@ export function verifyRbacControls(
       !anonControlId &&
       bindEvidence([operationRequirement(probeFact, aFact)]).bound && // C-BIND-2 decoded operation
       (anonControlOnTarget(view, aFact, probeFact) || twin(aFact)) &&
-      sealedAnonDenied(anon, aFact, probeFact) &&
+      sealedAnonDenied(graph, anon, aFact, probeFact) &&
       anonControlSeqOk(anon)
     )
       anonControlId = anon.exchangeId

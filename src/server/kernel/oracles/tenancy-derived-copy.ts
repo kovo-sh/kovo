@@ -427,7 +427,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // DJ-K1: an anonymous control credits only as the canonical refusal (credential-free, not overridden, no REST 2xx
   // soft denial, canary-free); every anon-labelled read still feeds the served veto above it.
   const anonRefused = (x: TenancyCanaryExchange) =>
-    isAnonReplayRefused(anonArmOf(x, fact(x)), DENIED_OR_NOT_FOUND, carries(x))
+    isAnonReplayRefused(anonArmOf(x, fact(x), graph), DENIED_OR_NOT_FOUND, carries(x))
   // The prober's credited control is the afterRead's own request with O_a swapped for O_b: the operation that serves
   // principal_a its copy refuses the original (never a role-gated or other-route denial).
   // R3-05 review: it keeps the victim create's whole request context (every path segment, every query pair and every
