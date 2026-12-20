@@ -23,6 +23,7 @@ import type {
   AttestedObjectId,
   EvidenceViewSeal,
 } from '../../../shared/brands.ts'
+import { requestTextPlanes } from './body-presence.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 import type { TenantHandle } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
@@ -314,15 +315,14 @@ export function responseCarries(view: BindingView, x: BindingExchange, needle: s
   return carriesCanaryBytes(body.text, needle) ? 'present' : 'absent'
 }
 
-/** Whether any raw request plane (target, body, every header value) carries `needle` in any recognised encoding. */
+/**
+ * Whether any raw request plane (target, body, every header value) carries `needle` in any recognised encoding. The
+ * planes come from the one body primitive (`requestTextPlanes`): a repeated header or a pre-parsed-only, lossy or
+ * digest-only (hashed, never read) body leaf is `unreadable`, never `absent`.
+ */
 export function requestCarries(req: AddressRequest, needle: string): Presence {
-  if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
-    return 'unreadable'
-  const planes = [
-    req.target,
-    ...(req.body === null ? [] : [req.body]),
-    ...req.headers.entries.values(),
-  ]
+  const planes = requestTextPlanes(req)
+  if (planes === null) return 'unreadable'
   return planes.some(p => carriesCanaryBytes(p, needle)) ? 'present' : 'absent'
 }
 

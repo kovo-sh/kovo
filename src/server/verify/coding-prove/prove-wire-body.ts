@@ -16,6 +16,11 @@ import { createHash } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
 import { isAnyArrayBuffer } from 'node:util/types'
 
+import {
+  renderRecordedBody,
+  type DigestBodyObservation,
+  type RecordedBody,
+} from '../../core/http/body-observation.ts'
 import type { BinaryCarrierProjection } from '../../protocol/request-body-encoder.ts'
 import {
   buildMultipartBody,
@@ -144,43 +149,49 @@ export function proveWireBodyHandleCarrier(body: ProveWireBody): string {
 
 /** Host-visible request text for UTF-8 byte bodies; opaque binary remains digest-only. */
 export function proveWireBodyRequestText(body: ProveWireBody): string {
-  if (body.bodyBase64 !== undefined) {
-    const bytes = decodeBodyBase64(body.bodyBase64)
-    return isUtf8(bytes) ? bytes.toString('utf8') : digestOf(body.bodyBase64)
+  const utf8OrDigest = (base64: string): RecordedBody => {
+    const bytes = decodeBodyBase64(base64)
+    return isUtf8(bytes) ? { kind: 'text', text: bytes.toString('utf8') } : digestLeaf(base64)
   }
-  return (body.multipartParts ?? [])
-    .map(p => {
+  if (body.bodyBase64 !== undefined) return renderRecordedBody(utf8OrDigest(body.bodyBase64))
+  return renderRecordedBody(multipartObservation(body.multipartParts ?? [], utf8OrDigest))
+}
+
+/** A content digest of wire bytes: the host hashed them and never claims to have read them. */
+function digestLeaf(base64: string): DigestBodyObservation {
+  const bytes = Buffer.from(base64, 'base64')
+  return {
+    kind: 'digest',
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+    bytes: bytes.length,
+  }
+}
+
+/** A multipart transcript leaf by leaf: each part's text head, then its text value or its binary content's leaf. */
+function multipartObservation(
+  parts: readonly ProveMultipartWirePart[],
+  binary: (base64: string) => RecordedBody,
+): RecordedBody {
+  return {
+    kind: 'parts',
+    parts: parts.flatMap((p, i): RecordedBody[] => {
       const head = [`--part name=${JSON.stringify(p.name)}`]
       if (p.filename !== undefined) head.push(`filename=${JSON.stringify(p.filename)}`)
       if (p.contentType !== undefined) head.push(`type=${JSON.stringify(p.contentType)}`)
-      const bytes = p.contentBase64 === undefined ? undefined : decodeBodyBase64(p.contentBase64)
-      const content =
-        p.value ??
-        (bytes && isUtf8(bytes) ? bytes.toString('utf8') : digestOf(p.contentBase64 ?? ''))
-      return `${head.join('; ')}\r\n${content}`
-    })
-    .join('\r\n')
-}
-
-const digestOf = (base64: string): string => {
-  const bytes = Buffer.from(base64, 'base64')
-  return `[binary sha256:${createHash('sha256').update(bytes).digest('hex')} bytes:${bytes.length}]`
+      const content: RecordedBody =
+        p.value !== undefined ? { kind: 'text', text: p.value } : binary(p.contentBase64 ?? '')
+      return [{ kind: 'text', text: `${i > 0 ? '\r\n' : ''}${head.join('; ')}\r\n` }, content]
+    }),
+  }
 }
 
 /**
  * Secret-free, non-JSON text transcript of a wire body for the recorded exchange: text part values verbatim (mint
- * handles stay visible to custody), binary wire bodies as a content digest only.
+ * handles stay visible to custody), binary wire bodies as a content digest only (rendered by the one body codec).
  */
 export function proveWireBodyTranscript(body: ProveWireBody): string {
-  if (!body.multipartParts) return digestOf(body.bodyBase64 ?? '')
-  return body.multipartParts
-    .map(p => {
-      const head = [`--part name=${JSON.stringify(p.name)}`]
-      if (p.filename !== undefined) head.push(`filename=${JSON.stringify(p.filename)}`)
-      if (p.contentType !== undefined) head.push(`type=${JSON.stringify(p.contentType)}`)
-      return `${head.join('; ')}\r\n${p.value ?? digestOf(p.contentBase64 ?? '')}`
-    })
-    .join('\r\n')
+  if (!body.multipartParts) return renderRecordedBody(digestLeaf(body.bodyBase64 ?? ''))
+  return renderRecordedBody(multipartObservation(body.multipartParts, digestLeaf))
 }
 
 /** Host-side wire body of each recorded exchange (settlement replays resend the exact bytes). */

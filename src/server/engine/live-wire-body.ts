@@ -8,6 +8,7 @@
  * readable. Persisted surfaces (store, transcripts, UI, receipts) keep their full heuristic `redact()`.
  */
 import { createHash } from 'node:crypto'
+import { renderRecordedBody } from '../core/http/body-observation.ts'
 import type { BrokerHttpRequest, BrokerMultipartPart } from '../boundary/transport/broker.ts'
 import { exactScrubbedWireView } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -70,9 +71,11 @@ export function requestBinaryPayloads(req: BodyRequest): readonly Buffer[] {
   )
 }
 
+/** A content digest of wire bytes, rendered by the one body codec: the host hashed them and never read them. */
 const digestOf = (base64: string): string => {
   const bytes = Buffer.from(base64, 'base64')
-  return `sha256:${createHash('sha256').update(bytes).digest('hex')} bytes:${bytes.byteLength}`
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  return renderRecordedBody({ kind: 'digest', sha256, bytes: bytes.byteLength })
 }
 
 /**
@@ -80,7 +83,7 @@ const digestOf = (base64: string): string => {
  * transcripts and previews never carry raw upload bytes.
  */
 export function recordedRequestBody(req: BodyRequest): string | undefined {
-  if (req.bodyBase64 !== undefined) return `[binary body ${digestOf(req.bodyBase64)}]`
+  if (req.bodyBase64 !== undefined) return digestOf(req.bodyBase64)
   if (!hasParts(req)) return req.body
   return JSON.stringify(
     req.multipartParts!.map(p => ({

@@ -7,6 +7,7 @@
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { sealedBodyText } from './body-presence.ts'
 import { victimPrivateObjectHandle } from './entity-handle.ts'
 import type { RecordedRequest } from './evidence-binding.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
@@ -193,9 +194,6 @@ export function asciiDecodings(text: string): string[] | null {
   return out
 }
 
-/** Host placeholder for a non-UTF-8 recorded request / earlier response body: bytes unobserved, so it is a mention (fail closed). */
-const OPAQUE_BODY_RE = /^\[binary sha256:[0-9a-f]{64} bytes:\d+\]$/
-
 /** JSON text of a recorded value; `null` (fail closed: treated as a mention) when it cannot be serialized. */
 export function jsonText(val: unknown): string | null {
   if (val === undefined || val === null) return ''
@@ -206,15 +204,11 @@ export function jsonText(val: unknown): string | null {
   }
 }
 
-/** A sealed body plane: unobservable or an opaque binary placeholder is `null` (a mention: fail closed). */
-export const bodyPlane = (text: string | null): string | null =>
-  text === null || OPAQUE_BODY_RE.test(text.trim()) ? null : text
-
 /** Every host-recorded request plane (plus the parsed JSON body, which decodes `\u` escapes the raw text hides). */
 export function requestPlanes(r: RecordedRequest, b: SealedBodies): (string | null)[] {
   return [
     r.pathAndQuery,
-    bodyPlane(b.request),
+    sealedBodyText(b.request),
     jsonText(b.requestDecoded),
     ...Object.entries(r.requestHeaders ?? {}).flat(),
   ]
@@ -222,7 +216,7 @@ export function requestPlanes(r: RecordedRequest, b: SealedBodies): (string | nu
 
 function responsePlanes(f: FactExchange, b: SealedBodies): (string | null)[] {
   return [
-    bodyPlane(b.response),
+    sealedBodyText(b.response),
     jsonText(f.responseJson),
     ...Object.entries(f.responseHeaders).flat(),
   ]
@@ -300,7 +294,7 @@ const HTML_TARGET_RE = /(?:href|action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=
  * `width: 100%`) are not URL targets. An opaque binary response body counts as a mention.
  */
 function urlTargetPlanes(f: FactExchange, b: SealedBodies): (string | null)[] {
-  const body = bodyPlane(b.response)
+  const body = sealedBodyText(b.response)
   return [
     ...requestPlanes(f, b).slice(0, 3),
     ...locationValues(f),

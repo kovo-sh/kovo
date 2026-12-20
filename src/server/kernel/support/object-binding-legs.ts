@@ -36,6 +36,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
+import { requestTextPlanes } from './body-presence.ts'
 import type { SealedHostBindingLedger } from './binding-ledger-types.ts'
 import { foldIdentityText, objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
 import { firstSight } from './first-sight.ts'
@@ -169,14 +170,8 @@ function priorSighted(c: ObjectBindingLegsCase, value: string): boolean {
   const sights = (planes: readonly string[]): boolean =>
     !planesWitnessAbsence(planes, t => t.toLowerCase().includes(needle))
   return p.ledger.some(({ row: x, preParsed }) => {
-    const req = x.request
-    if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
-      return true
-    const sent = [
-      req.target,
-      ...(req.body === null ? [] : [req.body]),
-      ...req.headers.entries.values(),
-    ]
+    const sent = requestTextPlanes(x.request)
+    if (sent === null) return true
     const body = responseTextOf(p.view, x)
     const served =
       body.kind === 'text'

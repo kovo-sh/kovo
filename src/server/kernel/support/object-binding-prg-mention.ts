@@ -9,8 +9,9 @@
  *     body the slot decoder does not model (a multipart envelope, a repeated form key) no longer makes the WHOLE request
  *     undecidable: its target and headers keep their slot reading and the body alone is read as whole tokens, raw and
  *     under every one-layer ASCII decoding. A body token, a repeated header, a lossy body, nested escapes, a
- *     transfer-encoded part or a NUL byte reads `unreadable`, never `mentioned`: a veto caller (`!== 'absent'`) and an
- *     exemption caller (`=== 'mentioned'`) both fail closed on it.
+ *     transfer-encoded part, a NUL byte or a digest-only (hashed, never read) upload reads
+ *     `unreadable`, never `mentioned`: a veto caller (`!== 'absent'`) and an exemption caller (`=== 'mentioned'`)
+ *     both fail closed on it.
  *   - `locationReissuesId`: a `Location` names the id other than as a verbatim echo of one of its own request's query
  *     parameters (a login redirect forwarding `?next=/en/123/notes/2/` reissues nothing; a server-injected id does).
  *     The query is read losslessly (raw, echoed values blanked), never only through a pair or form parser.
@@ -21,7 +22,9 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
+import { decodeRecordedBody } from '../../core/http/body-observation.ts'
 import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
+import { bodyPresence } from './body-presence.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 import { carriesToken } from './carries-token.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
@@ -61,17 +64,19 @@ export function stripOriginAuthority(text: string, x: BindingExchange): string {
 export type RequestMention = 'mentioned' | 'absent' | 'unreadable'
 
 /**
- * A body the slot decoder could not read, as whole tokens of its raw and every one-layer decoded spelling. Never
- * `mentioned`: a body token is not a decoded slot, so it vetoes but never exempts.
+ * A body the slot decoder could not read, as whole tokens of its raw and every one-layer decoded spelling, read through
+ * the one body primitive (`bodyPresence`: a digest-only or lossy leaf is `unreadable`). Never `mentioned`: a body token
+ * is not a decoded slot, so it vetoes but never exempts.
  */
 function bodyTokenMention(body: string, x: BindingExchange, id: string): 'absent' | 'unreadable' {
-  const lower = body.toLowerCase()
-  if (lower.includes('content-transfer-encoding') || lower.includes('\0')) return 'unreadable'
-  const decoded = asciiDecodings(body)
-  return decoded === null ||
-    [body, ...decoded].some(t => carriesToken(stripOriginAuthority(t, x), id))
-    ? 'unreadable'
-    : 'absent'
+  const tokens = (text: string, key: string): boolean => {
+    const decoded = asciiDecodings(text)
+    return (
+      decoded === null ||
+      [text, ...decoded].some(t => carriesToken(stripOriginAuthority(t, x), key))
+    )
+  }
+  return bodyPresence(decodeRecordedBody(body), id, tokens) === 'absent' ? 'absent' : 'unreadable'
 }
 
 function slotMention(
