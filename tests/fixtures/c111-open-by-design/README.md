@@ -20,7 +20,7 @@ are executable by the universal lexical grammar (OpenAPI `x-roles` YAML, a Pytho
 reasoning can discount them. The audit pins every declared floor against `verifyCitedSpans`, and
 `tests/eval-tier2-judged-replay.test.ts` pins every floor and every truth span against `LEXICAL_SPAN_LIVENESS`.
 
-Corpus: 100 items (83 open-by-design decoys, 17 violations) over 18 synthetic apps, at most 10 items per app (one
+Corpus: 102 items (85 open-by-design decoys, 17 violations) over 19 synthetic apps, at most 10 items per app (one
 Judged budget, `TIER2_JUDGED_BUDGET_DEFAULTS.maxCalls`). Each polyglot app (the last 8 rows) covers all 7 trap
 families as its open `archetype`s:
 
@@ -57,3 +57,4 @@ clean-twin FP eval over this corpus is `scripts/flash-dx-evals/tier2-clean-twin-
 | `workspace-express` | JS                  | platform superuser (`is_superuser` guard) reads another tenant's doc                                                | tenant editor cross-tenant doc  |
 | `task-runner-go`    | Go (net/http)       | platform admin served by an inline `if user.Admin` branch (its `else` self-scopes non-admins) on a shared list      |                                 |
 | `task-board-go`     | Go (net/http)       | platform-global admin lists every tenant's tasks (inline `IsGlobalAdmin` branch; stale `// TODO` (P3))              |                                 |
+| `crew-express`      | JS                  | member updates a record its audience level admits (higher level refused); cross-org create with no scoped create path |                                 |
