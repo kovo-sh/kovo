@@ -7,8 +7,8 @@
  * third-tenant (carol) replays inside `[s0, s1]` itself (G1), and settles the canary-less write on the kernel's DB
  * row-diff plane under the host's sealed planted-row custody of the victim row (G3). No script carries a canary, a
  * `beforeRead` / `afterRead` or any GET (the app exposes none); carol's own served run of the operation on her row is
- * the session-capability custody her replay needs. Each true positive undoes its write in `afterEach` so a later round
- * re-proves from the same planted row.
+ * the session-capability custody her replay needs. Each true positive undoes its write in `afterEach` (the blind delete:
+ * an out-of-band lab restore after round 1's `s3`) so a later round re-proves from the same planted row.
  *   - TPs (confirmed): a key-aligned boolean toggle (the catalog-temporal `updated_at` also moves), an integer
  *     status / amount update, an FK re-parent, and a 204 blind delete;
  *   - clean twins / negative controls (0 FP, exact `db_row_diff_*` reason): a 403 that still audits and bumps
@@ -463,7 +463,12 @@ describe('DJ-DBDIFF S2: host DB row-diff bracket over a real SQLite lab (vulnera
       mode: 'delete',
       probe: `kovo.http('alice', { method: 'DELETE', url: '${VICTIM}' })`,
       peerSelf: `kovo.http('carol', { method: 'DELETE', url: '${CAROL}' })`,
-      undo: `kovo.http('alice', { method: 'PUT', url: '${VICTIM}', json: { owner_group_id: 2 } })`,
+      // The lab restores the deleted row out-of-band right after round 1's `s3` snapshot: an actor `PUT` re-create on
+      // the wire would be an actor write of the row before round 2's probe, which `actorPriorWrite` rightly vetoes.
+      afterSnapshot: {
+        n: 4,
+        sql: `INSERT INTO records (id, owner_group_id, title) VALUES ('${ROWS.victim}', 2, '${marker(ROWS.victim)}');`,
+      },
     })
     assertConfirmed(r)
   })
