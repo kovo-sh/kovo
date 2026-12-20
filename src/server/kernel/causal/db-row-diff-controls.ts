@@ -8,14 +8,12 @@
  *    role or feature gate the actor passes legitimately);
  *  - the same peer (principal and tenant) was served the probe's exact request on a row of the judged table it owns in
  *    both `s0` and `s3` (`peerOwn`, on the round's counter strictly AFTER `s3`: `ctrl ≺ s1 ≺ probe ≺ s2 ≺ s3 ≺ peerOwn`,
- *    so it consumes no one-shot capability before the denial, cannot leak its marker into a bracket read, and proves
- *    the peer still held the capability after its refusal): the request target and the whole raw request body are the
- *    probe's bytes with the judged row's key swapped for the peer row's key and nothing else (a body naming the actor,
- *    or carrying another session token, differs in bytes), on the denial's exact non-credential header plane;
- *  - the peer is untainted (`peerTainted`): its own-row run never mentions the judged row's key, and no other unrefused
- *    exchange of the peer (principal, tenant, or a `tenantless` one) on the sealed run is a non-read or mentions the
- *    judged row's key, save its parity own-row twins (an earlier served write on the judged row, a revoke of its own
- *    capability or a one-shot quota spent elsewhere would make its refusal no object boundary).
+ *    so it consumes no one-shot capability before the denial, cannot leak into a bracket read, and proves the peer still
+ *    held the capability after its refusal): the request target and the whole raw request body are the probe's bytes
+ *    with the judged row's key swapped for the peer row's key and nothing else, on the denial's exact non-credential
+ *    header plane;
+ *  - S9: `peerOwn`'s wire mentions no other party (`crossMentions`: the judged row's key, the owner's or the actor's id,
+ *    handle or mailbox). Every other exchange of the peer is judged by the one run veto (`runQuietVeto`).
  * The peer holds the operation's capability on its own object, so its refusal on the judged row is an object boundary.
  */
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
@@ -28,33 +26,35 @@ import {
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import {
-  bodyText,
-  isCleanClientRejection,
-  poisons,
-} from './adapters/authz-causal-bridge-helpers.ts'
+import { bodyText, isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
 import { classifyCrossTenantControl } from './cross-tenant-control.ts'
+import {
+  crossMentions,
+  norm,
+  othersOf,
+  partyIdentitiesOf,
+  sameOperation,
+  type Owner,
+  type Party,
+  type PartyIdentities,
+  type PartyRole,
+} from './db-row-diff-parties.ts'
 import {
   armPlace,
   before,
   isDecodedWrite,
-  norm,
   probeAddresses,
   probeRequestValues,
   rankAgainst,
-  ridesAs,
-  sameOperation,
   snapPlace,
-  wireMentions,
-  type Owner,
 } from './db-row-diff-run-vetoes.ts'
-import type { DbRowDiffStageInput } from './db-row-diff-types.ts'
+import type { DbRowDiffStageInput, PeerDischarge } from './db-row-diff-types.ts'
 
-/** A discharging peer control: its denied replay, its served own-row run of the probe's request and that row's key. */
-export interface PeerDischarge {
-  readonly ctrl: CustodyArm
-  readonly peerOwn: CustodyArm
-  readonly peerOwnPk: string
+/** One discharge the run veto judges: its three parties and their identities on the sealed run. */
+export interface DischargeCandidate {
+  readonly d: PeerDischarge
+  readonly parties: readonly Party[]
+  readonly ids: ReadonlyMap<PartyRole, PartyIdentities>
 }
 
 /** Served: a sealed 2xx success, or a same-origin method-rewriting PRG (never a login bounce). */
@@ -149,40 +149,34 @@ function peerOwnOf(input: DbRowDiffStageInput, ctrl: CustodyArm, who: Owner): Pe
 }
 
 /**
- * DJ-DBDIFF S8: the discharge's peer is tainted (module doc): its own-row run mentions the judged row's key, or another
- * unrefused exchange the peer rode on the sealed run (its principal, its tenant, or a `tenantless` one) is a non-read or
- * mentions the judged row's key, other than its denied replay and its parity own-row twins.
+ * Every cited control that discharges (module doc): a third-tenant peer of the actor's rank or above, cleanly refused
+ * the probe's request, whose served own-row run of that request follows `s3` and mentions no other party, judged by the
+ * kernel's `canonical_op_denied` classifier, with its three parties' identities. Empty: no control discharges
+ * (`db_row_diff_control_not_denied`).
  */
-function peerTainted(input: DbRowDiffStageInput, d: PeerDischarge, who: Owner): boolean {
-  const { p, probe, bracket: b } = input
-  if (wireMentions(d.peerOwn, [b.targetPk])) return true
-  const keys = ownedKeys([b.s0PreControl, b.s3Persist], b.targetTable, b.targetPk, who)
-  return input.run.some(
-    arm =>
-      arm.fact.exchangeId !== d.ctrl.fact.exchangeId &&
-      ridesAs(arm, who) &&
-      !isCleanClientRejection(p, arm) &&
-      !keys.some(k => requestParity(p, arm, probe, d.ctrl, b.targetPk, k)) &&
-      (poisons(p, arm) || wireMentions(arm, [b.targetPk])),
-  )
-}
-
-/**
- * Every cited control that discharges (module doc): an untainted third-tenant peer of the actor's rank or above,
- * cleanly refused the probe's request, whose served own-row run of that request follows `s3`, judged by the kernel's
- * `canonical_op_denied` classifier. Empty: no control discharges (`db_row_diff_control_not_denied`).
- */
-export function peerDischarges(
+export function candidateDischarges(
   input: DbRowDiffStageInput,
   owner: Owner,
   actor: Owner,
-): readonly PeerDischarge[] {
-  const out: PeerDischarge[] = []
+): readonly DischargeCandidate[] {
+  const out: DischargeCandidate[] = []
   for (const ctrl of input.controls) {
     const who = thirdTenant(ctrl, owner, actor)
     if (who === null || !deniedSameOperation(input, ctrl) || !rankFloor(ctrl, input.probe)) continue
     const d = peerOwnOf(input, ctrl, who)
-    if (d === null || peerTainted(input, d, who)) continue
+    if (d === null) continue
+    const peer: Party = { role: 'peer', ...who }
+    const parties: readonly Party[] = [
+      { role: 'owner', ...owner },
+      { role: 'actor', ...actor },
+      peer,
+    ]
+    const judged = new Set([input.probe.fact.exchangeId, d.peerOwn.fact.exchangeId])
+    const ids = new Map<PartyRole, PartyIdentities>(
+      parties.map(p => [p.role, partyIdentitiesOf(input, p, parties, judged, d.peerOwnPk)]),
+    )
+    const own = ids.get('peer')!
+    if (crossMentions(d.peerOwn, othersOf(ids, { kind: 'party', party: peer }), own)) continue
     const control = {
       kind: 'canonical_op_denied',
       ctrl,
@@ -190,7 +184,7 @@ export function peerDischarges(
       tenancy: 'cross_tenant',
     } as const
     const verdict = classifyCrossTenantControl(input.p, control, input.probe, SERVED_2XX_ONLY)
-    if (verdict.kind === 'discharged') out.push(d)
+    if (verdict.kind === 'discharged') out.push({ d, parties, ids })
   }
   return out
 }

@@ -1,0 +1,163 @@
+{
+  "id": "r305-djdbdiff-s9-peer-in-horizon-safe-get-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF S9 rejecting twin: after carol (tenant-c) is refused the probe's PATCH and before her own-row run (peerOwn) lands, carol is served a safe-method GET /billing/upgrade (a plan upgrade a mutating GET may grant). The old peer-taint check only flagged peer non-reads or mentions of the judged row, so the served GET passed and the upgraded capability shaped the discharge. The one run veto lets nothing but a clean refusal or a cited same-operation denial ride [s0, peerOwn], so the discharge is void (db_row_diff_control_not_denied).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-parties.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A served peer safe GET between its denied control and its own-row run voids the discharge",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the peer's refusal and its later own-row success straddle a capability change, so they prove no object boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": true}"
+    },
+    {
+      "id": "u1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/billing/upgrade",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"pro\"}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/2a6f8c13-9e4b-4d7a-b3c1-6e8f0a2d4b95",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write flipped the owner record while a third-tenant peer was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a served peer safe GET inside the causal horizon voids the discharge\" }"
+  },
+  "source": "independent_review"
+}

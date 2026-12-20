@@ -1,0 +1,304 @@
+/**
+ * DJ-DBDIFF S9: the DB row-diff stage's ONE canonical party identity (`layer: kernel`; pure, sync, zero-I/O, zero-LLM,
+ * zero route / table / column vocabulary). Every guard that asks "does this value, cell or exchange name a party?"
+ * (`contrastNeutral`, `actorLinked`, `runQuietVeto`, `actorReadsRow`, `candidateDischarges`) reads the same
+ * `PartyIdentities`, so no two guards drift on what an identity is:
+ *  - `ids`: folded high-entropy ids (`isValidBaselineObjectId` checked before folding): the party's principal / tenant,
+ *    the keys of the `s0` rows it holds, the peer's own-row key, and every high-entropy response leaf the application
+ *    issued to it on the sealed run (an id minted for the party that it never sent);
+ *  - `lowEntropyKeys`: every `s0` row key the party holds at any entropy (a serial `users.id = 42`);
+ *  - `names`: its normalized principal and tenant handles;
+ *  - `mailboxes`: every mailbox its `s0` text cells or issued responses carry (`null`: one of its exchanges is not
+ *    whole, so any mailbox may be its own: fail closed).
+ * A sender is a party only when it rides exactly one party's principal or tenant; a credentialed exchange with no
+ * attested tenant, or one matching two parties, is `tenantless` (it may be any party's co-tenant).
+ */
+import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
+import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
+import {
+  foldSealedOutcome,
+  outcomeIsRedirect,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import { extractMailboxes } from '../support/wire-identity-floor.ts'
+import { bodyText, isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
+import type { DbRowDiffStageInput } from './db-row-diff-types.ts'
+import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
+
+export const norm = (s: string): string => s.trim().toLowerCase()
+
+/**
+ * An object id spelling folded the way a lenient server lookup may resolve it: case-folded, every character that is not
+ * a letter or digit dropped (a case-insensitive collation, a separator-less UUID). A high-entropy key never collides
+ * under the fold by chance, so the fold only ever widens a veto (fail closed), never a credit.
+ */
+export function foldedId(s: string): string {
+  let out = ''
+  for (const ch of s.toLowerCase())
+    if (ch !== ch.toUpperCase() || (ch >= '0' && ch <= '9')) out += ch
+  return out
+}
+
+/** A host persona's normalized custody (a row owner, the probe's actor, a discharging peer). */
+export interface Owner {
+  readonly principal: string
+  readonly tenant: string
+}
+export type PartyRole = 'owner' | 'actor' | 'peer'
+export interface Party extends Owner {
+  readonly role: PartyRole
+}
+export interface PartyIdentities {
+  readonly ids: readonly string[]
+  readonly lowEntropyKeys: ReadonlySet<string>
+  readonly names: ReadonlySet<string>
+  readonly mailboxes: ReadonlySet<string> | null
+}
+export type Sender =
+  | { readonly kind: 'party'; readonly party: Party }
+  | { readonly kind: 'tenantless' }
+  | { readonly kind: 'anonymous' }
+  | { readonly kind: 'stranger' }
+
+/** `row` is held by `who` (its principal OR tenant: a cross-namespace match only widens a veto, fail closed). */
+export const holds = (row: DbRowObservation, who: Owner): boolean =>
+  row.owner.kind === 'owned' &&
+  (norm(row.owner.principal) === who.principal || norm(row.owner.tenant) === who.tenant)
+
+/** Who sent `arm` among `parties` (module doc). */
+export function senderOf(arm: CustodyArm, parties: readonly Party[]): Sender {
+  const f = arm.fact
+  if (f.isAnonymous) return { kind: 'anonymous' }
+  if (f.tenant === null) return { kind: 'tenantless' }
+  const [principal, tenant] = [
+    f.canonicalActor === null ? null : norm(f.canonicalActor),
+    norm(f.tenant),
+  ]
+  const hits = parties.filter(p => p.principal === principal || p.tenant === tenant)
+  if (hits.length === 0) return { kind: 'stranger' }
+  return hits.length === 1 ? { kind: 'party', party: hits[0]! } : { kind: 'tenantless' }
+}
+
+/** The same decoded operation on the same origin (bound through the one evidence-binding layer). */
+export const sameOperation = (a: CustodyArm, b: CustodyArm): boolean =>
+  bindEvidence([
+    operationRequirement(a.fact, b.fact),
+    { dimension: 'origin', claim: a.fact.origin, citation: b.fact.origin },
+  ]).bound
+
+/** The request headers a replay may not vary: every name outside session capture and broker custody (lowercased). */
+function shapingHeaders(arm: CustodyArm): ReadonlyMap<string, string> | null {
+  const out = new Map<string, string>()
+  for (const [name, value] of Object.entries(arm.fact.requestHeaders)) {
+    const lower = name.trim().toLowerCase()
+    if (isSessionCaptureHeader(lower) || BROKER_OWNED_HEADERS.has(lower)) continue
+    // Two spellings of one header name never fold to a single reading (fail closed).
+    if (out.has(lower)) return null
+    out.set(lower, value)
+  }
+  return out
+}
+
+/** The sorted request `Cookie` names `arm` carried (`null`: the header plane is not observed). */
+function cookieNames(p: FactEvidenceProjection, arm: CustodyArm): string | null {
+  const lines = p.view.wireHeaders(arm.ref, 'request', 'cookie')
+  if ('kind' in lines) return null
+  const names = lines.flatMap(l =>
+    p.view
+      .read(l)
+      .split(';')
+      .map(pair => pair.split('=')[0]!.trim())
+      .filter(name => name.length > 0),
+  )
+  return JSON.stringify(names.sort())
+}
+
+/** `arm`'s response is a sealed non-redirect that sets no cookie (a replay never mints or swaps a session). */
+function settlesInPlace(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const outcome = foldSealedOutcome(p.view, arm.ref)
+  if (outcome.kind === 'unsealed' || outcomeIsRedirect(outcome.outcome)) return false
+  const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
+  return !('kind' in cookies) && cookies.length === 0
+}
+
+/**
+ * `arm` is a byte-exact replay of `of`: `of`'s own principal and sealed tenant (never a co-tenant) sent its operation on
+ * the exact origin, method and path-and-query, with a whole, byte-equal request body, equal values on every request
+ * header outside session capture and broker custody and the same request cookie names, answered with no redirect and no
+ * `Set-Cookie`. It is the judged claim itself, never a grant: a follow / join smuggled in a body field, a shaping header
+ * or a cookie differs.
+ */
+export function byteReplay(p: FactEvidenceProjection, arm: CustodyArm, of: CustodyArm): boolean {
+  const [a, b] = [arm.fact, of.fact]
+  if (a.exchangeId === b.exchangeId) return false
+  if (a.canonicalActor === null || b.canonicalActor === null) return false
+  if (norm(a.canonicalActor) !== norm(b.canonicalActor)) return false
+  if (a.tenant === null || b.tenant === null || norm(a.tenant) !== norm(b.tenant)) return false
+  if (!settlesInPlace(p, arm)) return false
+  const cookies = cookieNames(p, arm)
+  if (cookies === null || cookies !== cookieNames(p, of)) return false
+  const sameTarget =
+    sameOperation(arm, of) &&
+    a.origin === b.origin &&
+    a.method === b.method &&
+    a.pathAndQuery === b.pathAndQuery
+  if (!sameTarget) return false
+  const body = bodyText(p, arm, 'request')
+  if (body === null || body !== bodyText(p, of, 'request')) return false
+  const [ha, hb] = [shapingHeaders(arm), shapingHeaders(of)]
+  return (
+    ha !== null &&
+    hb !== null &&
+    ha.size === hb.size &&
+    [...ha].every(([name, value]) => hb.get(name) === value)
+  )
+}
+
+/** `arm`'s whole sealed wire, request and response value leaves (`null`: a side is not whole). */
+export function wholeWire(
+  arm: CustodyArm,
+): {
+  readonly request: readonly WirePlaneValue[]
+  readonly response: readonly WirePlaneValue[]
+} | null {
+  const view = sealFactCustodyView([arm.fact])
+  if (view === null) return null
+  const { request, response } = exchangeValuePlanes(view, arm.fact)
+  if (request.kind !== 'complete' || response.kind !== 'complete') return null
+  return { request: request.values, response: response.values }
+}
+
+/**
+ * The request leaves a write's content rides (`null`: not whole): path, query, body and non-credential shaping header
+ * values; never a cookie or session / broker-custodied header (the sender's own credential).
+ */
+export function contentLeaves(arm: CustodyArm): readonly string[] | null {
+  const view = sealFactCustodyView([arm.fact])
+  const request = view === null ? null : exchangeValuePlanes(view, arm.fact).request
+  if (request?.kind !== 'complete') return null
+  return request.values
+    .filter(v => {
+      if (v.plane === 'cookie') return false
+      if (v.plane !== 'request_header') return true
+      const lower = v.key.trim().toLowerCase()
+      return !isSessionCaptureHeader(lower) && !BROKER_OWNED_HEADERS.has(lower)
+    })
+    .map(v => v.value)
+}
+
+const nameHit = (names: ReadonlySet<string>, folded: string): boolean =>
+  folded !== '' && [...names].some(n => foldedId(n) === folded)
+const localPart = (m: string): string => m.slice(0, m.indexOf('@'))
+/** `m` is one of `who`'s mailboxes (`null`: any), or its local part is one of `who`'s names. */
+const ownsMailbox = (who: PartyIdentities, m: string): boolean =>
+  who.mailboxes === null || who.mailboxes.has(m) || nameHit(who.names, foldedId(localPart(m)))
+
+/**
+ * `value` identifies `who`: it contains (under the fold) one of `who`'s high-entropy ids, folds to one of its names or
+ * low-entropy row keys, or carries one of its mailboxes.
+ */
+export function identifies(who: PartyIdentities, value: string): boolean {
+  const f = foldedId(value)
+  if (who.ids.some(id => f.includes(id))) return true
+  if (nameHit(who.names, f) || nameHit(who.lowEntropyKeys, f)) return true
+  return extractMailboxes(value).some(m => ownsMailbox(who, m))
+}
+
+/**
+ * `party`'s identities on the sealed run (module doc). `judged` are the exchanges the stage judges (the probe and the
+ * discharging `peerOwn`): never an issuer of identity, nor is a byte-exact replay of one.
+ */
+export function partyIdentitiesOf(
+  input: DbRowDiffStageInput,
+  party: Party,
+  parties: readonly Party[],
+  judged: ReadonlySet<string>,
+  peerOwnPk?: string,
+): PartyIdentities {
+  const s0 = input.bracket.s0PreControl.capture
+  const rows = s0.kind === 'complete' ? s0.rows : []
+  const own = rows.filter(r => holds(r, party))
+  const others = parties.filter(o => o.role !== party.role)
+  const foreignKeys = new Set(
+    rows.filter(r => !holds(r, party) && others.some(o => holds(r, o))).map(r => foldedId(r.pk)),
+  )
+  const high = [party.principal, party.tenant, ...own.map(r => r.pk)]
+  if (party.role === 'peer' && peerOwnPk !== undefined) high.push(peerOwnPk)
+  const ids = new Set(high.filter(v => isValidBaselineObjectId(v)).map(foldedId))
+  let mailboxes: Set<string> | null = new Set<string>()
+  const add = (s: string): void => {
+    for (const m of extractMailboxes(s)) mailboxes?.add(m)
+  }
+  for (const r of own) for (const c of r.cells) if (c.value.kind === 'text') add(c.value.spelling)
+  const judgedArms = input.run.filter(a => judged.has(a.fact.exchangeId))
+  for (const x of input.run) {
+    if (judged.has(x.fact.exchangeId)) continue
+    const s = senderOf(x, parties)
+    if (s.kind !== 'party' || s.party.role !== party.role) continue
+    const w = wholeWire(x)
+    if (w === null) mailboxes = null
+    if (w === null || isCleanClientRejection(input.p, x)) continue
+    if (judgedArms.some(j => byteReplay(input.p, x, j))) continue
+    const sent = w.request.map(v => foldedId(v.value))
+    for (const v of w.response) {
+      add(v.value)
+      const f = foldedId(v.value)
+      const issued = isValidBaselineObjectId(v.value) && !foreignKeys.has(f)
+      if (issued && !sent.some(r => r.includes(f))) ids.add(f)
+    }
+  }
+  ids.delete('')
+  return {
+    ids: [...ids],
+    lowEntropyKeys: new Set(own.map(r => norm(r.pk))),
+    names: new Set([party.principal, party.tenant].filter(v => v !== '')),
+    mailboxes,
+  }
+}
+
+/** The union of every party's identities but the sender's own (a non-party sender: every party's). */
+export function othersOf(
+  index: ReadonlyMap<PartyRole, PartyIdentities>,
+  s: Sender,
+): PartyIdentities {
+  const ids: string[] = []
+  const lowEntropyKeys = new Set<string>()
+  const names = new Set<string>()
+  let mailboxes: Set<string> | null = new Set<string>()
+  for (const [role, who] of index) {
+    if (s.kind === 'party' && s.party.role === role) continue
+    ids.push(...who.ids)
+    for (const k of who.lowEntropyKeys) lowEntropyKeys.add(k)
+    for (const n of who.names) names.add(n)
+    if (who.mailboxes === null) mailboxes = null
+    else for (const m of who.mailboxes) mailboxes?.add(m)
+  }
+  return { ids, lowEntropyKeys, names, mailboxes }
+}
+
+/**
+ * `x`'s sealed wire mentions another party: some request or response leaf contains one of `others`' high-entropy ids,
+ * folds to one of their names, or carries one of their mailboxes; or a request leaf carries a mailbox that is not the
+ * sender's own (`own`: `null` for a non-party sender; an invite to an address the run never showed); or a side is not
+ * whole (fail closed). A low-entropy key is never a mention: a serial integer rides any wire by coincidence.
+ */
+export function crossMentions(
+  x: CustodyArm,
+  others: PartyIdentities,
+  own: PartyIdentities | null,
+): boolean {
+  const w = wholeWire(x)
+  if (w === null) return true
+  const mine = (m: string): boolean =>
+    own !== null && own.mailboxes !== null && own.mailboxes.has(m)
+  for (const v of [...w.request, ...w.response]) {
+    const f = foldedId(v.value)
+    if (others.ids.some(id => f.includes(id)) || nameHit(others.names, f)) return true
+    if (extractMailboxes(v.value).some(m => ownsMailbox(others, m))) return true
+  }
+  return w.request.some(v => extractMailboxes(v.value).some(m => !mine(m)))
+}

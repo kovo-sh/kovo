@@ -558,7 +558,7 @@ function settleSealed(
 /**
  * DJ-DBDIFF S1: a cross-tenant request carrying a DB row-diff bracket settles through `evaluateDbRowDiffStage` over the
  * whole sealed run (prior rounds and the round); the bracket's probe must be the request's own probe and every cited
- * control / calibration exchange a sealed arm. The kernel holds no host key, so a replay checks signature shape.
+ * control exchange a sealed arm. The kernel holds no host key, so a replay checks signature shape.
  * pmr-9e3a10416070: the bracket never relaxes the cross-tenant request's own fail-closed premises. Like
  * `settleCrossTenantDeltaRequest` it refuses a request naming no host canary custody (Gap 2A Blocker 2), and a stage
  * credit stands only under the host's fresh-tenant attestation (CE-03) or, row-scoped, the host's sealed planted-row
@@ -578,13 +578,10 @@ function settleDbRowDiff(
   if (sealed === null) return malformed(req.family, 'ledger_unsealed')
   const probe = sealed.arms.get(bracket.probeExchangeId)
   const controls = bracket.controlsInPreWindow.map(id => sealed.arms.get(id))
-  const calibrationActor =
-    bracket.calibration === undefined ? null : sealed.arms.get(bracket.calibration.actorExchangeId)
   const round = req.ledger.map(raw => sealed.arms.get(raw.exchangeId))
   if (
     probe === undefined ||
     bracket.probeExchangeId !== req.probe ||
-    calibrationActor === undefined ||
     !controls.every((c): c is CustodyArm => c !== undefined) ||
     !round.every((a): a is CustodyArm => a !== undefined)
   )
@@ -594,7 +591,6 @@ function settleDbRowDiff(
     bracket,
     probe,
     controls,
-    calibrationActor,
     round,
     run: [...sealed.arms.values()],
     victimTenancy: req.victimTenancy,

@@ -187,11 +187,16 @@ function plantedRowPremiseOf(
           .find(p => p.principal === owner.principal)
           ?.rows.find(r => r.table === target.table && r.pk === target.pk)
   if (owner === null || row === undefined) return hostPlantedRowCustodyOf(null)
+  // S9: another tenant's planted row itself (not just its FK parents): a row parented under it is that tenant's too.
   const foreign = new Set(
     personas
       .filter(p => p.tenant !== owner.tenant)
-      .flatMap(p => p.rows.flatMap(r => r.fkParents))
-      .map(e => rowKey({ table: e.parentTable, pk: e.parentPk })),
+      .flatMap(p =>
+        p.rows.flatMap(r => [
+          rowKey(r),
+          ...r.fkParents.map(e => rowKey({ table: e.parentTable, pk: e.parentPk })),
+        ]),
+      ),
   )
   const foreignParent = row.fkParents.some(e =>
     foreign.has(rowKey({ table: e.parentTable, pk: e.parentPk })),

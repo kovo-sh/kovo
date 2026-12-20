@@ -21,8 +21,8 @@ import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcom
 import type { PersonaTenancy } from './neg-control.ts'
 
 /**
- * principal_a's own-row calibration of the probe's command: the actor ran the same operation on a row it owns, read
- * before and after, entirely before the victim bracket. It attributes a bodyless typed transition to the command.
+ * principal_a's own-row calibration of the probe's command (S9: retired; no host producer mints one). The member stays
+ * so recorded brackets still parse; the stage fails closed on any bracket carrying it (`db_row_diff_calibration_unsound`).
  */
 export interface DbRowDiffCalibration {
   readonly actorRowTable: string
@@ -56,9 +56,9 @@ export interface DbRowDiffBracket {
   /** Cited exchange ids of the controls the host ran between `s0PreControl` and `s1PreProbe`. */
   readonly controlsInPreWindow: readonly string[]
   readonly probeExchangeId: string
-  /** A >= 128-bit host-minted text marker the probe alone carried (absent: no text-marker credit). */
+  /** S9: retired (no host producer mints one); recorded brackets still parse and the stage never reads it. */
   readonly probeMarkerRef?: string
-  /** principal_a's own-row calibration of the command (absent: only the probe's own request values attribute). */
+  /** S9: retired own-row calibration; any bracket carrying one fails closed (`db_row_diff_calibration_unsound`). */
   readonly calibration?: DbRowDiffCalibration
   readonly originQuiesce: DbRowDiffOriginQuiesce
   /**
@@ -105,9 +105,14 @@ export type DbRowDiffRejectCode =
 /** Which credit path confirmed the victim row's change. */
 export type DbRowDiffCredit =
   | { readonly kind: 'delete' }
-  | { readonly kind: 'text_marker'; readonly column: string }
   | { readonly kind: 'typed_intent'; readonly column: string }
-  | { readonly kind: 'typed_calibrated'; readonly column: string }
+
+/** A discharging peer control: its denied replay, its served own-row run of the probe's request and that row's key. */
+export interface PeerDischarge {
+  readonly ctrl: CustodyArm
+  readonly peerOwn: CustodyArm
+  readonly peerOwnPk: string
+}
 
 /**
  * The stage's sealed inputs: every arm is minted by ONE projection `p` (the sealer resolves the bracket's cited ids),
@@ -118,8 +123,6 @@ export interface DbRowDiffStageInput {
   readonly bracket: DbRowDiffBracket
   readonly probe: CustodyArm
   readonly controls: readonly CustodyArm[]
-  /** The calibration's actor exchange (`null`: no calibration cited). */
-  readonly calibrationActor: CustodyArm | null
   readonly round: readonly CustodyArm[]
   readonly run: readonly CustodyArm[]
   /** Host persona custody of the owner against the actor (only `cross_tenant` credits). */

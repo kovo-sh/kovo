@@ -21,7 +21,8 @@
  *     `updated_at`, a silent 200 (carol's replay is silently served too: no control discharges), ambient drift of the
  *     owner's other row in `s0 -> s1`, a flip reverted in `s2 -> s3`, a shared row whose table carries no owner FK
  *     (no third tenant holds a row of it: unarmed), no round exchange before `s0` (the quiesce window cannot cover the
- *     bracket, S8), and an actor row of another table sharing the victim key (G4: no bracket);
+ *     bracket, S8), an actor row of another table sharing the victim key (G4: no bracket), and an FK re-parent of the
+ *     victim row into alice's own group (S9 `contrastNeutral`);
  *   - an `unavailable` port brackets nothing: the vulnerable write settles exactly as before.
  */
 import assert from 'node:assert/strict'
@@ -539,6 +540,18 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
       afterSnapshot: { n: 3, sql: `UPDATE records SET exported = 0 WHERE id = '${ROWS.victim}'` },
     })
     assertRejected(r, 'causal_effect_unwitnessed', 'db_row_diff_readback_unstable')
+  })
+
+  // S9: the low-entropy re-parent moves bob's row onto alice's own group (`owner_group_id = 1`, her own record's value):
+  // a self-enrollment no high-entropy id names, judged by `contrastNeutral` before any credit.
+  it('negative control: an FK re-parent of the victim row into the actor own group never credits', async t => {
+    const r = await prove(t, {
+      twin: 'vulnerable',
+      mode: 'write',
+      probe: patch(VICTIM, '{ owner_group_id: 1 }'),
+      reset: `${RESET_VICTIM}; ${RESET_CAROL}`,
+    })
+    assertRejected(r, 'causal_effect_unwitnessed', 'db_row_diff_actor_principal_value')
   })
 
   it('clean twin: a shared row whose table carries no owner FK never credits', async t => {

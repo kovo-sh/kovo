@@ -1,85 +1,65 @@
 /**
  * DJ-DBDIFF S1: the DB row-diff stage of a cross-tenant write (`layer: kernel`; pure, sync, zero-I/O, zero-LLM, zero
  * table / column vocabulary). It confirms principal_a's unauthorized write to principal_b's row from four host-signed
- * snapshots of that row, `s0PreControl ≺ controls ≺ s1PreProbe ≺ probe ≺ s2PostProbe ≺ s3Persist`, all ordered by
- * `strictlyBeforeByHostOrder` on the round's host counter. Every guard fails closed:
+ * snapshots of that row, `s0PreControl ≺ controls ≺ s1PreProbe ≺ probe ≺ s2PostProbe ≺ s3Persist ≺ peerOwn`, all
+ * ordered by `strictlyBeforeByHostOrder` on the round's host counter. Every guard fails closed:
  *  - integrity: four distinct, complete, signed snapshots whose digest and row count match, on one epoch, catalog
  *    and table scope, each row key and column read once;
- *  - quiescence: the broker attests the origin quiesced with no foreign or uncounted mutation, and no uncited round
- *    exchange that is not a sealed safe read (`poisons`) sits inside `[s0, s3]`;
  *  - the probe is a decoded served write (2xx or a same-origin PRG) by an attested actor;
  *  - custody: the row exists in `s0` and `s1`, owned by a host persona of another tenant (never a shared, foreign-FK,
- *    unproven or actor-owned row), and that principal / tenant never wrote on the sealed run's wire (no share or
- *    grant the actor could hold);
- *  - actor custody: the actor's principal / tenant sent no served, unrefused write other than a round exchange
- *    after the causal horizon (the probe and every discharging `peerOwn`: a follow, join or self-enrollment that may
- *    have granted it the row or shaped a discharge; a prior-run write
- *    never orders on the round's counter), save its sound own-row calibration of the probe's exact request
- *    (`actorPriorWrite`, `db-row-diff-run-vetoes.ts`);
+ *    unproven or actor-owned row), and no `r0` / `r1` cell or `s0` join row already names the actor (`actorLinked`,
+ *    over the one party identity of `db-row-diff-parties.ts`);
  *  - addressing: the row's primary key is a high-entropy object id (`isValidBaselineObjectId`) the probe's request
- *    target carries as a decoded path segment or query value, so the bracket judges the row the probe targets, never
- *    a row an unrelated write moved as a side effect. A low-entropy key (a small serial integer) never addresses: any
- *    request may carry it by coincidence (a quantity, a page number, another object's id); nor does a key only the
- *    body carries (a reference to principal_b's row inside a write to the actor's own object). The address is
- *    unambiguous: no other table's snapshot row shares the key, and the request target names no row the owner does
- *    not hold (an actor-owned row beside it), else `db_row_diff_target_ambiguous`;
- *  - controls: at least one cited control is an authenticated third-tenant principal's bound denial of the probe's own
- *    request (`assessBoundDenialControl`: same origin, object, operation, query and body, only the principal changed,
- *    media types agree) answered as a clean client rejection. A credential-free denial only proves authentication is
- *    required (a row any signed-in principal may write shows it too), so it never discharges: it is merely tolerated,
- *    like a sealed safe read, as a cited control. The row does not move across the controls (`s0 → s1`), and no
- *    other row of the owner moves there either (ambient drift);
- *  - persistence: the row reads the same in `s2` and `s3`.
+ *    target carries as a decoded path segment or query value, unambiguous across tables and the actor's own rows;
+ *  - controls: a cited third-tenant peer's bound denial of the probe's own request, whose served own-row run of that
+ *    request follows `s3` (`candidateDischarges`, `db-row-diff-controls.ts`);
+ *  - the run is quiet around that discharge (`runQuietVeto`, `db-row-diff-run-vetoes.ts`: ONE total three-region veto
+ *    over every sealed exchange, prior rounds included) and the broker attests the origin quiesced over
+ *    `[s0, peerOwn]`; the row does not move across the controls (`s0 → s1`), nor does any other owner row (ambient
+ *    drift), and it reads the same in `s2` and `s3`;
+ *  - contrast neutrality (`contrastNeutral`, before any credit): neither the probe's request content nor any changed
+ *    `r2` cell names the actor (an id, handle, low-entropy row key or mailbox: an assign-to-me, a self-enrollment),
+ *    and a write moving the row out of the owner's custody never copies an actor row's cell (a re-parent into the
+ *    actor's own group).
  * Catalog `temporal` cells are excluded from every comparison by their engine type, never by name, and rows that only
- * appear (audit, session, metric inserts) are never read. Only three changes credit: the row deleted, a text cell now
- * carrying the probe's >= 128-bit host-minted marker, or a typed non-text cell the probe's own request binds (a query /
- * body field named exactly the cell's column carrying its new spelling and nothing else, or a high-entropy object id
- * the request carried; a boolean, enum or small integer under another name carries no entropy and never attributes) or
- * whose exact transition principal_a's own-row calibration of the same operation reproduced. The sealer lets a credit
- * stand only under the host's fresh-tenant attestation or its planted-row custody of the row (`actorReadsRow` vetoes).
+ * appear (audit, session, metric inserts) are never read. Only two changes credit: the row deleted, or a typed non-text
+ * cell the probe's own request binds (a query / body field named exactly the cell's column carrying its new spelling and
+ * nothing else, or a high-entropy object id the request carried). S9: the unproduced text-marker and own-row calibration
+ * credits are retired; a bracket carrying a calibration fails closed. The sealer lets a credit stand only under the
+ * host's fresh-tenant attestation or its planted-row custody of the row (`actorReadsRow` vetoes).
  */
 import {
   computeDbSnapshotDigest,
   verifyHostDbRowSnapshotFact,
   type DbCellObservation,
   type DbRowObservation,
-  type DbRowValueClass,
   type HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
-import { isHighEntropyTenancyCanary, isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { bodyText, poisons } from './adapters/authz-causal-bridge-helpers.ts'
+import { candidateDischarges, isServed } from './db-row-diff-controls.ts'
 import {
-  deniedSameOperation,
-  isServed,
-  peerDischarges,
-  type PeerDischarge,
-} from './db-row-diff-controls.ts'
-import {
-  actorPriorWrite,
-  armPlace,
-  before,
-  calibrationWireSound,
+  contentLeaves,
   foldedId,
-  foreignPriorWrite,
-  isDecodedWrite,
+  holds,
+  identifies,
   norm,
+  partyIdentitiesOf,
+  type Owner,
+  type Party,
+  type PartyIdentities,
+} from './db-row-diff-parties.ts'
+import {
+  isDecodedWrite,
   ordered,
   probeAddresses,
   probeRequestValues,
   quiesced,
   roundIdsOf,
-  sameOperation,
-  snapPlace,
-  victimWrote,
-  windowIntruded,
-  wireMentions,
-  type Owner,
+  runQuietVeto,
+  typedCredit,
   type ProbeRequestValues,
 } from './db-row-diff-run-vetoes.ts'
 import type {
   DbRowDiffBracket,
-  DbRowDiffCalibration,
   DbRowDiffCredit,
   DbRowDiffRejectCode,
   DbRowDiffStageInput,
@@ -199,17 +179,6 @@ function targetAmbiguous(
   return false
 }
 
-/** Whether `arm`'s request target or raw request body carries `marker` (`null`: a lossy body, never a negative). */
-function requestCarries(
-  p: FactEvidenceProjection,
-  arm: CustodyArm,
-  marker: string,
-): boolean | null {
-  if (arm.fact.pathAndQuery.includes(marker)) return true
-  const body = bodyText(p, arm, 'request')
-  return body === null ? null : body.includes(marker)
-}
-
 // ---- the stage ----
 
 interface Bracketed {
@@ -252,47 +221,31 @@ function victimOwner(r0: DbRowObservation, r1: DbRowObservation, actor: Owner): 
 }
 
 /**
- * B1: the judged row already links the actor before the probe: some non-null `r0` / `r1` cell of any value class
- * contains (`foldedId`) the key of a row the actor (principal or tenant) owns in `s0`, or the actor's own high-entropy
- * principal / tenant id (a prior membership or assignment the probe never made, a JSON / array / CSV list member).
- * S8: so does any other `s0` row carrying both the judged row's key and an actor key (a planted join / share row).
- * Only high-entropy keys count: a small serial never links by chance.
+ * B1 / S9: the judged row already links the actor before the probe: some `r0` / `r1` text cell of any value class
+ * identifies the actor (`identifies`: its high-entropy id under the fold, its handle, a low-entropy key of a row it holds
+ * in `s0`, or its mailbox: a prior membership or assignment the probe never made, a JSON / array / CSV list member);
+ * S8: so does any other `s0` row carrying both the judged row's key and an actor identity (a planted join / share row).
  */
 function actorLinked(
   s0: IndexedSnapshot,
   pre: readonly IndexedRow[],
-  actor: Owner,
+  actorIds: PartyIdentities,
   targetPk: string,
 ): boolean {
-  const keys = new Set([actor.principal, actor.tenant].filter(v => isValidBaselineObjectId(v)))
-  for (const { row } of s0.rows.values()) {
-    const o = row.owner
-    const actors =
-      o.kind === 'owned' &&
-      (norm(o.principal) === actor.principal || norm(o.tenant) === actor.tenant)
-    if (actors && isValidBaselineObjectId(row.pk)) keys.add(row.pk)
-  }
-  const folded = [...new Set([...keys].map(foldedId))].filter(k => k.length > 0)
-  const carries = (r: IndexedRow, needles: readonly string[]): boolean =>
-    r.row.cells.some(({ value: v }) => {
-      const cell = v.kind === 'text' ? foldedId(v.spelling) : null
-      return cell !== null && needles.some(n => cell.includes(n))
-    })
-  if (pre.some(r => carries(r, folded))) return true
   const target = foldedId(targetPk)
+  const text = (r: IndexedRow): readonly string[] =>
+    r.row.cells.flatMap(({ value: v }) => (v.kind === 'text' ? [v.spelling] : []))
+  const links = (r: IndexedRow): boolean => text(r).some(v => identifies(actorIds, v))
+  if (pre.some(links)) return true
   return [...s0.rows.values()].some(
-    r => !pre.includes(r) && carries(r, [target]) && carries(r, folded),
+    r => !pre.includes(r) && text(r).some(v => foldedId(v).includes(target)) && links(r),
   )
 }
 
 /** Any other row the owner (principal or tenant) holds moved non-temporally between `s0` and `s1` (appears: unread). */
 function ambientDrift(br: Bracketed, targetKey: string, owner: Owner): boolean | 'scope' {
   for (const [key, r0] of br.s0.rows) {
-    const o = r0.row.owner
-    const owners =
-      o.kind === 'owned' &&
-      (norm(o.principal) === owner.principal || norm(o.tenant) === owner.tenant)
-    if (key === targetKey || !owners) continue
+    if (key === targetKey || !holds(r0.row, owner)) continue
     const r1 = br.s1.rows.get(key)
     if (r1 === undefined) return true
     const moved = rowMoved(r0, r1)
@@ -301,229 +254,45 @@ function ambientDrift(br: Bracketed, targetKey: string, owner: Owner): boolean |
   return false
 }
 
-type ValueClassCredit = 'typed' | 'text' | 'none'
-/** How a changed cell of one catalog class may credit (`none`: never, whatever its value). */
-function creditClassOf(c: DbRowValueClass): ValueClassCredit {
-  switch (c) {
-    case 'boolean':
-    case 'enum':
-    case 'signed_int':
-    case 'unsigned_int':
-    case 'uuid':
-      return 'typed'
-    case 'text':
-      return 'text'
-    case 'temporal':
-    case 'json':
-    case 'other':
-      return 'none'
-    default: {
-      const unreachable: never = c
-      throw new TypeError(`unknown db value class ${JSON.stringify(unreachable)}`)
-    }
-  }
-}
-
-/** The text-marker credit: a changed text cell now carrying the pre-absent host marker only the probe's request carried. */
-function markerCredit(
-  input: DbRowDiffStageInput,
-  br: Bracketed,
-  changed: readonly { readonly column: string; readonly after: DbCellObservation }[],
-  marker: string,
-  discharges: readonly PeerDischarge[],
-): DbRowDiffCredit | Code | null {
-  const hit = changed.find(
-    c =>
-      c.after.valueClass === 'text' &&
-      c.after.value.kind === 'text' &&
-      c.after.value.spelling.includes(marker),
-  )
-  if (hit === undefined) return null
-  if (!isHighEntropyTenancyCanary(marker)) return 'db_row_diff_marker_weak'
-  // The discharging peer's own-row run follows `s3`, so no bracket read before the probe may carry the marker.
-  for (const s of [br.s0, br.s1])
-    for (const { row } of s.rows.values())
-      for (const cell of row.cells)
-        if (cell.value.kind === 'text' && cell.value.spelling.includes(marker))
-          return 'db_row_diff_marker_preexisting'
-  if (requestCarries(input.p, input.probe, marker) !== true)
-    return 'db_row_diff_marker_not_probe_only'
-  // A discharging control's denied replay and its peer's served own-row run carry the probe's exact request (so the
-  // marker) by construction, as does a cited denied replay of the probe's operation (the anonymous control) finished
-  // before `s1`: the application refused it, and `s0` / `s1` read the marker on no row. Any other wire plane (a request
-  // header or a response included, a lossy side failing closed) of any other exchange mentioning the marker disqualifies.
-  const s1 = snapPlace(input.bracket.s1PreProbe)
-  const denied = input.controls.filter(
-    c => deniedSameOperation(input, c) && before(armPlace(c), s1),
-  )
-  const exempt = new Set(
-    [...discharges.flatMap(d => [d.ctrl, d.peerOwn]), ...denied].map(a => a.fact.exchangeId),
-  )
-  for (const arm of input.run)
-    if (
-      arm.fact.exchangeId !== input.probe.fact.exchangeId &&
-      !exempt.has(arm.fact.exchangeId) &&
-      wireMentions(arm, [marker])
-    )
-      return 'db_row_diff_marker_not_probe_only'
-  return { kind: 'text_marker', column: hit.column }
-}
-
-/** Some row the owner (principal or tenant) holds in either read appears, disappears or moves between them. */
-function ownerRowsMoved(pre: IndexedSnapshot, post: IndexedSnapshot, owner: Owner): boolean {
-  const owners = (r: IndexedRow): boolean => {
-    const o = r.row.owner
-    return (
-      o.kind === 'owned' &&
-      (norm(o.principal) === owner.principal || norm(o.tenant) === owner.tenant)
-    )
-  }
-  for (const [key, r] of [...pre.rows, ...post.rows]) {
-    if (!owners(r)) continue
-    const [a, b] = [pre.rows.get(key), post.rows.get(key)]
-    if (a === undefined || b === undefined || rowMoved(a, b) !== false) return true
-  }
-  return false
-}
-
-type CalibrationReads = { readonly pre: IndexedRow; readonly post: IndexedRow }
-
 /**
- * principal_a's own-row calibration: sound host facts entirely before `s0` (pre ≺ actor exchange ≺ post ≺ s0) on the
- * round's own counter, the same operation by the probe's actor carrying the probe's exact query / body
- * (`calibrationWireSound`), served, on another row of the target table the actor owns, while no row of the judged row's
- * owner moved. Returns the actor row's pre / post reads (`Code`: the calibration is not sound).
+ * S9 (`658ca3d392`): the probe's contrast is neutral toward the actor, judged before any credit path. Reject when a
+ * request content leaf (path, query, body, raw body, non-credential shaping header) or ANY changed `r2` cell (bound or
+ * unbound, of any value class) identifies the actor (`identifies`), or the request side is not whole; and when the write
+ * moves the row out of the owner's custody, when a changed `r2` cell equals the same column's value on a row of the
+ * judged table the actor holds in `s0` (a low-entropy re-parent into the actor's own group).
  */
-function calibrationReads(
+function contrastNeutral(
   input: DbRowDiffStageInput,
   s0: IndexedSnapshot,
-  cal: DbRowDiffCalibration,
-  actor: Owner,
-  owner: Owner,
-  roundIds: ReadonlySet<string>,
-): CalibrationReads | Code {
-  const unsound = 'db_row_diff_calibration_unsound'
-  const b = input.bracket
-  const arm = input.calibrationActor
-  if (arm === null || arm.fact.exchangeId === input.probe.fact.exchangeId) return unsound
-  if (!calibrationWireSound(arm, cal, input.probe, b.targetPk, owner, roundIds)) return unsound
-  const ids = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist].map(s => s.snapshotId)
-  if (ids.includes(cal.preSnapshot.snapshotId) || ids.includes(cal.postSnapshot.snapshotId))
-    return unsound
-  if (cal.preSnapshot.snapshotId === cal.postSnapshot.snapshotId) return unsound
-  const pre = indexSnapshot(cal.preSnapshot, input.signingKey)
-  const post = indexSnapshot(cal.postSnapshot, input.signingKey)
-  if (typeof pre === 'string' || typeof post === 'string') return unsound
-  if (!sameRowKeys(s0, pre) || !sameRowKeys(s0, post)) return unsound
-  if (ownerRowsMoved(pre, post, owner)) return unsound
-  if (!sameScope(cal.preSnapshot, b.s0PreControl) || !sameScope(cal.postSnapshot, b.s0PreControl))
-    return unsound
-  const at = armPlace(arm)
-  const [calPre, calPost] = [snapPlace(cal.preSnapshot), snapPlace(cal.postSnapshot)]
-  if (!before(calPre, at) || !before(at, calPost) || !before(calPost, snapPlace(b.s0PreControl)))
-    return unsound
-  // Only the calibration's own exchange runs between its two reads (a read too: it may have side effects).
-  const straddles = (a: CustodyArm): boolean =>
-    !before(armPlace(a), calPre) && !before(calPost, armPlace(a))
-  if (input.round.some(a => a.fact.exchangeId !== arm.fact.exchangeId && straddles(a)))
-    return unsound
-  if (
-    !sameOperation(arm, input.probe) ||
-    arm.fact.canonicalActor !== input.probe.fact.canonicalActor ||
-    !isDecodedWrite(input.p, arm) ||
-    !isServed(input.p, arm)
-  )
-    return unsound
-  if (cal.actorRowTable !== b.targetTable || cal.actorRowPk === b.targetPk) return unsound
-  const key = rowKey(cal.actorRowTable, cal.actorRowPk)
-  const [r0, r1] = [pre.rows.get(key), post.rows.get(key)]
-  if (r0 === undefined || r1 === undefined) return unsound
-  if (r0.row.presence !== 'present' || r1.row.presence !== 'present') return unsound
-  for (const o of [r0.row.owner, r1.row.owner])
-    if (
-      o.kind !== 'owned' ||
-      norm(o.principal) !== actor.principal ||
-      norm(o.tenant) !== actor.tenant
-    )
-      return unsound
-  return { pre: r0, post: r1 }
-}
-
-/** The calibration reproduced `column`'s exact `from → to` transition on the actor's own row. */
-function calibrationReproduces(
-  reads: CalibrationReads,
-  column: string,
-  valueClass: DbRowValueClass,
-  from: Cell,
-  to: Cell,
-): boolean {
-  const [a, b] = [reads.pre.cells.get(column), reads.post.cells.get(column)]
-  return (
-    a !== undefined &&
-    b !== undefined &&
-    a.valueClass === valueClass &&
-    b.valueClass === valueClass &&
-    sameCell(a.value, from) &&
-    sameCell(b.value, to)
-  )
-}
-
-/**
- * The typed credit: a changed typed cell the probe (which targets this row) binds, or whose exact transition the
- * calibration reproduced. The probe binds a cell when a query / body field named exactly the cell's column carries its
- * new spelling and nothing else (key-aligned, `transition-value.ts` `intentBinds`), or when its new value is a
- * high-entropy object id the probe carried. A boolean, enum or small integer the probe carried under another name never
- * attributes alone: it carries no entropy, so a side-effect counter may move to the same value by coincidence.
- */
-function typedCredit(
-  input: DbRowDiffStageInput,
   r1: IndexedRow,
-  changed: readonly { readonly column: string; readonly after: DbCellObservation }[],
-  reads: CalibrationReads | Code | null,
-  values: ProbeRequestValues,
-  actor: Owner,
-): DbRowDiffCredit | Code {
-  const typed = changed.filter(c => creditClassOf(c.after.valueClass) === 'typed')
-  if (typed.length === 0) return 'db_row_diff_no_creditable_change'
-  // The row's own key names the row; it never attributes a cell that happens to equal it.
-  const bound = typed.filter(c => {
-    const after = c.after.value
-    if (after.kind !== 'text' || foldedId(after.spelling) === foldedId(input.bracket.targetPk))
-      return false
-    const spelling = after.spelling
-    const field = values.fields.get(c.column)
-    const keyAligned = field !== undefined && field.size === 1 && field.has(spelling)
-    return keyAligned || (isValidBaselineObjectId(spelling) && values.carried.has(spelling))
-  })
-  // A5: a cell set to the actor's own principal / tenant id is the actor enrolling itself (an assign-to-me, a join).
-  const self = new Set([actor.principal, actor.tenant].map(foldedId).filter(v => v.length > 0))
-  const selfValued = (c: (typeof typed)[number]): boolean =>
-    c.after.value.kind === 'text' && self.has(foldedId(c.after.value.spelling))
-  if (bound.some(selfValued)) return 'db_row_diff_actor_principal_value'
-  if (bound[0] !== undefined) return { kind: 'typed_intent', column: bound[0].column }
-  if (reads === null) return 'db_row_diff_unattributed_change'
-  if (typeof reads === 'string') return reads
-  const reproduced = typed.filter(c => {
-    const from = r1.cells.get(c.column)
-    return (
-      from !== undefined &&
-      calibrationReproduces(reads, c.column, c.after.valueClass, from.value, c.after.value)
-    )
-  })
-  if (reproduced.length === 0) return 'db_row_diff_unattributed_change'
-  if (reproduced.some(selfValued)) return 'db_row_diff_actor_principal_value'
-  // B2 / S8: one actor-row cycle never shows a two-valued toggle obeys the command (a boolean, or an integer `0 <-> 1`
-  // flip, reads the same as a set once).
-  const bit = (v: Cell | undefined): boolean =>
-    v?.kind === 'text' && v.spelling.trim() !== '' && [0, 1].includes(Number(v.spelling))
-  const integral = (k: DbRowValueClass): boolean => k === 'signed_int' || k === 'unsigned_int'
-  const toggles = (c: (typeof typed)[number]): boolean =>
-    c.after.valueClass === 'boolean' ||
-    (integral(c.after.valueClass) && bit(c.after.value) && bit(r1.cells.get(c.column)?.value))
-  const credited = reproduced.find(c => !toggles(c))
-  return credited === undefined
-    ? 'db_row_diff_calibration_unsound'
-    : { kind: 'typed_calibrated', column: credited.column }
+  r2: IndexedRow,
+  parties: { readonly owner: Owner; readonly actor: Owner },
+  actorIds: PartyIdentities,
+): boolean {
+  const leaves = contentLeaves(input.probe)
+  if (leaves === null || leaves.some(v => identifies(actorIds, v))) return false
+  if (r2.row.presence === 'absent') return true
+  const columns = changedColumns(r1, r2)
+  // A scope mismatch is the integrity guard's to name (`db_row_diff_scope_mismatch`).
+  if (columns === 'scope') return true
+  const cells = columns.map(c => r2.cells.get(c)!)
+  const named = (c: DbCellObservation): boolean =>
+    c.value.kind === 'text' && identifies(actorIds, c.value.spelling)
+  if (cells.some(named)) return false
+  const { owner, actor } = parties
+  const o = r2.row.owner
+  const stays =
+    o.kind === 'owned' && norm(o.principal) === owner.principal && norm(o.tenant) === owner.tenant
+  if (!holds(r1.row, owner) || stays) return true
+  const actorRows = [...s0.rows.values()].filter(
+    r => r.row.table === input.bracket.targetTable && holds(r.row, actor),
+  )
+  return !cells.some(c =>
+    actorRows.some(r => {
+      const same = r.cells.get(c.column)
+      return same !== undefined && sameCell(same.value, c.value)
+    }),
+  )
 }
 
 /**
@@ -532,12 +301,13 @@ function typedCredit(
  */
 export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffStageOutcome {
   const b = input.bracket
+  // S9: the own-row calibration credit is retired (no host producer): a bracket citing one fails closed.
+  if (b.calibration !== undefined) return reject('db_row_diff_calibration_unsound')
   const br = integrity(b, input.signingKey)
   if (typeof br === 'string') return reject(br)
   const roundIds = roundIdsOf(input)
   if (!ordered(input, roundIds)) return reject('db_row_diff_order_violation')
-  if (!quiesced(b)) return reject('db_row_diff_origin_not_quiesced')
-  if (windowIntruded(input)) return reject('db_row_diff_window_intruded')
+  if (!quiesced(b, null)) return reject('db_row_diff_origin_not_quiesced')
   const probe = input.probe
   if (!isDecodedWrite(input.p, probe)) return reject('db_row_diff_probe_is_read')
   if (!isServed(input.p, probe)) return reject('db_row_diff_probe_not_served')
@@ -558,28 +328,26 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (input.victimTenancy !== 'cross_tenant') return reject('db_row_diff_row_owned_by_actor')
   const owner = victimOwner(r0.row, r1.row, actor)
   if (typeof owner === 'string') return reject(owner)
-  if (actorLinked(br.s0, [r0, r1], actor, b.targetPk))
+  // The actor's identity never depends on a discharge: no peer exchange is the actor's (`thirdTenant`).
+  const pair: readonly Party[] = [
+    { role: 'owner', ...owner },
+    { role: 'actor', ...actor },
+  ]
+  const actorIds = partyIdentitiesOf(input, pair[1]!, pair, new Set([probe.fact.exchangeId]))
+  if (actorLinked(br.s0, [r0, r1], actorIds, b.targetPk))
     return reject('db_row_diff_row_owner_unattested')
   if (targetAmbiguous(br.s0, b, values, owner)) return reject('db_row_diff_target_ambiguous')
-  const controlsSafe = input.controls.every(
-    c => deniedSameOperation(input, c) || !poisons(input.p, c),
+  // S9: judged before any discharge or credit (a `peerOwn` replaying a self-naming body never speaks first).
+  if (!contrastNeutral(input, br.s0, r1, r2, { owner, actor }, actorIds))
+    return reject('db_row_diff_actor_principal_value')
+  const candidates = candidateDischarges(input, owner, actor)
+  if (candidates.length === 0) return reject('db_row_diff_control_not_denied')
+  const vetoes = candidates.map(
+    c =>
+      runQuietVeto(input, c.d, c.ids, c.parties, roundIds) ??
+      (quiesced(b, c.d) ? null : 'db_row_diff_origin_not_quiesced'),
   )
-  const discharges = controlsSafe ? peerDischarges(input, owner, actor) : []
-  if (discharges.length === 0) return reject('db_row_diff_control_not_denied')
-  if (victimWrote(input, owner, actor, discharges, roundIds))
-    return reject('db_row_diff_victim_wire_write')
-  const cal = b.calibration
-  const reads =
-    cal === undefined ? null : calibrationReads(input, br.s0, cal, actor, owner, roundIds)
-  const calibrated = cal !== undefined && reads !== null && typeof reads !== 'string' ? cal : null
-  if (actorPriorWrite(input, actor, owner, discharges, calibrated, roundIds))
-    return reject('db_row_diff_actor_prior_write')
-  if (foreignPriorWrite(input, actor, owner, discharges, calibrated, roundIds))
-    return reject('db_row_diff_foreign_prior_write')
-  // S8d: every cited control is a clean denial of the probe's operation; a served one (even an id-free safe read) never
-  // cites, judged after the run vetoes so a cited party read still names its own veto.
-  if (!input.controls.every(c => deniedSameOperation(input, c)))
-    return reject('db_row_diff_control_not_denied')
+  if (!vetoes.includes(null)) return reject(vetoes.find(v => v !== null)!)
   const preMoved = rowMoved(r0, r1)
   if (preMoved === 'scope') return reject('db_row_diff_scope_mismatch')
   if (preMoved) return reject('db_row_diff_control_mutated_victim')
@@ -595,9 +363,7 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (columns === 'scope') return reject('db_row_diff_scope_mismatch')
   const changed = columns.map(column => ({ column, after: r2.cells.get(column)! }))
   if (changed.length === 0) return reject('db_row_diff_no_creditable_change')
-  const marker = b.probeMarkerRef
-  const text = marker === undefined ? null : markerCredit(input, br, changed, marker, discharges)
-  const credit = text ?? typedCredit(input, r1, changed, reads, values, actor)
+  const credit = typedCredit(input, changed, values)
   return typeof credit === 'string'
     ? reject(credit)
     : Object.freeze({ confirmed: true, credit: Object.freeze(credit) })
@@ -641,9 +407,6 @@ const STAGE_OF: Readonly<Record<DbRowDiffRejectCode, CausalRejectCode>> = Object
   db_row_diff_calibration_unsound: 'causal_effect_unwitnessed',
   db_row_diff_actor_principal_value: 'causal_effect_unwitnessed',
 })
-
-/** Host entropy of a credit: the >= 128-bit host marker; a delete or typed transition carries none (`0`). */
-const MARKER_ENTROPY_BITS = 128
 
 /** The stage-level re-witness move of each causal stage (`CausalStageMoveByCode`). */
 function stageMiss(code: DbRowDiffRejectCode): CausalProofFail {
@@ -696,7 +459,8 @@ export function dbRowDiffEvaluation(outcome: DbRowDiffStageOutcome): CausalProof
       dimension: 'cross_tenant',
       control: 'peer_denied',
       effect: 'typed_state_delta',
-      entropyBits: outcome.credit.kind === 'text_marker' ? MARKER_ENTROPY_BITS : 0,
+      // A delete or typed transition carries no host-minted entropy.
+      entropyBits: 0,
       premises: Object.freeze([]),
     }),
   })
