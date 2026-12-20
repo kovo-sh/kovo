@@ -101,9 +101,12 @@ export function resolveTier2JudgedWallMs(maxDurationMs: number, leadCount: numbe
 
 // Turn-0 repo-map recon wall (`repo-map-recon.ts`): it runs beside the `$0` floor and settles before the Root opens, so
 // its wall is a proportional share of the run's remaining wall: the larger of `wallFraction` and `minMs`, never more
-// than the remaining wall itself or the hard ceiling (monotonic non-decreasing in the run wall). No turn limit; one soft
-// `[host notice]` is appended once the remaining recon wall is within `wrapUpFraction` of it.
-const REPO_MAP_WALL_DEFAULTS = { minMs: 60_000, wallFraction: 0.08, wrapUpFraction: 0.25 } as const
+// than `maxWallFraction` of the remaining wall (the Root keeps >= 80% on short scans) or the hard ceiling (monotonic
+// non-decreasing in the run wall). No turn limit; one soft `[host notice]` is appended once the remaining recon wall is
+// within `wrapUpFraction` of it.
+const REPO_MAP_WALL_DEFAULTS = {
+  minMs: 12_000, wallFraction: 0.1, maxWallFraction: 0.2, wrapUpFraction: 0.3,
+} as const
 const REPO_MAP_WALL_HARD_CEILINGS = { maxWallMs: 600_000 } as const
 export function resolveRepoMapWallMs(remainingRunWallMs: number): {
   readonly wallMs: number
@@ -111,7 +114,8 @@ export function resolveRepoMapWallMs(remainingRunWallMs: number): {
 } {
   const d = REPO_MAP_WALL_DEFAULTS, h = REPO_MAP_WALL_HARD_CEILINGS
   const runWallMs = Number.isNaN(remainingRunWallMs) ? 0 : Math.max(0, Math.floor(remainingRunWallMs))
-  const wallMs = Math.min(h.maxWallMs, runWallMs, Math.max(d.minMs, Math.floor(runWallMs * d.wallFraction)))
+  const maxShareMs = Math.floor(runWallMs * d.maxWallFraction)
+  const wallMs = Math.min(h.maxWallMs, maxShareMs, Math.max(d.minMs, Math.floor(runWallMs * d.wallFraction)))
   return { wallMs, wrapUpWindowMs: Math.floor(wallMs * d.wrapUpFraction) }
 }
 
