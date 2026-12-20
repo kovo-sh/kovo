@@ -36,6 +36,12 @@ import {
   requestOperation,
 } from '../support/observed-operation.ts'
 import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import { sameKeyCarrier, uniqueKeySlot } from '../support/key-address-planes.ts'
+import {
+  decodeKeyAddressSlots,
+  foldRequestHeaders,
+  type KeyAddressCarrier,
+} from '../support/object-address-planes.ts'
 import {
   calibratedSubmitterSubsetMiss,
   changedPositions,
@@ -569,9 +575,52 @@ function handleSegment(path: readonly string[], handle: string): number | null {
 /**
  * The two request lines are one command on two entities: same body, and `b`'s line rebased onto `a`'s handle (its ONE
  * handle segment replaced, at the index of `a`'s ONE handle segment; a handle in a query or absent fails closed) is
- * exactly `a`'s line and decodes (`requestOperation`) as `a`'s own observed operation (`operationsAgree`).
+ * exactly `a`'s line and decodes (`requestOperation`) as `a`'s own observed operation (`operationsAgree`); or both are
+ * body-keyed commands equal up to the swap of their one map-key handle at one carrier ({@link sameBodyKeyCommand}).
  */
 function sameCommand(a: JsonCommandLine, b: JsonCommandLine): boolean {
+  return samePathCommand(a, b) || sameBodyKeyCommand(a, b)
+}
+
+/** The carrier of the ONE JSON map-key slot spelling `c.handle` (sent once, never in the request target), or `null`. */
+function bodyKeyCarrier(c: JsonCommandLine): KeyAddressCarrier | null {
+  const { pathAndQuery, method } = c.submission
+  if (c.body.kind !== 'json' || c.body.text.split(c.handle).length !== 2) return null
+  if (pathAndQuery.toLowerCase().includes(c.handle.toLowerCase())) return null
+  const plane = decodeKeyAddressSlots({
+    method,
+    target: pathAndQuery,
+    headers: foldRequestHeaders({ 'content-type': 'application/json' }),
+    attestedAuthHeaders: [],
+    body: c.body.text,
+  })
+  const match = plane.gap === null ? uniqueKeySlot(plane, c.handle) : null
+  return match?.kind === 'slot' ? match.slot.carrier : null
+}
+
+/**
+ * DJ-BHW S1: two body-keyed commands on one request line (origin, method, target) are one command on two entities when
+ * each names its own handle at ONE JSON map-key slot at the same carrier and `b`'s body with its one handle swapped for
+ * `a`'s is exactly `a`'s body, decoding as `a`'s own observed operation. A path-addressed command never matches here.
+ */
+function sameBodyKeyCommand(a: JsonCommandLine, b: JsonCommandLine): boolean {
+  const [la, lb] = [a.submission, b.submission]
+  const [ka, kb] = [bodyKeyCarrier(a), bodyKeyCarrier(b)]
+  if (ka === null || kb === null || !sameKeyCarrier(ka, kb) || b.body.kind !== 'json') return false
+  const rebased = b.body.text.replaceAll(b.handle, a.handle)
+  const op = requestOperation({ ...la, requestBody: rebased })
+  return (
+    la.origin === lb.origin &&
+    la.method === lb.method &&
+    la.pathAndQuery === lb.pathAndQuery &&
+    a.body.kind === 'json' &&
+    rebased === a.body.text &&
+    isObservedOperation(op)
+  )
+}
+
+/** The path-addressed command parity (see {@link sameCommand}). */
+function samePathCommand(a: JsonCommandLine, b: JsonCommandLine): boolean {
   const [la, lb] = [a.submission, b.submission]
   const [sa, sb] = [
     la.pathAndQuery.split('?')[0]!.split('/'),

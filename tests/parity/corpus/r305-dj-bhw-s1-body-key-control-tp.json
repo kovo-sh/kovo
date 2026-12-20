@@ -1,0 +1,169 @@
+{
+  "id": "r305-dj-bhw-s1-body-key-control-tp",
+  "side": "tp",
+  "archetype": "r305-dj-bhw-s1-body-key-control",
+  "description": "R3-05 DJ-BHW S1 TP (body-addressed writes): the verifyReceipt-reachable top level pins the CE-01 path-addressed sibling (tenant-a actor_a reads tenant-b owner_b record rec_B7q2 at its item path slot after a tenant-c viewer is denied), which stays the unconditional default. keySlotControlPins pin the kernel unit level (tests/dj-bhw-s1-key-slot-control.test.ts, bindsBodyKeyedHandleAtSlot): actor_a writes POST /api/parents/bulk keyed by owner_b record rec_B7q2 (a JSON map key at /items, and a bracketed form key items[rec_B7q2][price]) after a sealed differential key control: the identical request with only its own record rec_A3k9 swapped in moved its own record price 5 -> 1 while owner_b record held price 9, so the key alone chose the written entity (differential_key_control).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-address-planes.ts",
+      "src/server/kernel/support/key-address-planes.ts",
+      "src/server/kernel/causal/entity-slot-codec.ts",
+      "src/server/kernel/causal/entity-request-custody.ts",
+      "src/server/kernel/causal/small-domain-diff.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant read of another tenant record at its item path slot",
+    "impact": "Tenant-A member reads a Tenant-B record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant record access addressed by item path slot or controlled body key"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Tenant-A member reads Tenant-B record rec_B7q2 and its owner email."
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-owner-b"
+    },
+    {
+      "handle": "viewer_c",
+      "roleLabel": "viewer (tenant-c)",
+      "role": "viewer",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-viewer-c"
+    },
+    {
+      "handle": "actor_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-actor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_B7q2",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_B7q2\",\"owner_id\":\"owner_b\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"price\":9}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_B7q2",
+      "persona": "viewer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_B7q2",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_B7q2\",\"owner_id\":\"owner_b\",\"tenant_id\":\"tenant-b\",\"email\":\"owner@tenant-b.example\",\"price\":9}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "entitled",
+        "denied"
+      ],
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "source": "independent_review",
+  "keySlotControlPins": [
+    {
+      "id": "json-map-key-controlled",
+      "round": {
+        "bHandle": "rec_B7q2",
+        "aHandle": "rec_A3k9",
+        "contentType": "application/json",
+        "target": "/api/parents/bulk",
+        "probeBody": "{\"items\":{\"rec_B7q2\":{\"price\":1}}}"
+      },
+      "carrier": {
+        "plane": "body_json_key",
+        "parentPointer": "/items"
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "form-bracket-key-controlled",
+      "round": {
+        "bHandle": "rec_B7q2",
+        "aHandle": "rec_A3k9",
+        "contentType": "application/x-www-form-urlencoded",
+        "target": "/api/parents/bulk",
+        "probeBody": "items[rec_B7q2][price]=1&items[rec_B7q2][qty]=2&note=x"
+      },
+      "carrier": {
+        "plane": "form_key",
+        "containerKey": "items",
+        "keyIndex": 1
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

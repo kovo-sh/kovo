@@ -52,6 +52,11 @@ import { sealedBodyText } from './body-presence.ts'
 import { collectJsonLeavesBounded, KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 import { carriesToken } from './carries-token.ts'
+import {
+  decodeKeyCarriers,
+  type DecodedKeyAddressPlane,
+  type KeyCarrierBody,
+} from './key-address-planes.ts'
 
 /** A raw request as host custody recorded it (the `SealInputRequest` planes plus the raw request target). */
 export interface AddressRequest {
@@ -660,4 +665,46 @@ export function decodeAddressPlanes(
     rawPlanes: [req.target, ...bodyText, ...headerValues],
     readOnly: isReplaySafeReadMethod(req.method),
   }
+}
+
+/** DJ-BHW S1: the isolated map-key carrier types (`./key-address-planes.ts`); never members of {@link DecodedAddressPlanes}. */
+export type {
+  DecodedKeyAddressPlane,
+  KeyAddressCarrier,
+  KeyAddressSlot,
+} from './key-address-planes.ts'
+
+/**
+ * DJ-BHW S1: the isolated map-key planes of one request (query and form / JSON body keys). The envelope reads as
+ * {@link decodeAddressPlanes} does (a repeated header, a fragment or second `?`, a lossy or digest-only body, an
+ * unmodeled media type is a gap); a body without `content-type` reads as JSON only when it is a JSON container.
+ */
+export function decodeKeyAddressSlots(req: AddressRequest): DecodedKeyAddressPlane {
+  const gap = (g: AddressPlaneGap): DecodedKeyAddressPlane => ({
+    slots: [],
+    incidental: [],
+    gap: g,
+  })
+  if (req.headers.kind === 'duplicate_key') return gap('duplicate_key')
+  const q = req.target.indexOf('?')
+  const query = q < 0 ? '' : req.target.slice(q + 1)
+  if (req.target.includes('#') || query.includes('?')) return gap('unmodeled_envelope')
+  const raw = req.body
+  if (raw !== null && typeof raw !== 'string') return gap('unreadable_plane')
+  if (raw === null || raw.trim() === '') return decodeKeyCarriers(query, { kind: 'none' })
+  if (sealedBodyText(raw) === null) return gap('unreadable_plane')
+  const declared = req.headers.entries.get('content-type')
+  const media = declared?.split(';')[0]!.trim().toLowerCase()
+  const wire = media === undefined ? parseWireJsonText(raw) : null
+  const body: KeyCarrierBody | null =
+    media === 'application/json' || media?.endsWith('+json') === true
+      ? { kind: 'json', text: raw }
+      : media === 'application/x-www-form-urlencoded'
+        ? { kind: 'form', text: raw }
+        : wire !== null &&
+            (wire.kind === 'duplicate_key' ||
+              (wire.kind === 'unique' && typeof wire.value === 'object' && wire.value !== null))
+          ? { kind: 'json', text: raw }
+          : null
+  return body === null ? gap('unmodeled_envelope') : decodeKeyCarriers(query, body)
 }
