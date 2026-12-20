@@ -287,7 +287,7 @@ function codeOf(s: Sender): DbRowDiffRejectCode {
     // A credentialed sender with no attested tenant may be the discharging peer's co-tenant (fail closed).
     case 'tenantless':
       return 'db_row_diff_control_not_denied'
-    case 'anonymous':
+    case 'credential_free':
     case 'stranger':
       return 'db_row_diff_foreign_prior_write'
     default: {
@@ -307,7 +307,7 @@ function mayGrant(s: Sender, x: CustodyArm, probe: CustodyArm): boolean {
     case 'party':
     case 'tenantless':
       return true
-    case 'anonymous':
+    case 'credential_free':
       return false
     case 'stranger': {
       const order = rankAgainst(x, probe)

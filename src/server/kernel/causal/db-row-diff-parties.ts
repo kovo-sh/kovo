@@ -61,7 +61,7 @@ export interface PartyIdentities {
 export type Sender =
   | { readonly kind: 'party'; readonly party: Party }
   | { readonly kind: 'tenantless' }
-  | { readonly kind: 'anonymous' }
+  | { readonly kind: 'credential_free' }
   | { readonly kind: 'stranger' }
 
 /** `row` is held by `who` (its principal OR tenant: a cross-namespace match only widens a veto, fail closed). */
@@ -72,7 +72,7 @@ export const holds = (row: DbRowObservation, who: Owner): boolean =>
 /** Who sent `arm` among `parties` (module doc). */
 export function senderOf(arm: CustodyArm, parties: readonly Party[]): Sender {
   const f = arm.fact
-  if (f.isAnonymous) return { kind: 'anonymous' }
+  if (f.isAnonymous) return { kind: 'credential_free' }
   if (f.tenant === null) return { kind: 'tenantless' }
   const [principal, tenant] = [
     f.canonicalActor === null ? null : norm(f.canonicalActor),
@@ -159,9 +159,7 @@ export function byteReplay(p: FactEvidenceProjection, arm: CustodyArm, of: Custo
 }
 
 /** `arm`'s whole sealed wire, request and response value leaves (`null`: a side is not whole). */
-export function wholeWire(
-  arm: CustodyArm,
-): {
+export function wholeWire(arm: CustodyArm): {
   readonly request: readonly WirePlaneValue[]
   readonly response: readonly WirePlaneValue[]
 } | null {
