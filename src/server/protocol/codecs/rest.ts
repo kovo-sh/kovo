@@ -14,7 +14,7 @@ import {
   type AuthDenialKind,
   wireCodeOf,
 } from '../../core/http/auth-denial-codes.ts'
-import { GENERIC_FAILURE_TOKEN_RE } from '../../core/http/wire-failure-token.ts'
+import { GENERIC_FAILURE_TOKEN_RE, isGenericFailureToken } from '../../core/http/wire-failure-token.ts'
 import { decodeMultipartEnvelope } from './multipart-envelope.ts'
 import {
   classifyNextActionResponse,
@@ -73,7 +73,6 @@ const INVALID_CODES: ReadonlySet<string> = new Set([
   'UNPROCESSABLE_ENTITY',
   'PERSISTED_QUERY_NOT_FOUND',
 ])
-const isGenericFailureToken = (s: string): boolean => GENERIC_FAILURE_TOKEN_RE.test(s)
 export { GENERIC_FAILURE_TOKEN_RE }
 export { hasMediaType, headerCI }
 export {
@@ -297,7 +296,10 @@ type ErrorHit = { outcome: SemanticOutcome; reason: string; basis: EnvelopeOutco
 function messageHit(text: unknown): ErrorHit | null {
   const outcome = classifyErrorText(text)
   if (outcome === null || typeof text !== 'string') return null
-  const reason = outcome === 'denied' ? `${MESSAGE_CODE_REASON_PREFIX}${normalizeErrorCode(text)}` : MESSAGE_REASON
+  const reason =
+    outcome === 'denied'
+      ? `${MESSAGE_CODE_REASON_PREFIX}${normalizeErrorCode(text)}`
+      : MESSAGE_REASON
   return { outcome, reason, basis: 'text' }
 }
 

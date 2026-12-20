@@ -7,8 +7,13 @@
 import { matchAuthWireSink } from './auth-custody-facts.ts'
 import { resolveFlightRefs, readFlightRows } from './flight-framing.ts'
 import { type HeaderBag, hasMediaType, headerCI } from './header-read.ts'
-import { AUTH_DENIAL_CODE_KINDS, type AuthDenialKind, authDenialCodeKindOf, wireCodeOf } from './auth-denial-codes.ts'
-import { GENERIC_FAILURE_TOKEN_RE } from './wire-failure-token.ts'
+import {
+  AUTH_DENIAL_CODE_KINDS,
+  type AuthDenialKind,
+  authDenialCodeKindOf,
+  wireCodeOf,
+} from './auth-denial-codes.ts'
+import { isGenericFailureToken } from './wire-failure-token.ts'
 
 export { AUTH_DENIAL_CODE_KINDS, type AuthDenialKind }
 
@@ -137,9 +142,9 @@ export function nextActionHeadersAgree(
 export const isFlightMediaType = (headers: HeaderBag): boolean =>
   hasMediaType(headers, 'text/x-component')
 
-/** A Flight row string that is, as a whole token, a generic failure ({@link GENERIC_FAILURE_TOKEN_RE}); never prose. */
+/** A Flight row string that is, as a whole wire code, a generic failure token ({@link isGenericFailureToken}); never prose. */
 function isGenericErrorText(raw: unknown): boolean {
-  return typeof raw === 'string' && GENERIC_FAILURE_TOKEN_RE.test(wireCodeOf(raw))
+  return typeof raw === 'string' && isGenericFailureToken(wireCodeOf(raw))
 }
 
 function normalizeOriginStrict(rawOrigin: string | null | undefined): string | null {
@@ -360,9 +365,7 @@ function classifyFlightObjectRow(
         const eo = item as Record<string, unknown>
         const eoSt = parseHttpErrorStatusValue(eo.status ?? eo.statusCode)
         return (
-          isHttpAuthDeniedStatus(eoSt) ||
-          isAuthDenialCode(eo.message) ||
-          isAuthDenialCode(eo.code)
+          isHttpAuthDeniedStatus(eoSt) || isAuthDenialCode(eo.message) || isAuthDenialCode(eo.code)
         )
       }
       return false

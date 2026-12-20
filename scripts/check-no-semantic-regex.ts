@@ -186,7 +186,9 @@ function syntacticTagOf(lines: readonly string[], line0: number): string | null 
 
 const unwrapParens = (expr: ts.Expression): ts.Expression => {
   let e = expr
-  while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e)) e = e.expression
+  while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) || ts.isSatisfiesExpression(e)) {
+    e = e.expression
+  }
   return e
 }
 
@@ -284,11 +286,16 @@ function wordlistStrings(node: ts.Node): string[] | null {
 const isRegexSourceText = (text: string): boolean => text.includes('|') && !/\s/.test(text)
 
 /** Pattern text of an exported string-like `const` (literal / template / `+` concat), else `null`. */
-function exportedSourceText(node: ts.VariableStatement, decl: ts.VariableDeclaration, consts: ReadonlyMap<string, ts.Expression>): string | null {
+function exportedSourceText(
+  node: ts.VariableStatement,
+  decl: ts.VariableDeclaration,
+  consts: ReadonlyMap<string, ts.Expression>,
+): string | null {
   const exported = node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) === true
   if (!exported || (node.declarationList.flags & ts.NodeFlags.Const) === 0 || !decl.initializer) return null
   const init = unwrapParens(decl.initializer)
-  if (!(ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init) || ts.isTemplateExpression(init) || ts.isBinaryExpression(init))) return null
+  const stringLike = ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init) || ts.isTemplateExpression(init)
+  if (!stringLike && !ts.isBinaryExpression(init)) return null
   const parts: string[] = []
   collectPatternText(init, consts, 0, parts)
   const text = parts.join('')

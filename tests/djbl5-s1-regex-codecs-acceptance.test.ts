@@ -82,7 +82,10 @@ describe('M3 / M4: REST 2xx message prose mints no denial', () => {
     assert.equal(status.outcome, 'denied')
     assert.equal(status.denialReason, 'code_403')
     // A non-status app error code with a message is opaque: `error`, never a denial.
-    assert.equal(rest.decodeErrorEnvelope({ code: 40001, message: 'denied' }, 'envelope').kind, 'opaque_error')
+    assert.equal(
+      rest.decodeErrorEnvelope({ code: 40001, message: 'denied' }, 'envelope').kind,
+      'opaque_error',
+    )
     // A whole-message table code is a denial reason the 401 / 403 partition reads back.
     const message = rest200({ error: true, message: 'Session expired' })
     assert.equal(message.denialReason, 'message:SESSION_EXPIRED')
@@ -109,7 +112,10 @@ describe('split modules keep one table, one token grammar, one multipart decoder
     const body = '--b1\r\nContent-Disposition: form-data; name="x"\r\n\r\n1\r\n--b1--\r\n'
     const env = multipart.decodeMultipartEnvelope('multipart/form-data; boundary=b1', body)
     assert.equal(env?.boundarySource, 'header')
-    assert.deepEqual(env?.parts.map(p => [p.name, p.rawBody]), [['x', '1']])
+    assert.deepEqual(
+      env?.parts.map(p => [p.name, p.rawBody]),
+      [['x', '1']],
+    )
   })
 })
 
@@ -119,7 +125,9 @@ describe('M5: semantic-regex gate closes laundering shapes', () => {
 
   test('single-letter classes and \\x / \\u escapes no longer split a semantic word', () => {
     assert.deepEqual(hits('export const R = /unauthori[z]ed|forbidd[e]n/\n'), ['NO-SEMANTIC-REGEX'])
-    assert.deepEqual(hits('export const R = /forbidd\\x65n|unauthori\\u007aed/\n'), ['NO-SEMANTIC-REGEX'])
+    assert.deepEqual(hits('export const R = /forbidd\\x65n|unauthori\\u007aed/\n'), [
+      'NO-SEMANTIC-REGEX',
+    ])
   })
 
   test('an UPPER_SNAKE code table outside the allowlist is a word-list matcher', () => {
@@ -129,7 +137,10 @@ describe('M5: semantic-regex gate closes laundering shapes', () => {
   })
 
   test('clean twin: the shipped codec grammar and allowlisted code table pass', () => {
-    assert.deepEqual(hits('export const NEXT_ACTION_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{2})?$/i\n'), [])
+    assert.deepEqual(
+      hits('export const NEXT_ACTION_ID_RE = /^[0-9a-f]{40}(?:[0-9a-f]{2})?$/i\n'),
+      [],
+    )
     for (const rel of ['core/http/auth-denial-codes.ts', 'core/http/wire-failure-token.ts']) {
       const source = readFileSync(resolve(ROOT, 'src/server', rel), 'utf8')
       assert.deepEqual(scanSemanticSource(source, { rel }).hits, [], rel)

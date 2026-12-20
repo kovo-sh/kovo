@@ -169,4 +169,3 @@ export function decodeMultipartEnvelope(
   }
   return { ...b, eol, preamble: body.slice(0, first), epilogue, parts }
 }
-

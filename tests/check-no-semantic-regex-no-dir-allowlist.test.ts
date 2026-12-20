@@ -136,19 +136,30 @@ const invariantsOf = (source: string, rel = 'core/http/new-matcher.ts') =>
 test('letter classes, escapes, and UPPER_SNAKE code tables are hits; wire grammar is not', () => {
   assert.deepEqual(invariantsOf(LETTER_CLASS_REGEX), ['NO-SEMANTIC-REGEX'])
   assert.deepEqual(invariantsOf('const R = /[Aa]dmin|[Oo]wner/\n'), ['NO-SEMANTIC-REGEX'])
-  assert.deepEqual(invariantsOf('const R = new RegExp("forbidd\\x65n|ses\\u0073ion")\n'), ['NO-SEMANTIC-REGEX'])
+  assert.deepEqual(invariantsOf('const R = new RegExp("forbidd\\x65n|ses\\u0073ion")\n'), [
+    'NO-SEMANTIC-REGEX',
+  ])
   assert.deepEqual(invariantsOf(CODE_TABLE), ['NO-SEMANTIC-WORDLIST-MATCHER'])
   assert.deepEqual(invariantsOf(WIRE_GRAMMAR), [])
   // Clean twin: the tagged code table inside its exact allowlisted file is exempt.
   assert.deepEqual(invariantsOf(CODE_TABLE, 'core/http/auth-denial-codes.ts'), [])
   // Clean twin: an UPPER_SNAKE table with no semantic vocabulary is no word list.
-  assert.deepEqual(invariantsOf('const T = { NOT_FOUND: 1, BAD_REQUEST: 2, PARSE_ERROR: 3, TIMEOUT: 4 }\n'), [])
+  assert.deepEqual(
+    invariantsOf('const T = { NOT_FOUND: 1, BAD_REQUEST: 2, PARSE_ERROR: 3, TIMEOUT: 4 }\n'),
+    [],
+  )
 })
 
 test('RegExp aliases / parens, any split delimiter, and exported regex-source strings are hits', () => {
-  assert.deepEqual(invariantsOf('const R = RegExp\nexport const X = new R("admin|owner")\n'), ['NO-SEMANTIC-REGEX'])
-  assert.deepEqual(invariantsOf('export const X = new (globalThis.RegExp)("tenant|workspace")\n'), ['NO-SEMANTIC-REGEX'])
-  assert.deepEqual(invariantsOf("export const W = 'admin/owner/tenant/role'.split('/')\n"), ['NO-SEMANTIC-WORDLIST-MATCHER'])
+  assert.deepEqual(invariantsOf('const R = RegExp\nexport const X = new R("admin|owner")\n'), [
+    'NO-SEMANTIC-REGEX',
+  ])
+  assert.deepEqual(invariantsOf('export const X = new (globalThis.RegExp)("tenant|workspace")\n'), [
+    'NO-SEMANTIC-REGEX',
+  ])
+  assert.deepEqual(invariantsOf("export const W = 'admin/owner/tenant/role'.split('/')\n"), [
+    'NO-SEMANTIC-WORDLIST-MATCHER',
+  ])
   assert.deepEqual(invariantsOf("export const SRC = 'admin|owner'\n"), ['NO-SEMANTIC-REGEX'])
   // Clean twins: prose (whitespace) and a non-exported or vocabulary-free alternation are not regex sources.
   assert.deepEqual(invariantsOf("export const MSG = 'Ask an admin | owner to grant access'\n"), [])
@@ -165,7 +176,10 @@ test('real process: letter-class regex and code table outside the allowlist fail
       const { status, output } = runGate(root)
       assert.equal(status, 1, output)
       assert.match(output, /src\/server\/core\/http\/new-matcher\.ts:\d+ \[NO-SEMANTIC-REGEX\]/)
-      assert.match(output, /src\/server\/protocol\/codecs\/new-codes\.ts:\d+ \[NO-SEMANTIC-WORDLIST-MATCHER\]/)
+      assert.match(
+        output,
+        /src\/server\/protocol\/codecs\/new-codes\.ts:\d+ \[NO-SEMANTIC-WORDLIST-MATCHER\]/,
+      )
     },
   )
   withFixtureRepo(
