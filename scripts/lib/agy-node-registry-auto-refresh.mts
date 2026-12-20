@@ -10,13 +10,15 @@
  *  - Gentle: every attempt (success or failure) stamps `agy-nodes.refresh-attempt.json`; no new attempt starts within
  *    AGY_REFRESH_COOLDOWN_MS of the last one, so probes never run per-minute even while refreshes keep failing.
  *  - Best effort: a failed or timed-out refresh reports AGY_REGISTRY_AUTO_REFRESH status=failed and placement reads
- *    the cached registry unchanged (refreshAgyNodes writes atomically, so a late finish never tears the file).
+ *    the cached registry unchanged. The timeout aborts the refresh (an aborted refresh never writes, so its late
+ *    finish cannot overwrite a newer refresh), and the lock stays held until the timed-out refresh settles.
  *  - Offline trigger (`refreshOfflineAgyNodes`, agy-session-start): a job-start live probe found a node the registry
  *    placed on offline. The registry is then factually wrong, so the refresh runs at once: no staleness threshold and
  *    no cooldown (single flight still holds). Self-limiting: once refreshed, the registry no longer places there.
  *
  * CLI (operator / real-process tests): `node scripts/lib/agy-node-registry-auto-refresh.mts [--json]`.
  */
+import { randomUUID } from 'node:crypto'
 import { readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { AGY_NODES_FILE, AGY_PROBE_TIMEOUT_MS, refreshAgyNodes } from './agy-node-registry.mts'
@@ -78,32 +80,45 @@ export function agyRegistryAgeMs(stateDir: string, nowMs: number): number | null
 
 const lockMtime = (path: string) => statSync(path, { throwIfNoEntry: false })?.mtimeMs ?? null
 
-function acquireLock(path: string, nowMs: number, staleMs: number): boolean {
+/** The lock body written on acquire (unique per holder), or null when a live holder keeps it. */
+function acquireLock(path: string, nowMs: number, staleMs: number): string | null {
+  const body = `${JSON.stringify({ pid: process.pid, at: new Date(nowMs).toISOString(), token: randomUUID() })}\n`
   for (const attempt of [0, 1]) {
     try {
-      writeFileSync(
-        path,
-        `${JSON.stringify({ pid: process.pid, at: new Date(nowMs).toISOString() })}\n`,
-        {
-          flag: 'wx',
-          mode: 0o600,
-        },
-      )
-      return true
+      writeFileSync(path, body, { flag: 'wx', mode: 0o600 })
+      return body
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt === 1) return false
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || attempt === 1) return null
       const at = readAt(path, 'at') ?? lockMtime(path) ?? nowMs // a just-released lock reads as live
-      if (nowMs - at < staleMs) return false // a live dispatch holds it: read the cache
+      if (nowMs - at < staleMs) return null // a live dispatch holds it: read the cache
       rmSync(path, { force: true }) // crashed holder: reclaim once
     }
   }
-  return false
+  return null
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+/**
+ * Release only our own lock: a holder whose lock was reclaimed as stale never deletes the reclaimer's lock.
+ * Runs detached from the caller, so an fs error is reported on stderr (the stale-lock reclaim still recovers it).
+ */
+function releaseLock(path: string, body: string): void {
+  try {
+    if (readFileSync(path, 'utf8') === body) rmSync(path, { force: true })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+    process.stderr.write(`[agy-node-registry] refresh lock release failed: ${(err as Error).message}\n`)
+  }
+}
+
+/** Race `p` against `ms`; on expiry abort `ctl` (the refresh then skips its write) and reject with the timeout. */
+function withTimeout<T>(p: Promise<T>, ms: number, ctl: AbortController): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms`)), ms)
+    timer = setTimeout(() => {
+      const err = new Error(`timed out after ${ms}ms`)
+      ctl.abort(err)
+      reject(err)
+    }, ms)
     timer.unref()
   })
   return Promise.race([p, expired]).finally(() => clearTimeout(timer))
@@ -120,7 +135,10 @@ export async function autoRefreshStaleAgyNodes(
   if (d.trigger === 'stale' && ageMs < agyRegistryStaleAfterMs(d.env))
     return { status: 'fresh', ageMs }
   const lockPath = join(stateDir, AGY_REFRESH_LOCK_FILE)
-  if (!acquireLock(lockPath, nowMs, 2 * d.timeoutMs)) return { status: 'in-flight', ageMs }
+  const lock = acquireLock(lockPath, nowMs, 2 * d.timeoutMs)
+  if (lock === null) return { status: 'in-flight', ageMs }
+  // The lock is released when the refresh itself settles, not when the caller stops waiting on a timeout.
+  let settled: Promise<unknown> = Promise.resolve()
   try {
     const attemptPath = join(stateDir, AGY_REFRESH_ATTEMPT_FILE)
     const last = readAt(attemptPath, 'attemptedAt')
@@ -133,13 +151,24 @@ export async function autoRefreshStaleAgyNodes(
         mode: 0o600,
       },
     )
-    const deps = { env: d.env, now: d.now, ...(d.execCmd ? { execCmd: d.execCmd } : {}) }
-    const records = await withTimeout(refreshAgyNodes(deps), d.timeoutMs)
+    const ctl = new AbortController()
+    const deps = {
+      env: d.env,
+      now: d.now,
+      signal: ctl.signal,
+      ...(d.execCmd ? { execCmd: d.execCmd } : {}),
+    }
+    const refresh = refreshAgyNodes(deps)
+    settled = refresh
+    const records = await withTimeout(refresh, d.timeoutMs, ctl)
     return { status: 'refreshed', ageMs, nodes: records.length }
   } catch (err) {
     return { status: 'failed', ageMs, error: (err as Error)?.message ?? String(err) }
   } finally {
-    rmSync(lockPath, { force: true })
+    void settled.then(
+      () => releaseLock(lockPath, lock),
+      () => releaseLock(lockPath, lock), // the refresh's own error was already reported (or superseded by the timeout)
+    )
   }
 }
 
