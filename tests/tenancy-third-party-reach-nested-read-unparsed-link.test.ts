@@ -127,6 +127,11 @@ const proberTextRequest = me('me_body', {
   requestBody: 'preview role [4]',
   ...body({ ok: true }),
 })
+/** R3-05 review: a duplicate-key response whose shadowed value carries the id (parsed `responseJson` keeps the other). */
+const proberDupKeyResponse = me('me_dup', {
+  responseJson: { name: 'auditor-a', role: 9 },
+  responseBody: '{"name":"auditor-a","role":4,"role":9}',
+})
 
 describe('pmr-8f2580029e5e: a nested grant-object read still links its id through unparsed evidence', () => {
   it('paired TP: a digit 4 only inside prober JSON prose / a timestamp still confirms (DJ-RG S1)', () => {
@@ -147,5 +152,9 @@ describe('pmr-8f2580029e5e: a nested grant-object read still links its id throug
   it('NC: the route id in a prober non-JSON request body keeps the prior-grant veto', () => {
     confirms('text-body hop alone', verdict([proberTextRequest]))
     vetoes('non-JSON request body', verdict([proberTextRequest, permsRead]))
+  })
+  it('NC: the route id shadowed by a duplicate key in a prober JSON response keeps the prior-grant veto', () => {
+    confirms('duplicate-key hop alone', verdict([proberDupKeyResponse]))
+    vetoes('duplicate-key response', verdict([proberDupKeyResponse, permsRead]))
   })
 })

@@ -502,8 +502,8 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
 
 /**
  * pmr-8f2580029e5e: the raw text `sideOf` holds but never parses into whole scalar leaves: every query / form key, every
- * request / response JSON object key, and a non-JSON request body or response (raw and percent-decoded). `null` when a
- * JSON key walk is too deep to enumerate (the caller links everything: fail closed).
+ * request / response JSON object key, a non-JSON request body, and a non-JSON or duplicate-key response (raw and
+ * percent-decoded). `null` when a JSON key walk is too deep to enumerate (the caller links everything: fail closed).
  */
 function unparsedTexts(exs: readonly OracleExchangeLike[], cv: ScopeCustody): string[] | null {
   const out: string[] = []
@@ -515,7 +515,12 @@ function unparsedTexts(exs: readonly OracleExchangeLike[], cv: ScopeCustody): st
     for (const node of [json, ex.responseJson])
       if (node !== undefined && keysOf(node, out) === null) return null
     const raw = [body.kind === 'wire' && json === undefined ? body.text : '']
-    if (ex.responseJson === undefined) raw.push(response ?? '')
+    // R3-05 review: a duplicate-key / invalid response shadows raw values its parsed `responseJson` never holds.
+    if (
+      ex.responseJson === undefined ||
+      (response && parseWireJsonText(response).kind !== 'unique')
+    )
+      raw.push(response ?? '')
     for (const t of raw) if (t) out.push(t, percentDecode(t))
   }
   return out
