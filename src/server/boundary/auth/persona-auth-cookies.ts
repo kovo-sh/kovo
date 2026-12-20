@@ -103,7 +103,8 @@ export function isExactAllowlistedOrigin(origin: string, allowlist: readonly str
   })
 }
 
-function cookieDomainAllowed(domain: string, allowlist: readonly string[]): boolean {
+/** Allowlist-host cookie scope of the credential profiles (an exact or parent-domain match of an allowlisted host). */
+export function cookieDomainInAllowlist(domain: string, allowlist: readonly string[]): boolean {
   return allowedHostnames(allowlist).some(allowed => cookieDomainMatchesHost(domain, allowed))
 }
 
@@ -122,7 +123,7 @@ export function buildImportedBundle(params: {
   const attachments: NonNullable<PersonaCredentialBundle['attachments']> = []
 
   let cookies = params.cookies.filter(cookie =>
-    cookieDomainAllowed(cookie.domain, params.allowlist),
+    cookieDomainInAllowlist(cookie.domain, params.allowlist),
   )
   if (
     !cookies.length &&

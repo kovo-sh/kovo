@@ -1186,7 +1186,7 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
 
   // 5a) Structural guard ensuring scripts/unwired-baseline.json never baselines security primitives.
   const FORBIDDEN_SECURITY_GUARD_PATTERNS: Array<{ label: string; re: RegExp }> = [
-    { label: 'auth-refresher guard', re: /(?:SessionRefresher|refreshBrowserSession|BrowserSessionProxyOrigin|BrowserSessionEgressPolicy)/i },
+    { label: 'auth-refresher guard', re: /(?:SessionRefresher|refreshBrowserSession|AuthOriginPolicy|AuthLoopbackProxy)/i },
     { label: 'provenance needle-builder guard', re: /(?:SecretNeedle|PersonaSecretNeedles|ScrubbableCookie|OriginsWithinProjectScope)/i },
     { label: 'provider inbound/outbound scrubber guard', re: /(?:sanitizeProvider(?:Stream|Value)|InboundProviderFrame|OutboundProviderRequest)/i },
     { label: 'approval-lease predicate guard', re: /(?:leaseAuthorizes|LeaseEligibility|HighRiskOrExternalMutation|ApprovalLease|authorizeStateChange)/i },
@@ -1198,8 +1198,8 @@ test('Check 5: R4-H-3 / R3-08 — security primitives are never unwired and are 
   // 5b) Authoritative security-guard live reachability set (merges R3-08 registry + R4 security primitives).
   const REQUIRED_PRODUCTION_REACHABLE: Array<{ file: string; symbol: string }> = [
     ...SECURITY_GUARD_ENTRY_REGISTRY.map(spec => ({ file: resolveCanonicalPath(spec.file, loadRepoMoveLedger(REPO_ROOT)), symbol: spec.symbol })),
-    { file: 'src/server/browser-session-auth.ts', symbol: 'evaluateBrowserSessionProxyOrigin' },
-    { file: 'src/server/browser-session-auth.ts', symbol: 'resolveBrowserSessionEgressPolicy' },
+    { file: 'src/server/boundary/auth/auth-origin-policy.ts', symbol: 'resolveAuthOriginPolicy' },
+    { file: 'src/server/boundary/auth/auth-origin-policy.ts', symbol: 'createAuthLoopbackProxy' },
     { file: 'src/server/approval-pattern.ts', symbol: 'isHighRiskOrExternalMutationPath' },
     { file: 'src/server/runtime/llm/provider-stream.ts', symbol: 'scrubOutboundProviderRequest' },
     { file: 'src/server/runtime/llm/provider-stream.ts', symbol: 'sanitizeProviderValue' },

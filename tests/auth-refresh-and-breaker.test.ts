@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { resolveRefreshVerifyPath } from '../src/server/boundary/auth/browser-session-auth-refresh.ts'
 import { BrowserSessionRefreshBlockedError } from '../src/server/boundary/auth/browser-session-auth-types.ts'
-import { mergeRefreshObservedHeaders } from '../src/server/boundary/auth/browser-session-headers.ts'
+import { mergeRefreshObservedHeaders } from '../src/server/boundary/auth/auth-wire-observer.ts'
 import { PersonaSessionPool } from '../src/server/boundary/auth/persona-auth-pool.ts'
 import {
   classifyAuthState,

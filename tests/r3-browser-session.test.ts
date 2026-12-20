@@ -1,5 +1,7 @@
 // @kernel @fixes R3-H-3
 import assert from 'node:assert/strict'
+import { cookieMatchesAllowedOrigins } from '../src/server/boundary/auth/auth-origin-policy.ts'
+import { egressVerdict, refreshPolicy, refreshProxy } from './helpers/auth-origin-policy-helpers.ts'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
@@ -9,13 +11,8 @@ import { test } from 'node:test'
 import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-aliases.ts'
 import {
   BrowserSessionRefreshBlockedError,
-  cookieMatchesAllowedOrigins,
-  createBrowserSessionProxy,
-  evaluateBrowserSessionProxyOrigin,
-  filterStorageStateForRefresh,
   formatChromiumSandboxLaunchError,
   isVerifyPathModifiedByRun,
-  resolveBrowserSessionEgressPolicy,
   startInteractiveLoginCapture,
 } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { buildChromiumLaunchArgs, buildPlaywrightChromiumLaunchOptions } from '../src/server/boundary/browser/launch.ts'
@@ -92,7 +89,7 @@ function makeMockBrowser(capture: {
 // ---------------------------------------------------------------------------
 
 test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins and allows only allowlist + explicit IdP origins', () => {
-  const policy = resolveBrowserSessionEgressPolicy({
+  const policy = refreshPolicy({
     targetUrl: new URL('https://app.northstar.example'),
     allowLocalLab: false,
     allowedOrigins: ['https://app.northstar.example', 'https://api.northstar.example'],
@@ -101,18 +98,18 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
 
   // Allowed: target origin, persona originAllowlist, and explicit approved IdP origin
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/dashboard')).allowed,
+    egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/dashboard')).allowed,
     true,
   )
   // First-party mutation admission is the custody manifest alone (no token-path regex): a POST to a
   // refresh-looking path is blocked until the operator's login capture proved that exact tuple minted a credential.
   const refreshUrl = new URL('https://api.northstar.example/v1/refresh')
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://api.northstar.example', 'POST', refreshUrl).allowed,
+    egressVerdict(policy, 'https://api.northstar.example', 'POST', refreshUrl).allowed,
     false,
     'no custody manifest: a first-party refresh-looking POST stays blocked',
   )
-  const manifestPolicy = resolveBrowserSessionEgressPolicy({
+  const manifestPolicy = refreshPolicy({
     targetUrl: new URL('https://app.northstar.example'),
     allowLocalLab: false,
     allowedOrigins: ['https://app.northstar.example', 'https://api.northstar.example'],
@@ -125,12 +122,12 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
     },
   })
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(manifestPolicy, 'https://api.northstar.example', 'POST', refreshUrl).allowed,
+    egressVerdict(manifestPolicy, 'https://api.northstar.example', 'POST', refreshUrl).allowed,
     true,
     'custody-manifest tuple admits the exact observed minter',
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(
+    egressVerdict(
       manifestPolicy,
       'https://api.northstar.example',
       'POST',
@@ -140,18 +137,18 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
     'custody manifest admits only exact tuples, not sibling token paths',
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://auth.idp.example', 'POST', new URL('https://auth.idp.example/oauth/token')).allowed,
+    egressVerdict(policy, 'https://auth.idp.example', 'POST', new URL('https://auth.idp.example/oauth/token')).allowed,
     true,
     'operator-approved IdP origin may accept token POSTs',
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://auth.idp.example', 'CONNECT', new URL('https://auth.idp.example')).allowed,
+    egressVerdict(policy, 'https://auth.idp.example', 'CONNECT', new URL('https://auth.idp.example')).allowed,
     true,
   )
 
   // Denied: arbitrary public HTTPS origins (even on GET, POST, or CONNECT!)
   for (const method of ['GET', 'POST', 'CONNECT']) {
-    const evilVerdict = evaluateBrowserSessionProxyOrigin(
+    const evilVerdict = egressVerdict(
       policy,
       'https://attacker.example',
       method,
@@ -159,7 +156,7 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
     )
     assert.equal(evilVerdict.allowed, false, `Arbitrary public HTTPS (${method}) must be denied`)
 
-    const unapprovedIdp = evaluateBrowserSessionProxyOrigin(
+    const unapprovedIdp = egressVerdict(
       policy,
       'https://accounts.google.com',
       method,
@@ -170,15 +167,15 @@ test('R3-H-3: browser-session proxy policy denies arbitrary public HTTPS origins
 
   // Denied: non-standard port on allowlisted host, plaintext HTTP, and non-HTTP schemes
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://app.northstar.example:8443', 'CONNECT', new URL('https://app.northstar.example:8443')).allowed,
+    egressVerdict(policy, 'https://app.northstar.example:8443', 'CONNECT', new URL('https://app.northstar.example:8443')).allowed,
     false,
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'http://app.northstar.example', 'GET', new URL('http://app.northstar.example/')).allowed,
+    egressVerdict(policy, 'http://app.northstar.example', 'GET', new URL('http://app.northstar.example/')).allowed,
     false,
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'file://', 'GET', new URL('file:///etc/passwd')).allowed,
+    egressVerdict(policy, 'file://', 'GET', new URL('file:///etc/passwd')).allowed,
     false,
   )
 })
@@ -191,7 +188,7 @@ test('R3-H-3: ScopePolicy intersects persona originAllowlist, admits ScopePolicy
     routeDenylist: ['/admin/delete-all'],
   }
 
-  const policy = resolveBrowserSessionEgressPolicy({
+  const policy = refreshPolicy({
     targetUrl: new URL('https://app.northstar.example'),
     allowLocalLab: false,
     // api.other.example is NOT in scopePolicy and must be excluded!
@@ -206,22 +203,22 @@ test('R3-H-3: ScopePolicy intersects persona originAllowlist, admits ScopePolicy
   assert.equal(policy.idpOrigins.has('https://extra-idp.example'), true)
 
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://api.other.example', 'GET', new URL('https://api.other.example/me')).allowed,
+    egressVerdict(policy, 'https://api.other.example', 'GET', new URL('https://api.other.example/me')).allowed,
     false,
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://sso.northstar-idp.example', 'CONNECT', new URL('https://sso.northstar-idp.example')).allowed,
+    egressVerdict(policy, 'https://sso.northstar-idp.example', 'CONNECT', new URL('https://sso.northstar-idp.example')).allowed,
     true,
   )
   assert.equal(
-    evaluateBrowserSessionProxyOrigin(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/admin/delete-all')).allowed,
+    egressVerdict(policy, 'https://app.northstar.example', 'GET', new URL('https://app.northstar.example/admin/delete-all')).allowed,
     false,
     'ScopePolicy routeDenylist must be enforced',
   )
 
   // Rejects targetOrigin outside ScopePolicy
   assert.throws(
-    () => resolveBrowserSessionEgressPolicy({
+    () => refreshPolicy({
       targetUrl: new URL('https://unrelated.example'),
       allowLocalLab: false,
       scopePolicy,
@@ -231,7 +228,7 @@ test('R3-H-3: ScopePolicy intersects persona originAllowlist, admits ScopePolicy
 
   // Rejects unsafe explicit idpOrigins (plaintext HTTP, metadata IP, loopback in public mode)
   assert.throws(
-    () => resolveBrowserSessionEgressPolicy({
+    () => refreshPolicy({
       targetUrl: new URL('https://app.northstar.example'),
       allowLocalLab: false,
       idpOrigins: ['http://idp.insecure.example'],
@@ -239,7 +236,7 @@ test('R3-H-3: ScopePolicy intersects persona originAllowlist, admits ScopePolicy
     /blocked for public projects/i,
   )
   assert.throws(
-    () => resolveBrowserSessionEgressPolicy({
+    () => refreshPolicy({
       targetUrl: new URL('https://app.northstar.example'),
       allowLocalLab: false,
       idpOrigins: ['https://169.254.169.254'],
@@ -265,7 +262,7 @@ test('R3-H-3: live createBrowserSessionProxy denies out-of-scope CONNECT and HTT
   const idpOrigin = await startStubServer('approved-idp')
   const blockedOrigin = await startStubServer('should-never-be-reached')
 
-  const proxy = await createBrowserSessionProxy({
+  const proxy = await refreshProxy({
     targetUrl: new URL(allowedOrigin),
     allowLocalLab: true,
     allowedOrigins: [allowedOrigin],
@@ -336,7 +333,7 @@ test('R3-H-3: live createBrowserSessionProxy denies out-of-scope CONNECT and HTT
   assert.equal(deniedPublicConnect, 403, 'CONNECT to arbitrary public HTTPS origin must be denied with 403')
 
   // Public-mode proxy also blocks arbitrary HTTPS CONNECT
-  const publicProxy = await createBrowserSessionProxy({
+  const publicProxy = await refreshProxy({
     targetUrl: new URL('https://app.northstar.example'),
     allowLocalLab: false,
     allowedOrigins: ['https://app.northstar.example'],
@@ -374,8 +371,13 @@ test('R3-H-3: live createBrowserSessionProxy denies out-of-scope CONNECT and HTT
 // 2. R3-H-3: Third-Party Cookie Filtering, serviceWorkers: 'block', Route/WS Guards, H-8 Isolation
 // ---------------------------------------------------------------------------
 
-test('R3-H-3: filterStorageStateForRefresh strips third-party cookies and out-of-scope localStorage unless explicitly opted in', () => {
+test('R3-H-3: headless_refresh filterStorageState strips third-party cookies and out-of-scope localStorage unless explicitly opted in', () => {
   const allowedOrigins = new Set(['https://app.northstar.example', 'https://auth.idp.example'])
+  const policy = refreshPolicy({
+    targetUrl: new URL('https://app.northstar.example'),
+    allowLocalLab: false,
+    idpOrigins: ['https://auth.idp.example'],
+  })
   const storageState: PlaywrightStorageState = {
     cookies: [
       { name: 'app_sid', value: 'v_app', domain: 'app.northstar.example', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' },
@@ -394,7 +396,7 @@ test('R3-H-3: filterStorageStateForRefresh strips third-party cookies and out-of
   }
 
   // Default: third-party cookies and out-of-scope localStorage stripped
-  const filtered = filterStorageStateForRefresh(storageState, { allowedOrigins })
+  const filtered = policy.filterStorageState(storageState)
   assert.deepEqual(
     filtered.storageState.cookies.map(c => c.name),
     ['app_sid', 'parent_sid', 'idp_client'],
@@ -407,12 +409,14 @@ test('R3-H-3: filterStorageStateForRefresh strips third-party cookies and out-of
   assert.equal(filtered.droppedOriginsCount, 1)
 
   // Public suffix rejection check directly
+  assert.equal(policy.cookieDomainAllowed('.com'), false)
+  assert.equal(policy.cookieDomainAllowed('.northstar.example'), true)
   assert.equal(cookieMatchesAllowedOrigins('.com', allowedOrigins), false)
   assert.equal(cookieMatchesAllowedOrigins('.co.uk', new Set(['https://app.example.co.uk'])), false)
   assert.equal(cookieMatchesAllowedOrigins('.github.io', new Set(['https://tenant.github.io'])), false)
 
   // Explicit opt-in preserves third-party cookies (still scoping localStorage origins)
-  const optedIn = filterStorageStateForRefresh(storageState, { allowedOrigins, allowThirdPartyCookies: true })
+  const optedIn = policy.filterStorageState(storageState, { allowThirdPartyCookies: true })
   assert.equal(optedIn.storageState.cookies.length, storageState.cookies.length)
   assert.equal(optedIn.droppedCookiesCount, 0)
   assert.deepEqual(

@@ -1,0 +1,294 @@
+/**
+ * DJ-BL3 Stream 4: the ONE auth origin policy (`resolveAuthOriginPolicy`) and the ONE auth wire observer
+ * (`createAuthWireObserver`) across all four `AuthEgressProfile`s.
+ *
+ * - variant_arm: in-scope target / IdP origins are admitted per profile, cookie-domain scope matches the canonical
+ *   scope, and the observer captures target headers + wire bearers on both `page.on('request')` and routed requests.
+ * - clean_twin_negative_control: cloud-metadata / private-IP / out-of-scope origins and forbidden methods are refused
+ *   with exact, profile-specific reasons; the observer drops CR/LF/NUL header values and, in exact-origin mode,
+ *   refuses headers of any non-persona origin.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { resolveAuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
+import type {
+  AuthEgressProfile,
+  AuthOriginPolicy,
+} from '../src/server/boundary/auth/auth-origin-policy.ts'
+import { createAuthWireObserver } from '../src/server/boundary/auth/auth-wire-observer.ts'
+import type { PlaywrightPageLike } from '../src/server/boundary/auth/browser-session-auth-types.ts'
+import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
+
+const APP = 'https://app-a.example'
+const API = 'https://api.app-a.example'
+const IDP = 'https://idp-b.example'
+const BEARER = 'Bearer s4_target_token_0123456789'
+
+const SCOPE: ScopePolicy = {
+  mode: 'staging_isolated',
+  targetOrigins: [APP, API],
+  authOrigins: [IDP],
+  routeDenylist: ['/admin/purge'],
+}
+
+function policyFor(profile: AuthEgressProfile): AuthOriginPolicy {
+  const browser = profile === 'interactive_capture' || profile === 'headless_refresh'
+  return resolveAuthOriginPolicy({
+    profile,
+    targetUrl: new URL(profile === 'form_login' ? `${APP}/login` : APP),
+    allowlist: browser ? [API] : [APP, API],
+    allowLocalLab: false,
+    idpOrigins: browser ? [IDP] : undefined,
+    scopePolicy: browser ? SCOPE : undefined,
+    custodyManifest: undefined,
+  })
+}
+
+const PROFILES: readonly AuthEgressProfile[] = [
+  'interactive_capture',
+  'headless_refresh',
+  'form_login',
+  'credential_fetch',
+]
+
+function egress(policy: AuthOriginPolicy, method: string, raw: string) {
+  const url = new URL(raw)
+  return policy.evaluateEgress({ origin: url.origin, method, url })
+}
+
+function refusal(policy: AuthOriginPolicy, method: string, raw: string): string {
+  const verdict = egress(policy, method, raw)
+  assert.equal(verdict.allowed, false, `${policy.profile} must refuse ${method} ${raw}`)
+  return verdict.allowed ? '' : verdict.reason
+}
+
+/** A minimal Playwright page whose `request` listeners the test drives directly. */
+function fakePage(): {
+  page: PlaywrightPageLike
+  request(url: string, headers: Record<string, string>): void
+} {
+  const listeners = new Map<string, Array<(...args: unknown[]) => void>>()
+  const page: PlaywrightPageLike = {
+    goto: async () => null,
+    waitForTimeout: async () => {},
+    url: () => APP,
+    mainFrame: () => 'main',
+    on: (event, listener) => {
+      listeners.set(event, [...(listeners.get(event) ?? []), listener])
+    },
+    close: async () => {},
+  }
+  return {
+    page,
+    request: (url, headers) => {
+      for (const listener of listeners.get('request') ?? []) {
+        listener({ url: () => url, headers: () => headers, isNavigationRequest: () => false })
+      }
+    },
+  }
+}
+
+describe('variant_arm: every auth profile admits its in-scope origins and captures target wire facts', () => {
+  test('in-scope target and IdP origins are admitted for all four profiles', () => {
+    for (const profile of PROFILES) {
+      const policy = policyFor(profile)
+      assert.equal(policy.profile, profile)
+      assert.deepEqual(
+        egress(policy, 'GET', `${APP}/dashboard`),
+        { allowed: true },
+        `${profile} target GET`,
+      )
+      assert.deepEqual(
+        egress(policy, 'GET', `${API}/v1/me`),
+        { allowed: true },
+        `${profile} allowlisted GET`,
+      )
+      assert.equal(
+        policy.cookieDomainAllowed('.app-a.example'),
+        true,
+        `${profile} target cookie domain`,
+      )
+      assert.equal(
+        policy.cookieDomainAllowed('.com'),
+        false,
+        `${profile} public-suffix cookie domain`,
+      )
+    }
+    // Approved IdP token endpoints accept POST in the browser profiles.
+    assert.deepEqual(egress(policyFor('headless_refresh'), 'POST', `${IDP}/oauth/token`), {
+      allowed: true,
+    })
+    assert.deepEqual(egress(policyFor('interactive_capture'), 'POST', `${IDP}/oauth/token`), {
+      allowed: true,
+    })
+    // Credential profiles admit the credential POST to the exact allowlisted origin.
+    assert.deepEqual(egress(policyFor('form_login'), 'POST', `${APP}/session`), { allowed: true })
+    assert.deepEqual(egress(policyFor('credential_fetch'), 'POST', `${APP}/api/login`), {
+      allowed: true,
+    })
+    // The interactive capture's www. sibling and operator grants are exact target origins.
+    const interactive = policyFor('interactive_capture')
+    assert.equal(interactive.isExactAllowlisted('https://www.app-a.example'), true)
+    const granted = interactive.withOperatorGrant('https://login-c.example')
+    assert.equal(granted.isExactAllowlisted('https://login-c.example'), true)
+    assert.equal(
+      interactive.isExactAllowlisted('https://login-c.example'),
+      false,
+      'grant never mutates the base',
+    )
+  })
+
+  test('the wire observer captures target headers and wire bearers on page.on and routed requests', () => {
+    const refresh = createAuthWireObserver({
+      policy: policyFor('headless_refresh'),
+      exactOriginHeadersOnly: true,
+      recordCustody: false,
+      onNavigationOrigin: undefined,
+    })
+    const { page, request } = fakePage()
+    refresh.attach(page)
+    request(`${APP}/dashboard`, { authorization: BEARER, 'x-csrf-token': 'csrf-a' })
+    const viaPage = refresh.snapshot()
+    assert.deepEqual(viaPage.headersByOrigin.get(APP), {
+      Authorization: BEARER,
+      'x-csrf-token': 'csrf-a',
+    })
+    assert.deepEqual(viaPage.flatHeaders, { Authorization: BEARER, 'x-csrf-token': 'csrf-a' })
+    assert.deepEqual(viaPage.wireBearers.get(APP), { Authorization: BEARER })
+
+    const form = createAuthWireObserver({
+      policy: policyFor('form_login'),
+      exactOriginHeadersOnly: false,
+      recordCustody: false,
+      onNavigationOrigin: undefined,
+    })
+    form.observeRouted({ url: () => `${API}/v1/me`, headers: () => ({ authorization: BEARER }) })
+    const viaRoute = form.snapshot()
+    assert.deepEqual(viaRoute.wireBearers.get(API), { Authorization: BEARER })
+    assert.deepEqual([...viaRoute.interceptedBearers], [BEARER.slice('Bearer '.length)])
+    assert.deepEqual([...viaRoute.requestOrigins], [API])
+  })
+})
+
+describe('clean_twin_negative_control: forbidden origins, methods, and header values fail closed', () => {
+  test('cloud metadata, private IPs, out-of-scope origins, and forbidden methods are refused per profile', () => {
+    const interactive = policyFor('interactive_capture')
+    assert.match(
+      refusal(interactive, 'GET', 'https://169.254.169.254/latest/meta-data/'),
+      /cloud metadata or link-local/,
+    )
+    assert.match(
+      refusal(interactive, 'GET', 'https://10.0.0.5/'),
+      /non-public IP addresses for public projects/,
+    )
+    assert.match(
+      refusal(interactive, 'GET', 'http://cdn-d.example/x.js'),
+      /refused plaintext HTTP origin/,
+    )
+    assert.match(
+      refusal(interactive, 'GET', `${APP}/admin/purge`),
+      /refused denylisted route "\/admin\/purge"/,
+    )
+    assert.equal(interactive.connectAllowed('10.0.0.5', 443), false)
+
+    const refresh = policyFor('headless_refresh')
+    assert.match(
+      refusal(refresh, 'GET', 'https://169.254.169.254/'),
+      /refused out-of-scope origin "https:\/\/169\.254\.169\.254"/,
+    )
+    assert.match(
+      refusal(refresh, 'GET', 'https://10.0.0.5/'),
+      /refused out-of-scope origin "https:\/\/10\.0\.0\.5"/,
+    )
+    assert.match(
+      refusal(refresh, 'CONNECT', 'https://evil-e.example'),
+      /not in persona allowlist or approved IdP origins/,
+    )
+    assert.match(
+      refusal(refresh, 'DELETE', `${APP}/api/projects/1`),
+      /blocked non-GET\/HEAD method "DELETE"/,
+    )
+    assert.match(
+      refusal(refresh, 'DELETE', `${IDP}/oauth/token`),
+      /blocked non-GET\/HEAD method "DELETE"/,
+    )
+    assert.match(
+      refusal(refresh, 'GET', `${APP}/admin/purge`),
+      /refused denylisted route "\/admin\/purge"/,
+    )
+    assert.equal(refresh.connectAllowed('evil-e.example', 443), false)
+    assert.throws(
+      () => refresh.withOperatorGrant('https://evil-e.example'),
+      /never widen at runtime/,
+    )
+
+    const form = policyFor('form_login')
+    assert.match(
+      refusal(form, 'GET', 'https://169.254.169.254/'),
+      /Form-login proxy denied out-of-scope origin/,
+    )
+    assert.match(
+      refusal(form, 'CONNECT', 'https://evil-e.example'),
+      /Form-login proxy denied CONNECT origin/,
+    )
+    assert.match(
+      refusal(form, 'GET', 'http://app-a.example/'),
+      /denied non-allowlisted HTTP origin/,
+    )
+    assert.match(
+      refusal(form, 'POST', 'https://cdn.app-a.example/upload'),
+      /denied out-of-scope origin/,
+    )
+
+    const fetchPolicy = policyFor('credential_fetch')
+    assert.equal(
+      refusal(fetchPolicy, 'GET', 'https://169.254.169.254/'),
+      'host 169.254.169.254 is outside the persona origin allowlist.',
+    )
+    assert.equal(
+      refusal(fetchPolicy, 'GET', 'https://10.0.0.5/'),
+      'host 10.0.0.5 is outside the persona origin allowlist.',
+    )
+    assert.equal(
+      refusal(fetchPolicy, 'POST', 'http://app-a.example/api/login'),
+      'must use HTTPS; credentials are never sent over plaintext HTTP.',
+    )
+    assert.equal(
+      refusal(fetchPolicy, 'POST', 'https://u:p@app-a.example/'),
+      'must not contain URL credentials.',
+    )
+
+    for (const profile of PROFILES) {
+      assert.equal(
+        policyFor(profile).cookieDomainAllowed('.evil-e.example'),
+        false,
+        `${profile} foreign cookie domain`,
+      )
+    }
+  })
+
+  test('the wire observer rejects CR/LF/NUL header values and cross-origin headers in exact-origin mode', async () => {
+    const observer = createAuthWireObserver({
+      policy: policyFor('headless_refresh'),
+      exactOriginHeadersOnly: true,
+      recordCustody: false,
+      onNavigationOrigin: undefined,
+    })
+    const { page, request } = fakePage()
+    observer.attach(page)
+    request(`${APP}/dashboard`, {
+      authorization: `${BEARER}\r\nX-Injected: 1`,
+      'x-csrf-token': 'csrf\0a',
+    })
+    // The IdP is egress-admitted for refresh, but its headers are never persona credentials.
+    request(`${IDP}/userinfo`, { authorization: BEARER })
+    const snap = observer.snapshot()
+    assert.equal(snap.headersByOrigin.size, 0)
+    assert.deepEqual(snap.flatHeaders, {})
+    assert.equal(snap.wireBearers.size, 0)
+    // The out-of-scope bearer is still scrub material, never a credential.
+    assert.deepEqual([...snap.interceptedBearers], [BEARER.slice('Bearer '.length)])
+    assert.deepEqual([...snap.requestOrigins].sort(), [APP, IDP].sort())
+    await assert.rejects(observer.settleCustody(), /without custody recording/)
+  })
+})

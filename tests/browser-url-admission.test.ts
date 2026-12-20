@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import {
   admitBrowserHttpUrl,
   validateAndNormalizeOriginEntry,
-} from '../src/server/boundary/auth/browser-session-auth-origins.ts'
+} from '../src/server/boundary/auth/auth-origin-policy.ts'
 
 const REFUSED: ReadonlyArray<readonly [string, boolean, RegExp]> = [
   ['not a url', true, /must be a valid HTTP\(S\) URL/],

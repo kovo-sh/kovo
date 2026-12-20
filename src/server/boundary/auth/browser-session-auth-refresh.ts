@@ -16,17 +16,15 @@ import {
 import type { PlaywrightStorageState } from '../custody/vault.ts'
 import type { BrowserLivenessCalibration } from '../custody/vault-types.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway.ts'
-import type {
-  createBrowserSessionProxy,
-  resolveBrowserSessionEgressPolicy,
-} from './browser-session-auth.ts'
+import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { buildPlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
-import {
-  filterStorageStateForRefresh,
-  isVerifyPathModifiedByRun,
-  livenessEvidenceOrigin,
-  admitBrowserHttpUrl,
-} from './browser-session-auth-origins.ts'
+import { admitBrowserHttpUrl, livenessEvidenceOrigin } from './auth-origin-policy.ts'
+import type {
+  AuthOriginPolicy,
+  AuthPolicyCell,
+  resolveAuthOriginPolicy,
+} from './auth-origin-policy.ts'
+import { createAuthWireObserver, mergeRefreshObservedHeaders } from './auth-wire-observer.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
   PlaywrightBrowserLike,
@@ -36,10 +34,6 @@ import type {
   RefreshedBrowserSession,
 } from './browser-session-auth-types.ts'
 import { BrowserSessionRefreshBlockedError } from './browser-session-auth-types.ts'
-import {
-  createTargetRequestObserver,
-  mergeRefreshObservedHeaders,
-} from './browser-session-headers.ts'
 import {
   createOrderedRefreshTeardown,
   normalizeRefreshAbortError,
@@ -52,11 +46,7 @@ import {
   SessionLivenessError,
   wireTruthStorageBearer,
 } from './session-liveness.ts'
-import {
-  assertBrowserSessionLive,
-  mainFrameNavigationResponse,
-  type BrowserDocumentResponse,
-} from './browser-session-auth-document.ts'
+import { assertBrowserSessionLive } from './browser-session-auth-document.ts'
 import { sanitizedOriginPath, sessionLivenessEvidence } from './session-liveness-refusal.ts'
 
 /** Both URLs are http(s) with the same `origin + pathname` (query and fragment ignored). */
@@ -78,11 +68,17 @@ function boundDocumentStatus(document: unknown, settledUrl: string): number | un
 
 /** Facade-owned strict egress/scope guards and tunables the unattended refresher routes through. */
 export interface BrowserSessionRefreshHost {
-  readonly resolveBrowserSessionEgressPolicy: typeof resolveBrowserSessionEgressPolicy
-  readonly createBrowserSessionProxy: typeof createBrowserSessionProxy
-  readonly installBrowserSessionContextGuards: (
+  readonly resolveAuthOriginPolicy: typeof resolveAuthOriginPolicy
+  readonly createAuthBrowserProxy: (
+    cell: AuthPolicyCell,
+    opts: {
+      readonly resolveHost: ((hostname: string) => Promise<string[]>) | undefined
+      readonly timeoutMs: number | undefined
+    },
+  ) => Promise<EgressLoopbackProxy>
+  readonly installAuthContextGuards: (
     context: PlaywrightContextLike,
-    egressPolicy: ReturnType<typeof resolveBrowserSessionEgressPolicy>,
+    cell: AuthPolicyCell,
   ) => Promise<void>
   readonly launchDefaultBrowserSessionChromium: (
     opts: BrowserSessionChromiumLaunchOptions,
@@ -129,9 +125,9 @@ export async function refreshBrowserSessionWith(
   options: RefreshBrowserSessionOptions,
 ): Promise<RefreshedBrowserSession> {
   const {
-    resolveBrowserSessionEgressPolicy,
-    createBrowserSessionProxy,
-    installBrowserSessionContextGuards,
+    resolveAuthOriginPolicy,
+    createAuthBrowserProxy,
+    installAuthContextGuards,
     launchDefaultBrowserSessionChromium,
     newRefreshBrowserContext,
     DEFAULT_REFRESH_SETTLE_MS,
@@ -190,29 +186,29 @@ export async function refreshBrowserSessionWith(
       ? [...new Set(options.originAllowlist)]
       : [targetUrl.origin]
 
-  const egressPolicy = resolveBrowserSessionEgressPolicy({
+  const egressPolicy: AuthOriginPolicy = resolveAuthOriginPolicy({
+    profile: 'headless_refresh',
     targetUrl,
     allowLocalLab,
-    allowedOrigins: originAllowlist,
+    allowlist: originAllowlist,
     idpOrigins: options.idpOrigins,
     scopePolicy: effectiveScopePolicy,
     custodyManifest: options.custodyManifest,
   })
+  const thirdParty = { allowThirdPartyCookies: options.allowThirdPartyCookies }
   const inputStorageState = normalizePlaywrightStorageState(options.storageState)
-  const { storageState: filteredInputStorageState } = filterStorageStateForRefresh(
+  const { storageState: filteredInputStorageState } = egressPolicy.filterStorageState(
     inputStorageState,
-    {
-      allowedOrigins: egressPolicy.allowedOrigins,
-      allowThirdPartyCookies: options.allowThirdPartyCookies,
-    },
+    thirdParty,
   )
-  // H-8 credential isolation: observe and extract target auth headers strictly on persona origins
+  // H-8 credential isolation: observe and extract target auth headers strictly on the exact persona origins
   // (never on external IdP origins).
-  const observedOrigins = new Set<string>(egressPolicy.personaOrigins)
-  const { observedHeaders, observedHeadersByOrigin, onRequest } = createTargetRequestObserver(
-    observedOrigins,
-    targetUrl.origin,
-  )
+  const observer = createAuthWireObserver({
+    policy: egressPolicy,
+    exactOriginHeadersOnly: true,
+    recordCustody: false,
+    onNavigationOrigin: undefined,
+  })
 
   let proxy: EgressLoopbackProxy | undefined
   let browser: PlaywrightBrowserLike | undefined
@@ -228,45 +224,33 @@ export async function refreshBrowserSessionWith(
   signal?.addEventListener('abort', onAbort, { once: true })
 
   try {
-    proxy = await createBrowserSessionProxy({
-      targetUrl,
-      allowLocalLab,
-      egressPolicy,
-      resolveHost: options.resolveHost,
-      timeoutMs,
-    })
+    const cell: AuthPolicyCell = { current: egressPolicy }
+    proxy = await createAuthBrowserProxy(cell, { resolveHost: options.resolveHost, timeoutMs })
     throwIfRefreshAborted(signal, 'during proxy setup')
     browser = await launch(buildPlaywrightChromiumLaunchOptions())
     throwIfRefreshAborted(signal, 'during browser launch')
     context = await newRefreshBrowserContext(browser, filteredInputStorageState, proxy)
     throwIfRefreshAborted(signal, 'during context setup')
-    await installBrowserSessionContextGuards(context, egressPolicy)
+    await installAuthContextGuards(context, cell)
     page = await context.newPage()
     throwIfRefreshAborted(signal, 'during page setup')
-    page.on?.('request', onRequest)
+    observer.attach(page)
     const verifyPage = page
     const tracksDocuments = Boolean(verifyPage.on && verifyPage.mainFrame)
-    let latestDocument: BrowserDocumentResponse | undefined
-    verifyPage.on?.('response', value => {
-      const document = mainFrameNavigationResponse(verifyPage, value)
-      if (document) latestDocument = document
-    })
-    let navigationEpoch = 0
-    verifyPage.on?.('framenavigated', frame => {
-      if (frame === verifyPage.mainFrame?.()) navigationEpoch += 1
-    })
+    const latestDocumentNow = () => observer.snapshot().latestDocument
+    const navigationEpochNow = () => observer.snapshot().navigationEpoch
 
     const navResponse = await page.goto(verifyUrl.href, {
       waitUntil: 'domcontentloaded',
       timeout: timeoutMs,
     })
-    const verifyEpoch = navigationEpoch
+    const verifyEpoch = navigationEpochNow()
     const landedUrl = page.url()
     // Attested only with main-frame document tracking: no newer document response replaced the verified one.
-    const isTrackedSameDocument = () => tracksDocuments && latestDocument === navResponse
+    const isTrackedSameDocument = () => tracksDocuments && latestDocumentNow() === navResponse
     const isSameDocument = () => !tracksDocuments || isTrackedSameDocument()
     const isNavigationCurrent = () =>
-      navigationEpoch === verifyEpoch && verifyPage.url() === landedUrl && isSameDocument()
+      navigationEpochNow() === verifyEpoch && verifyPage.url() === landedUrl && isSameDocument()
     throwIfRefreshAborted(signal, 'during navigation')
 
     // Wait briefly for networkidle + client-side JS SDK background token refresh (e.g. Clerk/Auth0/Supabase/NextAuth).
@@ -303,6 +287,7 @@ export async function refreshBrowserSessionWith(
     // Without main-frame document tracking the same document cannot be attested, so only an unchanged URL passes.
     const settledUrl = verifyPage.url()
     // Anchored on the verified document's own response URL (the tracked document IS `navResponse` here).
+    const latestDocument = latestDocumentNow()
     const sameDocumentHistoryUpdate =
       isTrackedSameDocument() &&
       latestDocument !== undefined &&
@@ -320,10 +305,14 @@ export async function refreshBrowserSessionWith(
       )
     }
     const normalizedFreshState = normalizePlaywrightStorageState(rawFreshState)
-    const { storageState: freshStorageState } = filterStorageStateForRefresh(normalizedFreshState, {
-      allowedOrigins: egressPolicy.allowedOrigins,
-      allowThirdPartyCookies: options.allowThirdPartyCookies,
-    })
+    const { storageState: freshStorageState } = egressPolicy.filterStorageState(
+      normalizedFreshState,
+      thirdParty,
+    )
+    const observed = observer.snapshot()
+    const observedHeadersByOrigin = Object.fromEntries(
+      [...observed.headersByOrigin].map(([origin, headers]) => [origin, { ...headers }]),
+    )
 
     // Merge newly observed headers over prior headers (fresh wins), per origin and flat.
     // Prior bearers already expired at `nowMs` and un-re-observed CSRF headers never shadow fresh storage tokens.
@@ -334,12 +323,12 @@ export async function refreshBrowserSessionWith(
         nowMs,
         priorObservedHeaders: options.priorObservedHeaders,
         priorObservedHeadersByOrigin: options.priorObservedHeadersByOrigin,
-        freshObservedHeaders: observedHeaders,
+        freshObservedHeaders: { ...observed.flatHeaders },
         freshObservedHeadersByOrigin: observedHeadersByOrigin,
         storageJwt: priorTargetHeaders =>
           wireTruthStorageBearer({
             targetOrigin: targetUrl.origin,
-            origins: observedOrigins,
+            origins: egressPolicy.personaOrigins,
             freshStorage: freshStorageState,
             priorStorage: filteredInputStorageState,
             freshHeaders: observedHeadersByOrigin[targetUrl.origin] ?? {},
@@ -407,4 +396,62 @@ export async function refreshBrowserSessionWith(
     signal?.removeEventListener('abort', onAbort)
     await teardown.close({ includeProxy: true })
   }
+}
+
+function normalizePathnameForMatch(pathname: string): string {
+  const trimmed = pathname.trim()
+  if (!trimmed || trimmed === '/') return '/'
+  return trimmed.endsWith('/') ? trimmed.slice(0, -1) : trimmed
+}
+
+/**
+ * R3-H-3: Check whether `verifyPath` on `targetOrigin` matches any path or URL known to have
+ * been modified by the active run (preventing automated JS refresh on stored-XSS / mutated routes).
+ */
+export function isVerifyPathModifiedByRun(
+  verifyPath: string,
+  targetOrigin: string,
+  modifiedPaths: readonly string[] | ReadonlySet<string>,
+): boolean {
+  if (modifiedPaths == null) {
+    throw new BrowserSessionRefreshBlockedError(
+      'Refusing automated browser session refresh: modifiedPaths is required.',
+      'VERIFY_PATH_MODIFIED',
+    )
+  }
+  const entries = Array.isArray(modifiedPaths) ? modifiedPaths : [...modifiedPaths]
+  if (entries.length === 0) return false
+  const canonicalVerify = canonicalPathAndQuery(verifyPath) ?? verifyPath
+  const verifyPathname = normalizePathnameForMatch(canonicalVerify.split('?', 1)[0] ?? '/')
+  const normalizedTargetOrigin = normalizeScopeOrigin(targetOrigin)
+
+  for (const rawEntry of entries) {
+    if (typeof rawEntry !== 'string') continue
+    const trimmed = rawEntry.trim()
+    if (!trimmed) continue
+    let candidatePath = trimmed
+    if (/^https?:\/\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed)
+        const entryOrigin = normalizeScopeOrigin(parsed.origin)
+        if (!entryOrigin || !normalizedTargetOrigin || entryOrigin !== normalizedTargetOrigin)
+          continue
+        candidatePath = `${parsed.pathname}${parsed.search}`
+      } catch {
+        continue
+      }
+    }
+    if (candidatePath.endsWith('/*') || candidatePath.endsWith('/**')) {
+      const prefix = normalizePathnameForMatch(candidatePath.replace(/\/\*+$/, ''))
+      if (prefix === '/' || verifyPathname === prefix || verifyPathname.startsWith(`${prefix}/`)) {
+        return true
+      }
+      continue
+    }
+    const canonicalEntry = canonicalPathAndQuery(candidatePath) ?? candidatePath
+    if (canonicalEntry === canonicalVerify) return true
+    const entryPathname = normalizePathnameForMatch(canonicalEntry.split('?', 1)[0] ?? '/')
+    if (entryPathname === verifyPathname) return true
+  }
+  return false
 }

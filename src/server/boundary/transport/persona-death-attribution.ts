@@ -25,7 +25,7 @@
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { setCookieLines } from '../../core/http/html-wire-codec.ts'
-import { parseSetCookie } from '../auth/persona-cookie-jar.ts'
+import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import { cookieSlotReaches } from '../../core/http/cookie-scope.ts'
 import { personaCredentialCarrier } from './persona-credential-carrier.ts'
 import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
@@ -100,7 +100,7 @@ export function sessionCookieEffect(
   const carried = carriedSessionCookies(persona, wire)
   let effect: SessionCookieEffect | null = null
   for (const line of lines) {
-    const parsed = parseSetCookie(line, requestUrl)
+    const parsed = cookieCodec.parseSetCookie(line, requestUrl)
     const sent = parsed ? carried.get(parsed.name) : undefined
     if (!parsed || sent === undefined) continue
     // A clear / rewrite touches only its own `(domain, path)` slot: one that does not reach this request (`Path=/admin`
