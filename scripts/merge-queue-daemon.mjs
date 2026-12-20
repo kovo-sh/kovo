@@ -65,6 +65,7 @@ import {
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isParkedTicket } from './lib/merge-status.mts'
+import { deleteBranchAt } from './lib/merge-infra-git.mts'
 import { firstE2lStatusLine, firstEnqueueToLand } from './lib/merge-train-first-enqueue.mts'
 import { groupPrecheckStatusLine, readGroupPrecheckStatus } from './lib/merge-train-group-precheck.mts'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -695,9 +696,15 @@ function cleanupMerged(opts, branch, containRef) {
     const rm = git(repo, ['worktree', 'remove', wt.path], { allowFail: true })
     if (!rm.ok) return { branch, ok: false, action: 'skipped', reason: `git worktree remove failed: ${rm.err.split('\n')[0]}` }
   }
-  // -D is safe here: containment in `containRef` was verified above (plain -d would compare against HEAD).
-  const del = git(repo, ['branch', '-D', branch], { allowFail: true })
-  if (!del.ok) return { branch, ok: false, action: 'worktree-removed', reason: `git branch -D failed: ${del.err.split('\n')[0]}` }
+  // CAS delete bound to the sha whose containment was verified above: a ref moved since then is kept, never dropped.
+  const del = deleteBranchAt(repo, branch, sha, process.env)
+  if (del.kind === 'moved') {
+    log(`cleanup kept ${branch}: ref moved from ${sha} to ${del.tip} after the containment check (CAS miss)`)
+    return { branch, ok: false, action: wt ? 'worktree-removed' : 'skipped', reason: `branch moved to ${del.tip.slice(0, 8)}` }
+  }
+  if (del.kind === 'infra_fault') {
+    return { branch, ok: false, action: wt ? 'worktree-removed' : 'skipped', reason: `infra_fault=${del.fault}: ${del.detail}` }
+  }
   return { branch, ok: true, action: wt ? 'worktree+branch-removed' : 'branch-removed', worktree: wt ? wt.path : null }
 }
 
