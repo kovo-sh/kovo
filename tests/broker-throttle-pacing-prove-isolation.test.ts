@@ -116,7 +116,7 @@ test('(b) the seam surfaces BrokerThrottled as BROKER_THROTTLED, never as BROKER
   const throttled = seamState(async () => {
     throw new BrokerThrottled(ORIGIN, 250, 'admission queue wait exceeded its budget')
   })
-  const { send } = createSeamSend(throttled, new Map(), () => {})
+  const { send } = createSeamSend(throttled, new Map(), () => {}, throttled.seam.v9Transport!)
   await assert.rejects(send('anonymous', { method: 'GET', url: `${ORIGIN}/x` }), (err: unknown) => {
     assert.ok(!(err instanceof SeamBrokerRefusal), 'a throttle is not a broker refusal')
     const t = brokerThrottleOf(err)
@@ -133,7 +133,7 @@ test('(b) the seam surfaces BrokerThrottled as BROKER_THROTTLED, never as BROKER
   const open = seamState(async () => {
     throw new BrokerCircuitOpen(ORIGIN, 'Observed 8 HTTP 502 responses within 30s.', 'sent')
   })
-  const hard = createSeamSend(open, new Map(), () => {})
+  const hard = createSeamSend(open, new Map(), () => {}, open.seam.v9Transport!)
   await assert.rejects(
     hard.send('anonymous', { method: 'GET', url: `${ORIGIN}/x` }),
     (err: unknown) => err instanceof SeamBrokerRefusal && err.error === 'BROKER_CIRCUIT_OPEN',

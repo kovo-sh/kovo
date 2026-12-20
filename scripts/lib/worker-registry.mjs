@@ -122,6 +122,12 @@ export function workerRegistryPath(env = process.env) {
   return join(resolveKovoStateDir(env), 'worker-registry.json')
 }
 
+/** Registry writes are off with `KOVO_WORKER_REGISTRY=0`, and hermetic under the test runner without KOVO_STATE_DIR. */
+export function workerRegistryEnabled(env = process.env) {
+  if (env.KOVO_WORKER_REGISTRY === '0') return false
+  return !(env.NODE_TEST_CONTEXT && !env.KOVO_STATE_DIR) // tests never touch the real registry
+}
+
 /** Map a dispatch exit code to a registry status. */
 export function registryExitStatus(exitCode, action) {
   if (action === 'oom') return 'oom'
@@ -160,13 +166,14 @@ const REGISTRY_LOCK = Object.freeze({
  * Atomically upsert `workers[key]` (after reconciling stale PIDs and pruning old entries). The whole
  * read-modify-write runs under the registry's exclusive lock, so concurrent dispatches never lose rows.
  * With `ownerPid`, a row now owned by a different live PID is left untouched and `null` is returned,
- * so a finishing process can never clobber another worker's row.
+ * so a finishing process can never clobber another worker's row. `replace` writes `patch` as the whole row (a
+ * new run under a reused key never inherits an earlier run's fields).
  */
 export function upsertWorkerRegistry(
   path,
   key,
   patch,
-  { now = Date.now(), isAlive, ownerPid } = {},
+  { now = Date.now(), isAlive, ownerPid, replace = false } = {},
 ) {
   return withFileLockSync(
     path,
@@ -174,7 +181,11 @@ export function upsertWorkerRegistry(
       const reg = reconcileRegistry(readJson(path), { now, ...(isAlive ? { isAlive } : {}) })
       const existing = reg.workers[key]
       if (ownerPid != null && existing?.pid != null && existing.pid !== ownerPid) return null
-      reg.workers[key] = { ...existing, ...patch, updatedAt: new Date(now).toISOString() }
+      reg.workers[key] = {
+        ...(replace ? {} : existing),
+        ...patch,
+        updatedAt: new Date(now).toISOString(),
+      }
       writeFileAtomic(path, `${JSON.stringify(reg, null, 2)}\n`)
       return reg.workers[key]
     },
@@ -212,8 +223,7 @@ export function registerWorkerStart(
   { env = process.env, stderr = process.stderr, spawnImpl = nodeSpawn, pid = process.pid } = {},
 ) {
   const { worktree, opts } = info
-  if (env.KOVO_WORKER_REGISTRY === '0') return null
-  if (env.NODE_TEST_CONTEXT && !env.KOVO_STATE_DIR) return null // hermetic: tests never touch the real registry
+  if (!workerRegistryEnabled(env)) return null
   try {
     const branch = gitOut(worktree, ['rev-parse', '--abbrev-ref', 'HEAD'])
     if (!branch) return null // not a git worktree: nothing a stream table could track

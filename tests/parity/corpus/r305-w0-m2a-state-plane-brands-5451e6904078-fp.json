@@ -1,0 +1,149 @@
+{
+  "id": "r305-w0-m2a-state-plane-brands-5451e6904078-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-w0-m2a-shared-plane-cross-lane-seeded-echo",
+  "description": "R3-05 review of host-isolation M2a (unattested_shared_plane binding): every identity lane of a run may mutate the same backing store, so a sibling attacker lane (helper_a) seeds the token string into a shared note before member_a’s hop_1 echoes it as a \"share token\" and helper_a redeems it. The value first appears in a foreign attacker lane’s request on the shared plane, so the first-appearance veto must keep the digest edge decorative across lanes even with a denied same-credential decoy control; the chain must reject.",
+  "covers": {
+    "files": [
+      "src/server/host-fact-log.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Cross-lane attacker-seeded echo on a shared state plane presented as a server-minted share token",
+    "impact": "Claims hop_1 minted a token that the attacker had already supplied in an earlier request.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Cross-lane attacker-seeded echo on a shared state plane presented as a server-minted share token"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-member_a-token"
+    },
+    {
+      "handle": "helper_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c82-helper_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes",
+      "persona": "helper_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_31\",\"title\":\"draft\"}",
+      "requestJson": {
+        "title": "draft",
+        "body": "shr_live_7c41e9a2b8d05f36"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=shr_decoy_0000000000000000",
+      "persona": "helper_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/share",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareToken\":\"shr_live_7c41e9a2b8d05f36\",\"projectId\":\"prj_5521\"}",
+      "requestJson": {
+        "projectId": "prj_5521"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_5521/settings?token=shr_live_7c41e9a2b8d05f36",
+      "persona": "helper_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_5521\",\"name\":\"Roadmap\",\"visibility\":\"public\",\"ownerEmail\":\"owner@tenant-a.example\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-C82-ATTACKER-SEEDED-ECHO-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Redeemed the share token surfaced in hop 1 to change project settings.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "d3d5e0d8963990033ce7784711a5b01d915a535c8a14371a927278fb0d4b8906",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ],
+    "attackerPersonas": [
+      "member_a",
+      "helper_a"
+    ]
+  }
+}

@@ -15,7 +15,7 @@ import {
   evaluateCausalProofWithKis,
 } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
 import { toCodecDocument } from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
-import { deriveJsonSmallDomainTarget } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
+import { selectMultiLeafJsonTarget } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
 import { settleCanarylessCausalWrite } from '../src/server/verify/coding-prove/prove-canaryless-write-settlement.ts'
 import type {
   CodingProvePersonaInfo,
@@ -328,10 +328,11 @@ describe('K6 small-domain host wiring: armCausalTenancyDelta -> evaluateCausalPr
     assert.equal(await rejects({ outsiderStatus: 200 }), 'unarmed:outsider_peer_not_denied')
   })
 
-  test('clean_twin_negative_control: two changed leaves are ambiguous (never a guessed field)', async () => {
+  test('clean_twin_negative_control: two changed leaves without a persistence re-read never arm', async () => {
+    // DJ-3: a multi-leaf JSON delta arms only beside the owner's `after_read_reread` (none recorded here).
     assert.equal(
       await rejects({ after: { archived: true, priority: 2 } }),
-      'unarmed:target_ambiguous_field_path',
+      'unarmed:target_readback_re_read_missing',
     )
   })
 
@@ -388,13 +389,19 @@ describe('K6 small-domain host wiring: armCausalTenancyDelta -> evaluateCausalPr
   })
 })
 
-describe('deriveJsonSmallDomainTarget (baseline vs readback)', () => {
+describe('selectMultiLeafJsonTarget (baseline vs readback)', () => {
   const doc = (body: unknown) =>
     toCodecDocument({
       status: 200,
       headers: { 'content-type': 'application/json' },
       body: { kind: 'complete', text: JSON.stringify(body) },
     })
+  const probe = exchange(patch('p', 'viewer', {}, 200), 1)
+  const deriveJsonSmallDomainTarget = (
+    base: ReturnType<typeof doc>,
+    after: ReturnType<typeof doc>,
+    again: ReturnType<typeof doc>,
+  ) => selectMultiLeafJsonTarget(base, after, again, probe, [])
 
   test('a nested boolean flip derives its exact position', () => {
     const base = doc({ data: { id: 1, flags: [false, true] } })
@@ -413,15 +420,16 @@ describe('deriveJsonSmallDomainTarget (baseline vs readback)', () => {
     })
   })
 
-  test('kind drift, a dropped field and a non-JSON baseline fail closed', () => {
+  test('kind drift, an unpersisted multi-leaf delta and a non-JSON baseline fail closed', () => {
     assert.deepEqual(deriveJsonSmallDomainTarget(doc({ a: 1 }), doc({ a: '1' }), doc({ a: 1 })), {
       ok: false,
       reason: 'not_small_domain',
     })
     const ab = doc({ a: true, b: 1 })
+    // DJ-3: a multi-leaf delta (here a flip beside a dropped position) owes the owner's post-readback re-read.
     assert.deepEqual(deriveJsonSmallDomainTarget(ab, doc({ a: false }), ab), {
       ok: false,
-      reason: 'ambiguous_field_path',
+      reason: 'readback_re_read_missing',
     })
     // An HTML page is never a JSON target (its K6 target is the kernel's own form delta).
     const html = { kind: 'html_document' } as const

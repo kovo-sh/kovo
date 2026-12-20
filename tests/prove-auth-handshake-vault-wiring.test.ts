@@ -179,7 +179,7 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
     },
   } as unknown as V9Option7ExecutionSeam
   const st = { runId, seam, counters, refusals: new Map(), visited: new Set<string>(), bump }
-  const { proveSend } = createSeamSend(st as never, new Map([['alice', null]]), () => {})
+  const { proveSend } = createSeamSend(st as never, new Map([['alice', null]]), () => {}, v9Transport)
   const kernel = createSeamKernelPort(
     st,
     proveSend,
