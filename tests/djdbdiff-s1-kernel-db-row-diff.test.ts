@@ -873,6 +873,10 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
       prior: [wire(ACTOR, 'PATCH', TARGET, 200, { exported: false })],
     })
     assert.equal(wrote.confirmed, true)
+    // A served join of the row is another operation on it (a grant), never the run's own re-probe.
+    const joined = settle({ ...flipped, planted: true, prior: [wire(ACTOR, 'POST', `${TARGET}/join`, 200)] })
+    assert.equal(joined.confirmed, false)
+    assert.equal(miss(joined).reason, 'db_row_diff_actor_prior_write')
   })
 
   test('G3: the actor reaching the row under a case-variant id or through a list body vetoes it', () => {
@@ -894,11 +898,12 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     assert.equal(settle({ ...flipped, planted: true, prior: [list([OWN_PK])] }).confirmed, true)
   })
 
-  test('G3: a served actor write to another object that names the row in its body or response vetoes it', () => {
+  test('G3: a served actor write to another object vetoes it, whether or not it names the row', () => {
     const vetoed = (prior: Raw): void => {
       const r = settle({ ...flipped, planted: true, prior: [prior] })
       assert.equal(r.confirmed, false)
-      assert.equal(miss(r).reason, 'causal_prior_grant_unproven:actor_reads_row')
+      assert.equal(r.ok || r.rejectCode, 'causal_boundary_uncontrolled')
+      assert.equal(miss(r).reason, 'db_row_diff_actor_prior_write')
     }
     // Accepting a pre-run share: the write's target is another object, the row rides only in its request body.
     vetoed(wire(ACTOR, 'POST', '/api/invitations/accept', 200, { record: PK.toUpperCase() }))
@@ -910,9 +915,8 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
         link: `</api/records/${PK}>; rel="related"`,
       },
     })
-    // Negative control: the same write shapes naming only the actor's own row never reach the judged row.
-    const own = wire(ACTOR, 'POST', '/api/invitations/accept', 200, { record: OWN_PK })
-    assert.equal(settle({ ...flipped, planted: true, prior: [own] }).confirmed, true)
+    // A join whose wire names neither the row nor its owner still may have granted the actor the row.
+    vetoed(wire(ACTOR, 'POST', '/api/invitations/accept', 200, { record: OWN_PK }))
   })
 
   test('G3: a structurally identical planted-row premise, or one over a foreign parent, is unattested', () => {
@@ -958,6 +962,68 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     const r = settle({ ...flipped, planted: true, prior: [tenantless] })
     assert.equal(r.confirmed, false)
     assert.equal(miss(r).reason, 'db_row_diff_victim_wire_write')
+  })
+})
+
+describe('DJ-DBDIFF P0: an earlier served actor write vetoes the bracket (follow / join / self-enroll)', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED } } as const
+  const GONE = { target: { s2: 'absent', s3: 'absent' } } as const
+  /** A self-enroll write naming neither the judged row, its owner, nor the owner tenant. */
+  const join = (status: number): Raw => wire(ACTOR, 'POST', '/api/relations/join', status, { kind: 'member' })
+  const priorWrite = (r: ReturnType<typeof settle>): void => {
+    assert.equal(r.confirmed, false)
+    assert.equal(r.ok || r.rejectCode, 'causal_boundary_uncontrolled')
+    assert.equal(miss(r).reason, 'db_row_diff_actor_prior_write')
+  }
+  /** The calibration slot cites `calibrate` (any wire) around principal_a's own row, before the bracket. */
+  const smuggled = (calibrate: Raw): Pick<Scenario, 'calibration' | 'timeline'> => ({
+    calibration: { actorPk: OWN_PK, pre: BASE, post: BASE },
+    timeline: probe => [
+      snap('calPre'),
+      ex('calibrate', calibrate),
+      snap('calPost'),
+      ...DEFAULT_TIMELINE(probe),
+    ],
+  })
+
+  test('clean twin: a served prior-run actor write on an unrelated path rejects, attested or not', () => {
+    const { req, bracket } = scenario({ ...flipped, planted: true, prior: [join(200)] })
+    const r = stage(req, bracket, KEY)
+    assert.equal(r.confirmed || r.reasonCode, 'db_row_diff_actor_prior_write')
+    priorWrite(settle({ ...flipped, planted: true, prior: [join(200)] }))
+    priorWrite(settle({ ...flipped, prior: [join(200)] }))
+  })
+
+  test('clean twin: a join smuggled into the calibration slot never exempts a delete or typed_intent credit', () => {
+    const del = wire(ACTOR, 'DELETE', TARGET, 204)
+    priorWrite(settle({ probe: del, ...GONE, planted: true, ...smuggled(join(200)) }))
+    const relink = { probe: relinkProbe(200), target: { s2: RELINKED, s3: RELINKED } }
+    priorWrite(settle({ ...relink, planted: true, ...smuggled(join(200)) }))
+    // The probe's own operation on the actor's row whose request also carries the judged row's key is no calibration.
+    const linking = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { assignee_id: ASSIGNEE_1, ref: PK })
+    priorWrite(settle({ ...relink, planted: true, ...smuggled(linking) }))
+  })
+
+  test('paired TP: a refused write, a safe read, a credential-free login and a later write never veto', () => {
+    assert.equal(vulnerable({ ...flipped, prior: [join(403)] }).confirmed, true)
+    assert.equal(vulnerable({ ...flipped, prior: [wire(ACTOR, 'GET', OWN_TARGET, 200)] }).confirmed, true)
+    assert.equal(vulnerable({ ...flipped, prior: [wire(null, 'POST', '/api/session', 200, {})] }).confirmed, true)
+    const later = vulnerable({
+      ...flipped,
+      timeline: probe => [...DEFAULT_TIMELINE(probe), ex('later', join(200))],
+    })
+    assert.equal(later.confirmed, true)
+  })
+
+  test('paired TP: a sound same-operation own-row calibration is exempt for every credit kind', () => {
+    const after: Cells = { ...BASE, amount: ['signed_int', '250'] }
+    assert.equal(vulnerable(calibratedPatch({ amount: 250 }, after)).confirmed, true)
+    const del = wire(ACTOR, 'DELETE', TARGET, 204)
+    const calDel = wire(ACTOR, 'DELETE', OWN_TARGET, 204)
+    assert.equal(vulnerable({ probe: del, ...GONE, ...smuggled(calDel) }).confirmed, true)
+    const relink = { probe: relinkProbe(200), target: { s2: RELINKED, s3: RELINKED } }
+    const calRelink = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { assignee_id: ASSIGNEE_1 })
+    assert.equal(vulnerable({ ...relink, ...smuggled(calRelink) }).confirmed, true)
   })
 })
 

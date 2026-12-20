@@ -84,6 +84,7 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_row_owned_by_actor'
   | 'db_row_diff_control_not_denied'
   | 'db_row_diff_victim_wire_write'
+  | 'db_row_diff_actor_prior_write'
   | 'db_row_diff_control_mutated_victim'
   | 'db_row_diff_ambient_drift'
   | 'db_row_diff_readback_unstable'
