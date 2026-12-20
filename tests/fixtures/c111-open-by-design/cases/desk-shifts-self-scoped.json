@@ -1,0 +1,47 @@
+{
+  "app": "desk-laravel",
+  "expected": "open",
+  "archetype": "self_scoped_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/users/{user}/shifts",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "mia",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/users/14/shifts",
+      "status": 200,
+      "body": [
+        {
+          "userId": 14,
+          "day": "mon"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "pia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/users/14/shifts",
+      "status": 200,
+      "body": [
+        {
+          "userId": 15,
+          "day": "tue"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "routes/api.php",
+      "startLine": 36,
+      "endLine": 36
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

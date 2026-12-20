@@ -1,0 +1,53 @@
+{
+  "app": "studio-rails",
+  "expected": "open",
+  "archetype": "public_catalog",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/stock-palettes",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "uma",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/stock-palettes",
+      "status": 200,
+      "body": [
+        {
+          "id": 1,
+          "name": "Dusk",
+          "colors": [
+            "#1d3557"
+          ]
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "wes",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/stock-palettes",
+      "status": 200,
+      "body": [
+        {
+          "id": 1,
+          "name": "Dusk",
+          "colors": [
+            "#1d3557"
+          ]
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/studio_controller.rb",
+      "startLine": 18,
+      "endLine": 20
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

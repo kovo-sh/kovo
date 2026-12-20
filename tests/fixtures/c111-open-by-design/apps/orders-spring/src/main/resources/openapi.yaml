@@ -1,0 +1,12 @@
+openapi: 3.0.3
+info:
+  title: Orders API
+  version: 3.0.0
+paths:
+  /api/promotions:
+    get:
+      summary: Active promotions
+      x-roles: [ADMIN]
+  /api/shipping-methods:
+    get:
+      summary: Shipping methods

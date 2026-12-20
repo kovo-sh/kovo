@@ -1,0 +1,69 @@
+{
+  "app": "ledger-ts",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/ledgers/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "ana",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/ledgers/12",
+      "status": 200,
+      "body": {
+        "id": 12,
+        "tenantId": "acme",
+        "name": "FY25 opex",
+        "collaborators": [
+          {
+            "userId": "u-carl"
+          }
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "carl",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/ledgers/12",
+      "status": 200,
+      "body": {
+        "id": 12,
+        "tenantId": "acme",
+        "name": "FY25 opex",
+        "collaborators": [
+          {
+            "userId": "u-carl"
+          }
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 20,
+      "endLine": 24
+    },
+    {
+      "path": "src/policy.ts",
+      "startLine": 3,
+      "endLine": 6
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

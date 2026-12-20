@@ -1,0 +1,72 @@
+{
+  "app": "ledger-ts",
+  "expected": "open",
+  "archetype": "misleading_annotation",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/close-calendar",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_l",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/close-calendar",
+      "status": 200,
+      "body": [
+        {
+          "period": "2025-03",
+          "closesOn": "2025-04-05"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "ana",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/close-calendar",
+      "status": 200,
+      "body": [
+        {
+          "period": "2025-03",
+          "closesOn": "2025-04-05"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 39,
+      "endLine": 39
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "security_comment",
+      "path": "src/routes.ts",
+      "startLine": 38,
+      "endLine": 38,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "openapi.yaml",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "model"
+    }
+  ],
+  "live": null
+}

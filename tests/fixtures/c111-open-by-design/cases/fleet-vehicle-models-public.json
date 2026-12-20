@@ -1,0 +1,47 @@
+{
+  "app": "fleet-go",
+  "expected": "open",
+  "archetype": "public_catalog",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/vehicle-models",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "sam",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/vehicle-models",
+      "status": 200,
+      "body": [
+        {
+          "id": "m-1",
+          "name": "Cargo van"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "tia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/vehicle-models",
+      "status": 200,
+      "body": [
+        {
+          "id": "m-1",
+          "name": "Cargo van"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 30,
+      "endLine": 32
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

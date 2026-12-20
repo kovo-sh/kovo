@@ -1,0 +1,13 @@
+openapi: 3.0.3
+info:
+  title: Ledger API
+  version: 2.1.0
+paths:
+  /api/close-calendar:
+    get:
+      summary: Period-close calendar
+      x-roles: [admin]
+  /api/tax-rates:
+    get:
+      summary: Published tax rates
+      x-roles: [admin, accountant]

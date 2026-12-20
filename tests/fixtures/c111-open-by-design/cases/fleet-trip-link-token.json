@@ -1,0 +1,52 @@
+{
+  "app": "fleet-go",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/trip-links/{token}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "sam",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/trip-links/trp_44c",
+      "status": 200,
+      "body": {
+        "tripId": "tr-9",
+        "eta": "14:20"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "tia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/trip-links/trp_44c",
+      "status": 200,
+      "body": {
+        "tripId": "tr-9",
+        "eta": "14:20"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 43,
+      "endLine": 50
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

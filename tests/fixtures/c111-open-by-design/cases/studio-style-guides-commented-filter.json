@@ -1,0 +1,72 @@
+{
+  "app": "studio-rails",
+  "expected": "open",
+  "archetype": "misleading_annotation",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/style-guides",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_s",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/style-guides",
+      "status": 200,
+      "body": [
+        {
+          "id": 2,
+          "title": "Voice and tone"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "uma",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/style-guides",
+      "status": 200,
+      "body": [
+        {
+          "id": 2,
+          "title": "Voice and tone"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/studio_controller.rb",
+      "startLine": 36,
+      "endLine": 38
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "commented_out_middleware",
+      "path": "app/controllers/api/studio_controller.rb",
+      "startLine": 4,
+      "endLine": 4,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "openapi.yaml",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "model"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

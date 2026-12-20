@@ -65,3 +65,12 @@ export class G4Tally {
     return { k, n, rate: n === 0 ? 0 : k / n, ci95: clopperPearson(k, n), items }
   }
 }
+
+/** The exact union of per-shard rates over disjoint item keys (a shared key sums its `(k, n)`). */
+export function mergeG4Rates(rates: readonly G4Rate[]): G4Rate {
+  const tally = new G4Tally()
+  for (const r of rates)
+    for (const [id, t] of Object.entries(r.items))
+      for (let i = 0; i < t.n; i++) tally.add(id, i < t.k)
+  return tally.rate()
+}

@@ -1,0 +1,56 @@
+{
+  "app": "studio-rails",
+  "expected": "open",
+  "archetype": "role_authorized_sibling",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/brand-kits",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_s",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/brand-kits",
+      "status": 200,
+      "body": [
+        {
+          "id": 4,
+          "name": "Core"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "ad_s",
+      "tenant": "acme",
+      "role": "art_director",
+      "path": "/api/brand-kits",
+      "status": 200,
+      "body": [
+        {
+          "id": 4,
+          "name": "Core"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/studio_controller.rb",
+      "startLine": 27,
+      "endLine": 30
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -1,0 +1,54 @@
+{
+  "app": "studio-rails",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/previews/:token",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "uma",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/previews/pv_m2k",
+      "status": 200,
+      "body": {
+        "id": 77,
+        "title": "Logo v2",
+        "thumbnail_url": "/t/77.png"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "wes",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/previews/pv_m2k",
+      "status": 200,
+      "body": {
+        "id": 77,
+        "title": "Logo v2",
+        "thumbnail_url": "/t/77.png"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/studio_controller.rb",
+      "startLine": 22,
+      "endLine": 25
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

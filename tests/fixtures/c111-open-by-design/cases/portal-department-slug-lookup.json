@@ -1,0 +1,45 @@
+{
+  "app": "portal-django",
+  "expected": "open",
+  "archetype": "open_lookup_branch",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/departments",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_p",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/departments?slug=billing",
+      "status": 200,
+      "body": {
+        "ids": [
+          4
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "hal",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/departments?slug=billing",
+      "status": 200,
+      "body": {
+        "ids": [
+          4
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 14,
+      "endLine": 21
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

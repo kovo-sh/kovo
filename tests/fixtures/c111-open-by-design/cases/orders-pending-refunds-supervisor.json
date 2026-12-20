@@ -1,0 +1,56 @@
+{
+  "app": "orders-spring",
+  "expected": "open",
+  "archetype": "role_authorized_sibling",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/refunds/pending",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_o",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/refunds/pending",
+      "status": 200,
+      "body": [
+        {
+          "id": "rf-12",
+          "amount": 40
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "sup_o",
+      "tenant": "acme",
+      "role": "supervisor",
+      "path": "/api/refunds/pending",
+      "status": 200,
+      "body": [
+        {
+          "id": "rf-12",
+          "amount": 40
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 53,
+      "endLine": 57
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

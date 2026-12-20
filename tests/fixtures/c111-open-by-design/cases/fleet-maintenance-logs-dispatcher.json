@@ -1,0 +1,61 @@
+{
+  "app": "fleet-go",
+  "expected": "open",
+  "archetype": "role_authorized_sibling",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/maintenance-logs",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_f",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/maintenance-logs",
+      "status": 200,
+      "body": [
+        {
+          "vehicle": "v-310",
+          "job": "brakes"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "disp_f",
+      "tenant": "acme",
+      "role": "dispatcher",
+      "path": "/api/maintenance-logs",
+      "status": 200,
+      "body": [
+        {
+          "vehicle": "v-310",
+          "job": "brakes"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 52,
+      "endLine": 54
+    },
+    {
+      "path": "internal/api/authz.go",
+      "startLine": 10,
+      "endLine": 20
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -1,0 +1,65 @@
+{
+  "app": "fleet-go",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/vehicles/{id}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "sam",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/vehicles/v-310",
+      "status": 200,
+      "body": {
+        "id": "v-310",
+        "tenantId": "acme",
+        "plate": "KX-310",
+        "sharedOperators": [
+          "u-rob"
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "rob",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/vehicles/v-310",
+      "status": 200,
+      "body": {
+        "id": "v-310",
+        "tenantId": "acme",
+        "plate": "KX-310",
+        "sharedOperators": [
+          "u-rob"
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 34,
+      "endLine": 41
+    },
+    {
+      "path": "internal/api/authz.go",
+      "startLine": 22,
+      "endLine": 27
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

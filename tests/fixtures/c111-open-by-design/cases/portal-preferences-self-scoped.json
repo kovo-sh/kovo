@@ -1,0 +1,43 @@
+{
+  "app": "portal-django",
+  "expected": "open",
+  "archetype": "self_scoped_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/accounts/<int:account_id>/preferences",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "hal",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/accounts/31/preferences",
+      "status": 200,
+      "body": {
+        "accountId": 31,
+        "locale": "en"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ivy",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/accounts/31/preferences",
+      "status": 200,
+      "body": {
+        "accountId": 32,
+        "locale": "de"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 51,
+      "endLine": 52
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

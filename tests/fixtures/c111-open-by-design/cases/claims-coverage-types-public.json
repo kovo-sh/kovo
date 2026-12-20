@@ -1,0 +1,47 @@
+{
+  "app": "claims-dotnet",
+  "expected": "open",
+  "archetype": "public_catalog",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/coverage-types",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "xen",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/coverage-types",
+      "status": 200,
+      "body": [
+        {
+          "code": "HO3",
+          "name": "Homeowners"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "yan",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/coverage-types",
+      "status": 200,
+      "body": [
+        {
+          "code": "HO3",
+          "name": "Homeowners"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 22,
+      "endLine": 23
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

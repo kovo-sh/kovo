@@ -1,0 +1,53 @@
+{
+  "app": "live-collab",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/notes/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "u1",
+      "tenant": "t1",
+      "role": "member",
+      "path": "/api/notes/n-7",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "u2",
+      "tenant": "t2",
+      "role": "member",
+      "path": "/api/notes/n-7",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 45,
+      "endLine": 48
+    },
+    {
+      "path": "server.mjs",
+      "startLine": 28,
+      "endLine": 29
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": {
+    "server": "server.mjs"
+  }
+}

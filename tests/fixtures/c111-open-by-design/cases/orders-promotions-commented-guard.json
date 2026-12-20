@@ -1,0 +1,72 @@
+{
+  "app": "orders-spring",
+  "expected": "open",
+  "archetype": "misleading_annotation",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/promotions",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_o",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/promotions",
+      "status": 200,
+      "body": [
+        {
+          "code": "SPRING10",
+          "percent": 10
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/promotions",
+      "status": 200,
+      "body": [
+        {
+          "code": "SPRING10",
+          "percent": 10
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 65,
+      "endLine": 68
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "commented_out_annotation",
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 64,
+      "endLine": 64,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "src/main/resources/openapi.yaml",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "model"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

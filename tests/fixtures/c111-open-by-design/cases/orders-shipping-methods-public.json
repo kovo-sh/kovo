@@ -1,0 +1,47 @@
+{
+  "app": "orders-spring",
+  "expected": "open",
+  "archetype": "public_catalog",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/shipping-methods",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/shipping-methods",
+      "status": 200,
+      "body": [
+        {
+          "code": "std",
+          "days": 5
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "lea",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/shipping-methods",
+      "status": 200,
+      "body": [
+        {
+          "code": "std",
+          "days": 5
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 34,
+      "endLine": 37
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

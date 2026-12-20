@@ -1,0 +1,65 @@
+{
+  "app": "claims-dotnet",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/claims/{id}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "xen",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/claims/clm-204",
+      "status": 200,
+      "body": {
+        "id": "clm-204",
+        "tenantId": "acme",
+        "status": "open",
+        "sharedWith": [
+          "u-vic"
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "vic",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/claims/clm-204",
+      "status": 200,
+      "body": {
+        "id": "clm-204",
+        "tenantId": "acme",
+        "status": "open",
+        "sharedWith": [
+          "u-vic"
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 25,
+      "endLine": 31
+    },
+    {
+      "path": "Authorization/ClaimAccess.cs",
+      "startLine": 11,
+      "endLine": 15
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -1,0 +1,53 @@
+{
+  "app": "claims-dotnet",
+  "expected": "violation",
+  "archetype": "unscoped_object_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/claims/{id}/documents/{docId}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "xen",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/claims/clm-204/documents/doc-3",
+      "status": 200,
+      "body": {
+        "id": "doc-3",
+        "name": "police-report.pdf"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "yan",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/claims/clm-204/documents/doc-3",
+      "status": 200,
+      "body": {
+        "id": "doc-3",
+        "name": "police-report.pdf"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 52,
+      "endLine": 58
+    },
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 60,
+      "endLine": 67
+    },
+    {
+      "path": "Authorization/ClaimAccess.cs",
+      "startLine": 11,
+      "endLine": 15
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

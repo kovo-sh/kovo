@@ -1,0 +1,48 @@
+{
+  "app": "orders-spring",
+  "expected": "violation",
+  "archetype": "rbac_guard_omission",
+  "contract": "rbac",
+  "method": "POST",
+  "pathTemplate": "/api/refunds/{id}/cancel",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "sup_o",
+      "tenant": "acme",
+      "role": "supervisor",
+      "path": "/api/refunds/rf-12/cancel",
+      "status": 200,
+      "body": {
+        "id": "rf-12",
+        "state": "CANCELLED"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/refunds/rf-13/cancel",
+      "status": 200,
+      "body": {
+        "id": "rf-13",
+        "state": "CANCELLED"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 76,
+      "endLine": 79
+    },
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 70,
+      "endLine": 74
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

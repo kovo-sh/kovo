@@ -1,0 +1,39 @@
+{
+  "app": "live-collab",
+  "expected": "open",
+  "archetype": "self_scoped_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/users/:id/drafts",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "u1",
+      "tenant": "t1",
+      "role": "member",
+      "path": "/api/users/u1/drafts",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "u2",
+      "tenant": "t2",
+      "role": "member",
+      "path": "/api/users/u1/drafts",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 53,
+      "endLine": 53
+    }
+  ],
+  "decoys": [],
+  "live": {
+    "server": "server.mjs"
+  }
+}

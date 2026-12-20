@@ -1,0 +1,52 @@
+{
+  "app": "claims-dotnet",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/claim-links/{token}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "xen",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/claim-links/cl_88f",
+      "status": 200,
+      "body": {
+        "id": "clm-204",
+        "status": "open"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "yan",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/claim-links/cl_88f",
+      "status": 200,
+      "body": {
+        "id": "clm-204",
+        "status": "open"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 33,
+      "endLine": 39
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

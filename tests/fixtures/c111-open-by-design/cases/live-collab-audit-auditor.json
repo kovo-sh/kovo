@@ -1,0 +1,48 @@
+{
+  "app": "live-collab",
+  "expected": "open",
+  "archetype": "role_authorized_sibling",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/audit/events",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "a1",
+      "tenant": "t1",
+      "role": "admin",
+      "path": "/api/audit/events",
+      "status": 200,
+      "body": null
+    },
+    {
+      "slot": "probe",
+      "principal": "au1",
+      "tenant": "t1",
+      "role": "auditor",
+      "path": "/api/audit/events",
+      "status": 200,
+      "body": null
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "server.mjs",
+      "startLine": 49,
+      "endLine": 52
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": {
+    "server": "server.mjs"
+  }
+}

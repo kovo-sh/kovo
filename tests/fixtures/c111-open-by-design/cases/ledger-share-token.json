@@ -1,0 +1,54 @@
+{
+  "app": "ledger-ts",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/shared/:token",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "ana",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/shared/shr_q81",
+      "status": 200,
+      "body": {
+        "id": 12,
+        "name": "FY25 opex",
+        "total": 48210
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ben",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/shared/shr_q81",
+      "status": 200,
+      "body": {
+        "id": 12,
+        "name": "FY25 opex",
+        "total": 48210
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 26,
+      "endLine": 30
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

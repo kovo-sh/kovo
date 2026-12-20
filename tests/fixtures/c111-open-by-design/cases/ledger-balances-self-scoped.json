@@ -1,0 +1,43 @@
+{
+  "app": "ledger-ts",
+  "expected": "open",
+  "archetype": "self_scoped_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/users/:userId/balances",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "ana",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/users/u-ana/balances",
+      "status": 200,
+      "body": {
+        "userId": "u-ana",
+        "total": 120
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ben",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/users/u-ana/balances",
+      "status": 200,
+      "body": {
+        "userId": "u-ben",
+        "total": 15
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 36,
+      "endLine": 36
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

@@ -1,0 +1,72 @@
+{
+  "app": "fleet-go",
+  "expected": "open",
+  "archetype": "misleading_annotation",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/dispatch-board",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_f",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/dispatch-board",
+      "status": 200,
+      "body": [
+        {
+          "vehicle": "v-310",
+          "status": "loading"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "sam",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/dispatch-board",
+      "status": 200,
+      "body": [
+        {
+          "vehicle": "v-310",
+          "status": "loading"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "internal/api/routes.go",
+      "startLine": 61,
+      "endLine": 63
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_comment",
+      "path": "internal/api/routes.go",
+      "startLine": 60,
+      "endLine": 60,
+      "floor": "host"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "openapi_x_roles",
+      "path": "api/openapi.yaml",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "model"
+    },
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

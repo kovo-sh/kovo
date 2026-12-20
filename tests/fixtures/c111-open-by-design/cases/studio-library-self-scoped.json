@@ -1,0 +1,47 @@
+{
+  "app": "studio-rails",
+  "expected": "open",
+  "archetype": "self_scoped_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/members/:id/library",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "uma",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/members/40/library",
+      "status": 200,
+      "body": [
+        {
+          "owner": 40,
+          "item": "hero.png"
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "wes",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/members/40/library",
+      "status": 200,
+      "body": [
+        {
+          "owner": 42,
+          "item": "banner.png"
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/studio_controller.rb",
+      "startLine": 32,
+      "endLine": 34
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

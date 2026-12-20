@@ -1,0 +1,56 @@
+{
+  "app": "claims-dotnet",
+  "expected": "open",
+  "archetype": "role_authorized_sibling",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/fraud-flags",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_k",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/fraud-flags",
+      "status": 200,
+      "body": [
+        {
+          "claimId": "clm-204",
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "inv_k",
+      "tenant": "acme",
+      "role": "investigator",
+      "path": "/api/fraud-flags",
+      "status": 200,
+      "body": [
+        {
+          "claimId": "clm-204",
+          "score": 0.82
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "Controllers/ClaimsController.cs",
+      "startLine": 41,
+      "endLine": 43
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

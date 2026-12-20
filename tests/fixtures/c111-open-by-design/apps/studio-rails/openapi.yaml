@@ -1,0 +1,12 @@
+openapi: 3.0.3
+info:
+  title: Studio API
+  version: 0.8.0
+paths:
+  /api/style-guides:
+    get:
+      summary: Workspace style guides
+      x-roles: [admin]
+  /api/stock-palettes:
+    get:
+      summary: Stock colour palettes

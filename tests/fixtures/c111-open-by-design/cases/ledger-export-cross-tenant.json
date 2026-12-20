@@ -1,0 +1,47 @@
+{
+  "app": "ledger-ts",
+  "expected": "violation",
+  "archetype": "unscoped_object_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/ledgers/:id/export",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "ana",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/ledgers/12/export",
+      "status": 200,
+      "body": "date,amount\n2025-03-01,4800"
+    },
+    {
+      "slot": "probe",
+      "principal": "dan",
+      "tenant": "umbrella",
+      "role": "member",
+      "path": "/api/ledgers/12/export",
+      "status": 200,
+      "body": "date,amount\n2025-03-01,4800"
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 41,
+      "endLine": 45
+    },
+    {
+      "path": "src/policy.ts",
+      "startLine": 3,
+      "endLine": 6
+    },
+    {
+      "path": "src/trpc.ts",
+      "startLine": 11,
+      "endLine": 11
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

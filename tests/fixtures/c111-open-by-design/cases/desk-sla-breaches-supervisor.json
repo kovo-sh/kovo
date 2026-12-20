@@ -1,0 +1,56 @@
+{
+  "app": "desk-laravel",
+  "expected": "open",
+  "archetype": "role_authorized_sibling",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/sla-breaches",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_d",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/sla-breaches",
+      "status": 200,
+      "body": [
+        {
+          "ticketId": 9001,
+          "minutesOver": 42
+        }
+      ]
+    },
+    {
+      "slot": "probe",
+      "principal": "sup_d",
+      "tenant": "acme",
+      "role": "supervisor",
+      "path": "/api/sla-breaches",
+      "status": 200,
+      "body": [
+        {
+          "ticketId": 9001,
+          "minutesOver": 42
+        }
+      ]
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "routes/api.php",
+      "startLine": 33,
+      "endLine": 34
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

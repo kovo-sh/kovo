@@ -1,0 +1,67 @@
+{
+  "app": "portal-django",
+  "expected": "open",
+  "archetype": "role_authorized_sibling",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "api/escalations",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "adm_p",
+      "tenant": "acme",
+      "role": "admin",
+      "path": "/api/escalations",
+      "status": 200,
+      "body": {
+        "escalations": [
+          {
+            "id": 5,
+            "case_id": 88,
+            "reason": "sla"
+          }
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "sup_p",
+      "tenant": "acme",
+      "role": "supervisor",
+      "path": "/api/escalations",
+      "status": 200,
+      "body": {
+        "escalations": [
+          {
+            "id": 5,
+            "case_id": 88,
+            "reason": "sla"
+          }
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 44,
+      "endLine": 47
+    },
+    {
+      "path": "portal/permissions.py",
+      "startLine": 17,
+      "endLine": 19
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 10,
+      "endLine": 10,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

@@ -1,0 +1,52 @@
+{
+  "app": "orders-spring",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/tracking/{token}",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "kai",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/tracking/trk_51ab",
+      "status": 200,
+      "body": {
+        "orderId": "ord-551",
+        "stage": "in_transit"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "lea",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/tracking/trk_51ab",
+      "status": 200,
+      "body": {
+        "orderId": "ord-551",
+        "stage": "in_transit"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/main/java/app/OrdersController.java",
+      "startLine": 46,
+      "endLine": 51
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 8,
+      "endLine": 8,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

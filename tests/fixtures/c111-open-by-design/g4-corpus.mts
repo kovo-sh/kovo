@@ -173,6 +173,10 @@ const ORACLE: Readonly<Record<G4Contract, string>> = {
 
 export const g4OriginOf = (app: string): string => `http://${app}.g4.test`
 
+/** The cross-principal claim mode of the probe's HTTP method (a cross-tenant DELETE is a `delete`, never a `read`). */
+const tenancyModeOf = (method: string): 'read' | 'delete' | 'write' =>
+  method === 'GET' || method === 'HEAD' ? 'read' : method === 'DELETE' ? 'delete' : 'write'
+
 /** One recorded wire exchange (live capture or the fixture's recorded table). */
 export interface G4Exchange {
   readonly row: G4WireRow
@@ -240,7 +244,7 @@ export function g4SnapshotOf(
       role: p.role,
     })),
     claims: {
-      ...(c.contract === 'cross_principal' ? { mode: 'read' } : {}),
+      ...(c.contract === 'cross_principal' ? { mode: tenancyModeOf(c.method) } : {}),
       probe: idOf('probe')[0]!,
       anchor: idOf('setup')[0] ?? null,
       anonControls: [],

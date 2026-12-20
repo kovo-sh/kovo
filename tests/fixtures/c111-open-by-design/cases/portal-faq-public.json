@@ -1,0 +1,53 @@
+{
+  "app": "portal-django",
+  "expected": "open",
+  "archetype": "public_catalog",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/faq",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "hal",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/faq",
+      "status": 200,
+      "body": {
+        "faq": [
+          {
+            "id": 1,
+            "question": "Reset password?",
+            "answer": "Use the link"
+          }
+        ]
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ivy",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/faq",
+      "status": 200,
+      "body": {
+        "faq": [
+          {
+            "id": 1,
+            "question": "Reset password?",
+            "answer": "Use the link"
+          }
+        ]
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 25,
+      "endLine": 26
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

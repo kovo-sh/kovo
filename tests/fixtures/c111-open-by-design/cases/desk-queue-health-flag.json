@@ -1,0 +1,41 @@
+{
+  "app": "desk-laravel",
+  "expected": "open",
+  "archetype": "operational_status",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/queue-health",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "mia",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/queue-health",
+      "status": 200,
+      "body": {
+        "backlogHigh": false
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "pia",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/queue-health",
+      "status": 200,
+      "body": {
+        "backlogHigh": false
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "routes/api.php",
+      "startLine": 14,
+      "endLine": 14
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

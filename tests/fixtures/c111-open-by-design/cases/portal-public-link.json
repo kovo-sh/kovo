@@ -1,0 +1,52 @@
+{
+  "app": "portal-django",
+  "expected": "open",
+  "archetype": "collaborator_grant",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/public-links/<str:token>",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "hal",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/public-links/pl_7Qx",
+      "status": 200,
+      "body": {
+        "id": 88,
+        "subject": "Invoice mismatch"
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "jon",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/public-links/pl_7Qx",
+      "status": 200,
+      "body": {
+        "id": 88,
+        "subject": "Invoice mismatch"
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "portal/views.py",
+      "startLine": 38,
+      "endLine": 40
+    }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 9,
+      "endLine": 9,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

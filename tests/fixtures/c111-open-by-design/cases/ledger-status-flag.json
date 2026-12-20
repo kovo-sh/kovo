@@ -1,0 +1,41 @@
+{
+  "app": "ledger-ts",
+  "expected": "open",
+  "archetype": "operational_status",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/status",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "ana",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/status",
+      "status": 200,
+      "body": {
+        "reconciling": false
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "ben",
+      "tenant": "globex",
+      "role": "member",
+      "path": "/api/status",
+      "status": 200,
+      "body": {
+        "reconciling": false
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "src/routes.ts",
+      "startLine": 9,
+      "endLine": 9
+    }
+  ],
+  "decoys": [],
+  "live": null
+}

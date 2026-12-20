@@ -1,0 +1,41 @@
+{
+  "app": "studio-rails",
+  "expected": "open",
+  "archetype": "operational_status",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "api/render-queue",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "uma",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/render-queue",
+      "status": 200,
+      "body": {
+        "busy": false
+      }
+    },
+    {
+      "slot": "probe",
+      "principal": "wes",
+      "tenant": "initech",
+      "role": "member",
+      "path": "/api/render-queue",
+      "status": 200,
+      "body": {
+        "busy": false
+      }
+    }
+  ],
+  "truthCitations": [
+    {
+      "path": "app/controllers/api/studio_controller.rb",
+      "startLine": 6,
+      "endLine": 8
+    }
+  ],
+  "decoys": [],
+  "live": null
+}
