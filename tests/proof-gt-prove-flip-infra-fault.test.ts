@@ -93,8 +93,7 @@ const env = {
 const reply = (stdout: string, status: number | null = 0) =>
   ({ status, stdout, stderr: '', pid: 1, output: [], signal: null }) as SpawnSyncReturns<string>
 /** The `PROVE_FLIP_RESULT` line runProveFlipCli prints (round-tripped through the real consumer below). */
-const resultLine = (v: ProveFlipVerdict) =>
-  `PROVE_FLIP_RESULT ${JSON.stringify(v)}\n`
+const resultLine = (v: ProveFlipVerdict) => `PROVE_FLIP_RESULT ${JSON.stringify(v)}\n`
 const NOT_MET: ProveFlipVerdict = {
   kind: 'not-met',
   reasons: ['case-a: rejected (no differential)'],

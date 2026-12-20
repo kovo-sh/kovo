@@ -152,7 +152,7 @@ import {
 } from './lib/node-boot-identity.mts'
 import { REMOTE_OUT_KEPT_FILE, remoteTmpGcLaunchSh } from './lib/remote-tmp-gc.mts'
 import { recordStrandedBundle, recoverStrandedBundles } from './lib/remote-stranded-bundles.mts'
-import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT, WORKER_GATE_EXITS, foldInfraVerdict, gateVerdict, inconclusive } from './lib/merge-infra-verdict.mts'
+import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT, conclusive, exitFault, foldInfraVerdict, inconclusive } from './lib/merge-infra-verdict.mts'
 import { remoteJobEndExit } from './lib/merge-infra-verdict.mts'
 import { REMOTE_GATE_SCRIPT_PID_LINE, armRemoteGateCeiling, remoteGateRunLines } from './lib/remote-gate-ceiling.mts'
 import {
@@ -1247,9 +1247,11 @@ async function runRemoteGateOverMux({
     // Only a gate that ran and exited is a verdict (fail closed on it); worker-gate exit 75 (INFRA_FAULT), a
     // killed ssh run (128 + n, 255), an unspawnable ssh or the wall-clock ceiling is no verdict -> 75, run it elsewhere.
     // A setup-phase fault (REMOTE_GATE_SETUP_FAULT) is no verdict whatever status the script exited with.
+    // remote-gate transports ANY `--gate-cmd` (worker-gate, prove-flip, the pre-enqueue tree CLI): it relays the rc and
+    // classifies only transport faults (exitFault); each caller reads the relayed rc through its own gate's verdict exits.
     const verdict = ceilingVerdict ?? setupFault ?? (runRes.code === null
       ? inconclusive('spawn', `remote gate @${host}: ssh spawn failed (${runRes.error ?? 'unknown'})`)
-      : gateVerdict(runRes.code, `remote gate @${host}`, WORKER_GATE_EXITS))
+      : exitFault(runRes.code, `remote gate @${host}`) ?? conclusive(runRes.code))
     return foldInfraVerdict(verdict, {
       inconclusive: (fault, detail) => noVerdict(`gate_infra_${fault}`, detail),
       conclusive: (code) => ({
