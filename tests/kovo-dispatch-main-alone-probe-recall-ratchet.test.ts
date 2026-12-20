@@ -25,8 +25,8 @@ const git = (cwd: string, ...args: string[]) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
 }
 
-/** A tsc-clean main (fake compiler) with a passing Proof-GT replay and a gauntlet smoke stub exiting `smokeExit`. */
-function probe(name: string, smokeExit: number): MainAloneVerdict {
+/** A tsc-clean main (fake compiler) with a passing Proof-GT replay and a Tier 2 replay stub exiting `ratchetExit`. */
+function probe(name: string, ratchetExit: number): MainAloneVerdict {
   const repo = join(root, name)
   const write = (rel: string, text: string) => {
     mkdirSync(dirname(join(repo, rel)), { recursive: true })
@@ -40,10 +40,9 @@ function probe(name: string, smokeExit: number): MainAloneVerdict {
     JSON.stringify({ files: ['src/server/verify/confirm-member.ts'] }),
   )
   write('scripts/proof-gt-replay.mts', 'process.exit(0)\n')
-  write('scripts/eval-tier2-judged-replay.mts', 'process.exit(0)\n')
   write(
-    'scripts/flash-gauntlet.mts',
-    `process.stdout.write('twin_inconclusive case-1: listen EMFILE 127.0.0.1\\n'); process.exit(${smokeExit})\n`,
+    'scripts/eval-tier2-judged-replay.mts',
+    `process.stdout.write('replay setup: open EMFILE\\n'); process.exit(${ratchetExit})\n`,
   )
   git(repo, 'init', '-q', '-b', 'main')
   git(repo, 'add', '-A', '-f')
