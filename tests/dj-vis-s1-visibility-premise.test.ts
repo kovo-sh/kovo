@@ -542,7 +542,10 @@ test('DJ-VIS live causal order: an in-round item refusal after the probe never r
     tenant: TENANT,
   }
   // The refusal witness lies after the probe, so the visibility leg has no witness to pair at all.
-  assert.equal(resolveLiveVisibilityItemCollectionPremise(live).unresolved, 'visibility_no_not_found_witness')
+  assert.equal(
+    resolveLiveVisibilityItemCollectionPremise(live).unresolved,
+    'visibility_no_not_found_witness',
+  )
   assert.equal(resolveLiveDynamicRolePremise(live).premise, null)
 })
 
