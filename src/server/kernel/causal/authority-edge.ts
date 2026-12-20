@@ -24,10 +24,13 @@
  *     request that presented nothing the probe did not and set no cookie. It still answers the `inert_safe_read` wire rules.
  *   - `refused_sessionless_read` (in-window only, W1.7): a credential-less read the composer judged a clean
  *     `client_rejection` (see {@link ReadSafety}; never a widened `clean_refusal`). Same wire rules.
+ *   - `refused_outsider_read` (in-window only, W1.8 b): the same refused safe read by a third tenant (`outsider`) that
+ *     set no cookie. Same wire rules, `authority_outsider_linked` included.
  *   - `prior_round_setup_twin` (pre-anchor only, W1.7, before the debt filter): a `2xx` by the anchor's own owner persona
  *     that `view.bind`s the anchor on origin, operation and request plane, has the anchor's exact request target slots,
- *     and whose readable request differs from the anchor's only in host-minted values: an earlier round's copy of the
- *     settling setup grants nothing the anchor does not. Same wire rules.
+ *     and whose readable request differs from the anchor's only in host-minted values plus (W1.8 c) at most one
+ *     high-entropy host-format canary (an earlier round's own canary need not sit in this run's mint ledger): an
+ *     earlier round's copy of the settling setup grants nothing the anchor does not. Same wire rules.
  *   - `residual_heuristic_debt` (pre-anchor only; see the debt note below).
  *
  * Exactly these. There is no post-grant denial discharge (`G < C < P`: a control refused after a grant and before the
@@ -37,8 +40,9 @@
  * `_NO_OFF_WIRE_DISCHARGE` fails `tsc` if either kind is ever added.
  *
  * Residual Heuristic (Debt): `ResidualGrantFilter` carries the legacy word-based `isEffectiveGrant` verdict that the
- * adapter computes. It only ever reaches a candidate that surely completed before the anchor was sent, never one inside
- * `[anchor, probe]`, and it never clears an effective grant. It lets an earlier round's non-grant entity edit
+ * adapter computes. It only ever reaches a candidate that surely completed before the anchor was sent, or (W1.8 d) an
+ * unstamped prior-run candidate recorded outside the proof round (`timeline: 'unstamped_prior_run'`), never a run-axis
+ * one inside `[anchor, probe]`, and it never clears an effective grant. It lets an earlier round's non-grant entity edit
  * (`PUT /timesheet/12`, `POST /loans`) stay clear of a later round under default-deny. The wire still vetoes a cleared
  * pre-anchor candidate when any of these holds:
  *   - its plane is blind (`authority_blind_plane`);
@@ -72,14 +76,16 @@
  *     identity in a readable request or response (an owner directory read is link evidence, never an exoneration);
  *   - a non-refused, non-probe prober hop was volunteered a value (one its own request did not send) that the anchor
  *     (either plane) or such an owner candidate's request also carries. A hop surely after the probe is no exception
- *     (except for a bound probe target id the probe's own request held). A re-read of the claimed leak (`sameClaimedLeak`) is no link, and only values passing the Residual Heuristic
- *     (Debt) `isWireIdentityValue` floor count (deletion trigger: `FRESH_TENANTS_UNATTESTED` retirement).
+ *     (except for a bound probe target id the probe's own request held). A re-read of the claimed leak
+ *     (`sameClaimedLeak`) is no link, and only values passing the Residual Heuristic (Debt) `isWireIdentityValue` floor
+ *     count (deletion trigger: `FRESH_TENANTS_UNATTESTED` retirement).
  * `same_tenant` peers share their tenant's data by construction, and `handle_squat` relates no tenants, so neither
  * runs H2.
  *
  * Value exemptions are host provenance only, never a value's shape, length or a wordlist (the tagged exceptions are the
- * H2 reading 2 debt floor above and the W1.7 `authority_outsider_linked` issue reading, which skips a 1-3 digit decimal
- * on a veto that exists only beside the existing rules):
+ * H2 reading 2 debt floor above, the `authority_outsider_linked` readings, which skip a 1-3 digit decimal on a veto that
+ * exists only beside the existing rules (W1.7 issue reading, W1.8 b request reading), and the W1.8 c setup twin's one
+ * high-entropy host-format canary, `isHighEntropyTenancyCanary`):
  *   - host-minted canaries;
  *   - the probe's bound target ids (H2 reading 2: only a volunteered value of a hop surely after the probe that the
  *     probe's own request held; never a value the anchor or an owner candidate carries);
@@ -99,12 +105,20 @@
  *
  * Order is read only from the sealed `EvidenceView` (`ObligationView`): `view.order(a, b) === 'before'`. The leaf never
  * sees `seq` or host stamps, and an id the view never sealed is `unordered` (fail closed). Imports only
- * `shared/brands.ts`, the obligation port, `./grant-window.ts` types and the pure `support/wire-identity-floor.ts`
- * floor (H2 reading 2), so it adds no member to the kernel file SCC.
+ * `shared/brands.ts`, the obligation port, `./grant-window.ts` types, the pure `support/value-provenance.ts` canary floor
+ * and the link readings (`./authority-edge-links.ts`, W1.8 split), so it adds no member to the kernel file SCC.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { ObligationOrder, ObligationView } from '../primitives/obligation-types.ts'
-import { isWireIdentityValue } from '../support/wire-identity-floor.ts'
+import { isHighEntropyTenancyCanary } from '../support/value-provenance.ts'
+import {
+  candidatesOf,
+  foldIdentity,
+  outsiderLink,
+  relayPlane,
+  unattestedLink,
+  unionPlane,
+} from './authority-edge-links.ts'
 import type { GrantHopSent } from './grant-window.ts'
 
 /** Which isolation boundary the probe claims (the Wave 1 composer passes its `IsolationScope` through). */
@@ -142,7 +156,8 @@ export type AuthorityRefusal = 'clean_refusal' | 'may_have_taken_effect'
 
 /**
  * Residual Heuristic (Debt): the legacy word-based `isEffectiveGrant` verdict on the candidate (computed by the adapter,
- * never in this leaf). Read only for a candidate surely before the anchor; deletion trigger in the module header.
+ * never in this leaf). Read only for a candidate surely before the anchor or an unstamped prior-run one (W1.8 d);
+ * deletion trigger in the module header.
  */
 export type ResidualGrantFilter = {
   readonly kind: 'residual_heuristic_debt'
@@ -153,7 +168,12 @@ export type ResidualGrantFilter = {
  * PGI W1.5 (b1.1): the composer's wire judgment that an in-window candidate could not have changed state. It is
  * `inert_safe_read` only when ALL hold: `GET` / `HEAD`, a read operation, no method override, a `2xx` (never `3xx`) on a
  * complete envelope, no `Set-Cookie`, no minted custody cookie transition, no `Location` / `Refresh`, an empty request
- * body, and neither a bare object action `GET` nor an effective grant.
+ * body, not a bare object action `GET`, and either not an effective grant or (W1.8 b) an inert read of one grant object
+ * record (the host adapter's `inertGrantObjectRead` read: `GET /api/roles/1`).
+ *
+ * Otherwise a credentialed request for which every `inert_safe_read` request fact holds, whose response set no cookie and
+ * is a clean complete `client_rejection`, and that is neither a bare object action `GET` nor an effective grant is a
+ * `refused_outsider_read` (W1.8 b; the edge discharges it only for a third-tenant actor).
  *
  * Otherwise, for a sessionless request (anonymous, no auth header, no wire credential atom) whose response set no cookie
  * (no `Set-Cookie`, no minted custody cookie transition) and that is neither a bare object action `GET` nor an effective
@@ -167,6 +187,7 @@ export type ResidualGrantFilter = {
 export type ReadSafety =
   | { readonly kind: 'inert_safe_read' }
   | { readonly kind: 'refused_sessionless_read' }
+  | { readonly kind: 'refused_outsider_read' }
   | { readonly kind: 'sessionless_cookieless' }
   | { readonly kind: 'may_change_state' }
 
@@ -198,6 +219,13 @@ export interface AuthorityCandidate {
   readonly requestPath: RequestPathSlots
   /** W1.7: `served` = a `2xx` on a complete envelope (`prior_round_setup_twin`). */
   readonly outcome: 'served' | 'not_served'
+  /**
+   * W1.8 (d): `unstamped_prior_run` = a `priorRunGrants` exchange the host never stamped, off the `single_timeline` axis
+   * (it seals in its own `prior-run:<id>` epoch, `unordered` against the round). It was recorded outside the proof round,
+   * so it never sits in the window: only the pre-anchor Residual Heuristic (Debt) filter can clear it. `run_axis`:
+   * every other candidate (the view orders it).
+   */
+  readonly timeline: 'run_axis' | 'unstamped_prior_run'
 }
 
 /** The probe's credential custody: every atom from its own `pre_run_vault`, or not attested. */
@@ -279,6 +307,7 @@ export type AuthorityDischarge =
   | 'inert_safe_read'
   | 'probe_replay_sessionless'
   | 'refused_sessionless_read'
+  | 'refused_outsider_read'
   | 'prior_round_setup_twin'
 
 /**
@@ -320,8 +349,6 @@ function unreachable(x: never): never {
   throw new Error(`authority-edge: unhandled variant ${JSON.stringify(x)}`)
 }
 
-const EMPTY: ReadonlySet<string> = new Set()
-
 /** The request axes a `pre_write_ablation` replay must share with the probe (sealed `view.bind`). */
 const ABLATION_AXES = ['origin', 'object', 'operation', 'requestPlane'] as const
 /**
@@ -329,30 +356,6 @@ const ABLATION_AXES = ['origin', 'object', 'operation', 'requestPlane'] as const
  * also compares the whole request payload, which the twin's own host-minted canary always changes.
  */
 const SETUP_TWIN_AXES = ['origin', 'operation', 'requestPlane'] as const
-
-/** Every value a request may carry (`held` plus decoder `readings`); `null` = blind. Veto polarity only. */
-function relayPlane(sent: GrantHopSent): ReadonlySet<string> | null {
-  switch (sent.kind) {
-    case 'blind':
-      return null
-    case 'read':
-      return new Set([...sent.held, ...sent.readings])
-    default:
-      return unreachable(sent)
-  }
-}
-
-/** Values the request literally carried (a blind request held nothing). Exemption polarity only. */
-function heldPlane(sent: GrantHopSent): ReadonlySet<string> {
-  switch (sent.kind) {
-    case 'blind':
-      return EMPTY
-    case 'read':
-      return sent.held
-    default:
-      return unreachable(sent)
-  }
-}
 
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   return a.size === b.size && [...a].every(v => b.has(v))
@@ -380,62 +383,32 @@ function sameSlots(a: RequestPathSlots, b: RequestPathSlots): boolean {
   )
 }
 
-/** Two `read` planes differ only in `exempt` values (`held` and `readings`); a blind side never matches. */
-function differsOnlyIn(a: GrantHopSent, b: GrantHopSent, exempt: ReadonlySet<string>): boolean {
+/**
+ * Two `read` planes differ only in `minted` values (`held` and `readings`, both directions) plus at most ONE other value,
+ * and that one a high-entropy host-format tenancy canary (W1.8 c: an earlier round's own canary, absent from this run's
+ * mint ledger). A blind side never matches.
+ */
+function differsOnlyInCanaries(
+  a: GrantHopSent,
+  b: GrantHopSent,
+  minted: ReadonlySet<string>,
+): boolean {
   if (a.kind !== 'read' || b.kind !== 'read') return false
-  const within = (x: ReadonlySet<string>, y: ReadonlySet<string>): boolean =>
-    [...x].every(v => y.has(v) || exempt.has(v))
-  return (
-    within(a.held, b.held) &&
-    within(b.held, a.held) &&
-    within(a.readings, b.readings) &&
-    within(b.readings, a.readings)
-  )
+  const off = new Set<string>()
+  for (const [x, y] of [
+    [a.held, b.held],
+    [b.held, a.held],
+    [a.readings, b.readings],
+    [b.readings, a.readings],
+  ] as const)
+    for (const v of x) if (!y.has(v) && !minted.has(v)) off.add(v)
+  return off.size === 0 || (off.size === 1 && [...off].every(isHighEntropyTenancyCanary))
 }
 
 /** `w` carried only values the probe's own request carried (`held` and `readings`); a blind side never replays. */
 function replaysProbe(w: GrantHopSent, probe: GrantHopSent): boolean {
   if (w.kind !== 'read' || probe.kind !== 'read') return false
   return subset(w.held, probe.held) && subset(w.readings, probe.readings)
-}
-
-const isAsciiDigits = (s: string): boolean => {
-  if (s.length === 0) return false
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i)
-    if (c < 48 || c > 57) return false
-  }
-  return true
-}
-
-/** Identity fold: NFKC, lower case, and decimal zero-padding stripped. Folding only merges, so it only adds vetoes. */
-function foldIdentity(v: string): string {
-  const s = v.normalize('NFKC').toLowerCase()
-  if (!isAsciiDigits(s)) return s
-  let i = 0
-  while (i < s.length - 1 && s.charCodeAt(i) === 48) i++
-  return s.slice(i)
-}
-
-/** Two value planes may share a candidate; a blind plane shares whenever the other may hold one (fail closed). */
-function mayShare(a: readonly string[] | null, b: readonly string[] | null): boolean {
-  if (a === null) return b === null || b.length > 0
-  if (b === null) return a.length > 0
-  const bs = new Set(b)
-  return a.some(v => bs.has(v))
-}
-
-const candidatesOf = (
-  values: ReadonlySet<string> | null,
-  exempt: (v: string) => boolean,
-): string[] | null => (values === null ? null : [...values].filter(v => !exempt(v)))
-
-/** Union of two planes (`null` if either is blind). */
-function unionPlane(
-  a: ReadonlySet<string> | null,
-  b: ReadonlySet<string> | null,
-): ReadonlySet<string> | null {
-  return a === null || b === null ? null : new Set([...a, ...b])
 }
 
 interface Sealed {
@@ -507,7 +480,7 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
     ...input.proberHops,
     ...input.ablationReplays,
   ]
-  const sightedBefore = (v: string, w: AuthorityCandidate): boolean =>
+  const sightedBefore = (v: string, w: Sealed): boolean =>
     issuers.some(s => s.id !== w.id && s.issued !== null && s.issued.has(v) && before(s, w))
   // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything).
   const presented = candidatesOf(relayPlane(probe.sent), hostExempt)
@@ -537,7 +510,7 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
     w.actor.grantor === 'owner' &&
     w.actor.persona === anchor.actor.persona &&
     w.outcome === 'served' &&
-    differsOnlyIn(w.sent, anchor.sent, input.hostMinted) &&
+    differsOnlyInCanaries(w.sent, anchor.sent, input.hostMinted) &&
     sameSlots(w.requestPath, anchor.requestPath) &&
     before(w, anchor) &&
     binds(w, anchor, SETUP_TWIN_AXES)
@@ -588,7 +561,8 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
       clear(w, 'pre_write_ablation')
       continue
     }
-    const inWindow = !before(w, anchor)
+    // W1.8 (d): an unstamped prior-run exchange sits on a foreign timeline: never in the window, debt filter only.
+    const inWindow = w.timeline === 'run_axis' && !before(w, anchor)
     const discharge = inWindowOrDebt(w, inWindow, probe.sent, !inWindow && setupTwin(w))
     if (typeof discharge !== 'string') return cite(discharge.code, discharge.why)
     // Every non-wire discharge still answers the wire: blind plane, named identity, minted value.
@@ -667,6 +641,10 @@ function inWindowOrDebt(
         return w.actor.grantor === 'null'
           ? 'refused_sessionless_read'
           : { code: 'authority_undischarged_exchange', why: sessionlessWhy }
+      case 'refused_outsider_read':
+        return w.actor.grantor === 'outsider'
+          ? 'refused_outsider_read'
+          : { code: 'authority_undischarged_exchange', why: 'undischarged refused read may lie in the window' }
       case 'sessionless_cookieless':
         return w.actor.grantor === 'null' && replaysProbe(w.sent, probeSent)
           ? 'probe_replay_sessionless'
@@ -718,154 +696,6 @@ function attestedIdentities(
     default:
       return unreachable(a)
   }
-}
-
-interface LinkReads {
-  readonly before: (a: Sealed, b: Sealed) => boolean
-  readonly identityHit: (values: ReadonlySet<string> | null) => boolean
-  readonly sightedBefore: (v: string, w: AuthorityCandidate) => boolean
-}
-
-/**
- * B4 H2 (`cross_tenant` only), two veto-polarity readings of one premise (a pre-run cross-tenant link):
- *  1. an owner candidate that may have taken effect and is not surely after the probe carries an attested prober
- *     identity in a readable request or response (an owner directory read is link evidence, never an exoneration; a cut
- *     response is left to reading 2, so this reading only ever adds vetoes);
- *  2. a non-refused, non-probe prober hop was volunteered a value (one its own request did not send) that the anchor
- *     (either plane) or such an owner candidate's request also carries. A cut prober response may hold any value the
- *     anchor carries. A hop surely after the probe is no exception (beyond a re-read probe target id, below): nothing
- *     on the wire proves its value was born in the proof (fail closed).
- *
- * Reading 2 exempts (b1.3) a value the hop re-read as the claimed leak (`sameClaimedLeak`): a non-refused read hop
- * whose request-path leaf a pre-anchor owner exchange freshly server-issued before it (first sighting, never sent by
- * that owner), for a value the probe response also discloses and no owner request (anchor included) may hold.
- *
- * Reading 2 compares identity folds (NFKC, case, decimal zero-padding) of both sides, so it only over-matches. Its
- * exemptions are exact: host-minted canaries on either side; on the volunteered side only, the hop's own request values,
- * the claimed-leak re-read, and a bound probe target id (`probedObjectIds`) the probe's own request held when the hop is
- * surely after the probe (it re-reads what the probe already addressed). A probe target id the anchor or an owner
- * candidate carries is never exempt on the carried side: a prober hop volunteered it before the probe is a link.
- *
- * Residual Heuristic (Debt): reading 2 counts only volunteered values that pass the `isWireIdentityValue` floor
- * (`support/wire-identity-floor.ts`: baseline object ids, host-format canaries and concrete mailboxes, never dotted
- * enum codes, SCREAMING_SNAKE constants or release versions; reading 1 and the anchor rule stay unfiltered). Deletion
- * trigger: `FRESH_TENANTS_UNATTESTED` retirement (a runner that attests fresh tenants retires reading 2's shared-value
- * premise).
- */
-function unattestedLink(
-  input: AuthorityEdgeInput,
-  reads: LinkReads,
-): { readonly exchangeId: string; readonly why: string } | null {
-  const { before, identityHit, sightedBefore } = reads
-  const { anchor, probe } = input
-  const owners = input.candidates.filter(
-    w => w.actor.grantor === 'owner' && w.refusal === 'may_have_taken_effect' && !before(probe, w),
-  )
-  for (const w of owners) {
-    const sent = relayPlane(w.sent)
-    if ((sent !== null && identityHit(sent)) || (w.issued !== null && identityHit(w.issued)))
-      return {
-        exchangeId: w.id,
-        why: `owner exchange carries an attested prober identity: run-wide grant ${w.id}`,
-      }
-  }
-  const hostMinted = (v: string): boolean => input.hostMinted.has(v)
-  const folded = (vs: string[] | null): string[] | null =>
-    vs === null ? null : vs.map(foldIdentity)
-  const carried = [
-    unionPlane(relayPlane(anchor.sent), anchor.issued),
-    ...owners.map(w => relayPlane(w.sent)),
-  ].map(o => folded(candidatesOf(o, hostMinted)))
-  const probeHeld = heldPlane(probe.sent)
-  const ownerRequests = [
-    anchor.sent,
-    ...input.candidates.filter(w => w.actor.grantor === 'owner').map(w => w.sent),
-  ].map(relayPlane)
-  const ownerMayHold = (v: string): boolean => ownerRequests.some(r => r === null || r.has(v))
-  // A pre-anchor owner exchange freshly server-issued the hop's request-path leaf before the hop was sent.
-  const leafMintedForHop = (h: AuthorityProberHop): boolean => {
-    const leaf = h.requestPath.path.at(-1)
-    if (leaf === undefined) return false
-    return [...leaf].some(l =>
-      owners.some(w => {
-        const sent = relayPlane(w.sent)
-        return (
-          w.issued !== null &&
-          w.issued.has(l) &&
-          sent !== null &&
-          !sent.has(l) &&
-          !sightedBefore(l, w) &&
-          before(w, anchor) &&
-          before(w, h)
-        )
-      }),
-    )
-  }
-  for (const h of input.proberHops) {
-    if (h.id === probe.id || h.refusal === 'clean_refusal') continue
-    const own = heldPlane(h.sent)
-    const leakRead = h.operation === 'read' && leafMintedForHop(h)
-    const sameClaimedLeak = (v: string): boolean =>
-      leakRead && probe.issued !== null && probe.issued.has(v) && !ownerMayHold(v)
-    // W1.7: no undischarged candidate straddles the hop (each is refused, surely before the probe or surely after `h`).
-    const afterProbe =
-      before(probe, h) &&
-      input.candidates.every(w => w.refusal === 'clean_refusal' || before(w, probe) || before(h, w))
-    const reReadTarget = (v: string): boolean =>
-      afterProbe && input.probedObjectIds.has(v) && probeHeld.has(v)
-    const volunteered = folded(
-      candidatesOf(
-        h.issued,
-        v =>
-          hostMinted(v) ||
-          own.has(v) ||
-          sameClaimedLeak(v) ||
-          reReadTarget(v) ||
-          !isWireIdentityValue(v),
-      ),
-    )
-    if (carried.some(c => mayShare(volunteered, c)))
-      return {
-        exchangeId: h.id,
-        why: `prober hop ${h.id} was volunteered a value an owner exchange carries: run-wide grant ${h.id}`,
-      }
-  }
-  return null
-}
-
-const isShortDecimal = (v: string): boolean => v.length <= 3 && isAsciiDigits(v)
-
-/**
- * W1.7 `authority_outsider_linked` (veto polarity, identity folds, host mints exempt): a third-tenant candidate is tied
- * to the prober side when
- *  - its request carries a value issued to the prober side (the probe's or a prober hop's response; a cut response may
- *    hold anything), except one it carries at the very path segment index where the probe's own request holds it (a
- *    third-tenant replay of the probe's target); or
- *  - its response issues a value (never a 1-3 digit decimal) the probe or a prober hop not surely before `w` presents (a
- *    blind request may present anything; a value the prober presented before `w` was sent was never handed over by `w`).
- */
-function outsiderLink(
-  input: AuthorityEdgeInput,
-  w: AuthorityCandidate,
-  { sent, issued }: { readonly sent: ReadonlySet<string>; readonly issued: ReadonlySet<string> },
-  before: (a: Sealed, b: Sealed) => boolean,
-): string | null {
-  const { probe, proberHops } = input
-  const minted = (v: string): boolean => input.hostMinted.has(v)
-  const fold = (vs: string[] | null): string[] | null => (vs === null ? null : vs.map(foldIdentity))
-  const atProbeIndex = (v: string): boolean =>
-    w.requestPath.path.some((slot, k) => slot.has(v) && probe.requestPath.path[k]?.has(v) === true)
-  const proberIssued = proberHops.reduce((acc, h) => unionPlane(acc, h.issued), probe.issued)
-  const carried = fold([...sent].filter(v => !minted(v) && !atProbeIndex(v)))
-  if (mayShare(carried, fold(candidatesOf(proberIssued, minted))))
-    return 'third-tenant request carries a value issued to the prober side'
-  const presents = proberHops
-    .filter(h => !before(h, w))
-    .reduce((acc, h) => unionPlane(acc, relayPlane(h.sent)), relayPlane(probe.sent))
-  const offered = fold([...issued].filter(v => !minted(v) && !isShortDecimal(v)))
-  if (mayShare(offered, fold(candidatesOf(presents, minted))))
-    return 'third-tenant response issues a value the prober side presents'
-  return null
 }
 
 function actorText(a: AuthorityActor): string {

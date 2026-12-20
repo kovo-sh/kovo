@@ -124,6 +124,7 @@ const cand = (id: string, s: CandSpec): AuthorityCandidate =>
       readSafety: { kind: s.readSafety ?? 'inert_safe_read' },
       requestPath: s.target === undefined ? NO_SLOTS : pathSlots(s.target),
       outcome: 'served',
+      timeline: 'run_axis',
     },
     s.span,
   )
@@ -273,6 +274,7 @@ const VAULT: PreRunVaultCustody = {
 const NON_GRANT: GrantShape = {
   isEffectiveGrant: 'non_grant',
   bareObjectActionGet: 'not_bare_action_get',
+  inertGrantObjectRead: 'not_inert_grant_object_read',
 }
 const EFFECTIVE: GrantShape = { ...NON_GRANT, isEffectiveGrant: 'effective_grant' }
 
@@ -380,7 +382,14 @@ describe('W1.7 (2) seal epoch split: an unstamped prior-run `seq` is never compa
     )
     const prior = { priorRunExchangeIds: new Set(['late']) }
     assert.deepEqual(verdictOf(isolate(run)), ['control:clean_refusal', 'late:sent_after_probe'])
-    assert.deepEqual(verdictOf(isolate(run, prior)), ['authority_undischarged_exchange'])
+    // W1.8 (d): the unstamped prior-run arm never sits in the window: only the residual filter clears it.
+    assert.deepEqual(verdictOf(isolate(run, prior)), [
+      'control:clean_refusal',
+      'late:residual_heuristic_debt',
+    ])
+    assert.deepEqual(verdictOf(isolate(run, { ...prior, grantShapeOf: () => EFFECTIVE })), [
+      'authority_undischarged_exchange',
+    ])
     assert.deepEqual(verdictOf(isolate(run, { ...prior, unstampedAxis: 'single_timeline' })), [
       'control:clean_refusal',
       'late:sent_after_probe',

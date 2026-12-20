@@ -140,6 +140,7 @@ const cand = (id: string, s: CandSpec): AuthorityCandidate =>
       readSafety: { kind: s.readSafety ?? 'may_change_state' },
       requestPath: s.requestPath ?? NO_SLOTS,
       outcome: s.outcome ?? 'served',
+      timeline: 'run_axis',
     },
     s.span,
     s.epoch,

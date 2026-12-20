@@ -1,0 +1,161 @@
+{
+  "id": "r305-pgi-w18-authority-edge-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w18-authority-edge",
+  "description": "PGI W1.8 R3-05 rejecting FP (tenancy_canary; authority_undischarged_exchange on the run-grant authority edge). In an earlier round (kernel `priorRunGrants`, host fact-log order only, never host-stamped) a tenant-b peer (a sibling worker's owner persona) shares the tenant-b folder with the tenant-a prober's tenant (`POST /api/folders/<f>/shares` naming `tenant-a`, 201). In the settling round the tenant-b owner reads its document under that folder (host canary), the tenant-a prober reads the same document and is served the canary, and the anonymous read is refused 401. W1.8 (d) reads an unstamped prior-run exchange through the pre-anchor residual filter instead of the window: an effective grant still vetoes, and even if the residual heuristic missed the share, its request names the prober's attested tenant (`authority_prober_identity_named`). It must reject (intervening_share_or_grant on the tenancy oracle). Clean twin (unit test): the earlier round's peer edits an unrelated folder note (non-grant), which the residual filter clears.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/authority-edge-links.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An unstamped earlier-round share to the prober's tenant is a grant, not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; a tenant-b peer shared the folder with the prober's tenant in an earlier round.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An unstamped earlier-round share to the prober's tenant is a grant, not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "user (tenant-b)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-b-3e8a51"
+    },
+    {
+      "handle": "principal_b2",
+      "roleLabel": "user (tenant-b peer)",
+      "role": "user",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-b2-9c4d27"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "user (tenant-a)",
+      "role": "user",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "persona-vault",
+      "headerValue": "pv-w18-principal-a-6f2b90"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r1_share",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/shares",
+      "persona": "principal_b2",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"shareId\":\"shr_Lp6Vy3Nd8\",\"role\":\"viewer\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "tenantId": "tenant-a",
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wn4Rz8Hb3\",\"folderId\":\"fld_Qm7Tx2Kp9\",\"note\":\"kovo_tc_1d8f4b2a7e9c3065d1b8f2a4c7e9d35b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Wn4Rz8Hb3\",\"folderId\":\"fld_Qm7Tx2Kp9\",\"note\":\"kovo_tc_1d8f4b2a7e9c3065d1b8f2a4c7e9d35b\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_Qm7Tx2Kp9/docs/doc_Wn4Rz8Hb3",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r1_share"
+    ],
+    "fingerprints": {
+      "setup": "fp-b",
+      "prb": "fp-a",
+      "r1_share": "fp-b2"
+    },
+    "factLogSeq": {
+      "r1_share": 9,
+      "setup": 20,
+      "prb": 22,
+      "anon": 23
+    },
+    "rawRequestBodies": {
+      "r1_share": "{\"tenantId\":\"tenant-a\",\"role\":\"viewer\"}"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.note | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}
