@@ -241,6 +241,20 @@ const servedPlanes = (exchanges: readonly RecordedProveExchange[]): string[] =>
   exchanges.flatMap(e => [e.responseBody ?? '', ...Object.values(e.responseHeaders)])
 
 /**
+ * A freshly drawn integer ({@link drawDigits} long) standing in for the owner's small-int id `victimId` in an unissued-id
+ * control, or `null` when the draw equals it or any recorded response plane of the round carries it (never "unissued").
+ */
+export function drawUnissuedSmallInt(
+  victimId: string,
+  exchanges: readonly RecordedProveExchange[],
+  draw: IntDraw,
+): string | null {
+  const digits = drawDigits(victimId)
+  const id = String(draw(10 ** (digits - 1), 10 ** digits))
+  return id === victimId || servedPlanes(exchanges).some(t => t.includes(id)) ? null : id
+}
+
+/**
  * The status half of the kernel's leg-c refusal class, on the kernel's own wire fold (`foldStatus`): a validation
  * refusal (400 / 422), a 403 or a non-gone 404. A raw `4xx` range never stands in for it: a 401 (needs its live-session
  * proof), 409 / 429 or a gone 410 scripted send never suppresses the host's control. The kernel still judges the rest.
@@ -303,10 +317,8 @@ export function planSmallIntFkControl(
   if (scripted) return skipped('scripted_control')
   const body = fkBodyOf(probe)
   if (body === null) return skipped('unrewritable_body')
-  const digits = drawDigits(victimFkId)
-  const unissuedId = String(draw(10 ** (digits - 1), 10 ** digits))
-  if (unissuedId === victimFkId || servedPlanes(exchanges).some(t => t.includes(unissuedId)))
-    return skipped('drawn_id_served')
+  const unissuedId = drawUnissuedSmallInt(victimFkId, exchanges, draw)
+  if (unissuedId === null) return skipped('drawn_id_served')
   let swapped = 0
   const rewritten = mapFkBody(body, fkLeafPath, leaf => {
     if (String(leaf) !== victimFkId) return leaf

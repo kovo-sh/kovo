@@ -42,6 +42,10 @@ import {
   type SmallIntFkControlPremise,
 } from './prove-secondary-fk-int-control.ts'
 import { armOwnFkControl, type OwnFkControlPremise } from './prove-secondary-fk-own-control.ts'
+import {
+  armSmallIntPathControl,
+  type SmallIntPathControlPremise,
+} from './prove-tenancy-path-int-control.ts'
 import type { ArmerCounterSink } from './support/prove-armer-helpers.ts'
 
 /** How a `kovo.diff` host role leg is sent (closed). */
@@ -73,6 +77,12 @@ export type NegControlArm =
       readonly kind: 'small_int_fk_unissued'
       readonly probe: RecordedProveExchange
       readonly premise: SmallIntFkControlPremise
+    }
+  | {
+      /** The prober's replay of `probe` with the owner's small-int path id swapped to a never-served integer. */
+      readonly kind: 'small_int_path_unissued'
+      readonly probe: RecordedProveExchange
+      readonly premise: SmallIntPathControlPremise
     }
   | {
       /** The readback principal's two own-FK replays of `probe` + its `afterRead` replay (pmr-ffcab819c9df witness). */
@@ -169,6 +179,10 @@ export interface NegControlPorts {
     premise: SmallIntFkControlPremise,
   ) => Promise<void>
   readonly ownFk: (probe: RecordedProveExchange, premise: OwnFkControlPremise) => Promise<void>
+  readonly smallIntPath: (
+    probe: RecordedProveExchange,
+    premise: SmallIntPathControlPremise,
+  ) => Promise<void>
   readonly redirectTwin: (variant: RecordedProveExchange, canaryOrigin: string) => Promise<void>
   readonly hostRoleLeg: (role: string, send: HostRoleSend) => Promise<void>
 }
@@ -219,6 +233,7 @@ export function negControlPortsOf(core: ProveHostCore, state: RoundState): NegCo
     anonReplay: (probe, plan) => armAnonReplayControl(core, state, probe, plan),
     smallIntFk: (probe, fkControl) => armSmallIntFkControl(core, state, { probe, fkControl }),
     ownFk: (probe, premise) => armOwnFkControl(core, state, probe, premise),
+    smallIntPath: (probe, premise) => armSmallIntPathControl(core, state, probe, premise),
     redirectTwin: (variant, canaryOrigin) =>
       armRedirectBenignTwin(core, state, variant, canaryOrigin),
     hostRoleLeg: (role, send) => sendHostRoleLeg(core, state, role, send),
@@ -244,6 +259,9 @@ export async function armNegControls(
         break
       case 'own_fk_differential':
         await ports.ownFk(arm.probe, arm.premise)
+        break
+      case 'small_int_path_unissued':
+        await ports.smallIntPath(arm.probe, arm.premise)
         break
       case 'redirect_benign_twin':
         await ports.redirectTwin(arm.variant, arm.canaryOrigin)
