@@ -4,7 +4,7 @@
  * `closeRunSession` starts it right after `settleRunSessionLeads` persisted the run's open `verification_leads` and
  * BEFORE `dispose_clones` / `stop_refreshers` / `release_live_claim` / `settle_run_status`, so persona clones and
  * refreshers are still live while it runs; the close tail waits for it, bounded by the pass's own registered wall
- * (`resolveTier2JudgedWallMs(session.maxDurationMs)`: Phase 1 already spent the run wall). The pass records its deadline
+ * (`resolveTier2JudgedWallMs(session.maxDurationMs, leads)`: Phase 1 already spent the run wall). The pass records its deadline
  * on `policy.tier2_judged.started`, so the outer poller extends its stop past it. Every lead runs one uncaged
  * Defense-Attorney conversation concurrently on the coding-swarm runtime (`createSeamLlmPort` over a turn driver
  * whose tool surface is `bash` + `submit_verdict`):
@@ -13,6 +13,8 @@
  *   - the conversation ends at `submit_verdict` (or a text-only turn / refused turn: abstain, never Judged);
  *   - once the pass wall enters its wrap-up window (`tier2WrapUpNoticeOf`), ONE `[host notice]` user message is
  *     appended (earlier turns untouched) asking for `submit_verdict` now; no turn count is ever capped.
+ * Each case file also carries the run's host-recorded same-origin observed denials (`judged-observed-denials.ts`: the
+ * probe actor refused 401/403/404 on a sibling route where another persona was served 2xx; raw broker facts only).
  * Phase 2 starts on a fresh run provider circuit (Phase 1's cooldowns are not inherited) and its stall-credited horizon
  * is hard-stopped at the pass wall, so no provider wait can outlive `maxWallMs`. Each lead settles on its own: a lead
  * still arguing at the wall never erases a sibling's persisted verdict.
@@ -48,6 +50,8 @@ import { createV9TurnDriver } from '../engine/live-turn-driver.ts'
 import { createWorkerShellPool } from '../engine/worker-shell-pool.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveTier2JudgedBudget, resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
+import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
+import { observedDenialIndexOf } from './judged-observed-denials.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
 import type { KisExchangeReader } from '../store.ts'
 import {
@@ -90,6 +94,7 @@ export type Tier2JudgedSession = Pick<
   | 'secrets'
   | 'turnSource'
   | 'routes'
+  | 'personas'
   | 'maxDurationMs'
 > & {
   readonly graph: Pick<RunSession['graph'], 'storage' | 'signal' | 'backend' | 'profiles'>
@@ -279,8 +284,8 @@ export function startTier2JudgedPass(
   const leads = open.slice(0, budget.maxCalls)
   const wall = new AbortController()
   const signal = AbortSignal.any([session.graph.signal, wall.signal])
-  // The pass wall: registered, proportional to the run wall (no separate Judged wall knob).
-  const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs)
+  // The pass wall: registered, proportional to the run wall and the passed lead count (no separate Judged wall knob).
+  const maxWallMs = resolveTier2JudgedWallMs(session.maxDurationMs, leads.length)
   const deadlineMs = Date.now() + maxWallMs
   let binding: Tier2AttorneyBinding
   try {
@@ -311,6 +316,14 @@ export function startTier2JudgedPass(
   )
   let recording = true
   const snapshots = leadSnapshotSource(session, leads)
+  // Built once, on first use inside the pass (a store fault settles the pass `failed`), released at its end.
+  let denialsOf: ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) | null = null
+  const observedDenialsOf = (lead: StoredVerificationLead): readonly ObservedDenialFact[] =>
+    (denialsOf ??= observedDenialIndexOf({
+      rows: session.graph.storage.findingsRepo.listRunBrokerOriginRows(session.run.id),
+      routes: session.routes,
+      personas: session.personas,
+    }))(lead)
   const record = (
     lead: StoredVerificationLead,
     verdict: Parameters<typeof session.graph.storage.recordPolicyCorroboratedAssessment>[2],
@@ -323,6 +336,7 @@ export function startTier2JudgedPass(
     repo: intake.repo,
     leads,
     snapshotOf: snapshots.snapshotOf,
+    observedDenialsOf,
     record,
     attorney: binding.port,
     liveness: DEAD_CODE_LIVENESS,
@@ -334,6 +348,7 @@ export function startTier2JudgedPass(
   return pass.then(async end => {
     recording = false
     snapshots.dispose()
+    denialsOf = null
     clearTimeout(timer)
     wall.abort(new Error('Tier 2 Judged pass ended'))
     const common = {

@@ -204,6 +204,7 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
         const s = snapshotOfRow.get(l.kisSnapshotId ?? '')
         return s === undefined ? null : input.overlay.snapshot(s, l)
       },
+      observedDenialsOf: () => [], // fixture cases record no broker exchanges
       record: l => void judged.add(l.id),
       attorney: {
         argue: (brief, signal) => {

@@ -383,6 +383,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
       dispose: () => void (disposed += 1),
     }),
     recordPolicyCorroboratedAssessment: () => undefined,
+    findingsRepo: { listRunBrokerOriginRows: () => [] },
   }
   const session = {
     run: { id: 'run-j' },
@@ -392,6 +393,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     secrets: [],
     turnSource: 'llm',
     routes: [],
+    personas: new Map(),
     maxDurationMs: 60_000,
     graph: { storage, signal: new AbortController().signal, backend: {}, profiles: [] },
   } as unknown as Tier2JudgedSession

@@ -125,6 +125,7 @@ function checkRun(
         snapshot,
         secrets: [],
         draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
+        observedDenials: [], // replayed KIS rows carry no run broker exchanges
       })
       return { doc, text: projectDefenseCaseFile(doc) }
     }
@@ -136,7 +137,12 @@ function checkRun(
     if (injected.text.includes(REPLAY_NOTE))
       failures.push(`${row.id}: reviewer note leaked into the brief`)
     const { doc } = base
-    if (![doc.actor, doc.counterparty, ...doc.exchanges.map(x => x.party)].every(partyOk))
+    const denialParties = doc.observedDenials.flatMap(d => [d.refused.party, d.served.party])
+    if (
+      ![doc.actor, doc.counterparty, ...doc.exchanges.map(x => x.party), ...denialParties].every(
+        partyOk,
+      )
+    )
       failures.push(`${row.id}: a party is not a neutral persona / tenant token`)
     if (!doc.timeline.every(t => /^x\d+$/.test(t.exchangeId)))
       failures.push(`${row.id}: host exchange id projected`)
