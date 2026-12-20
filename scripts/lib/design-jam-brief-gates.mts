@@ -440,7 +440,10 @@ function isExistingHelperPath(token: string): boolean {
   try {
     return statSync(join(GATE_REPO_ROOT, path)).isFile()
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR')
+    if (
+      (e as NodeJS.ErrnoException).code === 'ENOENT' ||
+      (e as NodeJS.ErrnoException).code === 'ENOTDIR'
+    )
       return false
     throw e
   }
@@ -454,7 +457,9 @@ function isExistingHelperPath(token: string): boolean {
 function namesHelper(text: string): boolean {
   const ticked = [...text.matchAll(BACKTICKED)].map(m => m[1]!)
   if (ticked.some(t => SYMBOL_NAME.test(t) || isExistingHelperPath(t))) return true
-  return [...text.replace(BACKTICKED, ' ').matchAll(BARE_PATH)].some(m => isExistingHelperPath(m[0]))
+  return [...text.replace(BACKTICKED, ' ').matchAll(BARE_PATH)].some(m =>
+    isExistingHelperPath(m[0]),
+  )
 }
 
 const REUSE_OR_DELETE = /\b(?:reus(?:e|es|ed|ing)|delet(?:e|es|ed|ing))\b/i
