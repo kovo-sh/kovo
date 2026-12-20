@@ -52,7 +52,9 @@ function fakeBroker(body = '{"items":[{"id":1}]}') {
   return { broker: broker as unknown as RequestBroker, calls }
 }
 
-function makeSite(opts: { runId: string; tier?: number; persona?: string; readOnlyPrivileged?: { primaryHref: string } | null; broker?: RequestBroker }) {
+function makeSite(opts: {
+  runId: string; tier?: number; persona?: string; readOnlyPrivileged?: { primaryHref: string } | null; broker?: RequestBroker
+}) {
   const denied: string[] = []
   const records: WireTapRecord[] = []
   const audits: string[] = []

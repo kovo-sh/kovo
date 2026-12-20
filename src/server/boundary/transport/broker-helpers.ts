@@ -18,6 +18,7 @@ import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { containsWebshellSignature } from '../../../replay-spec.ts'
+import type { CsrfCarrierHop } from './broker-jar-csrf.ts'
 import { isBehavioralIdentityCookie } from '../identity/cookie-ablation.ts'
 import {
   hasDestructiveContent,
@@ -148,7 +149,7 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
  * outbound wire bag (mutated in place). Shared by the CSRF echo gate and the binder's field / companion parts.
  */
 export function reencodeMultipartBody(
-  { outboundHeaders }: { readonly outboundHeaders: Record<string, string> },
+  { outboundHeaders }: Pick<CsrfCarrierHop, 'outboundHeaders'>,
   parts: readonly BrokerMultipartPart[],
 ): string | Buffer {
   const encoded = encodeMultipartParts(parts)

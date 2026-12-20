@@ -77,7 +77,10 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 function tokenStateOf(literalPlaceholderCarriers: readonly string[] | undefined) {
   const issued = placeholder('s-alice', 'csrfToken', 'csrf_3f9a1c07d2b4e8a6')
   const CANARY = 'cnry_5e0d2a'
-  const ex = (seq: number, o: { headers?: Record<string, string>; body?: unknown; path?: string; json?: unknown }) => ({
+  const ex = (
+    seq: number,
+    o: { headers?: Record<string, string>; body?: unknown; path?: string; json?: unknown },
+  ) => ({
     exchangeId: `ex-${seq}`,
     seq,
     method: o.body === undefined ? 'GET' : 'POST',
@@ -163,24 +166,48 @@ function recorded(
 
 describe('DJ-BL3 S2 variant_arm (TP-2): same-jar echo gate fills only the binder carrier slot', () => {
   it('csrfRequestHeaderOf: response header verbatim, double-submit pair, else the default header', () => {
-    assert.equal(csrfRequestHeaderOf({ sourceKind: 'header', detectedName: 'X-App-Guard' }), 'x-app-guard')
-    assert.equal(csrfRequestHeaderOf({ sourceKind: 'cookie', detectedName: 'XSRF-TOKEN' }), 'x-xsrf-token')
-    assert.equal(csrfRequestHeaderOf({ sourceKind: 'vault_cookie', detectedName: 'csrftoken' }), 'x-csrftoken')
-    assert.equal(csrfRequestHeaderOf({ sourceKind: 'meta', detectedName: 'csrf-token' }), DEFAULT_CSRF_REQUEST_HEADER)
+    assert.equal(
+      csrfRequestHeaderOf({ sourceKind: 'header', detectedName: 'X-App-Guard' }),
+      'x-app-guard',
+    )
+    assert.equal(
+      csrfRequestHeaderOf({ sourceKind: 'cookie', detectedName: 'XSRF-TOKEN' }),
+      'x-xsrf-token',
+    )
+    assert.equal(
+      csrfRequestHeaderOf({ sourceKind: 'vault_cookie', detectedName: 'csrftoken' }),
+      'x-csrftoken',
+    )
+    assert.equal(
+      csrfRequestHeaderOf({ sourceKind: 'meta', detectedName: 'csrf-token' }),
+      DEFAULT_CSRF_REQUEST_HEADER,
+    )
     assert.equal(csrfRequestHeaderOf({ sourceKind: 'header' }), DEFAULT_CSRF_REQUEST_HEADER)
   })
 
   it("an echoed placeholder in the binder's own header slot carries THIS jar's token (attested binding)", () => {
-    const token = { value: 'tok-a-live', sourceKind: 'header' as const, detectedName: 'X-App-Guard', updatedAt: 0 }
+    const token = {
+      value: 'tok-a-live',
+      sourceKind: 'header' as const,
+      detectedName: 'X-App-Guard',
+      updatedAt: 0,
+    }
     const jar = jarOf('s-a', `${ORIGIN}\0/`, token)
     const echoed = placeholder('s-other', 'X-App-Guard', 'tok-other')
     const hop = hopOf(jar, 'application/json', '{"title":"hello"}', { 'X-App-Guard': echoed })
     const bound = bindCsrfCarrier(hop, ports)
     assert.equal(hop.outboundHeaders['x-app-guard'], 'tok-a-live')
-    assert.ok(!Object.values(hop.outboundHeaders).includes(echoed), 'the placeholder never rides the wire')
+    assert.ok(
+      !Object.values(hop.outboundHeaders).includes(echoed),
+      'the placeholder never rides the wire',
+    )
     assert.equal(bound.injectedHeaderName, 'x-app-guard')
     assert.deepEqual(bound.carriers, ['header'])
-    assert.deepEqual(bound.wireBinding, { headerName: 'x-app-guard', mirroredCookie: null, bodyFields: [] })
+    assert.deepEqual(bound.wireBinding, {
+      headerName: 'x-app-guard',
+      mirroredCookie: null,
+      bodyFields: [],
+    })
   })
 
   it('a control echoing the issued placeholder attests its carrier: the dropping probe is missing', () => {
@@ -189,21 +216,35 @@ describe('DJ-BL3 S2 variant_arm (TP-2): same-jar echo gate fills only the binder
 
   it('a hash-only APQ POST at Tier 1 still negotiates apq_persisted_query_not_found', () => {
     const hash = sha256('query Feed { feed { id } }')
-    const body = JSON.stringify({ extensions: { persistedQuery: { version: 1, sha256Hash: hash } } })
-    const apq = classifyApqTier1Negotiation({ method: 'POST', pathAndQuery: '/graphql', body, tier: 1 })
+    const body = JSON.stringify({
+      extensions: { persistedQuery: { version: 1, sha256Hash: hash } },
+    })
+    const apq = classifyApqTier1Negotiation({
+      method: 'POST',
+      pathAndQuery: '/graphql',
+      body,
+      tier: 1,
+    })
     assert.deepEqual(apq, { kind: 'negotiate', sha256Hash: hash })
   })
 
   it('a peer hop with every placeholder filled keeps its positive custody', () => {
     const hop = recorded('ex-peer', 3, 'principal_b', 403)
     assert.equal(peerHopPlaceholderMiss(hop), null)
-    assert.deepEqual(settlePeerHopCustody({ kind: 'form_submission' }, hop), { kind: 'form_submission' })
+    assert.deepEqual(settlePeerHopCustody({ kind: 'form_submission' }, hop), {
+      kind: 'form_submission',
+    })
   })
 })
 
 describe('DJ-BL3 S2 clean_twin_negative_control (CT-2): a literal peer placeholder is never peer custody', () => {
   const FIELD = 'authenticity_token'
-  const formToken = { value: 'tok-b-live', sourceKind: 'hidden_input' as const, detectedName: FIELD, updatedAt: 0 }
+  const formToken = {
+    value: 'tok-b-live',
+    sourceKind: 'hidden_input' as const,
+    detectedName: FIELD,
+    updatedAt: 0,
+  }
 
   it('a multi-nonce peer form body keeps the non-carrier placeholder literal and records its carrier', () => {
     // A rendered hidden input lands in both custody slots (header fallback + form field), as the jar harvests it.
@@ -238,8 +279,17 @@ describe('DJ-BL3 S2 clean_twin_negative_control (CT-2): a literal peer placehold
     const probe = recorded('ex-probe', 2, 'principal_a', 200)
     const peer = recorded('ex-peer', 3, 'principal_b', 403, ['form_nonce'])
     const outcome = await armForeignTenantPeerControl(
-      { personaMap: PERSONAS, replayAsPersona: async () => assert.fail('a recorded peer is reused, never replayed') },
-      { ownerTenantId: 't-a', proberPersona: 'principal_a', probe, anchorSeq: 1, recorded: [probe, peer] },
+      {
+        personaMap: PERSONAS,
+        replayAsPersona: async () => assert.fail('a recorded peer is reused, never replayed'),
+      },
+      {
+        ownerTenantId: 't-a',
+        proberPersona: 'principal_a',
+        probe,
+        anchorSeq: 1,
+        recorded: [probe, peer],
+      },
     )
     assert.deepEqual(outcome, {
       ok: false,

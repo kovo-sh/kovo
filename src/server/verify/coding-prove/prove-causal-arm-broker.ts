@@ -597,7 +597,8 @@ export async function armForeignTenantPeerControl(
         exchangeId: ex.exchangeId,
       }
     const miss = peerHopPlaceholderMiss(ex)
-    if (miss !== null) return { ok: false, reason: miss, peerPersona: peer, exchangeId: ex.exchangeId }
+    if (miss !== null)
+      return { ok: false, reason: miss, peerPersona: peer, exchangeId: ex.exchangeId }
     const tenancy = derivePersonaTenancy(deps.personaMap, peer, input.proberPersona)
     if (!tenancy.ok || tenancy.tenancy !== 'cross_tenant')
       return { ok: false, reason: 'no_foreign_tenant_persona' }

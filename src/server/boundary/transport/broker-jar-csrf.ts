@@ -661,7 +661,13 @@ function bindCsrfBody(
   const multipart = multipartForm && Boolean(multipartParts?.length)
   if (field === null && (ct.includes('application/x-www-form-urlencoded') || multipartForm))
     return { body: hop.body, formConsumed: null }
-  if (field !== null && multipartForm && !multipart && hop.body !== undefined && hop.body.length > 0)
+  if (
+    field !== null &&
+    multipartForm &&
+    !multipart &&
+    hop.body !== undefined &&
+    hop.body.length > 0
+  )
     return bindRawMultipart(hop, field, ports, presented)
   if (field !== null && (ct.includes('application/x-www-form-urlencoded') || multipart)) {
     presented.push({ name: field.name, value: field.token.value })

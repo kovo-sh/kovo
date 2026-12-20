@@ -161,7 +161,10 @@ describe('CSRF same-jar echo gate: FormData carrier fill, cross-persona, omit, a
       ])
 
       const jsonBody = JSON.stringify({ [FIELD]: echoed, keep: 'literal' })
-      const json = hopOf({ ...{ jar, bind: true, contentType: 'application/json' }, body: jsonBody })
+      const json = hopOf({
+        ...{ jar, bind: true, contentType: 'application/json' },
+        body: jsonBody,
+      })
       const jsonBound = bind(json).bound
       assert.equal(jsonBound.body, jsonBody)
       assert.deepEqual(jsonBound.wireBinding?.literalPlaceholderCarriers, [FIELD])

@@ -17,6 +17,7 @@
 import { attestedCsrfDigestOf } from './broker-csrf-attestation.ts'
 import { reencodeMultipartBody } from './broker-helpers.ts'
 import type { BrokerMultipartPart } from './broker-types.ts'
+import type { CsrfCarrierHop } from './broker-jar-csrf.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
@@ -42,13 +43,11 @@ export interface CsrfCarrierSlots {
 
 export const NO_CARRIER_SLOTS: CsrfCarrierSlots = { header: null, formField: null, jsonKey: null }
 
-/** The hop as the gate reads it; `outboundHeaders` and `callerHeaders` copies are rewritten, never the caller's bag. */
-export interface CsrfEchoGateHop {
-  readonly callerHeaders: HeaderBag
-  readonly outboundHeaders: Record<string, string>
-  readonly body: string | Buffer | undefined
-  readonly multipartParts: readonly BrokerMultipartPart[] | undefined
-}
+/** The hop as the gate reads it (`outboundHeaders` is rewritten in place; the caller's bag is copied, never mutated). */
+export type CsrfEchoGateHop = Pick<
+  CsrfCarrierHop,
+  'callerHeaders' | 'outboundHeaders' | 'body' | 'multipartParts'
+>
 
 /** The hop after the gate: body / parts / caller headers (same references when unchanged) and the literal carriers. */
 export interface CsrfEchoGateResult {
@@ -71,7 +70,7 @@ function labelCarrierOf(placeholder: string): string {
 /** Every attested placeholder embedded anywhere in `text` (each validated by `attestedCsrfDigestOf`). */
 function embeddedPlaceholders(text: string): string[] {
   const out: string[] = []
-  for (let at = text.indexOf(PLACEHOLDER_OPEN); at >= 0; ) {
+  for (let at = text.indexOf(PLACEHOLDER_OPEN); at >= 0;) {
     const close = text.indexOf(']', at)
     if (close < 0) break
     const candidate = text.slice(at, close + 1)
@@ -92,11 +91,7 @@ function jsonStringLeaves(v: unknown, out: string[]): string[] {
 }
 
 /** Header gate: the binder's own header slot is cleared of an echoed placeholder (the binder then injects its token). */
-function gateHeaders(
-  hop: CsrfEchoGateHop,
-  slot: string | null,
-  literal: Set<string>,
-): HeaderBag {
+function gateHeaders(hop: CsrfEchoGateHop, slot: string | null, literal: Set<string>): HeaderBag {
   let caller: Record<string, string> | null = null
   for (const [name, value] of Object.entries(hop.callerHeaders ?? {})) {
     if (!isEchoedPlaceholder(value)) {
