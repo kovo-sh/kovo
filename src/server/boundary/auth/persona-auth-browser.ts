@@ -171,7 +171,10 @@ export async function installFormLoginRouteGuard(
       // The policy admits exact origins (any method; plaintext only exactly) and read-only in-scope origins; a
       // routed in-scope (non-exact) request must additionally be a subresource, never a document navigation.
       const verdict = guard.policy.evaluateEgress({ origin, method, url: parsed })
-      if (!verdict.allowed || (!guard.policy.isExactAllowlisted(origin) && resourceType === 'document')) {
+      if (
+        !verdict.allowed ||
+        (!guard.policy.isExactAllowlisted(origin) && resourceType === 'document')
+      ) {
         await route.abort('blockedbyclient')
         return
       }

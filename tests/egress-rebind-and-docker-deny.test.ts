@@ -9,9 +9,7 @@ import { createServer } from 'node:http'
 import { connect } from 'node:net'
 import { test } from 'node:test'
 import type { AuthOriginPolicy } from '../src/server/boundary/auth/auth-origin-policy.ts'
-import {
-  classifyInteractiveCapturedOrigins,
-} from '../src/server/boundary/auth/browser-session-auth.ts'
+import { classifyInteractiveCapturedOrigins } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { isAssetOriginAllowed } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import { EgressDeniedError, resolveAndValidateHost } from '../src/server/boundary/egress/gateway.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'

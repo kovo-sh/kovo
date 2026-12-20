@@ -6,7 +6,6 @@
     "src/server/app/cli/seed-cli-ports.ts": 1,
     "src/server/app/run-cell.ts": 1,
     "src/server/approval-pattern.ts": 1,
-    "src/server/boundary/auth/browser-session-headers.ts": 6,
     "src/server/boundary/auth/persona-auth-cookies.ts": 2,
     "src/server/boundary/auth/persona-auth-probe.ts": 1,
     "src/server/boundary/browser/har-scratch-sink.ts": 1,

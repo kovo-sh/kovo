@@ -58,14 +58,14 @@ export interface AuthWireObserver {
 
 /** The single credential-header filter: session-capture vocabulary, trimmed, non-empty, no CR/LF/NUL. */
 function sanitizeCaptureHeaders(raw: Record<string, string> | undefined): HeaderMap {
-  const out: HeaderMap = {}
+  const out = new Map<string, string>()
   for (const [name, value] of Object.entries(raw ?? {})) {
     if (!isSessionCaptureHeader(name)) continue
     const trimmed = typeof value === 'string' ? value.trim() : ''
     if (!trimmed || /[\r\n\0]/.test(trimmed)) continue
-    out[name.toLowerCase() === 'authorization' ? 'Authorization' : name] = trimmed
+    out.set(name.toLowerCase() === 'authorization' ? 'Authorization' : name, trimmed)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 function asAuthPwRequest(raw: unknown): AuthPwRequest | null {
@@ -100,7 +100,9 @@ export function createAuthWireObserver(p: {
 
   const observe = (req: AuthPwRequest): void => {
     const rawUrl = req.url()
-    const headers = sanitizeCaptureHeaders(typeof req.headers === 'function' ? req.headers() : undefined)
+    const headers = sanitizeCaptureHeaders(
+      typeof req.headers === 'function' ? req.headers() : undefined,
+    )
     const bearer = observeWireBearer(wireBearers, rawUrl, headers, inCaptureScope)
     if (bearer) interceptedBearers.add(bearer)
     if (!URL.canParse(rawUrl)) return
@@ -152,14 +154,19 @@ export function createAuthWireObserver(p: {
       navigationEpoch,
     }),
     async settleCustody() {
-      if (!custody) throw new Error('settleCustody: this auth wire observer was created without custody recording.')
+      if (!custody)
+        throw new Error(
+          'settleCustody: this auth wire observer was created without custody recording.',
+        )
       return await custody.settle()
     },
   }
 }
 
 function hasAuthorization(headers: HeaderMap | undefined): boolean {
-  return Boolean(headers && Object.keys(headers).some(name => name.toLowerCase() === 'authorization'))
+  return Boolean(
+    headers && Object.keys(headers).some(name => name.toLowerCase() === 'authorization'),
+  )
 }
 
 /**
@@ -174,24 +181,27 @@ export function buildObservedHeaderMaps(
   storageJwt: () => string | null,
 ): { observedHeaders: HeaderMap; observedHeadersByOrigin?: HeadersByOrigin } {
   const observedHeaders: HeaderMap = {}
-  const byOrigin: HeadersByOrigin = {}
+  const byOrigin = new Map<string, HeaderMap>()
   for (const origin of orderedOrigins) {
     const bucket = bucketsByOrigin.get(origin)
     if (!bucket || !Object.keys(bucket).length) continue
     Object.assign(observedHeaders, bucket)
-    byOrigin[origin] = { ...bucket }
+    byOrigin.set(origin, { ...bucket })
   }
-  const multiOrigin = Object.keys(byOrigin).length >= 2
-  if (!hasAuthorization(observedHeaders) || (multiOrigin && !hasAuthorization(byOrigin[primaryOrigin]))) {
+  const multiOrigin = byOrigin.size >= 2
+  if (!hasAuthorization(observedHeaders) || (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin)))) {
     const jwt = storageJwt()
     if (jwt) {
       if (!hasAuthorization(observedHeaders)) observedHeaders.Authorization = `Bearer ${jwt}`
-      if (multiOrigin && !hasAuthorization(byOrigin[primaryOrigin])) {
-        byOrigin[primaryOrigin] = { ...(byOrigin[primaryOrigin] ?? {}), Authorization: `Bearer ${jwt}` }
+      if (multiOrigin && !hasAuthorization(byOrigin.get(primaryOrigin))) {
+        byOrigin.set(primaryOrigin, { ...(byOrigin.get(primaryOrigin) ?? {}), Authorization: `Bearer ${jwt}` })
       }
     }
   }
-  return { observedHeaders, ...(multiOrigin ? { observedHeadersByOrigin: byOrigin } : {}) }
+  return {
+    observedHeaders,
+    ...(multiOrigin ? { observedHeadersByOrigin: Object.fromEntries(byOrigin) } : {}),
+  }
 }
 
 /** A JWT bearer-class value whose `exp` claim is at or before `nowMs` (opaque / exp-less values are never "expired"). */
@@ -207,15 +217,15 @@ function isExpiredJwtValue(value: string, nowMs: number): boolean {
  * re-observe is dropped). Header classes come from the shared credential-header vocabulary.
  */
 function pruneStalePriorHeaders(prior: HeaderMap, nowMs: number): HeaderMap {
-  const out: HeaderMap = {}
+  const out = new Map<string, string>()
   for (const [name, value] of Object.entries(prior)) {
     const lower = name.toLowerCase()
     const bearerClass = lower !== 'cookie' && CREDENTIAL_HEADERS.has(lower)
     const antiForgery = !CREDENTIAL_HEADERS.has(lower) && isSessionCaptureHeader(lower)
     if (antiForgery || (bearerClass && isExpiredJwtValue(value, nowMs))) continue
-    out[name] = value
+    out.set(name, value)
   }
-  return out
+  return Object.fromEntries(out)
 }
 
 /**
@@ -239,30 +249,39 @@ export function mergeRefreshObservedHeaders(params: {
   const priorFlat = params.priorObservedHeaders
     ? pruneStalePriorHeaders(params.priorObservedHeaders, params.nowMs)
     : undefined
-  const prior: HeadersByOrigin = {}
+  const prior = new Map<string, HeaderMap>()
   for (const [origin, headers] of Object.entries(params.priorObservedHeadersByOrigin ?? {})) {
-    prior[origin] = pruneStalePriorHeaders(headers, params.nowMs)
+    prior.set(origin, pruneStalePriorHeaders(headers, params.nowMs))
   }
+  const freshByOrigin = new Map(Object.entries(fresh))
   const observedHeaders: HeaderMap = { ...(priorFlat ?? {}), ...params.freshObservedHeaders }
-  const hadPerOrigin = Object.keys(prior).length > 0
-  const perOrigin = hadPerOrigin || Object.keys(fresh).length >= 2
-  const byOrigin: HeadersByOrigin = {}
+  const hadPerOrigin = prior.size > 0
+  const perOrigin = hadPerOrigin || freshByOrigin.size >= 2
+  const byOrigin = new Map<string, HeaderMap>()
   if (perOrigin) {
     if (!hadPerOrigin && Object.keys(priorFlat ?? {}).length) {
-      byOrigin[params.targetOrigin] = { ...priorFlat }
+      byOrigin.set(params.targetOrigin, { ...priorFlat })
     }
-    for (const [origin, headers] of Object.entries(prior)) byOrigin[origin] = { ...headers }
-    for (const [origin, headers] of Object.entries(fresh)) byOrigin[origin] = { ...(byOrigin[origin] ?? {}), ...headers }
+    for (const [origin, headers] of prior) byOrigin.set(origin, { ...headers })
+    for (const [origin, headers] of freshByOrigin) {
+      byOrigin.set(origin, { ...(byOrigin.get(origin) ?? {}), ...headers })
+    }
   }
   const freshTargetAuth = hasAuthorization(params.freshObservedHeaders)
   if (!freshTargetAuth) {
-    const jwt = params.storageJwt(prior[params.targetOrigin] ?? priorFlat)
+    const jwt = params.storageJwt(prior.get(params.targetOrigin) ?? priorFlat)
     if (jwt) {
       observedHeaders.Authorization = `Bearer ${jwt}`
-      if (perOrigin && !hasAuthorization(fresh[params.targetOrigin])) {
-        byOrigin[params.targetOrigin] = { ...(byOrigin[params.targetOrigin] ?? {}), Authorization: `Bearer ${jwt}` }
+      if (perOrigin && !hasAuthorization(freshByOrigin.get(params.targetOrigin))) {
+        byOrigin.set(params.targetOrigin, {
+          ...(byOrigin.get(params.targetOrigin) ?? {}),
+          Authorization: `Bearer ${jwt}`,
+        })
       }
     }
   }
-  return { observedHeaders, ...(perOrigin && Object.keys(byOrigin).length ? { observedHeadersByOrigin: byOrigin } : {}) }
+  return {
+    observedHeaders,
+    ...(perOrigin && byOrigin.size ? { observedHeadersByOrigin: Object.fromEntries(byOrigin) } : {}),
+  }
 }

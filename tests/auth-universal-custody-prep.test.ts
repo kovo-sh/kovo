@@ -10,9 +10,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { performance } from 'node:perf_hooks'
 import test from 'node:test'
-import {
-  classifyInteractiveCapturedOrigins,
-} from '../src/server/boundary/auth/browser-session-auth.ts'
+import { classifyInteractiveCapturedOrigins } from '../src/server/boundary/auth/browser-session-auth.ts'
 import { traceCredentialProvenance } from '../src/server/boundary/auth/credential-provenance.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import {

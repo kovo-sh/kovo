@@ -19,7 +19,11 @@ import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { canonicalPathAndQuery, normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import { buildPlaywrightChromiumLaunchOptions } from '../browser/launch.ts'
 import { admitBrowserHttpUrl, livenessEvidenceOrigin } from './auth-origin-policy.ts'
-import type { AuthOriginPolicy, AuthPolicyCell, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import type {
+  AuthOriginPolicy,
+  AuthPolicyCell,
+  resolveAuthOriginPolicy,
+} from './auth-origin-policy.ts'
 import { createAuthWireObserver, mergeRefreshObservedHeaders } from './auth-wire-observer.ts'
 import type {
   BrowserSessionChromiumLaunchOptions,
@@ -72,7 +76,10 @@ export interface BrowserSessionRefreshHost {
       readonly timeoutMs: number | undefined
     },
   ) => Promise<EgressLoopbackProxy>
-  readonly installAuthContextGuards: (context: PlaywrightContextLike, cell: AuthPolicyCell) => Promise<void>
+  readonly installAuthContextGuards: (
+    context: PlaywrightContextLike,
+    cell: AuthPolicyCell,
+  ) => Promise<void>
   readonly launchDefaultBrowserSessionChromium: (
     opts: BrowserSessionChromiumLaunchOptions,
   ) => Promise<PlaywrightBrowserLike>
@@ -298,7 +305,10 @@ export async function refreshBrowserSessionWith(
       )
     }
     const normalizedFreshState = normalizePlaywrightStorageState(rawFreshState)
-    const { storageState: freshStorageState } = egressPolicy.filterStorageState(normalizedFreshState, thirdParty)
+    const { storageState: freshStorageState } = egressPolicy.filterStorageState(
+      normalizedFreshState,
+      thirdParty,
+    )
     const observed = observer.snapshot()
     const observedHeadersByOrigin = Object.fromEntries(
       [...observed.headersByOrigin].map(([origin, headers]) => [origin, { ...headers }]),
@@ -424,7 +434,8 @@ export function isVerifyPathModifiedByRun(
       try {
         const parsed = new URL(trimmed)
         const entryOrigin = normalizeScopeOrigin(parsed.origin)
-        if (!entryOrigin || !normalizedTargetOrigin || entryOrigin !== normalizedTargetOrigin) continue
+        if (!entryOrigin || !normalizedTargetOrigin || entryOrigin !== normalizedTargetOrigin)
+          continue
         candidatePath = `${parsed.pathname}${parsed.search}`
       } catch {
         continue

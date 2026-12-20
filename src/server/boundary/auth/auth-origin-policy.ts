@@ -37,6 +37,7 @@ import {
   isOriginInScope,
 } from './persona-auth-cookies.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { stripBracketsAndZone } from '../../core/ports/floor-and-load.ts'
 
 export type AuthEgressProfile =
   | 'interactive_capture'
@@ -127,7 +128,9 @@ function assertAllowedBrowserHost(hostname: string, allowLocalLab: boolean, labe
   if (isIpLiteralHost(host)) {
     const cls = classifyDetailedAddress(host)
     if (cls !== 'public') {
-      throw new Error(`${label} cannot target loopback, private, or non-public IP addresses for public projects.`)
+      throw new Error(
+        `${label} cannot target loopback, private, or non-public IP addresses for public projects.`,
+      )
     }
   }
 }
@@ -160,7 +163,9 @@ export function validateAndNormalizeOriginEntry(
   strict: boolean,
 ): string | null {
   try {
-    return normalizeScopeOrigin(admitBrowserHttpUrl(raw, allowLocalLab, `${label} entry "${raw}"`).origin)
+    return normalizeScopeOrigin(
+      admitBrowserHttpUrl(raw, allowLocalLab, `${label} entry "${raw}"`).origin,
+    )
   } catch (err) {
     if (strict) throw err
     return null
@@ -228,12 +233,16 @@ export function livenessEvidenceOrigin(
  * Determine whether a cookie's `domain` applies to at least one origin in `allowedOrigins`.
  * Rejects public suffixes (e.g. `.com`, `.co.uk`, `.github.io`) so broad cookies can never match.
  */
-export function cookieMatchesAllowedOrigins(cookieDomain: string, allowedOrigins: ReadonlySet<string>): boolean {
+export function cookieMatchesAllowedOrigins(
+  cookieDomain: string,
+  allowedOrigins: ReadonlySet<string>,
+): boolean {
   const cleanCookie = canonicalCookieDomain(cookieDomain)
   if (!cleanCookie) return false
   if (!isIpLiteralHost(cleanCookie) && isPublicSuffixHost(cleanCookie)) return false
   for (const origin of allowedOrigins) {
-    if (URL.canParse(origin) && cookieDomainMatchesHost(cleanCookie, new URL(origin).hostname)) return true
+    if (URL.canParse(origin) && cookieDomainMatchesHost(cleanCookie, new URL(origin).hostname))
+      return true
   }
   return false
 }
@@ -255,7 +264,11 @@ function filterStorageStateBy(
   cookieAllowed: (domain: string) => boolean,
   originAllowed: (origin: string) => boolean,
   allowThirdPartyCookies: boolean,
-): { storageState: PlaywrightStorageState; droppedCookiesCount: number; droppedOriginsCount: number } {
+): {
+  storageState: PlaywrightStorageState
+  droppedCookiesCount: number
+  droppedOriginsCount: number
+} {
   const keptCookies = allowThirdPartyCookies
     ? [...storageState.cookies]
     : storageState.cookies.filter(c => cookieAllowed(c.domain))
@@ -281,7 +294,10 @@ function denylistVerdict(
   if (scopeEvaluator.originRole(scopePolicy, normalized) !== 'target') return null
   const pathAndQuery = `${url.pathname}${url.search}`
   return scopeEvaluator.isRouteDenylisted(scopePolicy, pathAndQuery)
-    ? { allowed: false, reason: `${refuser} refused denylisted route "${pathAndQuery}" on "${normalized}".` }
+    ? {
+        allowed: false,
+        reason: `${refuser} refused denylisted route "${pathAndQuery}" on "${normalized}".`,
+      }
     : null
 }
 
@@ -295,7 +311,11 @@ const INTERACTIVE = 'Interactive sign-in browser'
 
 function interactiveCapturePolicy(
   grants: readonly string[],
-  base: { allowLocalLab: boolean; scopePolicy: ScopePolicy | undefined; idpOrigins: ReadonlySet<string> },
+  base: {
+    allowLocalLab: boolean
+    scopePolicy: ScopePolicy | undefined
+    idpOrigins: ReadonlySet<string>
+  },
 ): AuthOriginPolicy {
   const { allowLocalLab, scopePolicy } = base
   const normalizedGrants = new Set<string>()
@@ -318,7 +338,10 @@ function interactiveCapturePolicy(
   }
   const evaluateEgress = ({ origin, method, url }: AuthEgressRequest): EgressVerdict => {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-      return { allowed: false, reason: `${INTERACTIVE} refused unsupported scheme "${url.protocol}" for "${origin}".` }
+      return {
+        allowed: false,
+        reason: `${INTERACTIVE} refused unsupported scheme "${url.protocol}" for "${origin}".`,
+      }
     }
     if (url.protocol === 'http:' && !allowLocalLab) {
       return { allowed: false, reason: `${INTERACTIVE} refused plaintext HTTP origin "${origin}".` }
@@ -326,22 +349,39 @@ function interactiveCapturePolicy(
     try {
       assertAllowedBrowserHost(url.hostname, allowLocalLab, INTERACTIVE)
     } catch (err) {
-      return { allowed: false, reason: err instanceof Error ? err.message : `${INTERACTIVE} refused host "${url.hostname}".` }
+      return {
+        allowed: false,
+        reason:
+          err instanceof Error ? err.message : `${INTERACTIVE} refused host "${url.hostname}".`,
+      }
     }
     const normalized = normalizeScopeOrigin(origin) ?? normalizeScopeOrigin(url.origin)
-    if (!normalized) return { allowed: false, reason: `${INTERACTIVE} refused malformed origin "${origin}".` }
+    if (!normalized)
+      return { allowed: false, reason: `${INTERACTIVE} refused malformed origin "${origin}".` }
     // B5: local-lab loopback/private literals and plaintext HTTP are reachable ONLY on granted target origins, so a
     // third-party script cannot probe arbitrary localhost/LAN ports (DNS names are pinned public by the gateway).
     if (allowLocalLab && !isExactAllowlisted(normalized)) {
       if (url.protocol === 'http:') {
-        return { allowed: false, reason: `${INTERACTIVE} refused plaintext HTTP to non-target origin "${normalized}".` }
+        return {
+          allowed: false,
+          reason: `${INTERACTIVE} refused plaintext HTTP to non-target origin "${normalized}".`,
+        }
       }
-      const bare = url.hostname.replace(/^\[|\]$/g, '')
-      if (isLoopbackLiteral(bare) || (isIpLiteralHost(bare) && classifyDetailedAddress(bare) !== 'public')) {
-        return { allowed: false, reason: `${INTERACTIVE} refused non-target local address "${normalized}".` }
+      const bare = stripBracketsAndZone(url.hostname)
+      if (
+        isLoopbackLiteral(bare) ||
+        (isIpLiteralHost(bare) && classifyDetailedAddress(bare) !== 'public')
+      ) {
+        return {
+          allowed: false,
+          reason: `${INTERACTIVE} refused non-target local address "${normalized}".`,
+        }
       }
     }
-    return denylistVerdict(scopePolicy, normalized, (method || 'GET').toUpperCase(), url, INTERACTIVE) ?? ALLOWED
+    return (
+      denylistVerdict(scopePolicy, normalized, (method || 'GET').toUpperCase(), url, INTERACTIVE) ??
+      ALLOWED
+    )
   }
   /**
    * B5: CONNECT tunnels reach 443 plus the granted target origins' ports only (never every port under local-lab),
@@ -356,7 +396,11 @@ function interactiveCapturePolicy(
     }
     if (port === 443) return true
     if (!allowLocalLab) return false
-    for (const raw of [...grants, ...(scopePolicy?.targetOrigins ?? []), ...(scopePolicy?.authOrigins ?? [])]) {
+    for (const raw of [
+      ...grants,
+      ...(scopePolicy?.targetOrigins ?? []),
+      ...(scopePolicy?.authOrigins ?? []),
+    ]) {
       if (URL.canParse(raw) && defaultPortOf(new URL(raw)) === port) return true
     }
     return false
@@ -401,7 +445,9 @@ const REFRESH = 'Browser session proxy'
 
 function noOperatorGrant(profile: AuthEgressProfile): (origin: string) => AuthOriginPolicy {
   return origin => {
-    throw new Error(`Operator grant "${origin}" refused: ${profile} policies never widen at runtime.`)
+    throw new Error(
+      `Operator grant "${origin}" refused: ${profile} policies never widen at runtime.`,
+    )
   }
 }
 
@@ -421,18 +467,31 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     if (normalized) idpOrigins.add(normalized)
   }
   for (const entry of scopePolicy?.authOrigins ?? []) {
-    const normalized = validateAndNormalizeOriginEntry(entry, allowLocalLab, 'scopePolicy.authOrigins', false)
+    const normalized = validateAndNormalizeOriginEntry(
+      entry,
+      allowLocalLab,
+      'scopePolicy.authOrigins',
+      false,
+    )
     if (normalized) idpOrigins.add(normalized)
   }
   let effectiveScope: ScopePolicy | undefined = scopePolicy
-    ? { ...scopePolicy, authOrigins: [...new Set([...(scopePolicy.authOrigins ?? []), ...idpOrigins])] }
+    ? {
+        ...scopePolicy,
+        authOrigins: [...new Set([...(scopePolicy.authOrigins ?? []), ...idpOrigins])],
+      }
     : undefined
   if (effectiveScope && scopeEvaluator.originRole(effectiveScope, targetOrigin) === null) {
     throw new Error(`targetOrigin "${targetOrigin}" is outside the project ScopePolicy.`)
   }
   const personaOrigins = new Set<string>([targetOrigin])
   for (const entry of p.allowlist) {
-    const normalized = validateAndNormalizeOriginEntry(entry, allowLocalLab, 'originAllowlist', false)
+    const normalized = validateAndNormalizeOriginEntry(
+      entry,
+      allowLocalLab,
+      'originAllowlist',
+      false,
+    )
     if (!normalized) continue
     if (effectiveScope && scopeEvaluator.originRole(effectiveScope, normalized) === null) continue
     personaOrigins.add(normalized)
@@ -443,7 +502,12 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
   for (const origin of [...personaOrigins]) {
     const sibling = wwwSiblingOrigin(origin)
     if (!sibling || personaOrigins.has(sibling)) continue
-    const validated = validateAndNormalizeOriginEntry(sibling, allowLocalLab, 'originAllowlist', false)
+    const validated = validateAndNormalizeOriginEntry(
+      sibling,
+      allowLocalLab,
+      'originAllowlist',
+      false,
+    )
     if (!validated || personaOrigins.has(validated)) continue
     personaOrigins.add(validated)
     addedWwwSiblings.push(validated)
@@ -471,7 +535,10 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
    */
   const evaluateEgress = ({ origin, method, url }: AuthEgressRequest): EgressVerdict => {
     if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-      return { allowed: false, reason: `${REFRESH} refused unsupported scheme "${url.protocol}" for "${origin}".` }
+      return {
+        allowed: false,
+        reason: `${REFRESH} refused unsupported scheme "${url.protocol}" for "${origin}".`,
+      }
     }
     if (url.protocol === 'http:' && !allowLocalLab) {
       return { allowed: false, reason: `${REFRESH} refused plaintext HTTP origin "${origin}".` }
@@ -485,11 +552,19 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     }
     const upperMethod = (method || 'GET').toUpperCase()
     if (scope && !scopeEvaluator.originRole(scope, normalized)) {
-      return { allowed: false, reason: `${REFRESH} refused origin "${normalized}" outside project ScopePolicy.` }
+      return {
+        allowed: false,
+        reason: `${REFRESH} refused origin "${normalized}" outside project ScopePolicy.`,
+      }
     }
     const denied = denylistVerdict(scope, normalized, upperMethod, url, REFRESH)
     if (denied) return denied
-    if (upperMethod === 'GET' || upperMethod === 'HEAD' || upperMethod === 'OPTIONS' || upperMethod === 'CONNECT') {
+    if (
+      upperMethod === 'GET' ||
+      upperMethod === 'HEAD' ||
+      upperMethod === 'OPTIONS' ||
+      upperMethod === 'CONNECT'
+    ) {
       return ALLOWED
     }
     const allowedMutation =
@@ -576,7 +651,10 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
       return { allowed: false, reason: `Form-login proxy denied CONNECT origin "${origin}".` }
     }
     if (url.protocol === 'http:' && !exactAllowed) {
-      return { allowed: false, reason: `Form-login proxy denied non-allowlisted HTTP origin "${origin}".` }
+      return {
+        allowed: false,
+        reason: `Form-login proxy denied non-allowlisted HTTP origin "${origin}".`,
+      }
     }
     const isReadOnly = method === 'GET' || method === 'HEAD'
     if (exactAllowed || (isReadOnly && isOriginInScope(origin, subresourceScope))) return ALLOWED
@@ -586,7 +664,9 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     profile: 'form_login' as const,
     targetOrigins: subresourceScope,
     personaOrigins: exact,
-    idpOrigins: new Set(authOrigins.filter(origin => !allowlistOrigins(allowlist).includes(origin))),
+    idpOrigins: new Set(
+      authOrigins.filter(origin => !allowlistOrigins(allowlist).includes(origin)),
+    ),
     allowLocalLab: false,
     scopePolicy: p.scopePolicy,
     custodyManifest: undefined,
@@ -617,14 +697,22 @@ function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
   const { allowlist } = p
   const exactAllowlisted = (origin: string) => isExactAllowlistedOrigin(origin, allowlist)
   const evaluateEgress = ({ url }: AuthEgressRequest): EgressVerdict => {
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return { allowed: false, reason: 'must use HTTPS.' }
-    if (url.username || url.password) return { allowed: false, reason: 'must not contain URL credentials.' }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:')
+      return { allowed: false, reason: 'must use HTTPS.' }
+    if (url.username || url.password)
+      return { allowed: false, reason: 'must not contain URL credentials.' }
     if (!isOriginInScope(url.origin, allowlist) && !exactAllowlisted(url.origin)) {
-      return { allowed: false, reason: `host ${url.hostname} is outside the persona origin allowlist.` }
+      return {
+        allowed: false,
+        reason: `host ${url.hostname} is outside the persona origin allowlist.`,
+      }
     }
     const loopback = isLoopbackLiteral(url.hostname)
     if (url.protocol === 'http:' && !loopback) {
-      return { allowed: false, reason: 'must use HTTPS; credentials are never sent over plaintext HTTP.' }
+      return {
+        allowed: false,
+        reason: 'must use HTTPS; credentials are never sent over plaintext HTTP.',
+      }
     }
     if (loopback && !exactAllowlisted(url.origin)) {
       return { allowed: false, reason: 'points at loopback without an explicit allowlist entry.' }
@@ -657,7 +745,10 @@ function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     connectAllowed: (hostname: string, port: number) =>
       [...origins].some(origin => {
         const parsed = new URL(origin)
-        return normalizeHostname(parsed.hostname) === normalizeHostname(hostname) && defaultPortOf(parsed) === port
+        return (
+          normalizeHostname(parsed.hostname) === normalizeHostname(hostname) &&
+          defaultPortOf(parsed) === port
+        )
       }),
     withOperatorGrant: noOperatorGrant('credential_fetch'),
     filterStorageState: (s, o) =>
@@ -676,7 +767,12 @@ export function resolveAuthOriginPolicy(p: ResolveAuthOriginPolicyParams): AuthO
     case 'interactive_capture': {
       const idpOrigins = new Set<string>()
       for (const entry of p.idpOrigins ?? []) {
-        const normalized = validateAndNormalizeOriginEntry(entry, p.allowLocalLab, 'idpOrigins', false)
+        const normalized = validateAndNormalizeOriginEntry(
+          entry,
+          p.allowLocalLab,
+          'idpOrigins',
+          false,
+        )
         if (normalized) idpOrigins.add(normalized)
       }
       const grants = [p.targetUrl.origin, ...p.allowlist, ...(p.idpOrigins ?? [])]
@@ -716,8 +812,10 @@ export async function createAuthLoopbackProxy(
 ): Promise<EgressLoopbackProxy> {
   const policy = cell.current
   const shared = {
-    allowConnectPort: (port: number, hostname: string) => cell.current.connectAllowed(hostname, port),
-    allowOrigin: (origin: string, method: string, url: URL) => cell.current.evaluateEgress({ origin, method, url }),
+    allowConnectPort: (port: number, hostname: string) =>
+      cell.current.connectAllowed(hostname, port),
+    allowOrigin: (origin: string, method: string, url: URL) =>
+      cell.current.evaluateEgress({ origin, method, url }),
     ...(opts.resolveHost ? { resolveHost: opts.resolveHost } : {}),
     timeoutMs: opts.timeoutMs,
   }
@@ -749,12 +847,16 @@ export async function createAuthLoopbackProxy(
         // No `allowHttp` override: the gateway admits plaintext only for the exact allowlisted loopback hosts
         // (the JSON-login loopback grant); every non-loopback `http:` origin stays `scheme_blocked`.
         allowLocalLab: false,
-        ...(loopbackHosts.length > 0 ? { allowedLoopbackOnlyHosts: [...new Set(loopbackHosts)] } : {}),
+        ...(loopbackHosts.length > 0
+          ? { allowedLoopbackOnlyHosts: [...new Set(loopbackHosts)] }
+          : {}),
         maxResponseBytes: 2 * 1024 * 1024,
       })
     }
     case 'credential_fetch':
-      throw new Error('credential_fetch policies dial through egressFetch; they never open a loopback proxy.')
+      throw new Error(
+        'credential_fetch policies dial through egressFetch; they never open a loopback proxy.',
+      )
     default:
       return assertNever(policy.profile)
   }

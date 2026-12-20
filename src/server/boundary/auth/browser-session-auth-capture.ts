@@ -60,7 +60,6 @@ export interface InteractiveCaptureGeometry {
   readonly ttlMs: number
 }
 
-
 interface InteractiveCaptureResources {
   readonly proxy: EgressLoopbackProxy
   readonly browser: PlaywrightBrowserLike
@@ -100,7 +99,10 @@ async function openInteractiveCaptureResources(
 
   const launch = options.launchBrowser ?? host.launchDefaultBrowserSessionChromium
   try {
-    proxy = await host.createAuthBrowserProxy(cell, { resolveHost: options.resolveHost, timeoutMs: undefined })
+    proxy = await host.createAuthBrowserProxy(cell, {
+      resolveHost: options.resolveHost,
+      timeoutMs: undefined,
+    })
     browser = await launch(buildPlaywrightChromiumLaunchOptions())
     context = await newHardenedBrowserContext(browser, {
       viewport,

@@ -7,7 +7,10 @@ import {
   createAuthLoopbackProxy,
   resolveAuthOriginPolicy,
 } from '../../src/server/boundary/auth/auth-origin-policy.ts'
-import type { AuthOriginPolicy, EgressVerdict } from '../../src/server/boundary/auth/auth-origin-policy.ts'
+import type {
+  AuthOriginPolicy,
+  EgressVerdict,
+} from '../../src/server/boundary/auth/auth-origin-policy.ts'
 import type { ObservedCustodyManifest } from '../../src/server/boundary/auth/observed-custody-manifest.ts'
 import type { EgressLoopbackProxy } from '../../src/server/boundary/egress/gateway.ts'
 import { defaultEgressBoundary } from '../../src/server/boundary/egress/spi.ts'
@@ -53,7 +56,12 @@ export function interactivePolicy(p: {
   })
 }
 
-export function egressVerdict(policy: AuthOriginPolicy, origin: string, method: string, url: URL): EgressVerdict {
+export function egressVerdict(
+  policy: AuthOriginPolicy,
+  origin: string,
+  method: string,
+  url: URL,
+): EgressVerdict {
   return policy.evaluateEgress({ origin, method, url })
 }
 
