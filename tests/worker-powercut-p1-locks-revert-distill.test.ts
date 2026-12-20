@@ -75,7 +75,7 @@ test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdict
     detail: 'remote re-run @n1 node_lost',
     culprit: null,
   } as const
-  const r1 = failedRecord(BASE, fail, false, null)
+  const r1 = failedRecord(BASE, fail, false, null, BASE.at)
   assert.equal(r1.outcome, 'INFRA_RETRY')
   assert.ok(r1.outcome === 'INFRA_RETRY')
   assert.equal(r1.attempt, 1)
@@ -85,13 +85,13 @@ test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdict
     status: 'inconclusive',
     cause: 'no_verdict',
   })
-  const r2 = failedRecord(BASE, { ...fail, reason: 'land_deadline' }, false, r1)
+  const r2 = failedRecord(BASE, { ...fail, reason: 'land_deadline' }, false, r1, BASE.at)
   assert.ok(r2.outcome === 'INFRA_RETRY')
   assert.equal(r2.attempt, 2)
   assert.equal(r2.retryAt, '2026-01-01T00:02:00.000Z')
   let prev = r2
   for (let i = 0; i < 20; i += 1) {
-    const next = failedRecord(BASE, fail, false, prev)
+    const next = failedRecord(BASE, fail, false, prev, BASE.at)
     assert.ok(next.outcome === 'INFRA_RETRY')
     prev = next
   }
@@ -102,11 +102,11 @@ test('G8: infra faults are INFRA_RETRY with a doubling, bounded backoff; verdict
     /RED_REVERT_INFRA_RETRY reason=inconclusive attempt=22 /,
   )
   // Another lock restarts the count; a stop signal stays INTERRUPTED; a real verdict stays FAIL_CLOSED.
-  const other = failedRecord({ ...BASE, lockKey: 'k2' }, fail, false, prev)
+  const other = failedRecord({ ...BASE, lockKey: 'k2' }, fail, false, prev, BASE.at)
   assert.ok(other.outcome === 'INFRA_RETRY' && other.attempt === 1)
-  assert.equal(failedRecord(BASE, fail, true, null).outcome, 'INTERRUPTED')
+  assert.equal(failedRecord(BASE, fail, true, null, BASE.at).outcome, 'INTERRUPTED')
   for (const reason of ['ambiguous', 'kernel_culprit', 'landing_unknown', 'error'] as const) {
-    const rec = failedRecord(BASE, { ...fail, reason }, false, prev)
+    const rec = failedRecord(BASE, { ...fail, reason }, false, prev, BASE.at)
     assert.equal(rec.outcome, 'FAIL_CLOSED', reason)
     assert.equal(recordState(rec).kind, 'failed')
   }

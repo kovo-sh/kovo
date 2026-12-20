@@ -99,6 +99,20 @@ export function outageGate(
   }
 }
 
+/** Open (first) or re-stamp `cur` at `now`; the caller holds the lane's file lock. */
+function stampLocked(
+  stateDir: string,
+  lane: OutageLane,
+  cur: OutageState,
+  detail: string,
+  now: number,
+): void {
+  const at = new Date(now).toISOString()
+  const since = cur.kind === 'outage' ? cur.since : at
+  const doc = { schema: SCHEMA, since, checkedAt: at, detail }
+  writeFileAtomic(outagePath(stateDir, lane), `${JSON.stringify(doc, null, 2)}\n`)
+}
+
 /** A lane proved a typed outage (or starts its probe): open it (first) or re-stamp it (the cadence restarts). */
 export function recordOutage(
   stateDir: string,
@@ -106,14 +120,34 @@ export function recordOutage(
   detail: string,
   now: number,
 ): void {
-  const at = new Date(now).toISOString()
   withFileLockSync(
+    outagePath(stateDir, lane),
+    () => stampLocked(stateDir, lane, readOutage(stateDir, lane), detail, now),
+    LOCK_OPTS,
+  )
+}
+
+/**
+ * Claim the lane's probe: read the state and, when the gate is still a due probe, re-stamp it, both under the lane's
+ * file lock, so a `clearOutage` (a verdict) or another claim that landed since the caller's unlocked gate read is
+ * never undone. Returns the gate of the state found under the lock (`use` with `probe: true`: this caller re-stamped
+ * it and runs the probe; `use` with `probe: false`: the outage was cleared, run freely; `skip`: another probe holds it).
+ */
+export function claimOutageProbe(
+  stateDir: string,
+  lane: OutageLane,
+  now: number,
+): ReturnType<typeof outageGate> {
+  return withFileLockSync(
     outagePath(stateDir, lane),
     () => {
       const cur = readOutage(stateDir, lane)
-      const since = cur.kind === 'outage' ? cur.since : at
-      const doc = { schema: SCHEMA, since, checkedAt: at, detail }
-      writeFileAtomic(outagePath(stateDir, lane), `${JSON.stringify(doc, null, 2)}\n`)
+      const gate = outageGate(lane, cur, now)
+      if (gate.kind === 'use' && gate.probe) {
+        const detail = cur.kind === 'outage' ? cur.detail : 'probe after unreadable outage state'
+        stampLocked(stateDir, lane, cur, detail, now)
+      }
+      return gate
     },
     LOCK_OPTS,
   )

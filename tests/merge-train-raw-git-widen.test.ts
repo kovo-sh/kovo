@@ -210,7 +210,9 @@ test('red revert: a faulted base listing is inconclusive, never "the test file i
         scope: { kind: 'any' },
         ranOn: () => assert.fail('nothing runs on a fault'),
       }),
-      (err: Error) => /^inconclusive: /.test(err.message),
+      // git's own non-verdict exit is `git_exit` (terminal once it repeats); a kill has no exit: inconclusive.
+      (err: Error) =>
+        new RegExp(`^${mode === 'exit128' ? 'git_exit' : 'inconclusive'}: `).test(err.message),
       mode,
     )
   }

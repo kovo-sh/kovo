@@ -46,7 +46,7 @@ import { DEFAULT_JOB_KIND, CAPACITY_WAIT_REASONS, DEFAULT_REMOTE_REPO_DIR, JOB_P
 import { REMOTE_UNREACHABLE_EXIT_CODE, loadPoolConfig, normalizeExtraRefs, validateBranchName } from './pool-scheduler.mjs'
 import { validateRemoteRepoDir } from './pool-scheduler.mjs'
 import { offlineEligibleNodes } from './lib/pool-headroom.mjs'
-import { nodesOfflineRefusal, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
+import { endOfflineStreak, nodesOfflineRefusal, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
 import { createInflightLedger, LEDGER_ERROR_REASON } from './lib/run-batch-leases.mjs'
 import { armJobDeadline } from './lib/lease-hang-policy.mts'
 import { isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
@@ -549,7 +549,7 @@ export function runBatch(opts, deps = {}) {
         }
         const eligible = pool.view(state, job)
         const view = eligible.filter((n) => !reserved.has(n.name))
-        if (view.length === 0 && eligible.length > 0) continue // every eligible node is reserved ahead of it
+        if (view.length === 0 && eligible.length > 0) { endOfflineStreak(job); continue } // all reserved ahead: a partial view
         // One pool-leases transaction (all processes' leases folded in); lightweight jobs skip capacity waits.
         const { decision, activeLeases } = spillIfDue(job, admitPending(ledger, job, view, board), state, reserved)
         const node = decision.action === 'place' ? decision.node : undefined
