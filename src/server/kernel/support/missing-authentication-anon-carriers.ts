@@ -47,6 +47,10 @@
  *      anonymous-session issuer to the probe is quiet the same way, bar issuers and the probe's own operation (R3-05
  *      review: a one-shot side-channel sign-in that the probe itself consumes leaves no post-probe trace); that first
  *      issuer precedes the probe (R3-05 review: a session the probe mints itself has no pre-session read anchor).
+ * ABN R7: every `Cookie` pair, mint and session value reads on its exchange's one cookie plane (the recorded `Cookie`
+ * header, else, when the live egress strips it, the broker custody HMAC atoms and `minted` transitions), and a value
+ * known on one plane is presumed to ride on any exchange whose cookies sit on the other (`missing-authentication-cookie-
+ * plane.ts`).
  * Request bodies are read only from one sealed `EvidenceView` (the injected `sealedBodies`: raw wire text wins over a
  * pre-parsed record; a body the seal cannot observe is an unobserved request plane that may carry ANY value, so it
  * taints, blocks minting and never proves a body-less issuer or an equal request).
@@ -60,6 +64,23 @@ import type {
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
 import { isHostCsrfScrubDigest } from './host-csrf-placeholder.ts'
+import {
+  cookieViewOf,
+  hostMirrorHeader,
+  isRedacted,
+  issuedCookies,
+  lowerName,
+  mintsOf,
+  originKeyOf,
+  requestMayCarry,
+  responseMayMint,
+  splitPair,
+  type CookiePlane,
+  type CookieView,
+  type HostMirror,
+} from './missing-authentication-cookie-plane.ts'
+
+export { originKeyOf }
 
 /** Body field `[key, value]`; `value` is null when the wire value could not be isolated (never matches). */
 export type BodyField = readonly [string, string | null]
@@ -138,50 +159,7 @@ const isSafeMethod = (e: Entry): boolean => {
   return m === 'GET' || m === 'HEAD'
 }
 export const isCookie = (h: [string, string]): boolean => h[0].trim().toLowerCase() === 'cookie'
-/** RFC 6265 `Expires` IMF-fixdate attribute: its comma never folds a `Set-Cookie` line. */
-const IMF_EXPIRES_RE = // @syntactic-regex: IMF-fixdate grammar
-  /;\s*expires\s*=\s*[A-Za-z]{3},\s*\d{1,2}[ -][A-Za-z]{3}[ -]\d{2,4}\s+\d{2}:\d{2}:\d{2}\s*GMT/gi
-
-/** Origin key of an exchange (trailing slashes and case aside). */
-export const originKeyOf = (e: Entry): string =>
-  // @syntactic-regex: trailing URL path slashes
-  (e.origin ?? e.step.origin ?? '').trim().replace(/\/+$/, '').toLowerCase()
 const pairKey = (name: string, value: string): string => `${name}\u0000${value}`
-
-const headerValues = (h: Record<string, string> | null | undefined, name: string): string[] =>
-  Object.entries(h ?? {}).flatMap(([k, v]) => (k.trim().toLowerCase() === name ? [String(v)] : []))
-
-const splitPair = (raw: string): [string, string] | null => {
-  const eq = raw.indexOf('='),
-    name = raw.slice(0, Math.max(eq, 0)).trim()
-  return eq > 0 && name ? [name, raw.slice(eq + 1).trim()] : null
-}
-
-/** Every `Cookie` pair of the request; null when any pair is malformed or empty-valued. */
-export function requestCookiePairs(step: ImpactStep): Array<[string, string]> | null {
-  const out: Array<[string, string]> = []
-  for (const raw of headerValues(step.requestHeaders, 'cookie'))
-    for (const part of raw.split(';')) {
-      const p = splitPair(part)
-      if (!p || !p[1]) return null
-      out.push(p)
-    }
-  return out
-}
-
-/** One cookie per `Set-Cookie` line (`name=value` before the first `;`); null on a folded or malformed line. */
-function setCookiePairs(step: ImpactStep): Array<[string, string]> | null {
-  const out: Array<[string, string]> = []
-  for (const line of headerValues(step.responseHeaders, 'set-cookie').flatMap(v => v.split('\n'))) {
-    if (!line.trim()) continue
-    const p = splitPair(line.split(';', 1)[0]!)
-    // @syntactic-regex: RFC 6265 folded Set-Cookie comma outside an IMF-fixdate
-    if (!p || line.replace(IMF_EXPIRES_RE, '').includes(',')) return null
-    out.push(p)
-  }
-  return out
-}
-
 /** `type="hidden"` `<input>` `[name, value]` pairs of an HTML body (first attribute occurrence wins, as in HTML). */
 function hiddenInputs(body: string): Array<[string, string]> {
   const out: Array<[string, string]> = []
@@ -264,9 +242,6 @@ const requestPlane = (s: ImpactStep, body: SealedBody): string | null =>
         ...Object.values(s.requestHeaders ?? {}).map(String),
         ...(body.kind === 'text' ? [body.text, ...decodedJsonStrings(body.text)] : ['']),
       ].join('\n')
-/** `v` may appear in the (joined) planes: any unobserved plane may carry it. */
-const planesCarry = (planes: readonly (string | null)[], v: string): boolean =>
-  planes.includes(null) || planes.join('\n').includes(v)
 
 interface Walk {
   readonly anon: ReadonlySet<Entry>
@@ -276,6 +251,8 @@ interface Ctx {
   readonly entries: readonly Entry[]
   readonly rules: AnonCarrierRules
   readonly planes: readonly (string | null)[]
+  /** Each entry's `Cookie` pairs on the one plane that reads them (`cookieViewOf`; null = unreadable). */
+  readonly views: readonly (CookieView | null)[]
   /** Static rule-2 issuer shape (the walk still requires each issuer to be an anonymous-session exchange). */
   readonly issuer: readonly boolean[]
   readonly probeAt: number
@@ -287,14 +264,29 @@ function walk(c: Ctx, pool: ReadonlySet<Entry>): Walk {
     served = new Set<string>(),
     anon = new Set<Entry>(),
     sync = new Map<Entry, ReadonlySet<string>>()
-  const sentElsewhere = (v: string): boolean =>
-    c.planes.some((p, j) => j < c.probeAt && !c.issuer[j] && planesCarry([p], v))
+  // A value on one cookie plane (plaintext, or a custody HMAC) is matched on that plane only (`requestMayCarry`).
+  const carriedBefore = (
+    end: number,
+    plane: CookiePlane,
+    v: string,
+    skipIssuers: boolean,
+  ): boolean =>
+    c.entries.some(
+      (x, j) =>
+        j < end &&
+        !(skipIssuers && c.issuer[j]) &&
+        requestMayCarry(x, c.planes[j] ?? null, plane, v),
+    )
+  const mintKey = (o: string, plane: CookiePlane, n: string, v: string): string =>
+    pairKey(o, pairKey(plane, pairKey(n, v)))
   c.entries.forEach((e, i) => {
     const o = originKeyOf(e),
-      cookies = requestCookiePairs(e.step)
-    const anonCookie = ([n, v]: [string, string]): boolean =>
-      minted.has(pairKey(o, pairKey(n, v))) && !sentElsewhere(v)
-    if (!pool.has(e) || !o || !cookies?.every(anonCookie)) return
+      view = c.views[i]
+    const anonCookie = ([n, v]: readonly [string, string]): boolean =>
+      !!view &&
+      minted.has(mintKey(o, view.kind, n, v)) &&
+      !carriedBefore(c.probeAt, view.kind, v, true)
+    if (!pool.has(e) || !o || !view?.pairs.every(anonCookie)) return
     const fields = c.rules.bodyFields(e.step)
     const hidden = ([k, v]: BodyField): boolean =>
       v !== null && served.has(pairKey(o, pairKey(k, v)))
@@ -309,9 +301,9 @@ function walk(c: Ctx, pool: ReadonlySet<Entry>): Walk {
     const issues = c.issuer[i] === true
     if (!issues && i !== c.probeAt) return
     // Rule 8 judges what the anonymous-session probe itself mints: later carriers continue its session (never a taint).
-    const earlier = c.planes.slice(0, issues ? i : i + 1)
-    for (const [n, v] of setCookiePairs(e.step) ?? [])
-      if (v && !planesCarry(earlier, v)) minted.add(pairKey(o, pairKey(n, v)))
+    for (const [plane, n, v] of mintsOf(e))
+      if (v && !carriedBefore(issues ? i : i + 1, plane, v, false))
+        minted.add(mintKey(o, plane, n, v))
     if (!issues) return
     for (const [n, v] of hiddenInputs(e.step.body ?? '')) served.add(pairKey(o, pairKey(n, v)))
   })
@@ -327,74 +319,17 @@ const settledRead = (x: Entry, prior: readonly Entry[], c: Same): boolean =>
   (isSafeMethod(x) &&
     prior.some(p => p.step.actor.handle === x.step.actor.handle && sameRequest(p, x, c)))
 /**
- * Cookie names of `e` with multiplicity: its `Cookie` pairs (legacy plaintext), else, when that header is stripped or
- * unparseable, its broker custody cookie atoms (one per pre-redaction pair); null when neither plane reads.
+ * Cookie names of `e` with multiplicity, on the one plane that reads them (its `Cookie` pairs, else, when that header
+ * is stripped, its broker custody cookie atoms: one per pre-redaction pair); null when unreadable.
  */
-function cookieNamesOf(e: Entry): string[] | null {
-  const pairs = requestCookiePairs(e.step)
-  if (pairs && pairs.length > 0) return pairs.map(([n]) => n)
-  const atoms = e.wireAuthCustody?.wireCredentialAtoms
-  return atoms ? atoms.flatMap(a => (a.carrier === 'cookie' ? [a.name] : [])) : null
-}
+const cookieNamesOf = (e: Entry): string[] | null => cookieViewOf(e)?.pairs.map(([n]) => n) ?? null
 /** Rule 8: every cookie name the witness `w` sends is one the authenticated replay `a` sends too. */
 const cookieNamesWithin = (w: Entry, a: Entry): boolean => {
   const names = new Set(cookieNamesOf(a) ?? [])
-  return (requestCookiePairs(w.step) ?? []).every(([n]) => names.has(n))
+  return !!cookieNamesOf(w)?.every(n => names.has(n))
 }
-/** RFC 9110 credentials fields (§11.6.2, §11.7.2): never a double-submit synchronizer, whatever value they carry. */
-const isRfcCredentialsField = (name: string): boolean =>
-  name === 'authorization' || name === 'proxy-authorization'
-const lowerName = (n: string): string => n.trim().toLowerCase()
-/** A host scrub placeholder (`[redacted]`, `[redacted:...]`): an opaque value, never compared as plaintext. */
-const isRedacted = (v: string): boolean => lowerName(v).startsWith('[redacted')
 /** The broker's scrub of the anti-forgery header it injected itself (`scrubOutboundRequestPlane`). */
 const INJECTED_HEADER_SCRUB = '[redacted]'
-/** RFC 6265 §5.2.6 `HttpOnly` attribute on one `Set-Cookie` line (attribute names after the first `;`). */
-const isHttpOnlyLine = (line: string): boolean =>
-  line
-    .split(';')
-    .slice(1)
-    .some(a => lowerName(a.split('=', 1)[0]!) === 'httponly')
-
-/** ABN R6: a host-bound anti-forgery header of an exchange and the one jar cookie it copies. */
-interface HostMirror {
-  readonly header: string
-  readonly cookie: string
-}
-/**
- * ABN R6 (wordlist-free): the anti-forgery header of `e` copies exactly one non-vault, script-readable jar cookie `N`,
- * read from the sealed broker binding (`csrfWireBinding`, stamped before redaction), never from names: the binder
- * injected the header itself and stamped `N`; the header is no `Cookie` / RFC 9110 credentials field and is sent once,
- * non-empty; `N` is sent exactly once on every plane that reads (the `Cookie` pairs, the custody atoms), and the
- * `Cookie` pairs read whenever the header is present; both values are equal when neither is redacted; `N` is no vault
- * cookie on the wire; and an `earlier` same-origin response issued `N`, never `HttpOnly` (a folded line naming `N`
- * fails closed).
- */
-function hostMirrorHeader(e: Entry, earlier: readonly Entry[]): HostMirror | null {
-  const b = e.csrfWireBinding,
-    n = b?.mirroredCookie,
-    header = lowerName(b?.headerName ?? '')
-  if (!n || !header || header === 'cookie' || isRfcCredentialsField(header)) return null
-  const sent = headerValues(e.step.requestHeaders, header),
-    hv = sent[0]?.trim() ?? ''
-  if (sent.length !== 1 || !hv) return null
-  const named = (requestCookiePairs(e.step) ?? []).filter(([k]) => k === n)
-  const atoms = e.wireAuthCustody?.wireCredentialAtoms.filter(a => a.carrier === 'cookie')
-  if (headerValues(e.step.requestHeaders, 'cookie').length > 0 ? named.length !== 1 : !atoms)
-    return null
-  if (atoms && atoms.filter(a => a.name === n).length !== 1) return null
-  const cv = named[0]?.[1]
-  if (cv !== undefined && !isRedacted(cv) && !isRedacted(hv) && cv !== hv) return null
-  if (e.wireCredentialProvenance?.vaultCookieNames.includes(n)) return null
-  const o = originKeyOf(e)
-  const lines = earlier
-    .filter(x => originKeyOf(x) === o)
-    .flatMap(x => headerValues(x.step.responseHeaders, 'set-cookie').flatMap(v => v.split('\n')))
-  const issued = lines.filter(l => splitPair(l.split(';', 1)[0]!)?.[0] === n)
-  // @syntactic-regex: RFC 6265 folded Set-Cookie comma outside an IMF-fixdate
-  const folded = lines.some(l => l.includes(n) && l.replace(IMF_EXPIRES_RE, '').includes(','))
-  return issued.length > 0 && !folded && !issued.some(isHttpOnlyLine) ? { header, cookie: n } : null
-}
 /**
  * ABN R6: the host scrub fact (`requestPlaneVaultScrubbed`) and the received text cover the carriers `bare` sets aside
  * (the broker redacts its injected header to `[redacted]` and each jar token to a value-unique digest placeholder).
@@ -530,6 +465,7 @@ export function anonymousCarriers(
     entries,
     rules,
     planes: entries.map((e, i) => requestPlane(e.step, bodies[i] ?? UNOBSERVED_BODY)),
+    views: entries.map(cookieViewOf),
     issuer: entries.map(
       (e, i) =>
         e !== probe &&
@@ -543,17 +479,24 @@ export function anonymousCarriers(
   }
   let w = walk(c, new Set(entries.filter(bare)))
   for (;;) {
-    const taint = entries.flatMap((e, i) =>
-      w.anon.has(e) ? [] : [c.planes[i]!, ...headerValues(e.step.responseHeaders, 'set-cookie')],
-    )
-    const carried = (e: Entry): string[] => {
-      const keys = w.sync.get(e) ?? NONE
+    const taintAt = entries.flatMap((e, i) => (w.anon.has(e) ? [] : [i]))
+    const tainted = ([plane, v]: readonly [CookiePlane, string]): boolean =>
+      taintAt.some(
+        i =>
+          requestMayCarry(entries[i]!, c.planes[i] ?? null, plane, v) ||
+          responseMayMint(entries[i]!, plane, v),
+      )
+    const carried = (e: Entry): Array<readonly [CookiePlane, string]> => {
+      const keys = w.sync.get(e) ?? NONE,
+        view = c.views[entries.indexOf(e)]
       return [
-        ...(requestCookiePairs(e.step) ?? []).map(([, v]) => v),
-        ...rules.bodyFields(e.step).flatMap(([k, v]) => (v !== null && keys.has(k) ? [v] : [])),
+        ...(view?.pairs ?? []).map(([, v]) => [view!.kind, v] as const),
+        ...rules
+          .bodyFields(e.step)
+          .flatMap(([k, v]) => (v !== null && keys.has(k) ? [['plain', v] as const] : [])),
       ]
     }
-    const kept = new Set([...w.anon].filter(e => !carried(e).some(v => planesCarry(taint, v))))
+    const kept = new Set([...w.anon].filter(e => !carried(e).some(tainted)))
     if (kept.size === w.anon.size) break
     w = walk(c, kept)
   }
@@ -564,26 +507,26 @@ export function anonymousCarriers(
     synchronizerKeys: e => final.sync.get(e) ?? NONE,
     mirrorHeader: e => mirrorOf(e)?.header ?? null,
     sessionStaysAnonymous: (e, guard, authenticated2xx) => {
-      const sent = requestCookiePairs(e.step),
-        set = setCookiePairs(e.step),
-        at = entries.indexOf(e)
-      const session = new Map(sent ?? [])
-      if (!final.anon.has(e) || at < 0 || !sent || !set || session.size !== sent.length)
+      // ABN R7: the session reads on the probe's one cookie plane (plaintext pairs, else custody HMAC atoms).
+      const at = entries.indexOf(e),
+        view = c.views[at],
+        sent = view?.pairs ?? [],
+        set = view ? issuedCookies(e, view.kind) : null
+      const session = new Map(sent)
+      if (!final.anon.has(e) || at < 0 || !view || !set || session.size !== sent.length)
         return false
       // A freshly minted name joins the session: the witness must then carry it, and its 401 judge it too.
-      for (const [n, v] of set) {
-        if (!v) return false
-        session.set(n, v)
-      }
+      for (const [n, v] of set) session.set(n, v)
       // ABN R6: only a name the probe sent and did not re-set may back a host-mirrored anti-forgery header.
       const reset = new Set(set.map(([n]) => n))
       const anonNames = new Set(sent.flatMap(([n]) => (reset.has(n) ? [] : [n])))
       const values = [...sent.map(([, v]) => v), ...session.values()]
       const wAt = entries.findIndex(
-        (_, j) => j > at && values.some(v => planesCarry([c.planes[j]!], v)),
+        (x, j) => j > at && values.some(v => requestMayCarry(x, c.planes[j] ?? null, view.kind, v)),
       )
       const w = wAt < 0 ? undefined : entries[wAt]
-      const pairs = w ? requestCookiePairs(w.step) : null
+      const wView = w ? c.views[wAt] : null
+      const pairs = wView?.kind === view.kind ? wView.pairs : null
       // A quiet-window read repeats one sent before any anonymous session existed (never a fresh side-channel GET).
       // R3-05 review: the session is born by an issuer strictly before the probe (none: -1, rejected); a probe that
       // mints its own session (first issuer later) would anchor `prior` past the window, where each read repeats itself.

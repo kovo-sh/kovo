@@ -21,6 +21,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
+import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   buildEvidenceFactGraph,
   evaluateTenancyCanary,
@@ -74,6 +75,10 @@ interface Exchange {
   replayAttempt?: HostTranscriptEntry['replayAttempt']
   actorCapabilitySourcePersona?: string; oobToken?: string; oobHit?: boolean; executedSentinels?: string[]
   wireCredentialProvenance?: WireCredentialProvenance
+  /** Mirrors kernel-parity-pin: broker custody the live seam seals on this exchange (its persona Cookie is stripped). */
+  wireAuthCustody?: HostWireAuthCustody
+  /** Mirrors kernel-parity-pin: the broker CSRF binder's sealed pre-redaction wire binding (names only). */
+  csrfWireBinding?: WireCsrfBinding
 }
 interface Comp {
   /** Worker-authored causal edges (the host never infers a DAG for the receipt). */
@@ -199,13 +204,15 @@ function legacyProofReceiptConfirmed(c: CorpusCase): boolean {
     return {
       exchangeId: ex.id, seq: ex.hostSeq ?? idx + 1, origin: ex.originOverride ?? ORIGIN, timestampMs: base + idx * 100,
       ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
+      ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
+      ...(ex.csrfWireBinding ? { csrfWireBinding: ex.csrfWireBinding } : {}),
       step: {
         id: ex.id, arm: ex.arm, method: ex.method, route: ex.pathAndQuery.split('?')[0] ?? '/', pathAndQuery: ex.pathAndQuery,
         status: ex.status, actor: { handle: p?.handle ?? null, role: p?.role ?? null, tenant: p?.tenant ?? null,
           auth: (p?.auth ?? 'unknown') as never, sameSite: null },
         ...(json !== undefined ? { json } : {}), body: ex.body,
         ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
-        requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
+        requestHeaders: { ...(p && !ex.wireAuthCustody ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
         responseHeaders: ex.responseHeaders,
       },
     }
