@@ -49,6 +49,7 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
+import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
 import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import {
   boundProbeState,
@@ -205,6 +206,15 @@ function findDeniedControl(
       ? dataPayloadMayContainCanary(c, cf, victim.canary)
       : servedMayHold(c, victim.canary)
     if (isRefusedControl(c, cf, pf, victim) && !(mode === 'read' && leaked)) return c.exchangeId
+    // DJ-7 S2g: a non-baseline anon read replay refused by the canonical reading (incl. a wire-proven followed login
+    // bounce); named controls, baseline claims and write / delete (state conservation via `inert`) never take it.
+    if (
+      isAnonExchange(c) &&
+      !isBaseline &&
+      mode === 'read' &&
+      isAnonReplayRefused(anonArmOf(c, cf, graph), { kind: 'denied_or_not_found' }, leaked)
+    )
+      return c.exchangeId
     if (!leaked && inert(c, cf)) return c.exchangeId // P1: an inert anon write / delete replay
   }
   return null
