@@ -17,7 +17,6 @@ import {
   type OracleSpec,
   resolveReceiptRule,
 } from '../../oracle-spec.ts'
-import { assertNever } from '../../run-status.ts'
 import type { OracleModeSpec, ProveSettlementKind, RouteOracleSpec } from './oracle-spec-compile.ts'
 import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG, type ProveDialectEntry } from './prove-dialects-catalog.ts'
@@ -36,8 +35,24 @@ export interface ProveOracleRoute {
   readonly spec: RouteOracleSpec
 }
 
+/**
+ * Load-time invariant over a route row's own declarations: an OOB-class route (canonical taxonomy, `isOobLabel`) settles
+ * only on a host-minted OOB canary callback, so it is round-unique (`token_unique`) and non-AuthZ. A row that declares
+ * otherwise throws at module load (never a silently mis-leased or mis-tallied route).
+ */
+function checkedRouteSpec(spec: RouteOracleSpec): RouteOracleSpec {
+  if (
+    isOobLabel(spec.kernelVulnClass) &&
+    (spec.isolation.kind !== 'token_unique' || !spec.nonAuthz)
+  )
+    throw new TypeError(
+      `oracle routing: OOB-class route "${spec.canonicalName}" must declare isolation token_unique and nonAuthz true`,
+    )
+  return spec
+}
+
 const ORACLE_ROUTES: readonly ProveOracleRoute[] = Object.freeze(
-  ROUTE_ORACLE_SPECS.map((spec): ProveOracleRoute => ({
+  ROUTE_ORACLE_SPECS.map(checkedRouteSpec).map((spec): ProveOracleRoute => ({
     canonical: spec.canonicalName,
     settlement: spec.settlement,
     aliases: spec.aliases,
@@ -367,39 +382,12 @@ export function oracleNotRoutableHint(name: unknown): string {
 }
 
 /**
- * Whether a route settles a non-AuthZ class: the custody settlements (injection, expression, timing, browser
- * execution, protocol state, file / header boundary) are non-AuthZ; tenancy, intra-tenant RBAC and the
- * authentication / signed-URL / cross-tenant egress settlements are AuthZ. `terminal` hosts both the OOB custody
- * route and the AuthZ auth-contract route, so it splits on the route's kernel class through the canonical taxonomy
- * (`isOobLabel`).
+ * Whether a route settles a non-AuthZ class: the route row's own `nonAuthz` declaration (the custody settlements —
+ * injection, expression, timing, browser execution, protocol state, file / header boundary, OOB custody — declare
+ * `true`; tenancy, intra-tenant RBAC and the authentication / signed-URL / cross-tenant egress routes `false`).
  */
-export function routeSettlesNonAuthz(
-  route: Pick<ProveOracleRoute, 'settlement' | 'kernelVulnClass'>,
-): boolean {
-  const kind = route.settlement
-  switch (kind) {
-    case 'query_differential':
-    case 'compute_expr':
-    case 'timing_dose':
-    case 'blind_exec_sentinel':
-    case 'browser_exec':
-    case 'protocol_state':
-    case 'file_boundary':
-    case 'header_contract':
-      return true
-    case 'tenancy':
-    case 'intra_tenant_rbac':
-    case 'field_scope_rls':
-    case 'auth_state_machine':
-    case 'missing_authentication':
-    case 'signed_url_upload_policy':
-    case 'egress_exfil':
-      return false
-    case 'terminal':
-      return isOobLabel(route.kernelVulnClass)
-    default:
-      return assertNever(kind, 'ProveSettlementKind')
-  }
+export function routeSettlesNonAuthz(route: Pick<ProveOracleRoute, 'spec'>): boolean {
+  return route.spec.nonAuthz
 }
 
 /**

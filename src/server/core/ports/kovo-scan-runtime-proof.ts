@@ -369,16 +369,29 @@ export interface ExploreScriptExchange {
   readonly foreignCanaryHits: readonly ExploreForeignCanaryHit[]
 }
 
-/** One full-body foreign canary hit: a round mint's owner persona, or a planted grant seed's owner tenant. */
-export interface ExploreForeignCanaryHit {
-  readonly source: 'round_mint' | 'grant_seed'
-  /** The owning persona(s) (never the exchange's own actor; for `grant_seed` never its tenant either). */
+/** Where one full-body canary hit sits in the exchange (the owner it names, its byte offset and scrubbed context). */
+interface ExploreCanaryHitSite {
+  /** The owning persona(s) (never the exchange's own actor; for a foreign `grant_seed` never its tenant either). */
   readonly persona: string
   /** UTF-8 byte offset of the first occurrence in the raw response body. */
   readonly offset: number
   /** Exact-scrubbed, `grant_seed`-masked context around the hit, bounded by `canaryHitContextBytes`. */
   readonly snippet: string
 }
+
+/**
+ * `foreign_canary`: another principal's canary (an outranking declared-privileged reader is never one);
+ * `vertical_canary`: a same-tenant reader ranked strictly below every holder read a planted grant seed.
+ */
+export type ExploreForeignCanaryHit =
+  | (ExploreCanaryHitSite & {
+      readonly relation: 'foreign_canary'
+      readonly source: 'round_mint' | 'grant_seed'
+    })
+  | (ExploreCanaryHitSite & {
+      readonly relation: 'vertical_canary'
+      readonly source: 'grant_seed'
+    })
 
 export interface ExploreScriptErrorInfo {
   readonly name: string

@@ -152,7 +152,9 @@ const domAndForms = (): string =>
     ...fence(
       "const html = await (await owner.fetch('/settings')).text()",
       "const doc = new DOMParser().parseFromString(html, 'text/html')",
-      "const fd = new FormData(doc.querySelector('form'))",
+      "const form = doc.querySelector('form') // HTMLFormElement | null: narrow before new FormData(form)",
+      "if (!form) throw new Error('no <form> on /settings')",
+      'const fd = new FormData(form)',
       "fd.set('display_name', 'variant_input')",
       "await owner.fetch('/settings', { method: 'POST', form: fd })",
     ),

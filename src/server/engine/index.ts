@@ -8,6 +8,7 @@ import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-sea
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
+import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { ExternalReportIntake } from '../discovery/external-report-intake.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
@@ -156,6 +157,7 @@ export interface V9Option7ExecutionSeam {
     readonly elapsedMs: number
     readonly terminationReason: string
   }
-  readonly onComplete?: (result: Option7RunResult) => void
+  /** `adjudicator`: the read-only live broker past `engine.run`; the receiver owns (and disposes) it from here on. */
+  readonly onComplete?: (result: Option7RunResult, adjudicator: PostWorkerAdjudicator) => void
   readonly onError?: (err: unknown) => void
 }

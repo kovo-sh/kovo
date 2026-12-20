@@ -15,6 +15,7 @@ import {
   settleTemporalSameSurface,
 } from '../prove-temporal-revocation-settlement.ts'
 import { settleTerminalFallback } from '../prove-terminal-settlement.ts'
+import { armTemporalDiffSynthesis } from '../prove-temporal-diff-synthesis.ts'
 
 /** The terminal round settlement of `input` (a routed `terminal` arm or an unclaimed unrouted oracle). */
 export async function settleTerminalRound(
@@ -22,7 +23,11 @@ export async function settleTerminalRound(
   state: RoundState,
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
-  if (settlesTemporalSameSurface(input)) return settleTemporalSameSurface(core, state, input)
+  if (settlesTemporalSameSurface(input)) {
+    // A `kovo.diff`-anchored revocation round's host legs (Hook 2 anonymous control, ordered replay) go out first.
+    await armTemporalDiffSynthesis(core, state)
+    return settleTemporalSameSurface(core, state, input)
+  }
   if (settlesCrossSite(input)) return settleCrossSiteRound(core, state, input)
   return settleTerminalFallback(core, state, input)
 }

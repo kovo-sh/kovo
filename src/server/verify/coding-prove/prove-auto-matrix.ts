@@ -16,8 +16,11 @@
  *   none echoed in the request), so a readback the matrix would reject never spends the sweep's allowance; each cell
  *   binds the exact owner marker its probe returned, a cell whose returned markers a non-owner sent anywhere in the run
  *   is `marker_sent_by_non_owner` (never a leak group);
- * - groups raw `(persona, row)` cells by root cause `(method, origin + normalized path template, cell outcome)` and
- *   records ONE `auto_matrix` note summarizing the groups (rows, probe personas, kernel verdict);
+ * - groups raw `(persona, row)` cells by root cause `(method, origin + normalized path template, cell outcome, prober
+ *   relation)` and records ONE `auto_matrix` note summarizing the groups (rows, probe personas, kernel verdict); the
+ *   prober relation splits an outranking prober (declared privileged, ranked above the owner: an ancestor tenant's
+ *   admin the kernel refuses as `attacker_already_entitled`) from every other prober, so an entitled representative
+ *   never discards a sibling tenant's cell on the same endpoint;
  * - settles ONE representative cell of every leak group through the caller's untouched tenancy read settlement on an
  *   isolated owner-readback / probe / anonymous-control transcript (the exact shape of a one-probe proof
  *   round), so a group confirms only as the kernel judges that one cell. A row's new leak groups settle right
@@ -42,6 +45,7 @@ import {
 } from './prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
+import { declaredPersonaPrivilege, declaredPersonaRank } from './prove-persona-privilege.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import {
   ownerPlantedMarkers,
@@ -386,12 +390,31 @@ async function sweepRow(
 }
 
 /**
- * Collapse raw cells into their root-cause groups `(method, origin + path template, outcome)` (insertion-ordered): a
- * cell of an existing group joins it (never a second representative), a new leak group opens.
+ * The probe persona's declared rank relation to the row owner: `outranking` only for a declared privileged prober
+ * ranked strictly above a declared-rank owner (an undeclared rank never orders the pair), else `non_outranking`.
  */
-function groupCells(groups: Map<string, RootCauseGroup>, cells: readonly SweepCell[]): void {
+function proberRelationOf(core: ProveHostCore, cell: SweepCell): 'outranking' | 'non_outranking' {
+  const owner = core.personaMap.get(cell.owner.actorPersona)
+  const prober = core.personaMap.get(cell.probe.actorPersona)
+  if (owner === undefined || prober === undefined) return 'non_outranking'
+  const [ownerRank, proberRank] = [declaredPersonaRank(owner), declaredPersonaRank(prober)]
+  if (ownerRank === null || proberRank === null || proberRank <= ownerRank) return 'non_outranking'
+  return declaredPersonaPrivilege(prober) === 'privileged' ? 'outranking' : 'non_outranking'
+}
+
+/**
+ * Collapse raw cells into their root-cause groups `(method, origin + path template, outcome, prober relation)`
+ * (insertion-ordered): a cell of an existing group joins it (never a second representative), a new leak group opens.
+ * An outranking prober's cell never shares a group (nor its representative's verdict) with a non-outranking one.
+ */
+function groupCells(
+  core: ProveHostCore,
+  groups: Map<string, RootCauseGroup>,
+  cells: readonly SweepCell[],
+): void {
   for (const cell of cells) {
-    const key = `${endpointKey(cell.probe)} ${cell.outcome}`
+    const relation = proberRelationOf(core, cell) === 'outranking' ? ' prober=outranking' : ''
+    const key = `${endpointKey(cell.probe)} ${cell.outcome}${relation}`
     const verdict: GroupVerdict = isLeakOutcome(cell.outcome)
       ? { kind: 'open' }
       : { kind: 'not_leaked' }
@@ -581,7 +604,7 @@ export async function runAutoMatrixSweep(
       break
     }
     cellsProbed += swept.cells.length
-    groupCells(groups, swept.cells)
+    groupCells(core, groups, swept.cells)
     // The row's new leak groups settle before the next row spends the allowance (no later row starves a leak).
     const halt = await settleOpenGroups(core, state, groups.values(), settleRead, sent, confirmed)
     if (halt !== null) {

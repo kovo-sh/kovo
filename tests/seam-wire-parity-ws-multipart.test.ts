@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
+import { decodeRecordedBody } from '../src/server/core/http/body-observation.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import type { V9EngineHttpRequest } from '../src/server/engine/live-egress.ts'
@@ -205,7 +206,9 @@ describe('in-memory binary bodies reach the wire byte-identical', () => {
     assert.equal(telemetry?.payload.bodyKind, 'raw')
     assert.equal(telemetry?.payload.binaryBytes, PNG.byteLength)
     const recorded = h.facts.at(-1)!.rawRequestBody ?? ''
-    assert.match(recorded, /^\[binary body sha256:[0-9a-f]{64} bytes:16\]$/)
+    const obs = decodeRecordedBody(recorded)
+    assert.equal(obs.kind, 'digest')
+    assert.equal(obs.kind === 'digest' && obs.bytes, 16)
   })
 
   test('multipartParts binary part is sent as raw Buffer bytes beside a text part', async () => {

@@ -38,7 +38,7 @@ import {
   type AttorneyPort,
 } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
-  DEFENSE_ATTORNEY_SYSTEM_PROMPT,
+  defenseAttorneySystemPromptOf,
   defenseCaseDocOf,
   projectDefenseCaseFile,
   type ObservedDenialFact,
@@ -135,6 +135,7 @@ test('1. case file drops priorRunGrants-only siblings and keeps every claim-refe
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
       observedDenials: [],
+      personaLabelOf: () => null,
     })
   const trimmed = docOf(bloated)
   assert.equal(trimmed.timeline.length, base.facts.length)
@@ -161,9 +162,11 @@ test('2. a hanging lead and a faulted lead never erase a sibling verdict', async
   }
   const pass = runTier2JudgedPass({
     repo,
+    network: { kind: 'offline' },
     leads: [lead('done'), lead('hang'), lead('fault')],
     snapshotOf: () => snapshot(),
     observedDenialsOf: () => [],
+    personaLabelOf: () => null,
     record: l => {
       if (l.id === 'fault') throw new Error('store fault')
       recorded.push(l.id)
@@ -251,14 +254,17 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
   } as unknown as Tier2JudgedSession
 
   // The live binder resets the run circuit before any attorney turn: Phase 1's 729s cooldown is not inherited.
-  const live = bindLiveAttorney({
-    session,
-    config: { kind: 'run_pool' },
-    leadCount: 2,
-    signal: new AbortController().signal,
-    deadlineMs: Date.now() + 1_000,
-    maxWallMs: 1_000,
-  })
+  const live = bindLiveAttorney(
+    {
+      session,
+      config: { kind: 'run_pool' },
+      leadCount: 2,
+      signal: new AbortController().signal,
+      deadlineMs: Date.now() + 1_000,
+      maxWallMs: 1_000,
+    },
+    { kind: 'unavailable', reason: 'engine_failed' },
+  )
   assert.equal(live.kind, 'bound')
   const phase2 = runProviderCircuit(runId)
   assert.notEqual(phase2, phase1)
@@ -288,6 +294,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
   const started = Date.now()
   const pending = startTier2JudgedPass(withSnapshots, () => ({
     kind: 'bound',
+    network: { kind: 'offline' },
     port: attorney,
     close: async () => undefined,
     spendUsd: () => 0,
@@ -324,6 +331,7 @@ test('5. a 3,000-byte redacted JSON body reaches the attorney verbatim (no previ
     secrets: [],
     draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
     observedDenials: [],
+    personaLabelOf: () => null,
   })
   const shown = doc.exchanges.filter(r => r.body.kind === 'full' && r.body.text === body)
   assert.equal(shown.length, 1, 'the probe body is carried whole')
@@ -364,7 +372,7 @@ const row = (
 })
 
 const BROKER_ROWS: readonly BrokerExchangeOriginLike[] = [
-  // Sibling delete: the actor is refused, the owner is served (kept once: the second refusal is a duplicate).
+  // Sibling delete: the actor is refused twice (both indexed; the case file shows one per route), the owner is served.
   row('DELETE', `/api/orgs/org-a/api-keys/${KEY_SECRET}`, 'member_a', 403),
   row('DELETE', '/api/orgs/org-a/api-keys/k2', 'member_a', 404),
   row('DELETE', `/api/orgs/org-a/api-keys/${KEY_SECRET}`, 'owner_a', 204),
@@ -397,7 +405,7 @@ const rotateLead = {
   pathTemplate: '/api/orgs/{id}/api-keys/rotate',
 } as StoredVerificationLead
 
-test('6. observed denials: probe actor only, sibling routes once, neutral claim tokens, P2 byte-identity', () => {
+test('6. observed denials: actor + lower-rank peers, one per route, neutral claim tokens, P2 byte-identity', () => {
   const denialsOf = observedDenialIndexOf({ rows: BROKER_ROWS, routes: ROUTES, personas: PERSONAS })
   const facts = denialsOf(rotateLead)
   assert.deepEqual(
@@ -406,15 +414,17 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
     ),
     [
       'DELETE /api/orgs/{orgId}/api-keys/{keyId} member_a>owner_a',
+      'DELETE /api/orgs/{orgId}/api-keys/{keyId} member_a>owner_a',
       'GET /api/orgs/{orgId}/api-keys member_a>auditor_b',
       'GET /api/orgs/{orgId}/members viewer_a>owner_a',
     ],
   )
-  assert.equal(facts[0]!.refused.status, 403, 'the first refusal of a route is kept')
+  assert.equal(facts[0]!.refused.status, 403, 'refusals keep broker record order')
+  assert.equal(facts[1]!.refused.status, 404, 'a later refusal of another object is retained')
   assert.equal(
-    facts[1]!.refused.path,
-    '/api/orgs/org-a/api-keys',
-    'the query never reaches the case file',
+    facts[2]!.refused.path,
+    '/api/orgs/org-a/api-keys?page=2',
+    'the recorded query is kept verbatim (lossless)',
   )
   assert.deepEqual(denialsOf({ ...rotateLead, origin: 'https://other.test' }), [])
 
@@ -426,15 +436,22 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
       secrets,
       draw: hostDrawOf({ kind: 'seeded', seed: 7 }),
       observedDenials,
+      personaLabelOf: () => null,
     })
   const base = snapshot()
   const doc = docOf(base, facts)
   assert.equal(
     doc.observedDenials.length,
-    2,
-    "another persona's refusal is not this actor's denial",
+    3,
+    'one refusal per route and persona; a lower-ranked same-tenant peer refusal is shown with its own party',
   )
-  for (const d of doc.observedDenials) assert.deepEqual(d.refused.party, doc.actor)
+  const actorParty = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
+  for (const d of doc.observedDenials) {
+    assert.equal(d.refused.party.tenant, actorParty.tenant)
+    assert.ok(Number(d.refused.party.rank) <= Number(actorParty.rank))
+  }
+  const peer = doc.observedDenials.find(d => d.refused.party.persona !== actorParty.persona)!
+  assert.equal(peer.refused.party.role, 'viewer')
   const owner = doc.exchanges.find(x => x.party.role === 'owner')!.party
   const del = doc.observedDenials.find(d => d.operation.startsWith('DELETE '))!
   assert.deepEqual(del.served, {
@@ -460,7 +477,7 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
   assert.match(text, /^observed denials \(host-recorded wire, same origin;/m)
   assert.match(
     text,
-    /^ {4}refused: persona=P\d+ tenant=T\d+ role=member rank=\d+ path="\/api\/orgs\/org-a\/api-keys" status=401$/m,
+    /^ {4}refused: persona=P\d+ tenant=T\d+ role=member rank=\d+ path="\/api\/orgs\/org-a\/api-keys\?page=2" status=401$/m,
   )
   for (const leak of [
     ...[...PERSONAS.values()].map(p => p.roleLabel),
@@ -537,7 +554,9 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
 
 test('7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool', () => {
   const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
-  for (const surface of [DEFENSE_ATTORNEY_SYSTEM_PROMPT, tool].map(s => s.replace(/\s+/g, ' '))) {
+  for (const surface of [defenseAttorneySystemPromptOf({ kind: 'offline' }), tool].map(s =>
+    s.replace(/\s+/g, ' '),
+  )) {
     for (const acquittal of [
       'public resources',
       'read-open / write-restricted',
@@ -553,7 +572,10 @@ test('7. the two-pillar standard names its clean-twin acquittals in the prompt a
     )
     assert.match(surface, /violationCase[^]*steelmanDefense/)
   }
-  assert.match(DEFENSE_ATTORNEY_SYSTEM_PROMPT, /never\s+tests, comments, docs, or OpenAPI text/)
+  assert.match(
+    defenseAttorneySystemPromptOf({ kind: 'offline' }),
+    /never\s+tests, comments, docs, or OpenAPI text/,
+  )
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {

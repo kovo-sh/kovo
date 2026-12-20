@@ -254,9 +254,10 @@ export class WorkerActivity {
   noteRoundSignals(round: string, exchanges: readonly SignalExchange[]): void {
     for (const ex of exchanges) {
       const redirect = ex.redirectCanaryOrigin ?? null
-      if (ex.foreignCanaryHits.length === 0 && redirect === null) continue
+      const foreign = ex.foreignCanaryHits.filter(h => h.relation === 'foreign_canary')
+      if (foreign.length === 0 && redirect === null) continue
       const s = this.signalOf(`${canonicalMethod(ex.method)} ${routePathOf(ex.path)}`, round)
-      for (const hit of ex.foreignCanaryHits) s.foreignOwners.add(hit.persona)
+      for (const hit of foreign) s.foreignOwners.add(hit.persona)
       if (redirect !== null) s.redirectCanaryOrigin = redirect
     }
   }

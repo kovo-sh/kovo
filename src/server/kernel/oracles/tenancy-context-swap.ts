@@ -25,6 +25,7 @@ import {
   decodeUrlencodedPlane,
 } from '../support/decoded-request-plane.ts'
 import { hasAmbiguousQuerySyntax, wireJsonHasCaseCollision } from '../support/capability-lattice.ts'
+import { observedBodyText, requestBodyObservation } from '../support/body-presence.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
   exchangeAuthHeaderPredicate,
@@ -711,12 +712,10 @@ function requestRawPlanes(
     readonly body: string | null | { readonly kind: 'pre_parsed_lossy' }
   },
 ): string[] | null {
-  if (req.body !== null && typeof req.body !== 'string') return null
-  return [
-    req.target,
-    ...(typeof req.body === 'string' ? [req.body] : []),
-    ...nonVolatileRequestHeaders(f),
-  ]
+  const obs = requestBodyObservation(req.body)
+  const body = obs === null ? '' : observedBodyText(obs)
+  if (body === null) return null
+  return [req.target, ...(obs === null ? [] : [body]), ...nonVolatileRequestHeaders(f)]
 }
 /** Decoded-plane veto scan over every key and scalar leaf of a pre-parsed JSON tree; walk ceiling fails closed. */
 function jsonPlanesSightValue(root: unknown, needle: string): boolean {

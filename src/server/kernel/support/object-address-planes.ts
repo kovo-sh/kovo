@@ -8,7 +8,8 @@
  * cannot read exactly is an explicit gap, never an empty plane:
  *   - `duplicate_key`: a repeated query / form / JSON / header name (a first-wins and a last-wins reader disagree);
  *   - `unreadable_plane`: malformed percent escapes, malformed JSON (decoded losslessly by `core/json/wire-json.ts`),
- *     a JSON numeral a double cannot carry, a walk past the registered JSON ceilings, or a pre-parsed-only body;
+ *     a JSON numeral a double cannot carry, a walk past the registered JSON ceilings, a pre-parsed-only body, or a
+ *     body with a digest-only / lossy leaf (`sealedBodyText`: bytes the host hashed but never read, c60-fb45f55456);
  *   - `unmodeled_envelope`: a body media type, path shape (dot / empty / matrix segment, encoded separator) or request
  *     target (fragment, second `?`, non-origin form) the grammar does not model, or a body with no `content-type` that
  *     is not a complete JSON object / array (OB-W2A prep 6: an undeclared JSON container reads as JSON).
@@ -42,6 +43,7 @@ import {
   type GraphqlValue,
 } from '../../core/graphql/lexer.ts'
 import { parseQueryFilterTerm } from '../../protocol/query-filter-term.ts'
+import { sealedBodyText } from './body-presence.ts'
 import { collectJsonLeavesBounded, KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 
@@ -485,6 +487,7 @@ function bodyPlane(
   if (body === null) return OK
   if (typeof body !== 'string') return gapOf('unreadable_plane')
   if (body.trim() === '') return OK
+  if (sealedBodyText(body) === null) return gapOf('unreadable_plane')
   const declared = headers.get('content-type')
   if (declared === undefined) return undeclaredBodyPlane(body, sink)
   const media = declared.split(';')[0]!.trim().toLowerCase()

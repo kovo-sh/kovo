@@ -9,7 +9,7 @@
  * by `scripts/gen-oracle-module-index.mts` in `menuRank` order (`GENERATED_ROUTE_SPECS`) and compiled here by
  * `oracle-spec-compile.ts`; a new oracle is one new spec file plus a regen, never an edit of this file.
  */
-import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
+import { DEFAULT_ORACLE_SPEC_REGISTRY, REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import {
   compileRouteRow,
   compileV8Mode,
@@ -148,6 +148,18 @@ export function parseProveJsonPath(raw: string | readonly string[]): readonly st
   return Object.freeze(segs as string[])
 }
 
+/**
+ * A kernel v8 family's one-line summary: its registered negative-control contract (`OracleControlSpec` of the
+ * `v8:<family>` oracle spec), so the docs say what the family proves instead of a boilerplate settlement line. A family
+ * with no declared control fails closed at load.
+ */
+function v8FamilySummaryOf(family: string): string {
+  const control = DEFAULT_ORACLE_SPEC_REGISTRY.get(`v8:${family}`)?.controls[0]
+  if (control === undefined)
+    throw new TypeError(`oracle-spec-registry: v8 family "${family}" declares no negative control`)
+  return `Kernel v8 family (negative control \`${control.kind}\`): ${control.description}`
+}
+
 function compileRegistry(): readonly OracleSpec[] {
   const names = new Set<string>()
   const dialectIds = new Set<string>()
@@ -163,7 +175,7 @@ function compileRegistry(): readonly OracleSpec[] {
   })
   const v8 = REGISTERED_V8_FAMILIES.map((family): V8FamilyOracleSpec => {
     claim(names, family, 'oracle name')
-    const summary = `Kernel v8 family: settles by exact id "${family}" via the kernel v8 handler.`
+    const summary = v8FamilySummaryOf(family)
     const pairing = V8_PERSONAS[family] ?? 'any'
     const modes = (V8_MODE_ROWS[family] ?? []).map(m => compileV8Mode(m, pairing, isPremiseMint))
     for (const m of modes) claim(dialectIds, m.dialectId, 'dialect id')

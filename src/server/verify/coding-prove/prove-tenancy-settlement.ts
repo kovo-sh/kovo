@@ -318,6 +318,7 @@ export async function settleTenancy(
     mutationMint,
     victimTenant: ownerTenant,
     citations: verdict.citations,
+    mintPlaintexts: [...state.mints.values()].map(m => m.plaintext),
   }
   const resettle = (s: RoundState, p: FreshReanchorPolicy) => settleTenancy(core, s, input, p)
   const ports = tenancyAutoArmPorts(core, state, resettle)
@@ -347,7 +348,7 @@ export async function settleTenancy(
               verdict.rejectedBy!,
             )
           : ''
-  const extra = `${stray}${note}`
+  const extra = `${stray}${note}${armed.note}`
   const hinted = extra ? { ...result, hint: `${result.hint ?? ''}${extra}` } : result
   const runWide = (id: string) => runWideGrantPrincipalOf(core, id)
   const facts = hostGap

@@ -18,9 +18,12 @@
  *      so a second trigger selects nothing until its outcome) and its `--replay-errors` child command
  *      (`replayChildArgv`) is spawned detached in its own `kovo-pmr-<id>-<attempt>` scope (post-merge-review-spawn.mts), so a
  *      consumer stop never kills it; a spawn / scope failure is ledgered `transport_failed` (replayable).
+ *   0. a range whose last two replay attempts failed with one signature (post-merge-review-replay-stop.mts) is
+ *      terminal: never auto-replayed again; the first pass that sees it ledgers one `review_replay_stopped` row and
+ *      prints one POST_MERGE_REVIEW_REPLAY_STOPPED line (an outage-window replay error spends nothing).
  * Errored ranges stay blocking (`--fail-on-open`) until their replay reaches a verdict; a content verdict
  * (review_done, e.g. BLOCK) or a `review_failed` error is never auto-replayed. No count caps: the work list is
- * exactly the infra-errored ranges, each at most once in flight.
+ * exactly the infra-errored ranges without a repeated failure signature, each at most once in flight.
  */
 import type { spawn } from 'node:child_process'
 import {
@@ -47,6 +50,7 @@ import {
   type ScopeProbe,
   spawnScopedReviewChild,
 } from './post-merge-review-spawn.mts'
+import { type ReplayStop, replayStopNote, replayStops } from './post-merge-review-replay-stop.mts'
 import { commitTerminalRows, recordOrphanedReviews } from './post-merge-review-writer.mts'
 import { claimOutageProbe, outageGate, readOutage } from './review-proxy-outage.mts'
 
@@ -110,6 +114,32 @@ const isAutoReplayable = (r: FoldedReview): boolean =>
 const infraErrored = (records: readonly LedgerRecord[]): FoldedReview[] =>
   reviewBlindness(records).errored.filter(isAutoReplayable)
 
+/** Ledger each not-yet-ledgered repeat-signature stop among `due` once (one line each); returns every stopped id. */
+function settleReplayStops(
+  ledger: string,
+  due: readonly FoldedReview[],
+  records: readonly LedgerRecord[],
+  deps: AutoReplayDeps,
+): ReadonlySet<string> {
+  const stops = replayStops(records)
+  const fresh: ReplayStop[] = due.flatMap(r => {
+    const s = stops.get(r.reviewId)
+    return s && !s.ledgered ? [s] : []
+  })
+  const ts = new Date(deps.nowMs).toISOString()
+  appendLedger(
+    ledger,
+    fresh.map(({ reviewId, signature, errorAt }) => ({
+      ...{ kind: 'review_replay_stopped' as const, reviewId, signature, errorAt, ts },
+    })),
+  )
+  for (const s of fresh)
+    deps.say(
+      `POST_MERGE_REVIEW_REPLAY_STOPPED id=${s.reviewId} trigger=${deps.trigger} ${replayStopNote(s)}`,
+    )
+  return new Set(due.flatMap(r => (stops.has(r.reviewId) ? [r.reviewId] : [])))
+}
+
 /**
  * One auto-replay pass over `<stateDir>`'s ledger (see the module doc). The re-read, claim and spawn after the
  * queue read run synchronously, so passes in one process never claim the same range twice.
@@ -118,7 +148,11 @@ export async function autoReplayErroredReviews(
   target: { readonly repo: string; readonly stateDir: string; readonly trainQueue: string },
   deps: AutoReplayDeps,
 ): Promise<AutoReplayOutcome> {
-  const due = infraErrored(recordOrphanedReviews(target.stateDir, deps.nowMs).records)
+  const ledger = ledgerPath(target.stateDir)
+  const { records } = recordOrphanedReviews(target.stateDir, deps.nowMs)
+  const errored = infraErrored(records)
+  const stopped = settleReplayStops(ledger, errored, records, deps)
+  const due = errored.filter(r => !stopped.has(r.reviewId))
   if (!due.length) return { kind: 'idle' }
   const pf = deps.preflight()
   if (pf.kind === 'fault') {
@@ -135,9 +169,10 @@ export async function autoReplayErroredReviews(
   const gate = outageGate('reviewer', readOutage(target.stateDir, 'reviewer'), deps.nowMs)
   if (gate.kind === 'skip') return paused(gate.note)
   const entries = await readReplayQueue(target.trainQueue, deps.env)
-  const ledger = ledgerPath(target.stateDir)
-  const planned = planReplay(readLedger(ledger).records, entries).filter(p =>
-    isAutoReplayable(p.review),
+  const now = readLedger(ledger).records
+  const halted = replayStops(now)
+  const planned = planReplay(now, entries).filter(
+    p => isAutoReplayable(p.review) && !halted.has(p.review.reviewId),
   )
   // A due probe replays one range; re-stamping first keeps every other trigger paused until it settles. The claim
   // re-reads the state under the lock: a verdict that cleared the outage during the queue read is never undone.

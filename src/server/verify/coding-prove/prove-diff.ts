@@ -98,6 +98,22 @@ const DIFF_KEYS = ['setup', 'observe', 'control', 'probe'] as const
 /** An attributed `kovo.diff` phase: the `kovo.bind` slot its one exchange is bound to. */
 type DiffArmLabel = 'control' | 'probe' | 'beforeRead' | 'afterRead'
 
+/** Every slot a `kovo.diff` call binds: exactly the keys of its {@link DiffCallRecord} (a tsc error otherwise). */
+const DIFF_BOUND_SLOT_KEYS: { readonly [K in keyof DiffCallRecord]: true } = {
+  victimSetup: true,
+  control: true,
+  beforeRead: true,
+  probe: true,
+  afterRead: true,
+}
+
+/**
+ * A slot a `kovo.diff` call binds (its attributed phases plus the owner's canary-planting `victimSetup`): an oracle
+ * whose own roles are other names reads these as the call's causal anchors, never as its own role tags.
+ */
+export const isDiffBoundSlot = (tag: string): tag is keyof DiffCallRecord =>
+  Object.hasOwn(DIFF_BOUND_SLOT_KEYS, tag)
+
 /** One completed `kovo.diff` call: the recorded exchange id each bound slot holds (`null`: slot not bound). */
 export interface DiffCallRecord {
   readonly victimSetup: string | null

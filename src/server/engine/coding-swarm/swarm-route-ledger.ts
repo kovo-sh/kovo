@@ -17,7 +17,10 @@
  * (`wire_lead.unbound`). Each bound anomaly whose operation no settled verdict retired is handed ONCE to the run's
  * `onAnomaly` sink (a host-authored board lead, `postWireFactLead`; `wire_lead.posted`). Run-wide `settledOps` are fed
  * solely by `proveDispositionOf` (`confirmed` / `not_applicable`, method-exact) and retire a posted anomaly on the same
- * operation (`wire_lead.retired.<kind>`).
+ * operation (`wire_lead.retired.<kind>`). A `status_split` that is the designed role partition (each attested role one
+ * consistent answer, every denial a 401 / 403) stays a raw delta fact but posts no lead
+ * (`route_ledger.status_split_role_partitioned`): same-role / cross-tenant splits, anonymous 2xx and unproved 2xx
+ * writes keep the board.
  */
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { join } from 'node:path'
@@ -97,6 +100,7 @@ export type WireAnomalyKind =
   | RouteLedgerFactKind
   | 'foreign_canary'
   | 'redirect_canary'
+  | 'vertical_canary'
   | 'unexplored_template'
   | 'wire_leak_unconfirmed'
 
@@ -476,18 +480,30 @@ export class SwarmRouteLedger {
       appendLineShared(join(fold.plane, ROUTE_LEDGER_FILE), lines.join('\n'))
     }
     const facts: RouteLedgerFact[] = []
-    for (const key of touched) {
-      const entry = this.routes.get(key)
-      if (entry !== undefined) facts.push(...this.factsOf(key, entry, fold.personaCount))
-    }
-    if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
     const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
-    for (const f of facts) {
+    const openFact = (f: RouteLedgerFact): void => {
       const { kind, method, pathTemplate, sightings } = f
       const exchangeIds = sightings.map(s => s.exchangeId)
       const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
       this.open({ kind, method, pathTemplate, exchangeIds, origin, detail })
     }
+    for (const key of touched) {
+      const entry = this.routes.get(key)
+      if (entry === undefined) continue
+      const routeFacts = this.factsOf(key, entry, fold.personaCount)
+      facts.push(...routeFacts)
+      // The status_split lead is decided on the route's FULL sightings at every new sighting, never on the deduped
+      // delta fact: a sighting that breaks an earlier role partition (a same-role split) can render the identical
+      // bucket pair, so a delta-gated decision would drop the lead depending on arrival order.
+      const split = this.statusSplitOf(entry)
+      if (split.length < 2) continue
+      if (!this.rolePartitioned(entry)) openFact(this.fact('status_split', entry, split))
+      else if (routeFacts.some(f => f.kind === 'status_split'))
+        // Designed role gating (each attested role one consistent answer, denials 401/403): a raw delta fact, no lead.
+        this.counter('route_ledger.status_split_role_partitioned')
+    }
+    if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
+    for (const f of facts) if (f.kind !== 'status_split') openFact(f)
     return { roundId: fold.roundId, facts }
   }
 
@@ -501,10 +517,12 @@ export class SwarmRouteLedger {
     const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
     const actor = `actor=${ex.persona}${this.authTag(ex.persona)} status=${ex.status}`
     const exchangeIds = [ex.exchangeId]
-    if (ex.foreignCanaryHits.length > 0) {
-      const owners = [...new Set(ex.foreignCanaryHits.map(h => `${h.persona}(${h.source})`))].sort()
-      const detail = `${actor} foreign_canary_owners=${owners.join(',')}`
-      this.open({ kind: 'foreign_canary', method, pathTemplate, exchangeIds, origin, detail })
+    for (const kind of ['foreign_canary', 'vertical_canary'] as const) {
+      const hits = ex.foreignCanaryHits.filter(h => h.relation === kind)
+      if (hits.length === 0) continue
+      const owners = [...new Set(hits.map(h => `${h.persona}(${h.source})`))].sort()
+      const detail = `${actor} ${kind}_owners=${owners.join(',')}`
+      this.open({ kind, method, pathTemplate, exchangeIds, origin, detail })
     }
     if (ex.redirectCanaryOrigin !== undefined) {
       const detail = `${actor} redirect_canary_origin=${ex.redirectCanaryOrigin}`
@@ -515,10 +533,7 @@ export class SwarmRouteLedger {
   private factsOf(key: string, entry: RouteEntry, personaCount: number): RouteLedgerFact[] {
     const all = [...entry.sightings.values()]
     const out: RouteLedgerFact[] = []
-    const byBucket = new Map<string, RouteSighting>()
-    for (const s of all)
-      if (!byBucket.has(statusBucketOf(s.status))) byBucket.set(statusBucketOf(s.status), s)
-    const split = [...byBucket.values()]
+    const split = this.statusSplitOf(entry)
     if (split.length >= 2) out.push(this.fact('status_split', entry, split))
     const writes = all.filter(s => statusBucketOf(s.status) === '2xx')
     if (
@@ -534,6 +549,33 @@ export class SwarmRouteLedger {
       this.surfaced.set(slot, rendered)
       return true
     })
+  }
+
+  /** The first sighting per status bucket (`2xx`, `4xx`, ...), in sighting order: a split when two or more. */
+  private statusSplitOf(entry: RouteEntry): RouteSighting[] {
+    const byBucket = new Map<string, RouteSighting>()
+    for (const s of entry.sightings.values())
+      if (!byBucket.has(statusBucketOf(s.status))) byBucket.set(statusBucketOf(s.status), s)
+    return [...byBucket.values()]
+  }
+
+  /**
+   * Whether a route's split is the designed role partition, never a lead: every sighting is an attested authenticated
+   * persona with a host-attested role, each role drew exactly one status, and every non-2xx answer is a 401 / 403.
+   * A same-role split (cross-tenant included), an anonymous or unresolved sighting, or a 404 / 5xx answer stays a lead.
+   */
+  private rolePartitioned(entry: RouteEntry): boolean {
+    const answerByRole = new Map<string, string>()
+    for (const s of entry.sightings.values()) {
+      const role = s.authenticated ? (this.roster.get(s.persona)?.role ?? null) : null
+      if (role === null) return false
+      const answer = statusBucketOf(s.status) === '2xx' ? '2xx' : String(s.status)
+      if (answer !== '2xx' && answer !== '401' && answer !== '403') return false
+      const seen = answerByRole.get(role)
+      if (seen !== undefined && seen !== answer) return false
+      answerByRole.set(role, answer)
+    }
+    return answerByRole.size >= 2
   }
 
   private fact(

@@ -129,7 +129,7 @@ export function attestedAnonReplayHeaders(
  * floor) eligible to ride a credential-free request, lowercased name -> declared value. A transport-rewritten or
  * credential-candidate name, an empty value, or a vault-redacted value is never eligible.
  */
-function declaredReplayRouting(
+export function declaredReplayRouting(
   routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>,
 ): Map<string, string> {
   const out = new Map<string, string>()

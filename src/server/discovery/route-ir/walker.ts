@@ -10,6 +10,7 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
+import { POLYGLOT_SOURCE_EXTS } from '../../core/coverage/source-map-frontier.ts'
 import type {
   RouteIRBudget,
   RouteIRSourceFile,
@@ -40,8 +41,12 @@ export const DECLARED_SPEC_ROUTE_IR_BUDGET: RouteIRBudget = Object.freeze({
   maxFileBytes: DECLARED_SPEC_MAX_FILE_BYTES,
 })
 
-/** JS/TS only: the sole `source` consumer (`'use server'` declarations) is a JS/TS-only directive. */
-const SOURCE_EXTS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
+/**
+ * Language-agnostic: the `source` kind admits the ONE shared polyglot server-source set (`POLYGLOT_SOURCE_EXTS`: the
+ * repo topology digest's and the source-map frontier's set), so a Java / PHP / Python / Ruby / .NET / Go app is walked
+ * exactly like a JS/TS one; never a per-language list here.
+ */
+const SOURCE_EXTS: readonly string[] = [...POLYGLOT_SOURCE_EXTS]
 export const PRUNED_DIRS: ReadonlySet<string> = new Set([
   'node_modules', '.git', '.next', '.turbo', '.nuxt', '.svelte-kit', '.vercel', 'dist', 'build', 'out', 'coverage',
   '.cache', 'vendor', '__pycache__', '.venv', 'venv', 'site-packages',
@@ -58,7 +63,8 @@ export interface RouteIRWalkResult {
 }
 
 /**
- * Which files a walk admits: `source` = parseable JS/TS sources (declarations, minified bundles excluded);
+ * Which files a walk admits: `source` = polyglot server sources (`POLYGLOT_SOURCE_EXTS`; TS declarations and
+ * minified bundles excluded);
  * `declared_spec` = JSON / YAML documents carrying an OpenAPI / Swagger version marker (walked under
  * {@link DECLARED_SPEC_ROUTE_IR_BUDGET}).
  */

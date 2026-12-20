@@ -52,6 +52,8 @@ const SPECS_REL = `${ORACLES_REL}/generated-oracle-specs.ts`
 const SETTLEMENTS_REL = `${ORACLES_REL}/generated-oracle-settlements.ts`
 /** The runtime import closure of the committed route rows (so a temp root can load the generated index). */
 const ROUTE_ROW_DEPS = [
+  // The settlement-kind vocabulary the zero-contention route-branch ratchet reads (`SETTLEMENT_KINDS`).
+  'oracle-spec-compile.ts',
   'oracle-spec-row-helpers.ts',
   'oracle-spec-authz-rows.ts',
   'oracle-spec-session-lifecycle-rows.ts',

@@ -39,6 +39,7 @@
 
 import { spawnSync as nodeSpawnSync, type SpawnSyncOptions } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { type GitRun, gitRunOf } from './git-branch-cas.mts'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import type { BlockingStep, PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
@@ -706,13 +707,9 @@ export interface PostJobSessionSpec {
   readonly runLocal: () => SpawnResult
 }
 
-function git(
-  c: Ctx,
-  cwd: string,
-  args: readonly string[],
-): { ok: boolean; out: string; err: string } {
+function git(c: Ctx, cwd: string, args: readonly string[]): GitRun {
   const r = c.spawn('git', ['-C', cwd, ...args], { env: c.env, encoding: 'utf8' })
-  return { ok: r.status === 0, out: text(r.stdout).trim(), err: text(r.stderr).trim() }
+  return gitRunOf(r, `git ${args.slice(0, 2).join(' ')}`)
 }
 
 const sessionPort = (c: Ctx): RemoteSessionPort => ({
@@ -720,6 +717,7 @@ const sessionPort = (c: Ctx): RemoteSessionPort => ({
   jobKind: POST_JOB_KIND.session,
   scheduler: args => scheduler(c, args),
   git: (cwd, args) => git(c, cwd, args),
+  say: c.say,
 })
 
 /**

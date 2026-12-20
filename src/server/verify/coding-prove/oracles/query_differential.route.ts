@@ -8,6 +8,8 @@ kovo.bind({ trueArm: await search(m.trueArm) })
 kovo.bind({ falseArm: await search(m.falseArm) })`
 
 export const spec: RouteRow = {
+  isolation: { kind: 'origin_bound' },
+  nonAuthz: true,
   menuRank: 80,
   personas: 'any',
   route: ['query_differential', 'query_differential', 'sqli'],

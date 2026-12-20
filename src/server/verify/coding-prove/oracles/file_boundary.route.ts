@@ -10,6 +10,8 @@ kovo.bind({ variant: await kovo.http(a.id, 'POST /fixture-c/upload', { json: { n
 kovo.mint('fsSnapshot')`
 
 export const spec: RouteRow = {
+  isolation: { kind: 'token_unique' },
+  nonAuthz: true,
   menuRank: 110,
   personas: 'any',
   route: ['file_boundary', 'file_boundary', 'path_traversal'],

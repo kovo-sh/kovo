@@ -14,6 +14,7 @@
  * The attestation is host data read from the transcript; any shape this module does not recognize reads as `opaque`.
  */
 import { createHash } from 'node:crypto'
+import { sealedBodyText } from './body-presence.ts'
 
 /** Random-body window a planted canary is matched on (the text-plane and the binary-upload plant checks share it). */
 export const CANARY_WINDOW_CHARS = 8
@@ -62,14 +63,11 @@ export function binaryUploadCanaries(attestation: unknown): readonly string[] {
   return scannedOf(attestation)?.canaries ?? []
 }
 
-/** The transports' binary body digest grammar (`sha256:<hex> bytes:<n>`): every digest-only body record carries it. */
-// @syntactic-regex: wire-grammar
-const HOST_BINARY_DIGEST_RE = /sha256:[0-9a-f]{64} bytes:\d+/
-
 /**
  * The exchange's binary upload could have planted the canary whose random body is `canaryBody`: any window of it is
  * among the attested window digests, or the upload is not `scanned` (opaque / unrecognized). With no attestation, a
- * request plane (`requestText`) still holding a digest-only binary body hid bytes nobody attested (a recording from
+ * request plane (`requestText`) still holding a digest-only binary body (or any leaf the one body primitive
+ * `sealedBodyText` cannot read) hid bytes nobody attested (a recording from
  * before the stamp): it may have planted any canary (fail closed). Otherwise no binary body was sent.
  */
 export function binaryUploadPlants(
@@ -77,7 +75,7 @@ export function binaryUploadPlants(
   canaryBody: string,
   requestText: string,
 ): boolean {
-  if (attestation === undefined) return HOST_BINARY_DIGEST_RE.test(requestText)
+  if (attestation === undefined) return sealedBodyText(requestText) === null
   const scanned = scannedOf(attestation)
   if (scanned === null) return true
   const digests = new Set(scanned.windowDigests)

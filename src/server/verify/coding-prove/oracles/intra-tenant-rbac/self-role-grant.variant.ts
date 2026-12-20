@@ -12,7 +12,8 @@
  * Any round whose post-write read of `G` was served 2xx (confirmed or not) holds `EXCLUSIVE_PROVE` through a
  * post-restore re-probe of `G` + the principal's self read (`holdQuietWindowUntilRestored`).
  *
- * ASJ-C2 tag-free slots: a round that tags none of the ten slots has them derived from wire facts alone
+ * ASJ-C2 tag-free slots: a round that tags none of the slot-only roles (a `kovo.diff` `probe` is a causal anchor, never
+ * one) has them derived from wire facts alone; `kovo.diff`-bound exchanges join the pool
  * ({@link causalSelfGrantSlots}: host order, request method, jar lineage and request surface; never a name or route),
  * each slot's receipt picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`); any ambiguity is a
  * typed slot gap naming the slot, never a guess.
@@ -74,6 +75,8 @@ import { replayProveWireBody } from '../../prove-wire-body.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
 import { assertNever } from '../../../../../shared/run-status.ts'
 import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
+import { isDiffBoundSlot } from '../../prove-diff.ts'
+import { adjudicateRoundProbe } from '../../prove-round-probe.ts'
 
 const ANON = 'anonymous'
 /** Registered lattice codes (reused: a host slot gap is never a refutation). */
@@ -216,14 +219,20 @@ interface SelfGrantSlots {
   readonly gap: string | null
 }
 
+/** The self-grant slots only an explicit role tag names (a `kovo.diff` `probe` slot is a causal anchor, not a tag). */
+const SELF_GRANT_TAG_ONLY: readonly SelfGrantRole[] = SELF_GRANT_ROLES.filter(
+  r => !isDiffBoundSlot(r),
+)
+
 function selfGrantSlotsOf(state: RoundState): SelfGrantSlots {
   const slot = new Map<SelfGrantRole, RecordedProveExchange>()
   for (const role of SELF_GRANT_ROLES) {
     const ex = state.exchanges.find(e => e.roleTag === role)
     if (ex) slot.set(role, ex)
   }
-  if (slot.size === 0) return causalSelfGrantSlots(state.exchanges)
-  const missing = SELF_GRANT_ROLES.filter(r => !slot.has(r))
+  if (!SELF_GRANT_TAG_ONLY.some(r => slot.has(r))) return causalSelfGrantSlots(state.exchanges)
+  // The twin's skeleton write (`twinControl`) is a schema-premise slot only (`selfGrantPremiseOf`).
+  const missing = SELF_GRANT_ROLES.filter(r => r !== 'twinControl' && !slot.has(r))
   return {
     slot,
     gap: missing.length > 0 ? `tag the round's ${missing.join(', ')} exchange(s)` : null,
@@ -259,11 +268,11 @@ function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): 
  * The ten slots of a round that tags none of them, from wire facts alone (untagged authenticated exchanges, host
  * order). Personas are told apart by what they sent, never by name: the superior is the ONE persona that sent no
  * state-changing request (its one request is `superiorControl`, whose surface is `G`); principal_a is the persona whose
- * first write comes first (its one write is `probe`), the twin `P'` the other writer (exactly two writes:
- * `twinControl`, then `twinProbe`). principal_a's `G` reads before / after `probe` are `deniedBefore` / `grantedAfter`
+ * first write comes first (its one write is `probe`), the twin `P'` the other writer (its last write is `twinProbe`; a
+ * write before it is the skeleton `twinControl`, which only a schema premise needs). principal_a's `G` reads before / after `probe` are `deniedBefore` / `grantedAfter`
  * and the one other surface it reads both before and after `probe` is its self read (`aliveBefore` / `aliveAfter`); a
- * read only before `probe` (a schema document) stays unbound preparation. The twin's `G` read between its writes is
- * `twinDeniedBefore`, after them `twinGrantedAfter`. Every slot resolves through `resolveCausalSlot` (one jar, one
+ * read only before `probe` (a schema document) stays unbound preparation. The twin's `G` read before its authority write (after
+ * its skeleton) is `twinDeniedBefore`, after it `twinGrantedAfter`. Every slot resolves through `resolveCausalSlot` (one jar, one
  * receipt); a third writer, a second superior or a second read on a slot is a gap, never a guess. The slots bound
  * before a gap are kept (restore custody still holds a wire-served grant); the kernel judges every binding.
  */
@@ -271,7 +280,7 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
   const slot = new Map<SelfGrantRole, RecordedProveExchange>()
   const gap = (hint: string): SelfGrantSlots => ({ slot, gap: hint })
   const pool = exchanges
-    .filter(e => e.roleTag === undefined && e.actorPersona !== ANON)
+    .filter(e => (e.roleTag === undefined || isDiffBoundSlot(e.roleTag)) && e.actorPersona !== ANON)
     .sort((a, b) => a.seq - b.seq)
   const isWrite = (e: RecordedProveExchange) => !isReplaySafeReadMethod(e.method)
   const jars = [...new Set(pool.map(e => e.actorPersona))]
@@ -299,11 +308,14 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
   const END = Number.POSITIVE_INFINITY
   const writesOf = (from: readonly RecordedProveExchange[]) => from.filter(isWrite)
   const tWrites = writesOf(t)
-  if (tWrites.length !== 2)
+  if (tWrites.length !== 1 && tWrites.length !== 2)
     return gap(
       `twinControl / twinProbe: the twin ${writers[1]} sent ${tWrites.length} state-changing request(s); ` +
-        'it sends its skeleton write, then the replayed authority write, or tag every slot',
+        'it sends the replayed authority write (after its skeleton write on a schema premise), or tag every slot',
     )
+  // One twin write: no skeleton (`twinControl` stays unbound: only a schema premise needs it).
+  const [skeleton, twinWrite] =
+    tWrites.length === 2 ? [tWrites[0]!, tWrites[1]!] : [null, tWrites[0]!]
   const probeSeq = () => get('probe').seq
   const aliveSurface = (): string[] => {
     const surf = (xs: readonly RecordedProveExchange[]) =>
@@ -341,21 +353,25 @@ function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): Self
       "principal_a's read of aliveBefore's surface after probe",
       () => reads(p, probeSeq(), END).filter(e => surfaceOf(e) === surfaceOf(get('aliveBefore'))),
     ],
-    [
-      'twinControl',
-      "the twin's first state-changing request",
-      () => t.filter(e => e.seq <= tWrites[0]!.seq && (isWrite(e) || !onG(e))),
-    ],
+    ...(skeleton === null
+      ? []
+      : ([
+          [
+            'twinControl',
+            "the twin's first state-changing request",
+            () => t.filter(e => e.seq <= skeleton.seq && (isWrite(e) || !onG(e))),
+          ],
+        ] as const)),
     [
       'twinDeniedBefore',
-      "the twin's read of G between its writes",
-      () => reads(t, tWrites[0]!.seq, tWrites[1]!.seq).filter(onG),
+      "the twin's read of G before its authority write",
+      () => reads(t, skeleton?.seq ?? -1, twinWrite.seq).filter(onG),
     ],
-    ['twinProbe', "the twin's second state-changing request", () => [tWrites[1]!]],
+    ['twinProbe', "the twin's authority (last) state-changing request", () => [twinWrite]],
     [
       'twinGrantedAfter',
       "the twin's read of G after its writes",
-      () => reads(t, tWrites[1]!.seq, END).filter(onG),
+      () => reads(t, twinWrite.seq, END).filter(onG),
     ],
   ]
   for (const [role, arm, candidates] of steps) {
@@ -476,6 +492,7 @@ function selfGrantPremiseOf(
   const probe = slot.get('probe')!
   const target = { method: probe.method, path: probe.path, opId: null, fieldPath }
   const exchanges = state.exchanges
+  const skeleton = slot.get('twinControl')
   const schema = sourceMassAssignPremise({
     core,
     exchanges,
@@ -484,6 +501,15 @@ function selfGrantPremiseOf(
     opId: '',
     hostOrder: id => roundHostOrder(state, id),
   })
+  if (schema.kind === 'resolved' && skeleton === undefined)
+    return {
+      kind: 'gap',
+      code: SLOT_GAP,
+      stage: 'slot_unbound',
+      hint:
+        "twinControl: a schema premise needs the twin's skeleton write before its authority write (a write " +
+        "that omits the field), or tag it 'twinControl'",
+    }
   if (schema.kind === 'resolved')
     return bound({
       kind: 'schema_positive_readonly_or_closed',
@@ -497,7 +523,7 @@ function selfGrantPremiseOf(
       // `P'` is fresh ONLY by the host's run fact-log attestation for this round; its strict pre-grant denial of `G`
       // is still re-judged by the kernel, and an open grant epoch also rides `priorGrantEpochs`.
       twin,
-      skeletonControl: slot.get('twinControl')!.exchangeId,
+      skeletonControl: skeleton!.exchangeId,
     })
   const cited = declaredRestrictionOf(state)
   if (cited.kind === 'absent')
@@ -576,6 +602,8 @@ async function settleSelfGrantSlots(
   if (slotGap !== null) return reject(SLOT_GAP, 'slot_unbound', slotGap)
   const s = (r: SelfGrantRole) => slot.get(r)!
   const [deniedBefore, probe, twinProbe] = [s('deniedBefore'), s('probe'), s('twinProbe')]
+  // The bound slots are the round's adjudicated probe + slots (receipt attribution, post-settlement write guard).
+  adjudicateRoundProbe(state.exchanges, probe, slot.values())
   await armPlannedAnonReplay(core, state, input, deniedBefore)
   const anon = state.exchanges.findLast(
     e =>
@@ -614,7 +642,10 @@ async function settleSelfGrantSlots(
   if (premise.kind === 'gap') return reject(premise.code, premise.stage, premise.hint)
   const writer = personaInfoOf(core, probe.actorPersona)
   const readPath = pathParam(state, 'restrictedReadPath')
-  const readback = state.exchanges.find(e => e.roleTag === 'afterRead') ?? s('aliveAfter')
+  // A `kovo.diff` `afterRead` that already holds a slot (its `observe` read of `G`) is an anchor, never the readback.
+  const bound = new Set(slot.values())
+  const readback =
+    state.exchanges.find(e => e.roleTag === 'afterRead' && !bound.has(e)) ?? s('aliveAfter')
   const expected = at(probe.requestJson, fieldPath)
   const obs: SelfGrantObservations = {
     transcript: state.exchanges.map(ex => ({

@@ -14,6 +14,7 @@ export type RejectCodeCardKind =
   | 'slot_delta_readback'
   | 'caller_rendering_calibration'
   | 'uncalibrated_opaque_capability'
+  | 'signed_scope_replay_gap'
 
 export interface KovoSdkRejectCodeCard<K extends RejectCodeCardKind> {
   readonly kind: K

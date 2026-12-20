@@ -2,6 +2,8 @@
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 
 export const spec: RouteRow = {
+  isolation: { kind: 'token_unique' },
+  nonAuthz: true,
   menuRank: 260,
   personas: 'distinct_principals',
   route: ['xss_stored', 'browser_exec', 'browser_exec'],

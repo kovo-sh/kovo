@@ -117,7 +117,13 @@ const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): Atto
 
 const boundBinder =
   (port: AttorneyPort): Tier2AttorneyBinder =>
-  () => ({ kind: 'bound', port, close: async () => undefined, spendUsd: () => 0 })
+  () => ({
+    kind: 'bound',
+    network: { kind: 'offline' },
+    port,
+    close: async () => undefined,
+    spendUsd: () => 0,
+  })
 
 async function storeWithLead(t: TestContext) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
@@ -245,6 +251,7 @@ describe('1. pre-teardown ordering', () => {
         runStatus: 'complete',
         threatModel: null,
         sweep: null,
+        adjudicator: { kind: 'unavailable', reason: 'engine_failed' },
       },
       () => {
         clonesDisposed = true
@@ -304,6 +311,7 @@ describe('2. blind case file', () => {
       secrets: [],
       draw: hostDrawOf({ kind: 'seeded', seed }),
       observedDenials: [],
+      personaLabelOf: () => null,
     })
 
   test('hard-strips verifier hints and loaded labels; neutral slots; single-actor counterparty is none', () => {

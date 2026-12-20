@@ -107,7 +107,14 @@ describe('explore planted-canary radar (grant_seed, tenant-exclusive)', () => {
     assert.deepEqual(shared, [])
     const owned = ownedPlantedCanariesOf(PERSONAS)
     assert.deepEqual(owned, [
-      { source: 'grant_seed', ownerTenant: 't-a', ownerPersonaIds: ['alice'], plaintext: SEED },
+      {
+        source: 'grant_seed',
+        ownerTenant: 't-a',
+        ownerPersonaIds: ['alice'],
+        plaintext: SEED,
+        outrankedBy: new Set(),
+        subordinates: new Set(),
+      },
     ])
     const ex = {
       actorPersona: 'bob',

@@ -6,6 +6,7 @@
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { isSeamCounter } from '../core/ports/run-graph.ts'
 import type { RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
+import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import { type NamedSecret, redact } from '../redact.ts'
 import { encodeInertHtmlText } from '../core/redact/redact-variants.ts'
 import {
@@ -258,7 +259,9 @@ export function buildV9LiveSeam(
       host.exchangeRecorder.record({ assignmentId: assignment.id, exchange, secrets, attribution: { workerId: assignment.id } }).id,
   })
 
-  const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {
+  const finalizeRun = (
+    result: Option7RunResult | null, failure: SeamRunFailure | null, adjudicator: PostWorkerAdjudicator,
+  ): void => {
     const failedError = failure?.error, turns = result?.turnsExecuted ?? 0, reason = metrics.terminationReason
     const hasProgress = metrics.probesSent > 0 || metrics.tokens > 0 || turns > 0
     // A provider outage before any verdict, or a dead worker sandbox (never started, died mid-run, zero / near-zero
@@ -288,6 +291,7 @@ export function buildV9LiveSeam(
         completed: !failedError && reason === 'completed',
         terminationReason: failedError ? 'failed' : reason,
       },
+      adjudicator,
     })
   }
 
@@ -328,9 +332,13 @@ export function buildV9LiveSeam(
     getMetrics: () => ({ ...metrics, elapsedMs: Date.now() - metrics.startedAt }),
     transcript: { directory: host.storage.directory, sessionId: assignment.sessionId, secrets },
     onTurn: record => { try { host.storage.updateWorker(assignment.id, { turnsUsed: record.turnsExecuted }) } catch { /* ignore */ } },
-    onComplete: result => finalizeRun(result, null),
+    onComplete: (result, adjudicator) => finalizeRun(result, null, adjudicator),
     onError: err =>
-      finalizeRun(null, { error: err instanceof Error ? err.message : String(err), settlement: swarmRunFailureSettlement(err) }),
+      finalizeRun(
+        null,
+        { error: err instanceof Error ? err.message : String(err), settlement: swarmRunFailureSettlement(err) },
+        { kind: 'unavailable', reason: 'engine_failed' },
+      ),
   }
 }
 

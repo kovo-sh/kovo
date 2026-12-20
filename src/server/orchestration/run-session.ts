@@ -462,6 +462,7 @@ export function openRunSession(
         partialReport: true,
         threatModel: null,
         sweep: null,
+        adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
       })
       if (closing !== null) await closing
       return graph.scope.drainAndDispose()

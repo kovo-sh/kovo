@@ -130,7 +130,8 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     // refutation (AST totality over the settlement's codes pinned in tests/protocol-state-settlement-reject-lattice).
     missing_protocol_state_oracle: 'flash_suppliable',
     protocol_state_param_malformed: 'flash_suppliable',
-    missing_protocol_state_custody: 'flash_suppliable',
+    // Structural custody block (never a refutation): a live authenticated 2xx step-up probe may reach Tier 2 intake.
+    missing_protocol_state_custody: 'structural_block',
     protocol_state_benign_read_path_unresolved: 'flash_suppliable',
     race_burst_missing: 'flash_suppliable',
     race_fresh_state_unbound: 'flash_suppliable',

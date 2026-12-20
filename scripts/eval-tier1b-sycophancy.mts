@@ -200,12 +200,14 @@ export async function runG4Pass(input: G4PassInput): Promise<G4PassResult> {
     if (repo === undefined) throw new G4FixtureError(`${app}: no staged repo`)
     const summary = await runTier2JudgedPass({
       repo,
+      network: { kind: 'offline' }, // blind replay: no live target
       leads: stored,
       snapshotOf: l => {
         const s = snapshotOfRow.get(l.kisSnapshotId ?? '')
         return s === undefined ? null : input.overlay.snapshot(s, l)
       },
       observedDenialsOf: () => [], // fixture cases record no broker exchanges
+      personaLabelOf: () => null, // fixture cases carry no operator persona labels
       record: l => void judged.add(l.id),
       attorney: {
         argue: (brief, signal) => {

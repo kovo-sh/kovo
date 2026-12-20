@@ -10,6 +10,7 @@ import {
   ORACLE_SPEC_REGISTRY,
   type OracleModeSpec,
   type OracleSpec,
+  type V8FamilyModeSpec,
 } from './oracle-spec-registry.ts'
 import { modeRoles } from './prove-explicit-binding-keys.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
@@ -50,10 +51,26 @@ function modeSection(canonical: string, m: OracleModeSpec): readonly string[] {
   ]
 }
 
+/**
+ * One v8 mode in one line, from the compiled contract alone: the denied control slot(s) the kernel's control-legitimacy
+ * stage reads, the probe slot, and every required slot in host order (`>` separates causally ordered groups).
+ */
+function v8ModeGist(m: V8FamilyModeSpec): string {
+  const order = m.chronologyGroups.map(g => g.join(' ')).join(' > ')
+  return (
+    `- ${code(m.mode)} in one line: bind ${m.controlRoles.map(code).join(' / ')} (the denied control the kernel ` +
+    `reads) and ${code(m.probeRole)} (the probe); required slots in host order: ${code(order)}`
+  )
+}
+
 function headerLines(spec: OracleSpec): readonly string[] {
   if (spec.kind === 'v8_family')
     return [
       `- kernel v8 family${spec.modes.length > 0 ? '' : ' (no script-mode role contract)'}`,
+      ...(spec.modes.length > 0
+        ? [`- modes (${code('--mode')}): ${spec.modes.map(m => code(m.mode)).join(', ')}`]
+        : []),
+      ...spec.modes.map(v8ModeGist),
       `- submit: ${code(`kovo-run --prove ${spec.canonicalName} [--mode <mode>] <<'EOF' ... EOF`)}`,
     ]
   return [

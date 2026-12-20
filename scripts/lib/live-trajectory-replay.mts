@@ -460,10 +460,12 @@ async function judgeRun(
 ): Promise<void> {
   const summary = await runTier2JudgedPass({
     repo: judge.repo,
+    network: { kind: 'offline' }, // blind replay: the recorded run's target is gone
     leads: leads.map(l => storedLeadOf(run.runId, l)),
     snapshotOf: lead =>
       lead.kisSnapshotId === null ? null : (snapshots.get(lead.kisSnapshotId) ?? null),
     observedDenialsOf: () => [], // replayed capsules carry no run broker exchanges
+    personaLabelOf: () => null, // replayed capsules carry no operator persona labels
     record: () => undefined, // replay is read-only: the summary carries every judged count
     attorney: judge.attorney,
     liveness: DEAD_CODE_LIVENESS,

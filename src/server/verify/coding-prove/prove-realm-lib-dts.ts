@@ -8,6 +8,10 @@
  * member is an unresolved access the call-shape lint never reports, so the lib can only ever ADD precision at the
  * SDK seam, never invent a mismatch. `Function` carries its call members so a plain object type (a `string`
  * response property) is not mistaken for an untyped callable.
+ * The realm `FormData` global (`prove-form-carriers.ts`, the inert `DOMParser` form entry list) is typed HERE, never in
+ * `kovo.d.ts`: workers type-check `kovo.d.ts` beside the standard `lib.dom.d.ts`, whose own `FormData` a second value
+ * declaration would collide with (`Cannot redeclare block-scoped variable`); the inert `DOMParser` DOM stays the
+ * standard, training-native API (undeclared here, so the round checker types it as `any`).
  */
 export const KOVO_REALM_LIB_DECLARATIONS = `
 interface Object {}
@@ -69,4 +73,10 @@ type EventListenerOrEventListenerObject = EventListener | EventListenerObject
 type BodyInit = ReadableStream | Blob | ArrayBuffer | ArrayBufferView | URLSearchParams | string
 type HeadersInit = Headers | [string, string][] | Record<string, string>
 type RequestRedirect = 'error' | 'follow' | 'manual'
+interface FormData {
+  append(name: string, value: string | Blob, filename?: string): void; get(name: string): string | File | null
+  set(name: string, value: string | Blob, filename?: string): void; delete(name: string): void
+}
+/** \`new FormData(form, submitter?)\`: the HTML entry list of a form element from the inert \`DOMParser\`. */
+declare var FormData: { new (form?: object, submitter?: object | null): FormData }
 `

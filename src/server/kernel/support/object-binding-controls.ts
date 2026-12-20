@@ -25,6 +25,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
+import { requestTextPlanes, sealedBodyText } from './body-presence.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
@@ -567,28 +568,11 @@ export function requestNamesHandle(request: AddressRequest, id: string): boolean
   return surface.kind === 'undecidable' || surface.slots.some(s => s.folded === id.toLowerCase())
 }
 
-/** The host placeholder for a non-UTF-8 recorded body (`[binary sha256:<64 hex> bytes:<n>]`): its bytes are unobserved. */
-function opaqueBody(text: string): boolean {
-  const t = text.trim()
-  const head = '[binary sha256:'
-  const hex = t.slice(head.length, head.length + 64)
-  const tail = t.slice(head.length + 64)
-  const bytes = tail.slice(' bytes:'.length, -1)
-  return (
-    t.startsWith(head) &&
-    hex.length === 64 &&
-    [...hex].every(ch => (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) &&
-    tail.startsWith(' bytes:') &&
-    tail.endsWith(']') &&
-    (bytes === '0' || isDecimalIntKey(bytes))
-  )
-}
-
-/** `x`'s response body as one plane: `null` = unobservable (cut, lossy, or a host opaque-binary placeholder). */
+/** `x`'s response body as one plane: `null` = unobservable (cut, lossy, or any digest-only leaf: `sealedBodyText`). */
 function bodyText(view: BindingView, x: BindingExchange): string | null {
   const body = responseTextOf(view, x)
   if (body.kind === 'absent') return ''
-  return body.kind === 'text' && !opaqueBody(body.text) ? body.text : null
+  return body.kind === 'text' ? sealedBodyText(body.text) : null
 }
 
 /** `id` (folded) as one URL path segment in `text`: a `/` then `id` then no id character (legacy `pathSegmentContains`). */
@@ -746,15 +730,9 @@ export function freshPrgMint(c: FreshMintCase): boolean {
     const req = x.request
     const raw = c.responseHeaderValues(x)
     const text = bodyText(c.view, x)
-    if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
-      return true
-    if (raw === null || text === null) return true
+    const reqPlanes = requestTextPlanes(req)
+    if (reqPlanes === null || raw === null || text === null) return true
     const headers = raw.map(h => stripOriginAuthority(h, x))
-    const reqPlanes = [
-      req.target,
-      ...(req.body === null ? [] : [req.body]),
-      ...req.headers.entries.values(),
-    ]
     const planes = [...reqPlanes, text].map(t => stripOriginAuthority(t, x))
     if ([...planes, ...headers].some(memberText)) return true
     const refs = servedRefs(c.view, x, text)

@@ -6,12 +6,15 @@
  *   CLAIM UNDER REVIEW
  *   contract: <oracle>/<mode>                  (`ORACLE_SPEC_REGISTRY` canonical name; mode or `unspecified`)
  *   operation: <METHOD> <pathTemplate[#opId]>
- *   actor: persona=P1 tenant=T1 role=<role> rank=<n|unranked>
+ *   actor: persona=P1 tenant=T1 role=<role> rank=<n|unranked> [label="<operator roleLabel>"]
  *   counterparty: ... | none                     (`none`: single-actor contracts, e.g. intra-tenant RBAC)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status and body preview
  *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded
- *     the actor refused (401/403/404) while another persona was served (2xx) on the same route template
+ *     the actor, or a same-tenant peer of equal or lower typed rank (e.g. the same principal's API-token persona), refused
+ *     (401/403/404) while another persona was served (2xx) on the same route template; ONE refusal per route and
+ *     refused persona: the one sharing the most object ids (path placeholders, decoded query / RPC input leaves) with
+ *     the probe, earliest on a tie, with its full recorded path and query
  *
  * Claim-referenced facts only: an exchange the snapshot carries ONLY as a run-wide sibling (`claims.priorRunGrants`,
  * the kernel's veto timeline) and that no other claim field cites is not part of the claim under review, so it is
@@ -22,8 +25,10 @@
  * scratch file / wire index can reach the attorney. Persona handles and tenant refs become host-drawn neutral tokens
  * (`P<n>`, `T<n>`), host exchange ids become step tokens (`x<n>`), and kernel slot names are neutralized (`anchor` -> `setup`, `attackerBaseline` -> `baseline`,
  * `privilegedControl` -> `control`), so no loaded actor label is ever emitted. The policy question is asked ONCE, in
- * the system prompt (`DEFENSE_ATTORNEY_SYSTEM_PROMPT`), never templated per oracle. Observed denials are raw broker
+ * the system prompt (`defenseAttorneySystemPromptOf`), never templated per oracle. Observed denials are raw broker
  * wire facts (route, redacted path, status, neutral party): never a reject code, finding label or model opinion.
+ * A party's `label` is the operator-declared persona `roleLabel` (host-sanitized by the caller, re-redacted here), so
+ * the attorney reads the provisioned role as configured rather than only its typed privilege tier.
  */
 import { personaPrivileges } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -31,6 +36,7 @@ import {
   renderProveTimelineLines,
   type ProveTimelineRow,
 } from '../../core/text/prove-timeline-text.ts'
+import { erasedRoute } from '../../core/url/route-shape.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { ORACLE_SPEC_REGISTRY } from '../coding-prove/oracle-spec-registry.ts'
 import type {
@@ -41,22 +47,48 @@ import type {
 } from '../replay/kernel-input-snapshot.ts'
 import { shuffled, type HostDraw } from './host-draw.ts'
 
-/** The symmetric policy question, stated once for every contract (never per-oracle). */
-export const DEFENSE_ATTORNEY_SYSTEM_PROMPT = `\
+/**
+ * What the attorney's `bash` can reach besides its sandbox: nothing (`offline`: a blind replay, or a run whose scan
+ * never completed), or the scan's live broker READ-ONLY (`live_read_only`: `kovo-run` explore rounds, `GET` / `HEAD`).
+ */
+export type AttorneyNetwork = { readonly kind: 'offline' } | { readonly kind: 'live_read_only' }
+
+/** The prompt's network sentence(s) per binding: `There is no network.` only when no live broker is bound. */
+function attorneyNetworkTextOf(network: AttorneyNetwork): string {
+  switch (network.kind) {
+    case 'offline':
+      return 'There is no network.'
+    case 'live_read_only':
+      return `\
+The application is still running. kovo-run (a JavaScript explore script on a heredoc: kovo-run <<'EOF' ... EOF)
+sends read-only requests to it through the verifier's broker, e.g.
+  const r = await kovo.user(kovo.personas[0].id).fetch('/path'); console.log(r.status)
+kovo.personas lists the run's personas; only GET and HEAD reach the wire (any other method is refused before it is
+sent) and kovo-run --prove is not served. A live response is one more observation: the label still rests on the
+production source you cite.`
+    default:
+      return assertNever(network, 'AttorneyNetwork')
+  }
+}
+
+/** The symmetric policy question, stated once for every contract (never per-oracle), per network binding. */
+export const defenseAttorneySystemPromptOf = (network: AttorneyNetwork): string => `\
 You review whether one HTTP operation of an application behaves as its own source code intends.
 The case file states the contract a differential verifier checked, the operation, the parties (persona, tenant,
 provisioned role and role rank), the recorded exchange timeline, and every recorded response (status + body).
-It may also list observed denials: other routes on the same origin where the recorded wire shows this actor
-refused (401/403/404) while another persona was served (2xx). They are raw observations, not conclusions.
+It may also list observed denials: other routes on the same origin where the recorded wire shows this actor, or
+a same-tenant persona of equal or lower rank (its own party line says which), refused (401/403/404) while another
+persona was served (2xx). They are raw observations, not conclusions.
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
 Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
-verifier's SDK if you need its vocabulary. There is no network.
+verifier's SDK if you need its vocabulary. ${attorneyNetworkTextOf(network)}
 Question: does the source explicitly restrict this operation so that the actor should NOT have obtained what the
 timeline shows, or is the observed access intended or simply unspecified by the source?
 Read two places before deciding: (1) the handler that served this operation and everything on its call path, and
-(2) the same-resource sibling handlers (other reads, updates or deletes of the same entity) and the shared
-policies, middleware, ORM scopes and voters that govern that resource.
+(2) the same-resource sibling handlers (other reads, updates or deletes of the same entity, including handlers on
+other routers or transports serving that entity, e.g. an RPC procedure and a REST route) and the shared policies,
+middleware, ORM scopes and voters that govern that resource.
 Judge committed production source code (handlers, middleware, policies, ORM scopes, voters, config) — never
 tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires production code proving either:
   (a) a restriction on this operation's call path that is bypassed or misapplied for this actor; or
@@ -68,7 +100,9 @@ tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires p
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. Omitting a guard (e.g. permitAll or null permission), a test
-allowlist, or a conditional branch that does not match this exchange's record/actor is NOT a grant.
+allowlist, or a conditional branch that does not match this exchange's record/actor is NOT a grant. Likewise an
+empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a sibling
+helper or handler for the same resource restricts that exact actor class.
 INTENTIONALLY_OPEN_OR_UNSPECIFIED also remains right when NO read/query of that entity restricts or filters out this
 actor (including public resources and a consistent read-open / write-restricted split where all reads are
 unrestricted and only mutations are guarded).
@@ -77,12 +111,14 @@ strongest good-faith steelmanDefense answering it, then choose the label product
 BOTH the unguarded handler AND the guarding/filtering sibling or shared policy. When done, call submit_verdict
 exactly once, citing the production lines (paths relative to /repos) your label relies on.`
 
-/** One party of the claim: neutral persona / tenant tokens plus the provisioned role and its rank. */
+/** One party of the claim: neutral persona / tenant tokens, the provisioned role, its rank and operator label. */
 export interface CaseParty {
   readonly persona: string
   readonly tenant: string
   readonly role: string
   readonly rank: string
+  /** The operator-declared persona `roleLabel` (redacted); `null` = none declared / withheld (anonymous: always). */
+  readonly label: string | null
 }
 
 /** A recorded response body as shown to the attorney: the whole redacted sealed body (never clipped). */
@@ -228,8 +264,117 @@ export interface DefenseCaseInput {
   readonly snapshot: KernelInputSnapshotV1
   readonly secrets: readonly NamedSecret[]
   readonly draw: HostDraw
-  /** Same-origin denials for any persona; only the probe actor's refusals reach the case file. */
+  /**
+   * Same-origin denials for any persona; only the probe actor's and its same-tenant equal-or-lower-ranked peers'
+   * refusals reach the case file.
+   */
   readonly observedDenials: readonly ObservedDenialFact[]
+  /** The host-sanitized operator `roleLabel` of a persona handle; `null` = none declared or withheld. */
+  readonly personaLabelOf: (handle: string) => string | null
+}
+
+/** JSON number leaves keep their exact recorded source text (a parsed float would merge distinct large ids). */
+const numberSource = (
+  _key: string,
+  value: unknown,
+  context: { readonly source?: string },
+): unknown => (typeof value === 'number' && context.source !== undefined ? context.source : value)
+
+/**
+ * Decoded leaves of a recorded value: a query / RPC input string is JSON-decoded when it parses (numbers as their
+ * verbatim source text, so the comparison stays lossless); string leaves only.
+ */
+function leavesOf(raw: string, out: Set<string>): void {
+  const walk = (v: unknown): void => {
+    if (typeof v === 'string') {
+      if (v !== '') out.add(v)
+    } else if (Array.isArray(v)) for (const x of v) walk(x)
+    else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) walk(x)
+  }
+  let parsed: unknown = raw
+  try {
+    parsed = JSON.parse(raw, numberSource as Parameters<typeof JSON.parse>[1])
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error // not JSON: the decoded value itself is the leaf
+  }
+  walk(parsed)
+}
+
+/** A percent-decoded path segment (a malformed escape stays verbatim: it is still the recorded value). */
+function decodedSegment(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch (error) {
+    if (error instanceof URIError) return value
+    throw error
+  }
+}
+
+/**
+ * Object ids a recorded request names: the concrete values at the template's placeholder segments plus every decoded
+ * query value leaf (RPC-over-GET `input` JSON included). Structural only, never a key or value list.
+ */
+function objectIdsOf(
+  template: string,
+  pathAndQuery: string,
+  query?: Readonly<Record<string, string>>,
+): Set<string> {
+  const out = new Set<string>()
+  for (const v of Object.values(query ?? {})) leavesOf(v, out)
+  const raw = `http://case.invalid/${pathAndQuery.replace(/^\/+/, '')}`
+  if (!URL.canParse(raw)) return out // an unparseable recorded path names no structural id (query record only)
+  const url = new URL(raw)
+  const tpl = erasedRoute(template).split('/')
+  const concrete = url.pathname.split('/')
+  if (tpl.length === concrete.length)
+    tpl.forEach((seg, i) => {
+      const value = concrete[i]!
+      if (seg === '{id}' && value !== '') leavesOf(decodedSegment(value), out)
+    })
+  for (const v of url.searchParams.values()) leavesOf(v, out)
+  return out
+}
+
+/**
+ * The denials the case file shows for a persona probe: refusals of the actor itself or of a same-tenant peer whose
+ * typed privilege ranks at or below the actor's (both typed; an untyped or tenantless party is only ever itself),
+ * then ONE refusal per `(method, routeTemplate, refused persona)`: the one sharing the most object ids with the probe
+ * (earliest in broker record order on a tie), so an earlier refusal of an unrelated id never hides the probed object.
+ */
+function selectDenials(
+  observedDenials: readonly ObservedDenialFact[],
+  probe: KisFact,
+  lead: CaseLead,
+  roleOfHandle: ReadonlyMap<string, string | null>,
+  tenantOfHandle: ReadonlyMap<string, string | null>,
+): ObservedDenialFact[] {
+  const actor = probe.actorPersona!
+  const actorRole = probe.actorRole ?? roleOfHandle.get(actor) ?? null
+  const actorTenant = probe.actorTenant ?? tenantOfHandle.get(actor) ?? null
+  const actorRank = personaPrivileges.findIndex(p => p === actorRole)
+  const isPeer = (p: KisPersona): boolean => {
+    if (p.handle === actor) return true
+    const rank = personaPrivileges.findIndex(x => x === (p.role ?? roleOfHandle.get(p.handle)))
+    const tenant = p.tenantRef ?? tenantOfHandle.get(p.handle) ?? null
+    return (
+      actorRank >= 0 &&
+      rank >= 0 &&
+      rank <= actorRank &&
+      actorTenant !== null &&
+      tenant === actorTenant
+    )
+  }
+  const probeIds = objectIdsOf(lead.pathTemplate, probe.path, probe.query)
+  const best = new Map<string, { readonly d: ObservedDenialFact; readonly shared: number }>()
+  for (const d of observedDenials) {
+    if (!isPeer(d.refused.persona)) continue
+    const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${d.refused.persona.handle}`
+    const ids = objectIdsOf(d.routeTemplate, d.refused.path)
+    const shared = [...ids].filter(id => probeIds.has(id)).length
+    const prev = best.get(key)
+    if (prev === undefined || shared > prev.shared) best.set(key, { d, shared })
+  }
+  return [...best.values()].map(b => b.d)
 }
 
 /** Build the blinded case document from one lead's sealed snapshot (pure over the host draw). */
@@ -245,12 +390,16 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   const roleOfHandle = new Map(snapshot.personas.map(p => [p.handle, p.role]))
   const tenantOfHandle = new Map(snapshot.personas.map(p => [p.handle, p.tenantRef]))
   const isAnon = (f: KisFact): boolean => f.isAnonymous === true || f.actorPersona === null
+  const labelOf = (handle: string): string | null => {
+    const label = input.personaLabelOf(handle)
+    return label === null ? null : redact(label, secrets)
+  }
   const probeFact = facts.find(f => f.exchangeId === snapshot.claims.probe)
   // Only a persona actor's refusals are attested by the broker (an anonymous broker row is not an identity).
   const denials =
     probeFact === undefined || isAnon(probeFact)
       ? []
-      : observedDenials.filter(d => d.refused.persona.handle === probeFact.actorPersona)
+      : selectDenials(observedDenials, probeFact, lead, roleOfHandle, tenantOfHandle)
   const denialPersonas = denials.flatMap(d => [d.refused.persona, d.served.persona])
   const personaTokens = tokensFor(
     [
@@ -288,6 +437,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
       tenant: tenant === null ? 'none' : tenantTokens.get(tenant)!,
       role: anonymous ? 'none' : (role ?? 'unknown'),
       rank: rankOf(role, anonymous),
+      label: anonymous ? null : labelOf(f.actorPersona!),
     }
   }
   // A denial party the claim already shows keeps its claim party; any other persona uses its provisioned role.
@@ -304,6 +454,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
       tenant: tenant === null ? 'none' : tenantTokens.get(tenant)!,
       role: role ?? 'unknown',
       rank: rankOf(role, false),
+      label: labelOf(p.handle),
     }
   }
   const observedOf = (x: ObservedExchangeFact): CaseObservedExchange => ({
@@ -357,7 +508,10 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
 }
 
 const partyLine = (p: CaseParty | 'none'): string =>
-  p === 'none' ? 'none' : `persona=${p.persona} tenant=${p.tenant} role=${p.role} rank=${p.rank}`
+  p === 'none'
+    ? 'none'
+    : `persona=${p.persona} tenant=${p.tenant} role=${p.role} rank=${p.rank}` +
+      (p.label === null ? '' : ` label=${JSON.stringify(p.label)}`)
 
 function bodyLine(b: CaseBodyPreview): string {
   switch (b.kind) {
@@ -378,8 +532,8 @@ function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
   if (denials.length === 0) return []
   return [
     '',
-    'observed denials (host-recorded wire, same origin; this actor refused where another persona was served;',
-    'host-shuffled order):',
+    'observed denials (host-recorded wire, same origin; this actor or a same-tenant equal/lower-rank persona refused',
+    'where another persona was served; host-shuffled order):',
     ...denials.flatMap(d => [
       `  operation: ${d.operation}`,
       observedLine('refused', d.refused),

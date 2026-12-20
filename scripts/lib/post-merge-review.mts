@@ -45,8 +45,8 @@ import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-a
 import { CYBER_SHADOWING_ENV, cyberEnvPresent, loadCyberEnv } from './dispatch-cyber-env.mts'
 import { nextEscalationModel } from './kovo-dispatch-escalation.mts'
 import { parseOpusQuotaOutage } from './opus-quota-outage.mts'
-import { REVIEWER_OUTAGE_REASON } from './opus-diff-review-remote.mts'
-import { clearOutage, recordOutage } from './review-proxy-outage.mts'
+import { REVIEWER_OUTAGE_REASON, clearOutage, recordOutage } from './review-proxy-outage.mts'
+import { isReviewerOutageError } from './post-merge-review-replay-stop.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { acquireReviewWorktree, releaseReviewWorktree } from './post-merge-review-worktree-pool.mts'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
@@ -167,10 +167,6 @@ export function classifyReviewError(
   const first = reason.split('\n').find(l => l.trim()) ?? reason
   return { reason: `auth-missing: ${first.trim()}`, errorClass: 'auth_missing', gateFailures: [] }
 }
-
-/** A `review_error` typed as a reviewer outage by classifyReviewError (its `reviewer_outage:` reason). */
-const isReviewerOutage = (r: ReviewErrorRecord): boolean =>
-  r.errorClass === 'transport_failed' && r.reason.includes(`${REVIEWER_OUTAGE_REASON}:`)
 
 function git(cwd: string, args: string[], { allowFail = false } = {}) {
   const r = spawnSync('git', args, {
@@ -365,7 +361,7 @@ export async function runPostMergeReview(
         { kind: 'rule', reviewId, error: rec.reason, now: rec.ts },
         say,
       )
-    if (isReviewerOutage(rec)) settleReviewerOutage(range.stateDir, rec, say)
+    if (isReviewerOutageError(rec)) settleReviewerOutage(range.stateDir, rec, say)
     return { reviewId, records: [rec] }
   }
   let rv: ReviewOutcome
@@ -468,7 +464,7 @@ export async function runPostMergeReview(
       say,
     )
   else recordReviewerHealthy(range.stateDir, { kind: 'rule', reviewId, now: done.ts }, say)
-  settleReviewerOutage(range.stateDir, partial.find(isReviewerOutage) ?? null, say)
+  settleReviewerOutage(range.stateDir, partial.find(isReviewerOutageError) ?? null, say)
   const lines = p0.map(
     f =>
       `POST_MERGE_P0 id=${f.id} branch=${f.branch ?? 'unattributed'} file=${f.file}:${f.line ?? '-'}`,

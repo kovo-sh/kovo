@@ -2,6 +2,8 @@
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 
 export const spec: RouteRow = {
+  isolation: { kind: 'plant_scoped' },
+  nonAuthz: false,
   menuRank: 160,
   personas: 'any',
   route: ['signed_url_upload_policy', 'signed_url_upload_policy', 'signed_url_mint'],
