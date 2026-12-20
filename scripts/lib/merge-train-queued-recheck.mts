@@ -19,9 +19,8 @@
  *      STATIC_COLLISION (error files + the <base> / sibling shas they conflict with); an unmapped or shared error
  *      file, unparsable tsc output or a red <base> typecheck settles nobody (the gate decides). A missing-module
  *      error is owned by the ONE member deleting / renaming away the module it names.
- *   4. After a green group typecheck, the gate's static registry on the same tree (merge-train-group-precheck.mts):
- *      red checks attributed by the batch gate's own line-level blame; owners settle STATIC_COLLISION only once the
- *      rest (without them) typechecks and passes those checks green. One `GROUP_PRECHECK` line + ledger row per run.
+ *   4. One `GROUP_PRECHECK` line + ledger row per run (merge-train-group-precheck.mts). The static registry is left
+ *      to the batch gate, which runs it on the merged tree anyway.
  * Batch placement (`batchPlacement`): the pool registry decides (post-job-remote-offload `isLocalNodeDisabled`).
  * With `local` enabled (or the pool off) the batch runs in a detached worktree under the kovo tmp dir
  * (`~/.cache/kovo/tmp`, never `/tmp`). With `local` disabled it runs on ONE pool node: `pool-scheduler.mjs pick
@@ -45,7 +44,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
-import type { GitRunner } from './merge-batch-blame.mts'
 import { trainGitEnv } from './merge-batch-landing.mts'
 import {
   assertNever,
@@ -68,14 +66,12 @@ import {
   type RestTypecheckRun,
   type SettledTypecheck,
   type TypecheckGroup,
+  restTypecheckVerdict,
 } from './merge-train-claim-typecheck.mts'
 import {
   formatGroupPrecheck,
   groupPrecheckRow,
-  groupStaticScript,
-  groupStaticVerdict,
   recordGroupPrecheck,
-  restPrecheckVerdict,
 } from './merge-train-group-precheck.mts'
 import { retryPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { isGeneratedJsonOnlyConflict } from './merge-train-manifest-conflict.mts'
@@ -586,13 +582,12 @@ async function regateRest(
         kind: 'unchecked',
         reason: `fold left out ${rest.left.map(l => `${l.id} (${l.reason})`).join(',')}`,
       }
-    const statics = regate.checks.length ? groupStaticScript('rest', regate.checks) : []
-    const step = { rev: rest.rev, script: [...groupTypecheckScript(rest.rev, 'rest'), ...statics] }
+    const step = { rev: rest.rev, script: groupTypecheckScript(rest.rev, 'rest') }
     const b = await guardedBatch(repo, mainSha, env, [], step)
     if (b.kind === 'unplaced') return { kind: 'unchecked', reason: `unplaced: ${b.reason}` }
     return { kind: 'ran', read: k => b.frames.get(k) }
   }
-  const { outcome, tc } = restPrecheckVerdict(regate, await restRun())
+  const { outcome, tc } = restTypecheckVerdict(regate, await restRun())
   process.stdout.write(`${restLine(outcome, regate, tc)}\n`)
   return tc
 }
@@ -602,18 +597,6 @@ function restLine(outcome: RestOutcome, regate: RestRegate, tc: SettledTypecheck
   const names = (ts: readonly RecheckTicket[]) => ts.map(t => t.branch).join(',')
   const why = tc.kind === 'kept' ? ` reason=${JSON.stringify(tc.reason)}` : ` typecheck=${tc.kind}`
   return `QUEUED_RECHECK_TYPECHECK_REST ${outcome.toUpperCase()} owners=${names(regate.owners)} rest=${names(regate.rest)}${why}`
-}
-
-/** merge-batch-blame `GitRunner` over this host's git (a failing call throws unless `allowFail`). */
-function blameRunner(env: Env): GitRunner {
-  return (cwd, args, opts) => {
-    const r = git(cwd, args, env)
-    // A run with no exit of its own is never an answer, even where a non-zero exit is allowed.
-    if (r.run.kind === 'fault') throw new MergeInfraFault(r.run.fault, `git ${args[0]}: ${r.err}`)
-    if (r.status !== 0 && !opts?.allowFail)
-      throw new Error(`git ${args.join(' ')} failed (rc=${r.status}): ${r.err}`)
-    return { ok: r.status === 0, out: r.out }
-  }
 }
 
 const recheckTicket = (j: Pending): RecheckTicket => ({
@@ -647,7 +630,6 @@ async function recheckQueue(o: {
   let batch: BatchRun | null = null
   let group: TypecheckGroup | null = null
   let tc: SettledTypecheck = { kind: 'none', reason: 'no batch ran' }
-  let checks: 'tsc' | 'tsc+static' = 'tsc'
   const plumbing = (args: readonly string[]) =>
     git(o.repo, args, { ...o.env, ...MERGED_COMMIT_ENV })
   if (jobs.length > 0) {
@@ -656,23 +638,12 @@ async function recheckQueue(o: {
     } catch (err) {
       tc = { kind: 'error', detail: errorOf(err).detail }
     }
-    const script = (rev: string) => [
-      ...groupTypecheckScript(rev, 'group'),
-      ...groupStaticScript('group', []),
-    ]
-    const step = group && { rev: group.rev, script: script(group.rev) }
+    const step = group && { rev: group.rev, script: groupTypecheckScript(group.rev, 'group') }
     batch = await guardedBatch(o.repo, mainSha, o.env, jobs, step)
     const ran = batch
     if (tc.kind !== 'error' && ran.kind === 'ran') {
       const read = (k: string) => ran.frames.get(k)
-      let v = groupTypecheckVerdict(read, group, mainSha)
-      if (v.kind === 'pass' && group) {
-        const say = (line: string) => void process.stdout.write(`${line}\n`)
-        const blameGit = blameRunner(o.env)
-        const s = groupStaticVerdict(read, group, v, { git: blameGit, repo: o.repo, mainSha, say })
-        v = s.tc
-        checks = s.checks
-      }
+      const v = groupTypecheckVerdict(read, group, mainSha)
       tc = v.kind === 'regate' ? await regateRest(o.repo, mainSha, o.env, plumbing, v) : v
     }
   }
@@ -720,7 +691,7 @@ async function recheckQueue(o: {
       unplaced: counts.unplaced,
       group,
       tc,
-      checks,
+      checks: 'tsc',
     })
     process.stdout.write(`${formatGroupPrecheck(row)}\n`)
     recordGroupPrecheck(o.file, row)

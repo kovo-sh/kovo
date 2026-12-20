@@ -1,7 +1,7 @@
 /**
  * Queued-recheck group pre-check (merge-train-queued-recheck.mts + merge-train-group-precheck.mts): a member that
- * deletes a module <base> still imports, or that trips a static ratchet, is ejected STATIC_COLLISION before a batch
- * gate (after a green rest), while ambiguous blame stays `kept`, and the batch is placed in the merge-gate class.
+ * deletes a module <base> still imports is ejected STATIC_COLLISION before a batch gate (after a green rest); a
+ * static ratchet is not run here (the batch gate owns the static registry), while ambiguous blame stays `kept`, and the batch is placed in the merge-gate class.
  *
  * The CLI runs end to end on a temp repo whose tree carries its own fixture entries (the batch always runs the
  * tree's own `worker-gate.sh`, `incremental-tsc.mts`, `run-static-checks.ts`): a missing-relative-import "tsc" and
@@ -18,19 +18,11 @@ import {
   attributeTypecheckErrors,
   tscErrorFiles,
 } from '../scripts/lib/merge-train-claim-typecheck.mts'
-import type {
-  FrameRead,
-  RecheckTicket,
-  RestRegate,
-  TypecheckGroup,
-} from '../scripts/lib/merge-train-claim-typecheck.mts'
 import {
   formatGroupPrecheck,
-  groupStaticVerdict,
   type GroupPrecheckRow,
   readGroupPrecheckStatus,
   recordGroupPrecheck,
-  restPrecheckVerdict,
 } from '../scripts/lib/merge-train-group-precheck.mts'
 import { workloadClassOf } from '../scripts/lib/pool-admission-order.mts'
 import { runBatchRemote } from '../scripts/lib/merge-train-queued-recheck.mts'
@@ -195,33 +187,17 @@ test('(a) a member deleting a module <base> still imports is ejected; the others
   assertPrecheck(res, { outcome: 'ejected', members: 3, owners: ['agents/del-x'], checks: 'tsc' })
 })
 
-test('(c) a red static ratchet on a line one member wrote ejects that member after a green rest', t => {
+test('a clean group is clean on the typecheck alone: the static registry is left to the batch gate', t => {
   const r = makeRepo(t)
   const a = readFileSync(join(r.dir, 'src/a.ts'), 'utf8').replace('a3 = 3', 'a3 = 3 // BANNED')
   branch(r, 'agents/ratchet', { 'src/a.ts': a })
   branch(r, 'agents/add-b', { 'src/b.ts': 'export const b = 1\n' })
   const res = recheck(r)
   assert.equal(res.code, 0, `${res.out}\n${res.err}`)
-  assert.equal(res.states.get('agents/ratchet')?.status, 'STATIC_COLLISION', res.out)
+  assert.equal(res.states.get('agents/ratchet')?.state, 'queued', res.out)
   assert.equal(res.states.get('agents/add-b')?.state, 'queued')
-  const eject = words(res.out, 'GROUP_PRECHECK_STATIC STATIC_EJECT')
-  assert.ok(eject.includes('branches=agents/ratchet'), res.out)
-  assert.ok(eject.includes('findings=src/a.ts:3'), res.out)
-  assertPrecheck(res, {
-    outcome: 'ejected',
-    members: 2,
-    owners: ['agents/ratchet'],
-    checks: 'tsc+static',
-  })
-})
-
-test('a clean group is clean, with the static checks run on the folded tree', t => {
-  const r = makeRepo(t)
-  branch(r, 'agents/add-b', { 'src/b.ts': 'export const b = 1\n' })
-  const res = recheck(r)
-  assert.equal(res.code, 0, `${res.out}\n${res.err}`)
-  assert.equal(res.states.get('agents/add-b')?.state, 'queued')
-  assertPrecheck(res, { outcome: 'clean', members: 1, owners: [], checks: 'tsc+static' })
+  assert.ok(!res.out.includes('GROUP_PRECHECK_STATIC'), res.out)
+  assertPrecheck(res, { outcome: 'clean', members: 2, owners: [], checks: 'tsc' })
 })
 
 test('(b) two members deleting the imported module: nobody owns it (kept)', () => {
@@ -286,140 +262,7 @@ test('(d) the remote batch requests placement in the merge-gate class', async t 
   assert.equal(workloadClassOf(kind, false), 'merge-gate')
 })
 
-// --- Negative paths: every keep-everyone guard of the static ejection, and a torn ledger row -------------------------
-
-test('every member owning a static finding keeps everyone queued (no ejection)', t => {
-  const r = makeRepo(t)
-  branch(r, 'agents/ban-b', { 'src/b.ts': 'export const b = 1 // BANNED\n' })
-  branch(r, 'agents/ban-c', { 'src/c.ts': 'export const c = 1 // BANNED\n' })
-  const res = recheck(r)
-  assert.equal(res.code, 0, `${res.out}\n${res.err}`)
-  assert.equal(res.states.get('agents/ban-b')?.state, 'queued', res.out)
-  assert.equal(res.states.get('agents/ban-c')?.state, 'queued', res.out)
-  assertPrecheck(res, { outcome: 'kept', members: 2, owners: [], checks: 'tsc+static' })
-})
-
-test('a static check already red on <base> never ejects the member adding another finding', t => {
-  const r = makeRepo(t)
-  apply(r.dir, { 'src/z.ts': 'export const z = 1 // BANNED\n' })
-  r.git('add', '-A')
-  r.git('commit', '-qm', 'base already red')
-  const a = readFileSync(join(r.dir, 'src/a.ts'), 'utf8').replace('a3 = 3', 'a3 = 3 // BANNED')
-  branch(r, 'agents/ratchet', { 'src/a.ts': a })
-  branch(r, 'agents/add-b', { 'src/b.ts': 'export const b = 1\n' })
-  const res = recheck(r)
-  assert.equal(res.code, 0, `${res.out}\n${res.err}`)
-  assert.equal(res.states.get('agents/ratchet')?.state, 'queued', res.out)
-  assert.equal(res.states.get('agents/add-b')?.state, 'queued', res.out)
-  assertPrecheck(res, { outcome: 'kept', members: 2, owners: [], checks: 'tsc+static' })
-})
-
-const ticket = (id: string): RecheckTicket => ({
-  id,
-  branch: `agents/${id}`,
-  sha: id.padEnd(40, '0'),
-  rev: id.padEnd(40, '1'),
-  files: [],
-  deleted: [],
-  conflicted: [],
-})
-const frames =
-  (f: Record<string, { rc: number; output: string } | 'duplicate'>): FrameRead =>
-  key =>
-    f[key]
-const ok = (output = '') => ({ rc: 0, output })
-const noGit = () => {
-  throw new Error('attribution must not run')
-}
-const GROUP: TypecheckGroup = { rev: 'r'.repeat(40), members: [ticket('a'), ticket('b')], left: [] }
-
-test('groupStaticVerdict keeps everyone on a red run without a FAILED line or an inconclusive runner', () => {
-  const said: string[] = []
-  const o = {
-    git: noGit,
-    repo: '/nonexistent',
-    mainSha: 'm'.repeat(40),
-    say: (l: string) => said.push(l),
-  }
-  const tc = { kind: 'pass' as const, secs: 3 }
-  const verdict = (f: Record<string, { rc: number; output: string } | 'duplicate'>) =>
-    groupStaticVerdict(frames(f), GROUP, tc, o).tc
-  const noLine = verdict({
-    'static:group': { rc: 1, output: 'boom' },
-    'static:group:secs': ok('2'),
-  })
-  assert.deepEqual(noLine, {
-    kind: 'kept',
-    secs: 5,
-    reason: 'static runner failed without a FAILED: <check> line',
-  })
-  const inconclusive: Array<Record<string, { rc: number; output: string } | 'duplicate'>> = [
-    { 'static:group': { rc: 2, output: 'crash' } }, // runner exit outside pass/fail
-    { 'static:group': { rc: 137, output: '' } }, // signaled
-    { 'static:group': 'duplicate' as const },
-    {}, // no result frame
-    { 'static:group:specs': { rc: 1, output: 'registry failed' } },
-  ]
-  for (const f of inconclusive) {
-    const v = verdict(f)
-    assert.equal(v.kind, 'kept', JSON.stringify(f))
-    assert.match(v.kind === 'kept' ? v.reason : '', /^static checks inconclusive: /)
-  }
-  assert.deepEqual(groupStaticVerdict(frames({ 'static:group:absent': ok() }), GROUP, tc, o), {
-    tc,
-    checks: 'tsc',
-  })
-  assert.deepEqual(said, [])
-})
-
-test('restPrecheckVerdict ejects only when the rest passes the red checks; red / error / absent keep everyone', () => {
-  const regate: RestRegate = {
-    kind: 'regate',
-    secs: 4,
-    ejected: new Map([['a', 'note']]),
-    owners: [ticket('a')],
-    rest: [ticket('b')],
-    checks: ['fake ratchet'],
-  }
-  const tscGreen = { 'tsc:rest:load': ok(), 'tsc:rest': ok(), 'tsc:rest:secs': ok('1') }
-  const settle = (f: Record<string, { rc: number; output: string } | 'duplicate'>) =>
-    restPrecheckVerdict(regate, { kind: 'ran', read: frames({ ...tscGreen, ...f }) })
-  const green = settle({ 'static:rest': ok() })
-  assert.equal(green.outcome, 'green')
-  assert.equal(green.tc.kind, 'eject')
-  const cases: Array<
-    [Record<string, { rc: number; output: string } | 'duplicate'>, string, RegExp]
-  > = [
-    [
-      { 'static:rest': { rc: 1, output: 'FAILED: fake ratchet (exit 1)' } },
-      'red',
-      /still fails fake ratchet$/,
-    ],
-    [{ 'static:rest': { rc: 2, output: 'crash' } }, 'error', /static re-check failed: /],
-    [{ 'static:rest': 'duplicate' }, 'error', /static re-check failed: .*duplicate result frame/],
-    [{}, 'error', /static re-check failed: static:rest: no result frame/],
-    [{ 'static:rest:specs': { rc: 1, output: 'no registry check' } }, 'error', /static registry/],
-    [{ 'static:rest:absent': ok() }, 'error', /found no run-static-checks/],
-  ]
-  for (const [f, outcome, why] of cases) {
-    const v = settle(f)
-    assert.equal(v.outcome, outcome, JSON.stringify(f))
-    assert.equal(v.tc.kind, 'kept', JSON.stringify(f))
-    assert.match(v.tc.kind === 'kept' ? v.tc.reason : '', why)
-    assert.match(v.tc.kind === 'kept' ? v.tc.reason : '', /^rest without agents\/a /)
-  }
-  // A red rest typecheck keeps everyone before the static re-check is even read.
-  const tscRed = restPrecheckVerdict(regate, {
-    kind: 'ran',
-    read: frames({
-      'tsc:rest:load': ok(),
-      'tsc:rest': { rc: 2, output: 'e' },
-      'static:rest': ok(),
-    }),
-  })
-  assert.equal(tscRed.outcome, 'red')
-  assert.equal(tscRed.tc.kind, 'kept')
-})
+// --- Ledger ----------------------------------------------------------------------------------------------------
 
 test('a torn or malformed ledger row is counted malformed and never swallows the next appended row', t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-group-precheck-ledger-'))
