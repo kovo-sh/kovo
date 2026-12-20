@@ -82,7 +82,14 @@ const targetRow = (cells: Cells, pk = PK, who: Who = OWNER): DbRowObservation =>
     value: { kind: 'text', spelling: v },
   })),
 })
-function snapshot(tag: string, cells: Cells, at: number, pk = PK, who: Who = OWNER, len = 5): HostDbRowSnapshotFact {
+function snapshot(
+  tag: string,
+  cells: Cells,
+  at: number,
+  pk = PK,
+  who: Who = OWNER,
+  len = 5,
+): HostDbRowSnapshotFact {
   const rows = [targetRow(cells, pk, who)]
   return signHostDbRowSnapshotFact(
     {
