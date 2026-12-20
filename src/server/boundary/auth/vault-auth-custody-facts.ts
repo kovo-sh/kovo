@@ -26,7 +26,8 @@ import {
   type ObservedAuthCustodyFacts,
 } from '../../core/http/auth-custody-facts.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
+import { basicAuthorizationUserId, bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
+import { staticPersonaFrame } from '../custody/persona-extra-headers.ts'
 import type { MintedPersonaSession } from '../custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 
@@ -99,10 +100,33 @@ function credentialCustodyIdentifiers(
   return Object.freeze([...out].sort())
 }
 
-/** C50: vault custody identifiers of a run persona (login identifier, JWT `sub` of its session / secret). */
+/**
+ * The `Authorization` field values the persona vault itself puts on the wire: a static persona's credential frame
+ * (`staticPersonaFrame`, the broker's frame builder: primary credential header plus vault extra headers), or a login
+ * persona's minted custom-header session carried on `Authorization`. A model-/script-supplied header is never read.
+ */
+function vaultAuthorizationValues(p: ResolvedPersona): readonly string[] {
+  const isAuthorization = (name: string | null | undefined) =>
+    name?.toLowerCase() === 'authorization'
+  if (p.authKind === 'login')
+    return p.session?.headerType === 'header' && isAuthorization(p.session.headerName)
+      ? [p.session.value]
+      : []
+  return Object.entries(staticPersonaFrame(p, p.secret).headers).flatMap(([name, value]) =>
+    isAuthorization(name) ? [value] : [],
+  )
+}
+
+/**
+ * C50: vault custody identifiers of a run persona: its login identifier, the JWT `sub` of its session / secret, and
+ * the RFC 7617 `Basic` user-id of each `Authorization` value its vault sends ({@link vaultAuthorizationValues}; decoded
+ * on the host, the password half never leaves the codec). An opaque API key / token attests no identity.
+ */
 export function personaCustodyIdentifiers(p: ResolvedPersona | undefined): readonly string[] {
   if (!p) return []
-  return credentialCustodyIdentifiers(p.loginConfig?.email, [p.session?.value, p.secret])
+  const ids = credentialCustodyIdentifiers(p.loginConfig?.email, [p.session?.value, p.secret])
+  const basic = vaultAuthorizationValues(p).flatMap(v => basicAuthorizationUserId(v)?.trim() || [])
+  return basic.length === 0 ? ids : Object.freeze([...new Set([...ids, ...basic])].sort())
 }
 
 /**
