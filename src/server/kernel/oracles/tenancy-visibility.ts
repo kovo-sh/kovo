@@ -1,13 +1,10 @@
 /** V10-P2 tenancy visibility + FactGraph bridge. */
-import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   connModeStripped,
   detectShareOrGrantSignals,
   hasShareOrGrantInput,
-  isAuthDenied,
   isHttp2xx,
-  isNotFoundOutcome,
   shareStemText,
 } from '../fact-graph/predicates.ts'
 import {
@@ -19,8 +16,6 @@ import {
   type OracleExchangeLike,
 } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceFactGraph, FactExchange, MintedCanaryInput } from '../fact-graph/types.ts'
-import { credentialHeaderEntries } from '../support/request-credentials.ts'
-import { foldStatus } from '../support/typed-outcome.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 import { custodyWitness, isOpaqueCustodyValue } from '../support/custody-token.ts'
@@ -32,8 +27,6 @@ import {
 } from '../support/tenant-identity.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
 import {
-  collectDefaults,
-  collectSent,
   isEnumShaped,
   nk,
   pk,
@@ -55,19 +48,13 @@ import {
   ownsId,
   publicishScalar,
   PUBLISH_SEG_RE,
-  reqHeaderKey,
   reqValue,
   safeReadGrantVerb,
-  sameBasePath,
   sameConcreteTarget,
-  sameExactBodyReading,
-  sameQueryReading,
   type SealedRequest,
   sealedRequestOf,
   sing,
   splitKeyTokens,
-  vetoBodyMayAlias,
-  vetoQueryMayAlias,
   VICTIM_ID_KEYS,
   visibilityKeyPolarity,
   visibilityValueIsPublic,
@@ -685,108 +672,3 @@ export const wireRefutableVisibilityPair = (k: string, v: unknown): v is Audienc
  * public reading is the mirror of a 'pos' flag's, so the self-denied differential refutes it alike when unsent. */
 export const wireRefutablePrivacyFlag = (k: string, v: unknown): v is boolean =>
   typeof v === 'boolean' && !shareyKey(k) && visibilityKeyPolarity(k, undefined) === 'neg'
-/**
- * C26: enum pairs server-DEFAULTED on principal_b create (unsent); `null` unless share-free non-read create, anon
- * 401/403 + authed outsider denied on probe target (B10a), no anon/outsider success. Booleans kept.
- */
-export function serverDefaultedEnums(
-  graph: EvidenceFactGraph,
-  pool: readonly OracleExchangeLike[],
-  anchor: FactExchange,
-  probe: FactExchange,
-  raw: OracleExchangeLike,
-): ReadonlySet<string> | null {
-  const vt = normStr(anchor.tenant),
-    sent = sealedRequestOf(anchor),
-    body = sent?.text?.trim() ?? ''
-  // C60-S6B (:1071): host order through the sealed view (stamps, else completion order; mixed or unsealed: unordered).
-  const hv = sealFactCustodyView(graph.exchanges)
-  if (
-    sent === null ||
-    hv === null ||
-    !isNamedTenant(vt) ||
-    vt === normStr(probe.tenant) ||
-    anchor.isReadOperation ||
-    anchor.pathAndQuery.includes('%')
-  )
-    return null
-  if (isShareOrGrantFact(anchor, raw.isShareOrGrantMutation, false)) return null
-  if (body && (sent.json == null || canonicalBodyText(sent.json) !== canonicalBodyText(body)))
-    return null
-  const req = (f: FactExchange): string | null => {
-    const r = sealedRequestOf(f)
-    return r && stableJson([f.actorPersona, f.requestHeaders, r.text])
-  }
-  // Vetoes keep every exchange the anchor does not surely precede (credits still need `bound`).
-  const on = pool
-    .map(x => graph.exchangesById.get(oracleFactId(x)))
-    .filter(
-      (f): f is FactExchange =>
-        Boolean(f) &&
-        f!.exchangeId !== probe.exchangeId &&
-        f!.exchangeId !== anchor.exchangeId &&
-        !hv.before(f!, anchor) &&
-        f!.operationKey === probe.operationKey &&
-        sameBasePath(f!.pathAndQuery, probe.pathAndQuery) &&
-        vetoQueryMayAlias(f!.pathAndQuery, probe.pathAndQuery) &&
-        vetoBodyMayAlias(f!, probe),
-    )
-  const anon = on.filter(f => !isNamedTenant(normStr(f.tenant))),
-    out = on.filter(f => !anon.includes(f) && normStr(f.tenant) !== vt)
-  const cred = (f: FactExchange): string => stableJson(credentialHeaderEntries(f))
-  // BH111: a crediting denial (already the probe's operation: `sameConcreteTarget`) witnesses the probe's own state: no
-  // committed-or-uncertain mutation by anyone between control and probe, either order (fail closed). R3-05 rounds: request
-  // text never proves a mutation spares the probed object (alias id, `+`, case, sibling uuid / slug, alias route).
-  const muts = pool.flatMap(x => {
-    const m = graph.exchangesById.get(oracleFactId(x))
-    return m &&
-      m.exchangeId !== probe.exchangeId &&
-      m.exchangeId !== anchor.exchangeId &&
-      !m.isReadOperation &&
-      mutationMayHaveCommitted(m)
-      ? [m]
-      : []
-  })
-  // Symmetric: the read-mode anchor -> probe window only vetoes exact-id mutations. Anchored: sent after the anchor
-  // completed (success vetoes stay unbounded). R3-05 review: the window spans BOTH arms (a control concurrent with the
-  // probe opens it at its own send), so a mutation is spared only before or after every arm (`hv.mayLieIn`).
-  const bound = (f: FactExchange): boolean =>
-    !isMethodOverridden(probe) &&
-    !isMethodOverridden(f) &&
-    normStr(f.origin) === normStr(probe.origin) &&
-    reqHeaderKey(f, 'host') === reqHeaderKey(probe, 'host') &&
-    sameQueryReading(f.pathAndQuery, probe.pathAndQuery) && // QA d3b9c4fcf: an alias vetoes, never credits
-    sameExactBodyReading(f, probe) &&
-    hv.before(anchor, f) &&
-    !muts.some(
-      m =>
-        m.exchangeId !== f.exchangeId &&
-        (hv.before(f, probe) ? hv.mayLieIn(m, f, probe, []) : hv.mayLieIn(m, probe, f, [])),
-    )
-  // R3-05: credential-free anon refusal; authenticated outsider.
-  if (!anon.some(f => bound(f) && isAuthDenied(f) && cred(f) === '[]')) return null
-  if (anon.some(f => isHttp2xx(f.status) || f.semanticOutcome === 'ok' || f.isSubstantive))
-    return null
-  const authd = (f: FactExchange): boolean =>
-    cred(f) !== '[]' &&
-    (foldStatus(f.status).kind === 'forbidden' || isNotFoundOutcome(f)) &&
-    (normStr(f.actorPersona) !== normStr(probe.actorPersona) || cred(f) === cred(probe))
-  const rp = req(probe)
-  if (!out.some(f => bound(f) && authd(f) && rp !== null && ![null, rp].includes(req(f))))
-    return null
-  if (
-    out.some(f => !isDeniedOrNotFoundFact(f) && (isHttp2xx(f.status) || f.semanticOutcome === 'ok'))
-  )
-    return null
-  const named = new Set([
-    nk(probe.tenant ?? ''),
-    nk(probe.actorPersona ?? ''),
-    ...anchor.pathAndQuery.split(/[/?&=]/).map(nk),
-  ])
-  const dflt = new Set<string>()
-  return collectSent(sent.json, named) &&
-    collectSent(anchor.requestHeaders, named) &&
-    collectDefaults(anchor.responseJson, named, dflt, defaultableKey)
-    ? dflt
-    : null
-}

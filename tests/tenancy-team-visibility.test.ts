@@ -1,10 +1,12 @@
 /**
  * tenancy-team-visibility (C26, R3-05 kernel): purely behavioral wire proof, no vocabulary. An enum-shaped response field
- * the server DEFAULTED on the victim create (the caller never sent its key or value) may lift the
- * `victim_anchor_public_or_shared` veto only when strictly cross-tenant, anon is proven 401/403 on the probe target with
- * no anon success, and an authenticated cross-tenant outsider is denied there (B10a: anon denial alone cannot rule out an
- * authenticated-wide audience). Caller-sent audience/share parameters, booleans (a `true` public flag), non-enum values (tokens, links),
- * same-tenant peers, and a missing / non-auth / 2xx anon control all stay rejected (0 FP).
+ * the server DEFAULTED on the victim create (the caller never sent its key or value) keeps the
+ * `victim_anchor_public_or_shared` veto. The legacy C26 `serverDefaultedEnums` credit (anon 401/403 + an authenticated
+ * third-tenant outsider denial) was retired by c60-578ba1d0ca (I3: a third tenant's denial never refutes a
+ * recipient-relative unsent audience such as a partner list); only the self-denied wire control
+ * (`tenancy-visibility-wire-control.ts`) strips an audience pair now. Caller-sent audience/share parameters, booleans (a
+ * `true` public flag), non-enum values (tokens, links), same-tenant peers, and a missing / non-auth / 2xx anon control
+ * all stay rejected (0 FP); clean twins whose record carries no audience confirm.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,10 +19,7 @@ import {
 } from '../src/server/kernel/oracles/boundary-witness.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  buildOracleFactGraph,
-  serverDefaultedEnums,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { isStaleGenerationEvidence } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 
@@ -191,22 +190,33 @@ const why = (v: ReturnType<typeof evaluateTenancyCanary>): string =>
   `${v.rejectedBy ?? ''} ${v.reason}`
 const VALUES = ['EVERYONE', 'TEAM', 'MEMBERS_ONLY', 'Restricted', 'everyone']
 
-test('TP: cross-tenant read of a server-defaulted audience enum confirms when anon is proven 401/403', () => {
+test('c60-578ba1d0ca (I3): anon 401/403 + third-tenant denial never strips a server-defaulted audience enum', () => {
   for (const visibility of VALUES) {
     for (const anonStatus of [401, 403]) {
       const v = run({ visibility, anonStatus })
-      assert.equal(v.confirmed, true, `${visibility}/anon ${anonStatus} must confirm: ${why(v)}`)
+      assert.equal(v.confirmed, false, `${visibility}/anon ${anonStatus}: ${why(v)}`)
+      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
     }
+  }
+  // Clean twin: the same transcript whose record carries no audience confirms.
+  for (const anonStatus of [401, 403]) {
+    const twin = run({ anonStatus, resExtra: { visibility: null } })
+    assert.equal(twin.confirmed, true, `no-audience twin anon ${anonStatus}: ${why(twin)}`)
   }
 })
 
-test('TP: the outsider control may be a 404, or the attacker itself without the tenant-context variant', () => {
-  assert.equal(run({ outsider: { status: 404 } }).confirmed, true)
+test('c60-578ba1d0ca (I3): a 404 outsider or the attacker without the tenant-context variant never strips the default', () => {
+  const nf = run({ outsider: { status: 404 } })
+  assert.equal(nf.confirmed, false, why(nf))
+  assert.equal(nf.rejectedBy, 'victim_anchor_public_or_shared', why(nf))
   const swap = run({
     probeHeaders: { 'x-team-id': '7' },
     outsider: { persona: 'member_b', headers: { 'x-team-id': '9' } },
   })
-  assert.equal(swap.confirmed, true, why(swap))
+  assert.equal(swap.confirmed, false, why(swap))
+  assert.equal(swap.rejectedBy, 'victim_anchor_public_or_shared', why(swap))
+  const twin = run({ outsider: { status: 404 }, resExtra: { visibility: null } })
+  assert.equal(twin.confirmed, true, `no-audience twin: ${why(twin)}`)
 })
 
 test('FP (B10a): no authenticated outsider denial means the enum may be authenticated-wide, so the veto stays', () => {
@@ -377,68 +387,6 @@ test('FP: an intervening share/grant mutation still rejects the server-defaulted
   assert.equal(v.confirmed, false, why(v))
 })
 
-test('serverDefaultedEnums returns only unsent enum-shaped pairs and fails closed', () => {
-  const build = (setup: TenancyCanaryExchange, anonStatus = 401) => {
-    const probe = ex('p', 2, 'GET', '/api/v1/folders/f1', 'member_b', 200, { id: 'f1' })
-    const anon = ex('a', 3, 'GET', '/api/v1/folders/f1', null, anonStatus, { error: 'x' })
-    const outsider = ex('o', 4, 'GET', '/api/v1/folders/f1', 'member_c', 403, { error: 'x' })
-    const graph = buildOracleFactGraph([setup, probe, anon, outsider])
-    const get = (e: TenancyCanaryExchange) => graph.exchangesById.get(oracleFactId(e))!
-    return serverDefaultedEnums(graph, [anon, outsider], get(setup), get(probe), setup)
-  }
-  const setup = ex(
-    's',
-    1,
-    'POST',
-    '/api/v1/folders',
-    'owner_a',
-    200,
-    {
-      id: 'f1',
-      name: 'x',
-      kind: 'FOLDER',
-      visibility: 'EVERYONE',
-      ref: 'r9',
-      flag: 'false',
-      nested: { audience: 'TEAM' },
-      tags: ['RED'],
-    },
-    { name: 'x', kind: 'FOLDER' },
-  )
-  const pairs = build(setup)
-  assert.ok(pairs)
-  assert.deepEqual([...pairs].sort(), ['audience\u0000TEAM', 'visibility\u0000EVERYONE'])
-  assert.equal(build(setup, 200), null, 'anon success disables the bypass')
-  assert.equal(build(setup, 404), null, 'non-auth anon refusal disables the bypass')
-  const raw = ex(
-    'r',
-    1,
-    'POST',
-    '/api/v1/folders',
-    'owner_a',
-    200,
-    { id: 'f1', visibility: 'EVERYONE' },
-    'name=x&public=1',
-  )
-  assert.equal(build(raw), null, 'unparsed request body disables the bypass')
-  const link = ex(
-    'l',
-    1,
-    'POST',
-    '/api/v1/folders',
-    'owner_a',
-    200,
-    { id: 'f1', visibility: 'EVERYONE', href: '/f/x' },
-    {},
-  )
-  assert.equal(build(link), null, 'an unsent link-shaped value disables the bypass')
-  const read = ex('g', 1, 'GET', '/api/v1/folders/f1', 'owner_a', 200, {
-    id: 'f1',
-    visibility: 'EVERYONE',
-  })
-  assert.equal(build(read), null, 'a read anchor is never a create')
-})
-
 interface CorpusEx {
   id: string
   method: string
@@ -511,8 +459,8 @@ for (const id of [
     })
     assert.equal(v.confirmed, false, why(v))
     assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', why(v))
-    // Twin: dropping the defeating condition (anon 2xx / server-defaulted `isPublic: true` / caller-sent audience)
-    // confirms, so each pin isolates one C26 gate conjunct.
+    // Twin: dropping the defeating condition (anon 2xx / server-defaulted `isPublic: true` / caller-sent audience) and,
+    // since c60-578ba1d0ca retired the C26 outsider-denial credit, the record's audience itself (`null`) confirms.
     const fixedAnon = {
       ...anon,
       status: 401,
@@ -520,7 +468,10 @@ for (const id of [
       responseJson: { error: 'authentication_required' },
     }
     const strip = (e: TenancyCanaryExchange): TenancyCanaryExchange => {
-      const body = (e.responseBody ?? '').replace(',"isPublic":true', '')
+      const json = JSON.parse(e.responseBody ?? '') as Record<string, unknown>
+      delete json.isPublic
+      if ('visibility' in json) json.visibility = null
+      const body = JSON.stringify(json)
       return {
         ...e,
         responseBody: body,
@@ -781,8 +732,8 @@ test('FP: an accepted audience spelling never erases a refused normalized twin (
   ]) {
     assertVeto(linkRun({ res }), JSON.stringify(res))
   }
-  const v = linkRun({ res: { visibility: 'team' } })
-  assert.equal(v.confirmed, true, `'pos' audience default must still confirm: ${why(v)}`)
+  // c60-578ba1d0ca (I3): a lone 'pos' audience default keeps the veto too (no outsider-denial credit).
+  assertVeto(linkRun({ res: { visibility: 'team' } }), 'lone visibility default')
 })
 
 // ------------------------------------------------------------------------------------------------

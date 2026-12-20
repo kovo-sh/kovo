@@ -2,8 +2,8 @@
  * C60-S6B: tenancy-visibility + wire-control read custody through the sealed EvidenceView.
  *  - bh-proof-0e9146e52-12: the share / public scans were depth-pruned and read a cut remainder as "not shared" (a
  *    veto erased). They are unpruned to the registered ceiling, and a cut scan vetoes.
- *  - promoted `tenancy-visibility.ts:1071`: `serverDefaultedEnums` filtered vetoes by raw completion `seq`; it now uses
- *    sealed host order, so an exchange that overlaps the anchor still vetoes.
+ *  - promoted `tenancy-visibility.ts:1071`: the retired C26 `serverDefaultedEnums` credit (c60-578ba1d0ca, I3) never
+ *    strips a server-defaulted audience on host-ordered anon + outsider denials; an overlapping read still vetoes.
  *  - wire-control credits a pre-probe control only when host order places it strictly inside (anchor, probe).
  *  - a request body the sealed view cannot read (kept only pre-parsed) is folded fail closed.
  * Clean twins keep confirming (no TP loss).
@@ -196,7 +196,7 @@ test('a victim-scope walk cut by its depth bound voids the scope (whole-response
   assert.equal(isShareOrGrantFact(fact({ data: [owned], extra: deep }), false, true, 'v_s6b'), true)
 })
 
-// ---- promoted :1071: serverDefaultedEnums on sealed host order ---------------------------------------------------------
+// ---- promoted :1071: server-defaulted audience on sealed host order (C26 credit retired) ------------------------------------------------------
 
 /** Server-defaulted audience (never sent); anon + outsider denials after the probe; optional outsider read near the create. */
 function defaultRun(outsiderRead: 'none' | 'overlaps_create' | 'before_create'): Verdict {
@@ -255,10 +255,12 @@ function defaultRun(outsiderRead: 'none' | 'overlaps_create' | 'before_create'):
   })
 }
 
-test(':1071 clean twin: stamped server-default transcript still strips the default and confirms', () => {
+test(':1071 c60-578ba1d0ca: stamped anon + outsider denials never strip a server-defaulted audience', () => {
+  // I3: a third tenant's denial never refutes a recipient-relative unsent audience, so the anchor veto holds.
   for (const outsiderRead of ['none', 'before_create'] as const) {
     const v = defaultRun(outsiderRead)
-    assert.equal(v.confirmed, true, `${outsiderRead}: ${why(v)}`)
+    assert.equal(v.confirmed, false, `${outsiderRead}: ${why(v)}`)
+    assert.equal(v.rejectedBy, SHARED, `${outsiderRead}: ${why(v)}`)
   }
 })
 
@@ -328,11 +330,12 @@ function concurrentControlRun(ownerWrite: boolean): Verdict {
   })
 }
 
-test("R3-05 review 3: a write inside a probe-concurrent control's flight voids its default-strip credit", () => {
-  assert.equal(concurrentControlRun(false).confirmed, true, why(concurrentControlRun(false)))
-  const v = concurrentControlRun(true)
-  assert.equal(v.confirmed, false, why(v))
-  assert.equal(v.rejectedBy, SHARED, why(v))
+test('R3-05 review 3 + c60-578ba1d0ca: a probe-concurrent outsider denial never strips the default (with or without a write)', () => {
+  for (const ownerWrite of [false, true]) {
+    const v = concurrentControlRun(ownerWrite)
+    assert.equal(v.confirmed, false, `${ownerWrite}: ${why(v)}`)
+    assert.equal(v.rejectedBy, SHARED, `${ownerWrite}: ${why(v)}`)
+  }
 })
 
 // ---- wire-control: host-order window ------------------------------------------------------------------------------------

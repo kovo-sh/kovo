@@ -7,7 +7,7 @@
       "wave": "W5",
       "shimExpiresWave": "W5",
       "kind": "split",
-      "symbols": ["collectDefaults", "collectSent", "isEnumShaped", "nk", "pk", "stripWhere"],
+      "symbols": ["isEnumShaped", "nk", "pk", "stripWhere"],
       "liveShimUntil": "c111-cutover"
     }
   ]

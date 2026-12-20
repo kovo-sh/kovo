@@ -1,4 +1,4 @@
-/** V10-P2 canary-taint oracle, C95-S4 Stage 2 (pure, fail-closed): team enums, anchor < probe, GraphQL partial data,
+/** V10-P2 canary-taint oracle, C95-S4 Stage 2 (pure, fail-closed): anchor < probe, GraphQL partial data,
  * anchor publicness & carrier veto, anti-reflection vs write / delete guards, non-null principal_b id + non-empty target
  * tuple, handle-flow veto, and the principal_a baseline sweep vs seed provenance taint -> {@link ProbedClaim}. */
 import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
@@ -15,7 +15,7 @@ import {
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
 import { findObjectById } from '../support/tenancy-record-id-keys.ts'
-import { isShareOrGrantFact, serverDefaultedEnums } from './tenancy-visibility.ts'
+import { isShareOrGrantFact } from './tenancy-visibility.ts'
 import {
   anchorPublicOrShared,
   wireRefutedVisibilityPairs,
@@ -203,13 +203,6 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
     unauth = c.kind === 'unauth',
     peer = c.kind === 'peer'
   const no = stageExit(c.fail)
-  const team =
-    (mode === 'read' &&
-      !isBaseline &&
-      !peer &&
-      !unauth &&
-      serverDefaultedEnums(graph, pending, anchorFact, probeFact, anchor)) ||
-    null
   const apGap = orderGap(anchor, probe, ev) // C85-W1-K1: carries the unmet `Before` diff
   if (apGap) return no('probe_precedes_victim_anchor', 'probe precedes victim anchor', apGap)
   const gqlPartial =
@@ -242,7 +235,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
   }
   const wire = wireControlMode(mode) && !unauth ? mode : null // wire controls first (S1: baseline too)
   const vq = { ...aq, victimPersona: c.victimMint.ownerPersona, canary: input.victimCanary }
-  const refuted = wireRefutedVisibilityPairs(vq, bind.vetoIds, wire, team) // anchor + probe strip
+  const refuted = wireRefutedVisibilityPairs(vq, bind.vetoIds, wire) // anchor + probe strip
   if (anyAnchorPublicOrShared(vq, bind.vetoIds, refuted, peer, anchor.isShareOrGrantMutation))
     return no('victim_anchor_public_or_shared', 'anchor public/shared', ev)
   const carrier = attackerCarrierVeto(c.custody)

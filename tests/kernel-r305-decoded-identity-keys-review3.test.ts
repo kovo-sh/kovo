@@ -4,7 +4,8 @@
  *   - tenancy_canary + tenancy-visibility: case-colliding query & GraphQL JSON third-tenant canary leaks refuting
  *     conservation; bracket-array (`view[]` vs `view[0]`), nested-bracket, dot-vs-bracket, PHP leading-space and
  *     unclosed-bracket query differentials; deep (>8) JSON fail-closed; unauth GraphQL duplicate-key tenantWitness;
- *     and serverDefaultedEnums veto polarity across case-colliding, PHP, `;`, and GraphQL case-colliding JSON 200 OKs;
+ *     and vetoQueryMayAlias / vetoBodyMayAlias veto polarity across case-colliding, PHP, `;`, and GraphQL
+ *     case-colliding JSON 200 OKs (the C26 `serverDefaultedEnums` caller was retired by c60-578ba1d0ca);
  *   - capability-lattice: exactQuery bracket/dot/PHP hardening, case-colliding JSON counter-cell enforcement, and
  *     evaluateSuperiorTargetMutation readback veto guards across repeated-key, `+`, and duplicate/case-colliding JSON.
  */
@@ -17,10 +18,7 @@ import {
 } from '../src/server/kernel/fact-graph/index.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  buildOracleFactGraph,
-  serverDefaultedEnums,
-} from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import {
   oracleFactId,
   type OracleExchangeLike,
@@ -28,6 +26,7 @@ import {
 import {
   sameBodyReading,
   sameQueryReading,
+  vetoBodyMayAlias,
   vetoQueryMayAlias,
 } from '../src/server/kernel/support/tenancy-visibility-helpers.ts'
 import {
@@ -96,7 +95,7 @@ describe('R3-05 review 3: case-colliding leaks, bracket/PHP query syntax, and un
     assert.equal(sameQueryReading('/a?filter[a]=1&filter[b]=2', '/a?filter[b]=2&filter[a]=1'), true)
   })
 
-  it('vetoQueryMayAlias and serverDefaultedEnums veto case-colliding, PHP, semicolon, and GraphQL case-colliding JSON 200 OKs', () => {
+  it('vetoQueryMayAlias and vetoBodyMayAlias veto case-colliding, PHP, semicolon, and GraphQL case-colliding JSON 200 OKs', () => {
     assert.equal(vetoQueryMayAlias('/a?View=full&view=summary', '/a?view=full'), true)
     assert.equal(
       vetoQueryMayAlias('/a?view.mode=full&view_mode=summary', '/a?view_mode=full'),
@@ -193,15 +192,12 @@ describe('R3-05 review 3: case-colliding leaks, bracket/PHP query syntax, and un
     )
     const g = buildOracleFactGraph([anchor, probe, anonDeny, outDeny, outCaseOk])
     assert.equal(
-      serverDefaultedEnums(
-        g,
-        [anchor, probe, anonDeny, outDeny, outCaseOk],
-        g.exchangesById.get(oracleFactId(anchor))!,
+      vetoBodyMayAlias(
+        g.exchangesById.get(oracleFactId(outCaseOk))!,
         g.exchangesById.get(oracleFactId(probe))!,
-        anchor,
       ),
-      null,
-      'case-colliding GraphQL 200 OK vetoes serverDefaultedEnums',
+      true,
+      'case-colliding GraphQL 200 OK may alias the probe (vetoes)',
     )
 
     // Depth > 8 JSON fails closed on non-identical wire texts; byte-identical deep JSON still binds.

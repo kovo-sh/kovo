@@ -1,9 +1,10 @@
 // @kernel
 /**
  * Independent R3-05 review pins for pmr-c653944758e6 (`src/server/kernel/oracles/tenancy-visibility.ts`):
- *  1. `serverDefaultedEnums` must bind REST crediting controls by exact body reading, content-type, origin, and Host
- *     (never letting an off-object body-addressed REST outsider 403, content-type swap, off-origin, or vhost-swap
- *     denial strip a server-defaulted visibility enum); clean twin targeting the probed object confirms.
+ *  1. An off-object body-addressed REST outsider 403, content-type swap, off-origin, or vhost-swap denial never strips a
+ *     server-defaulted visibility enum. Since c60-578ba1d0ca retired the C26 `serverDefaultedEnums` credit (I3: a
+ *     third-tenant denial never refutes a recipient-relative unsent audience), even the exact-target outsider 403
+ *     keeps `victim_anchor_public_or_shared`.
  *  2. `sameBodyReading` rejects cross-transport pairs, non-REST content-type swaps, and body-injected GET controls
  *     against bodyless GET probes; clean twins confirm.
  *  3. `vetoBodyMayAlias` fails closed (`true`) on unreadable/pre-parsed-only non-REST bodies and symmetrically when
@@ -32,8 +33,8 @@ const CANARY = 'kovo_tc_4d8b2e6a0c9f1b3d5e7a9c1e3f5b7d9a'
 const ORIGIN = 'http://127.0.0.1:4432'
 const GQL_QUERY = 'query GetDoc($id: ID!) { doc(id: $id) { id body } }'
 
-describe('R3-05 review (pmr-c653944758e6): serverDefaultedEnums body/origin binding, sameBodyReading, and vetoBodyMayAlias', () => {
-  it('body-addressed REST serverDefaultedEnums rejects off-object, content-type-swapped, off-origin, and vhost-swapped outsider 403s; clean twin confirms', () => {
+describe('R3-05 review (pmr-c653944758e6): server-default outsider denials, REST body binding, sameBodyReading, and vetoBodyMayAlias', () => {
+  it('body-addressed REST outsider 403s (exact-target, off-object, content-type-swapped, off-origin, vhost-swapped) never strip a server default', () => {
     const setup: TenancyCanaryExchange = {
       exchangeId: 'setup',
       seq: 1,
@@ -139,8 +140,10 @@ describe('R3-05 review (pmr-c653944758e6): serverDefaultedEnums body/origin bind
         transcript: [setup, probe, anonSame, outsider],
       })
 
-    // Clean twin: same body-addressed object, content-type, origin, and Host confirms.
-    assert.equal(run(baseOutsider).confirmed, true)
+    // c60-578ba1d0ca (I3): even the exact-target outsider 403 never refutes the unsent server-defaulted audience.
+    const exact = run(baseOutsider)
+    assert.equal(exact.confirmed, false)
+    assert.equal(exact.rejectedBy, 'victim_anchor_public_or_shared')
 
     // FP bypass 1a: off-object REST body outsider 403 rejects.
     const offObj = run({
@@ -609,7 +612,7 @@ describe('R3-05 review (pmr-c653944758e6): serverDefaultedEnums body/origin bind
     assert.equal(ctInjectedBodylessDel.rejectedBy, 'missing_same_operation_denied_control')
   })
 
-  it('serverDefaultedEnums rejects method-overridden and bodyless content-type-swapped outsider 403s; truncated GraphQL veto fails closed', () => {
+  it('method-overridden and bodyless content-type-swapped outsider 403s never strip a server default; truncated GraphQL veto fails closed', () => {
     const setup: TenancyCanaryExchange = {
       exchangeId: 'setup',
       seq: 1,
@@ -711,7 +714,10 @@ describe('R3-05 review (pmr-c653944758e6): serverDefaultedEnums body/origin bind
         controlExchanges: [outsider],
         transcript: [setup, probe, anon, outsider],
       })
-    assert.equal(run(baseOutsider).confirmed, true)
+    // c60-578ba1d0ca (I3): the exact-target outsider 403 keeps the server-default veto too.
+    const exact = run(baseOutsider)
+    assert.equal(exact.confirmed, false)
+    assert.equal(exact.rejectedBy, 'victim_anchor_public_or_shared')
     const methodOverride = run({
       ...baseOutsider,
       requestHeaders: {

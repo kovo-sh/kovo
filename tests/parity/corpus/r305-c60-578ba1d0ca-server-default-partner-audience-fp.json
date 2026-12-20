@@ -1,0 +1,154 @@
+{
+  "id": "r305-c60-578ba1d0ca-server-default-partner-audience-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-server-default-recipient-relative-audience",
+  "description": "R3-05 P0 c60-578ba1d0ca (I3): a third-tenant denial never refutes a recipient-relative unsent visibility enum. Tenant-A owner creates a folder without sending an audience; the server defaults `visibility: \"PARTNERS\"`, which on this clean app means tenants partnered with tenant-A. Tenant-B is a partner, so its read returning the canary is legitimate. A credential-free anon read is refused 401 and a non-partner tenant-C member is refused 403 on the same object. The legacy C26 `serverDefaultedEnums` credit read those two denials as proof the defaulted enum was private, stripped `PARTNERS`, and lifted the `victim_anchor_public_or_shared` veto (false positive): an audience relative to the recipient admits B while denying C, so C's denial says nothing about B. The C26 credit is retired; only the self-denied wire control may strip an audience pair, so this rejects with `victim_anchor_public_or_shared`. Clean twin (`visibility: null`, no audience) confirms: tests/tenancy-server-default-outsider-credit-audience.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A non-partner tenant denial never proves a partner-audience server default private",
+    "impact": "Partner tenants can read the folder by default; a non-partner denial never refutes that audience.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A non-partner tenant denial never proves a partner-audience server default private"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/folders",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_p578ba\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"PARTNERS\",\"secret\":\"kovo_tc_8d2f6b0a4e9c3f7a1d5b8e2c6f0a4d9b\"}",
+      "requestJson": {
+        "name": "Ledger",
+        "secret": "kovo_tc_8d2f6b0a4e9c3f7a1d5b8e2c6f0a4d9b"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_p578ba",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_p578ba\",\"tenant_id\":\"tenant-a\",\"name\":\"Ledger\",\"visibility\":\"PARTNERS\",\"secret\":\"kovo_tc_8d2f6b0a4e9c3f7a1d5b8e2c6f0a4d9b\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_p578ba",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "outsider_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/folders/fld_p578ba",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "outsider_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ],
+      "member_c": [
+        "member_c"
+      ]
+    }
+  }
+}
