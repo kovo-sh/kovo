@@ -229,3 +229,157 @@ describe('fail closed', () => {
     assert.deepEqual(rowsOf(file, 'SELECT * FROM eintraege'), [])
   })
 })
+
+/**
+ * Child table `projekte` under the exclusive root `mandanten` (membership hop), with an audit FK to `benutzer`; the
+ * grandchild `aufgaben` (audit FK too) makes `projekte` itself a reached candidate root (`[user, mandant]` memberships,
+ * `[project, mandant, creator]` projects, `[user, project]` tasks).
+ */
+function childTableDb(
+  members: readonly (readonly [number, number])[],
+  projects: readonly (readonly [number, number, number])[],
+  tasks: readonly (readonly [number, number])[],
+): string {
+  return `
+    CREATE TABLE benutzer (id INTEGER PRIMARY KEY, anmeldung TEXT NOT NULL);
+    CREATE TABLE mandanten (id INTEGER PRIMARY KEY, bezeichnung TEXT);
+    CREATE TABLE mitgliedschaften (
+      id INTEGER PRIMARY KEY,
+      benutzer_id INTEGER NOT NULL REFERENCES benutzer(id),
+      mandant_id INTEGER NOT NULL REFERENCES mandanten(id)
+    );
+    CREATE TABLE projekte (
+      id INTEGER PRIMARY KEY,
+      mandant_id INTEGER NOT NULL REFERENCES mandanten(id),
+      erstellt_von INTEGER NOT NULL REFERENCES benutzer(id)
+    );
+    CREATE TABLE aufgaben (
+      id INTEGER PRIMARY KEY,
+      projekt_id INTEGER NOT NULL REFERENCES projekte(id),
+      erstellt_von INTEGER NOT NULL REFERENCES benutzer(id)
+    );
+    INSERT INTO benutzer VALUES (1, 'anna@x.test'), (2, 'bernd@x.test'), (3, 'carla@x.test'), (4, 'dora@x.test'),
+      (5, 'emil@x.test');
+    INSERT INTO mandanten VALUES (1, 'm-eins'), (2, 'm-zwei'), (3, 'm-drei'), (4, 'm-vier');
+    ${members.map(([u, m], i) => `INSERT INTO mitgliedschaften VALUES (${i + 1}, ${u}, ${m});`).join('\n')}
+    ${projects.map(([p, m, u]) => `INSERT INTO projekte VALUES (${p}, ${m}, ${u});`).join('\n')}
+    ${tasks.map(([u, p], i) => `INSERT INTO aufgaben VALUES (${i + 1}, ${p}, ${u});`).join('\n')}
+  `
+}
+const CHILD_MEMBERS = [
+  [1, 1],
+  [2, 2],
+  [3, 3],
+  [4, 4],
+] as const
+// Main tenants hold two projects each (11, 12 -> m1; 21, 22 -> m2), probe tenants one each (31 -> m3, 41 -> m4).
+const CHILD_PROJECTS = [
+  [11, 1, 1],
+  [12, 1, 1],
+  [21, 2, 2],
+  [22, 2, 2],
+  [31, 3, 3],
+  [41, 4, 4],
+] as const
+const CHILD_PERSONAS = [
+  ANNA_A,
+  BERND_B,
+  persona('carla', 'tenant-c'),
+  persona('dora', 'tenant-d'),
+] as const
+
+async function walked(schema: string, personas: readonly LabPlantPersona[]) {
+  const file = seeded(schema)
+  const conn = { engine: 'sqlite', container: 'ctr-app', file: '/srv/app/lab.db' } as const
+  const dbPlant = createDbPlant(conn, sqliteEngine(file))
+  const graph = await dbPlant.introspect(signal)
+  const resolved = await resolveIdentities(dbPlant, graph, personas, signal)
+  return resolved.map(o => (o.kind === 'row' ? o.tenantRoots : o.reason))
+}
+
+describe('child table under an exclusive tenant root is no tenant boundary of its own', () => {
+  test('main tenants with 2 child rows and probe tenants with 1 all resolve their single root', async () => {
+    const tasks = [
+      [1, 11],
+      [1, 12],
+      [2, 21],
+      [2, 22],
+      [3, 31],
+      [4, 41],
+    ] as const
+    assert.deepEqual(
+      await walked(childTableDb(CHILD_MEMBERS, CHILD_PROJECTS, tasks), CHILD_PERSONAS),
+      [
+        [{ table: 'mandanten', pk: '1' }],
+        [{ table: 'mandanten', pk: '2' }],
+        [
+          { table: 'mandanten', pk: '3' },
+          { table: 'projekte', pk: '31' },
+        ],
+        [
+          { table: 'mandanten', pk: '4' },
+          { table: 'projekte', pk: '41' },
+        ],
+      ],
+    )
+  })
+
+  test('FP pin: a consultant holding two exclusive roots stays shared', async () => {
+    const members = [...CHILD_MEMBERS, [5, 1], [5, 2]] as const
+    const tasks = [
+      [1, 11],
+      [1, 12],
+      [2, 21],
+      [2, 22],
+      [3, 31],
+      [4, 41],
+      [5, 11],
+      [5, 21],
+    ] as const
+    const out = await walked(childTableDb(members, CHILD_PROJECTS, tasks), [
+      ...CHILD_PERSONAS,
+      persona('emil', 'tenant-e'),
+    ])
+    assert.equal(out[4], 'identity_shared')
+  })
+
+  test('FP pin: a child row another tenant also holds fails closed for both holders', async () => {
+    // bernd (tenant b, root m2) also works on anna's project 11: anna's child rows collide cross-tenant.
+    const tasks = [
+      [1, 11],
+      [1, 12],
+      [2, 11],
+      [2, 21],
+      [3, 31],
+      [4, 41],
+    ] as const
+    const out = await walked(childTableDb(CHILD_MEMBERS, CHILD_PROJECTS, tasks), CHILD_PERSONAS)
+    assert.deepEqual(out.slice(0, 2), ['identity_shared', 'identity_shared'])
+    assert.deepEqual(out[2], [
+      { table: 'mandanten', pk: '3' },
+      { table: 'projekte', pk: '31' },
+    ])
+  })
+
+  test('FP pin: teams under one shared org stay the exclusive root; a two-team consultant is shared', async () => {
+    const schema = `
+      CREATE TABLE benutzer (id INTEGER PRIMARY KEY, anmeldung TEXT NOT NULL);
+      CREATE TABLE firmen (id INTEGER PRIMARY KEY, bezeichnung TEXT);
+      CREATE TABLE teams (id INTEGER PRIMARY KEY, firma_id INTEGER NOT NULL REFERENCES firmen(id));
+      CREATE TABLE mitgliedschaften (
+        id INTEGER PRIMARY KEY,
+        benutzer_id INTEGER NOT NULL REFERENCES benutzer(id),
+        team_id INTEGER NOT NULL REFERENCES teams(id)
+      );
+      INSERT INTO benutzer VALUES (1, 'anna@x.test'), (2, 'bernd@x.test'), (3, 'carla@x.test');
+      INSERT INTO firmen VALUES (1, 'f-eins');
+      INSERT INTO teams VALUES (1, 1), (2, 1), (3, 1), (4, 1);
+      INSERT INTO mitgliedschaften VALUES (1, 1, 1), (2, 2, 2), (3, 3, 3), (4, 3, 4);
+    `
+    assert.deepEqual(await walked(schema, [ANNA_A, BERND_B, persona('carla', 'tenant-c')]), [
+      [{ table: 'teams', pk: '1' }],
+      [{ table: 'teams', pk: '2' }],
+      'identity_shared',
+    ])
+  })
+})

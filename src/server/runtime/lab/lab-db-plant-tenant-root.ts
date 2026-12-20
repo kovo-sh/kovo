@@ -12,7 +12,10 @@
  *   - a hop-1 root row is promoted for each of its holders; a multi-hop root row only for a persona with a same-tenant
  *     agreement witness: >= 2 personas of its declared tenant holding that same row (a tenant's lone persona, or a
  *     tenant-less one, stays at hop 1);
- *   - a persona holding >= 2 rows of a proven root table is refused `shared` (its identity spans tenants);
+ *   - a persona holding >= 2 rows of a proven root table `T` is refused `shared` (its identity spans tenants), unless
+ *     those rows nest under its own single root: `T` declares an FK to the PK of a proven root table `R` the persona
+ *     holds exactly one promoted row `r` of, every one of its `T` rows names that same `r`, and none of them is held
+ *     by a persona of another tenant (a child table under one tenant root is no tenant boundary of its own);
  *   - the walk costs two batched engine reads (identity cells, hop-1 membership rows) plus one per hop depth.
  */
 import type {
@@ -99,10 +102,13 @@ function rowsOf(
 const tenantKey = (p: LabPlantPersona): string =>
   p.tenant === null ? JSON.stringify(['persona', p.handle]) : JSON.stringify(['tenant', p.tenant])
 
-/** A persona's reach into one candidate root table: the hop depth it first reached it at, and the keys reached there. */
+/**
+ * A persona's reach into one candidate root table: the hop depth it first reached it at, and each primary key reached
+ * there with the row's onward FK cells (column -> value), its declared parent provenance.
+ */
 interface Reach {
   readonly depth: number
-  readonly pks: Set<string>
+  readonly rows: Map<string, ReadonlyMap<string, string | null>>
 }
 
 /** One pending parent read: persona `at` following `fk` with `value` to a row at hop `depth`. */
@@ -122,15 +128,21 @@ export async function resolveTenantRoots(
 ): Promise<TenantRootOutcome[]> {
   const reached = resolved.map(() => new Map<string, Reach>())
   /** Records `pk` of `table` at `depth`; true only when it is new at the table's (first) depth. */
-  const reach = (at: number, table: string, pk: string | null, depth: number): boolean => {
+  const reach = (
+    at: number,
+    table: string,
+    pk: string | null,
+    depth: number,
+    cells: ReadonlyMap<string, string | null>,
+  ): boolean => {
     if (pk === null) return false
     const known = reached[at]!.get(table)
     if (known === undefined) {
-      reached[at]!.set(table, { depth, pks: new Set([pk]) })
+      reached[at]!.set(table, { depth, rows: new Map([[pk, cells]]) })
       return true
     }
-    if (known.depth !== depth || known.pks.has(pk)) return false
-    known.pks.add(pk)
+    if (known.depth !== depth || known.rows.has(pk)) return false
+    known.rows.set(pk, cells)
     return true
   }
   /** Outbound FKs a reached row of `table` continues through: single-PK parents other than the identity table. */
@@ -187,32 +199,32 @@ export async function resolveTenantRoots(
       const req = { table: fk.refTable, keyColumn: fk.refColumn, key: value, columns } as const
       parents.add(req, rows => {
         for (const parent of rows) {
-          if (!reach(at, fk.refTable, parent[0] ?? null, depth)) continue
-          for (const up of next) {
-            const cell = parent[columns.indexOf(up.column)] ?? null
-            pending.push({ at, fk: up, value: cell, depth: depth + 1 })
-          }
+          const cells = new Map(columns.map((c, i) => [c, parent[i] ?? null] as const))
+          if (!reach(at, fk.refTable, parent[0] ?? null, depth, cells)) continue
+          for (const up of next)
+            pending.push({ at, fk: up, value: cells.get(up.column) ?? null, depth: depth + 1 })
         }
       })
     }
     await parents.run(plant, signal)
   }
-  return classify(resolved, reached)
+  return classify(graph, resolved, reached)
 }
 
 /** Proven root tables (see the module header), then each persona's anchors or its `shared` refusal. */
 function classify(
+  graph: DbSchemaGraph,
   resolved: readonly TenantRootWalkInput[],
   reached: readonly ReadonlyMap<string, Reach>[],
 ): TenantRootOutcome[] {
   const tables = [...new Set(reached.flatMap(m => [...m.keys()]))].sort()
   const roots = resolved.map((): DbRowRef[] => [])
-  const shared = new Set<number>()
+  const proven: string[] = []
   for (const table of tables) {
     const single: { at: number; tenant: string; pk: string; depth: number }[] = []
     for (const [at, { persona }] of resolved.entries()) {
       const r = reached[at]!.get(table)
-      const [pk, ...more] = r?.pks ?? []
+      const [pk, ...more] = r?.rows.keys() ?? []
       if (r !== undefined && pk !== undefined && more.length === 0)
         single.push({ at, tenant: tenantKey(persona), pk, depth: r.depth })
     }
@@ -221,15 +233,36 @@ function classify(
       single.every(q => (p.tenant === q.tenant) === (p.pk === q.pk)),
     )
     if (!exclusive) continue
+    proven.push(table)
     for (const { at, pk, depth } of single) {
       const witnesses = single.filter(q => q.pk === pk && resolved[q.at]!.persona.tenant !== null)
       if (depth === 1 || (resolved[at]!.persona.tenant !== null && witnesses.length >= 2))
         roots[at]!.push({ table, pk })
     }
-    for (const [at] of resolved.entries())
-      if ((reached[at]!.get(table)?.pks.size ?? 0) > 1) shared.add(at)
+  }
+  /** `at`'s rows of `table` all name its one promoted row of another proven root table; no other tenant holds any. */
+  const nested = (at: number, table: string, own: Reach['rows']): boolean => {
+    const tenant = tenantKey(resolved[at]!.persona)
+    const collides = resolved.some(
+      (q, other) =>
+        tenantKey(q.persona) !== tenant &&
+        [...own.keys()].some(pk => reached[other]!.get(table)?.rows.has(pk) === true),
+    )
+    if (collides) return false
+    return (graph.tables.get(table)?.foreignKeys ?? []).some(fk => {
+      const held = roots[at]!.filter(r => r.table === fk.refTable)
+      if (fk.refTable === table || held.length !== 1) return false
+      if (fk.refColumn !== singlePk(graph.tables.get(fk.refTable))) return false
+      return [...own.values()].every(cells => cells.get(fk.column) === held[0]!.pk)
+    })
+  }
+  const spans = (at: number, table: string): boolean => {
+    const own = reached[at]!.get(table)?.rows
+    return own !== undefined && own.size > 1 && !nested(at, table, own)
   }
   return resolved.map((_, at): TenantRootOutcome =>
-    shared.has(at) ? { kind: 'shared' } : { kind: 'roots', roots: roots[at]! },
+    proven.some(table => spans(at, table))
+      ? { kind: 'shared' }
+      : { kind: 'roots', roots: roots[at]! },
   )
 }
