@@ -152,7 +152,9 @@ export function signoffAuditDigest(i: {
       .filter(isGauntletCase)
       .filter(
         p =>
-          !importSpecifiers(p, textOf(p)).some(s => RUNTIME_IMPORT_FRAGMENTS.some(f => s.includes(f))),
+          !importSpecifiers(p, textOf(p)).some(s =>
+            RUNTIME_IMPORT_FRAGMENTS.some(f => s.includes(f)),
+          ),
       ),
   }
 }

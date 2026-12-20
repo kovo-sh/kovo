@@ -129,7 +129,10 @@ test('digest: parked tests in changed tests/** are flagged with path, line and m
     'tests/app-clean.test.ts': `test('app-a', () => {})\n`,
   })
   assert.deepEqual(clean.parkedTests, [])
-  assert.match(signoffAuditMarkdown(clean), /parked tests \(todo\/skip\) in changed tests\/\*\*: none/)
+  assert.match(
+    signoffAuditMarkdown(clean),
+    /parked tests \(todo\/skip\) in changed tests\/\*\*: none/,
+  )
 })
 
 test('digest: gauntlet cases importing no kernel/broker/prove/kovo module are flagged (template imports ignored)', () => {
@@ -165,7 +168,14 @@ test('digest: gauntlet cases importing no kernel/broker/prove/kovo module are fl
   assert.deepEqual(clean.gauntletCasesWithoutKernelImport, [])
   assert.match(signoffAuditMarkdown(clean), /\(mock-only\): none/)
   assert.throws(
-    () => signoffAuditDigest({ base: 'a', head: 'b', files: [changed('tests/app-a.test.ts', 1)], texts: new Map(), ossScan: { kind: 'pass' } }),
+    () =>
+      signoffAuditDigest({
+        base: 'a',
+        head: 'b',
+        files: [changed('tests/app-a.test.ts', 1)],
+        texts: new Map(),
+        ossScan: { kind: 'pass' },
+      }),
     /no head text for changed file tests\/app-a\.test\.ts/,
   )
 })
@@ -283,7 +293,10 @@ test('pending-signoffs digest (real process): temp git repo, verdict touched + >
   put('src/server/verify/policy-corroboration/verdict.ts', 'export const v = 1\n')
   put('src/server/kernel/app-a.ts', 'x\n'.repeat(LARGE_FILE_LINES + 5))
   put('scripts/app-a-baseline.json', '{}\n')
-  put('tests/app-a.test.ts', `import { test } from 'node:test'\ntest${SKIP_CALL}'app-a', () => {})\n`)
+  put(
+    'tests/app-a.test.ts',
+    `import { test } from 'node:test'\ntest${SKIP_CALL}'app-a', () => {})\n`,
+  )
   put('tests/app-b.test.ts', `import { test } from 'node:test'\ntest('app-b', () => {})\n`)
   put(`${CASES}app-a.mts`, `import { send } from '../wire-helpers.mts'\n`)
   put(`${CASES}app-b.mts`, `import { settle } from '../../../../src/server/kernel/app-b.ts'\n`)
