@@ -500,6 +500,14 @@ function runLog(): { log: HostFactLog; record: (id: string, cookie: string) => v
   }
 }
 
+/** The live CSRF-warmed guest request plane the script view records (S2c). */
+const LIVE_GUEST_HEADERS = {
+  cookie: 'app_session=guest-s1; XSRF-TOKEN=guest-x1',
+  origin: ORIGIN,
+  referer: `${ORIGIN}/docs`,
+  'x-xsrf-token': 'guest-x1',
+}
+
 const recorded = (factLog: HostFactLog) =>
   ({ kind: 'recorded', factLog, recordedIds: new Set<string>() }) as const
 
@@ -544,6 +552,37 @@ describe('DJ-7 S2b roundKernelView projects the broker wire-auth custody plane',
     const ex = anonPost('anon', { authorization: 'Bearer foreign-token-41' })
     const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
     assert.equal(x.wireAuthCustody?.kind, 'projected')
+    assert.equal(identityOf(x), 'credentialed')
+  })
+
+  it('TP (S2c): the live guest request plane (cookie + origin / referer / anti-forgery echo) -> guest_bound', () => {
+    const { log, record } = runLog()
+    record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1')
+    const ex = anonPost('anon', LIVE_GUEST_HEADERS)
+    const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
+    assert.equal(x.wireAuthCustody?.kind, 'projected')
+    assert.equal(identityOf(x), 'guest_bound')
+  })
+
+  it('clean twin (S2c): a non-cookie credential header beside the live guest plane -> credentialed', () => {
+    for (const extra of [
+      { authorization: 'Bearer tok' },
+      { authorization: '' },
+      { 'x-api-key': 'k1' },
+    ] as ReadonlyArray<Record<string, string>>) {
+      const { log, record } = runLog()
+      record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1')
+      const ex = anonPost('anon', { ...LIVE_GUEST_HEADERS, ...extra })
+      const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
+      assert.equal(identityOf(x), 'credentialed', JSON.stringify(extra))
+    }
+  })
+
+  it('clean twin (S2c): a non-guest cookie atom under the live guest plane -> credentialed', () => {
+    const { log, record } = runLog()
+    record('anon', 'app_session=guest-s1; XSRF-TOKEN=guest-x1; remember=foreign-r7')
+    const ex = anonPost('anon', LIVE_GUEST_HEADERS)
+    const x = roundKernelView(recorded(log), {} as RoundState, () => {})(ex)
     assert.equal(identityOf(x), 'credentialed')
   })
 
