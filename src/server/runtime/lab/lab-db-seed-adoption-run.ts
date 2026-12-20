@@ -22,7 +22,7 @@ import {
   adoptInDatabase,
   partitionReachableDatabases,
   type DatabaseReachabilityWarning,
-  type DbVerdict,
+  type DbAdoption,
   type LabSeedAdoptionInput,
   type LabSeedAdoptionOutcome,
   type LabSeedAdoptionRow,
@@ -42,11 +42,11 @@ type LabCoverage = { readonly kind: 'complete' } | { readonly kind: 'unchecked' 
  */
 function settle(
   persona: string,
-  verdicts: readonly DbVerdict[],
+  verdicts: readonly DbAdoption[],
   coverage: LabCoverage,
 ): LabSeedAdoptionRow {
   const located = verdicts.filter(
-    (v): v is Exclude<DbVerdict, { kind: 'absent' }> => v.kind !== 'absent',
+    (v): v is Exclude<DbAdoption, { kind: 'absent' }> => v.kind !== 'absent',
   )
   const refuse = (refusal: Refusal, table: string | null): LabSeedAdoptionRow => ({
     persona,
@@ -75,7 +75,7 @@ function settle(
       return { persona, status: 'adopted', table, pkCol, markerCol, pk, markerMatch: only.match }
     }
     default:
-      return assertNever(only, 'DbVerdict')
+      return assertNever(only, 'DbAdoption')
   }
 }
 
@@ -170,7 +170,7 @@ export async function runLabSeedAdoption(
       ? { kind: 'unchecked' }
       : { kind: 'complete' }
   for (const w of skipped) found.unreachable.push(`${w.databaseId}: ${w.reason}`)
-  const perDb: DbVerdict[][] = []
+  const perDb: DbAdoption[][] = []
   for (const db of databases)
     perDb.push(
       await adoptInDatabase(db.plant, db.graph, personas, admitted, input.ownerReadback, signal),

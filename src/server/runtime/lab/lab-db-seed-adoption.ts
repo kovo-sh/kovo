@@ -206,7 +206,7 @@ export interface LabSeedAdoptionInput {
 type AdoptedRow = SealedPlantedRow
 
 /** One database's verdict for one request: the attested custody row, absent here, or a typed refusal. */
-export type DbVerdict =
+export type DbAdoption =
   | { readonly kind: 'row'; readonly row: AdoptedRow; readonly match: MarkerMatch }
   | { readonly kind: 'absent' }
   | ({
@@ -215,8 +215,8 @@ export type DbVerdict =
       readonly table: string | null
     } & Refusal)
 
-const ABSENT: DbVerdict = { kind: 'absent' }
-const refused = (refusal: Refusal, table: string | null): DbVerdict => ({
+const ABSENT: DbAdoption = { kind: 'absent' }
+const refused = (refusal: Refusal, table: string | null): DbAdoption => ({
   kind: 'refused',
   ...refusal,
   table,
@@ -410,7 +410,7 @@ interface PendingWalk {
  * foreign anchor on any walk refuses `owner_fk_foreign`, else the first unproven walk refuses (a shared principal
  * parent's walk as `U7`).
  */
-function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutcome[]): DbVerdict {
+function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutcome[]): DbAdoption {
   const table = pending.table
   if (walked.some(w => w.kind === 'owner_fk_foreign'))
     return refused({ reason: 'owner_fk_foreign' }, table)
@@ -450,10 +450,10 @@ interface Hit<V> {
  * `row_ambiguous`.
  */
 async function requestVerdict(
-  hits: readonly Hit<DbVerdict>[],
+  hits: readonly Hit<DbAdoption>[],
   unkeyed: readonly string[],
-  wire: (owned: readonly Hit<DbVerdict>[]) => Promise<Hit<DbVerdict> | null>,
-): Promise<DbVerdict> {
+  wire: (owned: readonly Hit<DbAdoption>[]) => Promise<Hit<DbAdoption> | null>,
+): Promise<DbAdoption> {
   const tables = new Set([...hits.map(h => h.ref.table), ...unkeyed])
   const [table] = tables
   if (table === undefined) return ABSENT
@@ -462,7 +462,7 @@ async function requestVerdict(
   const ambiguous = refused({ reason: 'row_ambiguous' }, tables.size === 1 ? table : null)
   if (unkeyed.length > 0 || !hits.every(h => h.verdict.kind === 'row')) return ambiguous
   const byKey = new Map(hits.map(h => [rowKey(h.ref), h] as const))
-  const parentsOf = (h: Hit<DbVerdict>): Hit<DbVerdict>[] =>
+  const parentsOf = (h: Hit<DbAdoption>): Hit<DbAdoption>[] =>
     h.edges.flatMap(e => {
       const parent = byKey.get(rowKey({ table: e.parentTable, pk: e.parentPk }))
       return parent === undefined || parent === h ? [] : [parent]
@@ -480,7 +480,7 @@ export async function adoptInDatabase(
   requests: readonly { readonly owner: LabPlantPersona; readonly plaintext: string }[],
   ownerReadback: OwnerReadbackPort,
   signal: AbortSignal,
-): Promise<DbVerdict[]> {
+): Promise<DbAdoption[]> {
   const markerTables = [...graph.tables].filter(([t]) => markerColumns(graph, t).length > 0)
   // Single-primary-key tables through the key lookups; every other one through its custody key (`-keyed.ts`).
   const tables = markerTables.filter(([table]) => singlePkOf(graph, table) !== null)
@@ -528,9 +528,9 @@ export async function adoptInDatabase(
   const resolved =
     targets.length === 0 ? [] : await resolveIdentities(plant, graph, personas, signal)
   const identities = new Map(personas.map((p, i) => [p, resolved[i]!] as const))
-  const staged = targets.map(({ i, ref }, at): Hit<DbVerdict | PendingWalk> => {
+  const staged = targets.map(({ i, ref }, at): Hit<DbAdoption | PendingWalk> => {
     const req = requests[i]!
-    const hit = (verdict: DbVerdict | PendingWalk, edges: readonly PlantedFkEdge[] = []) => ({
+    const hit = (verdict: DbAdoption | PendingWalk, edges: readonly PlantedFkEdge[] = []) => ({
       ref,
       edges,
       verdict,
@@ -582,13 +582,13 @@ export async function adoptInDatabase(
   const walked = inputs.length === 0 ? [] : await walkOwnership(plant, graph, inputs, signal)
   const walkedOf = (p: PendingWalk): OwnershipWalkOutcome[] =>
     p.inputs.map(i => walked[inputs.indexOf(i)]!)
-  const hits = staged.map((s): Hit<DbVerdict> => ({
+  const hits = staged.map((s): Hit<DbAdoption> => ({
     ...s,
     verdict: s.verdict.kind === 'walk' ? walkedVerdict(s.verdict, walkedOf(s.verdict)) : s.verdict,
   }))
-  const verdicts: DbVerdict[] = []
+  const verdicts: DbAdoption[] = []
   for (const [i, { owner, plaintext }] of requests.entries()) {
-    const wire = (owned: readonly Hit<DbVerdict>[]) =>
+    const wire = (owned: readonly Hit<DbAdoption>[]) =>
       narrowByOwnerReadback(ownerReadback, { persona: owner.handle, plaintext }, owned, signal)
     verdicts.push(
       await requestVerdict(
