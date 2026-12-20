@@ -1300,8 +1300,10 @@ export class HostFactLog {
       artifact: input.artifact ? Object.freeze({ ...input.artifact }) : input.artifact,
       wireAuthCustody: Ports.freezeHostWireAuthCustody(input.wireAuthCustody),
       csrfWireBinding: Ports.freezeWireCsrfBinding(input.csrfWireBinding),
-      jarLineage: input.jarLineage === undefined ? undefined : Ports.freezeJarLineage(input.jarLineage),
-      responseSetCookieHeaderTruncated: input.responseSetCookieHeaderTruncated === true || undefined,
+      jarLineage:
+        input.jarLineage === undefined ? undefined : Ports.freezeJarLineage(input.jarLineage),
+      responseSetCookieHeaderTruncated:
+        input.responseSetCookieHeaderTruncated === true || undefined,
     })
     this.exchanges.set(exchangeId, fact)
     if (this.signingKey && !fact.hostSignature) {
@@ -1974,7 +1976,8 @@ export class HostFactLog {
           ? exchange.secretMatches.slice(0, 16).map(m => m.sha256Prefix)
           : undefined,
         jarLineage: exchange.jarLineage,
-        responseSetCookieHeaderTruncated: exchange.responseSetCookieHeaderTruncated === true || undefined,
+        responseSetCookieHeaderTruncated:
+          exchange.responseSetCookieHeaderTruncated === true || undefined,
       }),
     )
   }

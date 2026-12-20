@@ -96,7 +96,7 @@ describe('DJ-RCP S0 freezeJarLineage', () => {
 
   test('sentCookieSources must be sorted and unique by (name, source, entryKeyHmac)', () => {
     const [pref, sidJar, sidVault] = SOURCES
-    const variants: readonly (readonly unknown[])[] = [
+    const variants: readonly unknown[] = [
       [sidJar, pref, sidVault],
       [pref, sidVault, sidJar],
       [pref, sidJar, sidJar],
