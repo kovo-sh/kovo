@@ -280,7 +280,7 @@ function codeOf(s: Sender): DbRowDiffRejectCode {
         case 'peer':
           return 'db_row_diff_control_not_denied'
         default: {
-          const unreachable: never = s.party.role
+          const unreachable: never = s.party
           throw new TypeError(`unknown party role ${JSON.stringify(unreachable)}`)
         }
       }
