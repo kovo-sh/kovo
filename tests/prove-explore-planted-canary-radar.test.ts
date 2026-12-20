@@ -113,7 +113,7 @@ describe('explore planted-canary radar (grant_seed, tenant-exclusive)', () => {
         ownerPersonaIds: ['alice'],
         plaintext: SEED,
         outrankedBy: new Set(),
-        subordinates: new Set(),
+        subordinates: new Map(),
       },
     ])
     const ex = {

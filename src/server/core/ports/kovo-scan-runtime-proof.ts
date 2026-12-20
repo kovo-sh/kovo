@@ -391,6 +391,8 @@ export type ExploreForeignCanaryHit =
   | (ExploreCanaryHitSite & {
       readonly relation: 'vertical_canary'
       readonly source: 'grant_seed'
+      /** The actor's host-declared privilege tier (its declared rank sits strictly below every seed holder's). */
+      readonly actorPrivilege: 'low' | 'privileged'
     })
 
 export interface ExploreScriptErrorInfo {
