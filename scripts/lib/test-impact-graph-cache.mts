@@ -20,12 +20,14 @@
  * names its first `DIRTY_PATHS_SHOWN` offending paths. The machinery slot keys
  * on the selector checkout's `scripts/` subtree only (`MACHINERY_SUBTREE`), still behind the same whole-checkout checks.
  *
- * The guards slot keys on the guard analyser's code alone (the content of the running
- * `test-impact-repo-guards.mts` and its relative-import closure, `GUARD_ANALYZER`), never the analysed tree's HEAD:
- * a landing that touches no file the scan read must reuse it. The scan's tree-side inputs (`RepoGuardInputs`: the
- * fast-test universe, every `src:` / `kind:` dependency signature its derivations read, the ignored-directory
- * verdicts) ride in the entry and are rechecked against the tree before a hit (`changedRepoGuardInputs`); any change
- * is a miss naming the changed inputs. The analysed tree still passes the whole-checkout checks above.
+ * The guards slot keys on the guard analyser's code alone (`guardAnalyzerId`: the running scan module and its
+ * guard-logic leaves, never the selector modules around them), never the analysed tree's HEAD: a landing that
+ * touches no file the scan read must reuse it. The scan's tree-side inputs (`RepoGuardInputs`: the fast-test
+ * universe, every kept test's `src:` / `kind:` dependency signatures, the ignored-directory verdicts) ride in
+ * the entry and are rechecked against the tree before a hit (`changedRepoGuardInputs`). A changed dependency is a miss
+ * naming it. When only the universe / ignored-directory verdicts moved (a landing added or removed a test), the entry
+ * is rebuilt from its own per-test entries plus only the added tests (`extendRepoGuardScan`, outcome `extended`) and
+ * stored back under the same key. The analysed tree still passes the whole-checkout checks above.
  *
  * Store: one file per key, `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-impact-graph-cache/<sha256>.json`, published
  * by same-directory rename (`atomicWriteJsonSync`), so concurrent gates never read a torn entry and sibling worktrees
@@ -47,15 +49,16 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { createRequire } from 'node:module'
-import { join, posix, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import { atomicWriteJsonSync } from './atomic-json.mts'
 import { IGNORED_TOP_DIRS, type ImportGraph } from './test-impact-graph.ts'
-import type { RepoGuardInputs, RepoGuardScan } from './test-impact-repo-guards.mts'
+import { guardAnalyzerId as analyzerIdAt } from './test-impact-repo-guards-analyzer.mts'
+import { extendsOnly, type RepoGuardScan } from './test-impact-repo-guards-scan.mts'
 
 /** Bumped whenever an encoding below changes shape. */
-const SCHEMA = 2
+const SCHEMA = 3
 const CACHE_DIR = 'test-impact-graph-cache'
 /** Retained entries: a few trees' graph + guard + machinery slots (one graph entry is ~1-2 MB). */
 const GRAPH_CACHE_RETAINED = 24
@@ -74,14 +77,8 @@ type TreeIdentity =
  * slot's tree-side inputs are revalidated from its entry; the checkout must still pass the whole-checkout checks).
  */
 type TreeScope = 'whole' | 'machinery' | 'revalidated'
-/**
- * The guard scan's code: this checkout's analyser module (the one `test-impact.ts` loads beside this file). Its
- * relative-import closure reaches past `scripts/`, so it is hashed file by file, not as a subtree.
- */
-const GUARD_ANALYZER = {
-  root: fileURLToPath(new URL('../..', import.meta.url)),
-  entry: 'scripts/lib/test-impact-repo-guards.mts',
-} as const
+/** The checkout whose guard analyser runs: this one (`test-impact.ts` loads the scan module beside this file). */
+const GUARD_ANALYZER_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 /**
  * The machinery closure's whole input domain: `gateSelectorFiles` (test-impact-routes.mts) follows only `scripts/`
  * import targets, and the graph resolves only relative / root-absolute specifiers (bare ones are external), so the
@@ -195,9 +192,17 @@ interface Codec<T> {
    * entry stands). Slots whose key covers every input never change.
    */
   readonly changed: (decoded: T) => readonly string[]
+  /**
+   * A stored value whose `changed` inputs are all ones the slot rebuilds from the value itself (`extended`, stored
+   * back under the same key), or `rescan`: recompute from scratch.
+   */
+  readonly extend: (decoded: T, changed: readonly string[]) => Extension<T>
 }
+type Extension<T> = { readonly kind: 'extended'; readonly value: T } | { readonly kind: 'rescan' }
 
 const KEY_COVERS_ALL: Codec<unknown>['changed'] = () => []
+/** Slots whose key covers every input never extend (their `changed` is always empty). */
+const RESCAN = { kind: 'rescan' } as const
 
 type Encoded = {
   readonly files: string[]
@@ -270,6 +275,7 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
   },
   cacheable: () => true,
   changed: KEY_COVERS_ALL,
+  extend: () => RESCAN,
 }
 
 type EncodedGuards = Omit<RepoGuardScan, 'edges'> & {
@@ -286,16 +292,21 @@ const repoGuards = (): RepoGuardsModule =>
 /**
  * A scan is cached unless a derivation FAILED (a failed test is a fail-closed guard the next scan must re-derive). Fresh
  * successful derivations (`misses > 0`) are a pure function of the key like content-cached ones. A stored scan stands
- * in the tree at `root` only while its recorded tree-side inputs still hold there.
+ * in the tree at `root` only while its recorded tree-side inputs still hold there; when only its universe moved it is
+ * rebuilt from its per-test entries (`extendRepoGuardScan`).
  */
-const guardCodec = (root: string): Codec<RepoGuardScan> => ({
+const guardCodec = (root: string, env: Env): Codec<RepoGuardScan> => ({
   encode: s => ({ ...s, edges: [...s.edges] }) satisfies EncodedGuards,
   decode: raw => {
     const e = raw as EncodedGuards
     return { ...e, edges: new Map(e.edges) }
   },
   cacheable: s => s.cache.failed === 0,
-  changed: s => repoGuards().changedRepoGuardInputs(root, s.inputs satisfies RepoGuardInputs),
+  changed: s => repoGuards().changedRepoGuardInputs(root, s),
+  extend: (s, changed) =>
+    extendsOnly(changed)
+      ? { kind: 'extended', value: repoGuards().extendRepoGuardScan(root, s, env) }
+      : RESCAN,
 })
 
 const MACHINERY_CODEC: Codec<ReadonlySet<string>> = {
@@ -303,33 +314,7 @@ const MACHINERY_CODEC: Codec<ReadonlySet<string>> = {
   decode: raw => new Set(raw as string[]),
   cacheable: () => true,
   changed: KEY_COVERS_ALL,
-}
-
-/**
- * Content identity of `entry` and its relative-import closure under `root` (TypeScript's import pre-scan: static,
- * dynamic-literal and `require` specifiers); a `bypass` when a reached module is not a file (fail closed).
- */
-function codeClosureId(
-  root: string,
-  entry: string,
-):
-  | { readonly kind: 'id'; readonly id: string }
-  | { readonly kind: 'bypass'; readonly reason: string } {
-  const seen = new Set([entry])
-  const parts: Array<[string, string]> = []
-  for (const rel of seen) {
-    const abs = join(root, rel)
-    if (!existsSync(abs) || !statSync(abs).isFile())
-      return { kind: 'bypass', reason: `analyser module ${rel} is not a file` }
-    const text = readFileSync(abs, 'utf8')
-    parts.push([rel, sha(text)])
-    for (const { fileName: spec } of ts.preProcessFile(text, true, true).importedFiles) {
-      if (!spec.startsWith('./') && !spec.startsWith('../')) continue
-      seen.add(posix.normalize(posix.join(posix.dirname(rel), spec)))
-    }
-  }
-  parts.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return { kind: 'id', id: sha(JSON.stringify(parts)) }
+  extend: () => RESCAN,
 }
 
 /** The session's disk tier: `graph` / `guards` per analysed tree (and the selector), `machinery` per selector. */
@@ -384,6 +369,8 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
     const t0 = performance.now()
     // Why the lookup missed (miss-line telemetry): the key's components, and the stale inputs of a prior entry.
     let missWhy = `inputs=${components.map(([label, id]) => `${label}:${id.slice(0, 12)}`).join(',')}`
+    const store = (value: T, outcome: 'miss' | 'extended'): T =>
+      publish(slot, key, path, t0, missWhy, codec, value, outcome)
     if (existsSync(path)) {
       let value: T | undefined
       try {
@@ -404,8 +391,25 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
       }
       if (stale.length > 0)
         missWhy += ` changed=${JSON.stringify(dirtyReason('prior entry inputs', stale))}`
+      if (value !== undefined) {
+        const extension = codec.extend(value, stale)
+        if (extension.kind === 'extended') return store(extension.value, 'extended')
+      }
     }
-    const value = compute()
+    return store(compute(), 'miss')
+  }
+
+  /** Publish one computed (`miss`) or rebuilt (`extended`) value under its key, unless it is uncacheable. */
+  function publish<T>(
+    slot: string,
+    key: string,
+    path: string,
+    t0: number,
+    missWhy: string,
+    codec: Codec<T>,
+    value: T,
+    outcome: 'miss' | 'extended',
+  ): T {
     if (!codec.cacheable(value)) {
       say(`slot=${slot} outcome=uncacheable key=${key.slice(0, 12)}`)
       return value
@@ -415,7 +419,7 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
       atomicWriteJsonSync(path, { schema: SCHEMA, key, value: codec.encode(value) }, 0)
       prune(dir, path)
       say(
-        `slot=${slot} outcome=miss key=${key.slice(0, 12)} ms=${Math.round(performance.now() - t0)} ${missWhy}`,
+        `slot=${slot} outcome=${outcome} key=${key.slice(0, 12)} ms=${Math.round(performance.now() - t0)} ${missWhy}`,
       )
     } catch (err) {
       // The computed value stands (it never depended on the store); only the next call's warm start is lost.
@@ -445,7 +449,7 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
         [['tree', root, 'revalidated']],
         [['analyzer', guardAnalyzerId]],
         null,
-        guardCodec(root),
+        guardCodec(root, env),
         scan,
       ),
     machinery: scan =>
@@ -465,8 +469,7 @@ type CodeId = () =>
   | { readonly kind: 'bypass'; readonly reason: string }
 /** The running guard analyser's code identity, read once per process (the checkout's code does not change under it). */
 let guardAnalyzerMemo: ReturnType<CodeId> | undefined
-const guardAnalyzerId: CodeId = () =>
-  (guardAnalyzerMemo ??= codeClosureId(GUARD_ANALYZER.root, GUARD_ANALYZER.entry))
+const guardAnalyzerId: CodeId = () => (guardAnalyzerMemo ??= analyzerIdAt(GUARD_ANALYZER_ROOT))
 
 function scopedId(
   whole: string,

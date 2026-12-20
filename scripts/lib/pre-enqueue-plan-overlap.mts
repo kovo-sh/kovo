@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseShardTestList } from './gate-batch-dispatch.mts'
 import { type ChildExit, closeExit, exitStatus } from './merge-infra-verdict.mts'
+import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 
 export const PLAN_MARKER = 'PRE_ENQUEUE_PLAN '
 export const PLAN_SCRIPT = 'scripts/lib/pre-enqueue-remote-plan.mts'
@@ -175,3 +176,30 @@ export function overlapPhases(
   const plan = Math.max(0, Math.round(planMs - checked))
   return { plan, tests: Math.max(0, Math.round(fanMs - checked - plan)) }
 }
+
+/**
+ * A started fanout's phase receipt at `fanMs`, the same for its pass and fail verdicts: shard 1's measured
+ * `tsc` / `static` (its checks receipt, passing or failing) with {@link overlapPhases}' `plan` / `tests`. While
+ * shard 1's checks have not settled (a test shard failed first) no tsc / static wall was measured: the plan's wall is
+ * charged whole and `tests` is the rest of the fanout wall. A failing test-only shard's own receipt (plan = tsc =
+ * static = 0) never stands in for it: that dumped the plan, the checks and the fanout wall into `setup_other`.
+ */
+export function fanoutPhases(
+  checks: PreEnqueuePhaseMs | null,
+  planMs: number,
+  fanMs: number,
+): PreEnqueuePhaseMs {
+  if (checks) return { ...checks, ...overlapPhases(checks, planMs, fanMs) }
+  const plan = Math.max(0, Math.round(planMs))
+  return { plan, setup: 0, tsc: 0, static: 0, tests: Math.max(0, Math.round(fanMs - plan)) }
+}
+
+/** The fanout's `PRE_ENQUEUE_PLAN_OVERLAP` line (`outcome`: the verdict it settled with). */
+export const formatPlanOverlapLine = (
+  outcome: 'pass' | 'fail',
+  planMs: number,
+  fanMs: number,
+  phases: PreEnqueuePhaseMs,
+): string =>
+  `PRE_ENQUEUE_PLAN_OVERLAP outcome=${outcome} plan_ms=${planMs} tsc_ms=${phases.tsc} ` +
+  `static_ms=${phases.static} plan_exposed_ms=${phases.plan} fanout_ms=${fanMs}`

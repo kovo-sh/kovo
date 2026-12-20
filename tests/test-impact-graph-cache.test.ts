@@ -232,7 +232,8 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
       tests: ['tests/other.test.ts'],
       edges: new Map([['tests/a.test.ts', [['src/a.ts', 'path']] as const]]),
       unresolvedWalks: [],
-      inputs: { universe: ROOTS, deps: {}, dirEdges: [], unversioned: [] },
+      inputs: { universe: ROOTS, dirEdges: [], unversioned: [] },
+      entries: {},
       cache: { path: join(store, 'guards.json'), hits: 3 - misses, misses, failed },
     })
     let scans = 0
@@ -278,9 +279,10 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
       cold.stderr,
       /slot=guards outcome=miss key=\w+ ms=\d+ inputs=analyzer:\w{12},args:\w{12}\n/,
     )
-    assert.ok(Object.keys(cold.value.inputs.deps).includes('src:tests/b.test.ts'), cold.stderr)
+    const deps = Object.assign({}, ...Object.values(cold.value.entries).map(e => e.deps))
+    assert.ok(Object.keys(deps).includes('src:tests/b.test.ts'), cold.stderr)
     assert.equal(
-      cold.value.inputs.deps['src:src/b.ts'],
+      deps['src:src/b.ts'],
       undefined,
       'the scan never reads src/b.ts bytes',
     )
@@ -311,8 +313,11 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     write(root, 'tests/new.test.ts', T(''))
     git(root, 'add', '-A')
     git(root, 'commit', '-qm', 'new suite')
-    assert.match(guards().stderr, /outcome=miss .* changed="prior entry inputs \(\d+\): universe/)
-    assert.equal(scans, 3, 'a new fast test re-scans')
+    const grown = guards()
+    assert.match(grown.stderr, /outcome=extended .* changed="prior entry inputs \(\d+\): universe/)
+    assert.equal(scans, 2, 'a new fast test extends the stored scan: no full re-scan')
+    assert.ok(grown.value.inputs.universe.includes('tests/new.test.ts'))
+    assert.match(guards().stderr, /slot=guards outcome=hit/, 'the extended scan is stored back')
   })
 
   test('machinery keys on the scripts/ subtree: identical machinery hits across different trees', t => {

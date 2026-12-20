@@ -8,8 +8,8 @@
  * count. Results are cached per test in ONE per-host file, `${KOVO_CACHE_DIR:-~/.cache/kovo}/test-impact-repo-guards.json`
  * (the host cache dir the test-slot / bundle / burst-gate caches share), shared by every worktree and gate scratch tree:
  * an entry is keyed by the root-relative content hash of every file the analysis read, so it is valid in any tree
- * where those bytes match. The whole file is versioned by the analysis inputs (this module, the specifier folder, the
- * TypeScript parser version); writes merge into the latest file and publish by same-directory rename, so concurrent
+ * where those bytes match. The whole file is versioned by the guard analyser's code (`guardAnalyzerId`: this module,
+ * the guard-logic leaves, the TypeScript parser version); writes merge into the latest file and publish by same-directory rename, so concurrent
  * gates never see a torn file (a lost race only costs the loser's entries a later re-derive). Stale tests derive in a
  * fault-isolated child (`test-impact-repo-guards-derive.mts`) fanned out over at most the gate's fast-test job count
  * (`resolveFastTestJobs`: `KOVO_FAST_TEST_JOBS`, else the runner's adaptive default), never one thread per core. A
@@ -19,10 +19,11 @@
  * their total recorded time from `scripts/fast-test-timings.json`.
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
 import { homedir } from 'node:os'
 import { join, posix, resolve as resolvePath } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { isMainThread, parentPort, workerData } from 'node:worker_threads'
 import ts from 'typescript-v6'
 import { atomicWriteJsonSync } from './atomic-json.mts'
@@ -47,18 +48,26 @@ import {
   fsScope,
   isFreshTempDirCall,
   isPackageSpecifier,
-  unversionedDirs,
   type FsEffect,
   type LocOrigin,
   type RepoLoc,
 } from './test-impact-guard-rules.mts'
 import { isCodeFile } from './test-impact-graph.ts'
+import { guardAnalyzerId } from './test-impact-repo-guards-analyzer.mts'
+import {
+  assembleRepoGuardScan,
+  changedScanInputs,
+  depSigReader,
+  UNRESOLVED_WALK,
+  type CacheEntry,
+  type EdgeKind,
+  type RepoGuardScan,
+} from './test-impact-repo-guards-scan.mts'
 import { listFastTests } from './test-impact.ts'
 import { alts, SpecifierFolder, unwrap, type Value } from './test-impact-url-fold.mts'
 
-type EdgeKind = 'path' | 'directory' | 'import'
-/** Reason prefix of a spawned script's directory walk whose root the scan could not fold (unknown reach). */
-const UNRESOLVED_WALK = 'lists an unresolved directory'
+export type { RepoGuardInputs, RepoGuardScan } from './test-impact-repo-guards-scan.mts'
+
 /** `unresolvedWalk`: some reason is an {@link UNRESOLVED_WALK} (unknown reach, the widest outcome). */
 type Effects = {
   reasons: Set<string>
@@ -94,14 +103,8 @@ type Env = ReadonlyMap<ts.ParameterDeclaration, Value>
 type NodeApi = { readonly module: 'fs' | 'child_process'; readonly name: string }
 
 const CACHE_FILE = 'test-impact-repo-guards.json'
-/** Every module whose code decides a derivation (the cache version key, with the parser version). */
-const ANALYSIS_INPUTS: readonly URL[] = [
-  new URL(import.meta.url),
-  new URL('./test-impact-url-fold.mts', import.meta.url),
-  new URL('./test-impact-guard-syntax.mts', import.meta.url),
-  new URL('./test-impact-guard-rules.mts', import.meta.url),
-  new URL('./test-impact-graph.ts', import.meta.url),
-]
+/** This module's checkout: its guard-analyser code is the cache version key (`guardAnalyzerId`). */
+const SELF_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const TIMINGS_REL = 'scripts/fast-test-timings.json'
 const NODE_API_MODULES: Readonly<Record<string, NodeApi['module']>> = {
   fs: 'fs',
@@ -576,11 +579,6 @@ class GuardScan {
   }
 }
 
-interface CacheEntry {
-  readonly reasons: readonly string[]
-  readonly edges: readonly (readonly [string, EdgeKind])[]
-  readonly deps: Readonly<Record<string, string>>
-}
 interface CacheFile {
   readonly analyzer: string
   readonly tests: Readonly<Record<string, CacheEntry>>
@@ -621,92 +619,37 @@ function readCache(path: string, analyzer: string): Readonly<Record<string, Cach
   return file.analyzer === analyzer ? file.tests : {}
 }
 
-/** One repo-guard scan: the guard tests plus the per-host cache traffic it caused (selection-line telemetry). */
-export interface RepoGuardScan {
-  /** Sorted fast tests (the `listFastTests` universe) that read repository files beyond their own fixtures. */
-  readonly tests: readonly string[]
-  readonly edges: ReadonlyMap<string, CacheEntry['edges']>
-  /** Sorted guards (a subset of `tests`) that walk a directory whose root is unresolved: no edge bounds their reach. */
-  readonly unresolvedWalks: readonly string[]
-  /** Everything about the analysed tree this result depends on (the graph cache revalidates it on a hit). */
-  readonly inputs: RepoGuardInputs
-  readonly cache: {
-    readonly path: string
-    /** Universe tests whose cached entry was still valid. */
-    readonly hits: number
-    /** Universe tests (re-)derived: absent, stale, or written under another analyzer version. */
-    readonly misses: number
-    /** Derivations among `misses` that failed (fail-closed always-on guards, never cached anywhere). */
-    readonly failed: number
-  }
-}
-
-/**
- * The tree-side inputs of one scan: a pure function of the analyser code (keyed separately by the caller) and these.
- * Each test's entry is a function of its `deps`; the universe decides which tests exist; `unversioned` (the subset of
- * `dirEdges` over git-ignored content) decides which directory edges keep their test a guard.
- */
-export interface RepoGuardInputs {
-  readonly universe: readonly string[]
-  /** `src:<rel>` content / `kind:<rel>` path-kind signatures read by every universe test's derivation. */
-  readonly deps: Readonly<Record<string, string>>
-  readonly dirEdges: readonly string[]
-  readonly unversioned: readonly string[]
-}
-
-/** Memoized `src:` / `kind:` dependency signatures of the tree at `root` (one read per file per reader). */
-function depSigReader(root: string): (key: string) => string {
-  const folder = new SpecifierFolder(resolvePath(root))
-  const sigs = new Map<string, string>()
-  return key => {
-    let sig = sigs.get(key)
-    if (sig !== undefined) return sig
-    const sep = key.indexOf(':')
-    const rel = key.slice(sep + 1)
-    if (key.slice(0, sep) === 'kind') sig = String(folder.kindOf(rel))
-    else {
-      const abs = resolvePath(root, rel)
-      sig = existsSync(abs) && statSync(abs).isFile() ? sha(readFileSync(abs, 'utf8')) : 'absent'
-    }
-    sigs.set(key, sig)
-    return sig
-  }
-}
-
 /**
  * Which recorded `inputs` no longer hold in the tree at `root` (empty: a scan there returns the same result, given
  * the same analyser code). Names `universe`, `unversioned`, or each changed `src:` / `kind:` dependency key.
  */
-export function changedRepoGuardInputs(root: string, inputs: RepoGuardInputs): string[] {
-  const changed: string[] = []
-  const same = (a: readonly string[], b: readonly string[]): boolean =>
-    a.length === b.length && a.every((x, i) => x === b[i])
-  if (!same(listFastTests(root).universe, inputs.universe)) changed.push('universe')
-  const sigOf = depSigReader(root)
-  for (const [key, sig] of Object.entries(inputs.deps)) if (sigOf(key) !== sig) changed.push(key)
-  if (!same([...unversionedDirs(root, inputs.dirEdges)].sort(), inputs.unversioned))
-    changed.push('unversioned')
-  return changed
+export function changedRepoGuardInputs(
+  root: string,
+  scan: Pick<RepoGuardScan, 'inputs' | 'entries'>,
+): string[] {
+  return changedScanInputs(root, scan, listFastTests(root).universe)
 }
 
-/** Repo-wide guard tests of the tree at `root`, through the per-host content-hash cache. */
-export function repoGuardTests(root: string, env: ProcEnv = process.env): RepoGuardScan {
-  const analyzer = sha(
-    [...ANALYSIS_INPUTS.map(u => sha(readFileSync(u))), `typescript ${ts.version}`].join('\n'),
-  )
+/** Each of `tests`' entry in the tree at `root` through the per-host content-hash cache (only stale ones derive). */
+function guardEntries(
+  root: string,
+  tests: readonly string[],
+  env: ProcEnv,
+): { readonly entries: Derived; readonly cache: RepoGuardScan['cache'] } {
+  const analyzer = guardAnalyzerId(SELF_ROOT)
+  if (analyzer.kind === 'bypass') throw new Error(`test-impact-repo-guards: ${analyzer.reason}`)
   const cachePath = repoGuardCachePath(env)
-  const prior = readCache(cachePath, analyzer)
+  const prior = readCache(cachePath, analyzer.id)
   // Validation hashes raw text (one read per file per call); only a stale or new test is re-derived.
   const sigOf = depSigReader(root)
   const valid = (entry: CacheEntry): boolean =>
     Object.entries(entry.deps).every(([key, sig]) => sigOf(key) === sig)
-  const tests: Derived = {}
+  const entries: Derived = {}
   const stale: string[] = []
   let failed = 0
-  const universe = listFastTests(root).universe
-  for (const test of universe) {
+  for (const test of tests) {
     const cached = prior[test]
-    if (cached && valid(cached)) tests[test] = cached
+    if (cached && valid(cached)) entries[test] = cached
     else stale.push(test)
   }
   if (stale.length > 0) {
@@ -719,14 +662,14 @@ export function repoGuardTests(root: string, env: ProcEnv = process.env): RepoGu
       if (!d) throw new Error(`test-impact-repo-guards: no derivation for ${test}`)
       switch (d.kind) {
         case 'entry':
-          tests[test] = derived[test] = d.entry
+          entries[test] = derived[test] = d.entry
           break
         case 'failed':
           // Fail closed for this test alone: a repo-wide guard, never cached (the next scan re-derives it).
           process.stderr.write(
             `test-impact-repo-guards: ${test}: always-on, analysis failed: ${d.reason}\n`,
           )
-          tests[test] = { reasons: [`analysis failed (${d.reason})`], edges: [], deps: {} }
+          entries[test] = { reasons: [`analysis failed (${d.reason})`], edges: [], deps: {} }
           failed++
           break
         default:
@@ -739,44 +682,37 @@ export function repoGuardTests(root: string, env: ProcEnv = process.env): RepoGu
     // stay, so a fixture repo or a sibling worktree never evicts this host's warm set.
     mkdirSync(resolvePath(cachePath, '..'), { recursive: true })
     atomicWriteJsonSync(cachePath, {
-      analyzer,
-      tests: { ...readCache(cachePath, analyzer), ...derived },
+      analyzer: analyzer.id,
+      tests: { ...readCache(cachePath, analyzer.id), ...derived },
     } satisfies CacheFile)
   }
-  // A directory edge over unversioned content selects nothing: its test stays a repo-wide guard.
-  const dirEdges = [
-    ...new Set(
-      Object.values(tests).flatMap(e =>
-        e.edges.flatMap(([p, k]) => (k === 'directory' ? [p] : [])),
-      ),
-    ),
-  ].sort()
-  const unversioned = unversionedDirs(root, dirEdges)
-  const deps: Record<string, string> = {}
-  for (const entry of Object.values(tests)) Object.assign(deps, entry.deps)
-  const guard = (entry: CacheEntry): boolean =>
-    entry.reasons.length > 0 ||
-    entry.edges.some(([p, k]) => k === 'directory' && unversioned.has(p))
-  return {
-    edges: new Map(
-      Object.entries(tests)
-        .filter(([, entry]) => entry.edges.length > 0)
-        .map(([test, entry]) => [test, entry.edges]),
-    ),
-    tests: Object.keys(tests)
-      .filter(t => guard(tests[t]))
-      .sort(),
-    unresolvedWalks: Object.keys(tests)
-      .filter(t => tests[t].reasons.some(r => r.startsWith(UNRESOLVED_WALK)))
-      .sort(),
-    inputs: { universe, deps, dirEdges, unversioned: [...unversioned].sort() },
-    cache: {
-      path: cachePath,
-      hits: Object.keys(tests).length - stale.length,
-      misses: stale.length,
-      failed,
-    },
-  }
+  const cache = { path: cachePath, hits: tests.length - stale.length, misses: stale.length, failed }
+  return { entries, cache }
+}
+
+/** Repo-wide guard tests of the tree at `root`, through the per-host content-hash cache. */
+export function repoGuardTests(root: string, env: ProcEnv = process.env): RepoGuardScan {
+  const universe = listFastTests(root).universe
+  const { entries, cache } = guardEntries(root, universe, env)
+  return assembleRepoGuardScan(root, universe, entries, cache)
+}
+
+/**
+ * `prior` rebuilt for the tree at `root`, whose fast-test universe moved but where every per-test dependency `prior`
+ * recorded for a kept test still holds (`extendsOnly` over `changedRepoGuardInputs`): a kept test reuses its entry, a removed one
+ * drops out, and only an added test is looked up / derived. Equal to `repoGuardTests(root, env)` under that premise.
+ */
+export function extendRepoGuardScan(
+  root: string,
+  prior: RepoGuardScan,
+  env: ProcEnv = process.env,
+): RepoGuardScan {
+  const universe = listFastTests(root).universe
+  const added = universe.filter(t => !Object.hasOwn(prior.entries, t))
+  const fresh = guardEntries(root, added, env)
+  const kept = universe.length - added.length
+  const cache = { ...fresh.cache, hits: kept + fresh.cache.hits }
+  return assembleRepoGuardScan(root, universe, { ...prior.entries, ...fresh.entries }, cache)
 }
 
 function main(): number {
