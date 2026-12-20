@@ -413,10 +413,10 @@ export class LiveRoleDenialLedger {
           ? 'visibility_not_found'
           : null
         : m.method === 'GET' && o.status === 200 && PAGE_DENIAL_CLASSES.has(m.member)
-        ? 'page_denial'
-        : OPERATION_DENIAL_CLASSES.has(m.member)
-          ? 'operation_denial'
-          : null
+          ? 'page_denial'
+          : OPERATION_DENIAL_CLASSES.has(m.member)
+            ? 'operation_denial'
+            : null
     if (!kind) return false
     const pairKey = `${o.key}|${o.credKey}|${m.credKey}|${kind}|${o.carriage}>${m.carriage}`
     const at = this.pairAt.get(pairKey)

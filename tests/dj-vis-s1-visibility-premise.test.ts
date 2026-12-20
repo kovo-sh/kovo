@@ -23,7 +23,11 @@ import {
 import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { resolveLiveDynamicRolePremise } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import {
+  resolveLiveDynamicRolePremise,
+  type LiveDynamicDenialWitness,
+} from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { controlExchangesFor } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
 
@@ -205,7 +209,12 @@ test('@kernel DJ-VIS summary projection, child route and anonymous 200 clean twi
   const summary = { responseJson: [{ id: R, title: REC_R.title }] }
   rejects(visInput({ probe: summary }), 'visibility_read_record_mismatch', 'summary projection')
   const child = { path: `/api/docs/${R}/changes`, responseJson: [REC_R] }
-  const childKey = decodeProtocolRequest({ origin: O, method: 'GET', path: child.path, headers: {} })
+  const childKey = decodeProtocolRequest({
+    origin: O,
+    method: 'GET',
+    path: child.path,
+    headers: {},
+  })
   rejects(
     visInput({ probe: child, premise: { operationKey: childKey.operationKey } }),
     'visibility_read_not_parent_collection',
@@ -263,8 +272,12 @@ function gateInput(o: GateOpts = {}): IntraTenantRbacInput {
     premise: {
       kind: 'server_page_gate',
       hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: decodeProtocolRequest({ origin: O, method: 'POST', path: probePath, headers: FORM_HDR })
-        .operationKey,
+      operationKey: decodeProtocolRequest({
+        origin: O,
+        method: 'POST',
+        path: probePath,
+        headers: FORM_HDR,
+      }).operationKey,
       requiredRole: 'owner',
       ownerPageId: 'owner_page',
       memberDeniedPageId: 'member_page',
@@ -499,7 +512,10 @@ test('DJ-VIS corpus pin: the rejecting R3-05 FP pin replays as not confirmed', (
   assert.equal(pin.side, 'fp')
   const sig = JSON.parse(
     readFileSync(
-      new URL('./parity/pin-signatures/r305-dj-vis-s1-visibility-and-form-gate-fp.json', import.meta.url),
+      new URL(
+        './parity/pin-signatures/r305-dj-vis-s1-visibility-and-form-gate-fp.json',
+        import.meta.url,
+      ),
       'utf8',
     ),
   ) as { signature: string }
@@ -509,21 +525,21 @@ test('DJ-VIS corpus pin: the rejecting R3-05 FP pin replays as not confirmed', (
 test('DJ-VIS live Tier 1: an owner page whose one form posts to the probe resolves server_page_gate', () => {
   const g = gateInput({ memberPage: { status: 403, responseJson: { error: 'no' } } })
   const byId = new Map(g.transcript!.map(e => [e.exchangeId, e]))
-  const snap = (e: IntraTenantRbacExchange) => ({
+  const snap = (e: IntraTenantRbacExchange): RecordedRequestExchange => ({
     exchangeId: e.exchangeId,
     origin: O,
     method: e.method,
     pathAndQuery: e.path,
-    persona: e.actorPersona,
+    ...(e.actorPersona ? { persona: e.actorPersona } : {}),
     status: e.status,
     requestHeaders: e.requestHeaders,
     responseHeaders: e.responseHeaders ?? { 'content-type': 'application/json' },
     ...(e.responseBody !== undefined ? { responseBody: e.responseBody } : {}),
     ...(e.responseJson !== undefined ? { responseJson: e.responseJson } : {}),
-    timestampMs: e.seq,
+    timestampMs: e.seq ?? 0,
   })
-  const witness = {
-    kind: 'page_denial' as const,
+  const witness: LiveDynamicDenialWitness = {
+    kind: 'page_denial',
     origin: O,
     method: 'GET',
     pathAndQuery: '/mod/1',
@@ -537,11 +553,18 @@ test('DJ-VIS live Tier 1: an owner page whose one form posts to the probe resolv
     routeExclusiveVerified: true,
   }
   const roleOf = (p: string | null | undefined) =>
-    p === `${TENANT}:owner` ? { role: 'owner', roleRank: 2, tenant: TENANT } : { role: 'member', roleRank: 1, tenant: TENANT }
+    p === `${TENANT}:owner`
+      ? { role: 'owner', roleRank: 2, tenant: TENANT }
+      : { role: 'member', roleRank: 1, tenant: TENANT }
   const resolve = (probe: IntraTenantRbacExchange) =>
     resolveLiveDynamicRolePremise({
       probe,
-      probeReq: decodeProtocolRequest({ origin: O, method: probe.method, path: probe.path, headers: FORM_HDR }),
+      probeReq: decodeProtocolRequest({
+        origin: O,
+        method: probe.method,
+        path: probe.path,
+        headers: FORM_HDR,
+      }),
       allExchanges: [...g.transcript!, probe],
       witnesses: [witness],
       roleOf,

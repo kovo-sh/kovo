@@ -367,7 +367,11 @@ export function resolveLiveVisibilityItemCollectionPremise(
   input: ResolveDynamicPremiseInput,
 ): ReadPremiseOutcome<VisibilityItemCollectionPremise> {
   const { probe, probeReq, roleOf, probeRank } = input
-  if (!probeReq.isReadOperation || probeReq.transport !== 'rest' || probe.method.toUpperCase() !== 'GET')
+  if (
+    !probeReq.isReadOperation ||
+    probeReq.transport !== 'rest' ||
+    probe.method.toUpperCase() !== 'GET'
+  )
     return unresolved('read_premise_probe_not_read')
   const tenant = norm(input.tenant),
     actor = norm(probe.actorPersona),

@@ -16,6 +16,7 @@
  * Also owns the dynamic premises' shared credential-key, leaf-value and foreign-minted-material helpers (moved
  * verbatim from `causal/rbac-dynamic-premise-eval.ts`).
  */
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import {
   decodeHtmlWireCharRefs,
   htmlAttributeOf,
@@ -48,7 +49,7 @@ import {
   samePathAndQuery,
 } from './rbac-wire-premise-kit.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from './request-credentials.ts'
-import { basePath, queryValues } from './resource-identity.ts'
+import { basePath, mayShareAddress, queryValues } from './resource-identity.ts'
 import { responseLeaves } from './response-leaves.ts'
 import { decodeResponse } from './response-skeleton.ts'
 import { sameQueryReading } from './tenancy-visibility-helpers.ts'
@@ -391,9 +392,19 @@ export function validateVisibilityItemCollectionParity(
   )
     return fail('visibility_read_not_parent_collection', 'probe must read the parent collection P')
   if (!memberSide(mem, ctx) || !memberSide(re, ctx) || !memberSide(spec, ctx))
-    return fail('visibility_existence_unproven', 'item denials and control must be the probe principal')
-  if (!ownerSide(own, ctx) || !ownerSide(ownAfter, ctx) || !sameCred(own, ownAfter.ex, ownAfter.fact))
-    return fail('visibility_existence_unproven', 'one outranking owner must bracket the item denial')
+    return fail(
+      'visibility_existence_unproven',
+      'item denials and control must be the probe principal',
+    )
+  if (
+    !ownerSide(own, ctx) ||
+    !ownerSide(ownAfter, ctx) ||
+    !sameCred(own, ownAfter.ex, ownAfter.fact)
+  )
+    return fail(
+      'visibility_existence_unproven',
+      'one outranking owner must bracket the item denial',
+    )
   const ck = txCredKey(ctx),
     memKey = credId(ctx.probe, pf)
   if (!lifecycleClosed(rid, own.fact, ctx.graph.exchanges, v, ctx.graph.interveningMutations))
@@ -411,7 +422,10 @@ export function validateVisibilityItemCollectionParity(
       f => carriesForeignMintedMaterial(f, ctx, memKey),
     )
   )
-    return fail('visibility_existence_unproven', 'item 404 not bracketed by first-touch owner reads')
+    return fail(
+      'visibility_existence_unproven',
+      'item 404 not bracketed by first-touch owner reads',
+    )
   const specSegs = segsOf(spec.fact.pathAndQuery)
   if (
     !specSegs ||
@@ -442,18 +456,19 @@ export function validateVisibilityItemCollectionParity(
   const pq = queryPairs(pf.pathAndQuery),
     colQ = queryPairs(memCol.fact.pathAndQuery)
   const added = pq && colQ ? [...pq].filter(([k, val]) => colQ.get(k) !== val) : null
-  if (
-    !pq ||
-    !colQ ||
-    colQ.size !== 0 ||
-    !added ||
-    added.length === 0 ||
-    added.some(([, val]) => normStr(val) !== rid) ||
-    basePath(pf.pathAndQuery) !== basePath(memCol.fact.pathAndQuery) ||
-    !nonCredHeadersMatch(pf, memCol.fact) ||
-    v.requestPayload(pf).kind !== 'none'
-  )
-    return fail('visibility_framing_extension_unbound', 'probe may add only R over unfiltered GET P')
+  const closed =
+    !!added &&
+    colQ?.size === 0 &&
+    added.length > 0 &&
+    added.every(([, val]) => normStr(val) === rid) &&
+    basePath(pf.pathAndQuery) === basePath(memCol.fact.pathAndQuery) &&
+    bindEvidence([{ dimension: 'requestPlane', claim: memCol.fact, citation: pf }]).bound &&
+    v.requestPayload(pf).kind === 'none'
+  if (!closed)
+    return fail(
+      'visibility_framing_extension_unbound',
+      'probe may add only R over unfiltered GET P',
+    )
   // CE-3 collection self-differential.
   const inWindow = (f: FactExchange): boolean => v.before(own.fact, f) && v.before(f, ownAfter.fact)
   const ownJson = losslessJson(ownCol.fact, v),
@@ -495,7 +510,10 @@ export function validateVisibilityItemCollectionParity(
     const text = v.responseText(f)
     return text === null || text.toLowerCase().includes(rid)
   })
-  const pub = hasPublicAccessVeto(ctx.graph, { probeExchangeId: pf.exchangeId, targetObjectId: rid })
+  const pub = hasPublicAccessVeto(ctx.graph, {
+    probeExchangeId: pf.exchangeId,
+    targetObjectId: rid,
+  })
   if (anonCarries || !pub.ok)
     return fail('visibility_public_operation_veto', 'an anonymous caller is served R')
   return OK
@@ -542,7 +560,11 @@ function fixedEntries(contents: readonly HtmlToken[]): [string, string][] | null
     if (t.name === 'input' && type === 'hidden') out.push([name, val ?? ''])
     else if (t.name === 'input' && (type === 'checkbox' || type === 'radio')) {
       if (htmlAttributeOf(t, 'checked') !== undefined) out.push([name, val ?? 'on'])
-    } else if ((t.name === 'button' || t.name === 'input') && type === 'submit' && val !== undefined)
+    } else if (
+      (t.name === 'button' || t.name === 'input') &&
+      type === 'submit' &&
+      val !== undefined
+    )
       out.push([name, val])
   }
   return out
@@ -557,7 +579,7 @@ const trimmedBase = (pq: string): string => {
 }
 /** `a` and `b` name one request target: origin, base path (trailing slash folded) and one unambiguous query reading. */
 const sameTarget = (a: Target, b: Target): boolean =>
-  normStr(a.origin) === normStr(b.origin) &&
+  bindEvidence([{ dimension: 'origin', claim: b.origin, citation: a.origin }]).bound &&
   trimmedBase(a.pathAndQuery) === trimmedBase(b.pathAndQuery) &&
   queryValues(a.pathAndQuery) !== null &&
   queryValues(b.pathAndQuery) !== null &&
@@ -576,11 +598,11 @@ type FormScan = { readonly kind: 'ambiguous' } | { readonly kind: 'read'; readon
 const AMBIGUOUS: FormScan = Object.freeze({ kind: 'ambiguous' })
 /**
  * Every `<form>` of a whole HTML page whose WHATWG submission target (declared method, `action` resolved against the
- * page URL) is `(method, origin + pathAndQuery)`. `ambiguous` (fail closed) on a cut tag, a `<base href>`, a
+ * page URL) is `(verb, origin + pathAndQuery)`. `ambiguous` (fail closed) on a cut tag, a `<base href>`, a
  * `formaction` / `formmethod` override, a `form`-attribute association, a nested `<form>`, a repeated attribute on any
  * tag, or an inexact / multi-line `method` / `action`.
  */
-function scanForms(html: string, pageUrl: string, method: string, target: Target): FormScan {
+function scanForms(html: string, pageUrl: string, verb: string, target: Target): FormScan {
   const wire = htmlWireValues(html)
   if (wire.truncated) return AMBIGUOUS
   for (const val of wire.values) {
@@ -614,7 +636,7 @@ function scanForms(html: string, pageUrl: string, method: string, target: Target
       return AMBIGUOUS
     }
     const resolved = { origin: url.origin, pathAndQuery: `${url.pathname}${url.search}` }
-    if (m.toUpperCase() === method.toUpperCase() && sameTarget(resolved, target))
+    if (m.toUpperCase() === verb.toUpperCase() && sameTarget(resolved, target))
       hits.push({ entries: fixedEntries(contents) })
   }
   return { kind: 'read', hits }
@@ -641,17 +663,15 @@ function sameRouterEntity(page: FactExchange, pf: FactExchange): boolean {
   return i === ps.length && sameSegs(idsOf(ps), idsOf(fs))
 }
 /** The probe's sealed `application/x-www-form-urlencoded` body as unique pairs (`null`: other, repeated, unreadable). */
-function formBodyPairs(pf: FactExchange, v: FactCustodyView): Map<string, string> | null {
+function formBodyPairs(pf: FactExchange, v: FactCustodyView): ReadonlyMap<string, string> | null {
   const body = v.requestPayload(pf)
-  if (body.kind !== 'wire' || !headerOf(pf, 'content-type').startsWith('application/x-www-form-urlencoded'))
+  if (
+    body.kind !== 'wire' ||
+    !headerOf(pf, 'content-type').startsWith('application/x-www-form-urlencoded')
+  )
     return null
-  const segs = body.text.split('&').filter(Boolean)
-  const out = new Map<string, string>()
-  for (const [k, val] of new URLSearchParams(body.text)) {
-    if (out.has(k)) return null
-    out.set(k, val)
-  }
-  return out.size === segs.length ? out : null
+  const plane = parseDecodedFormUrlEncodedPlane(body.text)
+  return plane.kind === 'unique' ? plane.values : null
 }
 
 /**
@@ -675,11 +695,11 @@ export function htmlFormAddressesProbe(
   const ownText = view.responseText(ownerPage),
     ownUrl = pageUrlOf(ownerPage)
   if (ownText === null || ownUrl === null || !sameRouterEntity(ownerPage, pf)) return false
-  if (
-    !samePathAndQuery(memberPage, ownerPage) ||
-    !sameQueryReading(memberPage.pathAndQuery, ownerPage.pathAndQuery)
-  )
-    return false
+  const sameRequest =
+    samePathAndQuery(memberPage, ownerPage) &&
+    sameQueryReading(memberPage.pathAndQuery, ownerPage.pathAndQuery) &&
+    bindEvidence([operationRequirement(memberPage, ownerPage)]).bound
+  if (!sameRequest) return false
   const scan = scanForms(ownText, ownUrl, pf.method, pf)
   const hit = scan.kind === 'read' && scan.hits.length === 1 ? scan.hits[0]!.entries : null
   const body = formBodyPairs(pf, view)
@@ -697,13 +717,14 @@ export function htmlFormAddressesProbe(
   }
   const ownShape = decodeResponse(ownText, undefined)?.structure
   if (ownShape === undefined) return false
+  // Veto polarity: every other outranking render that MAY be this page (any reading of a repeated query key).
   for (const g of ownerPeers) {
     const same =
       g.exchangeId !== ownerPage.exchangeId &&
       g.isReadOperation &&
       isHttp2xx(g.status) &&
-      samePathAndQuery(g, ownerPage) &&
-      sameQueryReading(g.pathAndQuery, ownerPage.pathAndQuery)
+      sameOrigin(g, ownerPage) &&
+      mayShareAddress(g.pathAndQuery, ownerPage.pathAndQuery)
     if (!same) continue
     const text = view.responseText(g)
     if (text === null || decodeResponse(text, undefined)?.structure !== ownShape) return false

@@ -1043,13 +1043,23 @@ function validateServerPageGate(p: ServerPageGatePremise, ctx: Ctx): DynamicChec
     memKey = credId(ctx.probe, ctx.pf),
     ownKey = own ? ck(own.fact) : ''
   const peer = (f: FactExchange) =>
-    !f.isAnonymous && f.tenant === ctx.tenant && ctx.atLeast(f.role) && ![memKey, ownKey].includes(ck(f))
+    !f.isAnonymous &&
+    f.tenant === ctx.tenant &&
+    ctx.atLeast(f.role) &&
+    ![memKey, ownKey].includes(ck(f))
   const memberPages = ctx.graph.exchanges.filter(f => ck(f) === memKey)
   const viaForm =
     !direct &&
     !!own &&
     !!mem &&
-    htmlFormAddressesProbe(own.fact, mem.fact, ctx.pf, ctx.v, memberPages, ctx.graph.exchanges.filter(peer))
+    htmlFormAddressesProbe(
+      own.fact,
+      mem.fact,
+      ctx.pf,
+      ctx.v,
+      memberPages,
+      ctx.graph.exchanges.filter(peer),
+    )
   if (own && !direct && !viaForm && htmlFormScopes(ctx.v.responseText(own.fact) ?? '').length > 0)
     return no('page_gate_form_unbound', 'ownerPage form does not bind the probe')
   if (
