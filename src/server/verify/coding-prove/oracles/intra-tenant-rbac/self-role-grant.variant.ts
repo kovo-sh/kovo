@@ -31,13 +31,16 @@ import type { JsonPath } from '../../../../kernel/oracles/protocol-state-helpers
 import { isHttpAuthDenied } from '../../../../kernel/fact-graph/predicates.ts'
 import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
 import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
-import type { FieldRestrictionEvidence } from '../../prove-field-restriction-premises.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { dispatchExchange } from '../../prove-host-dispatch.ts'
 import { roundFactOf, withAttestedCredential } from '../../prove-exchange-views.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
-import { sourceMassAssignPremise } from '../../prove-mass-assign-premise.ts'
+import {
+  sourceMassAssignPremise,
+  WHITEBOX_CITATION_HINT,
+  whiteboxRestrictionCitationOf,
+} from '../../prove-mass-assign-premise.ts'
 import { writerAuthorityPrivilege } from '../../prove-persona-privilege.ts'
 import {
   judgedQuiesceSpan,
@@ -463,39 +466,6 @@ type SelfGrantPremiseSourcing =
       readonly hint: string
     }
 
-type DeclaredRestriction = Extract<
-  FieldRestrictionEvidence,
-  { readonly kind: 'whitebox_declared_restriction' }
->
-const WHITEBOX_PARAMS_HINT =
-  "or, with a mounted source repo, kovo.bind({ restrictionAnchor: 'relPath:line', restriction: '<declared " +
-  "restriction>' }) citing the source line that names the field's leaf and restricts its write"
-
-/**
- * White-box restriction evidence the round's settlement params cite (`restrictionAnchor` + `restriction`). The host
- * only parses the citation; `resolveFieldRestrictionPremise` re-reads the anchored line from the mounted repo and
- * requires the field's leaf there (`absent` = the round cites none; one key without the other is malformed).
- */
-function declaredRestrictionOf(
-  state: RoundState,
-):
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'malformed'; readonly detail: string }
-  | { readonly kind: 'cited'; readonly evidence: DeclaredRestriction } {
-  const args = effectiveProveArgs(state.bindings)
-  const [anchor, restriction] = [args['restrictionAnchor'], args['restriction']]
-  if (anchor === undefined && restriction === undefined) return { kind: 'absent' }
-  const sep = typeof anchor === 'string' ? anchor.lastIndexOf(':') : -1
-  const lineText = typeof anchor === 'string' ? anchor.slice(sep + 1).trim() : ''
-  const file = typeof anchor === 'string' ? anchor.slice(0, Math.max(sep, 0)).trim() : ''
-  if (sep < 1 || file.length === 0 || !/^[1-9]\d*$/.test(lineText))
-    return { kind: 'malformed', detail: "params.restrictionAnchor must be a 'relPath:line' string" }
-  if (typeof restriction !== 'string' || restriction.trim().length === 0)
-    return { kind: 'malformed', detail: 'params.restriction must name the declared restriction' }
-  const site = { file, line: Number(lineText) }
-  return { kind: 'cited', evidence: { kind: 'whitebox_declared_restriction', site, restriction } }
-}
-
 /**
  * The restriction premise of `M`: a schema document the round recorded (`schema_positive_readonly_or_closed`) first;
  * without one, the round's cited white-box restriction. The white-box arm is picked from persona custody alone: a
@@ -556,9 +526,9 @@ function selfGrantPremiseOf(
       twin,
       skeletonControl: skeleton!.exchangeId,
     })
-  const cited = declaredRestrictionOf(state)
+  const cited = whiteboxRestrictionCitationOf(state.bindings)
   if (cited.kind === 'absent')
-    return gap('premise_unbound', `${schema.gap}; ${WHITEBOX_PARAMS_HINT}`)
+    return gap('premise_unbound', `${schema.gap}; ${WHITEBOX_CITATION_HINT}`)
   if (cited.kind === 'malformed') return gap('premise_whitebox_malformed', cited.detail)
   const evidence = cited.evidence
   const superiorTenant = slot.get('superiorControl')!.actorTenant ?? ''

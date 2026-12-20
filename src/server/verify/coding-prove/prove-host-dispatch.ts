@@ -66,7 +66,10 @@ import {
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
 import { bracketDbRowPreWindow, captureRoundDbSnapshot } from './prove-db-row-bracket.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
-import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
+import {
+  brokerControlFirstWriteArms,
+  type ControlFirstDispatch,
+} from './prove-control-first-arms.ts'
 import {
   captureRenderSweepTwinsBeforeWrite,
   roundRenderSweepOf,
@@ -353,13 +356,9 @@ async function prepareHop(
   // Every pre-probe anonymous arm rides the round's isolated `control` jar (never the round jar: its replay would
   // present only the prober's foreign anti-forgery plane, whose token refusal is no anonymous denial).
   // DJ-DBDIFF: a bound lab DB brackets the pre-probe arms with `s0PreControl` / `s1PreProbe` snapshots.
-  const control = hostAnonControlArmDispatch(core, state)
   const arms = async (): Promise<void> => {
     await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'round'))
-    await brokerControlFirstWriteArms(core, state, pre, {
-      round: hostArmDispatch(core, state, 'round'),
-      control,
-    })
+    await brokerControlFirstWriteArms(core, state, pre, hostControlFirstDispatch(core, state))
   }
   // DJ-DBDIFF G1: the bracket's own anonymous replay rides the control jar, its third-tenant peer replay the round's.
   const bracketArms = hostPreProbeArmDispatch(core, state, 'round')
@@ -689,6 +688,21 @@ function hostAnonControlArmDispatch(
     )
     const body = plane.body === undefined ? {} : { body: plane.body }
     return send({ ...arm, request: { ...request, headers: plane.headers, ...body } })
+  }
+}
+
+/**
+ * The CONTROL_FIRST arm sends of a probe hop (`kovo.http` or a claimed page probe alike): persona arms (owner re-reads,
+ * the third-tenant peer) on the round's own jar, where the personas' sessions live; the anonymous control on the
+ * isolated `control` jar ({@link hostAnonControlArmDispatch}).
+ */
+export function hostControlFirstDispatch(
+  core: ProveHostCore,
+  state: RoundState,
+): ControlFirstDispatch {
+  return {
+    round: hostArmDispatch(core, state, 'round'),
+    control: hostAnonControlArmDispatch(core, state),
   }
 }
 

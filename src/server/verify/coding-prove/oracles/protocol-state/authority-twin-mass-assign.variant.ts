@@ -15,7 +15,7 @@ import { isPlainRecord, requestJsonOf } from '../../prove-csrf-token-carrier.ts'
 import { personaInfoOf } from '../../prove-host-core.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
 import { resolveBenignReadPath } from '../../prove-mass-assign-read-path.ts'
-import { sourceMassAssignPremise } from '../../prove-mass-assign-premise.ts'
+import { sourceAuthorityTwinPremise } from '../../prove-mass-assign-premise.ts'
 import {
   declaredPersonaPrivilege,
   writerAuthorityPrivilege,
@@ -92,8 +92,9 @@ export const variant: ProtocolVariant = {
     // the probe's decoded operation, through the kernel's own decoder (no second decode grammar).
     const sourced =
       vulnClass === 'mass_assignment' && probe
-        ? sourceMassAssignPremise({
+        ? sourceAuthorityTwinPremise({
             core,
+            bindings: state.bindings,
             exchanges: state.exchanges,
             probe,
             fieldPath: restrictedWritePath,
@@ -101,7 +102,7 @@ export const variant: ProtocolVariant = {
             hostOrder: id => roundHostOrder(state, id),
           })
         : null
-    const premise = sourced?.kind === 'resolved' ? sourced.premise : null
+    const premise = sourced && sourced.kind !== 'unresolved' ? sourced.premise : null
     const request: NonAuthzCustodyRequest = {
       family: 'protocol_state',
       input: {
