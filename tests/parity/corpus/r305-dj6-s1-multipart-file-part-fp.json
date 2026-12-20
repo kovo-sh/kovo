@@ -1,0 +1,131 @@
+{
+  "id": "r305-dj6-s1-multipart-file-part-fp",
+  "side": "fp",
+  "archetype": "dj6-s1-selector-custody-clean-twin",
+  "description": "The probe uploads a file part whose bytes spell the created memo id; a `filename` part is an unmodeled envelope (`probe_target_object_mismatch` at the selector), so the upload never selects the owner's object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-selector-custody.ts",
+      "src/server/kernel/support/object-binding-id-plane.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A multipart file-part upload is no object selector",
+    "impact": "The probe uploads a file part whose bytes spell the created memo id; a `filename` part is an unmodeled envelope (`probe_target_object_mismatch` at the selector), so the upload never selects the owner's object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A multipart file-part upload is no object selector"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/memos",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"memoId\": 7}",
+      "requestJson": {
+        "title": "kovo_tc_6b1e9d4a2c7f38e5a0d3b8c1f4e7a926"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/memos/import",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\": [{\"memoId\": 7, \"title\": \"kovo_tc_6b1e9d4a2c7f38e5a0d3b8c1f4e7a926\"}]}",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=XyZ"
+      }
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/memos/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    },
+    "rawRequestBodies": {
+      "prb": "--XyZ\r\nContent-Disposition: form-data; name=\"memo_id\"; filename=\"m.txt\"\r\nContent-Type: text/plain\r\n\r\n7\r\n--XyZ--\r\n"
+    }
+  }
+}

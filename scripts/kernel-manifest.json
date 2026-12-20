@@ -336,6 +336,7 @@
     "src/server/kernel/support/object-binding-prg-legs.ts",
     "src/server/kernel/support/object-binding-prg-mention.ts",
     "src/server/kernel/support/object-binding-scope.ts",
+    "src/server/kernel/support/object-binding-selector-custody.ts",
     "src/server/kernel/support/object-binding-types.ts",
     "src/server/kernel/support/observed-baseline.ts",
     "src/server/kernel/support/observed-operation.ts",
@@ -391,9 +392,11 @@
     "src/server/kernel/support/tenancy-grant-scope-helpers.ts",
     "src/server/kernel/support/tenancy-graph-binding.ts",
     "src/server/kernel/support/tenancy-host-minted.ts",
+    "src/server/kernel/support/tenancy-prg-node-binding.ts",
     "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
     "src/server/kernel/support/tenancy-record-id-keys.ts",
     "src/server/kernel/support/tenancy-response-leaf-primitives.ts",
+    "src/server/kernel/support/tenancy-sealed-run.ts",
     "src/server/kernel/support/tenancy-server-default-primitives.ts",
     "src/server/kernel/support/tenancy-share-grant-primitives.ts",
     "src/server/kernel/support/tenancy-sibling-read-slot.ts",
@@ -5487,6 +5490,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/object-binding-selector-custody.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/object-binding-types.ts",
       "reasons": [
         "call_graph_reachable"
@@ -6238,6 +6251,16 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/tenancy-prg-node-binding.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
       "reasons": [
         "call_graph_reachable"
@@ -6268,6 +6291,16 @@
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-sealed-run.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {
