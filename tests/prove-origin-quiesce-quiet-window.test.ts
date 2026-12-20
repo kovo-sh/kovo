@@ -213,7 +213,10 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
     const own = h.windows.filter(w => w.ownMutatingExchanges > 0)
     assert.equal(own.length, 2, 'B held its own window on both plane origins')
     assert.ok(own.every(w => !w.uncertainEpoch))
-    assert.ok(own.some(w => w.lockWaitMs > 0), 'B queued on the barrier instead of proceeding')
+    assert.ok(
+      own.some(w => w.lockWaitMs > 0),
+      'B queued on the barrier instead of proceeding',
+    )
     assert.equal(h.counters.get('coding_prove.quiesce.lease_at_round_open'), 1)
     assert.ok(![...h.counters.keys()].some(k => k.includes('lease_at_round_open_refused')))
   })
@@ -227,7 +230,11 @@ describe('contested quiet window: a tenancy round never reaches its target unlea
     h.barrier.releaseLease(leaseA)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'quiesce_lease_contested', JSON.stringify(out))
-    assert.deepEqual(h.log, [], 'the refused round sent nothing to its plane (W0-M2b: OTHER shares it)')
+    assert.deepEqual(
+      h.log,
+      [],
+      'the refused round sent nothing to its plane (W0-M2b: OTHER shares it)',
+    )
     assert.equal(h.counters.get('coding_prove.quiesce.lease_at_round_open_refused.wait_timeout'), 1)
     assert.equal(classifyKernelRejectCode('quiesce_lease_contested'), 'glue')
   })

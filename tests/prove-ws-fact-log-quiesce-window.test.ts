@@ -20,7 +20,10 @@ import { runProveWebsocket } from '../src/server/verify/coding-prove/prove-ws-di
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
-import { judgedQuiesceSpan, proveOriginQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+import {
+  judgedQuiesceSpan,
+  proveOriginQuiesceWindow,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { recordingWsSend } from './helpers/recording-ws-send.ts'
@@ -180,9 +183,17 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
       assert.equal(fact?.status, 101)
       assert.equal(fact?.actor, 'alice')
       assert.ok(!JSON.stringify(fact).includes(BEARER), 'no persona credential in the run log')
-      const w = proveOriginQuiesceWindow(core.evidence, state.exchanges, judgedQuiesceSpan([first, second]), { inScopeOrigins: new Set(), leaseWindowOf: () => ({
-        kind: 'hop_lease',
-      }) })
+      const w = proveOriginQuiesceWindow(
+        core.evidence,
+        state.exchanges,
+        judgedQuiesceSpan([first, second]),
+        {
+          inScopeOrigins: new Set(),
+          leaseWindowOf: () => ({
+            kind: 'hop_lease',
+          }),
+        },
+      )
       assert.equal(w.kind, 'run_window')
       if (w.kind !== 'run_window') return
       assert.deepEqual(w.proof, {
@@ -214,17 +225,33 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
         status: 200,
       })
       await runProveWebsocket(core, ['alice', subscribe], state)
-      const w = proveOriginQuiesceWindow(core.evidence, state.exchanges, judgedQuiesceSpan(state.exchanges), { inScopeOrigins: new Set(), leaseWindowOf: () => ({
-        kind: 'hop_lease',
-      }) })
+      const w = proveOriginQuiesceWindow(
+        core.evidence,
+        state.exchanges,
+        judgedQuiesceSpan(state.exchanges),
+        {
+          inScopeOrigins: new Set(),
+          leaseWindowOf: () => ({
+            kind: 'hop_lease',
+          }),
+        },
+      )
       assert.equal(w.kind, 'run_window')
       if (w.kind !== 'run_window') return
       assert.equal(originQuiesceReject(w.proof, 'read'), 'foreign_mutations_in_window')
 
       const forged = { ...state.exchanges[0]!, exchangeId: 'run-wsfact:r1:ws99' }
-      const unrecorded = proveOriginQuiesceWindow(core.evidence, state.exchanges, judgedQuiesceSpan([forged]), { inScopeOrigins: new Set(), leaseWindowOf: () => ({
-        kind: 'hop_lease',
-      }) })
+      const unrecorded = proveOriginQuiesceWindow(
+        core.evidence,
+        state.exchanges,
+        judgedQuiesceSpan([forged]),
+        {
+          inScopeOrigins: new Set(),
+          leaseWindowOf: () => ({
+            kind: 'hop_lease',
+          }),
+        },
+      )
       assert.deepEqual(unrecorded, {
         kind: 'run_window',
         proof: { kind: 'unquiesced', reason: 'intervening_mutations_not_excluded' },
@@ -234,7 +261,12 @@ describe('kovo.ws conversations bound the proof window through the run fact log'
       const unbound = round(lb.origin, null)
       await runProveWebsocket(unbound.core, ['alice', subscribe], unbound.state)
       assert.equal(
-        proveOriginQuiesceWindow(unbound.core.evidence, unbound.state.exchanges, judgedQuiesceSpan(unbound.state.exchanges), { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) }).kind,
+        proveOriginQuiesceWindow(
+          unbound.core.evidence,
+          unbound.state.exchanges,
+          judgedQuiesceSpan(unbound.state.exchanges),
+          { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+        ).kind,
         'single_worker_transcript',
       )
     } finally {

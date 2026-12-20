@@ -57,7 +57,10 @@ import {
   type OriginDispatch,
   type OriginDispatchLedger,
 } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
-import { judgedQuiesceSpan, proveOriginQuiesceWindow } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+import {
+  judgedQuiesceSpan,
+  proveOriginQuiesceWindow,
+} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   check,
@@ -309,7 +312,12 @@ async function holderEvaluate(w: QuiesceWorld): Promise<void> {
   round.members.push(await holderFact(w, 'GET', '/api/items/it-1'))
   round.leaseCovered &&= w.lease !== null
   const endSeq = w.highWater
-  const window = proveOriginQuiesceWindow({ kind: 'recorded', factLog: w.log, recordedIds: new Set() }, round.members, judgedQuiesceSpan(round.members), { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) })
+  const window = proveOriginQuiesceWindow(
+    { kind: 'recorded', factLog: w.log, recordedIds: new Set() },
+    round.members,
+    judgedQuiesceSpan(round.members),
+    { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+  )
   if (window.kind !== 'run_window' || window.proof.kind !== 'broker_origin_quiesced')
     throw new Error(`expected a broker_origin_quiesced window, got ${JSON.stringify(window)}`)
   const observed = window.proof.foreignMutationsInWindow

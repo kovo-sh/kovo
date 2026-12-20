@@ -55,7 +55,10 @@ before(async () => {
   A = `http://127.0.0.1:${port}`
   B = `http://localhost:${port}`
 })
-after(() => new Promise<void>(resolve => server.close(() => resolve())))
+after(() => {
+  server.closeAllConnections()
+  return new Promise<void>(resolve => server.close(() => resolve()))
+})
 
 /** One real loopback exchange, dispatched + recorded through the run's fact log and dispatch ledger. */
 async function wire(
@@ -95,10 +98,14 @@ function mint(
   span: ProveQuiesceSpan,
   inScope: readonly string[],
 ) {
-  const scope = { inScopeOrigins: new Set(inScope), leaseWindowOf: () => ({ kind: 'hop_lease' }) as const }
+  const scope = {
+    inScopeOrigins: new Set(inScope),
+    leaseWindowOf: () => ({ kind: 'hop_lease' }) as const,
+  }
   const w = proveOriginQuiesceWindow(recorded(log), round, span, scope)
   assert.equal(w.kind, 'run_window')
-  if (w.kind !== 'run_window') throw new Error('run_window expected')
+  if (w.kind !== 'run_window' || w.proof.kind !== 'broker_origin_quiesced')
+    throw new Error('broker_origin_quiesced run window expected')
   return w.proof
 }
 
@@ -137,7 +144,15 @@ describe('window mint: a sibling-origin foreign write on the shared store', () =
     const asset = 'https://cdn.example.test'
     const d = originDispatchLedgerOf(log).dispatch(asset, 'POST')
     d.admitted()
-    d.recorded(log.recordExchange({ exchangeId: 'a1', method: 'POST', origin: asset, pathAndQuery: '/b', status: 204 }))
+    d.recorded(
+      log.recordExchange({
+        exchangeId: 'a1',
+        method: 'POST',
+        origin: asset,
+        pathAndQuery: '/b',
+        status: 204,
+      }),
+    )
     d.settle()
     const r1 = await wire(log, A, 'GET', 'r1')
     const round = [w1.ex, r1.ex]
@@ -196,7 +211,13 @@ describe('round lease: the plane domain is held as one key', () => {
     const foreignLease = barrier.openLease({ origin: B, workerId: 'w-foreign' })
     let foreignLanded = false
     const foreign = barrier
-      .enterHop({ origin: B, leaseToken: foreignLease, workerId: 'w-foreign', signal, mode: 'EXPLORE_MUTATION' })
+      .enterHop({
+        origin: B,
+        leaseToken: foreignLease,
+        workerId: 'w-foreign',
+        signal,
+        mode: 'EXPLORE_MUTATION',
+      })
       .then(async hop => {
         foreignLanded = true
         await wire(log, B, 'POST', 'f1', 'foreign-row')
