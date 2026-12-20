@@ -6,8 +6,7 @@
  *    property no non-test `src/` file ever reads (property access, element access, destructuring or `in` probe).
  *  - UNREACHABLE_LITERAL_BRANCH: `x === 'lit'` / `case 'lit':` where `x` (after `as` / `String(..)` widening) is a
  *    file-unique identifier or call whose declared type is a closed string-literal union that omits `'lit'`.
- *  - OPTIONAL_CONTROL_FIELD: an optional member of a `*State` / `*Deps` / `*Port` interface or type literal typed as
- *    a function, `Map`, `Set` or mutable record (the silent `if (!deps.x) return` seam of `seam-port-adts.md`).
+ *  (OPTIONAL_CONTROL_FIELD, the third class, lives in the plugin itself.)
  */
 import ts from 'typescript-v6'
 import { unwrapExpression as strip } from './ts-unwrap-expression.mts'
@@ -34,33 +33,29 @@ export interface SourceView {
 }
 
 const WITNESS_NAME = /Witness|Custody/
-const CONTROL_HOST_NAME = /(?:State|Deps|Port)$/
-const MUTABLE_CONTAINERS: ReadonlySet<string> = new Set([
-  'Map',
-  'Set',
-  'WeakMap',
-  'WeakSet',
-  'Record',
-])
-const EQUALITY: ReadonlySet<ts.SyntaxKind> = new Set([
-  ts.SyntaxKind.EqualsEqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsEqualsToken,
-  ts.SyntaxKind.EqualsEqualsToken,
-  ts.SyntaxKind.ExclamationEqualsToken,
-])
+const K = ts.SyntaxKind
+const EQUALITY = new Set([K.EqualsEqualsEqualsToken, K.ExclamationEqualsEqualsToken])
 
 const isSource = (rel: string): boolean =>
   /\.tsx?$/.test(rel) && !/\.d\.ts$|\.(?:test|spec)\.tsx?$|(?:^|\/)__tests__\//.test(rel)
 
-const lineOf = (sf: ts.SourceFile, n: ts.Node): number =>
+export const lineOf = (sf: ts.SourceFile, n: ts.Node): number =>
   sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
 
-const nameText = (n: ts.PropertyName | ts.BindingName | undefined): string | null =>
+export const nameText = (n: ts.PropertyName | ts.BindingName | undefined): string | null =>
   n !== undefined && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isPrivateIdentifier(n))
     ? n.text
     : null
 
-function walk(n: ts.Node, visit: (n: ts.Node) => void): void {
+export const finding = (
+  kind: DeadWitnessKind,
+  file: string,
+  line: number,
+  subject: string,
+  detail: string,
+): DeadWitnessFinding => ({ kind, file, line, key: `${kind} ${file} ${subject}`, detail })
+
+export function walk(n: ts.Node, visit: (n: ts.Node) => void): void {
   visit(n)
   n.forEachChild(c => walk(c, visit))
 }
@@ -169,13 +164,16 @@ function deadWitnessFields(view: SourceView, server: readonly string[]): DeadWit
   }
   return props
     .filter(p => !read.has(p.prop))
-    .map(p => ({
-      kind: 'DEAD_WITNESS_FIELD',
-      file: p.file,
-      line: p.line,
-      key: `DEAD_WITNESS_FIELD ${p.file} ${p.fn}.${p.prop}`,
-      detail: `${p.fn}() returns '${p.prop}' but no non-test src/ file reads it: consume it or drop it`,
-    }))
+    .map(p =>
+      finding(
+        'DEAD_WITNESS_FIELD',
+        p.file,
+        p.line,
+        `${p.fn}.${p.prop}`,
+        `${p.fn}() returns ` +
+          `'${p.prop}' but no non-test src/ file reads it: consume it or drop it`,
+      ),
+    )
 }
 
 // ---------------------------------------------------------------- UNREACHABLE_LITERAL_BRANCH
@@ -219,23 +217,14 @@ function closedAliases(sf: ts.SourceFile): ReadonlyMap<string, ReadonlySet<strin
   return out
 }
 
-/** Identifier -> declaration count in `sf` (any binding: variables, parameters, functions, imports, classes). */
+/**
+ * Identifier -> count of nodes in `sf` naming it (every binding plus member/property names: over-counting only ever
+ * drops a candidate, so a shadowed or reused name is never flagged).
+ */
 function declarationCounts(sf: ts.SourceFile): ReadonlyMap<string, number> {
   const counts = new Map<string, number>()
   walk(sf, n => {
-    const named =
-      ts.isVariableDeclaration(n) ||
-      ts.isParameter(n) ||
-      ts.isBindingElement(n) ||
-      ts.isFunctionDeclaration(n) ||
-      ts.isClassDeclaration(n) ||
-      ts.isImportSpecifier(n) ||
-      ts.isImportClause(n) ||
-      ts.isNamespaceImport(n) ||
-      ts.isImportEqualsDeclaration(n) ||
-      ts.isEnumDeclaration(n) ||
-      ts.isFunctionExpression(n)
-    const name = named ? (n as { name?: ts.Node }).name : undefined
+    const name = ts.isPropertyAccessExpression(n) ? undefined : (n as { name?: ts.Node }).name
     if (name && ts.isIdentifier(name)) counts.set(name.text, (counts.get(name.text) ?? 0) + 1)
   })
   return counts
@@ -247,16 +236,10 @@ function unreachableLiterals(rel: string, sf: ts.SourceFile): DeadWitnessFinding
   const counts = declarationCounts(sf)
   const typed = new Map<string, readonly [string, ReadonlySet<string>]>()
   const bind = (name: ts.Node | undefined, t: ts.TypeNode | undefined): void => {
-    if (
-      !name ||
-      !ts.isIdentifier(name) ||
-      !t ||
-      !ts.isTypeReferenceNode(t) ||
-      !ts.isIdentifier(t.typeName)
-    )
-      return
-    const lits = aliases.get(t.typeName.text)
-    if (lits && counts.get(name.text) === 1) typed.set(name.text, [t.typeName.text, lits])
+    const ref = t && ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) ? t.typeName.text : ''
+    const lits = aliases.get(ref)
+    if (lits && name && ts.isIdentifier(name) && counts.get(name.text) === 1)
+      typed.set(name.text, [ref, lits])
   }
   walk(sf, n => {
     if (ts.isVariableDeclaration(n) || ts.isParameter(n)) bind(n.name, n.type)
@@ -283,13 +266,16 @@ function unreachableLiterals(rel: string, sf: ts.SourceFile): DeadWitnessFinding
   const flag = (at: ts.Node, sub: NonNullable<ReturnType<typeof subject>>, lit: string): void => {
     const [name, [alias, lits]] = sub
     if (!lits.has(lit))
-      out.push({
-        kind: 'UNREACHABLE_LITERAL_BRANCH',
-        file: rel,
-        line: lineOf(sf, at),
-        key: `UNREACHABLE_LITERAL_BRANCH ${rel} ${name}.${lit}`,
-        detail: `'${lit}' is not a member of ${alias} (${[...lits].map(l => `'${l}'`).join(' | ')}) compared via ${name}: dead branch`,
-      })
+      out.push(
+        finding(
+          'UNREACHABLE_LITERAL_BRANCH',
+          rel,
+          lineOf(sf, at),
+          `${name}.${lit}`,
+          `'${lit}' is not a ` +
+            `member of ${alias} (${[...lits].map(l => `'${l}'`).join(' | ')}) compared via ${name}: dead branch`,
+        ),
+      )
   }
   walk(sf, n => {
     if (ts.isBinaryExpression(n) && EQUALITY.has(n.operatorToken.kind)) {
@@ -312,70 +298,20 @@ function unreachableLiterals(rel: string, sf: ts.SourceFile): DeadWitnessFinding
   return out
 }
 
-// ---------------------------------------------------------------- OPTIONAL_CONTROL_FIELD
-
-function controlShape(t: ts.TypeNode): string | null {
-  if (ts.isParenthesizedTypeNode(t)) return controlShape(t.type)
-  if (ts.isFunctionTypeNode(t)) return 'function'
-  if (
-    ts.isTypeReferenceNode(t) &&
-    ts.isIdentifier(t.typeName) &&
-    MUTABLE_CONTAINERS.has(t.typeName.text)
-  )
-    return t.typeName.text
-  if (
-    ts.isTypeLiteralNode(t) &&
-    t.members.some(m => ts.isIndexSignatureDeclaration(m) && !m.modifiers?.length)
-  )
-    return 'mutable record'
-  if (ts.isUnionTypeNode(t)) {
-    for (const m of t.types) {
-      const s = controlShape(m)
-      if (s !== null) return s
-    }
-  }
-  return null
-}
-
-function optionalControls(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] {
-  const out: DeadWitnessFinding[] = []
-  const scan = (host: string, members: ts.NodeArray<ts.TypeElement>): void => {
-    if (!CONTROL_HOST_NAME.test(host)) return
-    for (const m of members) {
-      if (!m.questionToken) continue
-      const shape = ts.isMethodSignature(m)
-        ? 'function'
-        : ts.isPropertySignature(m) && m.type
-          ? controlShape(m.type)
-          : null
-      if (shape !== null)
-        out.push({
-          kind: 'OPTIONAL_CONTROL_FIELD',
-          file: rel,
-          line: lineOf(sf, m),
-          key: `OPTIONAL_CONTROL_FIELD ${rel} ${host}.${nameText(m.name) ?? '?'}`,
-          detail: `${host}.${nameText(m.name) ?? '?'}? is an optional ${shape}: make it required or a tagged-union ADT`,
-        })
-    }
-  }
-  walk(sf, n => {
-    if (ts.isInterfaceDeclaration(n)) scan(n.name.text, n.members)
-    else if (ts.isTypeAliasDeclaration(n) && ts.isTypeLiteralNode(n.type))
-      scan(n.name.text, n.type.members)
-  })
-  return out
-}
-
 // ---------------------------------------------------------------- entry
 
-/** Every finding of the three classes over the non-test `src/server/**` sources of `view`. */
-export function deadWitnessFindings(view: SourceView): DeadWitnessFinding[] {
-  const server = view.files('src/server').filter(isSource)
+/** The non-test `src/server/**` TypeScript sources of `view` (the scope of all three classes). */
+export const serverSources = (view: SourceView): string[] =>
+  view.files('src/server').filter(isSource)
+
+/** DEAD_WITNESS_FIELD + UNREACHABLE_LITERAL_BRANCH findings over `server` (OPTIONAL_CONTROL_FIELD: the plugin). */
+export function deadWitnessFindings(
+  view: SourceView,
+  server: readonly string[],
+): DeadWitnessFinding[] {
   const out = deadWitnessFields(view, server)
-  for (const rel of server) {
-    const text = view.read(rel)
-    if (text.includes('type ')) out.push(...unreachableLiterals(rel, view.sourceFile(rel)))
-    if (text.includes('?')) out.push(...optionalControls(rel, view.sourceFile(rel)))
-  }
+  for (const rel of server)
+    if (view.read(rel).includes('type '))
+      out.push(...unreachableLiterals(rel, view.sourceFile(rel)))
   return out
 }

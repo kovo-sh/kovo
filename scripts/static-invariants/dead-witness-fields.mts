@@ -13,7 +13,16 @@
  * baseline JSON): an unpinned hit fails; a pin whose file still exists but whose hit is gone fails until the pin is
  * dropped in the same diff (a pin whose file was deleted is tolerated so concurrent deletions never bounce).
  */
-import { deadWitnessFindings, type DeadWitnessFinding } from '../lib/dead-witness-field-check.mts'
+import ts from 'typescript-v6'
+import {
+  deadWitnessFindings,
+  finding,
+  lineOf,
+  nameText,
+  serverSources,
+  walk,
+  type DeadWitnessFinding,
+} from '../lib/dead-witness-field-check.mts'
 import type {
   FixtureFiles,
   RepoInvariant,
@@ -40,6 +49,64 @@ const LEGACY_DEBT: readonly string[] = [
   'OPTIONAL_CONTROL_FIELD src/server/verify/coding-prove/retest-prove-script.ts RetestProveScriptDeps.onCounter',
 ]
 
+const CONTROL_HOST_NAME = /(?:State|Deps|Port)$/
+const MUTABLE_CONTAINERS = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'Record'])
+
+function controlShape(t: ts.TypeNode): string | null {
+  if (ts.isParenthesizedTypeNode(t)) return controlShape(t.type)
+  if (ts.isFunctionTypeNode(t)) return 'function'
+  if (
+    ts.isTypeReferenceNode(t) &&
+    ts.isIdentifier(t.typeName) &&
+    MUTABLE_CONTAINERS.has(t.typeName.text)
+  )
+    return t.typeName.text
+  if (
+    ts.isTypeLiteralNode(t) &&
+    t.members.some(m => ts.isIndexSignatureDeclaration(m) && !m.modifiers?.length)
+  )
+    return 'mutable record'
+  if (ts.isUnionTypeNode(t)) {
+    for (const m of t.types) {
+      const s = controlShape(m)
+      if (s !== null) return s
+    }
+  }
+  return null
+}
+
+function optionalControls(rel: string, sf: ts.SourceFile): DeadWitnessFinding[] {
+  const out: DeadWitnessFinding[] = []
+  const scan = (host: string, members: ts.NodeArray<ts.TypeElement>): void => {
+    if (!CONTROL_HOST_NAME.test(host)) return
+    for (const m of members) {
+      if (!m.questionToken) continue
+      const member = `${host}.${nameText(m.name) ?? '?'}`
+      const shape = ts.isMethodSignature(m)
+        ? 'function'
+        : ts.isPropertySignature(m) && m.type
+          ? controlShape(m.type)
+          : null
+      if (shape !== null)
+        out.push(
+          finding(
+            'OPTIONAL_CONTROL_FIELD',
+            rel,
+            lineOf(sf, m),
+            member,
+            `${member}? is an optional ` + `${shape}: make it required or a tagged-union ADT`,
+          ),
+        )
+    }
+  }
+  walk(sf, n => {
+    if (ts.isInterfaceDeclaration(n)) scan(n.name.text, n.members)
+    else if (ts.isTypeAliasDeclaration(n) && ts.isTypeLiteralNode(n.type))
+      scan(n.name.text, n.type.members)
+  })
+  return out
+}
+
 const fileOfKey = (key: string): string => key.split(' ')[1]!
 
 function deadWitnessViolations(
@@ -63,8 +130,13 @@ function deadWitnessViolations(
   return out
 }
 
-const check = (ctx: RepoInvariantContext): string[] =>
-  deadWitnessViolations(deadWitnessFindings(ctx), rel => ctx.exists(rel))
+function check(ctx: RepoInvariantContext): string[] {
+  const server = serverSources(ctx)
+  const findings = deadWitnessFindings(ctx, server)
+  for (const rel of server)
+    if (ctx.read(rel).includes('?')) findings.push(...optionalControls(rel, ctx.sourceFile(rel)))
+  return deadWitnessViolations(findings, rel => ctx.exists(rel))
+}
 
 const CLEAN: FixtureFiles = {
   // Consumed witness: every returned property is read somewhere in src/.
