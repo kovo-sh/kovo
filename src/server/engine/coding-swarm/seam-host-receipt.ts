@@ -218,7 +218,10 @@ export function bindHostReceiptPersistence(deps: {
  * The receipt names an identity the prove host settles: a canonical route, or — outside the route table — an exact-id
  * kernel class (registered v8 family or terminal oracle spec) persisted under itself. Aliases and unknown ids fail closed.
  */
-function isHostSettledIdentity(kernel: BoundKernel, r: HostConfirmedProofReceipt): boolean {
+export function isHostSettledIdentity(
+  kernel: BoundKernel,
+  r: Pick<HostConfirmedProofReceipt, 'oracle' | 'vulnClass'>,
+): boolean {
   const route = resolveOracleRoute(r.oracle)
   if (route) return route.canonical === r.oracle
   if (r.vulnClass !== r.oracle) return false
