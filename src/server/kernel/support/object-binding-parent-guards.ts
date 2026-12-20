@@ -9,6 +9,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
+import { requestTextPlanes } from './body-presence.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { foldIdentityText } from './entity-handle.ts'
@@ -214,14 +215,7 @@ const directPairs = (r: JsonRecord): string[] =>
 
 /** The raw request planes of `req` carry the decimal `token` bounded as a whole token (`false`: unreadable). */
 function requestCarriesToken(req: AddressRequest, token: string): boolean {
-  if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
-    return false
-  const planes = [
-    req.target,
-    ...(req.body === null ? [] : [req.body]),
-    ...req.headers.entries.values(),
-  ]
-  return planes.some(p => carriesToken(p, token))
+  return requestTextPlanes(req)?.some(p => carriesToken(p, token)) === true
 }
 
 /** `x` sent or was served `value`: token-exact (the int-key plane) for a decimal value, any encoding otherwise. */

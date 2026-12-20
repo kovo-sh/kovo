@@ -12,6 +12,7 @@
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { observedBodyText, requestBodyObservation, requestTextPlanes } from './body-presence.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
@@ -190,15 +191,7 @@ function responseMentions(c: PrgSealedCase, x: BindingExchange, v: string): bool
 
 /** `x`'s request names `v` as a bounded token in its target, body or any header (veto: an unreadable plane does). */
 function requestMentions(x: BindingExchange, v: string): boolean {
-  const req = x.request
-  if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
-    return true
-  const planes = [
-    req.target,
-    ...(req.body === null ? [] : [req.body]),
-    ...req.headers.entries.values(),
-  ]
-  return planes.some(p => boundedContains(p, v))
+  return requestTextPlanes(x.request)?.some(p => boundedContains(p, v)) ?? true
 }
 
 /**
@@ -627,11 +620,13 @@ export function listingArm(
     foldIdentityText(d.value) === mt.id &&
     (d.base === undefined || foldIdentityText(d.base) === pt.id)
   const req = c.probe.request
+  const sent = requestBodyObservation(req.body)
+  const body = sent === null ? '' : observedBodyText(sent)
+  // A body with a digest-only / lossy leaf (bytes the host never read) may name the node (fail closed).
   const namesNode =
     requestNamesHandle(req, o.id) ||
-    [req.target, ...(typeof req.body === 'string' ? [req.body] : [])].some(t =>
-      boundedContains(t, o.id),
-    )
+    body === null ||
+    [req.target, body].some(t => boundedContains(t, o.id))
   return selectsOwner && !namesNode ? 'tenant_selector' : null
 }
 

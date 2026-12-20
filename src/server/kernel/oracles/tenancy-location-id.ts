@@ -31,9 +31,9 @@ import {
   outcomeIsOk,
 } from '../support/typed-outcome.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { sealedBodyText } from '../support/body-presence.ts'
 import {
   asciiDecodings,
-  bodyPlane,
   exchangeAuthorities,
   exchangeMentions,
   exchangeShowsMention,
@@ -150,7 +150,7 @@ function jsonReadPlanes(f: FactExchange, b: SealedBodies): (string | null)[] {
   )
   return f.responseJson === undefined && !jsonMedia
     ? []
-    : [bodyPlane(b.responseWire), jsonText(f.responseJson)]
+    : [sealedBodyText(b.responseWire), jsonText(f.responseJson)]
 }
 const UNKNOWN_BASE_ORIGIN = 'http://base.invalid'
 /**
@@ -160,7 +160,7 @@ const UNKNOWN_BASE_ORIGIN = 'http://base.invalid'
  * nested escape layer is `null` (a mention: fail closed); a document without a `<base>` adds nothing.
  */
 function baseRelativeTargets(b: SealedBodies, collection: string): (string | null)[] {
-  const body = bodyPlane(b.response)
+  const body = sealedBodyText(b.response)
   if (body === null) return [null]
   const lower = body.toLowerCase(),
     decoded = asciiDecodings(lower)
@@ -194,7 +194,7 @@ function resolvedTargets(f: FactExchange, b: SealedBodies): (string | null)[] {
   const base = `${f.origin}${f.pathAndQuery}`
   if (!URL.canParse(base)) return [null]
   const resolve = (t: string): string => (URL.canParse(t, base) ? new URL(t, base).pathname : t)
-  const body = bodyPlane(b.response)
+  const body = sealedBodyText(b.response)
   return [...locationValues(f), ...(body === null ? [null] : htmlTargets(body))].flatMap(t => {
     const ds = t === null ? null : asciiDecodings(t)
     return t === null || ds === null ? [null] : [t, ...ds].map(resolve)

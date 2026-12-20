@@ -1,0 +1,176 @@
+{
+  "id": "r305-c60-fb45-prg-create-prove-multipart-digest-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-fb45-prg-create-prove-multipart-digest",
+  "description": "c60-fb45f55456 rejecting near-miss for the PRG create's own-request check (`freshPrgMint` requires `requestRawMentionsId(create, id) === 'absent'`). The victim's create `POST /notes/add/` answers `302 Location: /notes/77/`, the owner reads it back twice, anonymous reads are refused and tenant-B is served the canary. The create also uploaded a file the host kept only as a content digest (`BodyObservation` digest leaf): the client may have sent 77 inside those unread bytes, so the create never provably minted it. Its request is the prove recorder's multipart transcript (a text part beside the digest-only file part). Before the codec the slot decoder left the multipart body to a whole-token read that took the digest stand-in as text naming nothing (`absent`), so the id was credited as a server mint and the canary confirmed; now the body is `unreadable`.",
+  "covers": {
+    "files": [
+      "src/server/core/http/body-observation.ts",
+      "src/server/kernel/support/body-presence.ts",
+      "src/server/kernel/support/object-binding-prg-mention.ts",
+      "src/server/kernel/support/object-binding-controls.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A create whose multipart file part was only hashed is no proven fresh mint of its id",
+    "impact": "An id the client may have sent inside an upload the host only hashed is no proven server mint.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A create whose multipart file part was only hashed is no proven fresh mint of its id"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/notes/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/notes/77/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=formBoundaryQx7Lm2"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/77/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "--part name=\"title\"\r\nkovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9\r\n--part name=\"file\"; filename=\"scan.png\"; type=\"image/png\"\r\n[binary sha256:6c26248e287af0c2b98942ca98a5f8484777de92d9e4639a8bb77e36b2b3cf25 bytes:12]"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
