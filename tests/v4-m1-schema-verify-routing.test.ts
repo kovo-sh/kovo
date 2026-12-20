@@ -229,8 +229,10 @@ test('M1.1 Lossless v3->v4 (and v2->v4) SQLite auto-migration, idempotency, inde
   const preStore = new Store(v3Dir)
   const now = Date.now()
   preStore.client.exec(`
-    INSERT INTO model_profiles (id, workspace_id, name, endpoint, model, protocol, credential_id, updated_at)
-      VALUES ('mp-1', '${preStore.workspace.id}', 'Legacy Profile', 'https://api.example/v1', 'm1', 'responses', 'cred-1', ${now});
+    INSERT INTO model_providers (id, workspace_id, name, endpoint, protocol, credential_id, updated_at)
+      VALUES ('mv-1', '${preStore.workspace.id}', 'api.example', 'https://api.example/v1', 'responses', 'cred-1', ${now});
+    INSERT INTO model_profiles (id, workspace_id, provider_id, name, model, updated_at)
+      VALUES ('mp-1', '${preStore.workspace.id}', 'mv-1', 'Legacy Profile', 'm1', ${now});
     INSERT INTO projects (id, workspace_id, name, seeds, default_scope, created_at)
       VALUES ('proj-1', '${preStore.workspace.id}', 'Legacy Project', '["${appOrigin}"]', '[]', ${now});
     INSERT INTO runs (id, project_id, workspace_id, original_goal, goal, goal_revision, scope_revision, coordinator_id, phase, status, approved_persona_ids, candidates, approved, created_at)

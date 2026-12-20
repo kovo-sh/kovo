@@ -70,7 +70,9 @@ test('enabled profiles without usable credentials are rejected with the load fai
   const id = await seedEnabledModelProfile(storage)
   const row = storage.modelProfileRows.find(id)
   assert.ok(row)
-  unlinkSync(join(storage.directory, 'credentials', row.credentialId))
+  const provider = storage.modelProviderRows.find(row.providerId)
+  assert.ok(provider)
+  unlinkSync(join(storage.directory, 'credentials', provider.credentialId))
 
   assert.throws(
     () => resolveRuntimeModelProfiles(storage),

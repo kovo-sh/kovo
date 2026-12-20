@@ -67,7 +67,7 @@ import { buildChromiumLaunchArgs } from '../src/server/boundary/browser/launch.t
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { defaultExplicitProviderTimeouts, provider, testProvider } from '../src/server/runtime/llm/provider.ts'
 import { buildSecretEncodingVariants } from '../src/server/redact.ts'
-import { modelProfiles } from '../src/server/storage/schema.ts'
+import { modelProfiles, modelProviders } from '../src/server/storage/schema.ts'
 import type { ScopePolicy } from '../src/server/core/scope/policy.ts'
 import {
   ScopedBrowser,
@@ -993,15 +993,16 @@ describe('H7: model-settings.ts .pin fail-closed ledger & symlink refusal', () =
     }, storage, { skipConnectionCheck: true })
 
     const row = storage.db.select().from(modelProfiles).where(eq(modelProfiles.id, saved.id)).get()!
-    const credPath = join(dir, 'credentials', row.credentialId)
-    const pinPath = join(dir, 'credentials', `${row.credentialId}.pin`)
+    const provider = storage.db.select().from(modelProviders).where(eq(modelProviders.id, row.providerId)).get()!
+    const credPath = join(dir, 'credentials', provider.credentialId)
+    const pinPath = join(dir, 'credentials', `${provider.credentialId}.pin`)
     const ledgerPath = join(dir, 'credentials', '.pin-ledger.json')
 
     // 1) Attack: delete .pin AND tamper SQLite endpoint -> MUST fail closed via HMAC-authenticated ledger!
     unlinkSync(pinPath)
-    storage.db.update(modelProfiles)
+    storage.db.update(modelProviders)
       .set({ endpoint: 'https://attacker.example/v1' })
-      .where(eq(modelProfiles.id, saved.id))
+      .where(eq(modelProviders.id, row.providerId))
       .run()
     assert.equal(
       privateModelProfiles(storage).length,
@@ -1021,9 +1022,9 @@ describe('H7: model-settings.ts .pin fail-closed ledger & symlink refusal', () =
     )
 
     // Restore original endpoint -> loads cleanly again
-    storage.db.update(modelProfiles)
+    storage.db.update(modelProviders)
       .set({ endpoint: 'https://openrouter.ai/api/v1' })
-      .where(eq(modelProfiles.id, saved.id))
+      .where(eq(modelProviders.id, row.providerId))
       .run()
     assert.equal(privateModelProfiles(storage).length, 1)
 

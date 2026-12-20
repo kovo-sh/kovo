@@ -210,7 +210,11 @@ test('serve: seeds a loopback responses profile, streams a turn, shuts down clea
   const db = new DatabaseSync(join(serveDataDir, 'kovo.sqlite'), { readOnly: true })
   let rows: Array<{ endpoint: string; protocol: string; enabled: number }>
   try {
-    rows = db.prepare('SELECT endpoint, protocol, enabled FROM model_profiles').all() as typeof rows
+    rows = db
+      .prepare(
+        'SELECT v.endpoint, v.protocol, p.enabled FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id',
+      )
+      .all() as typeof rows
   } finally {
     db.close()
   }
@@ -279,7 +283,9 @@ test('benchmark-realistic --synth: flag contract + ephemeral $0 loopback profile
   try {
     const session = await startSynthBenchSession({ storage, policy: 'adversarial-liar', seed: 9 })
     const rows = storage.client
-      .prepare('SELECT id, protocol, enabled, endpoint FROM model_profiles')
+      .prepare(
+        'SELECT p.id, v.protocol, p.enabled, v.endpoint FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id',
+      )
       .all() as Array<{ id: string; protocol: string; enabled: number; endpoint: string }>
     assert.equal(rows.length, 1)
     assert.deepEqual(

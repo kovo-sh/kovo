@@ -1782,8 +1782,10 @@ describe('Tier 1 — Category-Partition & BVA (140 cases)', () => {
       const now = Date.now()
       const wsId = seed.workspace.id
       seed.client.exec(`
-        INSERT INTO model_profiles (id, workspace_id, name, endpoint, model, protocol, credential_id, updated_at)
-          VALUES ('mp-legacy-1', '${wsId}', 'Legacy Profile', 'https://api.example/v1', 'm1', 'responses', 'cred-1', ${now});
+        INSERT INTO model_providers (id, workspace_id, name, endpoint, protocol, credential_id, updated_at)
+          VALUES ('mv-legacy-1', '${wsId}', 'api.example', 'https://api.example/v1', 'responses', 'cred-1', ${now});
+        INSERT INTO model_profiles (id, workspace_id, provider_id, name, model, updated_at)
+          VALUES ('mp-legacy-1', '${wsId}', 'mv-legacy-1', 'Legacy Profile', 'm1', ${now});
         INSERT INTO projects (id, workspace_id, name, seeds, default_scope, created_at)
           VALUES ('proj-legacy-1', '${wsId}', 'Legacy Project', '["http://127.0.0.1:9"]', '[]', ${now});
         INSERT INTO runs (id, project_id, workspace_id, original_goal, goal, goal_revision, scope_revision, coordinator_id, phase, status, approved_persona_ids, candidates, approved, created_at)

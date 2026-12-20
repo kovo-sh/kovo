@@ -11,8 +11,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import type { Stats } from 'node:fs'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { ProviderSettings } from '../../../domain.ts'
+import { runtimeConfigEnv, type ConfigEnv } from '../../core/config/index.ts'
 import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 
 // M-15 credential endpoint pins + HMAC-authenticated pin ledger (filesystem-only; no storage imports).
@@ -333,4 +334,50 @@ export function credentialPathInDir(credDir: string, credentialId: string): stri
   if (!file.isFile() || file.size === 0) throw new Error('The workspace credential is unavailable.')
   accessSync(path, constants.R_OK)
   return path
+}
+
+export const CREDENTIALS_DIR_ENV = 'KOVO_CREDENTIALS_DIR'
+
+export interface ResolvedCredentialsDir {
+  dir: string
+  isOverride: boolean
+}
+
+/**
+ * Resolve the active credentials directory for reading model API keys and pins.
+ *
+ * When `KOVO_CREDENTIALS_DIR` is set, it acts as a strictly read-only host-side
+ * credentials directory override (used by isolated benchmark cells so secrets are
+ * neither copied nor symlinked). M-15 anti-symlink and owner-only permission
+ * checks (mode 0700 or read-only 0500) are enforced identically and never weakened.
+ */
+export function resolveCredentialsDir(
+  directory: string,
+  env: ConfigEnv = runtimeConfigEnv(),
+): ResolvedCredentialsDir {
+  const overrideRaw = env[CREDENTIALS_DIR_ENV]?.trim()
+  if (overrideRaw) {
+    const resolved = resolve(overrideRaw)
+    const st = assertNotSymlinkIfExists(resolved, `${CREDENTIALS_DIR_ENV} credentials directory`)
+    if (!st) {
+      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials directory does not exist.`)
+    }
+    if (!st.isDirectory()) {
+      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials path is not a directory.`)
+    }
+    const modeBits = st.mode & 0o7777
+    if (modeBits !== 0o700 && modeBits !== 0o500) {
+      throw new Error(
+        `The ${CREDENTIALS_DIR_ENV} credentials directory must have owner-only permissions (mode 0700 or 0500).`,
+      )
+    }
+    accessSync(resolved, constants.R_OK | constants.X_OK)
+    return { dir: resolved, isOverride: true }
+  }
+  const dir = kovoCredentialsDir(directory)
+  const st = assertNotSymlinkIfExists(dir, 'credentials directory')
+  if (st && !st.isDirectory()) {
+    throw new Error('The workspace credentials path is not a directory.')
+  }
+  return { dir, isOverride: false }
 }

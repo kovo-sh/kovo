@@ -48,6 +48,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import { COUNTERS_CHECKPOINT_EVENT } from '../src/server/engine/coding-swarm/seam-counters-checkpoint.ts'
 import type { ModelProfileRow } from '../src/server/storage/repos/model-profiles.ts'
+import type { ModelProviderRow } from '../src/server/storage/repos/model-providers.ts'
 import {
   type ChildExit,
   childVerdict,
@@ -328,6 +329,12 @@ type SeedProfile = {
   readonly values: Omit<ModelProfileRow, 'id' | 'workspaceId'>
 }
 
+/** The provider row (endpoint, protocol, key's credential id) a seeded profile references; key health reset. */
+type SeedProvider = {
+  readonly id: string
+  readonly values: Omit<ModelProviderRow, 'id' | 'workspaceId'>
+}
+
 /**
  * Model custody of a live run: the operator store's profile ROWS (never keys) plus the operator `credentials/` dir the
  * scans read keys from in place (`KOVO_CREDENTIALS_DIR`, read-only). `--no-llm` scans need neither.
@@ -337,6 +344,7 @@ type ModelCustody =
   | {
       readonly kind: 'operator_reference'
       readonly credentialsDir: string
+      readonly providers: readonly SeedProvider[]
       readonly profiles: readonly SeedProfile[]
     }
 
@@ -364,8 +372,12 @@ async function operatorModelCustody(dataDir: string, scratchRoot: string): Promi
     const { Store } = await import('../src/server/store.ts')
     const copy = new Store(copyDir, { autoRecover: false })
     let rows: ModelProfileRow[]
+    let providerRows: ModelProviderRow[]
     try {
       rows = copy.modelProfileRows.list({ enabledOnly: true })
+      providerRows = copy.modelProviderRows
+        .list()
+        .filter(provider => rows.some(row => row.providerId === provider.id))
     } finally {
       copy.close()
     }
@@ -374,7 +386,11 @@ async function operatorModelCustody(dataDir: string, scratchRoot: string): Promi
       id,
       values: { ...values, healthState: 'closed' as const, cooldownUntil: null, lastError: null },
     }))
-    return { kind: 'operator_reference', credentialsDir, profiles }
+    const providers = providerRows.map(({ id, workspaceId: _ws, ...values }) => ({
+      id,
+      values: { ...values, keyHealth: 'ok' as const, keyError: null, keyHealthAt: null },
+    }))
+    return { kind: 'operator_reference', credentialsDir, providers, profiles }
   } finally {
     rmSync(copyDir, { recursive: true, force: true })
   }
@@ -387,6 +403,7 @@ async function seedScanStore(custody: ModelCustody, storeDir: string): Promise<v
   const { Store } = await import('../src/server/store.ts')
   const store = new Store(storeDir, { autoRecover: false })
   try {
+    for (const p of custody.providers) store.modelProviderRows.insert(p.id, p.values)
     for (const p of custody.profiles) store.modelProfileRows.insert(p.id, p.values)
   } finally {
     store.close()

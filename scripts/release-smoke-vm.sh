@@ -324,8 +324,10 @@ discover_priority_profile() {
     KEY_FILE="$KOVO_HOST_DATA_DIR/credentials/$cred_id"
     return 0
   done < <(sqlite3 -readonly -separator $'\t' "$db" \
-    "SELECT name, endpoint, model, protocol, credential_id FROM model_profiles
-       WHERE enabled = 1 AND health_state != 'open' ORDER BY priority DESC, updated_at DESC;" \
+    "SELECT p.name, v.endpoint, p.model, v.protocol, v.credential_id
+       FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id
+       WHERE p.enabled = 1 AND p.health_state != 'open' AND v.key_health = 'ok'
+       ORDER BY p.priority DESC, p.updated_at DESC;" \
     2>/dev/null || true)
   return 1
 }

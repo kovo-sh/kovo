@@ -54,8 +54,9 @@ import {
   privateModelProfiles,
   saveModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
+import { removeModelProvider } from '../src/server/runtime/llm/model-providers.ts'
 import { buildSarifLog } from '../src/server/sarif-export.ts'
-import { modelProfiles } from '../src/server/storage/schema.ts'
+import { modelProfiles, modelProviders } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import {
   parseUnifiedDiff,
@@ -735,9 +736,10 @@ describe('medium-severity audit fixes', () => {
       key: secretKey,
     }, storage, { skipConnectionCheck: true })
 
-    // Verify 0600 pin file was written alongside credential file
+    // Verify 0600 pin file was written alongside the provider's credential file
     const row = storage.db.select().from(modelProfiles).where(eq(modelProfiles.id, saved.id)).get()!
-    const pinPath = join(dir, 'credentials', `${row.credentialId}.pin`)
+    const provider = storage.db.select().from(modelProviders).where(eq(modelProviders.id, row.providerId)).get()!
+    const pinPath = join(dir, 'credentials', `${provider.credentialId}.pin`)
     assert.equal(existsSync(pinPath), true, 'expected .pin sidecar file')
     assert.equal(statSync(pinPath).mode & 0o077, 0, '.pin file must be 0600 owner-only')
     const pinData = JSON.parse(readFileSync(pinPath, 'utf8')) as { pinSha256: string }
@@ -808,10 +810,10 @@ describe('medium-severity audit fixes', () => {
     assert.equal(privateModelProfiles(storage).length, 1)
     assert.equal(privateModelProfiles(storage)[0]!.key, secretKey)
 
-    // 5. Direct SQLite endpoint tampering without rotating credential is refused by privateModelProfiles().
-    storage.db.update(modelProfiles)
+    // 5. Direct SQLite provider endpoint tampering without rotating credential is refused by privateModelProfiles().
+    storage.db.update(modelProviders)
       .set({ endpoint: attackerProvider.endpoint })
-      .where(eq(modelProfiles.id, saved.id))
+      .where(eq(modelProviders.id, row.providerId))
       .run()
     assert.equal(
       privateModelProfiles(storage).length,
@@ -829,18 +831,28 @@ describe('medium-severity audit fixes', () => {
       protocol: 'messages',
       key: rotatedKey,
     }, storage, { skipConnectionCheck: true })
-    assert.equal(existsSync(pinPath), false, 'old .pin file must be unlinked on key rotation')
+    // The model moved to a new (attacker endpoint, messages) provider with its own key; the old provider keeps its
+    // key, still pinned to the legit endpoint (its tampered row stays refused).
+    assert.equal(existsSync(pinPath), true, 'the old provider key keeps its own .pin')
     const loadedAfterRotate = privateModelProfiles(storage)
     assert.equal(loadedAfterRotate.length, 1)
     assert.equal(loadedAfterRotate[0]!.key, rotatedKey)
     assert.equal(loadedAfterRotate[0]!.endpoint, attackerProvider.endpoint)
 
-    // Delete cleans up both credential and .pin sidecar
+    // Deleting the model keeps its provider key; removing the now unused provider cleans credential + .pin sidecar
     const newRow = storage.db.select().from(modelProfiles).where(eq(modelProfiles.id, saved.id)).get()!
-    const newPinPath = join(dir, 'credentials', `${newRow.credentialId}.pin`)
+    assert.notEqual(newRow.providerId, row.providerId)
+    const newProvider = storage.db.select().from(modelProviders).where(eq(modelProviders.id, newRow.providerId)).get()!
+    const newPinPath = join(dir, 'credentials', `${newProvider.credentialId}.pin`)
     assert.equal(existsSync(newPinPath), true)
     deleteModelProfile(saved.id, storage)
+    assert.equal(existsSync(newPinPath), true, 'the provider owns the key, not the model')
+    assert.deepEqual(removeModelProvider({ providerId: newRow.providerId }, storage), {
+      kind: 'removed',
+      providerId: newRow.providerId,
+    })
     assert.equal(existsSync(newPinPath), false)
+    assert.equal(existsSync(join(dir, 'credentials', newProvider.credentialId)), false)
   })
 
   test('M-15: legacy profiles without a .pin file keep working and are lazy-pinned on first save', async t => {
@@ -860,7 +872,8 @@ describe('medium-severity audit fixes', () => {
 
     // Simulate a pre-M-15 workspace (like existing ~/guardian-data) by deleting .pin
     const row = storage.db.select().from(modelProfiles).where(eq(modelProfiles.id, saved.id)).get()!
-    const pinPath = join(dir, 'credentials', `${row.credentialId}.pin`)
+    const provider = storage.db.select().from(modelProviders).where(eq(modelProviders.id, row.providerId)).get()!
+    const pinPath = join(dir, 'credentials', `${provider.credentialId}.pin`)
     unlinkSync(pinPath)
     assert.equal(existsSync(pinPath), false)
 

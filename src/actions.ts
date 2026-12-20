@@ -16,11 +16,14 @@ import {
   importProjectSpec,
   labConfigSchema,
   maxProjectSeeds,
+  modelSaveInput,
   newProject,
   newRun,
   personaLoginConfigSchema,
   projectAsset,
-  providerSettingsInput,
+  providerRemoveInput,
+  providerRotateKeyInput,
+  providerSaveInput,
   runCommand,
   shortText,
   updatePersona as updatePersonaSchema,
@@ -45,11 +48,24 @@ export const workspaceData = createServerFn({ method: 'GET' })
 
 export const listModels = createServerFn({ method: 'GET' }).handler(() => modelsRpc.listModels())
 
-export const testModel = createServerFn({ method: 'POST' }).validator(providerSettingsInput)
+export const testModel = createServerFn({ method: 'POST' }).validator(modelSaveInput)
   .handler(({ data }) => modelsRpc.testModel(actionContext(), data))
 
-export const saveModel = createServerFn({ method: 'POST' }).validator(providerSettingsInput)
+export const saveModel = createServerFn({ method: 'POST' }).validator(modelSaveInput)
   .handler(({ data }) => modelsRpc.saveModel(actionContext(), data))
+
+// --- Model providers (one API key per provider, shared by its models) ---
+
+export const listProviders = createServerFn({ method: 'GET' }).handler(() => modelsRpc.listProviders(actionContext()))
+
+export const saveProvider = createServerFn({ method: 'POST' }).validator(providerSaveInput)
+  .handler(({ data }) => modelsRpc.saveProvider(actionContext(), data))
+
+export const rotateProviderKey = createServerFn({ method: 'POST' }).validator(providerRotateKeyInput)
+  .handler(({ data }) => modelsRpc.rotateProviderKey(actionContext(), data))
+
+export const removeProvider = createServerFn({ method: 'POST' }).validator(providerRemoveInput)
+  .handler(({ data }) => modelsRpc.removeProvider(actionContext(), data))
 
 export const toggleModelProfile = createServerFn({ method: 'POST' })
   .validator(z.object({ profileId: id, enabled: z.boolean() }))

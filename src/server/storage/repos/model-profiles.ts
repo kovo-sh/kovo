@@ -1,7 +1,7 @@
 /**
  * Workspace model-profile rows, exposed on the `Store` facade as `store.modelProfileRows`.
- * `runtime/llm/model-settings.ts` owns the profile policy (credentials, pins, health) and reaches
- * the `model_profiles` table only through this repository.
+ * `runtime/llm/model-settings.ts` owns the profile policy (health, pricing) and reaches the `model_profiles` table only
+ * through this repository. Endpoint, protocol and API key live on the referenced provider (`repos/model-providers.ts`).
  */
 import { and, desc, eq } from 'drizzle-orm'
 import { modelProfiles } from '../schema.ts'
@@ -44,6 +44,35 @@ export class ModelProfilesRepository {
       .from(modelProfiles)
       .where(eq(modelProfiles.workspaceId, this.workspaceId))
       .all()
+  }
+
+  /** `(id, name)` of the workspace profiles that use the provider. */
+  listByProvider(providerId: string): Array<{ id: string; name: string }> {
+    return this.db
+      .select({ id: modelProfiles.id, name: modelProfiles.name })
+      .from(modelProfiles)
+      .where(
+        and(
+          eq(modelProfiles.workspaceId, this.workspaceId),
+          eq(modelProfiles.providerId, providerId),
+        ),
+      )
+      .orderBy(desc(modelProfiles.priority), desc(modelProfiles.updatedAt))
+      .all()
+  }
+
+  /** Close the circuit of every model on a provider (its key was just replaced, so old key failures no longer apply). */
+  resetHealthForProvider(providerId: string): void {
+    this.db
+      .update(modelProfiles)
+      .set({ healthState: 'closed', cooldownUntil: null, lastError: null })
+      .where(
+        and(
+          eq(modelProfiles.workspaceId, this.workspaceId),
+          eq(modelProfiles.providerId, providerId),
+        ),
+      )
+      .run()
   }
 
   find(profileId: string): ModelProfileRow | undefined {

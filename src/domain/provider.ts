@@ -240,3 +240,62 @@ export interface PublicModelProfile {
   lastError: string | null
   updatedAt: number
 }
+
+const providerKey = z
+  .string()
+  .trim()
+  .min(8, 'API key must be 8-512 printable ASCII characters.')
+  .max(512)
+  .regex(/^[\x21-\x7e]+$/, 'API key must be 8-512 printable ASCII characters.')
+
+/**
+ * Save-model wire shape that names an existing provider: the endpoint, protocol and key come from the provider, so
+ * none of them may be sent. Strict, so it never overlaps the endpoint + key shape ({@link providerSettingsInput}).
+ */
+export const modelOnProviderInput = providerSettingsFields
+  .omit({ endpoint: true, protocol: true, key: true })
+  .extend({ providerId: id })
+  .strict()
+
+/**
+ * `saveModel` / `testModel` wire schema: either a model on a named provider, or the endpoint + key convenience shape
+ * (the CLI's OpenRouter sign-in and the pre-provider dashboard form), which finds or creates the provider.
+ */
+export const modelSaveInput = z.union([modelOnProviderInput, providerSettingsInput])
+export type ModelSaveInput = z.input<typeof modelSaveInput>
+
+/** Create a provider (key required) or update one (`id`): a new key rotates it for every model on the provider. */
+export const providerSaveInput = z
+  .object({
+    id: id.optional(),
+    name: shortText,
+    endpoint: providerUrl,
+    protocol: z.enum(providerProtocols),
+    key: z.union([z.literal(''), providerKey]).default(''),
+  })
+  .superRefine((val, ctx) => {
+    if (!val.id && !val.key)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['key'],
+        message: 'API key is required when adding a provider.',
+      })
+  })
+export const providerRotateKeyInput = z.object({ providerId: id, key: providerKey })
+export const providerRemoveInput = z.object({ providerId: id })
+
+/** Health of a provider's API key: `rejected` = HTTP 401/403, `no_credit` = HTTP 402. Shared by all its models. */
+export type ProviderKeyHealth =
+  | { readonly state: 'ok' }
+  | { readonly state: 'rejected' | 'no_credit'; readonly error: string; readonly at: number }
+
+export interface PublicModelProvider {
+  id: string
+  name: string
+  endpoint: string
+  protocol: ProviderProtocol
+  keyHealth: ProviderKeyHealth
+  /** The model profiles that use this provider's key (a provider in use cannot be removed). */
+  models: Array<{ id: string; name: string }>
+  updatedAt: number
+}

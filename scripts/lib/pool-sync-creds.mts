@@ -128,7 +128,9 @@ export function assertNotAgyAuthPath(path: string, { home = homedir() } = {}): s
 }
 
 /**
- * Row fields mirrored onto an existing remote profile (a missing row is inserted with every column). The model
+ * Row fields mirrored onto an existing remote profile (a missing row is inserted with every column). The provider
+ * fields (`endpoint`, `protocol`, `credentialId`: the key belongs to the `model_providers` row) are mirrored onto the
+ * remote provider the profile references, matched by provider id, then by credential id. The model
  * shape (context window, output cap, thinking level) and the cost columns are mirrored too, so a remote row left at
  * a stale 32K window / NULL cost is drift in `--check` and converges on `--with-creds`.
  */
@@ -137,10 +139,7 @@ export const MIRRORED_ROW_FIELDS: readonly string[] = Object.freeze([
   'enabled',
   'healthState',
   'cooldownUntil',
-  'credentialId',
-  'endpoint',
   'model',
-  'protocol',
   'contextWindow',
   'maxTokens',
   'thinkingLevel',
@@ -149,13 +148,14 @@ export const MIRRORED_ROW_FIELDS: readonly string[] = Object.freeze([
   'outputCostPerMtok',
 ])
 
-/** Local `model_profiles` select list: camelCase key -> SQLite column. */
+/** Local `model_profiles p JOIN model_providers v` select list: camelCase key -> SQLite column. */
 const PROFILE_COLUMNS = Object.freeze({
-  id: 'id', name: 'name', endpoint: 'endpoint', model: 'model', protocol: 'protocol', credentialId: 'credential_id',
-  priority: 'priority', enabled: 'enabled', contextWindow: 'context_window', maxTokens: 'max_tokens',
-  thinkingLevel: 'thinking_level', roleAffinity: 'role_affinity', inputCostPerMtok: 'input_cost_per_mtok',
-  cachedInputCostPerMtok: 'cached_input_cost_per_mtok', outputCostPerMtok: 'output_cost_per_mtok',
-  healthState: 'health_state', cooldownUntil: 'cooldown_until',
+  id: 'p.id', name: 'p.name', providerId: 'p.provider_id', providerName: 'v.name', endpoint: 'v.endpoint',
+  model: 'p.model', protocol: 'v.protocol', credentialId: 'v.credential_id',
+  priority: 'p.priority', enabled: 'p.enabled', contextWindow: 'p.context_window', maxTokens: 'p.max_tokens',
+  thinkingLevel: 'p.thinking_level', roleAffinity: 'p.role_affinity', inputCostPerMtok: 'p.input_cost_per_mtok',
+  cachedInputCostPerMtok: 'p.cached_input_cost_per_mtok', outputCostPerMtok: 'p.output_cost_per_mtok',
+  healthState: 'p.health_state', cooldownUntil: 'p.cooldown_until',
 }) // prettier-ignore
 
 export type ProfileRow = { id: string; name: string; credentialId: string } & Record<
@@ -251,8 +251,31 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
         let cur =
           rows.find((x: ProfileRow) => x.id === r.id) ??
           rows.find((x: ProfileRow) => x.name === r.name)
+        // The key, endpoint and protocol live on the remote provider row the profile references.
+        const providerOf = () => {
+          const all = storage.modelProviderRows.list()
+          return (
+            all.find((x: ProfileRow) => x.id === r.providerId) ??
+            all.find((x: ProfileRow) => x.credentialId === r.credentialId)
+          )
+        }
+        let prov = providerOf()
+        const providerState = () =>
+          !prov
+            ? 'missing'
+            : prov.endpoint === r.endpoint &&
+                prov.protocol === r.protocol &&
+                prov.credentialId === r.credentialId
+              ? 'ok'
+              : 'drift'
         const rowState = () =>
-          !cur ? 'missing' : fields.every(f => cur[f] === r[f]) ? 'ok' : 'drift'
+          !cur
+            ? 'missing'
+            : providerState() === 'ok' &&
+                cur.providerId === prov.id &&
+                fields.every(f => cur[f] === r[f])
+              ? 'ok'
+              : 'drift'
         const applied = []
         if (mode === 'apply') {
           const before = credState(r.credentialId, p.sha256)
@@ -276,12 +299,42 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
             applied.push('pin')
           }
           if (rowState() !== 'ok') {
-            const mirrored = Object.fromEntries(fields.map(f => [f, r[f]]))
+            const providerColumns = {
+              endpoint: r.endpoint,
+              protocol: r.protocol,
+              credentialId: r.credentialId,
+            }
+            if (!prov) {
+              storage.modelProviderRows.insert(r.providerId, {
+                name: r.providerName,
+                ...providerColumns,
+                updatedAt: Date.now(),
+              })
+            } else if (providerState() !== 'ok') {
+              storage.modelProviderRows.update(prov.id, {
+                ...providerColumns,
+                updatedAt: Date.now(),
+              })
+            }
+            prov = providerOf()
+            const mirrored = {
+              ...Object.fromEntries(fields.map(f => [f, r[f]])),
+              providerId: prov.id,
+            }
             if (cur) storage.modelProfileRows.update(cur.id, { ...mirrored, updatedAt: Date.now() })
             else {
-              const { id, ...columns } = r
+              const {
+                id,
+                providerId: _p,
+                providerName: _n,
+                endpoint: _e,
+                protocol: _pr,
+                credentialId: _c,
+                ...columns
+              } = r
               storage.modelProfileRows.insert(id, {
                 ...columns,
+                providerId: prov.id,
                 lastError: null,
                 updatedAt: Date.now(),
               })
@@ -381,7 +434,10 @@ export function readLocalProfiles(dataDir: string, { home = homedir() } = {}): L
   try {
     const cols = Object.entries(PROFILE_COLUMNS).map(([k, c]) => `${c} AS ${k}`)
     rows = db
-      .prepare(`SELECT ${cols.join(', ')} FROM model_profiles ORDER BY priority DESC, name`)
+      .prepare(
+        `SELECT ${cols.join(', ')} FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id ` +
+          'ORDER BY p.priority DESC, p.name',
+      )
       .all()
   } finally {
     db.close()

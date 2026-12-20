@@ -143,22 +143,34 @@ function seedProjectWithAssetsAndModels(dataDir: string, assetCount = 30, profil
       )
     }
 
+    const insertProvider = db.prepare(`
+      INSERT INTO model_providers (id, workspace_id, name, endpoint, protocol, credential_id, updated_at)
+      VALUES (?, ?, ?, ?, 'responses', ?, ?)
+    `)
     const insertProfile = db.prepare(`
       INSERT INTO model_profiles (
-        id, workspace_id, name, endpoint, model, protocol, credential_id,
+        id, workspace_id, provider_id, name, model,
         priority, enabled, context_window, max_tokens, thinking_level,
         role_affinity, input_cost_per_mtok, cached_input_cost_per_mtok,
         output_cost_per_mtok, health_state, cooldown_until, last_error, updated_at
-      ) VALUES (?, ?, ?, ?, ?, 'responses', ?, ?, 1, 1048576, 16384, 'medium', 'any', 0.15, 0.003, 0.6, 'closed', NULL, NULL, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, 1, 1048576, 16384, 'medium', 'any', 0.15, 0.003, 0.6, 'closed', NULL, NULL, ?)
     `)
     for (let i = 1; i <= profileCount; i += 1) {
+      const providerId = randomUUID()
+      insertProvider.run(
+        providerId,
+        ws.id,
+        `provider-${i}.example`,
+        `https://provider-${i}.example/v1`,
+        `cred-synthetic-${i}`,
+        now - i * 60_000,
+      )
       insertProfile.run(
         randomUUID(),
         ws.id,
+        providerId,
         `Pool Profile ${String(i).padStart(2, '0')}`,
-        `https://provider-${i}.example/v1`,
         `vendor/model-v${i}`,
-        `cred-synthetic-${i}`,
         100 - i,
         now - i * 60_000,
       )
