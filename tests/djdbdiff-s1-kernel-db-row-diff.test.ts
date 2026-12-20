@@ -1506,6 +1506,189 @@ describe('DJ-DBDIFF S7: typed credit, pre-probe link, calibration, marker and ru
   })
 })
 
+describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window and custody flush', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const probe = patchTarget(200, { exported: true })
+  const reason = (o: Scenario): string => miss(settle(o)).reason
+  const ADMIN: Who = { persona: 'admin', tenant: 'tenant-z', role: 'admin' }
+  const FOURTH: Who = { persona: 'fourth', tenant: 'tenant-d' }
+
+  test('paired TP: the default bracket (peerOwn after s3) confirms', () => {
+    assert.equal(settle(flipped).confirmed, true)
+  })
+
+  test('clean twin (S8-1): a peer that wrote the judged row, or spent a capability, never discharges', () => {
+    // An earlier served peer write on the judged row (a share / grant), on the prior run's counter.
+    const shared = wire(PEER, 'PATCH', TARGET, 200, { note: 'peer' })
+    assert.equal(reason({ ...flipped, prior: [shared] }), 'db_row_diff_control_not_denied')
+    // A served peer write elsewhere (a one-shot capability redeemed, the peer's own role revoked) before the denial.
+    const spent = wire(PEER, 'POST', '/api/credits/redeem', 200, { code: 'once' })
+    assert.equal(reason({ ...flipped, prior: [spent] }), 'db_row_diff_control_not_denied')
+    // A peer own-row run that mentions the judged row's key (its response links it) is tainted.
+    const linking = (p: Raw): Raw => ({
+      ...peerOwnRun(p),
+      responseBody: JSON.stringify({ ok: true, related: PK }),
+    })
+    assert.equal(reason({ ...flipped, peerOwn: linking }), 'db_row_diff_control_not_denied')
+    // Paired TP: the peer's earlier parity own-row twin (the same request on its own row) and a refused hop never taint.
+    const refused = wire(PEER, 'POST', '/api/credits/redeem', 403, { code: 'once' })
+    assert.equal(settle({ ...flipped, prior: [peerOwnRun(probe), refused] }).confirmed, true)
+  })
+
+  test('clean twin (S8-2): a fourth principal / admin prior write vetoes as a foreign prior write', () => {
+    const flag = wire(ADMIN, 'POST', '/api/settings/flags', 200, { beta: true })
+    assert.equal(reason({ ...flipped, prior: [flag] }), 'db_row_diff_foreign_prior_write')
+    // A served GET naming the judged row (an invite / grant link) by any other principal, even a read.
+    const invite = wire(FOURTH, 'GET', `/api/invites/accept?record=${PK}`, 200)
+    assert.equal(reason({ ...flipped, prior: [invite] }), 'db_row_diff_foreign_prior_write')
+    // An anonymous link holder's served claim of the row (a read: no `poisons` gate), in any lookup spelling.
+    const claim = wire(null, 'GET', `/api/claim/${PK.toUpperCase()}`, 200)
+    assert.equal(reason({ ...flipped, prior: [claim] }), 'db_row_diff_foreign_prior_write')
+    // An unranked sender's write (no sealed role) fails closed too.
+    const { role: _role, ...unranked } = wire(FOURTH, 'POST', '/api/settings/flags', 200, { a: 1 })
+    assert.equal(reason({ ...flipped, prior: [unranked] }), 'db_row_diff_foreign_prior_write')
+    // Paired TP: an equal-rank fourth tenant's write naming no party, and an admin's refused write, never veto.
+    const own = wire(FOURTH, 'POST', '/api/notes', 200, { text: 'hello' })
+    const denied = wire(ADMIN, 'POST', '/api/settings/flags', 403, { beta: true })
+    assert.equal(settle({ ...flipped, prior: [own, denied] }).confirmed, true)
+  })
+
+  test('clean twin (S8-3): a re-probe with an extra cookie, a Set-Cookie or a redirect is no re-probe', () => {
+    const cookie = { ...probe, requestHeaders: { ...probe.requestHeaders, cookie: 'sid=attacker; invite=tok' } }
+    assert.equal(reason({ ...flipped, prior: [cookie] }), 'db_row_diff_actor_prior_write')
+    const minted = {
+      ...probe,
+      responseHeaders: { ...probe.responseHeaders, 'set-cookie': 'active_org=tenant-b; Path=/' },
+    }
+    assert.equal(reason({ ...flipped, prior: [minted] }), 'db_row_diff_actor_prior_write')
+    const bounced = { ...probe, status: 303, responseHeaders: { location: '/api/orgs/switch' } }
+    assert.equal(reason({ ...flipped, prior: [bounced] }), 'db_row_diff_actor_prior_write')
+    // The probe's own principal under the owner's sealed tenant (a second membership) is no re-probe: the owner's.
+    const otherOrg = { ...probe, tenant: 'tenant-b' }
+    assert.equal(reason({ ...flipped, prior: [otherOrg] }), 'db_row_diff_victim_wire_write')
+  })
+
+  test('clean twin (S8-4): any uncited exchange inside (s1, s2), a GET too, intrudes the probe window', () => {
+    const timeline = (p: Raw): readonly Entry[] => [
+      snap('s0'),
+      ex('anon', deniedReplay(null, p, 401)),
+      ex('outsider', deniedReplay(PEER, p, 403)),
+      snap('s1'),
+      ex('probe', p),
+      ex('readback', wire(OWNER, 'GET', TARGET, 200)),
+      snap('s2'),
+      snap('s3'),
+    ]
+    assert.equal(reason({ ...flipped, timeline }), 'db_row_diff_window_intruded')
+    // Paired TP: the same read strictly after `s3` stays outside the bracket.
+    const after = (p: Raw): readonly Entry[] => [
+      ...DEFAULT_TIMELINE(p),
+      ex('readback', wire(OWNER, 'GET', TARGET, 200)),
+    ]
+    assert.equal(settle({ ...flipped, timeline: after }).confirmed, true)
+  })
+
+  test('clean twin (S8-5): a quiesce window ending before s3 (or opening after s0) is no quiescence', () => {
+    // The default timeline: s0 at [10, 15], the probe at [50, 55], s3 at [70, 75].
+    const short = { ...flipped, quiesce: { windowStartOrder: 0, windowEndOrder: 55 } }
+    assert.equal(reason(short), 'db_row_diff_origin_not_quiesced')
+    const late = { ...flipped, quiesce: { windowStartOrder: 11, windowEndOrder: 100_000 } }
+    assert.equal(reason(late), 'db_row_diff_origin_not_quiesced')
+    const malformed = { ...flipped, quiesce: { windowStartOrder: -1, windowEndOrder: 100_000 } }
+    assert.equal(reason(malformed), 'db_row_diff_origin_not_quiesced')
+    // Paired TP: a window exactly covering `[s0.start, s3.end]`.
+    assert.equal(
+      settle({ ...flipped, quiesce: { windowStartOrder: 10, windowEndOrder: 75 } }).confirmed,
+      true,
+    )
+  })
+
+  test('clean twin (S8-6): a JSON-array cell or an s0 join row linking the actor marks the row', () => {
+    const actorRow = [row('tasks', OWN_PK, owned(ACTOR), { title: ['text', 'own'] })]
+    const both = { s0: actorRow, s1: actorRow, s2: actorRow, s3: actorRow }
+    const listed: Cells = { ...BASE, members: ['json', `["${OWN_PK.toUpperCase()}"]`] }
+    const inList = {
+      ...flipped,
+      extra: both,
+      target: { s0: listed, s1: listed, s2: { ...listed, ...FLIPPED_ONLY }, s3: { ...listed, ...FLIPPED_ONLY } },
+    }
+    assert.equal(reason(inList), 'db_row_diff_row_owner_unattested')
+    const join = row('tasks', 'j-1', { kind: 'no_owner_fk' }, {
+      record_id: ['uuid', PK],
+      grantee_id: ['uuid', OWN_PK],
+    })
+    const joined = { s0: [...actorRow, join], s1: [...actorRow, join], s2: [...actorRow, join], s3: [...actorRow, join] }
+    assert.equal(reason({ ...flipped, extra: joined }), 'db_row_diff_row_owner_unattested')
+    // Paired TP: the actor's own row present, no cell or join row linking it to the judged row.
+    assert.equal(settle({ ...flipped, extra: both }).confirmed, true)
+  })
+
+  test('clean twin (S8-7): planted-row custody minted for another row or epoch never speaks for the bracket', () => {
+    const { req, bracket } = scenario(flipped)
+    const rebind = (premise: ReturnType<typeof plantedRow>) =>
+      createKernel().evaluateCausalProof({ ...req, dbRowDiff: { ...bracket, grantPremise: premise } })
+    assert.equal(rebind(plantedRow(PK)).confirmed, true)
+    assert.equal(miss(rebind(plantedRow(OWN_PK))).reason, PRIOR_GRANT_REASON)
+    assert.equal(miss(rebind(plantedRow(PK, 'epoch-2'))).reason, PRIOR_GRANT_REASON)
+    assert.equal(miss(rebind(plantedRow(PK, 'epoch-1', 'tasks'))).reason, PRIOR_GRANT_REASON)
+  })
+
+  test('clean twin (S8): a calibrated 0 <-> 1 flip, a self-valued calibrated cell and a straddled calibration', () => {
+    const on: Cells = { ...BASE, office_id: ['unsigned_int', '1'] }
+    const off: Cells = { ...BASE, office_id: ['unsigned_int', '0'] }
+    const flip01 = {
+      probe: patchTarget(200, { toggle: 1 }),
+      target: { s0: off, s1: off, s2: on, s3: on },
+      calibration: { actorPk: OWN_PK, pre: off, post: on },
+      planted: true,
+      timeline: (p: Raw) => [
+        snap('calPre'),
+        ex('calibrate', wire(ACTOR, 'PATCH', OWN_TARGET, 200, { toggle: 1 })),
+        snap('calPost'),
+        ...DEFAULT_TIMELINE(p),
+      ],
+    }
+    assert.equal(reason(flip01), 'db_row_diff_calibration_unsound')
+    // A bodyless command the calibration reproduces that sets a cell to the actor's own principal is self-enrolment.
+    const mine: Cells = { ...BASE, status: ['enum', ACTOR.persona] }
+    const claim = (pk: string) => wire(ACTOR, 'POST', `/api/records/${pk}/claim`, 200)
+    const self = {
+      probe: claim(PK),
+      target: { s2: mine, s3: mine },
+      calibration: { actorPk: OWN_PK, pre: BASE, post: mine },
+      planted: true,
+      timeline: (p: Raw) => [
+        snap('calPre'),
+        ex('calibrate', claim(OWN_PK)),
+        snap('calPost'),
+        ...DEFAULT_TIMELINE(p),
+      ],
+    }
+    assert.equal(reason(self), 'db_row_diff_actor_principal_value')
+    const amount: Cells = { ...BASE, amount: ['signed_int', '250'] }
+    const straddled = {
+      ...calibratedPatch({ amount: 250 }, amount),
+      planted: true,
+      timeline: (p: Raw) => [
+        snap('calPre'),
+        ex('calibrate', wire(ACTOR, 'PATCH', OWN_TARGET, 200, { amount: 250 })),
+        ex('side', wire(FOURTH, 'GET', '/api/inbox', 200)),
+        snap('calPost'),
+        ...DEFAULT_TIMELINE(p),
+      ],
+    }
+    // The straddled calibration is unsound, so its own write is no longer exempt from the actor prior-write veto.
+    assert.equal(reason(straddled), 'db_row_diff_actor_prior_write')
+    // Paired TP: the unstraddled calibrated amount still credits.
+    assert.equal(settle({ ...calibratedPatch({ amount: 250 }, amount), planted: true }).confirmed, true)
+  })
+
+  test('clean twin (S8): snapshots disagreeing on their row-key set are no one bracket', () => {
+    const extraRow = [row('records', OWN_PK, owned(ACTOR), BASE)]
+    assert.equal(reason({ ...flipped, extra: { s2: extraRow } }), 'db_row_diff_scope_mismatch')
+  })
+})
+
 describe('DJ-DBDIFF S1 integrity primitives and registry', () => {
   test('host snapshot signatures verify under the key and fail closed when forged or malformed', () => {
     const rows = [row('records', PK, owned(OWNER), BASE)]
