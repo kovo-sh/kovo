@@ -309,7 +309,16 @@ describe('OB R5 clean twins: enclosing-parent binding never buys a confirmation 
 /** A body-addressed clone (`POST /folders/clone`) and its byte-identical anonymous replay, from raw wire body text. */
 const bodyClone = (raw: string): Partial<Slots> => ({
   probe: {
-    ...ex('probe', 30, PROBER, 'POST', `${F}/clone`, 201, { id: PARENT_COPY, docs: [{ id: COPY }] }, {}),
+    ...ex(
+      'probe',
+      30,
+      PROBER,
+      'POST',
+      `${F}/clone`,
+      201,
+      { id: PARENT_COPY, docs: [{ id: COPY }] },
+      {},
+    ),
     requestBody: raw,
   },
   anonDerive: {

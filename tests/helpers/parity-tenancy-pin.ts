@@ -232,7 +232,8 @@ const isOrderStamp = (n: unknown): boolean => typeof n === 'number' && Number.is
 /** A sealed ledger of `containment_edge` entries only (exact keys, host order spans, no refusals / principals). */
 function isContainmentLedger(v: unknown): boolean {
   if (!isPlainObject(v) || !hasExactKeys(v, ['entries', 'refusals', 'principals'])) return false
-  if (!Array.isArray(v.entries) || !Array.isArray(v.refusals) || !Array.isArray(v.principals)) return false
+  if (!Array.isArray(v.entries) || !Array.isArray(v.refusals) || !Array.isArray(v.principals))
+    return false
   if (v.refusals.length > 0 || v.principals.length > 0) return false
   return v.entries.every(e => {
     if (!isPlainObject(e) || !hasExactKeys(e, ['observation', 'anchor'])) return false
