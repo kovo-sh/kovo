@@ -30,8 +30,11 @@ export type PlantingWriteViewerBinding =
   /** A PRG write viewed by its own writer: a validation flash re-render is indistinguishable from a commit. */
   | { readonly kind: 'self_render_unwitnessed'; readonly write: HandlePlantingWrite }
 
-/** Commit shape of a non-read exchange; `null` = refused, or a non-PRG redirect (an auth bounce stored nothing). */
-function commitOf(e: RecordedProveExchange): PlantingWriteCommit | null {
+/**
+ * Commit shape of a non-read exchange; `null` = refused, or a non-PRG redirect (an auth bounce stored nothing). Shared
+ * with the OOB stored-flow create (`prove-oob-escalation.ts`).
+ */
+export function plantingWriteCommitOf(e: RecordedProveExchange): PlantingWriteCommit | null {
   if (isHttp2xx(e.status)) return 'accepted_2xx'
   return exchangeIsPostRedirectGet(e) ? 'post_redirect_get' : null
 }
@@ -49,7 +52,7 @@ export function findHandlePlantingWrites(
   for (const exchange of exchanges.slice(0, priorCount)) {
     if (!exchange.usedHandles.includes(handle) || decodedRequestOf(exchange).isReadOperation)
       continue
-    const commit = commitOf(exchange)
+    const commit = plantingWriteCommitOf(exchange)
     if (commit !== null) writes.push({ exchange, commit })
   }
   return writes
