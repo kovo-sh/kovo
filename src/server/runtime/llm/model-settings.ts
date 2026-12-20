@@ -3,7 +3,7 @@ import type { z } from 'zod'
 import { modelOnProviderInput, providerSettings, providerSettingsInput } from '../../../domain.ts'
 import type { ModelSaveInput, ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
-import { classifyProviderFailure, QuotaExhaustedError, testProvider } from './provider.ts'
+import { classifyProviderFailure, ProviderFailureError, QuotaExhaustedError, testProvider } from './provider.ts'
 import { discoverContextWindow } from './discover-context-window.ts'
 import { decideProfileCooldown } from './failure-policy.ts'
 import { consumeProfileCooldownHandoff } from './provider-stream.ts'
@@ -18,6 +18,7 @@ import {
   openProviderKeyReader,
   planModelProvider,
   recordProviderKeyFailure,
+  recordProviderKeyFailureOn,
   recordProviderKeySuccess,
   removeModelProvider,
   type ModelProviderRef,
@@ -414,11 +415,19 @@ function prepareModelSave(
   return { plan, normalizedInput, settings: providerSettings.parse(normalizedInput) }
 }
 
-async function runConnectionTest(settings: ProviderSettings): Promise<void> {
+async function runConnectionTest(storage: Store, prepared: PreparedModelSave): Promise<void> {
+  const { settings, plan } = prepared
   const digest = hash(settings)
   const attempt = ++latestTestAttempt
   if (lastTest?.digest === digest) lastTest = undefined
-  await testProvider(settings)
+  try {
+    await testProvider(settings)
+  } catch (error) {
+    // A `use` plan tests the provider's stored key: a 401/403/402 is key health, shown on the provider row.
+    if (plan.kind === 'use' && error instanceof ProviderFailureError)
+      recordProviderKeyFailureOn(storage, plan.provider.id, error.kind, error.message)
+    throw error
+  }
   if (attempt === latestTestAttempt) lastTest = { digest, expires: Date.now() + 5 * 60_000 }
 }
 
@@ -437,7 +446,7 @@ export async function checkModelConnection(
 ): Promise<{ ok: true }> {
   const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
   const prepared = prepareModelSave(storage, input, existing, undefined)
-  await runConnectionTest(prepared.settings)
+  await runConnectionTest(storage, prepared)
   if (sameConnection(existing, prepared)) recordProfileSuccess(existing.id, storage)
   return { ok: true as const }
 }
@@ -468,7 +477,7 @@ export async function saveModelProfile(
     (!lastTest || lastTest.expires < Date.now() || lastTest.digest !== hash(settings))
   ) {
     try {
-      await runConnectionTest(settings)
+      await runConnectionTest(storage, prepared)
     } catch (error) {
       // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
       // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
