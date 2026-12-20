@@ -38,7 +38,9 @@ const INSTALL_SH = join(ROOT, 'install', 'install.sh')
 const INSTALL_PS1 = join(ROOT, 'install', 'install.ps1')
 const CLI_PKG = join(ROOT, 'packages', 'cli')
 const NODE_VERSION = /^NODE_VERSION='([^']+)'$/m.exec(readFileSync(INSTALL_SH, 'utf8'))?.[1] ?? ''
-const WALK_MAX = Number(/^IMAGE_WALK_MAX_COMMITS='(\d+)'$/m.exec(readFileSync(INSTALL_SH, 'utf8'))?.[1])
+const WALK_MAX = Number(
+  /^IMAGE_WALK_MAX_COMMITS='(\d+)'$/m.exec(readFileSync(INSTALL_SH, 'utf8'))?.[1],
+)
 const LATEST = '0.0.7'
 const VERSIONS = ['0.0.6', LATEST, '0.0.8-rc.1']
 
@@ -167,7 +169,11 @@ const tag7 = (sha: string) => `sha-${sha.slice(0, 7)}`
 /** A linear first-parent chain, newest first: `images[i]` is what ghcr.io has for commit i. */
 function linear(label: string, images: string[][]): FakeCommit[] {
   const shas = images.map((_, i) => fakeSha(`${label}-${i}`))
-  return images.map((published, i) => ({ sha: shas[i], parents: shas.slice(i + 1, i + 2), images: published }))
+  return images.map((published, i) => ({
+    sha: shas[i],
+    parents: shas.slice(i + 1, i + 2),
+    images: published,
+  }))
 }
 
 function serveGit(
@@ -199,12 +205,16 @@ function serveGit(
     return true
   }
   if (path === '/ghcr/token') {
-    const scope = /^repository:kovo-sh\/(kovo|kovo-worker):pull$/.exec(url.searchParams.get('scope') ?? '')
+    const scope = /^repository:kovo-sh\/(kovo|kovo-worker):pull$/.exec(
+      url.searchParams.get('scope') ?? '',
+    )
     if (scope && url.searchParams.get('service') === 'ghcr.io') json({ token: `anon-${scope[1]}` })
     else json({ errors: [{ code: 'DENIED' }] }, 403)
     return true
   }
-  const manifest = /^\/ghcr\/v2\/kovo-sh\/(kovo|kovo-worker)\/manifests\/sha-([0-9a-f]{7})$/.exec(path)
+  const manifest = /^\/ghcr\/v2\/kovo-sh\/(kovo|kovo-worker)\/manifests\/sha-([0-9a-f]{7})$/.exec(
+    path,
+  )
   if (manifest) {
     const [, image, short] = manifest
     const authorized = req.method === 'HEAD' && req.headers.authorization === `Bearer anon-${image}`
@@ -215,7 +225,11 @@ function serveGit(
   return false
 }
 
-function serve(req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse, base: string) {
+function serve(
+  req: import('node:http').IncomingMessage,
+  res: import('node:http').ServerResponse,
+  base: string,
+) {
   const url = new URL(req.url ?? '/', base)
   const [scope, ...restParts] = url.pathname.split('/').filter(Boolean)
   const mode = modes.get(scope) ?? {}
@@ -419,12 +433,18 @@ describe('install.sh', { skip, concurrency: true }, () => {
       commit: tip,
       server: { kind: 'exact', imageTag: tag7(tip) },
     })
-    assert.equal(readFileSync(join(c.home, '.kovo', 'cli', '.install-ref'), 'utf8').trim(), 'test-branch')
+    assert.equal(
+      readFileSync(join(c.home, '.kovo', 'cli', '.install-ref'), 'utf8').trim(),
+      'test-branch',
+    )
     assert.deepEqual(sourceRequests(c), [`/codeload/kovo-sh/kovo/tar.gz/${tip}`])
     assert.ok(!c.requests().some(r => r.startsWith('/registry/')), c.requests().join('\n'))
     assert.equal(c.npmLog(), '')
     assert.doesNotMatch(res.stderr, /skipped|warning/)
-    assert.match(res.stderr, new RegExp(`installed Kovo CLI \\(test-branch @ ${tip.slice(0, 12)}\\)`))
+    assert.match(
+      res.stderr,
+      new RegExp(`installed Kovo CLI \\(test-branch @ ${tip.slice(0, 12)}\\)`),
+    )
   })
 
   test('KOVO_INSTALL_REF: a tag skips a commit whose worker image is missing and installs the CLI from the published one', async t => {
@@ -469,9 +489,15 @@ describe('install.sh', { skip, concurrency: true }, () => {
       commit: p4,
       server: { kind: 'exact', imageTag: tag7(p4) },
     })
-    assert.match(res.stderr, /skipped 4 newer commits on main whose server images are still building/)
+    assert.match(
+      res.stderr,
+      /skipped 4 newer commits on main whose server images are still building/,
+    )
     assert.deepEqual(sourceRequests(c), [`/codeload/kovo-sh/kovo/tar.gz/${p4}`])
-    assert.ok(!c.requests().some(r => r.includes(tag7(side))), 'never considers the side-branch commit')
+    assert.ok(
+      !c.requests().some(r => r.includes(tag7(side))),
+      'never considers the side-branch commit',
+    )
     assert.ok(!c.requests().some(r => r.includes('/git/ref/tags/')), 'main needs no tag lookup')
     assert.ok(
       c.requests().some(r => r.startsWith(`/github/repos/kovo-sh/kovo/commits?sha=${p3}&`)),
@@ -508,7 +534,9 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.equal(res.status, 1, res.stderr)
     assert.match(
       res.stderr,
-      new RegExp(`error: none of the newest ${WALK_MAX} first-parent commits of main has both ghcr\\.io/kovo-sh/kovo`),
+      new RegExp(
+        `error: none of the newest ${WALK_MAX} first-parent commits of main has both ghcr\\.io/kovo-sh/kovo`,
+      ),
     )
     assert.equal(manifestRequests(c, 'kovo').length, WALK_MAX)
     assert.ok(!c.requests().some(r => r.includes(tag7(log[WALK_MAX].sha))), 'stops at the bound')
@@ -516,7 +544,7 @@ describe('install.sh', { skip, concurrency: true }, () => {
     assert.ok(!existsSync(join(c.home, '.kovo', 'cli')))
   })
 
-  test('KOVO_INSTALL_REF naming no GitHub ref stops with GitHub\'s answer', async t => {
+  test("KOVO_INSTALL_REF naming no GitHub ref stops with GitHub's answer", async t => {
     const c = newCase({ git: { ref: 'main', tag: false, log: linear('x', [BOTH]) } })
     const res = await runInstaller(t, c, { KOVO_INSTALL_REF: 'no-such-branch' })
     assert.equal(res.status, 1, res.stderr)
