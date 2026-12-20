@@ -10,7 +10,8 @@
  *     custody reached the fact, no wire credential atom (header, cookie or query) rode the request.
  *   - DJ-7 S2 asymmetric guest identity ({@link anonIdentityOf}): an arm whose only wire atoms are sealed guest cookies
  *     (broker jar provenance: minted on a guest-only request of the host's round control / closure jar, never on a
- *     persona hop, `hostPersonaBinding: unbound`) is `guest_bound`. It credits ONLY an auth-shaped refusal (wire `401`
+ *     persona hop, `hostPersonaBinding: unbound`) is `guest_bound`. Its header plane may carry the guest `cookie` (plus
+ *     non-credential shaping headers); any other credential header name, attested or on the wire, stays `credentialed`. It credits ONLY an auth-shaped refusal (wire `401`
  *     or a login bounce): a guest session `2xx` / `403` / `404` is `not_refused`. Every success-direction reading keeps
  *     the strict credential-free identity ({@link isCredentialFreeAnon}).
  *   - Refusal: an exact status reading of the caller's {@link AnonRefusalScope}; denied / not-found is the canonical
@@ -32,7 +33,7 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { anonStateRefused, type AnonStateRefusalInput } from './anon-refusal-witness.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from './clean-wire-refusal.ts'
 import { isRefusedExchange } from './canonical-refusal.ts'
-import { credentialHeaderEntries } from './request-credentials.ts'
+import { credentialHeaderEntries, exchangeAuthHeaderPredicate } from './request-credentials.ts'
 import {
   isMethodOverridden,
   sameConcreteTarget,
@@ -102,20 +103,43 @@ export type AnonIdentity = 'credential_free' | 'guest_bound' | 'credentialed'
 
 /** The {@link AnonIdentity} of `a` (see module doc). */
 export function anonIdentityOf(a: AnonReplayArm): AnonIdentity {
+  if (!a.labelledAnon || normStr(a.fingerprint) !== '') return 'credentialed'
   const custody = a.fact.wireAuthCustody
-  if (
-    !a.labelledAnon ||
-    normStr(a.fingerprint) !== '' ||
-    a.fact.hasAuthHeaders ||
-    credentialHeaderEntries(a.fact).length > 0
+  const entries = credentialHeaderEntries(a.fact)
+  if (!a.fact.hasAuthHeaders && entries.length === 0) {
+    if (custody === null || custody.wireCredentialAtoms.length === 0) return 'credential_free'
+  } else if (
+    !cookieOnlyHeaderPlane(a.fact, entries) ||
+    custody === null ||
+    custody.wireCredentialAtoms.length === 0
   )
     return 'credentialed'
-  if (custody === null || custody.wireCredentialAtoms.length === 0) return 'credential_free'
   if (custody.hostPersonaBinding.kind !== 'unbound') return 'credentialed'
   const guest = new Set<string>(custody.guestAtomHmacs ?? [])
   return custody.wireCredentialAtoms.every(x => x.carrier === 'cookie' && guest.has(x.valueHmac))
     ? 'guest_bound'
     : 'credentialed'
+}
+
+const isCookieName = (k: string): boolean => k.trim().toLowerCase() === 'cookie'
+
+/**
+ * DJ-7 S2c: the arm's only principal-credential header (request plane, credential entries and broker attestation alike)
+ * is `cookie`, so its wire cookie atoms decide the identity. Non-credential shaping headers (`origin`, `referer`, an
+ * anti-forgery echo) ride freely; any other credential name, even empty or attested-but-stripped, fails closed.
+ */
+function cookieOnlyHeaderPlane(
+  f: FactExchange,
+  entries: ReadonlyArray<readonly [string, string]>,
+): boolean {
+  const isAuth = exchangeAuthHeaderPredicate(f)
+  const authKeys = Object.keys(f.requestHeaders).filter(isAuth)
+  return (
+    authKeys.length > 0 &&
+    authKeys.every(isCookieName) &&
+    entries.every(([k]) => isCookieName(k)) &&
+    (f.attestedAuthHeaders ?? []).every(k => !isAuth(k) || isCookieName(k))
+  )
 }
 
 /** Wire-attested credential-free anonymous arm (see module doc): never a guest-bound one. */

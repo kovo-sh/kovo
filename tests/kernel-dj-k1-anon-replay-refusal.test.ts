@@ -191,6 +191,89 @@ describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
     assert.equal(anonReplayRefusal(arm(guestFact(401)), AUTH, true).kind, 'not_refused')
   })
 
+  describe('DJ-7 S2c live cookie-only header plane (CSRF-warmed guest request)', () => {
+    const LIVE_HEADERS = {
+      cookie: 'app_session=g1; XSRF-TOKEN=x1',
+      origin: 'http://app.local',
+      referer: 'http://app.local/items',
+      'x-xsrf-token': 'x1',
+    }
+    const LIVE_ATTESTED = ['cookie', 'origin', 'referer', 'x-xsrf-token']
+    const live = (over: Partial<Record<keyof FactExchange, unknown>> = {}) =>
+      guestFact(302, {
+        responseHeaders: { location: '/login?next=/api/docs/7' },
+        hasAuthHeaders: true,
+        attestedAuthHeaders: LIVE_ATTESTED,
+        requestHeaders: LIVE_HEADERS,
+        ...over,
+      })
+
+    it('TP: a guest cookie + shaping headers reads guest_bound and credits a 302 login bounce', () => {
+      const a = arm(live())
+      assert.equal(anonIdentityOf(a), 'guest_bound')
+      assert.equal(isCredentialFreeAnon(a), false)
+      assert.deepEqual(anonReplayRefusal(a, { kind: 'denied_or_not_found' }, false), {
+        kind: 'refused',
+        basis: 'status',
+      })
+      // The guest session is still only credited for an auth-shaped refusal.
+      assert.equal(anonReplayRefusal(arm(live({ status: 403 })), AUTH, false).kind, 'not_refused')
+    })
+
+    it('clean twins: any non-cookie credential header beside the guest cookie stays credentialed', () => {
+      for (const extra of [
+        { authorization: 'Bearer tok' },
+        { authorization: '' },
+        { 'x-api-key': 'k1' },
+      ] as ReadonlyArray<Record<string, string>>) {
+        const a = arm(live({ requestHeaders: { ...LIVE_HEADERS, ...extra } }))
+        assert.equal(anonIdentityOf(a), 'credentialed', JSON.stringify(extra))
+        assert.deepEqual(anonReplayRefusal(a, { kind: 'denied_or_not_found' }, false), {
+          kind: 'not_refused',
+          cause: 'not_credential_free',
+        })
+      }
+      // An attested custom credential header fails closed even when stripped from the request plane.
+      assert.equal(
+        anonIdentityOf(arm(live({ attestedAuthHeaders: ['cookie', 'x-custom-auth'] }))),
+        'credentialed',
+      )
+      assert.equal(
+        anonIdentityOf(
+          arm(
+            live({
+              attestedAuthHeaders: ['cookie', 'x-custom-auth'],
+              requestHeaders: { ...LIVE_HEADERS, 'x-custom-auth': 'c1' },
+            }),
+          ),
+        ),
+        'credentialed',
+      )
+    })
+
+    it('clean twins: a non-guest cookie atom, an empty plane or missing custody never read guest_bound / credential_free', () => {
+      const foreign = guestCustody(
+        [cookie(G1), cookie(G2, 'XSRF-TOKEN'), cookie('c'.repeat(64), 'remember')],
+        [G1, G2],
+      )
+      assert.equal(anonIdentityOf(arm(live({ wireAuthCustody: foreign }))), 'credentialed')
+      assert.equal(anonIdentityOf(arm(live({ requestHeaders: {} }))), 'credentialed')
+      assert.equal(anonIdentityOf(arm(live({ wireAuthCustody: null }))), 'credentialed')
+      assert.equal(anonIdentityOf(arm(live({ wireAuthCustody: custody([]) }))), 'credentialed')
+      const persona = guestCustody([cookie(G1), cookie(G2, 'XSRF-TOKEN')], [G1, G2], {
+        kind: 'persona',
+        personaHandle: 'alice',
+        atomHmacs: [G1],
+      })
+      assert.equal(anonIdentityOf(arm(live({ wireAuthCustody: persona }))), 'credentialed')
+      // A cookie-only plane without the fact builder's auth flag still reads credentialed when custody is absent.
+      assert.equal(
+        anonIdentityOf(arm(live({ hasAuthHeaders: false, wireAuthCustody: null }))),
+        'credentialed',
+      )
+    })
+  })
+
   it('seal: guest HMACs keep only on-wire cookie atoms disjoint from the persona binding; malformed seals []', () => {
     const plane = (c: unknown) => ({ kind: 'projected', custody: c }) as never
     const sealed = (c: unknown) => sealWireAuthCustody(plane(c))?.guestAtomHmacs ?? []
