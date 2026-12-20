@@ -308,7 +308,11 @@ function relHopOf(y: OracleExchangeLike, ctx: ScopeCtx, who: string | null) {
  * only a pending / prior subset): owner-tenant hops are the victim side; the probe and every prober / unattributed hop
  * seed the related set; a third tenant joins it once any of its hops exchanges an identity run with it.
  */
-function unrelatedThirdTenants(x: OracleExchangeLike, ctx: ScopeCtx): Set<string> {
+function unrelatedThirdTenants(
+  x: OracleExchangeLike,
+  ctx: ScopeCtx,
+  skip: ReadonlySet<string>,
+): Set<string> {
   const owner = normStr(ctx.owner),
     own = proberOwnOf(ctx.probe)
   const all = [...new Set([ctx.probe, x, ...ctx.proof, ...ctx.run])]
@@ -316,7 +320,25 @@ function unrelatedThirdTenants(x: OracleExchangeLike, ctx: ScopeCtx): Set<string
     if (y !== ctx.probe && owner && normStr(y.actorTenant) === owner && !own(y)) return []
     return [relHopOf(y, ctx, y === ctx.probe ? null : thirdTenantOf(y, ctx))]
   })
-  return unrelatedThirdPersonas(hops, new Set())
+  return unrelatedThirdPersonas(hops, skip)
+}
+
+/**
+ * The leading route mount `g`, the probe and an owner-tenant proof hop all send at the same positions (`/api/v1`): a
+ * static prefix every request on the mount carries, never an identity run tying a third tenant to the prober. A mount
+ * only the prober side sends (its own tenant slug) is never shared with the victim, so it stays a tie (fail closed).
+ */
+function sharedVictimMount(g: OracleExchangeLike, ctx: ScopeCtx): Set<string> {
+  const owner = normStr(ctx.owner),
+    gs = segsOf(g.path)
+  let n = 0
+  while (n < gs.length && n < ctx.probeSegs.length && gs[n] === ctx.probeSegs[n]) n += 1
+  const mount = gs.slice(0, n)
+  const victim = ctx.proof.filter(y => normStr(y.actorTenant) === owner).map(y => segsOf(y.path))
+  // Segment `i` is skipped only when some victim hop sends the whole mount up to and including it.
+  const shared = (i: number): boolean =>
+    victim.some(v => mount.slice(0, i + 1).every((m, k) => v[k] === m))
+  return new Set(mount.filter((_, i) => shared(i)).map(normStr))
 }
 
 /**
@@ -357,7 +379,7 @@ export function thirdPartyReachOf(
   const json = completeUniqueJson(g, f, ctx.cv)
   if (json === null) return reaches('incomplete_wire')
   if (identityOverlap(g, f, json, ctx)) return reaches('identity_overlap')
-  return unrelatedThirdTenants(g, ctx).has(tenant)
+  return unrelatedThirdTenants(g, ctx, new Set()).has(tenant)
     ? { kind: 'unreaching_safe_read' }
     : reaches('related_tenant')
 }
@@ -411,8 +433,8 @@ export function inertGrantObjectRead(
  * FIX-NESTED-GRANT-OBJECT-READ: a nested grant-object read (`GET /api/v1/roles/4/permissions`, the route ends in a
  * collection segment) stays linked to the proof unless ALL hold: a foreign prober; an attributed owner-tenant or named
  * third-tenant reader (`thirdTenantOf`) that is not the prober's own principal (an anonymous, public-tenant or
- * prober-tenant reader keeps the M5 `thirdPartyReachOf` path; a third tenant clears exactly as its item read
- * `/roles/4` already does, under the same `handsOverValue` and short-id guards); a complete, uniquely-keyed JSON
+ * prober-tenant reader keeps the M5 `thirdPartyReachOf` path; a third tenant clears only when the M5 full-run
+ * relatedness leaves it unrelated to the prober, under the same `handsOverValue` and short-id guards); a complete, uniquely-keyed JSON
  * response (a token may hide past a cut); and no decimal segment
  * of the route (`4`; mount segments included) that is a proof-side or prober-side value: a read
  * naming the prober's own id (`/roles/7/permissions` after the prober's `/me -> {"id": 7}`) keeps the veto. A truncated
@@ -430,14 +452,21 @@ function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx)
     completeUniqueJson(g, f, ctx.cv) === null
   )
     return true
-  // An owner-tenant reader is never prober-like, so `ctx.proberSide` never holds its own ids. A third tenant IS folded
-  // into the prober side: its own route must not link itself, so its side drops `g` alone (every other hop, the same
-  // third tenant's included, stays in: fail closed).
+  // An owner-tenant reader is never prober-like, so `ctx.proberSide` never holds its own ids. A third tenant must also
+  // be unrelated to the prober over the full run (the M5 relatedness `thirdPartyReachOf` applies, minus only the mount
+  // the victim shares: a persona that carried an id the prober carried is related, so its read keeps vetoing). It IS
+  // folded into the prober side: its own route must not link itself, so its side drops `g` alone (every other hop,
+  // the same third tenant's included, stays in).
+  const third = normStr(g.actorTenant) !== owner
+  if (
+    third &&
+    !unrelatedThirdTenants(g, ctx, sharedVictimMount(g, ctx)).has(normStr(g.actorTenant))
+  )
+    return true
   const run = new Set(ctx.run.filter(y => y !== g))
-  const proberSide =
-    normStr(g.actorTenant) === owner
-      ? ctx.proberSide
-      : sideOf([...ctx.proof, ...ctx.proberLike.filter(y => run.has(y))], ctx.cv, [ctx.prober])
+  const proberSide = third
+    ? sideOf([...ctx.proof, ...ctx.proberLike.filter(y => run.has(y))], ctx.cv, [ctx.prober])
+    : ctx.proberSide
   return segsOf(g.path).some(
     s => allDigits(s) && (linked(ctx.proofSide, s) || linked(proberSide, s)),
   )

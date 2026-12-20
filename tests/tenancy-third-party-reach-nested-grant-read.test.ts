@@ -217,6 +217,20 @@ describe('FP controls: every handover, long id, mutation or identity tie still v
     )
   })
 
+  it('FP: a third tenant related to the prober over the run (it carried an id the prober carried) still vetoes', () => {
+    const tie = ex('c_tie', 1, 'admin_c', {
+      path: DOC_PATH,
+      status: 404,
+      ...body({ error: 'not_found' }),
+      factLogSeq: 2,
+    })
+    vetoes('related third-tenant nested read', verdict([tie, permsRead('perms_c', 'admin_c')]))
+    confirms(
+      'clean twin: unrelated third-tenant nested read',
+      verdict([permsRead('perms_c', 'admin_c')]),
+    )
+  })
+
   it('FP: a third-tenant nested read with a cut, duplicate-key or bodiless response fails closed', () => {
     const cut = { responseBody: LARGE_TEXT.slice(0, 65_536) }
     vetoes('third-tenant cut nested read', verdict([permsRead('perms_c_cut', 'admin_c', cut)]))
