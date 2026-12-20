@@ -128,14 +128,16 @@ export interface RenderAuditReport {
   readonly durationMs: number
 }
 
-export function runRenderAudit(root: string, baseline: ArbitraryCapBaseline, strict: boolean, cache: PerFileFindingsCache): RenderAuditReport {
+export function runRenderAudit(
+  root: string, baseline: ArbitraryCapBaseline, strict: boolean, cache: PerFileFindingsCache,
+): RenderAuditReport {
   const started = Date.now()
   const ratchet = runArbitraryCapsCheck(root, baseline, cache)
   const serverDir = join(resolve(root), SCAN_ROOT_REL)
   const files: string[] = []
   collectTsFiles(serverDir, '', files)
-  const hits = files.flatMap(rel => cache.findings('render-blind-spots', `${SCAN_ROOT_REL}/${rel}`, readFileSync(join(serverDir, rel), 'utf8'),
-    (_rel, text) => scanRenderBlindSpotsSource(text, rel)))
+  const hits = files.flatMap(rel => cache.findings('render-blind-spots', `${SCAN_ROOT_REL}/${rel}`,
+    readFileSync(join(serverDir, rel), 'utf8'), (_rel, text) => scanRenderBlindSpotsSource(text, rel)))
   const totals = Object.fromEntries(RENDER_BLIND_SPOT_RULES.map(r => [r, hits.filter(h => h.rule === r).length]))
   const ok = ratchet.ok && (!strict || hits.length === 0)
   return {

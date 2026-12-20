@@ -57,7 +57,14 @@ function run(root: string, store: string, ...args: string[]): Run {
   rmSync(join(root, 'logs'), { recursive: true, force: true })
   const res = spawnSync(
     process.execPath,
-    [join(REPO, 'scripts/run-static-checks.ts'), '--specs', 'specs.tsv', '--log-dir', 'logs', ...args],
+    [
+      join(REPO, 'scripts/run-static-checks.ts'),
+      '--specs',
+      'specs.tsv',
+      '--log-dir',
+      'logs',
+      ...args,
+    ],
     {
       cwd: root,
       encoding: 'utf8',
@@ -70,13 +77,19 @@ function run(root: string, store: string, ...args: string[]): Run {
       timeout: 60_000,
     },
   )
-  const tele = /STATIC_CHECK_CACHE hits=(\d+) misses=(\d+) corrupt=\d+ bypassed=\d+ elapsed_ms=\d+\n/.exec(
-    res.stderr,
-  )
+  const tele =
+    /STATIC_CHECK_CACHE hits=(\d+) misses=(\d+) corrupt=\d+ bypassed=\d+ elapsed_ms=\d+\n/.exec(
+      res.stderr,
+    )
   assert.ok(tele, `no telemetry line:\n${res.stdout}\n${res.stderr}`)
   const log = (i: number): string =>
     readFileSync(join(root, `logs/static-${i}.log`), 'utf8').replace(/\d+ms/g, 'Nms')
-  return { status: res.status, logs: [log(0), log(1)], hits: Number(tele[1]), misses: Number(tele[2]) }
+  return {
+    status: res.status,
+    logs: [log(0), log(1)],
+    hits: Number(tele[1]),
+    misses: Number(tele[2]),
+  }
 }
 
 // Store entries per full run: 4 string-function scans (src/server) + 5 rule scans (4 src/server + 1 scripts) + 4 semantic.
@@ -98,9 +111,16 @@ test('cold, warm and --no-cache reports are byte-identical; a one-file edit miss
   assert.deepEqual([cold.status, cold.logs], [off.status, off.logs])
   assert.deepEqual([warm.status, warm.logs], [off.status, off.logs])
 
-  writeFileSync(join(root, 'src/server/legacy.ts'), 'export const legacyHook = 1\nconst MAX_HOOKS = 4\n')
+  writeFileSync(
+    join(root, 'src/server/legacy.ts'),
+    'export const legacyHook = 1\nconst MAX_HOOKS = 4\n',
+  )
   const edited = run(root, store)
-  assert.deepEqual([edited.hits, edited.misses], [ENTRIES - 3, 3], 'string-functions + rule scan + semantic')
+  assert.deepEqual(
+    [edited.hits, edited.misses],
+    [ENTRIES - 3, 3],
+    'string-functions + rule scan + semantic',
+  )
   assert.match(edited.logs[0], /src\/server\/legacy\.ts:2 \[COUNT-CAP-CONST\]/)
   assert.deepEqual(edited.logs, run(root, store, '--no-cache').logs)
 })
@@ -118,7 +138,11 @@ test("cross-file facts re-key only the files that mention them: a sibling's stri
   assert.deepEqual(retyped.logs, run(root, store, '--no-cache').logs)
 
   // A new tombstone misses only the file whose text mentions it; the warm run still reports the violation.
-  const ratchet = { version: 1, tombstones: [{ identifier: 'legacyHook', reason: 'retired' }], files: {} }
+  const ratchet = {
+    version: 1,
+    tombstones: [{ identifier: 'legacyHook', reason: 'retired' }],
+    files: {},
+  }
   writeFileSync(join(root, 'scripts/semantic-regex-ratchet.json'), JSON.stringify(ratchet))
   const tombstoned = run(root, store)
   assert.deepEqual([tombstoned.hits, tombstoned.misses], [ENTRIES - 1, 1])

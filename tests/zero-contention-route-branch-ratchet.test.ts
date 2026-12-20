@@ -19,6 +19,7 @@ const SHIPPED = [
   'scripts/legacy-oracle-freeze.json',
   'scripts/static-invariants/no-script-bloat.mts',
   'scripts/lib/static-check-spawn-meter.mts',
+  'scripts/static-invariants/static-check-findings-cache.mts',
   `${CP}/oracle-spec-compile.ts`,
 ]
 const TABLES = [

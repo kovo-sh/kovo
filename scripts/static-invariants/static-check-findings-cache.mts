@@ -66,7 +66,11 @@ function usage(sf: ts.SourceFile): { parses: boolean; cached: boolean; typed: bo
     if (ts.isCallExpression(n)) {
       const name = memberName(n.expression)
       if (name === PARSE) out.parses = true
-      if (name === 'findings' && ts.isPropertyAccessExpression(n.expression) && n.arguments.length === 4)
+      if (
+        name === 'findings' &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.arguments.length === 4
+      )
         out.cached = true
     }
     if (ts.isPropertyAccessExpression(n) && n.name.text === TYPED) out.typed = true

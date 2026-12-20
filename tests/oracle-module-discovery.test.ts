@@ -335,6 +335,7 @@ describe('zero-contention wiring', () => {
       'scripts/gen-oracle-module-index.mts',
       'scripts/static-invariants/no-script-bloat.mts',
       'scripts/lib/static-check-spawn-meter.mts',
+      'scripts/static-invariants/static-check-findings-cache.mts',
     ])
     assert.equal(run(ZC_CHECK, ['--root', root]).status, 0)
     writeFileSync(
@@ -364,6 +365,7 @@ describe('zero-contention wiring', () => {
       'scripts/gen-oracle-module-index.mts',
       'scripts/static-invariants/no-script-bloat.mts',
       'scripts/lib/static-check-spawn-meter.mts',
+      'scripts/static-invariants/static-check-findings-cache.mts',
     ])
     const clean = run(ZC_CHECK, ['--root', root, '--json'])
     assert.equal(clean.status, 0, clean.stderr)

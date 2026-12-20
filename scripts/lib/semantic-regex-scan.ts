@@ -15,18 +15,61 @@ export type SemanticInvariantId = SemanticRuleId | 'MONOTONIC-RATCHET' | 'TOMBST
 
 /** Locked semantic lexicon. Extending it is allowed; shrinking it needs a reviewed Contract-change. */
 export const SEMANTIC_LEXICON: readonly string[] = Object.freeze([
-  'admin', 'owner', 'superuser', 'staff', 'member', 'guest', 'role', 'tenant', 'workspace', 'organization',
-  'authorize', 'forbidden', 'unauthorized', 'permission', 'policy', 'ability', 'guard', 'billing', 'wallet',
-  'invoice', 'payout', 'subscription', 'callback', 'locale', 'consent', 'session', 'cookie',
+  'admin',
+  'owner',
+  'superuser',
+  'staff',
+  'member',
+  'guest',
+  'role',
+  'tenant',
+  'workspace',
+  'organization',
+  'authorize',
+  'forbidden',
+  'unauthorized',
+  'permission',
+  'policy',
+  'ability',
+  'guard',
+  'billing',
+  'wallet',
+  'invoice',
+  'payout',
+  'subscription',
+  'callback',
+  'locale',
+  'consent',
+  'session',
+  'cookie',
 ])
 
 /** Incidental English words that merely contain a stem (`remember` ⊃ `member`). Removed before stem search. */
 const INCIDENTAL_WORDS: readonly string[] = Object.freeze([
-  'remember', 'availability', 'probability', 'reliability', 'durability', 'readability', 'stability',
-  'suitability', 'usability', 'variability', 'scalability', 'portability', 'observability', 'guardian', 'parole',
+  'remember',
+  'availability',
+  'probability',
+  'reliability',
+  'durability',
+  'readability',
+  'stability',
+  'suitability',
+  'usability',
+  'variability',
+  'scalability',
+  'portability',
+  'observability',
+  'guardian',
+  'parole',
 ])
 
-export const SYNTACTIC_TAG_KINDS: ReadonlySet<string> = new Set(['rfc', 'wire-grammar', 'canary', 'redaction', 'lexer'])
+export const SYNTACTIC_TAG_KINDS: ReadonlySet<string> = new Set([
+  'rfc',
+  'wire-grammar',
+  'canary',
+  'redaction',
+  'lexer',
+])
 
 /**
  * Exact `src/server`-relative files where a `@syntactic-regex` tag is honoured. Files only — never a directory
@@ -63,17 +106,19 @@ export interface SemanticViolation {
   readonly reason: string
 }
 
-
 // ---------------------------------------------------------------------------------------------------------------
 // Stem extraction
 // ---------------------------------------------------------------------------------------------------------------
 
 /** `\xHH` / `\uHHHH` / `\u{H..}` escapes decoded to the letters they spell (an escape never splits a word). */
 function decodeCharEscapes(source: string): string {
-  return source.replace(/\\(?:x([0-9A-Fa-f]{2})|u\{([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4}))/g, (m, x?: string, ub?: string, u?: string) => {
-    const code = Number.parseInt(x ?? ub ?? u ?? '', 16)
-    return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : m
-  })
+  return source.replace(
+    /\\(?:x([0-9A-Fa-f]{2})|u\{([0-9A-Fa-f]{1,6})\}|u([0-9A-Fa-f]{4}))/g,
+    (m, x?: string, ub?: string, u?: string) => {
+      const code = Number.parseInt(x ?? ub ?? u ?? '', 16)
+      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : m
+    },
+  )
 }
 
 /**
@@ -85,7 +130,9 @@ function decodeCharEscapes(source: string): string {
 function normalizeRegexSource(source: string): string {
   return decodeCharEscapes(source)
     .replace(/\\[bBdDsSwWnrtfv]/g, ' ')
-    .replace(/\[([A-Za-z]+)\]/g, (m, letters: string) => (new Set(letters.toLowerCase()).size === 1 ? letters[0]! : m))
+    .replace(/\[([A-Za-z]+)\]/g, (m, letters: string) =>
+      new Set(letters.toLowerCase()).size === 1 ? letters[0]! : m,
+    )
     .replace(/\(\?(?:[:=!]|<[=!]|<[A-Za-z_]\w*>)?/g, '')
     .replace(/[()]/g, '')
     .replace(/\\(.)/g, '$1')
@@ -94,16 +141,21 @@ function normalizeRegexSource(source: string): string {
 /** Distinct lexicon stems carried by free text (camelCase / snake / kebab split, case-insensitive substring per word). */
 export function semanticStems(text: string): string[] {
   const found = new Set<string>()
-  const words = text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/)
+  const words = text
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z]+/)
   for (let word of words) {
     if (word.length < 4) continue
-    for (const incidental of INCIDENTAL_WORDS) if (word.includes(incidental)) word = word.split(incidental).join(' ')
+    for (const incidental of INCIDENTAL_WORDS)
+      if (word.includes(incidental)) word = word.split(incidental).join(' ')
     for (const stem of SEMANTIC_LEXICON) if (word.includes(stem)) found.add(stem)
   }
   return [...found].sort()
 }
 
-export const regexSemanticStems = (source: string): string[] => semanticStems(normalizeRegexSource(source))
+export const regexSemanticStems = (source: string): string[] =>
+  semanticStems(normalizeRegexSource(source))
 
 // ---------------------------------------------------------------------------------------------------------------
 // AST scan
@@ -126,14 +178,26 @@ function syntacticTagOf(lines: readonly string[], line0: number): string | null 
 }
 
 /** `RegExp`, `globalThis.RegExp` (any parens / casts), or a same-file `const` alias of either (bounded depth). */
-function isRegExpCallee(expr: ts.Expression, consts: ReadonlyMap<string, ts.Expression>, depth = 0): boolean {
+function isRegExpCallee(
+  expr: ts.Expression,
+  consts: ReadonlyMap<string, ts.Expression>,
+  depth = 0,
+): boolean {
   const e = unwrapExpression(expr)
   if (ts.isIdentifier(e)) {
     if (e.text === 'RegExp') return true
     const init = consts.get(e.text)
-    return init !== undefined && depth < MAX_CONST_RESOLVE_DEPTH && isRegExpCallee(init, consts, depth + 1)
+    return (
+      init !== undefined &&
+      depth < MAX_CONST_RESOLVE_DEPTH &&
+      isRegExpCallee(init, consts, depth + 1)
+    )
   }
-  return ts.isPropertyAccessExpression(e) && e.name.text === 'RegExp' && ts.isIdentifier(unwrapExpression(e.expression))
+  return (
+    ts.isPropertyAccessExpression(e) &&
+    e.name.text === 'RegExp' &&
+    ts.isIdentifier(unwrapExpression(e.expression))
+  )
 }
 
 function stringLikeText(node: ts.Node): string | null {
@@ -142,11 +206,25 @@ function stringLikeText(node: ts.Node): string | null {
 }
 
 /** Collects every string fragment reachable from `node`, following same-file `const` initializers (bounded). */
-function collectPatternText(node: ts.Node, consts: ReadonlyMap<string, ts.Expression>, depth: number, out: string[]): void {
+function collectPatternText(
+  node: ts.Node,
+  consts: ReadonlyMap<string, ts.Expression>,
+  depth: number,
+  out: string[],
+): void {
   const s = stringLikeText(node)
-  if (s !== null) { out.push(s); return }
-  if (ts.isRegularExpressionLiteral(node)) { out.push(node.text); return }
-  if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) { out.push(node.text); return }
+  if (s !== null) {
+    out.push(s)
+    return
+  }
+  if (ts.isRegularExpressionLiteral(node)) {
+    out.push(node.text)
+    return
+  }
+  if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+    out.push(node.text)
+    return
+  }
   if (ts.isIdentifier(node)) {
     const init = consts.get(node.text)
     if (init && depth < MAX_CONST_RESOLVE_DEPTH) collectPatternText(init, consts, depth + 1, out)
@@ -165,7 +243,8 @@ function collectConsts(sf: ts.SourceFile): Map<string, ts.Expression> {
   const visit = (node: ts.Node): void => {
     if (ts.isVariableDeclarationList(node) && (node.flags & ts.NodeFlags.Const) !== 0) {
       for (const decl of node.declarations) {
-        if (ts.isIdentifier(decl.name) && decl.initializer && !consts.has(decl.name.text)) consts.set(decl.name.text, decl.initializer)
+        if (ts.isIdentifier(decl.name) && decl.initializer && !consts.has(decl.name.text))
+          consts.set(decl.name.text, decl.initializer)
       }
     }
     ts.forEachChild(node, visit)
@@ -180,7 +259,8 @@ const NON_IDENT_CHUNK_RE = /[^A-Za-z0-9_$]+/
 const UPPER_SNAKE_KEY_RE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/
 
 function propertyKeyText(name: ts.PropertyName): string | null {
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) return name.text
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name))
+    return name.text
   if (ts.isComputedPropertyName(name)) return stringLikeText(name.expression)
   return null
 }
@@ -191,7 +271,9 @@ function wordlistStrings(node: ts.Node): string[] | null {
     const strings: string[] = []
     for (const el of node.elements) {
       // `new Map([['admin', 1], ...])` entries: the key string counts as a word.
-      const s = stringLikeText(ts.isArrayLiteralExpression(el) && el.elements.length > 0 ? el.elements[0]! : el)
+      const s = stringLikeText(
+        ts.isArrayLiteralExpression(el) && el.elements.length > 0 ? el.elements[0]! : el,
+      )
       if (s !== null) strings.push(s)
     }
     return strings.length >= MIN_WORDLIST_STRINGS ? strings : null
@@ -206,7 +288,11 @@ function wordlistStrings(node: ts.Node): string[] | null {
     }
     return keys.length >= MIN_WORDLIST_STRINGS ? keys : null
   }
-  if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'split') {
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    node.expression.name.text === 'split'
+  ) {
     const s = stringLikeText(node.expression.expression)
     if (s === null) return null
     const parts = s.split(NON_IDENT_CHUNK_RE).filter(Boolean)
@@ -225,9 +311,13 @@ function exportedSourceText(
   consts: ReadonlyMap<string, ts.Expression>,
 ): string | null {
   const exported = node.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword) === true
-  if (!exported || (node.declarationList.flags & ts.NodeFlags.Const) === 0 || !decl.initializer) return null
+  if (!exported || (node.declarationList.flags & ts.NodeFlags.Const) === 0 || !decl.initializer)
+    return null
   const init = unwrapExpression(decl.initializer)
-  const stringLike = ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init) || ts.isTemplateExpression(init)
+  const stringLike =
+    ts.isStringLiteral(init) ||
+    ts.isNoSubstitutionTemplateLiteral(init) ||
+    ts.isTemplateExpression(init)
   if (!stringLike && !ts.isBinaryExpression(init)) return null
   const parts: string[] = []
   collectPatternText(init, consts, 0, parts)
@@ -242,28 +332,41 @@ export interface ScanOptions {
 }
 
 /** Rule-1/rule-2 hits and tombstone violations for one source file. */
-export function scanSemanticSource(source: string, opts: ScanOptions): { hits: SemanticViolation[]; tombstones: SemanticViolation[] } {
+export function scanSemanticSource(
+  source: string,
+  opts: ScanOptions,
+): { hits: SemanticViolation[]; tombstones: SemanticViolation[] } {
   const { rel } = opts
   // No parent links needed (`getStart(sf)` is parent-free): ~40% faster parse keeps the gate under 1.5s.
   const sf = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS)
   const lines = source.split('\n')
   const allowlisted = isSyntacticAllowlisted(rel)
   // Per-node tombstone lookups only for files whose raw text mentions a retired identifier at all.
-  const tombstoneIds = new Map((opts.tombstones ?? []).filter(t => source.includes(t.identifier)).map(t => [t.identifier, t.reason]))
+  const tombstoneIds = new Map(
+    (opts.tombstones ?? [])
+      .filter(t => source.includes(t.identifier))
+      .map(t => [t.identifier, t.reason]),
+  )
   let consts: Map<string, ts.Expression> | null = null
   const hits: SemanticViolation[] = []
   const tombstones: SemanticViolation[] = []
 
   const lineOf = (node: ts.Node): number => sf.getLineAndCharacterOfPosition(node.getStart(sf)).line
-  const report = (invariant: SemanticRuleId, node: ts.Node, stems: string[], what: string): void => {
+  const report = (
+    invariant: SemanticRuleId,
+    node: ts.Node,
+    stems: string[],
+    what: string,
+  ): void => {
     const line0 = lineOf(node)
     const tag = syntacticTagOf(lines, line0)
     if (tag !== null && SYNTACTIC_TAG_KINDS.has(tag) && allowlisted) return
-    const tagNote = tag === null
-      ? ''
-      : !SYNTACTIC_TAG_KINDS.has(tag)
-        ? ` (tag '@syntactic-regex: ${tag}' is not a recognised kind)`
-        : ' (@syntactic-regex tags are honoured only in allowlisted codec / redaction / lexer files)'
+    const tagNote =
+      tag === null
+        ? ''
+        : !SYNTACTIC_TAG_KINDS.has(tag)
+          ? ` (tag '@syntactic-regex: ${tag}' is not a recognised kind)`
+          : ' (@syntactic-regex tags are honoured only in allowlisted codec / redaction / lexer files)'
     hits.push({
       invariant,
       file: rel,
@@ -278,30 +381,42 @@ export function scanSemanticSource(source: string, opts: ScanOptions): { hits: S
       const body = node.text.slice(1, node.text.lastIndexOf('/'))
       const stems = regexSemanticStems(body)
       if (stems.length >= MIN_REGEX_STEMS) report('NO-SEMANTIC-REGEX', node, stems, 'regex literal')
-    } else if ((ts.isNewExpression(node) || ts.isCallExpression(node)) && isRegExpCallee(node.expression, (consts ??= collectConsts(sf)))) {
+    } else if (
+      (ts.isNewExpression(node) || ts.isCallExpression(node)) &&
+      isRegExpCallee(node.expression, (consts ??= collectConsts(sf)))
+    ) {
       const arg = node.arguments?.[0]
       if (arg) {
         const parts: string[] = []
         collectPatternText(arg, consts, 0, parts)
         const stems = regexSemanticStems(parts.join(' '))
-        if (stems.length >= MIN_REGEX_STEMS) report('NO-SEMANTIC-REGEX', node, stems, 'RegExp(...) construction')
+        if (stems.length >= MIN_REGEX_STEMS)
+          report('NO-SEMANTIC-REGEX', node, stems, 'RegExp(...) construction')
       }
     } else if (ts.isVariableStatement(node)) {
       // An exported regex-source string (`export const X = 'admin|owner'`) launders a pattern across files.
       for (const decl of node.declarationList.declarations) {
         const text = exportedSourceText(node, decl, (consts ??= collectConsts(sf)))
         const stems = text === null ? [] : regexSemanticStems(text)
-        if (stems.length >= MIN_REGEX_STEMS) report('NO-SEMANTIC-REGEX', decl, stems, 'exported regex-source string')
+        if (stems.length >= MIN_REGEX_STEMS)
+          report('NO-SEMANTIC-REGEX', decl, stems, 'exported regex-source string')
       }
     } else {
       const words = wordlistStrings(node)
       if (words !== null) {
         const stems = semanticStems(words.join(' '))
-        if (stems.length >= MIN_WORDLIST_STEMS) report('NO-SEMANTIC-WORDLIST-MATCHER', node, stems, `string word list (${words.length} entries)`)
+        if (stems.length >= MIN_WORDLIST_STEMS)
+          report(
+            'NO-SEMANTIC-WORDLIST-MATCHER',
+            node,
+            stems,
+            `string word list (${words.length} entries)`,
+          )
       }
     }
     if (tombstoneIds.size > 0) {
-      const text = ts.isIdentifier(node) || ts.isPrivateIdentifier(node) ? node.text : stringLikeText(node)
+      const text =
+        ts.isIdentifier(node) || ts.isPrivateIdentifier(node) ? node.text : stringLikeText(node)
       const reason = text === null ? undefined : tombstoneIds.get(text.replace(/^#/, ''))
       if (reason !== undefined) {
         tombstones.push({
