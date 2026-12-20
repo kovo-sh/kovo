@@ -93,7 +93,8 @@ describe('landed-write rejection on a cross-tenant tenancy claim', () => {
         after,
       ],
       mintKinds: ['victimCanary', 'mutationCanary'],
-      browserRoleTags: [], boundParams: [],
+      browserRoleTags: [],
+      boundParams: [],
       console: [],
       scrub,
     }
@@ -123,7 +124,14 @@ describe('a rejection names its reason and stage as structured fields (no per-re
   const outcomeOf = (oracle: string, result: RejectedRoundResult, mintKinds: string[]) =>
     rejectedProofOutcome({
       round: 1,
-      round1: { exchanges: [setup, probe], mintKinds, browserRoleTags: [], boundParams: [], console: [], scrub },
+      round1: {
+        exchanges: [setup, probe],
+        mintKinds,
+        browserRoleTags: [],
+        boundParams: [],
+        console: [],
+        scrub,
+      },
       input: { oracle, script: '' },
       result,
       notes: new Map(),

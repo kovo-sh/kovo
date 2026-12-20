@@ -244,7 +244,8 @@ describe('ASJ sign-off fix 4: rejection-DX and example bugs', () => {
       assert.ok(!facts.includes(`${oracle} needs`), facts)
       assert.ok(!facts.includes(`${contract.mode} needs`), facts)
       for (const [sibling] of PROTOCOL_STATE_CONTRACTS)
-        if (sibling !== oracle) assert.ok(facts.includes(`${sibling} needs`), `${oracle}: ${sibling}`)
+        if (sibling !== oracle)
+          assert.ok(facts.includes(`${sibling} needs`), `${oracle}: ${sibling}`)
     }
   })
 
@@ -261,16 +262,29 @@ describe('ASJ sign-off fix 4: rejection-DX and example bugs', () => {
       roleSlotArmOf('controls'),
       'kovo.bind({ controls: [await user.fetch(url, init), await user.fetch(url, init)] })',
     )
-    assert.equal(roleSlotArmOf('wrongFactor'), 'kovo.bind({ wrongFactor: await user.fetch(url, init) })')
+    assert.equal(
+      roleSlotArmOf('wrongFactor'),
+      'kovo.bind({ wrongFactor: await user.fetch(url, init) })',
+    )
   })
 
   it('an in-script kovo.bind({ params }) settlement param is not flagged missing', () => {
     const paramGaps = (boundParams: readonly string[]) =>
       rejectedProofOutcome({
         round: 1,
-        round1: { exchanges: [], mintKinds: [], browserRoleTags: [], boundParams, console: [], scrub: t => t },
+        round1: {
+          exchanges: [],
+          mintKinds: [],
+          browserRoleTags: [],
+          boundParams,
+          console: [],
+          scrub: t => t,
+        },
         input: { oracle: 'cross_tenant_write', mode: 'secondary_fk_write', script: '' },
-        result: { reasonCode: 'missing_fk_leaf_path', failedStage: 'host' } as unknown as RejectedRoundResult,
+        result: {
+          reasonCode: 'missing_fk_leaf_path',
+          failedStage: 'host',
+        } as unknown as RejectedRoundResult,
         notes: new Map(),
         onCounter: undefined,
         detail: [],

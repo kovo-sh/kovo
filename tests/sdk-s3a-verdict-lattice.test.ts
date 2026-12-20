@@ -62,7 +62,8 @@ describe('reject lattice classes of rejected prove outcomes', () => {
     const record = {
       exchanges: [ex],
       mintKinds: [],
-      browserRoleTags: [], boundParams: [],
+      browserRoleTags: [],
+      boundParams: [],
       console: [],
       scrub: (t: string) => t,
     }
