@@ -497,3 +497,25 @@ describe('P0 fix-forward parity pin r305-pgi-w111-handle-flow-key-only-value-cod
     assert.equal(kind(pinFlow(pin, upper)), 'issued_handle')
   })
 })
+
+describe('Independent review pin r305-pgi-w111-handle-flow-key-only-header-code-review-fp on the cone', () => {
+  const ID = 'r305-pgi-w111-handle-flow-key-only-header-code-review-fp'
+
+  it('a non-handle-shaped code served only as a response header value and redeemed as a JSON key vetoes', () => {
+    const pin = readPin(ID)
+    assert.equal(pin.expected.confirmed, false)
+    const settings = pin.exchanges.find(x => x.id === 'settings')!
+    const code = settings.responseHeaders['x-invite-code']!
+    assert.ok(!settings.body.includes(code))
+    const v = pinFlow(pin)
+    assert.equal(
+      v.kind === 'veto' && v.veto.kind === 'issued_handle'
+        ? `${v.veto.issuer}>${v.veto.hop}:${v.veto.token.token}`
+        : kind(v),
+      `settings>carrier:${code}`,
+    )
+    // Non-vacuous: the header never served clears.
+    const quiet = editing('settings', { responseHeaders: { 'content-type': 'application/json' } })
+    assert.equal(kind(pinFlow(pin, quiet)), 'clear')
+  })
+})
