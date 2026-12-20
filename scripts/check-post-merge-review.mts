@@ -3,7 +3,9 @@
  * check-post-merge-review — backstop over the post-merge Opus review ledger (scripts/lib/post-merge-review.mts).
  *
  *   node scripts/check-post-merge-review.mts --list-open [--json]       open findings (deferred P0s marked with their
- *                                                                       ticket), review errors, pending reviews
+ *                                                                       ticket), review errors (REPLAY_STOPPED: auto-
+ *                                                                       replay stopped on a repeated failure signature,
+ *                                                                       needs an owner), pending reviews
  *   node scripts/check-post-merge-review.mts --fail-on-open [--json]    exit 1 while any P0 is `open`, any range's
  *                                                                       latest outcome is review_error, any review is
  *                                                                       still pending, or the ledger has an unparsable
@@ -66,6 +68,7 @@ import {
   reviewLogPath,
 } from './lib/post-merge-review-ledger.mts'
 import type { ReviewSpawnFailure } from './lib/post-merge-review-spawn.mts'
+import { replayStopNote, replayStops } from './lib/post-merge-review-replay-stop.mts'
 import { foldReviewStates } from './lib/post-merge-review-state.mts'
 import { recordOrphanedReviews } from './lib/post-merge-review-writer.mts'
 import {
@@ -176,6 +179,9 @@ export function scanLedger(file: string, read = readLedger(file)) {
   open.sort((a, b) => a.severity.localeCompare(b.severity))
   const openP0 = open.filter(isOpenP0)
   const reviewErrors = reviewBlindness(records).errored
+  // Errored ranges auto-replay stopped on a repeated failure signature: still blocking, they need an owner.
+  const stops = replayStops(records)
+  const replayStopped = reviewErrors.flatMap(r => stops.get(r.reviewId) ?? [])
   const pending = reviews.filter(r => r.state === 'pending')
   return {
     ok: openP0.length === 0 && malformed === 0 && reviewErrors.length === 0 && pending.length === 0,
@@ -186,6 +192,7 @@ export function scanLedger(file: string, read = readLedger(file)) {
     open: open.map(withDeferral),
     closedCount: findings.filter(f => f.status === 'closed').length,
     reviewErrors,
+    replayStopped,
     pending,
   }
 }
@@ -542,6 +549,7 @@ export async function main(
         `REVIEW_ERROR ${r.reviewId} ${r.base.slice(0, 8)}..${r.head.slice(0, 8)} ` +
           `class=${r.errorClass}: ${r.reason}`,
       )
+    for (const s of scan.replayStopped) out(`REPLAY_STOPPED ${s.reviewId} ${replayStopNote(s)}`)
     for (const r of scan.pending) out(`PENDING ${r.reviewId} started ${r.startedAt ?? '-'}`)
     if (snap) {
       const w = snap.snapshotPendingWait

@@ -21,6 +21,8 @@ import { withFileLockSync } from './file-lock.mts'
 import { R305_GEMINI_SPILLOVER_OPUS_RETRY_MS } from './opus-quota-outage.mts'
 
 export type OutageLane = 'proxy' | 'reviewer'
+/** Reason prefix of a review whose reviewer routes answered a typed quota outage (replayable, never review_failed). */
+export const REVIEWER_OUTAGE_REASON = 'reviewer_outage'
 const FILE: Readonly<Record<OutageLane, string>> = {
   proxy: 'review-proxy-outage.json',
   reviewer: 'reviewer-outage.json',
