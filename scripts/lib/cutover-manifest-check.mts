@@ -16,7 +16,8 @@
  * `production_caller` (brief manifests only, never DAG `requires`): `file` exports `export` AND >= 1 non-test file
  * matching `callerGlob` (default `src/**\/*.ts`) imports it and references it (scripts/lib/deliverable-production-caller.mts).
  * `member_caller` (brief manifests only): `container` in `file` declares `name` AND >= 1 non-test `callerGlob` file reads
- * the member through an AST property access (`x.name`, `x?.name`, `x['name']`, `{ name } = x`).
+ * the member through an AST property access (`x.name`, `x?.name`, `x['name']`, `{ name } = x`) whose receiver is bound
+ * to `container` imported from `file` (unresolvable receivers fail closed).
  * Fail closed: a `member` / `call_signature` rule whose anchor (file + container) is gone, or a `call_pattern` glob that
  * matches zero source files, fails as DELIVERABLE_ANCHOR_MISSING — assert a whole-file deletion with `kind: "file"`.
  */
