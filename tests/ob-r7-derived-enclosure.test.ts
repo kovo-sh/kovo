@@ -1,13 +1,13 @@
 /**
- * OB R7-2 `tenancy_canary` derived_copy: same-response lossless JSON enclosure @kernel.
+ * R3-05 P0 db80fca2dc81 (`tenancy_canary` derived_copy): a same-response enclosure never binds a parent clone @kernel.
  *
- * principal_b writes the seed onto the media record O_b of its own item P_b with `PATCH /api/items/<P_b>/media`; the
- * one response encloses O_b inside P_b (`{id: P_b, media: {id: O_b, metadata: {description: <seed>}}}`). principal_a
- * clones the whole item P_b (the derivation never names O_b) and reads the seed back off its own media copy O_a. The
- * sealed ledger records the anchor only as principal_b's `owner_create` (no `containment_edge`: one exchange), so the
- * derivation binds through the parent the anchor's own response encloses O_b in. Clean twins: no `owner_create`, a
- * duplicate-key response, O_b reached across an array, an unenclosed sibling parent, a public or short-decimal parent,
- * two enclosing candidates, a canary in two leaves, a parent principal_a already saw served, and a served parent read.
+ * principal_b writes the seed onto media record O_b with `PATCH /api/items/<P_b>/media`; the one response encloses O_b
+ * inside P_b (`{id: P_b, media: {id: O_b, metadata: {description: <seed>}}}`). principal_a clones P_b and reads the seed
+ * back off its own media copy O_a. The enclosure only says O_b sits in P_b: it never attests P_b as principal_b's
+ * private record. Clean twin: P_b is principal_a's own container (created outside the transcript) that accepts any
+ * member's media, so cloning it is authorized; principal_a's only P_b "control" is a role-gated other-route refusal.
+ * Only the sealed ledger's owner chain (OB R5 `containment_edge`: P_b freshly minted by principal_b's own create and
+ * carried into the anchor's request target) binds a parent clone; the same round with that chain still confirms.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -86,6 +86,7 @@ const setupOf = (parent: string, body: unknown = seeded(parent), raw?: string) =
   )
 type Slots = Record<string, TenancyCanaryExchange>
 const slotsOf = (parent: string): Slots => ({
+  mint: ex('mint', 5, OWNER, 'POST', I, 201, { id: parent, title: 'notes' }, { title: 'notes' }),
   setup: setupOf(parent),
   base: ex('base', 20, PROBER, 'GET', I, 200, [{ id: 'itm_a1', title: 'mine' }]),
   probe: ex(
@@ -128,8 +129,34 @@ const ownerCreate = (create: string, owner = OWNER_KEY): BindingLedgerEntry => (
   observation: { kind: 'owner_create', owner, create },
   anchor: { exchangeId: create, sentOrder: 3, doneOrder: 4 },
 })
-/** The live ledger producer's claim for a credentialed owner PATCH: one `owner_create`, no containment edge. */
+/** An anchor sealed only as principal_b's `owner_create` (no containment edge: P_b's create is not in the round). */
 const LEDGER = ledgerOf([ownerCreate('setup')])
+/** OB R5: principal_b's create mints P_b, its id rides the anchor's target, and the ledger seals the containment. */
+const ATTESTED = ledgerOf([
+  ownerCreate('mint'),
+  ownerCreate('setup'),
+  {
+    observation: {
+      kind: 'id_lineage',
+      owner: OWNER_KEY,
+      value: PARENT,
+      mintedIn: 'mint',
+      carriedBy: 'setup',
+      planes: ['target'],
+    },
+    anchor: { exchangeId: 'setup', sentOrder: 3, doneOrder: 4 },
+  },
+  {
+    observation: {
+      kind: 'containment_edge',
+      owner: OWNER_KEY,
+      container: 'mint',
+      containerId: PARENT,
+      child: 'setup',
+    },
+    anchor: { exchangeId: 'setup', sentOrder: 3, doneOrder: 4 },
+  },
+])
 
 function input(
   o: {
@@ -172,117 +199,44 @@ const verdict = (i: TenancyCanaryInput): string => {
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
-describe('OB R7-2: the anchor response enclosing O_b in P_b binds a clone of P_b @kernel', () => {
-  it('cloning P_b, the record the victim PATCH response encloses O_b in, confirms', () => {
-    const v = assessDerivedCopy(input())
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.evidence.controlExchangeId, 'direct')
+describe('R3-05 P0 db80fca2dc81: an unattested same-response enclosure never binds a parent clone @kernel', () => {
+  it('an anchor sealed only as owner_create: the enclosing response alone never binds P_b', () => {
+    assert.equal(verdict(input({ drop: ['mint'] })), 'derivation_source_unbound')
+    assert.equal(verdict(input()), 'derivation_source_unbound')
+  })
+
+  it('clean twin: P_b is principal_a\'s own container, its only P_b control a role-gated other route', () => {
+    const P = 'itm_c5p9'
+    const parentRead = ex('parentRead', 55, PROBER, 'GET', `/api/admin/items/${P}`, 403, {
+      error: 'forbidden',
+    })
+    const base = ex('base', 20, PROBER, 'GET', '/api/me', 200, { id: 'usr_a', name: 'a' })
+    const i = input({ parent: P, drop: ['mint'], over: { parentRead, base } })
+    assert.equal(verdict(i), 'derivation_source_unbound')
   })
 })
 
-describe('OB R7-2 clean twins: same-response enclosure never buys a confirmation @kernel', () => {
-  it('no sealed owner_create of the anchor: the response shape alone never binds', () => {
-    assert.equal(verdict(input({ ledger: null })), 'derivation_source_unbound')
-    assert.equal(
-      verdict(input({ ledger: ledgerOf([ownerCreate('base')]) })),
-      'derivation_source_unbound',
-    )
-  })
-
-  it('two owners recorded for the anchor create are ambiguous: no parent binds', () => {
-    const ledger = ledgerOf([
-      ownerCreate('setup'),
-      ownerCreate('setup', 'principal_a\u0000tenant-a'),
-    ])
-    assert.equal(verdict(input({ ledger })), 'derivation_source_unbound')
-  })
-
-  it('duplicate-key smuggling in the anchor response never binds (lossless parse fails closed)', () => {
-    const media = `{"id":"${SRC}","metadata":{"description":"${CANARY}"}}`
-    for (const raw of [
-      `{"id":"${PARENT}","title":"notes","media":${media},"id":"itm_a1"}`,
-      `{"id":"itm_a1","title":"notes","media":${media},"id":"${PARENT}"}`,
-      `{"id":"${PARENT}","media":{"id":"${SRC}","id":"med_x1","metadata":{"description":"${CANARY}"}}}`,
-    ]) {
-      const setup = setupOf(PARENT, JSON.parse(raw), raw)
-      assert.equal(verdict(input({ over: { setup } })), 'derivation_source_unbound', raw)
-    }
-  })
-
-  it('O_b reached across an array (a listed child, not the enclosed record) never binds', () => {
-    const setup = setupOf(PARENT, {
-      id: PARENT,
-      media: [{ id: SRC, metadata: { description: CANARY } }],
-    })
-    assert.equal(verdict(input({ over: { setup } })), 'derivation_source_unbound')
-  })
-
-  it('an unenclosed sibling id (the parent beside O_b, not around it) never binds', () => {
-    const setup = setupOf(PARENT, {
-      item: { id: PARENT },
-      media: { id: SRC, metadata: { description: CANARY } },
-    })
-    assert.equal(verdict(input({ over: { setup } })), 'derivation_source_unbound')
-  })
-
-  it('a public-literal or short-decimal enclosing parent never binds', () => {
-    for (const parent of ['public', '42'])
-      assert.equal(verdict(input({ parent })), 'derivation_source_unbound', parent)
-  })
-
-  it('an enclosing parent the anchor request never addresses never binds', () => {
-    const setup = { ...setupOf(PARENT), path: `/api/media/${SRC}` }
-    assert.equal(verdict(input({ over: { setup } })), 'derivation_source_unbound')
-  })
-
-  it('two addressed enclosing candidates are ambiguous: no parent binds', () => {
-    const LIB = 'lib_b5n2'
-    const setup = {
-      ...setupOf(PARENT, { id: LIB, item: seeded(PARENT) }),
-      path: `/api/libs/${LIB}/items/${PARENT}/media`,
-    }
-    assert.equal(verdict(input({ over: { setup } })), 'derivation_source_unbound')
-  })
-
-  it('the canary in two leaves of the anchor response is ambiguous: no parent binds', () => {
-    const setup = setupOf(PARENT, { ...seeded(PARENT), summary: CANARY })
-    assert.equal(verdict(input({ over: { setup } })), 'derivation_source_unbound')
-  })
-
-  it('a 2xx principal_a hop naming P_b before the clone (parent already in reach) never binds', () => {
-    const peek = ex('peek', 25, PROBER, 'GET', `${I}/${PARENT}/cover`, 200, { ok: true })
-    assert.equal(verdict(input({ extra: [peek] })), 'derivation_source_unbound')
-    const listed = ex('base', 20, PROBER, 'GET', I, 200, [{ id: 'itm_a1' }, { id: PARENT }])
-    assert.equal(verdict(input({ over: { base: listed } })), 'derivation_source_unbound')
-  })
-
-  it('an anonymous 2xx hop naming P_b before the clone (a public parent) never binds', () => {
-    const shared = ex('shared', 25, null, 'GET', `/s/${PARENT}`, 200, { id: PARENT })
-    assert.equal(verdict(input({ extra: [shared] })), 'derivation_source_unbound')
+describe('OB R5 containment stays the one parent binding path @kernel', () => {
+  it('the same round with P_b sealed as principal_b\'s container confirms', () => {
+    const v = assessDerivedCopy(input({ ledger: ATTESTED }))
+    assert.equal(v.confirmed, true, v.reason)
+    assert.equal(v.evidence.controlExchangeId, 'direct')
   })
 
   it('principal_a reading P_b served after the clone rejects (parent control intact)', () => {
     const parentRead = ex('parentRead', 55, PROBER, 'GET', `${I}/${PARENT}`, 200, { id: PARENT })
-    assert.equal(verdict(input({ over: { parentRead } })), 'victim_anchor_public_or_shared')
+    const i = input({ ledger: ATTESTED, over: { parentRead } })
+    assert.equal(verdict(i), 'victim_anchor_public_or_shared')
   })
 
   it('no refused principal_a read of P_b: the parent clone is not shown unauthorized', () => {
-    assert.equal(verdict(input({ drop: ['parentRead'] })), 'missing_direct_read_denied_control')
+    const i = input({ ledger: ATTESTED, drop: ['parentRead'] })
+    assert.equal(verdict(i), 'missing_direct_read_denied_control')
   })
 
   it('an anonymous replay of the parent clone served rejects', () => {
-    const anonDerive = ex(
-      'anonDerive',
-      70,
-      null,
-      'POST',
-      `${I}/${PARENT}/clone`,
-      201,
-      {
-        id: 'itm_x',
-      },
-      {},
-    )
-    assert.equal(verdict(input({ over: { anonDerive } })), 'public_route_or_anon_canary_leak')
+    const anonDerive = ex('anonDerive', 70, null, 'POST', `${I}/${PARENT}/clone`, 201, { id: 'itm_x' }, {})
+    const i = input({ ledger: ATTESTED, over: { anonDerive } })
+    assert.equal(verdict(i), 'public_route_or_anon_canary_leak')
   })
 })

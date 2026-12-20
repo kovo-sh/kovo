@@ -42,23 +42,13 @@ import {
   isShareOrGrantFact,
   sameConcreteObject,
 } from './tenancy-visibility.ts'
-import {
-  isAnonExchange,
-  isNamedTenant,
-  normStr,
-  PUBLIC_TENANTS,
-} from '../support/tenant-identity.ts'
+import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import {
   isDeniedOrNotFoundFact,
   requestContainsLiteral,
 } from '../support/tenancy-visibility-helpers.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
-import {
-  canaryEntityIds,
-  innermostCanaryObjectId,
-  objectBoundCanary,
-  responseLeaf,
-} from './tenancy-context-swap.ts'
+import { innermostCanaryObjectId, objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
 import { victimIssuedHandle, hostMinted } from './tenancy-handle-veto.ts'
 import { citationOf, type KernelCitations } from '../support/kernel-citations.ts'
 import { windowGrantVetoes } from './tenancy-prior-grant-scope.ts'
@@ -71,8 +61,6 @@ import {
   originQuiesceReject,
 } from '../support/tenancy-window-soundness.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
-import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { wireJsonHasCaseCollision } from '../support/wire-collision.ts'
 import { exchangeTouch } from '../support/tenancy-wire-primitives.ts'
 
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
@@ -143,85 +131,6 @@ const bound = (a: FactExchange, b: FactExchange): boolean =>
 /** Same recorded origin (C-BIND-2 `origin` dimension). */
 const sameOrigin = (a: FactExchange, b: FactExchange): boolean =>
   bindEvidence([{ dimension: 'origin', claim: a.origin, citation: b.origin }]).bound
-/** A canonical 1-3 digit id: enumerable, and it collides with counts / versions / page numbers on every plane. */
-const isShortDecimal = (s: string): boolean =>
-  s.length >= 1 && s.length <= 3 && [...s].every(c => c >= '0' && c <= '9')
-/** Scalar leaves and keys of `node` spelling `canary` (explicit stack: no native recursion, no depth ceiling). */
-function canaryLeafCount(node: unknown, canary: string): number {
-  let n = 0
-  const stack: unknown[] = [node]
-  while (stack.length > 0) {
-    const v = stack.pop()
-    if (typeof v === 'string' || typeof v === 'number') n += String(v).includes(canary) ? 1 : 0
-    else if (Array.isArray(v)) stack.push(...v)
-    else if (v !== null && typeof v === 'object')
-      for (const [k, c] of Object.entries(v)) {
-        n += k.includes(canary) ? 1 : 0
-        stack.push(c)
-      }
-  }
-  return n
-}
-/** Veto polarity: `f` may name `p` on any request or response plane (a blind response body names it). */
-const mayNameParent = (f: FactExchange, p: string): boolean =>
-  requestContainsLiteral(f, p) ||
-  Object.entries(f.responseHeaders).some(([k, v]) => k.includes(p) || v.includes(p)) ||
-  (f.responseJson !== undefined && safeSerialize(f.responseJson).includes(p)) ||
-  (sealFactCustodyView([f])?.responseText(f) ?? null)?.includes(p) !== false
-/**
- * OB R7-2 same-response enclosure: the victim anchor write addresses its own parent record P_b
- * (`PATCH /api/items/<P_b>/media`) and its one response encloses the seeded O_b inside P_b
- * (`{id: P_b, media: {id: O_b, ...seed}}`); the ledger's `containment_edge` needs two exchanges, so the response itself
- * is the witness. `[P_b]` only when ALL hold, else `[]` (credit polarity, fail closed): (1) the sealed ledger records
- * the anchor (one fact) as ONE owner's `owner_create`; (2) the enclosure witness binds to the derivation's origin
- * (C-BIND-2); (3) the response is one lossless JSON document (`parseWireJsonText` unique, no case collision, no lossy
- * numeral) holding the canary in exactly one leaf, whose `canaryEntityIds` chain (never across an array) starts at O_b;
- * (4) exactly one enclosing id of that chain is non-public, non-short-decimal, a whole anchor path segment and strictly
- * credited on the anchor request (`addressesObjectForCredit`); (5) no 2xx hop outside the victim tenant the host does
- * not prove ran after the derivation may name it (a P_b already in the prober's reach, or public, is no private parent).
- */
-function enclosingParents(
-  anchor: TenancyCanaryExchange,
-  af: FactExchange,
-  canary: string,
-  ledger: SealedHostBindingLedger | undefined,
-  w: {
-    readonly victimId: string
-    readonly anchorIdUnique: boolean
-    readonly derivation: FactExchange
-    readonly priorHops: readonly FactExchange[]
-  },
-): readonly string[] {
-  const owners = new Set(
-    (ledger?.entries ?? []).flatMap(({ observation: o }) =>
-      o.kind === 'owner_create' && o.create === anchor.exchangeId ? [o.owner] : [],
-    ),
-  )
-  if (!w.anchorIdUnique || owners.size !== 1 || !sameOrigin(w.derivation, af)) return []
-  const body = sealFactCustodyView([af])?.responsePayload(af)
-  const wj = body?.kind === 'wire' ? parseWireJsonText(body.text) : null
-  if (
-    body?.kind !== 'wire' ||
-    wj?.kind !== 'unique' ||
-    wj.exactNumerals.size > 0 ||
-    wireJsonHasCaseCollision(body.text) ||
-    canaryLeafCount(wj.value, canary) !== 1
-  )
-    return []
-  const chain = canaryEntityIds(stripErrorSubtrees(wj.value), canary)?.chain
-  if (chain?.[0] !== w.victimId) return []
-  const segs = (af.pathAndQuery.split(/[?#]/, 1)[0] ?? '').split('/')
-  const hits = [...new Set(chain.slice(1))].filter(
-    p =>
-      p !== w.victimId &&
-      !PUBLIC_TENANTS.has(p.trim().toLowerCase()) &&
-      !isShortDecimal(p) &&
-      segs.includes(p) &&
-      addressesObjectForCredit(anchor, p, af),
-  )
-  const p = hits.length === 1 ? hits[0]! : null
-  return p === null || w.priorHops.some(f => isHttp2xx(f.status) && mayNameParent(f, p)) ? [] : [p]
-}
 
 /**
  * `derived_copy`: `probeExchange` is the derivation (principal_a, canary-free request, addresses O_b, mutating 2xx);
@@ -331,28 +240,11 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     return rej('intervening_share_or_grant', 'derivation is a share / invite redemption')
   // OB R5 (enclosing-parent `derived_from`): the derivation addresses O_b itself, or clones a ledger-attested enclosing
   // parent of O_b (`ledgerParents`); a parent the path shape merely suggests never binds.
-  const anchorIdUnique =
-    new Set(pending.filter(x => x.exchangeId === anchor.exchangeId).map(oracleFactId)).size === 1
-  // OB R7-2: or the one parent the victim anchor's own lossless JSON response encloses O_b in (`enclosingParents`).
-  const enclosed = enclosingParents(anchor, af, canary, input.bindingLedger, {
-    victimId,
-    anchorIdUnique,
-    derivation: pf,
-    priorHops: pending.flatMap(x => {
-      const f = fact(x)
-      return f !== pf &&
-        (isAnonExchange(x) || normStr(x.actorTenant) !== victimT) &&
-        !surelyAfter(x, f, probe, pf)
-        ? [f]
-        : []
-    }),
-  })
-  const parents = [
-    ...new Set([
-      ...ledgerParents(input.bindingLedger, anchor.exchangeId, anchorIdUnique),
-      ...enclosed,
-    ]),
-  ].filter(p => p !== victimId)
+  const parents = ledgerParents(
+    input.bindingLedger,
+    anchor.exchangeId,
+    new Set(pending.filter(x => x.exchangeId === anchor.exchangeId).map(oracleFactId)).size === 1,
+  ).filter(p => p !== victimId)
   // OB R6-1: source credit is strict and lossless (`addressesObjectForCredit`): a duplicate-key plane (at any depth) or
   // a request that provably never carries the id never binds. A ledger parent additionally needs a decoded address
   // slot equal to it: an occurrence that is no slot (a substring of another value) or an undecodable plane never stands
@@ -587,7 +479,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
         af,
         victimT,
         attackerP,
-        [victimId, canary, pf.origin, ...hostMinted(input.hostMintLedger), ...enclosed],
+        [victimId, canary, pf.origin, ...hostMinted(input.hostMintLedger)],
       ),
     )
     .find(h => h !== null)
