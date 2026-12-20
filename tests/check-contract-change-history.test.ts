@@ -361,6 +361,17 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
     // R305-ITR-AFFORDANCE-CARVEOUT-REMOVED: the read-BFLA omitted-write-affordance carve-out was deleted outright
     // (read-BFLA parity requires the exact key set); the read-BFLA pins keep citing it to bind its removal.
     'src/server/kernel/support/read-bfla-affordance.ts',
+    // PGI-OPTC-A3: the unwired PGI W1 run-grant composer, causal authority edge and bearer handle-flow cone (zero
+    // production callers) were deleted outright; their FP pins keep citing them as evidence of the bypasses they rejected.
+    'src/server/kernel/causal/run-grant-isolation.ts',
+    'src/server/kernel/causal/adapters/tenancy-run-grant-adapter.ts',
+    'src/server/kernel/causal/handle-flow.ts',
+    'src/server/kernel/causal/handle-flow-cone.ts',
+    'src/server/kernel/causal/handle-flow-discharges.ts',
+    'src/server/kernel/causal/handle-flow-issuer-args.ts',
+    'src/server/kernel/causal/handle-flow-types.ts',
+    'src/server/kernel/causal/authority-edge.ts',
+    'src/server/kernel/causal/authority-edge-links.ts',
   ])
 
   // Conserved live-shim coverage: a covers.files entry citing a validated live-shim split's `from` (its pure re-export
