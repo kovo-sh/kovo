@@ -352,7 +352,9 @@ function markerCredit(
   // before `s1`: the application refused it, and `s0` / `s1` read the marker on no row. Any other wire plane (a request
   // header or a response included, a lossy side failing closed) of any other exchange mentioning the marker disqualifies.
   const s1 = snapPlace(input.bracket.s1PreProbe)
-  const denied = input.controls.filter(c => deniedSameOperation(input, c) && before(armPlace(c), s1))
+  const denied = input.controls.filter(
+    c => deniedSameOperation(input, c) && before(armPlace(c), s1),
+  )
   const exempt = new Set(
     [...discharges.flatMap(d => [d.ctrl, d.peerOwn]), ...denied].map(a => a.fact.exchangeId),
   )

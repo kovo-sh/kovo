@@ -213,7 +213,12 @@ function scenario(o: Scenario = {}): {
   const rowsAt = (tag: Snap): DbRowObservation[] => {
     const cal = o.calibration
     const own = [
-      row('records', o.pk ?? PK, owner, tag === 'calPre' || tag === 'calPost' ? target.s0 : target[tag]),
+      row(
+        'records',
+        o.pk ?? PK,
+        owner,
+        tag === 'calPre' || tag === 'calPost' ? target.s0 : target[tag],
+      ),
       row('records', PEER_PK, owned(PEER), o.peerRow ?? BASE),
       ...(cal === undefined
         ? []
@@ -991,7 +996,12 @@ describe('DJ-DBDIFF S4: planted-row premise, key disambiguation and case-normali
     })
     assert.equal(shared, UNATTESTED)
     assert.equal(
-      hostPlantedRowCustodyOf({ ...bind, ownerFkWalk: 'owned', fkParents: [], foreignParent: false }),
+      hostPlantedRowCustodyOf({
+        ...bind,
+        ownerFkWalk: 'owned',
+        fkParents: [],
+        foreignParent: false,
+      }),
       UNATTESTED,
     )
   })
@@ -1554,7 +1564,10 @@ describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window
   })
 
   test('clean twin (S8-3): a re-probe with an extra cookie, a Set-Cookie or a redirect is no re-probe', () => {
-    const cookie = { ...probe, requestHeaders: { ...probe.requestHeaders, cookie: 'sid=attacker; invite=tok' } }
+    const cookie = {
+      ...probe,
+      requestHeaders: { ...probe.requestHeaders, cookie: 'sid=attacker; invite=tok' },
+    }
     assert.equal(reason({ ...flipped, prior: [cookie] }), 'db_row_diff_actor_prior_write')
     const minted = {
       ...probe,
@@ -1610,14 +1623,29 @@ describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window
     const inList = {
       ...flipped,
       extra: both,
-      target: { s0: listed, s1: listed, s2: { ...listed, ...FLIPPED_ONLY }, s3: { ...listed, ...FLIPPED_ONLY } },
+      target: {
+        s0: listed,
+        s1: listed,
+        s2: { ...listed, ...FLIPPED_ONLY },
+        s3: { ...listed, ...FLIPPED_ONLY },
+      },
     }
     assert.equal(reason(inList), 'db_row_diff_row_owner_unattested')
-    const join = row('tasks', 'j-1', { kind: 'no_owner_fk' }, {
-      record_id: ['uuid', PK],
-      grantee_id: ['uuid', OWN_PK],
-    })
-    const joined = { s0: [...actorRow, join], s1: [...actorRow, join], s2: [...actorRow, join], s3: [...actorRow, join] }
+    const join = row(
+      'tasks',
+      'j-1',
+      { kind: 'no_owner_fk' },
+      {
+        record_id: ['uuid', PK],
+        grantee_id: ['uuid', OWN_PK],
+      },
+    )
+    const joined = {
+      s0: [...actorRow, join],
+      s1: [...actorRow, join],
+      s2: [...actorRow, join],
+      s3: [...actorRow, join],
+    }
     assert.equal(reason({ ...flipped, extra: joined }), 'db_row_diff_row_owner_unattested')
     // Paired TP: the actor's own row present, no cell or join row linking it to the judged row.
     assert.equal(settle({ ...flipped, extra: both }).confirmed, true)
@@ -1626,7 +1654,10 @@ describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window
   test('clean twin (S8-7): planted-row custody minted for another row or epoch never speaks for the bracket', () => {
     const { req, bracket } = scenario(flipped)
     const rebind = (premise: ReturnType<typeof plantedRow>) =>
-      createKernel().evaluateCausalProof({ ...req, dbRowDiff: { ...bracket, grantPremise: premise } })
+      createKernel().evaluateCausalProof({
+        ...req,
+        dbRowDiff: { ...bracket, grantPremise: premise },
+      })
     assert.equal(rebind(plantedRow(PK)).confirmed, true)
     assert.equal(miss(rebind(plantedRow(OWN_PK))).reason, PRIOR_GRANT_REASON)
     assert.equal(miss(rebind(plantedRow(PK, 'epoch-2'))).reason, PRIOR_GRANT_REASON)
@@ -1680,7 +1711,10 @@ describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window
     // The straddled calibration is unsound, so its own write is no longer exempt from the actor prior-write veto.
     assert.equal(reason(straddled), 'db_row_diff_actor_prior_write')
     // Paired TP: the unstraddled calibrated amount still credits.
-    assert.equal(settle({ ...calibratedPatch({ amount: 250 }, amount), planted: true }).confirmed, true)
+    assert.equal(
+      settle({ ...calibratedPatch({ amount: 250 }, amount), planted: true }).confirmed,
+      true,
+    )
   })
 
   test('clean twin (S8): snapshots disagreeing on their row-key set are no one bracket', () => {

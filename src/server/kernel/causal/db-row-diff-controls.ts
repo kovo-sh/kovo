@@ -28,7 +28,11 @@ import {
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { bodyText, isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
+import {
+  bodyText,
+  isCleanClientRejection,
+  poisons,
+} from './adapters/authz-causal-bridge-helpers.ts'
 import { classifyCrossTenantControl } from './cross-tenant-control.ts'
 import {
   armPlace,
