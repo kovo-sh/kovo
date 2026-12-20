@@ -516,14 +516,20 @@ describe('DJ-PROCESS-V4 S1: end-to-end chain test, single-source codec audit, 3-
     JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8')) as {
       files: string[]
     }
-  ).files.find(f => f.startsWith('src/server/kernel/') && !/codec|parser|classifier|openapi|route-ir|hint/i.test(f))!
+  ).files.find(
+    f =>
+      f.startsWith('src/server/kernel/') &&
+      !/codec|parser|classifier|openapi|route-ir|hint/i.test(f),
+  )!
   const lease = (...paths: string[]) => `## File Lease\n${paths.map(p => `- \`${p}\``).join('\n')}`
   const SEAM = 'src/server/boundary/widget-ledger.ts'
 
   it('DJ_E2E_CHAIN_TEST_MISSING: a seam lease needs a chain test naming a production producer', () => {
     assert.deepEqual(codes(brief({ extra: lease(SEAM) })), ['DJ_E2E_CHAIN_TEST_MISSING'])
     assert.deepEqual(codes(brief({ extra: lease('src/domain/**') })), ['DJ_E2E_CHAIN_TEST_MISSING'])
-    assert.deepEqual(codes(brief({ extra: lease('src/server/verify/') })), ['DJ_E2E_CHAIN_TEST_MISSING'])
+    assert.deepEqual(codes(brief({ extra: lease('src/server/verify/') })), [
+      'DJ_E2E_CHAIN_TEST_MISSING',
+    ])
     const stubOnly = `${lease(SEAM)}\n\n## End-to-End Chain Test\n- hand-built ledger + \`() => []\` adapter stub`
     assert.deepEqual(codes(brief({ extra: stubOnly })), ['DJ_E2E_CHAIN_TEST_MISSING'])
     const testOnly = `${lease(SEAM)}\n\n## End-to-End Chain Test\n- \`tests/widget-ledger.test.ts\``
@@ -554,13 +560,19 @@ describe('DJ-PROCESS-V4 S1: end-to-end chain test, single-source codec audit, 3-
       'src/app/status-classifier.ts',
       'src/app/hint-predicates.ts',
     ])
-      assert.deepEqual(codes(brief({ extra: lease(p) })), ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'], p)
+      assert.deepEqual(
+        codes(brief({ extra: lease(p) })),
+        ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'],
+        p,
+      )
     const noHelper = `${lease('src/app/widget-parser.ts')}\n\nSingle-Source Codec Audit: reuses the existing one`
     assert.deepEqual(codes(brief({ extra: noHelper })), ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'])
     const noVerb = `${lease('src/app/widget-parser.ts')}\n\nSingle-Source Codec Audit: \`parseWidget\``
     assert.deepEqual(codes(brief({ extra: noVerb })), ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'])
     // The lease-less fallback reads the Deliverable Check must_exist paths.
-    const viaManifest = brief({ manifest: { must_exist: [{ kind: 'file', path: 'src/app/x-codec.ts' }] } })
+    const viaManifest = brief({
+      manifest: { must_exist: [{ kind: 'file', path: 'src/app/x-codec.ts' }] },
+    })
     assert.deepEqual(codes(viaManifest), ['DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING'])
   })
 
@@ -584,7 +596,10 @@ describe('DJ-PROCESS-V4 S1: end-to-end chain test, single-source codec audit, 3-
     assert.deepEqual(codes(leased(2)), ['DJ_FP_REDTEAM_MISSING'])
     assert.deepEqual(codes(leased(3)), [])
     const fallback = (n: number) =>
-      brief({ manifest: { must_exist: [{ kind: 'file', path: kernel }] }, extra: `${chain}\n\n${red(n)}` })
+      brief({
+        manifest: { must_exist: [{ kind: 'file', path: kernel }] },
+        extra: `${chain}\n\n${red(n)}`,
+      })
     assert.deepEqual(codes(fallback(2)), ['DJ_FP_REDTEAM_MISSING'])
     assert.deepEqual(codes(fallback(3)), [])
     const r = lintWorkerBrief(leased(2))

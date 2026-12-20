@@ -363,14 +363,18 @@ const SEAM_DIRS = Object.freeze([
 function touchesSeam(token: string): boolean {
   const root = token.split('*')[0]!
   const dirLike = root !== token || token.endsWith('/')
-  return SEAM_DIRS.some(d => root.startsWith(d) || (dirLike && root.length > 0 && d.startsWith(root)))
+  return SEAM_DIRS.some(
+    d => root.startsWith(d) || (dirLike && root.length > 0 && d.startsWith(root)),
+  )
 }
 
 /** A non-test `src/` / `worker/` path token: a production producer entrypoint. */
 const PRODUCTION_PATH = /(?:^|[^\w./-])(?:\.\/)?(?:src|worker)\/[\w./-]*\w/g
 
 function namesProductionPath(text: string): boolean {
-  return [...text.matchAll(PRODUCTION_PATH)].some(m => !/(?:\.test\.|\/tests?\/|\/__tests__\/)/.test(m[0]))
+  return [...text.matchAll(PRODUCTION_PATH)].some(
+    m => !/(?:\.test\.|\/tests?\/|\/__tests__\/)/.test(m[0]),
+  )
 }
 
 /** A `--skip-<flag>` line carrying a written reason. */
@@ -405,7 +409,14 @@ function e2eChainTestPresent(lines: readonly BriefLine[]): boolean {
 }
 
 /** Lowercase scope-path tokens of a parser, classifier, hint predicate, or route/spec converter. */
-const CODEC_PATH_TOKENS = Object.freeze(['codec', 'parser', 'classifier', 'openapi', 'route-ir', 'hint'])
+const CODEC_PATH_TOKENS = Object.freeze([
+  'codec',
+  'parser',
+  'classifier',
+  'openapi',
+  'route-ir',
+  'hint',
+])
 
 function isCodecPath(token: string): boolean {
   const lower = token.toLowerCase()
@@ -419,7 +430,9 @@ function codecAuditPresent(lines: readonly BriefLine[]): boolean {
   return labelledEvidence(
     lines,
     /\bsingle[\s-]source\s+codec\s+audit\b/i,
-    t => REUSE_OR_DELETE.test(t) && NAMED_HELPER.test(t.replace(/^.*single[\s-]source\s+codec\s+audit\b/i, '')),
+    t =>
+      REUSE_OR_DELETE.test(t) &&
+      NAMED_HELPER.test(t.replace(/^.*single[\s-]source\s+codec\s+audit\b/i, '')),
   )
 }
 
