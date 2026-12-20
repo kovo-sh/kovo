@@ -235,6 +235,12 @@ export interface RoundState {
   readonly console: ProveConsoleBuffer
   /** Round-isolated transport jar key: a round's `Set-Cookie` rides only that round's later sends. */
   readonly session: string
+  /**
+   * A session-ending round's per-persona transport session (`prove-host-sandbox.ts` `scopeSessionEndingLogins`): the
+   * session a persona's script hops rode, so a host replay of that persona presents the same credential binding.
+   * Absent on every other round (every persona rides `session`).
+   */
+  personaSessionOf?: (persona: string) => string
   /** C93 M1: the round's host-stamped caller; every hop and origin lease of the round is attributed to it. */
   readonly caller: RuntimeRoundCaller
   /** `kovo.bind` / `adoptRecordedValue` explicit settlement bindings (round-scoped). */

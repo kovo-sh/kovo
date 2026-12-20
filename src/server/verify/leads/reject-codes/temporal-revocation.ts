@@ -41,6 +41,9 @@ export const TEMPORAL_REVOCATION_REJECT_CODES: OracleRejectCodes = {
     temporal_revocation_credential_binding_diverged: 'inconclusive',
     temporal_revocation_rejected: 'inconclusive',
     temporal_revocation_wire_record_missing: 'inconclusive',
+    // DJ-SSM S3 (`prove-temporal-subject-custody.ts`): an account-scoped revocation of a shared run persona; the next
+    // round revokes a principal provisioned for it (never a refutation).
+    temporal_subject_is_shared_persona: 'flash_suppliable',
   },
   refuted: {
     baseline_auth_read_not_2xx: true,

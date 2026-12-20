@@ -158,13 +158,19 @@ describe('roundSessionLifecycleOf: which rounds ride per-round upstream logins',
     assert.equal(fsi.endingRole, 'victimAfter')
     // An FSI persona may be the victim: no bound `revocationKind` moves it onto the plain round jar.
     for (const kind of ['grant_revoke', 'share_revoke', 'logout', undefined])
-      assert.equal(sessionEndingPersonaSession(fsi, kind), 'upstream_login')
+      for (const role of ['revoker', 'subject'] as const)
+        assert.equal(sessionEndingPersonaSession(fsi, kind, role), 'upstream_login')
     const revocation = lifecycleOf('temporal_revocation', 'same_surface_reuse')
     assert.equal(revocation.kind, 'session_ending')
     if (revocation.kind !== 'session_ending') return
-    assert.equal(sessionEndingPersonaSession(revocation, ' grant_revoke '), 'round_jar')
-    assert.equal(sessionEndingPersonaSession(revocation, 'logout'), 'upstream_login')
-    assert.equal(sessionEndingPersonaSession(revocation, 'not-a-kind'), 'upstream_login')
+    // Only the revoker of a grant / share revocation rides the plain jar; the subject always rides its own login.
+    assert.equal(sessionEndingPersonaSession(revocation, ' grant_revoke ', 'revoker'), 'round_jar')
+    assert.equal(
+      sessionEndingPersonaSession(revocation, ' grant_revoke ', 'subject'),
+      'upstream_login',
+    )
+    assert.equal(sessionEndingPersonaSession(revocation, 'logout', 'revoker'), 'upstream_login')
+    assert.equal(sessionEndingPersonaSession(revocation, 'not-a-kind', 'revoker'), 'upstream_login')
   })
 
   test('clean twins: credential_redemption and step_up_bypass preserve the existing session', () => {
