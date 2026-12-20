@@ -67,7 +67,7 @@ import {
 } from './object-binding-id-plane.ts'
 import {
   ownerMutationReadback,
-  perTenantCollision,
+  ownerAwareCollision,
   resolveScopedAddress,
   unissuedIntRefusal,
 } from './object-binding-scope.ts'
@@ -393,7 +393,7 @@ function audienceOf(
   if (window !== null) return window
   if (address.shape === 'reference' && address.identity.kind === 'role_scoped') {
     const minted =
-      perTenantCollision(c.view, c.ledger, probe, node.key) ??
+      ownerAwareCollision(c.owner, victimTenant, c.view, c.ledger, probe, node.key) ??
       unissuedIntRefusal(c.view, c.ledger, probe, node.key)?.rejection ??
       null
     if (minted !== null) return minted

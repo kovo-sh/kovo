@@ -26,7 +26,7 @@
  *     refused (400 / 403 / 404 / 422), so the endpoint resolves the reference rather than storing any integer. A `5xx`
  *     control (it may have committed) counts only with a no-persist listing witness (`noPersistWitness`);
  *   - (d) `perTenantCollision`: no 2xx response to the prober's tenant ever shows the integer as a token (the prober's
- *     own object with the same per-tenant id), unreadable bodies counting as shown;
+ *     own same-id object), unreadable bodies counting as shown; `ownerAwareCollision` exempts a peer owner's own reads;
  *   - (e) `ownerMutationReadback`: the owner's post-probe read of the object carries the prober's unique mutation
  *     canary verbatim (also the `write_lands` proof of every write).
  * A refusal whose only candidate is a 401 denial or a 5xx control lacking that extra proof is `unproven`.
@@ -277,15 +277,21 @@ export function responseShowsKey(view: BindingView, x: BindingExchange, key: str
   return shown ? 'present' : 'absent'
 }
 
+type CollisionQuery = [view: BindingView, ledger: readonly BindingExchange[], probe: BindingExchange, key: string]
+
 /** (d): the prober's tenant never received a 2xx response showing the integer (its own same-id object). */
-export function perTenantCollision(
-  view: BindingView,
-  ledger: readonly BindingExchange[],
-  probe: BindingExchange,
-  key: string,
+export const perTenantCollision = (...q: CollisionQuery) => servedInteger(null, ...q)
+
+/** (d) beside a known owner: a same-tenant peer pair exempts only the owner's own reads (the prober and teammates count). */
+export const ownerAwareCollision = (owner: PrincipalCustodyKey, ownerTenant: TenantHandle, ...q: CollisionQuery) =>
+  servedInteger(sameAttestedTenant(ownerTenant, q[2].tenant) === 'same' ? owner : null, ...q)
+
+function servedInteger(
+  exempt: PrincipalCustodyKey | null,
+  ...[view, ledger, probe, key]: CollisionQuery
 ): BindingRejection | null {
   for (const x of ledger) {
-    if (x === probe || x.principal === null) continue
+    if (x === probe || x.principal === null || x.principal === exempt) continue
     if (sameAttestedTenant(x.tenant, probe.tenant) === 'distinct') continue
     if (!isSuccess(statusOf(view, x))) continue
     if (responseShowsKey(view, x, key) !== 'absent')
@@ -578,7 +584,7 @@ export function mintedIntProof(
 ): MintedIntRefusal | null {
   const { probe, anchor, owner, key } = q
   if (probe.principal === null) return missing('small-int FK probe carries no custody principal')
-  if (perTenantCollision(view, ledger, probe, key) !== null) {
+  if (ownerAwareCollision(owner, anchor.tenant, view, ledger, probe, key) !== null) {
     const detail = 'small-int FK id already carried by a prober-tenant 2xx response'
     return {
       rejection: rejected('baseline_object_in_attacker_collection', detail),
