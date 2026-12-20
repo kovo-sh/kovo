@@ -50,6 +50,9 @@ function mainRepo(
       ? "process.kill(process.pid, 'SIGKILL')\n"
       : `process.stdout.write('decoy app-a/case-1 CONFIRMED (fpP0=1)\\n'); process.exit(${replayExit})\n`,
   )
+  // The recall ratchet's base graders (pre-enqueue-recall-ratchet.mts): passing loopback stubs.
+  write('scripts/eval-tier2-judged-replay.mts', 'process.exit(0)\n')
+  write('scripts/flash-gauntlet.mts', 'process.exit(0)\n')
   git(repo, 'init', '-q', '-b', 'main')
   git(repo, 'add', '-A', '-f')
   git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'main')

@@ -1,0 +1,146 @@
+/**
+ * NO-LIVE-LLM-IN-MERGE-GATE (DJ-5 S4): the merge gate stays `$0` and deterministic. No merge-gate script may run a
+ * live target-model eval: `flash-dx-eval.mts` (any mode) or `flash-gauntlet.mts` other than `--mode smoke`; both are
+ * Design Jam Gate A/B tools. `flash-gauntlet.mts --mode smoke` and `eval-tier2-judged-replay.mts` stay allowed (the
+ * pre-enqueue recall ratchet, scripts/lib/pre-enqueue-recall-ratchet.mts, runs exactly those). The argv rule is the
+ * one shared with the Deliverable Check `exit_commands` lint (scripts/lib/live-llm-eval-fence.mts).
+ *
+ * Merge-gate scripts are auto-discovered: `scripts/worker-gate.sh`, `scripts/run-fast-tests.sh`, and every
+ * `scripts/` / `scripts/lib/` file named `pre-enqueue-*` or `merge-train*`.
+ *  - shell (`.sh`): each command line (backslash continuations joined) is split into argv words;
+ *  - TypeScript: each string literal naming an eval script is judged on the string literals of its nearest enclosing
+ *    expression that carries a `--mode` literal (the whole enclosing statement when none does: a missing mode fails
+ *    closed for the gauntlet).
+ */
+import ts from 'typescript-v6'
+import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { liveLlmEvalWhy } from '../lib/live-llm-eval-fence.mts'
+
+const FIXED_GATES: readonly string[] = ['scripts/worker-gate.sh', 'scripts/run-fast-tests.sh']
+const GATE_DIRS: readonly string[] = ['scripts', 'scripts/lib']
+const GATE_NAME_RE = /^(?:pre-enqueue-|merge-train).*\.(?:sh|mts|ts|mjs)$/
+const TS_RE = /\.(?:mts|ts|mjs)$/
+const EVAL_SCRIPT_RE = /(?:^|\/)flash-(?:dx-eval|gauntlet)\.mts$/
+const SHELL_WORD_SPLIT_RE = /[\s'"=;|&()]+/
+
+/** Every merge-gate script (auto-discovered by name, so a new gate is covered on creation). */
+function gateFiles(ctx: RepoInvariantContext): string[] {
+  const found = FIXED_GATES.filter(f => ctx.exists(f))
+  for (const dir of GATE_DIRS) {
+    if (!ctx.exists(dir)) continue
+    for (const name of ctx.list(dir)) if (GATE_NAME_RE.test(name)) found.push(`${dir}/${name}`)
+  }
+  return found
+}
+
+function shellViolations(file: string, text: string): string[] {
+  const out: string[] = []
+  let command = ''
+  let startLine = 0
+  text.split('\n').forEach((line, i) => {
+    if (command === '') startLine = i + 1
+    const continued = line.endsWith('\\')
+    command += ` ${continued ? line.slice(0, -1) : line}`
+    if (continued) return
+    const code = command.trimStart()
+    command = ''
+    if (code.startsWith('#')) return
+    const why = liveLlmEvalWhy(code.split(SHELL_WORD_SPLIT_RE).filter(Boolean))
+    if (why) out.push(`${file}:${startLine}: ${why}`)
+  })
+  return out
+}
+
+const literalText = (n: ts.Node): string | null =>
+  ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) ? n.text : null
+
+/** Every string literal under `root`, in source order. */
+function literals(root: ts.Node): string[] {
+  const out: string[] = []
+  const visit = (n: ts.Node): void => {
+    const t = literalText(n)
+    if (t !== null) out.push(t)
+    ts.forEachChild(n, visit)
+  }
+  visit(root)
+  return out
+}
+
+const isStatementPosition = (p: ts.Node): boolean =>
+  ts.isSourceFile(p) || ts.isBlock(p) || ts.isModuleBlock(p) || ts.isCaseOrDefaultClause(p)
+
+/** The literal argv an eval-script literal sits in: its nearest ancestor holding a `--mode` literal, else its statement. */
+function argvOf(lit: ts.Node): string[] {
+  for (let n: ts.Node = lit.parent; ; n = n.parent) {
+    const words = literals(n)
+    if (words.includes('--mode') || isStatementPosition(n.parent)) return words
+  }
+}
+
+function tsViolations(file: string, sf: ts.SourceFile): string[] {
+  const out: string[] = []
+  const visit = (n: ts.Node): void => {
+    const t = literalText(n)
+    if (t !== null && EVAL_SCRIPT_RE.test(t)) {
+      const why = liveLlmEvalWhy(argvOf(n))
+      const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+      if (why) out.push(`${file}:${line}: ${why}`)
+    }
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  return out
+}
+
+const CLEAN_TS = [
+  "const TIER2 = { entry: 'scripts/eval-tier2-judged-replay.mts', args: ['--json'] }",
+  'const SMOKE = {',
+  "  entry: 'scripts/flash-gauntlet.mts',",
+  "  args: ['--mode', 'smoke', '--json'],",
+  '}',
+  'export const graders = [TIER2, SMOKE]',
+  '',
+].join('\n')
+const CLEAN_SH = [
+  '#!/usr/bin/env bash',
+  '# flash-dx-eval.mts is a Design Jam tool, never run here',
+  'node scripts/flash-gauntlet.mts --mode smoke --json',
+  'node scripts/eval-tier2-judged-replay.mts --json',
+  '',
+].join('\n')
+const VIOLATING_TS = [
+  "const LIVE = { entry: 'scripts/flash-gauntlet.mts', args: ['--mode', 'live', '--json'] }",
+  "const DX = ['scripts/flash-dx-eval.mts', '--min-pass-rate', '0.9']",
+  'export const graders = [LIVE, DX]',
+  '',
+].join('\n')
+const VIOLATING_SH = [
+  '#!/usr/bin/env bash',
+  'node scripts/flash-dx-eval.mts --json',
+  'node scripts/flash-gauntlet.mts \\',
+  '  --mode live',
+  '',
+].join('\n')
+
+export const invariant: RepoInvariant = {
+  id: 'no-live-llm-in-merge-gate',
+  description:
+    'merge-gate scripts (worker-gate.sh, run-fast-tests.sh, pre-enqueue-*, merge-train*) never run flash-dx-eval.mts or flash-gauntlet.mts beyond --mode smoke',
+  check(ctx) {
+    return gateFiles(ctx).flatMap(file =>
+      TS_RE.test(file)
+        ? tsViolations(file, ctx.sourceFile(file))
+        : shellViolations(file, ctx.read(file)),
+    )
+  },
+  fixtures: {
+    clean: {
+      'scripts/lib/pre-enqueue-fixture-ratchet.mts': CLEAN_TS,
+      'scripts/worker-gate.sh': CLEAN_SH,
+    },
+    violating: {
+      'scripts/lib/merge-train-fixture-eval.mts': VIOLATING_TS,
+      'scripts/run-fast-tests.sh': VIOLATING_SH,
+    },
+  },
+}

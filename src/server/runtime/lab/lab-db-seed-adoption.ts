@@ -39,8 +39,12 @@
  * Any doubt refuses with a typed reason (nothing is emitted; an `owner_identity_unresolved` row also names the owner's
  * underlying identity refusal as `identityReason`, an `owner_fk_unproven` row its `U1`-`U6` sub-reason as
  * `unprovenReason`: `OwnerFkUnprovenReason`, and what blocked it as `blockedBy`: `OwnerFkBlockedBy`); a marker found
- * in several databases is ambiguous, and while any candidate database of the lab could not be checked (`unreachable`), neither an adoption nor an absence is
- * provable (`database_unverified`): the unchecked database may hold the marker too.
+ * in several databases is ambiguous. A discovered candidate database that fails introspection (an unreachable sidecar)
+ * is isolated (`partitionReachableDatabases`), never trusted: no row of it is ever read, it is reported as a warning
+ * in `unreachable`, and the reachable databases are still verified so their own refusals stand. A discovery gap (a
+ * container or server whose databases could not even be enumerated) is reported the same way. While either stands,
+ * neither an adoption nor an absence is provable (`database_unverified`): the unchecked database may hold the marker
+ * too, possibly in a foreign owner's row, so rule 2's cross-database uniqueness stays unproven.
  */
 import { HOST_MARKER_RE } from '../../../domain/seed-recipe.ts'
 import {
@@ -175,7 +179,10 @@ export type LabSeedAdoptionOutcome =
       readonly rows: readonly LabSeedAdoptionRow[]
       /** Host custody only (persona files); never printed. Each owner's adopted row handles. */
       readonly adoptedRowsByPersona: ReadonlyMap<string, readonly PersonaPlantedRow[]>
-      /** Candidate databases / containers never checked (non-empty: no request is adopted or proven absent). */
+      /**
+       * Candidate databases / containers never checked: discovery gaps and isolated sidecar warnings
+       * (`<engine>@<container>:<db>: <reason>`). Non-empty: no request is adopted or proven absent.
+       */
       readonly unreachable: readonly string[]
     }
   | { readonly kind: 'skipped'; readonly reason: LabDbPlantSkipReason; readonly detail: string }
@@ -587,14 +594,20 @@ async function adoptInDatabase(
 }
 
 /**
- * The request's settled row across every database: exactly one database may locate the marker at all. With any
- * candidate database unchecked (`unverified`), uniqueness and absence are unproven: only a refusal a checked database
- * already decided stands, everything else refuses `database_unverified`.
+ * How completely the lab's databases were checked: every one, or not (`unchecked`: an isolated sidecar or a discovery
+ * gap). An unchecked database may hold the marker too, so neither uniqueness nor absence is provable.
+ */
+type LabCoverage = { readonly kind: 'complete' } | { readonly kind: 'unchecked' }
+
+/**
+ * The request's settled row across every reachable database: exactly one database may locate the marker at all. With
+ * any candidate database unchecked, only a refusal a checked database already decided stands, everything else
+ * (an adoption included) refuses `database_unverified`.
  */
 function settle(
   persona: string,
   verdicts: readonly DbVerdict[],
-  unverified: boolean,
+  coverage: LabCoverage,
 ): LabSeedAdoptionRow {
   const located = verdicts.filter(
     (v): v is Exclude<DbVerdict, { kind: 'absent' }> => v.kind !== 'absent',
@@ -607,7 +620,10 @@ function settle(
   })
   const [only] = located
   if (only === undefined)
-    return refuse({ reason: unverified ? 'database_unverified' : 'row_absent' }, null)
+    return refuse(
+      { reason: coverage.kind === 'complete' ? 'row_absent' : 'database_unverified' },
+      null,
+    )
   const tables = new Set(located.map(v => (v.kind === 'row' ? v.row.table : v.table)))
   if (located.length > 1)
     return refuse({ reason: 'row_ambiguous' }, tables.size === 1 ? [...tables][0]! : null)
@@ -617,7 +633,8 @@ function settle(
       return refuse(refusal, table)
     }
     case 'row': {
-      if (unverified) return refuse({ reason: 'database_unverified' }, only.row.table)
+      if (coverage.kind === 'unchecked')
+        return refuse({ reason: 'database_unverified' }, only.row.table)
       const { table, pkCol, markerCol, pk } = only.row
       return { persona, status: 'adopted', table, pkCol, markerCol, pk, markerMatch: only.match }
     }
@@ -626,13 +643,51 @@ function settle(
   }
 }
 
-/** Every connection of the lab plus (Postgres) the server's other databases, each verified by introspection. */
+/** One unreachable candidate database isolated from adoption (telemetry: never a verdict input beyond absence). */
+export interface DatabaseReachabilityWarning {
+  readonly databaseId: string
+  readonly reason: string
+}
+
+/**
+ * Sidecar isolation: splits candidate databases into the reachable ones (verified as usual) and the unreachable ones
+ * (`unreachable`: database id -> why it was never checked), each skipped with an explicit warning. A skipped database
+ * is never read, so no row of it can be adopted; callers keep it as an adoption and absence veto (`settle`).
+ */
+export function partitionReachableDatabases<T extends { readonly id: string }>(
+  databases: readonly T[],
+  unreachable: ReadonlyMap<string, string>,
+): { readonly reachable: readonly T[]; readonly skipped: readonly DatabaseReachabilityWarning[] } {
+  const reachable: T[] = []
+  const skipped: DatabaseReachabilityWarning[] = []
+  for (const db of databases) {
+    const reason = unreachable.get(db.id)
+    if (reason === undefined) reachable.push(db)
+    else skipped.push({ databaseId: db.id, reason })
+  }
+  return { reachable, skipped }
+}
+
+interface CandidateDatabase {
+  readonly id: string
+  readonly plant: DbPlant
+  readonly graph: DbSchemaGraph | null
+}
+
+/**
+ * Every connection of the lab plus (Postgres) the server's other databases, each verified by introspection; one that
+ * fails introspection is isolated (`partitionReachableDatabases`, `skipped`). An enumeration gap is a discovery gap
+ * appended to `discoveryGaps`.
+ */
 async function adoptionDatabases(
   exec: DbPlantExecutor,
   conns: readonly DbConnection[],
-  unreachable: string[],
+  discoveryGaps: string[],
   signal: AbortSignal,
-): Promise<{ readonly plant: DbPlant; readonly graph: DbSchemaGraph }[]> {
+): Promise<{
+  readonly databases: readonly { readonly plant: DbPlant; readonly graph: DbSchemaGraph }[]
+  readonly skipped: readonly DatabaseReachabilityWarning[]
+}> {
   const all: DbConnection[] = [...conns]
   for (const conn of conns) {
     if (conn.engine !== 'postgres') continue
@@ -641,25 +696,32 @@ async function adoptionDatabases(
       for (const database of others)
         // psql reads a `--dbname` holding `=` or a URI scheme as a connection string: never checked, so recorded.
         if (database.includes('=') || database.includes('://'))
-          unreachable.push(`postgres@${conn.container}: database name ${database} is not plain`)
+          discoveryGaps.push(`postgres@${conn.container}: database name ${database} is not plain`)
         else all.push({ ...conn, database })
     } catch (err) {
       signal.throwIfAborted()
-      unreachable.push(`postgres@${conn.container} databases: ${(err as Error).message}`)
+      discoveryGaps.push(`postgres@${conn.container} databases: ${(err as Error).message}`)
     }
   }
-  const out: { plant: DbPlant; graph: DbSchemaGraph }[] = []
+  const candidates: CandidateDatabase[] = []
+  const failed = new Map<string, string>()
   for (const conn of all) {
     const plant = createDbPlant(conn, exec)
+    const where = conn.engine === 'sqlite' ? conn.file : conn.database
+    const id = `${conn.engine}@${conn.container}:${where}`
     try {
-      const graph = await plant.introspect(signal)
-      if (graph.tables.size > 0) out.push({ plant, graph })
+      candidates.push({ id, plant, graph: await plant.introspect(signal) })
     } catch (err) {
       signal.throwIfAborted()
-      unreachable.push(`${conn.engine}@${conn.container}: ${(err as Error).message}`)
+      candidates.push({ id, plant, graph: null })
+      failed.set(id, (err as Error).message)
     }
   }
-  return out
+  const { reachable, skipped } = partitionReachableDatabases(candidates, failed)
+  const databases = reachable.flatMap(({ plant, graph }) =>
+    graph !== null && graph.tables.size > 0 ? [{ plant, graph }] : [],
+  )
+  return { databases, skipped }
 }
 
 /** Attest every operator adoption request against the live lab DB(s) (module doc); never writes a row. */
@@ -686,7 +748,17 @@ export async function runLabSeedAdoption(
       ? [{ owner, plaintext: r.plaintext }]
       : []
   })
-  const databases = await adoptionDatabases(exec, found.conns, found.unreachable, signal)
+  const { databases, skipped } = await adoptionDatabases(
+    exec,
+    found.conns,
+    found.unreachable,
+    signal,
+  )
+  const coverage: LabCoverage =
+    found.unreachable.length > 0 || skipped.length > 0
+      ? { kind: 'unchecked' }
+      : { kind: 'complete' }
+  for (const w of skipped) found.unreachable.push(`${w.databaseId}: ${w.reason}`)
   const perDb: DbVerdict[][] = []
   for (const db of databases)
     perDb.push(
@@ -702,7 +774,7 @@ export async function runLabSeedAdoption(
     }
     const at = admitted.findIndex(a => a.owner.handle === r.persona && a.plaintext === r.plaintext)
     const verdicts = perDb.map(v => v[at]!)
-    const settled = settle(r.persona, verdicts, found.unreachable.length > 0)
+    const settled = settle(r.persona, verdicts, coverage)
     const row = verdicts.find(v => v.kind === 'row')
     const prior: PersonaPlantedRow[] = adoptedRowsByPersona.get(r.persona) ?? []
     // Custody closure: one marker, one handle per owner (a repeated request never doubles it into an orphan pair).

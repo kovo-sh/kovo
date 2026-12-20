@@ -14,6 +14,7 @@ import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
 import { phaseClock } from './pre-enqueue-phase-ms.mts'
 import { pinSignatureFailure } from './pre-enqueue-pin-signature-guard.mts'
 import { proofGtReplayFailure } from './pre-enqueue-proof-gt-replay.mts'
+import { recallRatchetFailure } from './pre-enqueue-recall-ratchet.mts'
 import { assertNever, conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
 import type {
@@ -150,6 +151,14 @@ function checkMergedTreeTimed(
   // A kernel-lane branch replays the local Proof-GT cassettes --fail-on-fp (the test-only shard leaves it to shard 1).
   const replay = deps.shard === 'tests' ? null : proofGtReplay(wt, prep, childEnv, spawn, stats)
   if (replay) return replay
+  // A `src` change is graded by the base's $0 recall graders (pre-enqueue-recall-ratchet.mts; not on the test shard).
+  const recall =
+    deps.shard === 'tests'
+      ? conclusive(null)
+      : recallRatchetFailure(wt, prep, { env: childEnv, spawn })
+  if (recall.kind === 'inconclusive') return recall
+  if (recall.value)
+    return conclusive({ ok: false, ...recall.value, ...stats(0, 0, 'recall-ratchet') })
   if (typeof deps.shard === 'object' && tscSkip !== 'skipped:shard')
     deps.shard.checksPassed(tscSkip ?? 'ok')
   const { tests, selection } = deps.tests

@@ -15,6 +15,7 @@ import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
 import { checkMergedTree } from './pre-enqueue-tree-check.mts'
 import { conclusive } from './merge-infra-verdict.mts'
 import { proofGtTreeReplayFailure } from './pre-enqueue-proof-gt-replay.mts'
+import { recallRatchetTreeFailure } from './pre-enqueue-recall-ratchet.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 type Git = (
@@ -78,7 +79,13 @@ export function probeMainPreEnqueueRed({
       const replay = proofGtTreeReplayFailure(wt, main, { env: runEnv })
       if (replay.kind === 'inconclusive') return replay
       const fail = replay.value
-      return fail ? conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') }) : tree
+      if (fail) return conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') })
+      // Likewise the src-gated recall ratchet (pre-enqueue-recall-ratchet.mts): main alone can fail it.
+      const recall = recallRatchetTreeFailure(wt, main, { env: runEnv })
+      if (recall.kind === 'inconclusive') return recall
+      return recall.value
+        ? conclusive({ ok: false, ...recall.value, ...stats(0, 0, 'recall-ratchet') })
+        : tree
     })
   } catch (err) {
     return {

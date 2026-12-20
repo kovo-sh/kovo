@@ -125,6 +125,10 @@ import {
   unionPlane,
 } from './authority-edge-links.ts'
 import type { GrantHopSent } from './grant-window.ts'
+import type { ProberIdentityAttestation } from './run-grant-custody-input.ts'
+
+/** Temporary re-export (PGI Option C hop 1): the type lives in `./run-grant-custody-input.ts`. */
+export type { ProberIdentityAttestation }
 
 /** Which isolation boundary the probe claims (the Wave 1 composer passes its `IsolationScope` through). */
 export type IsolationScope =
@@ -140,16 +144,6 @@ export type IsolationScope =
    * persona to attest or link), while the default-deny candidate loop and the bearer handle cone stay active.
    */
   | { readonly kind: 'unauthenticated' }
-
-/** The host's per-persona identity attestation for the probe's principal (never a run-wide unattributed digest). */
-export type ProberIdentityAttestation =
-  | {
-      readonly kind: 'attested'
-      readonly persona: string
-      /** Exact identity values the host attested for `persona` (user id, login, email, held tenant / workspace ids). */
-      readonly identities: ReadonlySet<string>
-    }
-  | { readonly kind: 'unattested'; readonly persona: string }
 
 /** A non-prober candidate's requester: the principal_b tenant's principal, a third tenant's, or no credential at all. */
 export type AuthorityActor =

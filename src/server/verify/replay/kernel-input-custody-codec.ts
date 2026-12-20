@@ -12,8 +12,10 @@
  * refuses the whole capsule, and a legacy capsule without one decodes to explicit `unattested` kernel values (no carrier
  * is ever subtracted, and the authority edge vetoes on the unattested identity), never a guessed attestation.
  */
-import type { ProberIdentityAttestation } from '../../kernel/causal/authority-edge.ts'
-import type { PreRunVaultCustody } from '../../kernel/causal/handle-flow.ts'
+import type {
+  PreRunVaultCustody,
+  ProberIdentityAttestation,
+} from '../../kernel/causal/run-grant-custody-input.ts'
 import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
 
