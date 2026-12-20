@@ -30,7 +30,7 @@ import {
 } from '../support/planted-row-target.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { PRG_ARM_LISTS } from '../support/object-binding-prg-legs.ts'
-import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-graph-binding.ts'
+import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-prg-node-binding.ts'
 import { addressesObjectForCredit, targetsExactObject } from './tenancy-secondary-fk.ts'
 import {
   isIdScalar,

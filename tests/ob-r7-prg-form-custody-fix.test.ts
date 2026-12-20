@@ -28,7 +28,7 @@ import {
 } from '../src/server/kernel/support/entity-handle.ts'
 import { prgObjectLeg } from '../src/server/kernel/support/object-binding-prg-legs.ts'
 import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
-import { victimLegsInputs } from '../src/server/kernel/support/tenancy-graph-binding.ts'
+import { victimLegsInputs } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,

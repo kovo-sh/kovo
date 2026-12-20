@@ -28,14 +28,9 @@ import {
 import { isPrgRouteWord } from './object-binding-controls.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
 import { exchangeOf } from './object-binding-types.ts'
-import {
-  factIdsByHostId,
-  prgNodeBinding,
-  sealedRun,
-  type VictimClaimShape,
-  type VictimNodeCase,
-  type VictimNodePort,
-} from './tenancy-graph-binding.ts'
+import type { VictimClaimShape, VictimNodeCase, VictimNodePort } from './tenancy-graph-binding.ts'
+import { prgNodeBinding } from './tenancy-prg-node-binding.ts'
+import { factIdsByHostId, sealedRun } from './tenancy-sealed-run.ts'
 import type { TenancyCanaryInput } from './tenancy-types.ts'
 
 /**
