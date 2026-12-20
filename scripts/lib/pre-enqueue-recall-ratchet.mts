@@ -1,22 +1,26 @@
 /**
- * Pre-enqueue recall ratchet (DJ-5 S4): a branch touching `src/` is graded by the BASE commit's two `$0` recall graders
+ * Pre-enqueue recall ratchet (DJ-5 S4): a branch touching `src/` is graded by the BASE commit's `$0` recall grader
  * against the merged tree's `src` (base-pinned-grader.mts), so a recall regression or a clean-twin false positive is
  * refused before enqueue instead of in a post-merge sweep:
- *  - `scripts/eval-tier2-judged-replay.mts --json`: the Tier 2 replay corpus (TP recall + 0 decoy / clean-twin FP);
- *  - `scripts/flash-gauntlet.mts --mode smoke --json`: the loopback gauntlet (vulnerable / clean-twin pairs).
- * Both are offline: zero LLM calls (smoke mode and the replay never reach a provider), zero Docker. The live-LLM
- * evals are fenced out of every merge-gate path (scripts/static-invariants/no-live-llm-in-merge-gate.mts).
+ *  - `scripts/eval-tier2-judged-replay.mts --json`: the Tier 2 replay corpus (TP recall + 0 decoy / clean-twin FP),
+ *    which imports the candidate's `src` (lead admission, host draw, KIS codec).
+ * Offline: zero LLM calls (the replay never reaches a provider), zero Docker. The live-LLM evals are fenced out of every
+ * merge-gate path (scripts/static-invariants/no-live-llm-in-merge-gate.mts).
  *
- * - no `src/` change: the base graders would grade the base's own `src` (main's verdict): nothing runs, no line.
- * - exit 0 passes; any other exit a grader names fails closed with its output tail.
- * - a run that named no verdict (spawn error, signal, the shared `budgetMs` liveness bound, exit 75 / 76 / 126 / 127,
+ * Only a grader whose verdict is a function of the subject may blame the candidate: `flash-gauntlet.mts --mode smoke`
+ * serves its own generated synthetic repos and never reads `src` on the smoke path, so its exit depends only on the
+ * base and the host (its own setup faults exit 1); it is not a ratchet grader (tests/merge-gate-recall-ratchet.test.ts).
+ *
+ * - no `src/` change: the base grader would grade the base's own `src` (main's verdict): nothing runs, no line.
+ * - exit 0 passes; any other exit the grader names fails closed with its output tail.
+ * - a run that named no verdict (spawn error, signal, the `budgetMs` liveness bound, exit 75 / 76 / 126 / 127,
  *   an unmaterializable base grader) is `inconclusive` via syncGateVerdict, never a blame.
  * Every applicable run emits one `PRE_ENQUEUE_RECALL_RATCHET elapsed_ms=<ms> status=<status>` telemetry line.
  */
 import type { SpawnSyncReturns } from 'node:child_process'
 import { runBasePinnedGrader } from './base-pinned-grader.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
@@ -27,25 +31,19 @@ type SpawnText = (
 ) => SpawnSyncReturns<string>
 
 export const RECALL_RATCHET_TAG = 'PRE_ENQUEUE_RECALL_RATCHET'
-/** Liveness bound of both graders together (~4s offline, base-pinned): an overrun is `inconclusive('timeout')`. */
+/** Liveness bound of the grader (~4s offline, base-pinned): an overrun is `inconclusive('timeout')`. */
 export const RECALL_RATCHET_BUDGET_MS = 15_000
 const GRADER_MAX_BUFFER_BYTES = 64 << 20
 const TAIL_LINES = 20
-/** The system under test the base graders read from the candidate; any other path is graded by the base itself. */
+/** The system under test the base grader reads from the candidate; any other path is graded by the base itself. */
 const SUBJECT = 'src'
 
 const TIER2_REPLAY = { entry: 'scripts/eval-tier2-judged-replay.mts', args: ['--json'] } as const
-const GAUNTLET_SMOKE = {
-  entry: 'scripts/flash-gauntlet.mts',
-  args: ['--mode', 'smoke', '--json'],
-} as const
 
 export interface PreEnqueueRecallRatchetResult {
   readonly ok: boolean
   readonly elapsedMs: number
-  readonly tier2ReplayOk: boolean
-  readonly gauntletSmokeOk: boolean
-  /** `pass`, or each failing grader's `node <entry>@<base> <args> -> exit <n>` line plus its output tail. */
+  /** `pass`, or the failing grader's `node <entry>@<base> <args> -> exit <n>` line plus its output tail. */
   readonly detail: string
 }
 
@@ -55,7 +53,7 @@ export interface RecallRatchetInput {
   /** Full commit sha whose graders run. */
   readonly base: string
   readonly env: Env
-  /** Shared wall bound of both graders (default RECALL_RATCHET_BUDGET_MS). */
+  /** Wall bound of the grader (default RECALL_RATCHET_BUDGET_MS). */
   readonly budgetMs?: number
   readonly spawn?: SpawnText
   readonly now?: () => number
@@ -69,44 +67,29 @@ const outputTail = (text: string): string =>
     .slice(-TAIL_LINES)
     .join('\n')
 
-/** Run both base-pinned graders against `repoRoot`'s `src`; inconclusive when either names no verdict. */
+/** Run the base-pinned grader against `repoRoot`'s `src`; inconclusive when it names no verdict. */
 export function runPreEnqueueRecallRatchet(
   input: RecallRatchetInput,
 ): InfraVerdict<PreEnqueueRecallRatchetResult> {
   const now = input.now ?? Date.now
   const started = now()
-  const budgetMs = input.budgetMs ?? RECALL_RATCHET_BUDGET_MS
-  const failures: string[] = []
-  const grade = (g: typeof TIER2_REPLAY | typeof GAUNTLET_SMOKE): InfraVerdict<boolean> => {
-    const remainingMs = budgetMs - (now() - started)
-    if (remainingMs <= 0)
-      return inconclusive('timeout', `${RECALL_RATCHET_TAG}: ${g.entry} not started, budget spent`)
-    const grader = { base: input.base, entry: g.entry, args: [...g.args], subject: [SUBJECT] }
-    const r = runBasePinnedGrader(grader, {
-      cwd: input.repoRoot,
-      env: input.env,
-      timeoutMs: remainingMs,
-      maxBufferBytes: GRADER_MAX_BUFFER_BYTES,
-      ...(input.spawn ? { spawn: input.spawn } : {}),
-    })
-    const verdict = syncGateVerdict(r, `recall-ratchet ${g.entry}`, code => code)
-    if (verdict.kind === 'inconclusive') return verdict
-    if (verdict.value === 0) return conclusive(true)
-    const line = `node ${g.entry}@${input.base.slice(0, 12)} ${g.args.join(' ')} -> exit ${verdict.value}`
-    failures.push([line, outputTail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`)].join('\n'))
-    return conclusive(false)
-  }
-  const tier2 = grade(TIER2_REPLAY)
-  if (tier2.kind === 'inconclusive') return tier2
-  const smoke = grade(GAUNTLET_SMOKE)
-  if (smoke.kind === 'inconclusive') return smoke
-  const ok = tier2.value && smoke.value
+  const g = TIER2_REPLAY
+  const grader = { base: input.base, entry: g.entry, args: [...g.args], subject: [SUBJECT] }
+  const r = runBasePinnedGrader(grader, {
+    cwd: input.repoRoot,
+    env: input.env,
+    timeoutMs: input.budgetMs ?? RECALL_RATCHET_BUDGET_MS,
+    maxBufferBytes: GRADER_MAX_BUFFER_BYTES,
+    ...(input.spawn ? { spawn: input.spawn } : {}),
+  })
+  const verdict = syncGateVerdict(r, `recall-ratchet ${g.entry}`, code => code)
+  if (verdict.kind === 'inconclusive') return verdict
+  const ok = verdict.value === 0
+  const line = `node ${g.entry}@${input.base.slice(0, 12)} ${g.args.join(' ')} -> exit ${verdict.value}`
   return conclusive({
     ok,
     elapsedMs: now() - started,
-    tier2ReplayOk: tier2.value,
-    gauntletSmokeOk: smoke.value,
-    detail: ok ? 'pass' : failures.join('\n'),
+    detail: ok ? 'pass' : [line, outputTail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`)].join('\n'),
   })
 }
 
@@ -150,10 +133,7 @@ export function recallRatchetTreeFailure(
     return r
   }
   const v = r.value
-  log(
-    `${RECALL_RATCHET_TAG} elapsed_ms=${v.elapsedMs} status=${v.ok ? 'pass' : 'fail'}` +
-      ` tier2_replay=${v.tier2ReplayOk ? 'pass' : 'fail'} gauntlet_smoke=${v.gauntletSmokeOk ? 'pass' : 'fail'}`,
-  )
+  log(`${RECALL_RATCHET_TAG} elapsed_ms=${v.elapsedMs} status=${v.ok ? 'pass' : 'fail'}`)
   if (v.ok) return conclusive(null)
   const firstError = `${RECALL_RATCHET_TAG} FAIL: ${v.detail.split('\n')[0] ?? ''}`
   return conclusive({
