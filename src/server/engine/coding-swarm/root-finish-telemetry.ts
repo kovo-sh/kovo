@@ -21,6 +21,7 @@ import { renderHostFacts } from './host-facts.ts'
 import { renderPersonaAuth401Counts, type PersonaSendTally } from './persona-auth-401-rate.ts'
 import { renderPersonaExchanges, type PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import type { SourceModulesProgress } from './root-orchestration.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 
@@ -159,7 +160,9 @@ export interface RootFooterFacts {
   /** Board leads no `verify` worker covers (`boardLeadClaims`). */
   readonly boardLeadsUnclaimed: number
   readonly tier0Open: number
-  readonly sourceModules: { readonly inspected: number; readonly total: number }
+  readonly sourceModules: SourceModulesProgress
+  /** Route families observed on the wire that no settled prove named (`SwarmRouteLedger.unprobedRouteFamilies`). */
+  readonly unprobedRouteFamilies: number
 }
 
 /** `left=$<usd> (<pct>%) / <sec>s` (`unbounded` budget, `none` deadline). */
@@ -170,7 +173,10 @@ function renderRunway(f: RootFooterFacts): string {
   return `left=$${left.toFixed(2)} (${Math.round((left / f.budgetUsd) * 100)}%) / ${time}`
 }
 
-/** Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`) are lossless `0`s. */
+/**
+ * Elided segments (`transport_error_unresolved`, `status_403`, `board_leads_unclaimed`, `unprobed_route_families`) are
+ * lossless `0`s; `dirs_touched` is elided with no tracked directory (`0/0`, a black-box run).
+ */
 export function renderRootFooter(f: RootFooterFacts): string {
   const { forbidden: s } = f
   const pct = s.sends > 0 ? Math.round((100 * s.forbidden) / s.sends) : 0
@@ -194,6 +200,17 @@ export function renderRootFooter(f: RootFooterFacts): string {
           : [{ key: 'board_leads_unclaimed', value: f.boardLeadsUnclaimed }]),
         { key: 'tier0_open', value: f.tier0Open },
         { key: 'source_modules', value: `${f.sourceModules.inspected}/${f.sourceModules.total}` },
+        ...(f.sourceModules.dirsTotal === 0
+          ? []
+          : [
+              {
+                key: 'dirs_touched',
+                value: `${f.sourceModules.dirsTouched}/${f.sourceModules.dirsTotal}`,
+              },
+            ]),
+        ...(f.unprobedRouteFamilies === 0
+          ? []
+          : [{ key: 'unprobed_route_families', value: f.unprobedRouteFamilies }]),
       ],
       'assigned',
     ),

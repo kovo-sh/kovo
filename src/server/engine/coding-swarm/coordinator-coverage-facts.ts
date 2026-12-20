@@ -13,11 +13,11 @@
  *
  * Telemetry only, never a gate: this module never seeds the coverage ledger (`seedSourceModules`), so the ledger's
  * `gatingModules()` / `remainderBlocked()` / `openWork()` stay exactly what they were. The overlay on the summary
- * replaces only the two counts, and only when the ledger itself tracks no modules (a projected `/surface/` seed, the
+ * replaces only the module and directory counts, and only when the ledger itself tracks no modules (a projected `/surface/` seed, the
  * `runCell` path, keeps its own ledger-attested counts and uninspected list).
  */
 import type { CoverageSummary } from '../../core/coverage/coverage-summary.ts'
-import { normalizeRel } from '../../core/coverage/coverage-summary.ts'
+import { normalizeRel, sourceDirOf } from '../../core/coverage/coverage-summary.ts'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import { shellReadPaths, type SandboxPortOf } from '../runtime-coverage-binding.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
@@ -34,12 +34,6 @@ export interface SourceModulesTelemetry {
   dispose(): void
 }
 
-/** The directory directly holding a repo-relative file (`./` for a repo-root file). */
-function parentDir(rel: string): string {
-  const slash = rel.lastIndexOf('/')
-  return slash < 0 ? './' : rel.slice(0, slash + 1)
-}
-
 /** Bind the telemetry over the `repo-files.txt` lines (empty lines ignored); bumps the bound counter when non-empty. */
 export function createSourceModulesTelemetry(
   repoFiles: readonly string[],
@@ -48,13 +42,14 @@ export function createSourceModulesTelemetry(
   const files = new Set(repoFiles.map(normalizeRel).filter(f => f.length > 0))
   const inspected = new Set<string>()
   const touchedDirs = new Set<string>()
+  let dirsTotal = new Set([...files].map(sourceDirOf)).size
   if (files.size > 0) {
     bump('coding_swarm.source_modules.telemetry_bound')
-    bump('coding_swarm.source_modules.dirs_total', new Set([...files].map(parentDir)).size)
+    bump('coding_swarm.source_modules.dirs_total', dirsTotal)
   }
   const inspect = (rel: string): void => {
     inspected.add(rel)
-    const dir = parentDir(rel)
+    const dir = sourceDirOf(rel)
     if (touchedDirs.has(dir)) return
     touchedDirs.add(dir)
     bump('coding_swarm.source_modules.dirs_touched')
@@ -89,11 +84,17 @@ export function createSourceModulesTelemetry(
         },
       }
     },
-    progress: () => ({ inspected: inspected.size, total: files.size }),
+    progress: () => ({
+      inspected: inspected.size,
+      total: files.size,
+      dirsTouched: touchedDirs.size,
+      dirsTotal,
+    }),
     dispose() {
       files.clear()
       inspected.clear()
       touchedDirs.clear()
+      dirsTotal = 0
     },
   }
 }
@@ -107,7 +108,7 @@ export function withSourceModulesTelemetry(
   telemetry: SourceModulesTelemetry,
 ): CoverageSummary {
   if (summary.sourceModules.total > 0) return summary
-  const { inspected, total } = telemetry.progress()
-  if (total === 0) return summary
-  return { ...summary, sourceModules: { ...summary.sourceModules, inspected, total } }
+  const progress = telemetry.progress()
+  if (progress.total === 0) return summary
+  return { ...summary, sourceModules: { ...summary.sourceModules, ...progress } }
 }

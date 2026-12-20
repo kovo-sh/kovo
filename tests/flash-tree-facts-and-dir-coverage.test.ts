@@ -131,9 +131,9 @@ describe('per-directory source read telemetry', () => {
     t.observeRead('README.md')
     t.observeRead('not/admitted.ts')
     assert.equal(counts.get('coding_swarm.source_modules.dirs_touched'), 2)
-    assert.deepEqual(t.progress(), { inspected: 3, total: 5 })
+    assert.deepEqual(t.progress(), { inspected: 3, total: 5, dirsTouched: 2, dirsTotal: 4 })
     t.dispose()
-    assert.deepEqual(t.progress(), { inspected: 0, total: 0 })
+    assert.deepEqual(t.progress(), { inspected: 0, total: 0, dirsTouched: 0, dirsTotal: 0 })
   })
 })
 

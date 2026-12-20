@@ -348,7 +348,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         activeChildren: () => p.busy,
         uncollectedReports: () => p.uncollected,
         activeWorkerFacts: () => p.activeFacts(),
-        waitForWorkers: waitSec => p.waitForWorkers(waitSec),
+        waitForWorkers: (waitSec, idleSurface) => p.waitForWorkers(waitSec, idleSurface),
         provesRun: () => ({ ...provesRun }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
@@ -360,6 +360,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           authenticatedPersonaSends(ctx.ledger.sendsByPersona, srt.personas),
         personaExchanges: () => personaExchangeCounts(ctx.ledger.sendsByPersona, srt.personas),
         ...(ctx.coverageFacts ?? untrackedCoverageFacts(counter)),
+        unprobedRouteFamilies: () => routeLedger.unprobedRouteFamilies(),
         spendUsd: () => srt.telemetry.spendUsd(),
         elapsedSec: () => srt.telemetry.elapsedSec(),
         counter,

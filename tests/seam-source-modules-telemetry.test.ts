@@ -75,7 +75,7 @@ describe('live seam bridge: read-only source_modules telemetry', () => {
     await wrapped.execBash({ command: 'cat /repos/app/src/a.ts' })
     exitCode = 1
     await wrapped.execBash({ command: 'cat src/b.ts' })
-    assert.deepEqual(t.progress(), { inspected: 1, total: 2 })
+    assert.deepEqual(t.progress(), { inspected: 1, total: 2, dirsTouched: 1, dirsTotal: 1 })
     t.dispose()
   })
 })

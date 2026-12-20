@@ -33,6 +33,7 @@ import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
+  type SourceModulesProgress,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { ROOT_SESSION_TOOLS } from '../src/server/engine/coding-swarm/root-session.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -236,7 +237,8 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(
       appended(rootTurns, 1).endsWith(
         'active_children=0 idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
-          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=0 source_modules=0/0',
+          'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=0 source_modules=0/0 ' +
+          'unprobed_route_families=1',
       ),
     )
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), 1)
@@ -360,7 +362,14 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
           pending: [obligation('a', 0), obligation('b', 0), obligation('c', 1)],
           blocked: [],
         },
-        sourceModules: { total: 4, inspected, uninspected: [], gatesCompletion: false },
+        sourceModules: {
+          total: 4,
+          inspected,
+          uninspected: [],
+          gatesCompletion: false,
+          dirsTouched: 0,
+          dirsTotal: 0,
+        },
       }) as unknown as CoverageSummary
     const { port, seen } = scriptedLlm(async (_id, turn) => {
       if (turn === 0)
@@ -376,7 +385,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     )
     const rootTurns = seen.filter(s => s.id === ROOT)
     const footer = (n: number) =>
-      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4`
+      ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:2,bob:1 tier0_open=2 source_modules=${n}/4 unprobed_route_families=1`
     assert.ok(appended(rootTurns, 1).endsWith(footer(1)))
     assert.ok(appended(rootTurns, 2).endsWith(footer(3)))
     assert.equal(counters.get('coding_swarm.root.coverage_facts_untracked'), undefined)
@@ -389,7 +398,7 @@ function orchestrator(f: {
   provesRun?: number
   confirmed?: number
   tier0Open?: number
-  modules?: { inspected: number; total: number }
+  modules?: SourceModulesProgress
   spendUsd?: number
   elapsedSec?: number
   secondsLeft?: number
@@ -427,7 +436,9 @@ function orchestrator(f: {
         outcome: 'open' as const,
       })),
     }),
-    sourceModulesProgress: () => f.modules ?? { inspected: 1, total: 4 },
+    unprobedRouteFamilies: () => [],
+    sourceModulesProgress: () =>
+      f.modules ?? { inspected: 1, total: 4, dirsTouched: 0, dirsTotal: 0 },
     spendUsd: () => f.spendUsd ?? 0.5,
     elapsedSec: () => f.elapsedSec ?? 100,
     counter: name => void counters.push(name),
@@ -476,7 +487,10 @@ describe('C87 M2: no reflection, the first finish_scan is accepted', () => {
   it('accepts call #1 regardless of confirmed / surface / budget share', async () => {
     const cases = {
       confirmed: { confirmed: 1 },
-      'surface fully touched': { tier0Open: 0, modules: { inspected: 4, total: 4 } },
+      'surface fully touched': {
+        tier0Open: 0,
+        modules: { inspected: 4, total: 4, dirsTouched: 0, dirsTotal: 0 },
+      },
       'half the budget spent': { spendUsd: 1 },
       'half the window elapsed': { elapsedSec: 500, secondsLeft: 500 },
     }

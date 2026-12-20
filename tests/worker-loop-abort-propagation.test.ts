@@ -122,7 +122,8 @@ describe('minimal worker abort propagation', () => {
     const { r, executed } = await runWorker(llm, ac)
     assert.equal(r.stopReason, 'finished')
     assert.deepEqual(executed, ['ls a'])
-    assert.equal(seen.length, 2)
+    // A zero-prove verify child's first prose reply earns one raw-count notice turn; the second ends the session.
+    assert.equal(seen.length, 3)
     for (const req of seen) assert.equal(req.signal, ac.signal)
   })
 
