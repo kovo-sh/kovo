@@ -133,6 +133,20 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.equal(rep.cases[0].verdictKind, 'confirmed')
   })
 
+  test('ACCOUNTING_BROKEN (no finding joins any decoy) exits 1 with no opt-in flag; the opt-in flag is gone', async t => {
+    const dir = scratch(t)
+    const path = join(dir, 'unjoined.jsonl')
+    writeFileSync(path, jsonl([TP, { ...DECOY, findingId: 'finding-unjoined' }]))
+    for (const args of [['--cassettes', path], ['--cassettes', path, '--fail-on-fp']]) {
+      const r = await run(t, args)
+      assert.equal(r.status, 1, `${args.join(' ')}: ${r.stderr}`)
+      assert.match(r.stdout, /ACCOUNTING_BROKEN: ZERO_TWIN_KEY_OVERLAP/)
+      assert.match(r.stderr, /proof-gt-replay: ACCOUNTING_BROKEN/)
+    }
+    const retired = await run(t, ['--cassettes', path, '--fail-on-accounting-broken'])
+    assert.equal(retired.status, 64, retired.stderr)
+  })
+
   test('fails closed (host-fault exit 75, no verdict) on malformed JSON and unsupported schema', async t => {
     const dir = scratch(t)
     const bad = join(dir, 'bad.jsonl')

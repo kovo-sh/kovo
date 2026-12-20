@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { cassette, MEMBER_FP, OWNER_FP } from './helpers/proof-gt-rbac-cassette.ts'
 import { proofGtTreeReplayFailure } from '../scripts/lib/pre-enqueue-proof-gt-replay.mts'
-import { PROOF_GT_REPLAY_EXITS } from '../scripts/lib/proof-gt-replay-exits.mts'
 
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const root = mkdtempSync(join(tmpdir(), 'kovo-pgt-acct-'))
@@ -48,10 +47,6 @@ function replay(name: string, rows: readonly object[]) {
   const verdict = proofGtTreeReplayFailure(REPO_ROOT, BASE, { env, log: l => lines.push(l) })
   return { verdict, lines }
 }
-
-test('broken pair accounting (no finding joins any decoy) is a declared verdict exit, not a pass', () => {
-  assert.equal(PROOF_GT_REPLAY_EXITS.verdicts[1], 'fail')
-})
 
 test('the pre-enqueue guard refuses a bundle whose replay reports ACCOUNTING_BROKEN', () => {
   const r = replay('broken', [TP, decoy('finding-unjoined')])
