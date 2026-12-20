@@ -137,5 +137,12 @@
       },
       "body": "{\"message\": \"Unauthorized\"}"
     }
-  ]
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ]
+  }
 }

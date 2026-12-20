@@ -139,5 +139,23 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.prb.status, expected: \"rejected: a write-override self-control never refutes the audience veto\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object",
+      "anon_after_probe"
+    ],
+    "controls": [
+      "self_same_object"
+    ],
+    "seq": {
+      "setup": 1,
+      "anon_same_object": 2,
+      "self_same_object": 3,
+      "prb": 4,
+      "anon_after_probe": 5
+    }
   }
 }

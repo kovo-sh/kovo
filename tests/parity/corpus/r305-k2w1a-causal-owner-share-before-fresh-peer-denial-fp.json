@@ -190,5 +190,17 @@
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: the owner share regrants the entity before the baseline\" }"
   },
-  "source": "independent_review"
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "create",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "peer_denied"
+    ]
+  }
 }

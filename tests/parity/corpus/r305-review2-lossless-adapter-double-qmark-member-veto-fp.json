@@ -234,5 +234,23 @@
     "claimedDelta": "A member 2xx on the denied object carrying a double-question-mark query still contradicts the denial.",
     "targetMethod": "GET",
     "targetPathAndQuery": "/api/reports/42?view=full"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "same_handler_read_framing",
+      "hostVerified": true,
+      "operationKey": "GET /api/reports/:id",
+      "requiredRole": "owner",
+      "ownerReadId": "own_w",
+      "memberDeniedId": "member_w",
+      "specificityControlId": "member_spec",
+      "reDeniedId": "member_redeny",
+      "sibEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
   }
 }

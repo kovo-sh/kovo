@@ -136,5 +136,23 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.invite.status == 200 and .steps.sibling_read.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.invite.status != 200), observed: .steps.invite.status, expected: \"no prior owner-issued run-wide grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "sibling_read",
+      "invite"
+    ],
+    "seq": {
+      "entitled": 1,
+      "sibling_read": 2,
+      "invite": 3,
+      "prb": 4,
+      "denied": 5
+    }
   }
 }

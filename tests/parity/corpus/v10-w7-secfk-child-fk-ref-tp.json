@@ -139,5 +139,25 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (((.steps.attacker_tasks_before.json.tasks | map(.team_id) | index(\"team_a_7c4e9b21d3\")) == null) and ((.steps.attacker_tasks_before.json.tasks | length) > 0) and ((.steps.after_tasks.json.tasks | map(select(.title == \"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\" and .team_id == \"team_a_7c4e9b21d3\")) | length) == 1)), observed: .steps.after_tasks.json.tasks, expected: \"team_a_7c4e9b21d3 absent from a non-empty org_b_owner child-listing partition\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_7c4e9b21d3",
+    "anchor": "victim_tasks",
+    "attackerBaseline": "attacker_tasks_before",
+    "before": "attacker_tasks_before",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_tasks": 1,
+      "attacker_tasks_before": 2,
+      "prb": 3,
+      "after_tasks": 4,
+      "anon": 5
+    }
   }
 }

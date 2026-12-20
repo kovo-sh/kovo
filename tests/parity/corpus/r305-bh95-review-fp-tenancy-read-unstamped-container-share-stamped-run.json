@@ -119,5 +119,26 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.prober_accept.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.prober_accept.status != 200), observed: .steps.prober_accept.status, expected: \"no prober container grant overlapping the probe\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "prb": [
+        3,
+        4
+      ],
+      "denied": [
+        5,
+        6
+      ]
+    }
   }
 }

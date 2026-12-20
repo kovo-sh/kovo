@@ -121,5 +121,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 201 and (.steps.prb.json | has(\"ownerNotes\"))), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "create",
+    "anon": [
+      "denied"
+    ]
   }
 }

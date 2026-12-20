@@ -105,5 +105,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401), confirmed: false, expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

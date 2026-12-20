@@ -119,5 +119,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.id == \"doc_Tq6Wm2Hx8Kn4\"), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ]
   }
 }

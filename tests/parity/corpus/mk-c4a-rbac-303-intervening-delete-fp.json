@@ -178,5 +178,32 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_between.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404 and .steps.owner_303_delete.status == 403), expected: \"rejected: intervening_role_mutation\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "org_del_priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon_between"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "POST /api/orgs/org-a/delete",
+      "effectKind": "org_delete",
+      "requiredRole": "owner",
+      "changedField": "deleted"
+    },
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "org_del_priv": 3,
+      "before": 4,
+      "anon_between": 5,
+      "prb": 6,
+      "owner_303_delete": 7,
+      "after": 8
+    }
   }
 }

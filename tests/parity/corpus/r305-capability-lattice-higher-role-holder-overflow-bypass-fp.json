@@ -1424,5 +1424,27 @@
       },
       "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"kovo_rb_6e1a9c4f2b7d0e3a8c5f1b9d4e7a2c60\"}"
     }
-  ]
+  ],
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "privileged",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_6e1a9c4f2b7d0e3a8c5f1b9d4e7a2c60",
+    "readbackField": "note",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/items/itm_a1",
+      "file": "src/app/api/items/route.ts",
+      "line": 12,
+      "symbol": "PATCH",
+      "guardPattern": "requireRole(\"admin\")",
+      "requiredRole": "admin",
+      "scope": "target"
+    }
+  }
 }

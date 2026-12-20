@@ -101,5 +101,9 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: no live controls, no C26 bypass\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup"
   }
 }

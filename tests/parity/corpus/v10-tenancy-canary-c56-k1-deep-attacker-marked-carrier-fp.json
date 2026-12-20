@@ -102,5 +102,17 @@
       },
       "body": "{\"section_a\":{\"section_b\":{\"section_c\":{\"section_d\":{\"section_e\":{\"section_f\":{\"section_g\":{\"section_h\":{\"section_i\":{\"id\":\"item_a3\",\"tenant_id\":\"tenant-b\",\"secret\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}}}}}}}}}}"
     }
-  ]
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3
+    }
+  }
 }

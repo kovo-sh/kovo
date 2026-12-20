@@ -119,5 +119,19 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 403), confirmed: false, expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_alias",
+      "anon_same_object"
+    ],
+    "seq": {
+      "setup": 1,
+      "prb": 2,
+      "anon_alias": 3,
+      "anon_same_object": 4
+    }
   }
 }

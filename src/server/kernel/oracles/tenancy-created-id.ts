@@ -59,7 +59,9 @@ import {
   ambiguousTarget,
   isMethodOverridden,
   requestContainsLiteral,
+  sealedRequestOf,
 } from '../support/tenancy-visibility-helpers.ts'
+import { requestCarriesCanary } from '../support/formatted-canary-custody.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { oracleFactId, type OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import {
@@ -91,6 +93,26 @@ import {
   sameOwner,
   sameSegments,
 } from './tenancy-peer-denial-witness.ts'
+
+/**
+ * CFVC R3: does `f`'s request send token `c` (a canary or an id)? The literal reading ({@link requestContainsLiteral}:
+ * an unsealed request may) or the exact credit-only carrier ({@link requestCarriesCanary}: the `encodeURIComponent`
+ * target spelling, a decoded query, or a decoded form body under exactly one sealed
+ * `application/x-www-form-urlencoded` `Content-Type` line; a JSON / `text/plain` body is never percent-decoded). A
+ * superset of the literal reading that only adds exact sends, so it is sound in both polarities: a credit (a `%40` form
+ * create / PATCH) and a veto (another principal sent it).
+ */
+export function requestSends(f: FactExchange, c: string): boolean {
+  if (requestContainsLiteral(f, c)) return true
+  const req = sealedRequestOf(f),
+    s = sealedRef(f)
+  const ct = s?.v.wireHeaders(s.r, 'request', 'content-type') // raw lines: several never decode
+  const contentType = s && ct && !('kind' in ct) && ct.length === 1 ? s.v.read(ct[0]!) : null
+  return (
+    req !== null &&
+    requestCarriesCanary({ target: f.pathAndQuery, contentType, body: req.text ?? '' }, c)
+  )
+}
 
 const STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
 // FIX-C10V8-TENANCY-PK-ID-KEY: Django/DRF-style `pk` / `<collection>_pk` primary keys.
@@ -199,7 +221,7 @@ export function createdObjectIdForProbe(
     anchorFact.hasTypedDenialError
   )
     return null
-  if (!requestContainsLiteral(anchorFact, victimCanary) || ambiguousTarget(probe.path)) return null
+  if (!requestSends(anchorFact, victimCanary) || ambiguousTarget(probe.path)) return null
   const last = pathSegments(anchorFact.pathTemplate).at(-1),
     keys = createdIdKeys(last)
   if (!keys) return null
@@ -280,11 +302,7 @@ export function createdParentSubresourceId(
   if (!hostOrder(graph)(mf, bf) || !bf.isReadOperation || !af.isReadOperation) return null
   if ([b, a].some(x => x.path !== p.path) || /[?#]/.test(p.path) || ![bf, pf, af].every(queryFree))
     return null
-  if (
-    [bf, af].some(f =>
-      [w.victimCanary, w.mutationCanary].some(c => c && requestContainsLiteral(f, c)),
-    )
-  )
+  if ([bf, af].some(f => [w.victimCanary, w.mutationCanary].some(c => c && requestSends(f, c))))
     return null
   // A Location-named id is never tied to a record here (`sameIdTree` passes id-free readbacks): fail closed.
   const id = isNonJsonCreate(mf)
@@ -519,7 +537,7 @@ function ownerReadbackBinding(
   const at = id === null ? [] : segs.slice(0, segs.indexOf(id) + 1),
     precedes = hostOrder(graph)
   const tainted = (e: FactExchange) =>
-    (!sameOwner(e, mf) && requestContainsLiteral(e, c)) ||
+    (!sameOwner(e, mf) && requestSends(e, c)) ||
     (e !== mf && !precedes(mf, e) && sameSegments(pathSegments(e.pathAndQuery), at))
   if (id === null || segs.lastIndexOf(id) !== at.length - 1 || graph.exchanges.some(tainted))
     return null
@@ -532,7 +550,7 @@ function ownerReadbackBinding(
     r.isReadOperation &&
     isSubstantiveSuccess(r) &&
     r.origin === mf.origin &&
-    !requestContainsLiteral(r, c) &&
+    !requestSends(r, c) &&
     bindEvidence([operationRequirement(pf, r)]).bound &&
     r.pathAndQuery === pf.pathAndQuery &&
     createdRecordHolds(mf, r, id, c) &&
@@ -541,7 +559,6 @@ function ownerReadbackBinding(
     ? { id, holds: () => false, collection: false }
     : null
 }
-
 /** `f`'s lossless decoded query pairs through its sealed evidence view, or null (unsealed / undecodable / contradicted). */
 function sealedQueryPairs(f: FactExchange): readonly (readonly [string, string])[] | null {
   const s = sealedRef(f),
@@ -568,8 +585,7 @@ const qPorts = (
     !responseMayCarry(f, canary) &&
     !exchangeMentions(f, pk, 'response', boundedContains),
   ok: f => isHttp2xx(f.status),
-  served: f =>
-    isSubstantiveSuccess(f) && !requestContainsLiteral(f, canary) && !responseMayCarry(f, canary),
+  served: f => isSubstantiveSuccess(f) && !requestSends(f, canary) && !responseMayCarry(f, canary),
 })
 /** The {@link CompoundSwapPorts} over `g` for victim `canary` / object `pk` ({@link ptPorts} + refusal / segment shape). */
 const swapPorts = (

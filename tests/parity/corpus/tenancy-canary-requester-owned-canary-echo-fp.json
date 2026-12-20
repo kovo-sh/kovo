@@ -102,5 +102,13 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.seed.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.name == .steps.seed.json.inbox.name), expected: \"rejected: canary_owned_by_attacker_tenant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "seed",
+    "anon": [
+      "denied"
+    ],
+    "requesterOwnedMint": "victim_seed"
   }
 }

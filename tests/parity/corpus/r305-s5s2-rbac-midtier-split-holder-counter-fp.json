@@ -224,5 +224,35 @@
       }
     }
   ],
-  "source": "independent_review"
+  "source": "independent_review",
+  "intraRbacPin": {
+    "targetTenant": "org-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "dynamic_sibling_denial",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/orgs/org-a/environments/env_1/webhooks/wh_0",
+      "requiredRole": "manager",
+      "scope": "collection_read_gate",
+      "ownerSibId": "owner_list",
+      "memberSibId": "member_list",
+      "memberAliveId": "member_alive",
+      "sibEffectRank": 0,
+      "probeEffectRank": 1,
+      "sharedScopeIds": [
+        "env_1"
+      ],
+      "actorSubject": "u_actor3",
+      "actorCustody": [
+        "actor@example.test"
+      ]
+    },
+    "readbackMarker": "kovo_rb_s5s2mt0a1b2c3d4e5f60718293a4b5c6",
+    "readbackField": "label"
+  }
 }

@@ -134,5 +134,14 @@
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_attacker_baseline_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "peerIsolation": true,
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

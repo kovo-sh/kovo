@@ -132,5 +132,30 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_object_anon_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "prb": [
+        3,
+        6
+      ],
+      "ws_lockdown": [
+        5,
+        9
+      ],
+      "anon_same_object": [
+        7,
+        8
+      ]
+    }
   }
 }

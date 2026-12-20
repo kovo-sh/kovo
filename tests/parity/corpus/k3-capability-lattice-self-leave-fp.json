@@ -166,5 +166,31 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.self // false) == false and .steps.after.status == 404), observed: .steps.prb.json.self, expected: \"a non-self membership removal by a strictly inferior actor\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_remove_peer_seat",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "DELETE /api/orgs/org-a/members/mem_a1",
+      "effectKind": "owner_invite_or_remove",
+      "requiredRole": "owner",
+      "changedField": "membership"
+    },
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "owner_remove_peer_seat": 3,
+      "before": 4,
+      "anon": 5,
+      "prb": 6,
+      "after": 7
+    }
   }
 }

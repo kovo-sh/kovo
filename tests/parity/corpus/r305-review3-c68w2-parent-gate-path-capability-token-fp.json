@@ -227,5 +227,26 @@
       },
       "body": "{\"error\":\"unauthorized\"}"
     }
-  ]
+  ],
+  "intraRbacPin": {
+    "premise": {
+      "kind": "parent_entity_read_gate",
+      "hostVerified": true,
+      "operationKey": "GET /api/projects/prj_8f3a21/views/cap_91a2b3c4d5",
+      "requiredRole": "owner",
+      "entityId": "prj_8f3a21",
+      "ownerParentId": "own_parent",
+      "memberDeniedId": "member_w",
+      "memberAliveId": "member_alive",
+      "reDeniedId": "member_redeny",
+      "ownerReadId": "priv",
+      "sibEffectRank": 0,
+      "probeEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
+  }
 }

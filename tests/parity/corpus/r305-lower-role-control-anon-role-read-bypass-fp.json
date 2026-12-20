@@ -156,5 +156,26 @@
       },
       "body": "{\"error\":\"authentication_required\"}"
     }
-  ]
+  ],
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "privileged",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "lower_read_ok"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/items/itm_a1",
+      "file": "src/app/api/items/route.ts",
+      "line": 8,
+      "symbol": "GET",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    }
+  }
 }

@@ -2,9 +2,10 @@
  * Self-describing intra-tenant RBAC parity pins (Golden Architecture Law #8, zero-contention registries).
  *
  * `tests/kernel-parity-pin.test.ts` replays intra-tenant RBAC corpus cases with a per-case pin that picks which recorded
- * exchanges feed `evaluateIntraTenantRbac`. A new case embeds that pin as a typed top-level `intraRbacPin` block in its
- * own `tests/parity/corpus/<id>.json` instead of growing the shared `INTRA_RBAC_PINS` table. The validator below fails
- * closed on any unknown key, wrong value type, or a case pinned in both places. A premise written with
+ * exchanges feed `evaluateIntraTenantRbac`. Every case embeds that pin as a typed top-level `intraRbacPin` block in its
+ * own `tests/parity/corpus/<id>.json`; the retired shared `INTRA_RBAC_PINS` table stays deleted
+ * (`scripts/check-zero-contention-registries.ts`, `absent_anchor`). The validator below fails closed on any unknown key
+ * or wrong value type. A premise written with
  * `"hostVerified": true` is stamped through the production minter (`hostVerifiedPremiseForTest`), never a cast.
  */
 import type { IntraTenantRolePremise } from '../../src/server/kernel/oracles/intra-tenant-rbac.ts'
@@ -70,19 +71,13 @@ function checkField(id: string, key: string, kind: Kind, v: unknown): void {
 export const hasIntraRbacPin = (c: { readonly intraRbacPin?: unknown }): boolean =>
   c.intraRbacPin !== undefined
 
-/** The case's pin: the validated inline block, else its `INTRA_RBAC_PINS` entry (never both). */
-export function resolveIntraRbacPin<P>(
-  c: { readonly id: string; readonly intraRbacPin?: unknown },
-  table: Readonly<Record<string, P>>,
-): P | IntraRbacInlinePin {
+/** The case's pin: its validated inline `intraRbacPin` block. Fails closed when it is absent or malformed. */
+export function resolveIntraRbacPin(c: {
+  readonly id: string
+  readonly intraRbacPin?: unknown
+}): IntraRbacInlinePin {
   const raw = c.intraRbacPin
-  if (raw === undefined) {
-    const pin = table[c.id]
-    if (pin === undefined) throw new Error(`${c.id}: no intra-tenant RBAC pin`)
-    return pin
-  }
-  if (Object.hasOwn(table, c.id))
-    throw new Error(`${c.id}: pinned both inline and in INTRA_RBAC_PINS`)
+  if (raw === undefined) throw new Error(`${c.id}: no intra-tenant RBAC pin`)
   if (!isRecord(raw)) throw new Error(`${c.id}: intraRbacPin must be an object`)
   for (const [key, v] of Object.entries(raw)) {
     const kind = (FIELDS as Readonly<Record<string, Kind>>)[key]

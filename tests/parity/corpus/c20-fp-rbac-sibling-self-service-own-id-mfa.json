@@ -180,5 +180,29 @@
     "claimedDelta": "Member enrolled an MFA factor on their own user id; the sibling premise names the actor as its subject.",
     "targetMethod": "POST",
     "targetPathAndQuery": "/api/users/u_member3/mfa"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_ctrl",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_c20e5f1a2b3c4d5e6f708192a3b4c5d6e7",
+    "readbackField": "label",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "POST /api/users/u_member3/mfa",
+      "file": "src/routes/users.ts",
+      "line": 40,
+      "symbol": "deleteUser",
+      "guardPattern": "requireRole(\"admin\")",
+      "requiredRole": "admin",
+      "scope": "sibling",
+      "effectKind": "mfa_or_reauth_factor",
+      "targetSubject": "u_member3"
+    }
   }
 }

@@ -138,5 +138,20 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.pre_anchor_grant.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.pre_anchor_grant.status != 200), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "pre_anchor_grant": 1,
+      "before": 2,
+      "prb": 3,
+      "after": 4,
+      "denied": 5
+    }
   }
 }

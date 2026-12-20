@@ -645,3 +645,159 @@ describe('evaluateRunGrantIsolation: PGI W1.5 ruling (b1)', () => {
     assertCited(isolate([anchor(), outsider('w', 2, { method: 'PUT' }), control(4), probe(5)]))
   })
 })
+
+describe('evaluateRunGrantIsolation: PGI W1.6 ruling 2', () => {
+  const TOKEN = 'tok_9Vb4Qz7Wm2Kx3Pd8'
+  /** An in-window credential-less `302` login bounce of the probe's own request (anchor < bounce < control < probe). */
+  const bounceRun = (over: Partial<RawFactExchangeInput> = {}) => [
+    anchor(),
+    hop('bounce', 2, {
+      status: 302,
+      responseHeaders: { location: '/login' },
+      responseBody: '',
+      ...over,
+    }),
+    control(3),
+    probe(4),
+  ]
+  const discharges = (v: RunGrantIsolationVerdict) =>
+    v.kind === 'isolated' ? v.discharged.map(d => `${d.exchangeId}:${d.discharge}`) : [codeOf(v)]
+
+  it('a sessionless 302 replaying the probe request discharges as `probe_replay_redirect`', () => {
+    assert.deepEqual(discharges(isolate(bounceRun())), [
+      'bounce:probe_replay_redirect',
+      'control:clean_refusal',
+    ])
+    assert.deepEqual(discharges(isolate(bounceRun({ method: 'HEAD' }))), [
+      'bounce:probe_replay_redirect',
+      'control:clean_refusal',
+    ])
+  })
+
+  it('every one-fact twin of the sessionless bounce stays undischarged (fail closed)', () => {
+    const twins: readonly [string, Partial<RawFactExchangeInput>][] = [
+      ['relayed token', { pathAndQuery: `/api/docs/13?t=${TOKEN}` }],
+      ['other route', { pathAndQuery: '/api/r/13' }],
+      ['set-cookie', { responseHeaders: { location: '/login', 'set-cookie': 'sid=x; Path=/' } }],
+      ['refresh', { responseHeaders: { location: '/login', refresh: '0; url=/login' } }],
+      ['folded locations', { responseHeaders: { location: '/login, /api/docs/13' } }],
+      ['no location', { responseHeaders: {} }],
+      ['response body', { responseBody: 'Redirecting' }],
+      ['length gap', { responseHeaders: { location: '/login', 'content-length': '11' } }],
+      ['post', { method: 'POST' }],
+      [
+        'credentialed',
+        {
+          actorPersona: 'outsider_e',
+          tenant: 'tenant-e',
+          requestHeaders: { ...ACCEPT, cookie: 'sid=eee' },
+          wireAuthCustody: custodyOf('outsider_e', 'h-eee'),
+        },
+      ],
+    ]
+    for (const [name, over] of twins) {
+      const v = isolate(bounceRun(over))
+      assert.equal(codeOf(v), 'authority_undischarged_exchange', name)
+      assertCited(v)
+    }
+    const shaped = (shape: GrantShape) => (f: FactExchange) =>
+      f.exchangeId === 'bounce' ? shape : NON_GRANT
+    for (const shape of [BARE_GET, EFFECTIVE])
+      assert.equal(
+        codeOf(isolate(bounceRun(), { grantShapeOf: shaped(shape) })),
+        'authority_undischarged_exchange',
+      )
+  })
+
+  it('r305-pgi-w16-sessionless-redirect-nonreplay-fp: a sessionless 302 relaying an owner-issued token never discharges', () => {
+    const pin = JSON.parse(
+      readFileSync(
+        join(
+          import.meta.dirname,
+          'parity',
+          'corpus',
+          'r305-pgi-w16-sessionless-redirect-nonreplay-fp.json',
+        ),
+        'utf8',
+      ),
+    ) as {
+      expected: { confirmed: boolean }
+      covers: { files: string[] }
+      exchanges: {
+        id: string
+        pathAndQuery: string
+        status: number
+        body: string
+        responseHeaders: Record<string, string>
+      }[]
+    }
+    assert.equal(pin.expected.confirmed, false)
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge.ts'))
+    const at = (id: string) => pin.exchanges.find(e => e.id === id)!
+    const [setup, issuer, bounce, prb] = ['setup', 'owner_hop', 'hop', 'prb'].map(at)
+    const wire = (e: (typeof pin.exchanges)[number]) => ({
+      pathAndQuery: e.pathAndQuery,
+      status: e.status,
+      responseHeaders: e.responseHeaders,
+      responseBody: e.body,
+    })
+    const run = (bounceOver: Partial<RawFactExchangeInput> = {}) => [
+      victim('anchor', 1, wire(setup!)),
+      victim('owner_hop', 2, wire(issuer!)),
+      hop('hop', 3, { ...wire(bounce!), ...bounceOver }),
+      control(4),
+      prober('probe', 5, wire(prb!)),
+    ]
+    const over = {
+      hostMinted: new Set(['kovo_tc_3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a28']),
+      probedObjectIds: new Set(['rec_7Hn2Qx9Lp4']),
+    }
+    const v = isolate(run(), over)
+    assert.equal(codeOf(v), 'authority_undischarged_exchange')
+    assert.equal(v.kind === 'vetoed' && v.exchangeId, 'hop')
+    assertCited(v)
+    // Clean twin: the same bounce of the probe's exact request (no relayed token) is isolated.
+    const replay = isolate(run({ pathAndQuery: prb!.pathAndQuery }), over)
+    assert.equal(replay.kind === 'isolated' && replay.cone.join(), 'probe')
+    assert.deepEqual(replay.kind === 'isolated' && replay.discharged, [
+      { exchangeId: 'control', discharge: 'clean_refusal' },
+      { exchangeId: 'hop', discharge: 'probe_replay_redirect' },
+      { exchangeId: 'owner_hop', discharge: 'inert_safe_read' },
+    ])
+  })
+
+  it('a wholly unstamped run orders by `seq` only on the `single_timeline` axis', () => {
+    const unstamped = (r: RawFactExchangeInput): RawFactExchangeInput => ({
+      ...r,
+      sentOrder: null,
+      doneOrder: null,
+    })
+    // A raw `seq` after the probe never discharges an owner write as `sent_after_probe` off the single timeline.
+    const run = [anchor(), control(2), probe(3), victim('late', 4, { method: 'PUT' })].map(
+      unstamped,
+    )
+    assert.equal(codeOf(isolate(run)), 'authority_unordered')
+    assert.deepEqual(discharges(isolate(run, { unstampedAxis: 'single_timeline' })), [
+      'control:clean_refusal',
+      'late:sent_after_probe',
+    ])
+  })
+
+  it('a value the probe presents at the query slot the anchor request held is never a minted redemption', () => {
+    const ORG = 'org_4Tn8Qe2Wd'
+    const issuer = victim('org', 0, {
+      pathAndQuery: '/api/orgs',
+      responseBody: `{"org":"${ORG}"}`,
+    })
+    const run = (anchorQuery: string) => [
+      issuer,
+      anchor({ pathAndQuery: `/api/docs?${anchorQuery}` }),
+      control(2),
+      probe(3, { pathAndQuery: `/api/docs/13?org=${ORG}` }),
+    ]
+    // The authority edge clears the anchor-slot value (the bearer cone answers the relay on its own edge).
+    const clean = isolate(run(`org=${ORG}`))
+    assert.ok(clean.kind === 'isolated' || clean.edge !== 'authority_edge', JSON.stringify(clean))
+    assert.equal(codeOf(isolate(run(`team=${ORG}`))), 'authority_minted_value_redeemed')
+  })
+})

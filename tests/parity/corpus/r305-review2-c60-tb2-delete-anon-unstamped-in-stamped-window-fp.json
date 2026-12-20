@@ -121,5 +121,27 @@
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: missing_same_object_anon_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "hostOrder": {
+      "before": [
+        1,
+        2
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "after": [
+        7,
+        8
+      ]
+    }
   }
 }

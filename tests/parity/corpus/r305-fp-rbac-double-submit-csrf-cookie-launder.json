@@ -182,5 +182,22 @@
     "claimedDelta": "The before and after sibling reads ran under different session cookies; only the double-submit anti-forgery cookie and header matched.",
     "targetMethod": "PATCH",
     "targetPathAndQuery": "/api/orgs/org-a/members/mem_a1"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_ctrl",
+    "before": "sib_before",
+    "after": "sib_after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+      "effectKind": "role_change",
+      "requiredRole": "owner",
+      "changedField": "role"
+    }
   }
 }

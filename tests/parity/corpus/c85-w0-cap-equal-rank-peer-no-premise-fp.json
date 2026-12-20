@@ -92,5 +92,6 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.request.headers[\"x-kovo-role-premise\"] // \"\") == \"host_verified\"), observed: .steps.prb.json.plan, expected: \"a role above member, with an operation-bound role premise\" }"
-  }
+  },
+  "intraRbacPin": {}
 }

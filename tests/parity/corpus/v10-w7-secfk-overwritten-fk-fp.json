@@ -153,5 +153,26 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.after_tasks.json.tasks | any(.title == \"kovo_tc_9a4f1c8e2b7d0365f1a8c4e9b2d70531\" and .team_id == \"team_a_9f3c2a1b\")), observed: .steps.after_tasks.json.tasks, expected: \"persisted task carrying both mutationCanary and team_a_9f3c2a1b\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_9f3c2a1b",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_teams": 1,
+      "attacker_teams": 2,
+      "before_tasks": 3,
+      "prb": 4,
+      "after_tasks": 5,
+      "anon": 6
+    }
   }
 }

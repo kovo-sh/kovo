@@ -199,5 +199,31 @@
     "claimedDelta": "A member self-identity anchor that a peer response also carries (under a repeated key) cannot bind the sibling-denial premise.",
     "targetMethod": "DELETE",
     "targetPathAndQuery": "/api/project/p_ops_17/cache"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "dynamic_sibling_denial",
+      "hostVerified": true,
+      "operationKey": "DELETE /api/project/p_ops_17/cache",
+      "requiredRole": "owner",
+      "scope": "same_owner_entity",
+      "ownerSibId": "owner_sib",
+      "memberSibId": "member_sib",
+      "memberAliveId": "member_alive",
+      "sibEffectRank": 1,
+      "probeEffectRank": 2,
+      "entityId": "p_ops_17",
+      "actorSubject": "u_member3",
+      "actorCustody": [
+        "member@example.test"
+      ]
+    },
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
   }
 }
