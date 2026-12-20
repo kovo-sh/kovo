@@ -39,7 +39,7 @@ import type { RepoMapRoute } from './repo-map/repo-map-types.ts'
 import { mountStrippedShapesOf } from './route-mount-prefix.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
-import { servedSpecOperationsOf } from './served-openapi-ops.ts'
+import { servedSpecRoutesOf } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 
@@ -319,19 +319,19 @@ export class SwarmRouteLedger {
   }
 
   /**
-   * Live wire OpenAPI feedback: every `2xx` JSON exchange whose full archived body is an OpenAPI 3.x / Swagger 2.x
+   * Live wire OpenAPI feedback: every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x
    * document seeds `discovered` with its operations (`servers[0].url` pathname / `basePath` mounted) and appends their
    * rows to the plane's `openapi-routes.jsonl` when published. Raw `unprobedRoutes` telemetry only; any other body is
-   * ignored, an unarchived or clipped body is never parsed (`route_ledger.served_json_*`, fail closed).
+   * ignored, an unarchived or clipped body is never parsed (`route_ledger.served_body_*`, fail closed).
    */
   foldServedSpecs(f: ServedSpecFold): void {
     const rows: OpenapiRouteRow[] = []
     for (const ex of f.exchanges) {
-      if (statusBucketOf(ex.status) !== '2xx' || !ex.preview.trimStart().startsWith('{')) continue
+      if (statusBucketOf(ex.status) !== '2xx') continue
       if (this.servedSpecDigests.has(ex.bodyDigest)) continue
       if (ex.archive === undefined || ex.archive.bodyTruncated) {
         this.counter(
-          `route_ledger.served_json_${ex.archive === undefined ? 'unarchived' : 'truncated'}`,
+          `route_ledger.served_body_${ex.archive === undefined ? 'unarchived' : 'truncated'}`,
         )
         continue
       }
@@ -339,28 +339,21 @@ export class SwarmRouteLedger {
       try {
         body = readFileSync(join(f.exchangesDir, posix.basename(ex.archive.artifact)), 'utf8')
       } catch {
-        this.counter('route_ledger.served_json_read_error')
+        this.counter('route_ledger.served_body_read_error')
         continue
       }
-      const ops = servedSpecOperationsOf(body, this.target)
-      if (ops === null) continue
+      const spec = servedSpecRoutesOf(body, ex.archive.artifact, this.target)
+      for (const t of spec.truncated)
+        this.counter(`route_ledger.served_spec_truncated.${t.budget}`, t.dropped)
+      if (spec.parseFailures > 0)
+        this.counter('route_ledger.served_spec_parse_failures', spec.parseFailures)
+      if (spec.rows.length === 0) continue
       this.servedSpecDigests.add(ex.bodyDigest)
       this.counter('route_ledger.served_spec_documents')
-      for (const op of ops) {
-        const key = `${op.method} ${op.pathTemplate}`
-        if (this.discovered.has(key)) continue
-        this.discovered.add(key)
-        const { method, pathTemplate, guardChain, paramSlots } = op
-        const sourceFile = ex.archive.artifact
-        rows.push({
-          opKey: `http:${key}`,
-          method,
-          pathTemplate,
-          sourceFile,
-          line: 1,
-          guardChain,
-          paramSlots,
-        })
+      for (const { op, row } of spec.rows) {
+        if (this.discovered.has(op)) continue
+        this.discovered.add(op)
+        rows.push(row)
       }
     }
     if (rows.length === 0) return

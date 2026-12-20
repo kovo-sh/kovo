@@ -93,7 +93,8 @@ export function buildSurfaceTopology(repoRoot: string): SurfaceTopology {
   return { digest, openapiRoutes }
 }
 
-const openapiRouteRow = (r: RouteGuardIRRecord): OpenapiRouteRow => ({
+/** The ONE `openapi-routes.jsonl` row projection of a declared-spec route-IR record (repo walk + served specs). */
+export const openapiRouteRow = (r: RouteGuardIRRecord): OpenapiRouteRow => ({
   opKey: r.opKey,
   method: r.method,
   pathTemplate: r.pathTemplate,

@@ -1,45 +1,62 @@
 /**
- * Live wire OpenAPI feedback: the operations a `2xx` response body declares when it IS an OpenAPI 3.x / Swagger 2.x
- * JSON document (the structural `isOpenApiDocument` test: `openapi` / `swagger` version string + `paths` object).
- * Reads through the ONE declared-spec reader (`declaredSpecDocumentOperations`, which mounts every `paths` key under
- * the `servers[0].url` pathname or the Swagger 2 `basePath`): no framework extractor, no wordlist. Any other body —
- * non-JSON, a JSON array, a JSON object without the version + `paths` keys — declares nothing (`null`).
+ * Live wire OpenAPI feedback: the route rows a `2xx` response body declares when it IS an OpenAPI 3.x / Swagger 2.x
+ * document (JSON or YAML). Reads through the ONE declared-spec codec (`extractDeclaredRouteIR` over an in-memory
+ * `files` source, the same codec as the repo walk and the runtime-spec discovery path): the registered
+ * `DECLARED_SPEC_ROUTE_IR_BUDGET` admission + record ceiling with its truncation rows, `routeTemplateOf` templates and
+ * the full `slotsOf` param slots (request-body keys included). Rows are the `openapiRouteRow` projection the repo walk
+ * writes to `openapi-routes.jsonl`; only `sourceFile` points at the archived exchange body and a cross-origin
+ * `servers[0].url` keeps its origin on the template. Any other body declares nothing (`records: []`).
  */
-import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { isOpenApiDocument } from '../../core/http/openapi-document.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import {
-  declaredSpecDocumentOperations,
-  resolveOpenApiServerMount,
-} from '../../discovery/graph/world-graph-openapi.ts'
-import type { OpenapiRouteRow } from './seam-surface.ts'
+import { resolveOpenApiServerMount } from '../../discovery/graph/world-graph-openapi.ts'
+import { parseJsonOrYaml } from '../../discovery/providers/phase0/surface-parsers.ts'
+import { extractDeclaredRouteIR } from '../../discovery/route-ir/declared-spec-routes.ts'
+import type { RouteIRTruncation } from '../../discovery/route-ir/types.ts'
+import { openapiRouteRow, type OpenapiRouteRow } from './seam-surface.ts'
 
-/** One served operation as the route ledger keys it (`METHOD /template`, cross-origin servers keep their origin). */
-export interface ServedSpecOperation {
-  readonly method: string
-  readonly pathTemplate: string
-  readonly guardChain: readonly string[]
-  readonly paramSlots: OpenapiRouteRow['paramSlots']
+/** One archived body's declared rows plus the codec's truncation / parse telemetry (never silent). */
+export interface ServedSpecRoutes {
+  /** `op`: the ledger's `METHOD /template` key (`normalizePathTemplate`d, cross-origin servers keep their origin). */
+  readonly rows: readonly { readonly op: string; readonly row: OpenapiRouteRow }[]
+  readonly truncated: readonly RouteIRTruncation[]
+  readonly parseFailures: number
 }
 
-/** The operations `body` declares, or `null` when it is not an OpenAPI / Swagger JSON document. */
-export function servedSpecOperationsOf(
+/**
+ * The route rows archived `body` declares (`artifact`: its `/kovo-scratch/exchanges/<stem>.body` path). The walker
+ * admits declared specs by extension, so the in-memory source is named `<stem>.json`; the codec parses JSON or YAML.
+ */
+export function servedSpecRoutesOf(
   body: string,
+  artifact: string,
   target: string,
-): readonly ServedSpecOperation[] | null {
-  let doc: unknown
-  try {
-    doc = JSON.parse(body)
-  } catch {
-    return null // not a JSON document, so not a served spec (the exchange stays an ordinary sighting)
-  }
-  if (!isOpenApiDocument(doc)) return null
-  const { origin } = resolveOpenApiServerMount(doc)
+): ServedSpecRoutes {
+  const stem = artifact.slice(artifact.lastIndexOf('/') + 1)
+  const ir = extractDeclaredRouteIR({
+    source: { kind: 'files', files: [{ path: `served-spec/${stem}.json`, content: body }] },
+    signal: null,
+  })
+  const { truncated, diagnostics } = ir
+  if (ir.records.length === 0)
+    return { rows: [], truncated, parseFailures: diagnostics.parseFailures }
+  // The codec admitted a structural spec document: read its default server's origin (the shared mount resolver).
+  const doc = parseJsonOrYaml(body)
+  const origin = isOpenApiDocument(doc) ? resolveOpenApiServerMount(doc).origin : null
   const where = origin === null || origin === new URL(target).origin ? '' : origin
-  return declaredSpecDocumentOperations(doc).map(op => ({
-    method: canonicalMethod(op.method),
-    pathTemplate: `${where}${normalizePathTemplate(op.routePath)}`,
-    guardChain: op.securitySchemes,
-    paramSlots: op.params.map(p => ({ name: p.name, location: p.location })),
-  }))
+  const rows = ir.records.map(r => {
+    const row = openapiRouteRow(r)
+    const pathTemplate = `${where}${row.pathTemplate}`
+    return {
+      op: `${canonicalMethod(row.method)} ${where}${normalizePathTemplate(row.pathTemplate)}`,
+      row: {
+        ...row,
+        opKey: `http:${row.method} ${pathTemplate}`,
+        pathTemplate,
+        sourceFile: artifact,
+      },
+    }
+  })
+  return { rows, truncated, parseFailures: diagnostics.parseFailures }
 }
