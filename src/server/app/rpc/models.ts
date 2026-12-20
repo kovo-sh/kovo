@@ -20,12 +20,11 @@ import {
   saveModelProfile,
   setModelProfileEnabled,
 } from '../../runtime/llm/model-settings.ts'
+import { listModelProviders, removeModelProvider } from '../../runtime/llm/model-providers.ts'
 import {
-  listModelProviders,
-  removeModelProvider,
-  rotateModelProviderKey,
-  saveModelProvider,
-} from '../../runtime/llm/model-providers.ts'
+  rotateProviderKeyCheckingKey,
+  saveProviderCheckingKey,
+} from '../../runtime/llm/provider-key-check.ts'
 import { writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
 import {
   CODE_AUDITOR_BACKEND_SETTING,
@@ -66,14 +65,17 @@ function listProviders({ store }: Pick<ActionContext, 'store'>) {
   return listModelProviders(store())
 }
 
-function saveProvider({ store, execution }: ActionContext, data: z.output<typeof providerSaveInput>) {
-  const result = saveModelProvider(data, store())
+async function saveProvider({ store, execution }: ActionContext, data: z.output<typeof providerSaveInput>) {
+  const result = await saveProviderCheckingKey(data, store())
   execution().wake()
   return result
 }
 
-function rotateProviderKey({ store, execution }: ActionContext, data: z.output<typeof providerRotateKeyInput>) {
-  const result = rotateModelProviderKey(data, store())
+async function rotateProviderKey(
+  { store, execution }: ActionContext,
+  data: z.output<typeof providerRotateKeyInput>,
+) {
+  const result = await rotateProviderKeyCheckingKey(data, store())
   execution().wake()
   return result
 }

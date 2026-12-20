@@ -98,7 +98,8 @@ function bestWindow(candidates: readonly { rank: number; window: number }[]): nu
   return best?.window ?? null
 }
 
-function catalogAuthHeaders(target: ContextWindowTarget): Record<string, string> {
+/** Auth headers for `GET <endpoint>/models` (also the provider key check, `provider-key-check.ts`). */
+export function catalogAuthHeaders(target: Pick<ContextWindowTarget, 'endpoint' | 'protocol' | 'key'>): Record<string, string> {
   if (!target.key) return { accept: 'application/json' }
   if (
     target.protocol === 'messages' &&

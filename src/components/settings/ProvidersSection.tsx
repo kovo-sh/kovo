@@ -1,12 +1,13 @@
 /**
  * Settings → Providers: one API key per provider account, shared by every model profile on it (decision
  * PROVIDER-KEYS a). Lists providers with their key health and the models using them, and adds a provider, rotates its
- * key or removes it. Key inputs are password fields; a stored key is never sent back to the browser.
+ * key or removes it. Saving a key checks it with the provider and the row shows the result; a stored key is never sent
+ * back to the browser.
  */
 import { useState } from 'react'
 import { removeProvider, rotateProviderKey, saveProvider } from '../../actions.ts'
 import { DEFAULT_PROVIDER, providerProtocols } from '../../domain.ts'
-import type { PublicModelProvider } from '../../domain.ts'
+import type { ProviderKeyCheck, PublicModelProvider } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
@@ -16,7 +17,12 @@ import { Card } from '../ui/card.tsx'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '../ui/dialog.tsx'
 import { Input, NativeSelect } from '../ui/input.tsx'
 import { pickOption, PROTOCOL_LABEL } from './model-profile-form.ts'
-import { CLOSE_ICON_CLASS, DANGER_OUTLINE_BTN } from './settings-ui-shared.tsx'
+import {
+  API_KEY_INPUT_PROPS,
+  API_KEY_MASK_CLASS,
+  CLOSE_ICON_CLASS,
+  DANGER_OUTLINE_BTN,
+} from './settings-ui-shared.tsx'
 
 const TH_CLASS =
   'h-8 whitespace-nowrap border-b border-line bg-sunk px-3.5 text-[11.5px] font-medium text-fg-subtle'
@@ -39,6 +45,20 @@ export function providerKeyStatus(provider: Pick<PublicModelProvider, 'keyHealth
       return { label: 'Key rejected', tone: 'danger', detail: health.error }
     case 'no_credit':
       return { label: 'No credit', tone: 'warn', detail: health.error }
+  }
+}
+
+/** Status line for the save-time key check; a rejected key is still saved and the provider row shows it. */
+export function keyCheckSentence(check: ProviderKeyCheck): string {
+  switch (check.kind) {
+    case 'ok':
+      return 'The provider accepted the key.'
+    case 'rejected':
+      return `The key was saved, but the provider rejected it: ${check.error}`
+    case 'no_credit':
+      return `The key was saved, but the account has no credit: ${check.error}`
+    case 'unchecked':
+      return `The key was saved but could not be checked (${check.reason}); its status is unchanged.`
   }
 }
 
@@ -308,7 +328,12 @@ function ProviderDialog({
               }
               void action.submit(
                 () => saveProvider({ data }),
-                () => onDone(`Provider ${data.name} added.`),
+                result =>
+                  onDone(
+                    result.kind === 'renamed'
+                      ? `Provider ${data.name} saved.`
+                      : `Provider ${data.name} added. ${keyCheckSentence(result.keyCheck)}`,
+                  ),
               )
             } else if (state.kind === 'rotate') {
               const { provider } = state
@@ -316,7 +341,9 @@ function ProviderDialog({
                 () => rotateProviderKey({ data: { providerId: provider.id, key } }),
                 result => {
                   const count = `${result.models} model${result.models === 1 ? '' : 's'}`
-                  onDone(`${provider.name}: API key rotated for ${count}.`)
+                  onDone(
+                    `${provider.name}: API key rotated for ${count}. ${keyCheckSentence(result.keyCheck)}`,
+                  )
                 },
               )
             } else {
@@ -367,13 +394,12 @@ function KeyField({ label, placeholder }: { label: string; placeholder: string }
     <label className={FIELD_CLASS}>
       {label}
       <Input
-        className="w-full font-mono"
+        {...API_KEY_INPUT_PROPS}
+        className={cn('w-full font-mono', API_KEY_MASK_CLASS)}
         name="key"
-        type="password"
         required
         minLength={8}
         maxLength={512}
-        autoComplete="off"
         placeholder={placeholder}
       />
       <small className="text-[11.5px] font-normal text-fg-subtle">{KEY_HINT}</small>

@@ -8,6 +8,8 @@
  * - Rotate key replaces the one key for every model on the provider; Remove is disabled while models use it and
  *   removes an unused provider after confirmation;
  * - a rejected key shows once on the provider, while each model row only points at it;
+ * - adding a provider checks its key: a rejected key is saved but the row shows "Key rejected" after reload;
+ * - key inputs are not password fields, so browsers do not offer to save the key as a site password;
  * - no key is ever echoed into the DOM.
  *
  * Set `KOVO_CAPTURE_PROVIDER_KEYS_SHOTS_DIR=<dir>` to capture 1280×720 / 1440×900 light + dark screenshots.
@@ -23,7 +25,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
-import type { Browser, BrowserContext, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
@@ -238,6 +240,19 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       assert.equal(html.includes(key), false, 'a stored API key reached the DOM')
   }
 
+  /** Browsers offer to save any `type="password"` field as a site password; key inputs opt out. */
+  async function assertNotAPasswordField(input: Locator): Promise<void> {
+    assert.equal(await input.getAttribute('type'), 'text')
+    assert.equal(await input.getAttribute('autocomplete'), 'off')
+    assert.equal(await input.getAttribute('data-1p-ignore'), 'true')
+    assert.equal(await input.getAttribute('data-lpignore'), 'true')
+    assert.equal(
+      await input.evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-text-security')),
+      'disc',
+      'the key stays masked',
+    )
+  }
+
   it('adds a model with an inline provider, then a second model on that provider without any key', async t => {
     if (skipReason || !page || !booted || !mock)
       return t.skip(skipReason ?? 'browser setup unavailable')
@@ -253,7 +268,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     assert.deepEqual(await picker.locator('option').allTextContents(), ['Add a new provider…'])
     await sheet.locator('input[name="name"]').fill('Model one')
     await sheet.locator('input[name="endpoint"]').fill(`${mock.origin}/api/v1`)
-    assert.equal(await sheet.locator('input[name="key"]').getAttribute('type'), 'password')
+    await assertNotAPasswordField(sheet.locator('input[name="key"]'))
     await sheet.locator('input[name="key"]').fill(KEY_A)
     await sheet.getByRole('button', { name: 'Save model', exact: true }).click()
     await sheet.waitFor({ state: 'hidden', timeout: 20_000 })
@@ -323,7 +338,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await dialog.getByText('2 models', { exact: false }).waitFor({ state: 'visible' })
     await capture(page, 'rotate-dialog')
     const keyInput = dialog.locator('input[name="key"]')
-    assert.equal(await keyInput.getAttribute('type'), 'password')
+    await assertNotAPasswordField(keyInput)
     assert.equal(await keyInput.inputValue(), '', 'the stored key is never prefilled')
     await keyInput.fill(KEY_B)
     await dialog.getByRole('button', { name: 'Rotate key' }).click()
@@ -407,6 +422,40 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
         .includes('Spare provider'),
       false,
     )
+  })
+
+  it('adding a provider with a bad key saves it and shows Key rejected on the row after reload', async t => {
+    if (skipReason || !page || !booted || !mock)
+      return t.skip(skipReason ?? 'browser setup unavailable')
+    await openSettings(page)
+    await page.getByRole('button', { name: 'Add provider' }).click()
+    const add = page.getByRole('dialog').filter({ hasText: 'Add provider' })
+    await add.waitFor({ state: 'visible' })
+    await add.locator('input[name="name"]').fill('Bad key provider')
+    await add.locator('input[name="endpoint"]').fill(`${mock.origin}/api/v1`)
+    await assertNotAPasswordField(add.locator('input[name="key"]'))
+    await add.locator('input[name="key"]').fill(KEY_SPARE)
+    await add.getByRole('button', { name: 'Save provider' }).click()
+    await add.waitFor({ state: 'hidden', timeout: 10_000 })
+    await page
+      .getByText('The key was saved, but the provider rejected it', { exact: false })
+      .waitFor({ state: 'visible' })
+    assert.ok(mock.bearers.includes(KEY_SPARE), 'the new key was checked with the provider')
+
+    await openSettings(page)
+    const row = page
+      .getByRole('table', { name: 'Model providers' })
+      .locator('tbody tr')
+      .filter({ hasText: 'Bad key provider' })
+    await row.getByText('Key rejected').waitFor({ state: 'visible' })
+    await row.getByText('The provider rejected the API key. (HTTP 401)').waitFor({ state: 'visible' })
+    await assertNoKeyInDom(page)
+
+    await row.getByRole('button', { name: 'Remove Bad key provider' }).click()
+    const confirm = page.getByRole('alertdialog')
+    await confirm.waitFor({ state: 'visible' })
+    await confirm.getByRole('button', { name: 'Remove provider' }).click()
+    await confirm.waitFor({ state: 'hidden', timeout: 10_000 })
   })
 
   it('a rejected key shows once on the provider; model rows only point at it', async t => {
