@@ -33,7 +33,7 @@ test('setup --json on a ready Kovo with an unchanged healthy stack runs no start
   h.calls.length = 0
   const again = await h.cli(['setup', '--json'])
   assert.equal(again.code, 0, JSON.stringify(again.data))
-  assert.equal(again.data.message, `Kovo is ready. Dashboard ${h.localUrl}`)
+  assert.match(again.data.message, /^Kovo is ready\. Next, set up the test accounts and run the first scan/)
   assert.equal(again.data.job, undefined)
   assert.deepEqual(jobs, [], 'no background job for a healthy, unchanged stack')
   assert.deepEqual(h.calls, ['ensure_running'], 'the engine is proven once')

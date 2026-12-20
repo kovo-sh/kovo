@@ -60,25 +60,23 @@ test('an engine switch whose lab does not come back reports the lab boot, not re
   assert.doesNotMatch(switched.data.message, /Kovo is ready/)
 })
 
-test('the ready envelope carries a fresh one-time sign-in link when the browser did not open', async t => {
+test('the local ready envelope spends no sign-in link and offers kovo login --json only on request', async t => {
   const { cli, setup } = harness(t)
-  setup.presentDashboard = async () => false
+  setup.mintPairingLink = async () => assert.fail('no sign-in link spent at ready')
   const result = await cli(['setup', '--json', '--app-current'])
   assert.equal(result.code, 0, result.stderr)
-  assert.equal(result.data.signInUrl, pairing)
-  assert.ok(result.data.message.includes(pairing), 'the link is in relayable text')
+  assert.equal(result.data.signInUrl, null)
   assert.equal(result.data.remote, false)
+  assert.ok(result.data.message.includes('kovo login --json'))
   assert.doesNotMatch(result.data.message, /ssh -L/)
 })
 
 test('over SSH setup never opens a browser, spends no sign-in link and leads with the first scan', async t => {
   const { cli, setup } = harness(t)
-  setup.presentDashboard = async () => assert.fail('no browser opener over SSH')
   setup.mintPairingLink = async () => assert.fail('no sign-in link spent over SSH')
   const result = await cli(['setup', '--json', '--app-current'], { env: SSH })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.data.remote, true)
-  assert.equal(result.data.delivered, false)
   assert.equal(result.data.signInUrl, null)
   assert.match(result.data.forwardCommand, /^ssh -N -L 8000:127\.0\.0\.1:8000 \S+@10\.0\.0\.3$/)
   assert.match(

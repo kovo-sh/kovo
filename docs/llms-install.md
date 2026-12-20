@@ -151,6 +151,11 @@ message says what it is doing, for example "Starting the app in the lab: buildin
 (`ok`, or `lab_boot_failed` with logs). Only one boot of a lab runs at a time. `kovo setup` and `kovo lab boot`
 share it, so running either one again only checks on the boot that is already running.
 
+On Windows, when `data.job.progress.label` says "Windows is installing updates first; this can take a while", the
+WSL install is waiting for Windows Update or another installer to finish. Tell the user once, in plain words:
+"Windows is installing updates first, so this step can take a while (sometimes 20 minutes or more). Nothing is stuck;
+you can keep using the computer." Then keep checking every 30 seconds as usual; do not repeat it on every check.
+
 ### `needs_human`: what to tell the user
 
 Say one short sentence. Do not explain internals. The common cases:
@@ -215,7 +220,7 @@ prompt. Nothing else asks them for input.
 - `app`: picks the app to test (step 4).
 - `lab_boot`: boots the app's lab in the sandbox, connects Kovo to it and gives Kovo a read-only copy of the code
   (step 4).
-- `ready`: finishes setup. On this computer it opens the dashboard, already signed in; over SSH it opens nothing.
+- `ready`: finishes setup. It opens no browser: setup ends in the chat, and the dashboard waits until the user asks.
   The first scan follows in the chat (step 5).
 
 ## Step 3: after a restart, or in a new session
@@ -658,13 +663,10 @@ the same route for a while), or `kovo runs deny <run-id> <approval-id> --json`,
 
 ### If the user asks for the dashboard
 
-On this computer, setup already tried to open the dashboard signed in; check `data.delivered` in the setup `ok`
-envelope:
-
-- `true`: the dashboard is open in the browser, already signed in. Do not announce it as the finish line.
-- `false`: the browser did not open. Never say the dashboard is open, and never give the bare dashboard URL alone: it
-  needs a one-time sign-in link. `message` and `data.signInUrl` already carry a fresh one. If it expired, run
-  `kovo login --json` and give the user the link in its `message`.
+Setup never opens the dashboard and spends no sign-in link. On this computer, only when the user asks for the
+dashboard, run `kovo login --json` and give the user the one-time sign-in link in its `message` (it expires in a few
+minutes; run it again for a fresh one). Never say the dashboard is open, and never give the bare dashboard URL
+(`data.dashboardUrl`) alone: it needs that sign-in link.
 
 In a remote (SSH) session (`data.remote` is `true`), setup opens no browser and spends no sign-in link: the dashboard
 runs on the server, and one-time links expire in minutes. `data.signInUrl` is `null` and `data.forwardCommand` holds

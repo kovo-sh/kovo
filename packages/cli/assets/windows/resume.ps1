@@ -51,22 +51,11 @@ $env:KOVO_SETUP_WINDOW = '1'
 $code = $LASTEXITCODE
 Write-Host ''
 if ($code -eq 0) {
-  # "Restart now": the dashboard was opened in the browser, so a short countdown. "Later" (or an unreadable state):
-  # a toast may be hidden by Do Not Disturb, so the window keeps the final message until it is dismissed.
-  $after = Read-KovoState
-  $choice = if ($null -ne $after) { [string]$after.restart.choice } else { '' }
-  if ($choice -ne 'now') {
-    Write-Host '  Done. Kovo is ready. Click the Kovo notification, or run: kovo login, to open your dashboard.' -ForegroundColor Green
-    Write-Host ''
-    Wait-Close
-    exit 0
-  }
-  Write-Host '  Done. Kovo is ready and your dashboard is open in the browser.' -ForegroundColor Green
-  for ($i = 30; $i -gt 0; $i--) {
-    Write-Host -NoNewline "`r  This window closes in $i s (press any key to close it now). "
-    if ([Console]::KeyAvailable) { break }
-    Start-Sleep -Seconds 1
-  }
+  # Setup ends in the chat: no browser opens. A toast may be hidden by Do Not Disturb, so the window keeps the final
+  # message until it is dismissed.
+  Write-Host '  Done. Kovo is ready.' -ForegroundColor Green
+  Write-Host ''
+  Wait-Close
   exit 0
 }
 $next = if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {

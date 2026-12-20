@@ -7,9 +7,7 @@ import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
-import {
-  connectOpenRouter, isRemoteSession, keyPromptCommand, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter,
-} from './openrouter-auth.mjs'
+import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
 import {
   browserSignIn,
   pendingKeyFile,
@@ -21,12 +19,11 @@ import {
 import { startImagePrefetch } from './image-prefetch.mjs'
 import { creditWarning, recheckModelCredit, testModelProfile, withCreditWarning } from './model-credit.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
-import { mintPairingLink, resolveHome } from './rpc.mjs'
+import { resolveHome } from './rpc.mjs'
 import { runtimeCommandContext } from './runtime/index.mjs'
 import * as windows from './runtime/windows.mjs'
 import {
   advance,
-  agentDriven,
   applyOutcome,
   isPassed,
   labProjectId,
@@ -46,7 +43,8 @@ import { readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
-import { ask, bootId, openBrowser, presentDashboard } from './setup-host.mjs'
+import { ask, bootId, openBrowser } from './setup-host.mjs'
+import { emitKeyPromptIssue, emitKeySaved, emitTypedKeyIssue, keyPromptMode } from './setup-key-prompt.mjs'
 import { restartStatusWithSignIn, settleSkippedSignIn } from './signin-failure.mjs'
 import {
   handleRestart,
@@ -105,7 +103,7 @@ const progress = {
   start: 'Starting Kovo (about 5 minutes the first time, mostly loading the images; faster later)',
   app: 'Choosing the app (about a minute, plus time to clone if needed)',
   lab_boot: 'Starting the app in the lab (typically a few minutes)',
-  ready: 'Preparing the dashboard (a few seconds)',
+  ready: 'Finishing setup (a few seconds)',
 }
 /** @typedef {keyof typeof AGENT_EXIT_CODES} Status */
 /** @typedef {import('./setup-state.mjs').SetupApp} SetupApp */
@@ -200,9 +198,7 @@ const setupDeps = {
   resolveChoice,
   gitTopLevel,
   labDown,
-  mintPairingLink,
   openBrowser,
-  presentDashboard,
   bootId,
   ask,
   restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),
@@ -214,7 +210,6 @@ const setupDeps = {
   registerRunningApp,
   startImagePrefetch,
   notify: (ctx, title, body, url) => windows.notify(runtimeCommandContext(ctx), title, body, url),
-  openDashboard: (ctx, url) => windows.openDashboard(runtimeCommandContext(ctx), url),
   unregisterResumeTask: ctx => windows.unregisterResumeTask(runtimeCommandContext(ctx)),
   importRepo: (ctx, repo) => windows.importRepo(winCtx(ctx), repo),
 }
@@ -310,34 +305,6 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
   })
 }
 
-/** `--key-prompt` gave no key: no TTY (an agent ran it), the user cancelled, or the input was not a key. */
-function emitKeyPromptIssue(ctx, emit, got) {
-  const command = keyPromptCommand(ctx)
-  const relay = remediation('The user (not the agent) runs this in their own terminal', command)
-  switch (got.kind) {
-    case 'no_tty':
-      return emit(
-        'needs_human',
-        `--key-prompt reads the OpenRouter key from the keyboard, so the user must run it in their own terminal: ${command} `
-          + 'Agents: relay that line to the user in full and wait for them; never run it yourself, ask for the key in '
-          + 'chat, or pipe a pasted key.',
-        {},
-        [relay],
-      )
-    case 'cancelled':
-      return emit('needs_human', 'Cancelled: no OpenRouter key was entered.', {}, [relay])
-    case 'invalid':
-      return emit(
-        'needs_human',
-        'That is not an OpenRouter key (expected 8-512 printable characters, no spaces). Copy the key again and retry.',
-        {},
-        [relay],
-      )
-    default:
-      throw new CliError(`Unexpected key prompt result: ${String(got?.kind)}`)
-  }
-}
-
 /** @param {import('./setup-windows.mjs').SetupSurface['kind']} surface */
 async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const interactive = surface === 'terminal'
@@ -353,7 +320,8 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const driven = recordDriver(state, surface, ctx.now())
   if (driven !== state) saveSetupState(home, (state = driven))
   // No agent has driven setup: a terminal `--key-prompt` goes on through the later steps like plain `kovo setup`.
-  const keyPromptStops = flags['key-prompt'] && (agentDriven(state) || !interactive)
+  // Decided here, before a pending Windows restart is handled.
+  const keyPrompt = keyPromptMode(flags, state, interactive)
   // Persist the model-key choice so a "Later" given before a Windows restart is honored after it.
   const keyChoice = modelKeyChoice(flags, state)
   // Skipping the key settles a failed sign-in at once (also before a Windows restart, when the step is not next).
@@ -376,7 +344,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   }
   const runtime = deps.runtime(ctx, interactive)
   if (state.restartPending && state.restart?.bootId === (await deps.bootId(ctx))) {
-    return handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit)
+    return handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit, keyPrompt)
   }
   if (state.restartPending && state.restart?.choice === 'pending') {
     state = { ...state, restart: { ...state.restart, choice: 'later' } }
@@ -396,6 +364,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     show('model_key', true)
     const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags))
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
+    if (outcome.kind !== 'done' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
     if (outcome.kind !== 'done')
       return emit(
         outcome.kind === 'needs_human' ? 'needs_human' : 'error',
@@ -406,7 +375,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     state = advance(home, 'model_key', outcome, ctx.now())
   }
   // With an agent driving, `--key-prompt` runs in the user's own terminal only to take the key.
-  if (keyPromptStops && state.steps.model_key.status === 'done') return emitKeySaved(emit, flags, state)
+  if (keyPrompt.kind === 'save_and_stop' && state.steps.model_key.status === 'done') return emitKeySaved(emit, flags, state)
 
   // Setup was already finished: this call only revived it (engine, server, lab).
   const revivedOnly = nextStep(state) === null
@@ -448,7 +417,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
           }
           saveSetupState(home, state)
           appendSetupLog(home, `step=runtime outcome=restart_required ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)
-          return handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit)
+          return handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit, keyPrompt)
         }
         break
       }
@@ -503,20 +472,10 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         break
       }
       case 'ready': {
-        const conn = localConnection(ctx, home)
-        let delivered = false
-        // Over SSH a browser would open on the server, not in front of the user: no opener, and no link spent.
-        if (!isRemoteSession(ctx.env)) {
-          const pairing = await deps.mintPairingLink(ctx, conn)
-          try {
-            delivered = await deps.presentDashboard(ctx, home, pairing.url, state.restart?.choice, deps)
-          } catch (error) {
-            ctx.err(`[kovo] Could not open the dashboard: ${redactText(error.message ?? error)}`)
-          }
-        }
+        // Setup ends in the chat: no browser opens and no sign-in link is spent (`kovo login` mints one on request).
         // Setup is finished: the logon task that resumes it after a restart has done its job.
         if (ctx.platform === 'win32') await deps.unregisterResumeTask(ctx)
-        outcome = completed({ dashboardUrl: conn.origin, delivered })
+        outcome = completed({ dashboardUrl: localConnection(ctx, home).origin })
         break
       }
       default:
@@ -528,9 +487,10 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
     if (outcome.kind === 'skipped') continue
     if (outcome.kind === 'done') {
       if (step === 'model_key') rmSync(pendingKeyFile(home), { force: true })
-      if (step === 'model_key' && keyPromptStops) return emitKeySaved(emit, flags, state)
+      if (step === 'model_key' && keyPrompt.kind === 'save_and_stop') return emitKeySaved(emit, flags, state)
       continue
     }
+    if (step === 'model_key' && keyPrompt.kind !== 'none') return emitTypedKeyIssue(ctx, emit, flags, state, outcome)
     const status =
       outcome.kind === 'needs_human'
         ? 'needs_human'
@@ -554,25 +514,13 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   }
   // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
   if (revivedOnly) state = advance(home, 'ready', completed(state.steps.ready.details), ctx.now())
-  const ready = state.steps.ready.details
-  const report = await readyReport(ctx, ready, () => deps.mintPairingLink(ctx, localConnection(ctx, home)))
-  return emit('ok', report.message, { ...statusData(state), ...ready, ...report.data }, [
+  // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.
+  const { dashboardUrl } = state.steps.ready.details
+  const report = readyReport(ctx, { dashboardUrl }, surface)
+  return emit('ok', report.message, { ...statusData(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
   ])
-}
-
-/**
- * The OpenRouter key is saved: stop and hand the user back to their coding agent, which resumes setup. The user's
- * terminal gets one plain line; the `--json` envelope names the agent's next command.
- */
-function emitKeySaved(emit, flags, state) {
-  return emit(
-    'ok',
-    "OpenRouter key saved. Go back to your coding agent and tell it you're done.",
-    statusData(state),
-    flags.json ? [remediation('The agent continues setup', STEP_COMMAND_RESUME)] : [],
-  )
 }
 
 /** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>} lab */

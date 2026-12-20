@@ -123,7 +123,7 @@ test('human-only: after a plain kovo setup, --key-prompt saves the key and conti
     setup: { promptKey: typedKey, ask: io.ask },
   })
   assert.equal(result.code, 0, result.stderr)
-  assert.deepEqual(calls, ['model_key_direct', 'app', 'lab_boot', 'open'])
+  assert.deepEqual(calls, ['model_key_direct', 'app', 'lab_boot'])
   assert.match(io.asked[0], /\n1\. This repo\n/)
   assert.doesNotMatch(result.stderr, /Go back to your coding agent/)
   const state = JSON.parse(readFileSync(stateFile, 'utf8'))
@@ -146,7 +146,6 @@ test('no setup yet: --key-prompt runs every step in this terminal, the key typed
     'model_key_direct',
     'app',
     'lab_boot',
-    'open',
   ])
   assert.equal(io.asked.length, 1)
   assert.doesNotMatch(result.stderr, /Go back to your coding agent/)
