@@ -112,6 +112,7 @@ import {
   unclassifiedBounceRepair,
 } from './kovo-dispatch-gate-repair.mts'
 import { deriveBranchLease } from './merge-train-orphan-derived-lease.mts'
+import { carryDeliverableCheck } from './deliverable-check-carry.mts'
 import {
   orderConcurrentLeases,
   landWithLeaseGate,
@@ -899,7 +900,16 @@ export async function repairMergeFailedRow(row, deps) {
     { opus = false, model = row.model, effort = null } = {},
   ) => {
     const promptFile = join(tmp, `repair-${k}.md`)
-    writeFileSync(promptFile, prompt, { mode: 0o600 })
+    // The original job's Deliverable Check rides the repair brief verbatim (checked again before enqueue).
+    const carried = carryDeliverableCheck(prompt, job.promptFile)
+    if (carried.kind === 'unreadable') {
+      say(
+        `[kovo-dispatch] AUTO_REPAIR_STOP job=${row.stream} reason=original-brief-unreadable ` +
+          `(${job.promptFile}: ${carried.error}; its Deliverable Check cannot ride the repair brief)`,
+      )
+      return { exit: 1, detail: 'repair-brief-unreadable', merge: null }
+    }
+    writeFileSync(promptFile, carried.prompt, { mode: 0o600 })
     // Keep the parent job's kernel opt-in: the repaired branch still carries its original kernel diff.
     const allowKernel = Boolean(job?.allowKernel || job?.kernelReview)
     const jobs = [
