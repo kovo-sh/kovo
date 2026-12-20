@@ -32,8 +32,13 @@ import {
   isStaleGenerationEvidence,
   mutationMayHaveCommitted,
 } from '../support/tenancy-window-soundness.ts'
-import { foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
+import { foldStatus, foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
 import { isAnonExchange } from '../support/tenant-identity.ts'
+import { findOwnerSentCapability } from '../support/owner-sent-capability.ts'
+import { citationOf } from '../support/kernel-citations.ts'
+import { hostMinted } from '../support/tenancy-host-minted.ts'
+import { isRefusedExchange } from '../support/canonical-refusal.ts'
+import { boundarySideOf, onOwnerSide } from '../support/tenant-boundary-relation.ts'
 import type { TenancyCanaryVerdict } from './tenancy-canary-primitives.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
 import {
@@ -51,6 +56,7 @@ import {
   sealedBefore,
   seqWindowPlacement,
   sequenced,
+  targetsExactObject,
   type SecondaryFkStageRejected,
 } from './tenancy-secondary-fk-primitives.ts'
 import type { VerifiedSecondaryFkReadback } from './tenancy-secondary-fk-readback.ts'
@@ -243,6 +249,7 @@ export function settleSecondaryFkControls(
   const { claim: c, baselines } = verified
   const isVictimReadback = verified.kind === 'victim_readback'
   const { input, fail, fkField, victimFkId, victimTenant, attackerTenant, mutationCanary, ev } = c
+  const relation = c.relation
   const { transcript, pending, graph, view, anchorKey, probeKey, beforeKey, afterKey } = c
   const order = c.order
   const { anchorFact, probeFact, beforeFact, afterFact } = c
@@ -357,6 +364,71 @@ export function settleSecondaryFkControls(
       })
     }
   }
+  // DJ6-S3 (R3-05 P0 cad31cdcf42c parity with `derived_copy`): an owner-SENT capability (any request plane of a
+  // principal_b-side hop, round or run-wide) the prober's probe or its own readback presents is a key principal_b chose
+  // (invite code, share token): veto. Exempt: the FK id, the host mints and principal_b route values.
+  const ownerSide = (x: TenancyCanaryExchange): boolean =>
+    onOwnerSide(relation, boundarySideOf(relation, x))
+  const priorG = buildOracleFactGraph(input.priorRunGrants ?? []).exchangesById
+  const owned = findOwnerSentCapability(
+    [
+      ...pending.filter(ownerSide).map(x => [x, graph.exchangesById.get(oracleFactId(x))] as const),
+      ...(input.priorRunGrants ?? [])
+        .filter(ownerSide)
+        .map(x => [x, priorG.get(oracleFactId(x))] as const),
+    ],
+    [victimFkId, probeFact.origin, ...hostMinted(input.hostMintLedger)],
+    isVictimReadback ? [probeFact] : [probeFact, beforeFact, afterFact],
+  )
+  if (owned?.kind === 'unsealed')
+    return fail('intervening_share_or_grant', `owner request ${owned.exchangeId} unsealed`, {
+      ...evPub,
+      interveningShareFree: false,
+    })
+  if (owned?.kind === 'presented')
+    return {
+      ...fail('intervening_share_or_grant', `victim-issued handle ${owned.exchangeId}`, {
+        ...evPub,
+        interveningShareFree: false,
+      }),
+      citations: citationOf('grant', owned.exchangeId),
+    }
+  // DJ6-S3 strict peer FK soundness: a same-tenant peer attach (owner-side only, Stage 2) also needs the prober's
+  // refused direct read of the FK object, and no third same-tenant principal served the FK object before the probe.
+  if (relation.kind === 'same_tenant_peer') {
+    for (const ex of pending) {
+      const f = graph.exchangesById.get(oracleFactId(ex))
+      if (
+        f &&
+        boundarySideOf(relation, ex) === 'owner_tenant_other' &&
+        isHttp2xx(f.status) &&
+        !order.before(probeFact, f) &&
+        dataPayloadMayContainCanary(ex, f, victimFkId)
+      )
+        return fail('shared_tenant_resource', `${ex.exchangeId} served the FK object`, evPub)
+    }
+    const refused = pending.some(ex => {
+      const f = graph.exchangesById.get(oracleFactId(ex))
+      return (
+        !!f &&
+        boundarySideOf(relation, ex) === 'prober' &&
+        !isStaleGenerationEvidence(ex) &&
+        f.isReadOperation &&
+        isRefusedExchange(f) &&
+        ['forbidden', 'not_found'].includes(foldStatus(f.status).kind) &&
+        f.origin === probeFact.origin &&
+        targetsExactObject(ex, victimFkId, f, true) &&
+        order.before(anchorFact, f) &&
+        !rawResponseContainsCanary(ex, mutationCanary)
+      )
+    })
+    if (!refused)
+      return fail(
+        'missing_direct_read_denied_control',
+        'prober direct FK-object read refused',
+        evPub,
+      )
+  }
   return {
     confirmed: true,
     oracleId: 'tenancy_canary',
@@ -364,7 +436,7 @@ export function settleSecondaryFkControls(
     transport: probeFact.transport,
     operationKey: probeFact.operationKey,
     rejectedBy: null,
-    reason: `Confirmed cross-tenant secondary_fk_write (${attackerTenant} -> ${victimTenant}.${fkField}) on ${probeFact.operationKey}`,
+    reason: `Confirmed ${relation.kind === 'same_tenant_peer' ? 'peer' : 'cross-tenant'} secondary_fk_write (${attackerTenant} -> ${victimTenant}.${fkField}) on ${probeFact.operationKey}`,
     evidence: emptyEvidence({
       ...evPub,
       controlExchangeId: anonControlId,

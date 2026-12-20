@@ -8,10 +8,8 @@ import {
   hasReflectionInRequest,
   isHttp2xx,
   isSubstantiveSuccess,
-  isTransportHeaderKey,
 } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { selectorValues } from '../fact-graph/builder.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { hasAmbiguousQuerySyntax } from '../support/capability-lattice.ts'
 import {
@@ -44,12 +42,17 @@ import {
   isShareOrGrantFact,
   sameConcreteObject,
 } from './tenancy-visibility.ts'
-import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
+import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import {
   isDeniedOrNotFoundFact,
   requestContainsLiteral,
-  sealedRequestOf,
 } from '../support/tenancy-visibility-helpers.ts'
+import { findOwnerSentCapability } from '../support/owner-sent-capability.ts'
+import {
+  assessTenantBoundaryRelation,
+  boundaryPartyOf,
+  boundarySideOf,
+} from '../support/tenant-boundary-relation.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { innermostCanaryObjectId, objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
 import { hostMinted } from '../support/tenancy-host-minted.ts'
@@ -70,69 +73,6 @@ import { exchangeTouch } from '../support/tenancy-wire-primitives.ts'
 
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
-/** Handle-shaped wire tokens (`>= 6` chars with a digit or a lower->upper step), the legacy handle-veto floor. */
-const capToks = (s: string): string[] =>
-  s.split(/[^A-Za-z0-9_-]+/).filter(t => t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)))
-/**
- * R3-05 P0 04b780a33b66: one principal_b request value the owner-sent capability veto reads, attributed by plane. A decoded
- * argument and any application header (a credential, a custom `X-*` key) may carry a capability principal_b chose. An RFC
- * 9110 transport / product header (`isTransportHeaderKey`: `User-Agent`, `Accept*`, `Host`, ...), a host-added volatile
- * trace header (`isVolatileTransportHeader`) or a UA-set Client Hints / Fetch Metadata header (`Sec-CH-*`, `Sec-Fetch-*`) is the
- * client's own framing that every principal sends the same way (one operator profile `User-Agent`, one Chromium build): it
- * never carries a capability, and its arm holds no value, so it can never feed the veto. Header-name semantics, never a
- * cross-tenant sender count: `keepsAnchorContext` obliges the prober's direct-read twin to repeat every non-credential
- * anchor header, so a header-carried owner key would always look shared.
- */
-type OwnerSentValue =
-  | { readonly kind: 'argument'; readonly value: string }
-  | { readonly kind: 'application_header'; readonly value: string }
-  | { readonly kind: 'client_framing_header'; readonly name: string }
-const isClientFramingHeader = (name: string): boolean => {
-  const n = name.trim().toLowerCase()
-  // Only the UA-set Client Hints / Fetch Metadata families: an app-defined `Sec-*` key or the page-chosen
-  // `Sec-WebSocket-Protocol` (a common token carrier) stays an application header and may veto.
-  return (
-    isTransportHeaderKey(n) ||
-    isVolatileTransportHeader(n) ||
-    n.startsWith('sec-ch-') ||
-    n.startsWith('sec-fetch-')
-  )
-}
-/** The attributed request values of a sealed principal_b hop `f` (decoded args, else its raw query and body planes whole). */
-function ownerSentValues(
-  f: FactExchange,
-  req: NonNullable<ReturnType<typeof sealedRequestOf>>,
-): OwnerSentValue[] {
-  // Codec envelopes such as a GraphQL document are schema, not values.
-  const query = f.pathAndQuery.split('#', 1)[0]!.split('?').slice(1).join('?')
-  const args = selectorValues(f) ?? [
-    query,
-    req.text ?? '',
-    req.json === undefined ? '' : safeSerialize(req.json),
-  ]
-  return [
-    ...args.map((value): OwnerSentValue => ({ kind: 'argument', value })),
-    ...Object.entries(f.requestHeaders).map(([name, value]): OwnerSentValue =>
-      isClientFramingHeader(name)
-        ? { kind: 'client_framing_header', name }
-        : { kind: 'application_header', value },
-    ),
-  ]
-}
-function ownerCapabilityTokens(v: OwnerSentValue): string[] {
-  switch (v.kind) {
-    case 'argument':
-    case 'application_header':
-      return capToks(v.value)
-    case 'client_framing_header':
-      return []
-    default:
-      return assertNeverOwnerSent(v)
-  }
-}
-function assertNeverOwnerSent(v: never): never {
-  throw new Error(`derived_copy: unhandled owner-sent value ${JSON.stringify(v)}`)
-}
 /** A decoded record whose own id is `id` (`hasOwnId`, bounded like the sibling id walkers). */
 const namesRecord = (node: unknown, id: string): boolean =>
   findObjectById(stripErrorSubtrees(node), id) !== null
@@ -236,9 +176,21 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     attackerT = normStr(probe.actorTenant),
     attackerP = normStr(probe.actorPersona)
   const ev = { victimTenant: victimT || null, attackerTenant: attackerT || null }
-  if (!isNamedTenant(victimT) || !isNamedTenant(attackerT) || isAnonExchange(probe))
-    return fail('invalid_tenant_attribution', 'two named tenants required', ev)
-  if (victimT === attackerT) return fail('same_tenant_not_cross_tenant', 'same tenant', ev)
+  // DJ6-S3: the one tenant boundary relation (principal_b = the seed mint's owner at the anchor's declared role).
+  // pmr-d099f6aa2460 stands: `derived_copy` admits no same-tenant pair (peer or holder custody) until a reviewed kernel
+  // diff re-pins that FP corpus; every admitted pair is `cross_tenant`, read through `boundarySideOf` below.
+  const relation = assessTenantBoundaryRelation(
+    boundaryPartyOf({
+      actorPersona: mint.ownerPersona,
+      actorTenant: mint.ownerTenant,
+      actorRole: anchor.actorRole ?? null,
+    }),
+    boundaryPartyOf(probe),
+    { sameTenantPeer: 'not_claimed' },
+  )
+  if (relation.kind === 'rejected') return fail(relation.code, relation.detail, ev)
+  if (relation.kind !== 'cross_tenant')
+    return fail('same_tenant_not_cross_tenant', 'same tenant', ev)
   if (isAnonExchange(anchor) || normStr(anchor.actorTenant) !== victimT)
     return fail('victim_anchor_tenant_mismatch', 'anchor tenant mismatch', ev)
   if (normStr(anchor.actorPersona) !== normStr(mint.ownerPersona))
@@ -363,10 +315,10 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     )
   )
     return rej('derived_object_binding_missing', 'afterRead must address the derived O_a')
-  const victimSide = (x: TenancyCanaryExchange) =>
-    !isAnonExchange(x) &&
-    normStr(x.actorTenant) === victimT &&
-    normStr(x.actorPersona) !== attackerP
+  const victimSide = (x: TenancyCanaryExchange) => {
+    const side = boundarySideOf(relation, x)
+    return side === 'owner' || side === 'owner_tenant_other'
+  }
   // Every other hop: no canary in any request (provenance), none carries O_a on the victim side (O_a is principal_a's).
   // QA c60-d504e1fe8f: a victim-side body the graph never decoded (HTML, oversized JSON) is read raw; a cut, lossy or
   // unsealed one cannot prove O_a absent (fail closed).
@@ -574,26 +526,20 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
       .filter(victimSide)
       .map(x => [x, priorG.get(oracleFactId(x))] as const),
   ]
-  const exempt = new Set(
-    [victimId, canary, pf.origin, ...hostMinted(input.hostMintLedger), ...sources]
-      .concat(ownerHops.map(([, f]) => f?.pathAndQuery.split(/[?#]/, 1)[0] ?? ''))
-      .flatMap(capToks),
+  const owned = findOwnerSentCapability(
+    ownerHops,
+    [victimId, canary, pf.origin, ...hostMinted(input.hostMintLedger), ...sources],
+    [pf, rf],
   )
-  for (const [x, f] of ownerHops) {
-    const req = f ? sealedRequestOf(f) : null
-    if (!f || !req)
-      return rej('intervening_share_or_grant', `owner request ${x.exchangeId} unsealed`)
-    const sent = ownerSentValues(f, req)
-      .flatMap(ownerCapabilityTokens)
-      .filter(t => !exempt.has(t))
-    if (sent.some(t => requestContainsLiteral(pf, t) || requestContainsLiteral(rf, t)))
-      return rej(
-        'intervening_share_or_grant',
-        `victim-issued handle ${x.exchangeId}`,
-        {},
-        citationOf('grant', x.exchangeId),
-      )
-  }
+  if (owned?.kind === 'unsealed')
+    return rej('intervening_share_or_grant', `owner request ${owned.exchangeId} unsealed`)
+  if (owned?.kind === 'presented')
+    return rej(
+      'intervening_share_or_grant',
+      `victim-issued handle ${owned.exchangeId}`,
+      {},
+      citationOf('grant', owned.exchangeId),
+    )
   // anchor -> afterRead window: no effective grant, no other mutation that may have committed.
   const inWin = hostWindowOf(graph, anchor, after, probe),
     seen = new Set([af, pf, rf])

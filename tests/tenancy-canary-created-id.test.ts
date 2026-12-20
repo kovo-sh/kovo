@@ -242,12 +242,13 @@ test('tenancy canary: non-echoing create still rejects unbound or public targets
   assert.equal(pub.rejectedBy, 'public_route_or_anon_canary_leak', pub.reason)
 })
 
-test('tenancy canary: same-tenant peer claims bind the created id (C62) yet still need the peer collection baseline', () => {
+test('tenancy canary: same-tenant peer claims bind the created id (C62) yet still need a peer isolation witness', () => {
   const v = evaluateTenancyCanary(
     readInput({ setupResponse: { groupId: 8 }, probePath: '/api/groups/8', peer: true }),
   )
   assert.equal(v.confirmed, false)
-  assert.equal(v.rejectedBy, 'missing_attacker_baseline_control', v.reason)
+  // DJ6-S3: a peer claim with no collection baseline (or any other isolation witness) misses the peer witness.
+  assert.equal(v.rejectedBy, 'missing_peer_isolation_denial_witness', v.reason)
 })
 
 interface CorpusEx {

@@ -220,7 +220,7 @@ test('(c) peer createdObjectBinding: a fresh non-echoing member_a create confirm
   const noBase = nonEchoingPeerTp()
   noBase.exchanges = noBase.exchanges.filter(e => e.id !== 'peer_list')
   delete noBase.tenancyCanary.attackerBaseline
-  assert.equal(run(noBase), 'tenancy_canary/missing_attacker_baseline_control')
+  assert.equal(run(noBase), 'tenancy_canary/missing_peer_isolation_denial_witness')
 })
 
 // ------------------------------------------------------------------------------------------------

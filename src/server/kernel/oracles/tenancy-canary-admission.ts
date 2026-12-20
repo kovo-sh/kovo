@@ -18,7 +18,8 @@ import {
   requestSends,
   type AnchorBinding,
 } from './tenancy-created-id.ts'
-import { assessPeerTier, assessUnauthClaim } from './tenancy-peer-unauth.ts'
+import { assessUnauthClaim } from './tenancy-peer-unauth.ts'
+import { holderOutranks, peerClaimReject } from '../support/tenant-boundary-relation.ts'
 import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import { bracketCreditedId } from '../support/object-binding-bracket-credit.ts'
@@ -114,9 +115,6 @@ function preBirthVeto(input: TenancyCanaryInput, m: HostCanaryMintRecord): boole
     }
   })
 }
-/** DET-M2: a ranked non-elevated prober (peer ladder) and a named holder off that ladder (admin / owner / server). */
-const holderOutranks = (holder: string | null | undefined, prober: string | null | undefined) =>
-  normStr(holder) !== '' && !assessPeerTier(holder, holder) && assessPeerTier(prober, prober)
 function withholdsOnly(a: FactExchange, b: FactExchange, id: string, c: string): boolean {
   const rec = (f: FactExchange) => findObjectById(stripErrorSubtrees(responseLeaf(f)), id) ?? {}
   const [o, m] = [rec(a), rec(b)] as const
@@ -287,8 +285,10 @@ export function admitTenancyClaim(
     return no('invalid_actor_attribution', 'attacker baseline not run by the prober', ev)
   if (normStr(victimMint.ownerPersona) !== normStr(anchor.actorPersona))
     return no('victim_anchor_persona_mismatch', 'ownerPersona mismatch', ev)
-  if (peer && !assessPeerTier(anchor.actorRole, probe.actorRole) && !heldAbove(input, seedMint))
-    return no('same_tenant_not_cross_tenant', 'peer tier', ev)
+  // DJ6-S3: a same-tenant claim is an equal peer (the one relation) or DET-M2 holder custody (`heldAbove`).
+  const peerReject =
+    peer && peerClaimReject(anchor, probe, input.peerIsolation === true && !!seedMint)
+  if (peerReject && !heldAbove(input, seedMint)) return no(peerReject, 'peer tier', ev)
   if (
     victimMint.mintedInExchangeId !== anchor.exchangeId &&
     (mode === 'read' || victimMint.mintedInExchangeId === probe.exchangeId)

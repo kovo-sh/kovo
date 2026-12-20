@@ -388,15 +388,15 @@ test('peer FP: shared org resources, elevated or unequal tiers, and an absent pe
   // Org admin reading a member's object is legitimate visibility.
   const admin = peerTp()
   personaOf(admin, 'member_b').role = 'admin'
-  assert.equal(sig(run(admin)), 'tenancy_canary/same_tenant_not_cross_tenant')
+  assert.equal(sig(run(admin)), 'tenancy_canary/peer_tier_asymmetric')
   // Two admins: elevated tier, never a peer IDOR.
   const admins = peerTp()
   for (const p of admins.personas) p.role = 'admin'
-  assert.equal(sig(run(admins)), 'tenancy_canary/same_tenant_not_cross_tenant')
+  assert.equal(sig(run(admins)), 'tenancy_canary/peer_tier_asymmetric')
   // Unranked roles fail closed.
   const unranked = peerTp()
   for (const p of unranked.personas) p.role = 'custom_role'
-  assert.equal(sig(run(unranked)), 'tenancy_canary/same_tenant_not_cross_tenant')
+  assert.equal(sig(run(unranked)), 'tenancy_canary/peer_tier_asymmetric')
   // Without the explicit claim the legacy cross-tenant gate still rejects same-tenant pairs.
   const noClaim = peerTp()
   noClaim.tenancyCanary = { ...noClaim.tenancyCanary, peerIsolation: false }
@@ -407,7 +407,7 @@ test('peer FP: missing baseline, non-auth anon denial, collection probes, grants
   const noBaseline = peerTp()
   noBaseline.tenancyCanary = { ...noBaseline.tenancyCanary, attackerBaseline: undefined }
   noBaseline.exchanges = noBaseline.exchanges.filter(e => e.id !== 'peer_list')
-  assert.equal(sig(run(noBaseline)), 'tenancy_canary/missing_attacker_baseline_control')
+  assert.equal(sig(run(noBaseline)), 'tenancy_canary/missing_peer_isolation_denial_witness')
   // Filtered baseline (narrowing args) proves nothing about the collection.
   const filtered = peerTp()
   exOf(filtered, 'peer_list').pathAndQuery = '/api/folders?mine=true'
