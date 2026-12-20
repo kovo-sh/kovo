@@ -8,8 +8,9 @@
  * `INFRA_RETRY` (transient) and re-attempted after an exponential backoff (RED_REVERT_RETRY_BASE_MS doubling per
  * consecutive infra retry of the same lock, bounded by RED_REVERT_RETRY_MAX_MS), never a permanent `FAIL_CLOSED`
  * that idles the train until an operator steps in. Each retry logs `RED_REVERT_INFRA_RETRY attempt=<n>` so a repeat is
- * visible (`--status` shows the attempt count). A git call that exits with a non-verdict code (`git_exit`) is retried
- * once; the same answer again is a deterministic git fault and fails closed (the main-red lock stays: escalation).
+ * visible (`--status` shows the attempt count). A git call that exits with a non-verdict code (`git_exit`) is the same
+ * no-verdict fault: its stderr cannot tell a persisting transient cause (ENOSPC, stale index.lock) from a deterministic
+ * one, so a repeated identical answer keeps backing off (bounded) and is retried once the cause clears.
  */
 import { join } from 'node:path'
 import { readFileTextOrNull } from './file-lock.mts'
@@ -48,8 +49,8 @@ export type RedRevertFailReason =
   | 'error'
   /**
    * git exited by itself with a code that is no verdict for the command (128: bad object / stale index.lock / ENOSPC;
-   * 129: usage). Retried once like an infra fault; the identical answer on the next attempt of the same lock is a
-   * deterministic git fault: FAIL_CLOSED (the lock stays and the train idles on it), never retried without end.
+   * 129: usage). No verdict on the lock: an infra fault (INFRA_RETRY with the bounded backoff), even when the identical
+   * answer repeats, so a transient cause that outlasts one backoff never idles the train once it clears.
    */
   | 'git_exit'
 
@@ -161,8 +162,7 @@ export function inInfraBackoff(prev: RedRevertRecord | null, lockKey: string, no
 /**
  * The record of an attempt that threw `fail` at `failedAt`: `INTERRUPTED` when the stop signal killed it,
  * `INFRA_RETRY` on an infra fault (the next backoff after `prev`'s consecutive infra retries of the same lock, counted
- * from `failedAt`, not from the attempt's start: a long bisect never eats its own backoff), else `FAIL_CLOSED`. A
- * `git_exit` that repeats `prev`'s exact git answer for the same lock is deterministic: `FAIL_CLOSED`.
+ * from `failedAt`, not from the attempt's start: a long bisect never eats its own backoff), else `FAIL_CLOSED`.
  */
 export function failedRecord(
   base: RecordBase,
@@ -173,15 +173,10 @@ export function failedRecord(
 ): RedRevertRecord {
   const { reason, detail, culprit } = fail
   if (aborted) return { ...base, outcome: 'INTERRUPTED', reason, detail, culprit }
-  const retried = prev?.lockKey === base.lockKey && prev.outcome === 'INFRA_RETRY' ? prev : null
-  const repeated = reason === 'git_exit' && retried?.reason === reason && retried.detail === detail
-  if (!isInfraRetryReason(reason) || repeated) {
-    const why = repeated
-      ? `${detail} (repeated on attempt ${retried.attempt + 1}: deterministic git fault)`
-      : detail
-    return { ...base, outcome: 'FAIL_CLOSED', reason, detail: why, culprit }
-  }
-  const attempt = retried ? retried.attempt + 1 : 1
+  if (!isInfraRetryReason(reason))
+    return { ...base, outcome: 'FAIL_CLOSED', reason, detail, culprit }
+  const attempt =
+    prev?.lockKey === base.lockKey && prev.outcome === 'INFRA_RETRY' ? prev.attempt + 1 : 1
   const delayMs = Math.min(RED_REVERT_RETRY_BASE_MS * 2 ** (attempt - 1), RED_REVERT_RETRY_MAX_MS)
   const retryAt = new Date(Date.parse(failedAt) + delayMs).toISOString()
   return { ...base, outcome: 'INFRA_RETRY', reason, detail, culprit, attempt, retryAt }

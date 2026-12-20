@@ -142,7 +142,7 @@ const short = (sha: string) => sha.slice(0, 8)
 /**
  * A git call through the train runner (merge-infra-git.mts) whose exit is one of `codes` (the verdict codes git
  * documents for that command), never an answer otherwise: a run with no exit of its own (spawn failure / kill /
- * timeout) is `inconclusive`; any other exit git gave by itself (128 / 129) is `git_exit` (terminal once it repeats).
+ * timeout) is `inconclusive`; any other exit git gave by itself (128 / 129) is `git_exit` (both retried after a backoff).
  */
 function git(repo: string, args: readonly string[], codes: readonly number[]) {
   const run = trainGit(repo, args, process.env)
@@ -597,8 +597,7 @@ export async function attemptRedRevert(d: RedRevertDeps): Promise<RedRevertRecor
         : rec.outcome === 'INFRA_RETRY'
           ? `attempt=${rec.attempt} (infra fault: retried at ${rec.retryAt})`
           : '(train stays idle on the lock)'
-    const detail = rec.outcome === 'REVERTED' ? fc.detail : rec.detail // a repeated git_exit names its repeat
-    d.log(`RED_REVERT_${rec.outcome} reason=${fc.reason} detail=${detail} ${then}`)
+    d.log(`RED_REVERT_${rec.outcome} reason=${fc.reason} detail=${fc.detail} ${then}`)
   } finally {
     flock.release()
   }

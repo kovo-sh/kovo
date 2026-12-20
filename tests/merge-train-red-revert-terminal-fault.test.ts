@@ -1,11 +1,13 @@
 /**
  * QA 518c92719 P2s on the red-revert attempt ledger (merge-train-red-revert-record.mts):
- *  - A git call that exits by itself with a non-verdict code (128 bad object, 129 usage) is `git_exit`: retried once,
- *    and the identical answer on the next attempt of the same lock is a deterministic fault -> FAIL_CLOSED (terminal:
- *    the main-red lock stays), never INFRA_RETRY without end. A run with no exit of its own stays `inconclusive`.
+ *  - A git call that exits by itself with a non-verdict code (128 bad object / ENOSPC / stale index.lock, 129 usage)
+ *    is `git_exit`: an infra fault retried after the bounded backoff. Post-merge review pmr-85eed4ebb763: an identical
+ *    128 that persists past a backoff (a disk that stays full) is no deterministic verdict; it keeps backing off and is
+ *    re-attempted once the cause clears, never a permanent FAIL_CLOSED that idles the train. A run with no exit of its
+ *    own stays `inconclusive`.
  *  - The INFRA_RETRY backoff counts from the time the attempt FAILED, not from its start (`base.at`): a long attempt
  *    never eats its own backoff.
- * Real git repo; a PATH `git` shim answers `rev-list` with a deterministic exit 128 and execs the real git otherwise.
+ * Real git repo; a PATH `git` shim answers `rev-list` with exit 128 while a fault marker exists, else execs real git.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -38,19 +40,20 @@ const BASE: RecordBase = {
   at: '2026-01-01T00:00:00.000Z',
 }
 
-test('failedRecord: a repeated identical git_exit is FAIL_CLOSED; a changed answer or an inconclusive one retries', () => {
+test('failedRecord: a repeated identical git_exit stays a transient INFRA_RETRY with a growing backoff', () => {
   const fail = {
     reason: 'git_exit',
-    detail: 'no_verdict: git rev-list: exited 128: fatal: bad object deadbeef',
+    detail: 'no_verdict: git rev-list: exited 128: fatal: write error: No space left on device',
     culprit: null,
   } as const
   const first = failedRecord(BASE, fail, false, null, BASE.at)
   assert.ok(first.outcome === 'INFRA_RETRY' && first.attempt === 1)
   const second = failedRecord(BASE, fail, false, first, BASE.at)
-  assert.equal(second.outcome, 'FAIL_CLOSED')
-  assert.equal(recordState(second).kind, 'failed')
-  assert.match(second.outcome === 'FAIL_CLOSED' ? second.detail : '', /deterministic git fault/)
-  // A different git answer, another lock, or a no-exit fault is not a repeat.
+  assert.ok(second.outcome === 'INFRA_RETRY' && second.attempt === 2)
+  assert.equal(second.detail, fail.detail)
+  assert.equal(second.retryAt, '2026-01-01T00:02:00.000Z')
+  assert.equal(recordState(second).kind, 'transient')
+  // A different git answer, another lock, or a no-exit fault keeps the same retry semantics.
   const changed = failedRecord(BASE, { ...fail, detail: `${fail.detail}x` }, false, first, BASE.at)
   assert.ok(changed.outcome === 'INFRA_RETRY' && changed.attempt === 2)
   const other = failedRecord({ ...BASE, lockKey: 'k2' }, fail, false, first, BASE.at)
@@ -68,7 +71,7 @@ test('failedRecord: the backoff counts from the failure time, not the attempt st
   assert.equal(r.at, BASE.at, 'the record keeps its attempt start')
 })
 
-test('attemptRedRevert: a deterministic git exit 128 retries once after a backoff from the failure, then fails closed', async t => {
+test('attemptRedRevert: a git exit 128 that repeats past the backoff keeps retrying and proceeds once it clears', async t => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'red-revert-git-exit-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -88,11 +91,13 @@ test('attemptRedRevert: a deterministic git exit 128 retries once after a backof
   const realGit = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
   const bin = join(root, 'bin')
   mkdirSync(bin)
+  const marker = join(root, 'git-fault')
+  writeFileSync(marker, '')
   writeFileSync(
     join(bin, 'git'),
     [
       '#!/bin/sh',
-      'case "$1" in rev-list) echo "fatal: bad object deadbeef" >&2; exit 128 ;; esac',
+      `if [ "$1" = rev-list ] && [ -e "${marker}" ]; then echo "fatal: bad object deadbeef" >&2; exit 128; fi`,
       `exec "${realGit}" "$@"`,
       '',
     ].join('\n'),
@@ -155,15 +160,21 @@ test('attemptRedRevert: a deterministic git exit 128 retries once after a backof
   // Right after the failure the retry is not yet due (the old start-based retryAt had already passed).
   assert.equal(await attemptRedRevert(deps), null)
   nowMs += 61_000
+  // The identical 128 repeats on attempt 2 (the cause outlasted the first backoff): still transient, longer backoff.
   const second = await attemptRedRevert(deps)
-  assert.ok(second?.outcome === 'FAIL_CLOSED', lines.join('\n'))
+  assert.ok(second?.outcome === 'INFRA_RETRY', lines.join('\n'))
   assert.equal(second.reason, 'git_exit')
-  assert.ok(
-    lines.some(l => /^RED_REVERT_FAIL_CLOSED reason=git_exit .*deterministic git fault/.test(l)),
-    lines.join('\n'),
-  )
+  assert.equal(second.attempt, 2)
+  assert.equal(second.detail, first.detail)
+  assert.equal(recordState(second).kind, 'transient')
+  assert.equal(second.retryAt, new Date(nowMs + 120_000).toISOString())
+  assert.ok(!lines.some(l => l.startsWith('RED_REVERT_FAIL_CLOSED')), lines.join('\n'))
   assert.deepEqual(readRedRevertRecord(stateDir), second)
-  // Terminal: the lock is never re-attempted, however long the train waits.
-  nowMs += 24 * 60 * 60_000
-  assert.equal(await attemptRedRevert(deps), null)
+  // The cause clears: the next due wake re-attempts the lock and gets past the git call (to the probe stub).
+  rmSync(marker)
+  nowMs += 121_000
+  const third = await attemptRedRevert(deps)
+  assert.ok(third !== null, 'the cleared fault is re-attempted, not idled on a terminal record')
+  assert.ok(third.outcome !== 'REVERTED' && third.reason !== 'git_exit', lines.join('\n'))
+  assert.match(third.detail, /never probed/)
 })
