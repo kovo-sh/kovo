@@ -77,11 +77,7 @@ import type { SpawnableReplay } from './lib/post-merge-review-replay-child.mts'
 import { replayStopNote, replayStops } from './lib/post-merge-review-replay-stop.mts'
 import { foldReviewStates } from './lib/post-merge-review-state.mts'
 import { recordOrphanedReviews } from './lib/post-merge-review-writer.mts'
-import {
-  type ChildExit,
-  closeExit,
-  exitStatus,
-} from './lib/merge-infra-verdict.mts'
+import { type ChildExit, closeExit, exitStatus } from './lib/merge-infra-verdict.mts'
 
 const TAG = 'check-post-merge-review'
 const SHA_RE = /^[0-9a-f]{7,64}$/

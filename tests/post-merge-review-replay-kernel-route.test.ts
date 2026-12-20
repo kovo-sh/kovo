@@ -13,7 +13,15 @@
 import assert from 'node:assert/strict'
 import { type spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { type TestContext, test } from 'node:test'
@@ -35,9 +43,24 @@ const RANGE_CHILD = join(ROOT, 'scripts/lib/post-merge-review.mts')
 const [BASE, HEAD, PENDING] = ['a', 'b', 'c'].map(c => c.repeat(40)) as [string, string, string]
 const KERNEL_ID = 'kernel-r305-x'
 const ROUTE_ENV = [
-  ...['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK'],
-  ...['CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CONFIG_DIR', 'KOVO_COMPUTE_POOL'],
-  ...['KOVO_CYBER_ENV_FILE', 'KOVO_OPUS_REVIEW_LOCAL', 'KOVO_REVIEW_QUEUE_FILE', 'NODE_TEST_CONTEXT'],
+  ...[
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'CLAUDE_CODE_USE_BEDROCK',
+  ],
+  ...[
+    'CLAUDE_CODE_USE_VERTEX',
+    'CLAUDE_CODE_USE_FOUNDRY',
+    'CLAUDE_CONFIG_DIR',
+    'KOVO_COMPUTE_POOL',
+  ],
+  ...[
+    'KOVO_CYBER_ENV_FILE',
+    'KOVO_OPUS_REVIEW_LOCAL',
+    'KOVO_REVIEW_QUEUE_FILE',
+    'NODE_TEST_CONTEXT',
+  ],
 ]
 
 /** An errored review (start + orphaned error) the replay selects. */
@@ -99,7 +122,11 @@ function fakeSpawn(onChild: (argv: string[]) => number) {
 }
 
 const replay = (f: ReturnType<typeof fixture>, deps: ReturnType<typeof fakeSpawn>['deps']) =>
-  main(['--replay-errors', '--state-dir', f.gate, '--queue', f.queue, '--concurrency', '1'], f.env, deps)
+  main(
+    ['--replay-errors', '--state-dir', f.gate, '--queue', f.queue, '--concurrency', '1'],
+    f.env,
+    deps,
+  )
 
 const flag = (argv: readonly string[], name: string) => argv[argv.indexOf(name) + 1]
 
@@ -110,8 +137,19 @@ test('(a) a kernel id replays via the kernel run argv with its ledger pending/ba
     // The kernel child ledgers its own id's terminal row (as the real child does through commitTerminal).
     appendLedger(f.ledger, [
       {
-        ...{ kind: 'review_error', reviewId: KERNEL_ID, base: BASE, head: HEAD, landed: [flag(argv, '--pending-sha')!] },
-        ...{ ts: new Date().toISOString(), reason: 'pool fuzz infra fault', errorClass: 'review_failed', gateFailures: [] },
+        ...{
+          kind: 'review_error',
+          reviewId: KERNEL_ID,
+          base: BASE,
+          head: HEAD,
+          landed: [flag(argv, '--pending-sha')!],
+        },
+        ...{
+          ts: new Date().toISOString(),
+          reason: 'pool fuzz infra fault',
+          errorClass: 'review_failed',
+          gateFailures: [],
+        },
       },
     ])
     return 1
@@ -165,11 +203,15 @@ test('(d) no reviewer route in the env: refused up front (real process), ledger 
   const f = fixture(t, false)
   appendLedger(f.ledger, errored(KERNEL_ID, [PENDING], '2026-12-20T09:00:00.000Z'))
   const before = readFileSync(f.ledger, 'utf8')
-  const r = spawnSync(process.execPath, [CHECK, '--replay-errors', '--state-dir', f.gate, '--queue', f.queue], {
-    cwd: f.dir,
-    env: f.env,
-    encoding: 'utf8',
-  })
+  const r = spawnSync(
+    process.execPath,
+    [CHECK, '--replay-errors', '--state-dir', f.gate, '--queue', f.queue],
+    {
+      cwd: f.dir,
+      env: f.env,
+      encoding: 'utf8',
+    },
+  )
   assert.equal(r.status, 1, r.stderr)
   const lines = r.stderr.trim().split('\n')
   assert.equal(lines.length, 1, r.stderr)

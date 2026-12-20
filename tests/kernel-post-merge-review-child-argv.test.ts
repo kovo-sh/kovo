@@ -12,10 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  type ReviewChildArgs,
-  reviewChildArgv,
-} from '../scripts/lib/kernel-post-merge-review-child-argv.mts'
+import { type ReviewChildArgs, reviewChildArgv } from '../scripts/lib/kernel-post-merge-review.mts'
 import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))

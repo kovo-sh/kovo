@@ -100,12 +100,31 @@ export function replayChildCommand(
     }
   const reviewer = kernelReviewerPreflight(env, t.root)
   if (reviewer.kind === 'fault')
-    return { kind: 'deferred', reason: `kernel reviewer preflight=${reviewer.fault}: ${reviewer.detail}` }
+    return {
+      kind: 'deferred',
+      reason: `kernel reviewer preflight=${reviewer.fault}: ${reviewer.detail}`,
+    }
   const route = dispatchReviewRoute(env, id, o.say)
-  if (route.kind === 'wait') return { kind: 'deferred', reason: `kernel route wait: ${route.reason}` }
-  const child = { id, pendingSha, base, head, repoDir: t.root, stateDir: resolveKovoStateDir(env), route }
+  if (route.kind === 'wait')
+    return { kind: 'deferred', reason: `kernel route wait: ${route.reason}` }
+  const child = {
+    id,
+    pendingSha,
+    base,
+    head,
+    repoDir: t.root,
+    stateDir: resolveKovoStateDir(env),
+    route,
+  }
   const argv = [KERNEL_POST_REVIEW_SCRIPT, ...reviewChildArgv(child)]
-  return { kind: 'kernel', argv, log, env: reviewer.env, backstopSec: KERNEL_BACKSTOP_SEC, reviewer: route }
+  return {
+    kind: 'kernel',
+    argv,
+    log,
+    env: reviewer.env,
+    backstopSec: KERNEL_BACKSTOP_SEC,
+    reviewer: route,
+  }
 }
 
 /** The replay claim row of a spawnable command: its lane's backstop, and the kernel route it runs on. */

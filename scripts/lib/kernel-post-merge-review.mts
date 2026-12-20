@@ -81,6 +81,7 @@ import {
   parseReviewChildArgv,
   reviewChildArgv,
 } from './kernel-post-merge-review-child-argv.mts'
+export { type ReviewChildArgs, reviewChildArgv } from './kernel-post-merge-review-child-argv.mts'
 import {
   type LedgerRecord,
   appendLedger,

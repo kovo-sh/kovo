@@ -189,7 +189,10 @@ export async function autoReplayErroredReviews(
   // The one replay child command per lane; a deferred one is never claimed (it stays errored).
   const t = { root: target.repo, stateDir: target.stateDir }
   const ready = plans.flatMap(p => {
-    const cmd = replayChildCommand(t, p, deps.env, { rangeBackstopSec: deps.backstopSec, say: deps.say })
+    const cmd = replayChildCommand(t, p, deps.env, {
+      rangeBackstopSec: deps.backstopSec,
+      say: deps.say,
+    })
     if (cmd.kind !== 'deferred') return [{ p, cmd }]
     deps.say(`POST_MERGE_REVIEW_AUTO_REPLAY_DEFERRED id=${p.review.reviewId} ${cmd.reason}`)
     return []
