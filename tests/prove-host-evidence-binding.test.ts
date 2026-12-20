@@ -52,7 +52,10 @@ function spyKernel() {
 
 /** A fact log that holds exactly `ids` (the only surface the evidence binding reads). */
 const factLogHolding = (ids: ReadonlySet<string>): HostFactLog =>
-  ({ getExchange: (id: string) => (ids.has(id) ? { exchangeId: id } : undefined) }) as never
+  ({
+    getExchange: (id: string) => (ids.has(id) ? { exchangeId: id } : undefined),
+    statePlane: () => ({ kind: 'unattested_shared_plane', reason: 'no_state_plane_attested' }),
+  }) as never
 
 const exchange = (
   exchangeId: string,
