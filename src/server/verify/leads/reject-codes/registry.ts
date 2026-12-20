@@ -21,6 +21,7 @@ import { CAUSAL_VISIBILITY_REJECT_CODES } from './causal-visibility.ts'
 import { COMPUTE_EXPR_REJECT_CODES } from './compute-expr.ts'
 import { CRYPTO_SCOPE_REPLAY_REJECT_CODES } from './crypto-scope-replay.ts'
 import { CONSERVATION_REJECT_CODES, CONSERVATION_RETRY_DISPOSITIONS } from './conservation.ts'
+import { DB_ROW_DIFF_REJECT_CODES } from './db-row-diff.ts'
 import { FILE_BOUNDARY_REJECT_CODES } from './file-boundary.ts'
 import { HEADER_CONTRACT_REJECT_CODES } from './header-contract.ts'
 import { HOST_REJECT_CODES, HOST_RETRY_DISPOSITIONS } from './host.ts'
@@ -87,6 +88,7 @@ export const ORACLE_REJECT_CODE_REGISTRIES: readonly OracleRejectCodes[] = Objec
   COMPUTE_EXPR_REJECT_CODES,
   CONSERVATION_REJECT_CODES,
   CRYPTO_SCOPE_REPLAY_REJECT_CODES,
+  DB_ROW_DIFF_REJECT_CODES,
   FILE_BOUNDARY_REJECT_CODES,
   HEADER_CONTRACT_REJECT_CODES,
   HOST_REJECT_CODES,

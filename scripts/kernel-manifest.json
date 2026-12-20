@@ -33,6 +33,7 @@
     "src/server/core/text/unicode-tokens.ts",
     "src/server/core/url/path-shape.ts",
     "src/server/evidence-provenance.ts",
+    "src/server/host-db-snapshot-log.ts",
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
@@ -54,6 +55,8 @@
     "src/server/kernel/causal/count-dose.ts",
     "src/server/kernel/causal/credential-custody.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
+    "src/server/kernel/causal/db-row-diff-stage.ts",
+    "src/server/kernel/causal/db-row-diff-types.ts",
     "src/server/kernel/causal/delta-witness.ts",
     "src/server/kernel/causal/effects/effect-module-contract.ts",
     "src/server/kernel/causal/effects/event-plane-race-effect.ts",
@@ -1268,6 +1271,16 @@
       ]
     },
     {
+      "file": "src/server/host-db-snapshot-log.ts",
+      "reasons": [
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/db-row-diff-types.ts::re-export"
+      ]
+    },
+    {
       "file": "src/server/host-fact-evidence-view.ts",
       "reasons": [
         "export_signature"
@@ -1467,6 +1480,22 @@
       "reachableFrom": [
         "src/server/kernel/causal/neg-control.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/db-row-diff-stage.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/db-row-diff-types.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/delta-witness.ts",
