@@ -1,0 +1,189 @@
+{
+  "id": "r305-ob-r8-prg-echo-fragment-fusion-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r8-prg-echo-fragment-fusion",
+  "description": "OB R8 P0 R3-05 near-miss for the lossless PRG reissue veto (`locationReissuesId` / `isolatedValue`, `object-binding-prg-mention.ts`, called by `freshPrgMint`). The victim create answers `302 Location: /en/123/notes/x7k-q2/`; the owner reads it back and tenant-B is served the canary there. Later a credential-free login request sends a `next` whose decoded value ends in an escaped ampersand, and the server answers with a `Location` that echoes that value verbatim but appends a server-authored fragment whose numeric character reference fuses with the echoed escaped ampersand into a second whole id token. The echoed value is NOT isolated (its decoding does not split at the fragment edge), so it may not be blanked as an echo and the whole raw `Location` names the id: the reissue veto rejects with `victim_object_binding_missing`. A veto that blanked every echoed value without the edge-isolation check confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-prg-mention.ts",
+      "src/server/kernel/support/object-binding-controls.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A login redirect fusing an echoed value with a server fragment into the id reissues it",
+    "impact": "An id the server issued in another exchange's redirect is no proven fresh mint of the create.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A login redirect fusing an echoed value with a server fragment into the id reissues it"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/123/notes/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/123/notes/x7k-q2/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k-q2/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k-q2/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k-q2/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k-q2/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Note</h1><p>kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/notes/x7k-q2/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "relogin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/456-admin/login/?next=%2Fen%2F123%2Fnotes%2Fx7k-q2%2Fx7k%26",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/123/login/?next=/en/123/notes/x7k-q2/x7k%26#45;q2"
+      },
+      "body": ""
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_5e8b2d7a1c9f46e3b0d4a8c2f7e1b6d9"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  }
+}
