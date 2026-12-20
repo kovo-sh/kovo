@@ -31,6 +31,11 @@ export interface ModeRow {
   /** Script body; the persona preamble is prepended. */
   readonly ex: string
   readonly aliases?: Readonly<Record<string, readonly string[]>>
+  /**
+   * Roles a `kovo.diff` round of this mode leaves to the host: its `protocol_state` variant's diff hooks send each one
+   * the round leaves unbound (`prove-protocol-state-diff-synthesis.ts`); a subset of the mode's roles.
+   */
+  readonly hostRoles?: readonly string[]
   readonly params?: readonly OracleParamSpec[]
   readonly syntax?: OracleModeSyntax
   /** This mode's persona pairing when it differs from its route's (the route's `personas` is the default). */

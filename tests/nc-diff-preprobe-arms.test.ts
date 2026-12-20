@@ -51,6 +51,7 @@ function diffRound() {
     bind: slots => void bound.push({ ...slots }),
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: handle => handle === OWNER_CANARY,
+    afterControl: async () => {},
     record: call => void records.push(call),
     crossSite: { kind: 'none' },
   }

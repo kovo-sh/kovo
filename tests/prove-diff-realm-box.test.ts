@@ -46,6 +46,7 @@ function harness() {
     bind: () => {},
     view: recorded => Object.freeze({ id: recorded.exchangeId }),
     isOwnerCanary: () => false,
+    afterControl: async () => {},
     record: () => {},
     crossSite: { kind: 'none' },
   }

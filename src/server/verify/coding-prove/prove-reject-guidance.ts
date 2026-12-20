@@ -136,6 +136,11 @@ function protocolCustody(f: FactsOf<'protocol_custody_gap'>): RejectGuidance {
       return { why: [`${why} ${g.early} > ${g.late}`], fix: [`record ${g.early} before ${g.late}`] }
     case 'credential_unbound':
       return { why: [`${why} ${g.persona}`], fix: [] }
+    case 'ambiguous_csrf_control':
+      return {
+        why: [`${why} ${g.refusal}`],
+        fix: ['kovo.diff({ control }) holds the ONE valid-token request of the probe operation'],
+      }
     default:
       return assertNever(g, 'protocol custody sub-gap')
   }

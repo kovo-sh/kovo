@@ -1,6 +1,6 @@
 /**
  * PROVE-DX W1 (`layer: verify`): the `protocol_custody_gap` witness of a `protocol_state` round the host refused
- * before (or beside) the untouched kernel, over all 9 closed sub-gaps. Host facts only — the round's slot-bound arms
+ * before (or beside) the untouched kernel, over all 10 closed sub-gaps. Host facts only — the round's slot-bound arms
  * against the sub-oracle's registry contract (required roles, chronology groups, the canary-carrier arm), the named
  * param a shaper refused, the arm whose credential the host could not attest — never a second verdict:
  *   - `sub_oracle_unresolved`: the round named no sub-oracle (the oracle / mode it did name);

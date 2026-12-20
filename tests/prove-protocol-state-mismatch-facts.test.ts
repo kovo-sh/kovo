@@ -82,9 +82,10 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
 
   it('a missing_protocol_state_custody rejection names the sibling class the role shape fits', async t => {
     const prove = await runtimeFor(t)
-    // csrf_bypass-shaped arms submitted under step_up_bypass: no `wrongFactor` arm, so custody is unavailable.
+    // csrf_bypass-shaped arms submitted under credential_redemption: no `leakWrite` arm, so custody is unavailable.
+    // (Under step_up_bypass the `control` arm IS its wrong-factor control: the registry `wrongFactor <- control` synonym.)
     const out = await prove(
-      'step_up_bypass',
+      'credential_redemption',
       `
       const c = kovo.mint('mutationCanary')
       const token = (await (await kovo.http('victim', '/csrf')).json()).token
@@ -97,17 +98,17 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))
     const hint = out.hint ?? ''
-    assert.ok(
-      hint.includes('missing kovo.bind({ wrongFactor: await user.fetch(url, init) })'),
-      brief(out),
-    )
+    assert.ok(hint.includes('kovo.bind({ leakWrite: await user.fetch(url, init) })'), brief(out))
     assert.ok(
       hint.includes("The round's slots satisfy csrf_bypass; name oracle 'csrf_bypass'"),
       brief(out),
     )
     assert.match(hint, /Sibling protocol_state oracles: .*csrf_bypass needs control, /, brief(out))
     assert.ok(hint.includes('probe POST /api/b'), brief(out))
-    assert.ok(hint.includes('step_up_bypass: kovo.bind slots wrongFactor'), brief(out))
+    assert.ok(
+      hint.includes('credential_redemption: kovo.bind slots actorBaselineDenied'),
+      brief(out),
+    )
     assertSecretFree(hint)
   })
 })

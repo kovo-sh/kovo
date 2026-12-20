@@ -44,6 +44,9 @@
  * request inside an arm never carries the arm's slot. Never a forged, replayed or re-sent exchange: the untouched
  * kernel still judges.
  *
+ * Hook 1: once the `control` phase resolved its attributed exchange, the host's {@link KovoDiffDeps.afterControl} legs
+ * run before the first `observe` (a `step_up_bypass` round's anonymous control, `prove-protocol-state-diff-synthesis.ts`).
+ *
  * `control` is optional: without one, the round's negative controls are the host-synthesized ones alone (anonymous /
  * third-tenant controls armed before the probe, the post-probe anonymous control) and the call returns
  * `control: null`; its `DiffCallRecord.control` is `null`, which auto-settlement never promotes.
@@ -260,6 +263,11 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
   readonly isOwnerCanary: (handle: string) => boolean
   /** Receives every completed call (after its slots are bound). */
   readonly record: (call: DiffCallRecord) => void
+  /**
+   * Hook 1, awaited once the `control` phase resolved its attributed exchange and before the call's first `observe`:
+   * the round's host legs that must precede `beforeRead` (`protocolStateDiffAfterControl`; a no-op elsewhere).
+   */
+  readonly afterControl: (control: RecordedProveExchange) => Promise<void>
   /** Cross-site diff arm bridge (`NO_CROSS_SITE_DIFF` in unit harnesses with no cross-site origin). */
   readonly crossSite: DiffCrossSitePort
 }
@@ -461,6 +469,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         } else {
           controlEx = attributedExchange('control', controlRun)
           staged['control'] = controlEx.exchangeId
+          await deps.afterControl(controlEx)
         }
       }
       // The owner (the control's persona, else the planting persona itself) anchors settlement on its ONE

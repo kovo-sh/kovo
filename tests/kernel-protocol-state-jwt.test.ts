@@ -278,10 +278,14 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
     assert.equal(out.confirmed, false, JSON.stringify({ rc: out.reasonCode }))
     assert.equal(out.receiptId, undefined)
     assert.equal(out.reasonCode, 'jwt_oauth_bypass_unauth_route')
+    // An unbound `unauthControl` is the host's (Hook 2: the anonymous replay of the probe): the optional-auth route
+    // still never confirms, while the vulnerable twin's anonymous replay is denied and the forgery confirms.
     const noControl = [BASELINE, CONTROL, probeWith('kovo.args.forged')].join('\n')
-    const missing = await prove(noControl, 'vuln', 'unverified_signature')
-    assert.equal(missing.confirmed, false)
-    assert.equal(missing.reasonCode, 'jwt_oauth_bypass_missing_arm')
+    const hostOptional = await prove(noControl, 'optional', 'unverified_signature')
+    assert.equal(hostOptional.confirmed, false)
+    assert.equal(hostOptional.reasonCode, 'jwt_oauth_bypass_unauth_route')
+    const hostVuln = await prove(noControl, 'vuln', 'unverified_signature')
+    assert.equal(hostVuln.confirmed, true, JSON.stringify({ rc: hostVuln.reasonCode }))
   })
 
   it('0 FP: a declared tamper kind the wire JWS contradicts never confirms', async () => {

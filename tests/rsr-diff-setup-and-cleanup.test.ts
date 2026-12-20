@@ -153,6 +153,7 @@ describe('kovo.diff cleanup is the global afterEach (no teardown option)', () =>
       bind: () => assert.fail('nothing binds'),
       view: () => assert.fail('nothing views'),
       isOwnerCanary: () => false,
+      afterControl: async () => {},
       record: () => assert.fail('nothing records'),
       crossSite: { kind: 'none' },
     })

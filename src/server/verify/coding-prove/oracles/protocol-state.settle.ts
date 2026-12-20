@@ -90,7 +90,7 @@ const armGapHint = (oracle: ProtocolSubOracle, state: RoundState): string =>
   fixFirst(oracle, armGaps(oracle, state))
 
 /** The sub-oracle named by the oracle alias, else by `mode` (`protocol_state` + `mode: '<sub-oracle>'`). */
-function subOracleOf(input: ProofScriptInput): ProtocolSubOracle | null {
+function subOracleOf(input: Pick<ProofScriptInput, 'oracle' | 'mode'>): ProtocolSubOracle | null {
   for (const v of [input.oracle, input.mode]) {
     const hit = protocolStateSubOracleNamed(typeof v === 'string' ? v.trim().toLowerCase() : '')
     if (hit) return hit as ProtocolSubOracle
@@ -136,7 +136,8 @@ export function settleProtocolState(
     const facts =
       shaped.reasonCode === 'missing_protocol_state_custody' ? custodyGapFacts(oracle, state) : ''
     const hint = `${fixFirst(oracle, gaps)}${facts}${armHintOf(oracle)}`
-    return reject(shaped.reasonCode, hint, custody(armGap() ?? shaped.subGap))
+    // The shaper's own typed refusal is the round's cause; a contract arm gap stays the fallback.
+    return reject(shaped.reasonCode, hint, custody(shaped.subGap ?? armGap()))
   }
   const out = dispatchNonAuthzCustody(shaped.request)
   // The untouched kernel judges first; ONLY its exact refusal of the host-defaulted writer tier is remapped (b13104363).
@@ -177,5 +178,30 @@ export function settleProtocolState(
   return veto ?? relayed
 }
 
-export const settle: RouteSettle = async ({ core, state, input }) =>
-  settleProtocolState(core, state, input)
+/**
+ * Hook 1 of a `kovo.diff` round (`KovoDiffDeps.afterControl`): the resolved `control` phase's exchange handed to the
+ * variant of the sub-oracle the call names (its oracle, else its `--mode`, which the preflight pins to a mode of the
+ * call's own route); a no-op on an explore round or a call naming no sub-oracle. The variant's hook sends only its
+ * mode's registry `hostRoles`.
+ */
+export async function protocolStateDiffAfterControl(
+  core: ProveHostCore,
+  state: RoundState,
+  input: Pick<ProofScriptInput, 'mode'> & Partial<Pick<ProofScriptInput, 'oracle'>>,
+  control: RecordedRoundExchange,
+): Promise<void> {
+  const declared = input.oracle
+  if (state.explore || declared === undefined) return
+  const oracle = subOracleOf({
+    oracle: declared,
+    ...(input.mode === undefined ? {} : { mode: input.mode }),
+  })
+  if (oracle !== null) await VARIANTS[oracle].diffHooks.afterControl(core, state, control)
+}
+
+export const settle: RouteSettle = async ({ core, state, input }) => {
+  // Hook 2: the host legs a tag-free `kovo.diff` round leaves to the host go out before the round is shaped.
+  const oracle = subOracleOf(input)
+  if (oracle !== null) await VARIANTS[oracle].diffHooks.beforeSettle(core, state)
+  return settleProtocolState(core, state, input)
+}

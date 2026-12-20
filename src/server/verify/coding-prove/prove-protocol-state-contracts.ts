@@ -251,12 +251,39 @@ export interface ShapeGap {
 export type ShapeOutcome = ShapedRequest | ShapeGap | null
 
 /**
+ * The host negative-control legs a tag-free `kovo.diff` round of the sub-oracle leaves to the host
+ * (`prove-protocol-state-diff-synthesis.ts`). Each leg is sent only when the round has no binding of its role, and is
+ * never a verdict: the untouched kernel judges every arm it is handed (a host leg the wire refused rejects there).
+ */
+export interface ProtocolDiffHooks {
+  /**
+   * Hook 1: runs once the `kovo.diff` `control` phase resolved its attributed exchange, before the call's first
+   * `observe` (host order: after the control, before `beforeRead`).
+   */
+  readonly afterControl: (
+    core: ProveHostCore,
+    state: RoundState,
+    control: RecordedRoundExchange,
+  ) => Promise<void>
+  /** Hook 2: runs after the script finished, before the variant shapes the round (host order: after every hop). */
+  readonly beforeSettle: (core: ProveHostCore, state: RoundState) => Promise<void>
+}
+
+/** The hooks of a sub-oracle whose `kovo.diff` round leaves no leg to the host. */
+export const NO_DIFF_HOOKS: ProtocolDiffHooks = Object.freeze({
+  afterControl: async () => {},
+  beforeSettle: async () => {},
+})
+
+/**
  * One `oracles/protocol-state/<sub-oracle>.variant.ts`: shapes the sub-oracle's kernel request from the round's
- * role-tagged exchanges (a malformed param throws `ProtocolParamError`), and names the host obligation a kernel
- * confirmation must still meet (a veto only ever rejects a confirmation, never upgrades a rejection).
+ * role-tagged exchanges (a malformed param throws `ProtocolParamError`), names the host obligation a kernel
+ * confirmation must still meet (a veto only ever rejects a confirmation, never upgrades a rejection), and the host
+ * legs a tag-free `kovo.diff` round leaves to the host ({@link ProtocolDiffHooks}).
  */
 export interface ProtocolVariant {
   readonly shape: (core: ProveHostCore, state: RoundState) => ShapeOutcome
+  readonly diffHooks: ProtocolDiffHooks
   readonly vetoConfirmed: (
     core: ProveHostCore,
     state: RoundState,

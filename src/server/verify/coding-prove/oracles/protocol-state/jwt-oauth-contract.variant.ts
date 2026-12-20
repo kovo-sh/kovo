@@ -2,7 +2,8 @@
  * `protocol_state` variant `jwt_oauth_bypass` (`layer: verify`): the valid baseline, invalid control, tampered probe
  * and unauthenticated control arms, plus c55 M2 wire-token custody. The forged arms must be provably credential-free
  * apart from the token the script presented, and a probe replaying an in-run issued credential is genuine auth. Each
- * arm is its role's causal receipt (`causalRoleReceipts`): an ambiguous role binding is a named gap, never a guess.
+ * arm is its role's causal receipt (`causalRoleReceipts`): an ambiguous role binding is a named gap, never a guess. A
+ * tag-free `kovo.diff` round reads its `observe` read as `baseline`; an unbound `unauthControl` is the host's.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { attestWireCustody } from '../../../../boundary/transport/broker-wire-custody.ts'
@@ -14,6 +15,7 @@ import {
   armCustodyOf,
   contractOf,
   NO_CONFIRMED_VETO,
+  NO_DIFF_HOOKS,
   protocolArmOf,
   protocolCustodyRequest,
   type ProtocolVariant,
@@ -25,6 +27,7 @@ import {
   isCredentialFreeForgedArm,
   replaysRoundIssuedCredential,
 } from '../../prove-protocol-wire-credentials.ts'
+import { anonReplayOfRole } from '../../prove-protocol-state-diff-synthesis.ts'
 import type { ResolvedProtocolCustodySubGap } from '../../prove-reject-facts-types.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
 
@@ -113,4 +116,10 @@ export const variant: ProtocolVariant = {
     return { request, cited: [baseline, control, unauth, probe], vulnClass: 'jwt' }
   },
   vetoConfirmed: NO_CONFIRMED_VETO,
+  // Hook 2: an unbound `unauthControl` is the host's isolated anonymous replay of the tampered probe (its forged
+  // credential stripped), sent after every script hop.
+  diffHooks: {
+    afterControl: NO_DIFF_HOOKS.afterControl,
+    beforeSettle: anonReplayOfRole(() => contractOf('jwt_oauth_bypass'), 'probe'),
+  },
 }
