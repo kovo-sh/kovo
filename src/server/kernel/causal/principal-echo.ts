@@ -18,6 +18,11 @@
  *    probe's method on the probe's route with exactly one path segment substituted (its own object; static segments and
  *    query identical, no framework route table), sent on the control's exact non-credential header plane: the plane
  *    the control rides is one the peer is served on.
+ *    DJ-BHW S2 `body_swap` twin (`CrossTenantPeerTwin`, built only by the DB row-diff stage for a probe addressing its
+ *    row by a body map key): the peer's served write instead rides the probe's exact request line (bound origin and
+ *    operation, identical path and query) and its whole raw request body is the probe's whole raw body with the twin's
+ *    `targetPk` swapped for its `peerPk` (two distinct high-entropy ids) and nothing else, never naming `targetPk` and
+ *    presenting no broker CSRF placeholder (`bodySwapCapability`). Every other caller keeps the `path` twin.
  * A control presenting the probe's own placeholder, or a peer served only on another header plane, is
  * `control_replays_probe_echo`; no custody at all is `control_forgery_plane_unproven`.
  *
@@ -37,6 +42,7 @@ import {
   HOST_CSRF_PLACEHOLDER_OPEN,
   isHostCsrfScrubDigest,
 } from '../support/host-csrf-placeholder.ts'
+import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { exchangeAuthHeaderPredicate, nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   foldSealedOutcome,
@@ -45,6 +51,7 @@ import {
   type FactEvidenceProjection,
   type ReArmedCarrier,
 } from '../support/typed-outcome.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 
 export type ExchangeRef = AttestedExchangeRef
 declare const FORM_KEY: unique symbol
@@ -65,6 +72,17 @@ export type BodyPlane =
     } & ReArmedCarrier)
 
 export type ForgeryPlaneCode = 'control_forgery_plane_unproven' | 'control_replays_probe_echo'
+
+/**
+ * How the peer's own served twin of the probe's request names the peer's object (module doc): `path`, one substituted
+ * path segment; `body_swap`, the probe's request line with only the whole raw body's `targetPk` swapped for `peerPk`.
+ */
+export type CrossTenantPeerTwin =
+  | { readonly kind: 'path' }
+  | { readonly kind: 'body_swap'; readonly targetPk: string; readonly peerPk: string }
+
+/** The default peer twin: one substituted path segment. */
+export const PATH_TWIN: CrossTenantPeerTwin = Object.freeze({ kind: 'path' })
 
 /** H1: the plane to judge the control's denial on (with its custody), or why it carries none. */
 export type ForgeryPlaneVerdict =
@@ -167,20 +185,84 @@ function oneSegmentSubstituted(a: string, b: string): boolean {
   return diff.length === 1 && as[diff[0]!] !== '' && bs[diff[0]!] !== ''
 }
 
+/**
+ * DJ-BHW S2 `body_swap` (module doc): `self` is the peer's served same-method write (bound to `ctrl`'s origin and
+ * principal) on the probe's exact request line (bound origin and operation, identical path and query) whose whole raw
+ * request body is the probe's whole raw body with `twin.targetPk` swapped for `twin.peerPk` alone (two distinct
+ * high-entropy ids; the probe's body names `targetPk`, `self`'s never does), presenting no broker CSRF placeholder. The
+ * caller still matches `self`'s non-credential header plane to the control's (`nonCredHeadersMatch`).
+ */
+export function bodySwapCapability(
+  p: FactEvidenceProjection,
+  self: CustodyArm,
+  probe: CustodyArm,
+  ctrl: CustodyArm,
+  twin: Extract<CrossTenantPeerTwin, { readonly kind: 'body_swap' }>,
+): boolean {
+  const { targetPk, peerPk } = twin
+  if (targetPk === peerPk || !isValidBaselineObjectId(targetPk) || !isValidBaselineObjectId(peerPk))
+    return false
+  const [s, q, c] = [self.fact, probe.fact, ctrl.fact]
+  const line =
+    bindEvidence([
+      operationRequirement(s, q),
+      { dimension: 'origin', claim: s.origin, citation: q.origin },
+    ]).bound &&
+    s.pathAndQuery === q.pathAndQuery &&
+    canonicalMethod(s.method) === canonicalMethod(c.method)
+  if (!line || !wholeBody(p, probe, 'request') || !wholeBody(p, self, 'request')) return false
+  const [probeRaw, selfRaw] = [rawBody(p, probe, 'request'), rawBody(p, self, 'request')]
+  if (probeRaw === null || selfRaw === null || probeRaw === '' || selfRaw === '') return false
+  if (!probeRaw.includes(targetPk) || selfRaw !== probeRaw.replaceAll(targetPk, peerPk))
+    return false
+  const tokens = presented(p, self)
+  return (
+    selfRaw !== probeRaw &&
+    !selfRaw.includes(targetPk) &&
+    tokens.headers.length === 0 &&
+    tokens.body.length === 0 &&
+    bound(p, self, ctrl, ['origin', 'principal']) &&
+    served(p, self)
+  )
+}
+
+/** `s` is the peer's twin of the probe's request on its own object, as `twin` names it (module doc). */
+function peerTwin(
+  p: FactEvidenceProjection,
+  s: CustodyArm,
+  probe: CustodyArm,
+  ctrl: CustodyArm,
+  twin: CrossTenantPeerTwin,
+): boolean {
+  switch (twin.kind) {
+    case 'path':
+      return oneSegmentSubstituted(s.fact.pathAndQuery, probe.fact.pathAndQuery)
+    case 'body_swap':
+      return bodySwapCapability(p, s, probe, ctrl, twin)
+    default: {
+      const unreachable: never = twin
+      throw new TypeError(`unknown peer twin ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
 /** `session_capability`: the peer's own served same-method write on its own object, on the control's header plane. */
 function sessionCapability(
   p: FactEvidenceProjection,
   ctrl: CustodyArm,
   probe: CustodyArm,
+  twin: CrossTenantPeerTwin,
 ): ForgeryPlaneVerdict {
   const method = canonicalMethod(ctrl.fact.method)
-  const own = ledgerArms(p, [ctrl, probe]).filter(
-    s =>
-      canonicalMethod(s.fact.method) === method &&
-      oneSegmentSubstituted(s.fact.pathAndQuery, probe.fact.pathAndQuery) &&
-      bound(p, s, ctrl, ['origin', 'principal']) &&
-      served(p, s),
-  )
+  // The twin filter stays its own pass: only its `body_swap` arm binds through the evidence layer.
+  const own = ledgerArms(p, [ctrl, probe])
+    .filter(s => peerTwin(p, s, probe, ctrl, twin))
+    .filter(
+      s =>
+        canonicalMethod(s.fact.method) === method &&
+        bound(p, s, ctrl, ['origin', 'principal']) &&
+        served(p, s),
+    )
   if (own.length === 0) return unproven('control_forgery_plane_unproven')
   const self = own.find(s => nonCredHeadersMatch(s.fact, ctrl.fact))
   if (self === undefined) return unproven('control_replays_probe_echo')
@@ -301,18 +383,19 @@ function formSubmission(
 }
 
 /**
- * H1 (module doc): the plane a peer control of `probe` is judged on, with its positive forgery-plane custody. A
- * `session_plane` control must still be the probe's byte-identical request (`assessBoundDenialControl`); a `form_plane`
- * one the probe's request with exactly its re-armed carrier swapped.
+ * H1 (module doc): the plane a peer control of `probe` is judged on, with its positive forgery-plane custody (the peer's
+ * served own-object write named by `twin`). A `session_plane` control must still be the probe's byte-identical request
+ * (`assessBoundDenialControl`); a `form_plane` one the probe's request with exactly its re-armed carrier swapped.
  */
 export function assessForgeryPlaneCustody(
   p: FactEvidenceProjection,
   ctrl: CustodyArm,
   probe: CustodyArm,
+  twin: CrossTenantPeerTwin = PATH_TWIN,
 ): ForgeryPlaneVerdict {
   const q = presented(p, probe)
   const tokens = [...new Set([...q.headers.map(([, v]) => v), ...q.body])]
-  if (tokens.length === 0) return sessionCapability(p, ctrl, probe)
+  if (tokens.length === 0) return sessionCapability(p, ctrl, probe, twin)
   const c = presented(p, ctrl)
   if (tokens.some(t => c.body.includes(t) || c.headers.some(([, v]) => v === t)))
     return unproven('control_replays_probe_echo')

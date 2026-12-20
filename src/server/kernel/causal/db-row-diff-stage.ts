@@ -10,7 +10,9 @@
  *    unproven or actor-owned row), and no `r0` / `r1` cell or `s0` join row already names the actor (`actorLinked`,
  *    over the one party identity of `db-row-diff-parties.ts`);
  *  - addressing: the row's primary key is a high-entropy object id (`isValidBaselineObjectId`) the probe's request
- *    target carries as a decoded path segment or query value, unambiguous across tables and the actor's own rows;
+ *    target carries as a decoded path segment or query value, or (DJ-BHW S2) the request's ONE high-entropy body map
+ *    key (`probeAddressSlot`, `db-row-diff-request-values.ts`; never a body value leaf), unambiguous across tables, the
+ *    actor's own rows and, for a body key, every key and value the request carries;
  *  - controls: a cited third-tenant peer's bound denial of the probe's own request, whose served own-row run of that
  *    request follows `s3` (`candidateDischarges`, `db-row-diff-controls.ts`);
  *  - the run is quiet around that discharge (`runQuietVeto`, `db-row-diff-run-vetoes.ts`: ONE total three-region veto
@@ -24,7 +26,9 @@
  * Catalog `temporal` cells are excluded from every comparison by their engine type, never by name, and rows that only
  * appear (audit, session, metric inserts) are never read. Only two changes credit: the row deleted, or a typed non-text
  * cell the probe's own request binds (a query / body field named exactly the cell's column carrying its new spelling and
- * nothing else, or a high-entropy object id the request carried). S9: the unproduced text-marker and own-row calibration
+ * nothing else, or a high-entropy object id the request carried; for a body map key, only a high-entropy value in the
+ * addressed key's own child cell named the column). A body-keyed discharge rides a typed `body_swap` peer twin
+ * (`db-row-diff-controls.ts`). S9: the unproduced text-marker and own-row calibration
  * credits are retired; a bracket carrying a calibration fails closed. The sealer lets a credit stand only under the
  * host's fresh-tenant attestation or its planted-row custody of the row (`actorReadsRow` vetoes).
  */
@@ -47,10 +51,16 @@ import {
   type Party,
   type PartyIdentities,
 } from './db-row-diff-parties.ts'
+import { dbRowDiffEvaluation } from './db-row-diff-evaluation.ts'
+import {
+  keyNamesRow,
+  probeAddressSlot,
+  type ProbeAddressSlot,
+} from './db-row-diff-request-values.ts'
 import {
   isDecodedWrite,
+  keyPlaneNames,
   ordered,
-  probeAddresses,
   probeRequestValues,
   quiesced,
   roundIdsOf,
@@ -65,13 +75,6 @@ import type {
   DbRowDiffStageInput,
   DbRowDiffStageOutcome,
 } from './db-row-diff-types.ts'
-import type {
-  CausalPrimitiveMiss,
-  CausalProofEvaluation,
-  CausalProofFail,
-  CausalProofVerdict,
-  CausalRejectCode,
-} from './evaluator-helpers.ts'
 
 type Code = DbRowDiffRejectCode
 type Cell = DbCellObservation['value']
@@ -161,15 +164,19 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
  * G4: the probe's address names the judged row alone. Another table's host-custodied row sharing the target's key (an
  * actor's 1:1 row keyed by the same id), or the probe's request target also addressing a row the owner does not hold (the
  * actor's own object), leaves the write's object ambiguous: the bracket could judge a side effect of a write to it.
+ * DJ-BHW S2: a body-keyed write may name a row by any key or value it carries (a batch, a link inside the subtree), so
+ * every key-plane name and query / body value leaf is scanned against `s0` too.
  */
 function targetAmbiguous(
   s0: IndexedSnapshot,
   b: DbRowDiffBracket,
   values: ProbeRequestValues,
+  slot: ProbeAddressSlot,
   owner: Owner,
 ): boolean {
   const target = foldedId(b.targetPk)
-  const addressed = new Set([...values.target].map(foldedId))
+  const named = slot.kind === 'body_key' ? [...keyPlaneNames(values), ...values.carried] : []
+  const addressed = new Set([...values.target, ...named].map(foldedId))
   for (const { row } of s0.rows.values()) {
     if (row.table === b.targetTable && row.pk === b.targetPk) continue
     if (foldedId(row.pk) === target) return true
@@ -321,8 +328,15 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
     return reject('db_row_diff_target_unobserved')
   // The probe must target the judged row: a write to another object (the actor's own) never speaks for this row.
   const values = probeRequestValues(probe)
-  if (values === null || !probeAddresses(values, b.targetPk))
-    return reject('db_row_diff_target_unobserved')
+  if (values === null) return reject('db_row_diff_target_unobserved')
+  const slot = probeAddressSlot(values, b.targetPk)
+  // A body that keys the row beside a second object (a batch), or again at a value, names no one object.
+  if (slot === null)
+    return reject(
+      keyNamesRow(values, b.targetPk)
+        ? 'db_row_diff_target_ambiguous'
+        : 'db_row_diff_target_unobserved',
+    )
   if (r0.row.presence !== 'present' || r1.row.presence !== 'present')
     return reject('db_row_diff_target_not_preexisting')
   if (input.victimTenancy !== 'cross_tenant') return reject('db_row_diff_row_owned_by_actor')
@@ -336,11 +350,11 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   const actorIds = partyIdentitiesOf(input, pair[1]!, pair, new Set([probe.fact.exchangeId]))
   if (actorLinked(br.s0, [r0, r1], actorIds, b.targetPk))
     return reject('db_row_diff_row_owner_unattested')
-  if (targetAmbiguous(br.s0, b, values, owner)) return reject('db_row_diff_target_ambiguous')
+  if (targetAmbiguous(br.s0, b, values, slot, owner)) return reject('db_row_diff_target_ambiguous')
   // S9: judged before any discharge or credit (a `peerOwn` replaying a self-naming body never speaks first).
   if (!contrastNeutral(input, br.s0, r1, r2, { owner, actor }, actorIds))
     return reject('db_row_diff_actor_principal_value')
-  const candidates = candidateDischarges(input, owner, actor)
+  const candidates = candidateDischarges(input, owner, actor, slot)
   if (candidates.length === 0) return reject('db_row_diff_control_not_denied')
   const vetoes = candidates.map(
     c =>
@@ -363,102 +377,11 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (columns === 'scope') return reject('db_row_diff_scope_mismatch')
   const changed = columns.map(column => ({ column, after: r2.cells.get(column)! }))
   if (changed.length === 0) return reject('db_row_diff_no_creditable_change')
-  const credit = typedCredit(input, changed, values)
+  const credit = typedCredit(input, changed, values, slot)
   return typeof credit === 'string'
     ? reject(credit)
     : Object.freeze({ confirmed: true, credit: Object.freeze(credit) })
 }
 
 export { actorReadsRow } from './db-row-diff-run-vetoes.ts'
-
-// ---- the stage's evaluation (one closed reject per guard; a confirm is the causal verdict core) ----
-
-/** The causal stage each reject fails in (total: a new reject code cannot compile unclassified). */
-const STAGE_OF: Readonly<Record<DbRowDiffRejectCode, CausalRejectCode>> = Object.freeze({
-  db_row_diff_snapshot_truncated: 'causal_spec_malformed',
-  db_row_diff_snapshot_unsigned: 'causal_spec_malformed',
-  db_row_diff_snapshot_digest_mismatch: 'causal_spec_malformed',
-  db_row_diff_snapshot_ambiguous: 'causal_spec_malformed',
-  db_row_diff_scope_mismatch: 'causal_spec_malformed',
-  db_row_diff_arm_reused: 'causal_spec_malformed',
-  db_row_diff_order_violation: 'causal_spec_malformed',
-  db_row_diff_probe_is_read: 'causal_spec_malformed',
-  db_row_diff_target_unobserved: 'causal_spec_malformed',
-  db_row_diff_target_ambiguous: 'causal_boundary_uncontrolled',
-  db_row_diff_origin_not_quiesced: 'causal_boundary_uncontrolled',
-  db_row_diff_window_intruded: 'causal_boundary_uncontrolled',
-  db_row_diff_probe_not_served: 'causal_boundary_uncontrolled',
-  db_row_diff_probe_actor_unattested: 'causal_boundary_uncontrolled',
-  db_row_diff_row_owner_unattested: 'causal_boundary_uncontrolled',
-  db_row_diff_row_owned_by_actor: 'causal_boundary_uncontrolled',
-  db_row_diff_control_not_denied: 'causal_boundary_uncontrolled',
-  db_row_diff_victim_wire_write: 'causal_boundary_uncontrolled',
-  db_row_diff_actor_prior_write: 'causal_boundary_uncontrolled',
-  db_row_diff_foreign_prior_write: 'causal_boundary_uncontrolled',
-  db_row_diff_control_mutated_victim: 'causal_boundary_uncontrolled',
-  db_row_diff_ambient_drift: 'causal_boundary_uncontrolled',
-  db_row_diff_target_not_preexisting: 'causal_effect_unwitnessed',
-  db_row_diff_readback_unstable: 'causal_effect_unwitnessed',
-  db_row_diff_no_creditable_change: 'causal_effect_unwitnessed',
-  db_row_diff_unattributed_change: 'causal_effect_unwitnessed',
-  db_row_diff_calibration_unsound: 'causal_effect_unwitnessed',
-  db_row_diff_actor_principal_value: 'causal_effect_unwitnessed',
-})
-
-/** The stage-level re-witness move of each causal stage (`CausalStageMoveByCode`). */
-function stageMiss(code: DbRowDiffRejectCode): CausalProofFail {
-  const stage = STAGE_OF[code]
-  const base = {
-    ok: false,
-    kind: 'primitive',
-    primitive: 'typed_state_delta',
-    reason: code,
-  } as const
-  const unsat: CausalPrimitiveMiss = (() => {
-    switch (stage) {
-      case 'causal_spec_malformed':
-        return { ...base, nextMove: 'cite_projected_arms' }
-      case 'causal_boundary_uncontrolled':
-        return { ...base, nextMove: 'witness_dimension_control' }
-      case 'causal_effect_unwitnessed':
-        return { ...base, nextMove: 'redraw_host_entropy' }
-      case 'causal_premise_unmet':
-        return { ...base, nextMove: 'reobserve_premise' }
-      default: {
-        const unreachable: never = stage
-        throw new TypeError(`unknown causal stage ${JSON.stringify(unreachable)}`)
-      }
-    }
-  })()
-  return Object.freeze({
-    ok: false,
-    confirmed: false,
-    rejectCode: stage,
-    unsat: Object.freeze(unsat),
-  })
-}
-
-/**
- * The stage outcome as the causal evaluation: a reject is the stage's primitive miss whose `reason` is the closed
- * `db_row_diff_*` code; a credit is the cross-tenant causal verdict core (only the kernel facade mints its witness).
- */
-export function dbRowDiffEvaluation(outcome: DbRowDiffStageOutcome): CausalProofEvaluation {
-  if (!outcome.confirmed) return stageMiss(outcome.reasonCode)
-  const verdict: CausalProofVerdict = Object.freeze({
-    confirmed: true,
-    reason: 'causal_proof_confirmed',
-  })
-  return Object.freeze({
-    ok: true,
-    confirmed: true,
-    verdict,
-    evidence: Object.freeze({
-      dimension: 'cross_tenant',
-      control: 'peer_denied',
-      effect: 'typed_state_delta',
-      // A delete or typed transition carries no host-minted entropy.
-      entropyBits: 0,
-      premises: Object.freeze([]),
-    }),
-  })
-}
+export { dbRowDiffEvaluation }

@@ -8,7 +8,11 @@
  *    denial only on the peer's own `ForgeryPlaneCustody`, `./principal-echo.ts`), its principal contradicted.
  *  - `canonical_op_denied`: a `peer_denied` control whose peer is also wire-served the SAME operation (origin,
  *    operation, request plane, principal) on another object (`peerOwn`). The peer holds the operation's capability, so
- *    its denial is an object boundary, not a role or feature gate. It only ever narrows `peer_denied`.
+ *    its denial is an object boundary, not a role or feature gate. It only ever narrows `peer_denied`. The caller's
+ *    typed peer twin (`CrossTenantPeerTwin`, default `path`) names how `peerOwn` reaches that other object: `path`,
+ *    another request target; DJ-BHW S2 `body_swap` (the DB row-diff stage's body-keyed probe only), the probe's own
+ *    request line whose whole raw body swaps the judged key for the peer's (`bodySwapCapability`), on the control's
+ *    non-credential header plane.
  *
  * Two tenants (only the owner and the prober): every 2-tenant asymmetry is also what a legitimate grant puts on the wire,
  * so a structurally valid `scope_partition` holds as the Bedrock `2t_shared_workspace_ambiguous`. Each completion
@@ -47,6 +51,7 @@ import {
   type ReArmedCarrier,
 } from '../support/typed-outcome.ts'
 import { sameReadTarget } from '../invariants/impact-step-binding.ts'
+import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   readCodecPath,
   type CodecDocument,
@@ -56,7 +61,10 @@ import {
 import { isCreditedForbidden } from './policy-toggle.ts'
 import {
   assessForgeryPlaneCustody,
+  bodySwapCapability,
   needsForgeryPlaneCustody,
+  PATH_TWIN,
+  type CrossTenantPeerTwin,
   type ForgeryPlaneCode,
 } from './principal-echo.ts'
 import { ownerRead } from './sealed-owner-read.ts'
@@ -64,6 +72,8 @@ import { PRINCIPAL_CONTRAST, responseContentType } from './visibility-denial.ts'
 
 /** Host persona custody: the control principal's tenant relative to the probe principal's. */
 export type PersonaTenancy = 'same_tenant' | 'cross_tenant'
+
+export type { CrossTenantPeerTwin }
 
 /**
  * Gap 2A Blocker 2: who stands behind a cross-tenant principal_b. `owner_canary_veto`: a bound principal_b canary settled the
@@ -328,6 +338,7 @@ function peerDenied(
   probe: CustodyArm,
   tenancy: PersonaTenancy,
   acceptance: ProbeAcceptanceMode,
+  twin: CrossTenantPeerTwin,
 ): Miss {
   if (!p.owns(ctrl)) return { reason: 'arm_foreign' }
   if (tenancy !== 'cross_tenant') return { reason: 'custody_mismatch', tenancy }
@@ -341,7 +352,7 @@ function peerDenied(
   const onPlane = (carrier: ReArmedCarrier | null): Miss =>
     premiseMiss(assessBoundDenialControl(p, ctrl, probe, carrier, acceptance))
   if (!needsForgeryPlaneCustody(p, ctrl)) return onPlane(null) ?? contrast()
-  const custody = assessForgeryPlaneCustody(p, ctrl, probe)
+  const custody = assessForgeryPlaneCustody(p, ctrl, probe, twin)
   // The denial is judged on the control's plane first: a request drifting beyond its carrier keeps its own gap.
   switch (custody.kind) {
     case 'unproven':
@@ -355,14 +366,18 @@ function peerDenied(
   }
 }
 
-/** `canonical_op_denied`: a `peer_denied` control plus the peer's wire-served same operation on another object. */
+/**
+ * `canonical_op_denied`: a `peer_denied` control plus the peer's wire-served same operation on another object, the one
+ * `twin` names (module doc).
+ */
 function canonicalOpDenied(
   p: FactEvidenceProjection,
   c: Extract<CrossTenantControl, { readonly kind: 'canonical_op_denied' }>,
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
+  twin: CrossTenantPeerTwin,
 ): Miss {
-  const peer = peerDenied(p, c.ctrl, probe, c.tenancy, acceptance)
+  const peer = peerDenied(p, c.ctrl, probe, c.tenancy, acceptance, twin)
   if (peer !== null) return peer
   if (!p.owns(c.peerOwn)) return { reason: 'arm_foreign' }
   const bound = settle(
@@ -372,8 +387,21 @@ function canonicalOpDenied(
     }),
   )
   if (bound !== null) return bound
-  if (c.peerOwn.fact.pathAndQuery === probe.fact.pathAndQuery)
-    return { reason: 'twin_target_unbound' }
+  switch (twin.kind) {
+    case 'path':
+      if (c.peerOwn.fact.pathAndQuery === probe.fact.pathAndQuery)
+        return { reason: 'twin_target_unbound' }
+      break
+    case 'body_swap':
+      if (
+        !bodySwapCapability(p, c.peerOwn, probe, c.ctrl, twin) ||
+        !nonCredHeadersMatch(c.peerOwn.fact, c.ctrl.fact)
+      )
+        return { reason: 'twin_target_unbound' }
+      break
+    default:
+      return assertNeverCrossTenant(twin)
+  }
   return served(p, c.peerOwn) ? null : { reason: 'control_not_served' }
 }
 
@@ -631,23 +659,25 @@ function partitionVerdict(
 
 /**
  * Classifies one cross-tenant control against the served probe (the probe's own acceptance is the caller's,
- * `dischargeNegControl`). A 2-tenant partition is at best the Bedrock hold (module doc).
+ * `dischargeNegControl`). A 2-tenant partition is at best the Bedrock hold (module doc). `twin` names how the peer's
+ * served own-object write reaches its object (`path` for every caller but the DB row-diff stage's body-keyed probe).
  */
 export function classifyCrossTenantControl(
   p: FactEvidenceProjection,
   control: CrossTenantControl,
   probe: CustodyArm,
   acceptance: ProbeAcceptanceMode,
+  twin: CrossTenantPeerTwin = PATH_TWIN,
 ): CrossTenantVerdict {
   switch (control.kind) {
     case 'peer_denied': {
-      const miss = peerDenied(p, control.ctrl, probe, control.tenancy, acceptance)
+      const miss = peerDenied(p, control.ctrl, probe, control.tenancy, acceptance, twin)
       return miss === null
         ? Object.freeze({ kind: 'discharged', control: control.kind })
         : rejected(miss)
     }
     case 'canonical_op_denied': {
-      const miss = canonicalOpDenied(p, control, probe, acceptance)
+      const miss = canonicalOpDenied(p, control, probe, acceptance, twin)
       return miss === null
         ? Object.freeze({ kind: 'discharged', control: control.kind })
         : rejected(miss)

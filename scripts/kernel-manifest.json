@@ -58,7 +58,9 @@
     "src/server/kernel/causal/credential-custody.ts",
     "src/server/kernel/causal/cross-tenant-control.ts",
     "src/server/kernel/causal/db-row-diff-controls.ts",
+    "src/server/kernel/causal/db-row-diff-evaluation.ts",
     "src/server/kernel/causal/db-row-diff-parties.ts",
+    "src/server/kernel/causal/db-row-diff-request-values.ts",
     "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
     "src/server/kernel/causal/db-row-diff-stage.ts",
     "src/server/kernel/causal/db-row-diff-types.ts",
@@ -1614,12 +1616,31 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/db-row-diff-evaluation.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/db-row-diff-parties.ts",
       "reasons": [
         "kernel_directory"
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/db-row-diff-run-vetoes.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/causal/db-row-diff-run-vetoes.ts",

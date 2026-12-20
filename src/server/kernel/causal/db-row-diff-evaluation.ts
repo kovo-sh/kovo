@@ -1,0 +1,105 @@
+/**
+ * DJ-DBDIFF S1: the DB row-diff stage's causal evaluation (`layer: kernel`; pure, sync, zero-I/O, zero-LLM): one closed
+ * reject per guard (`STAGE_OF`, total over `DbRowDiffRejectCode`), a confirm is the causal verdict core. DJ-BHW S2
+ * extracted it from `db-row-diff-stage.ts`, which re-exports it for `causal-request-sealer.ts`.
+ */
+import type { DbRowDiffRejectCode, DbRowDiffStageOutcome } from './db-row-diff-types.ts'
+import type {
+  CausalPrimitiveMiss,
+  CausalProofEvaluation,
+  CausalProofFail,
+  CausalProofVerdict,
+  CausalRejectCode,
+} from './evaluator-helpers.ts'
+
+// ---- the stage's evaluation (one closed reject per guard; a confirm is the causal verdict core) ----
+
+/** The causal stage each reject fails in (total: a new reject code cannot compile unclassified). */
+const STAGE_OF: Readonly<Record<DbRowDiffRejectCode, CausalRejectCode>> = Object.freeze({
+  db_row_diff_snapshot_truncated: 'causal_spec_malformed',
+  db_row_diff_snapshot_unsigned: 'causal_spec_malformed',
+  db_row_diff_snapshot_digest_mismatch: 'causal_spec_malformed',
+  db_row_diff_snapshot_ambiguous: 'causal_spec_malformed',
+  db_row_diff_scope_mismatch: 'causal_spec_malformed',
+  db_row_diff_arm_reused: 'causal_spec_malformed',
+  db_row_diff_order_violation: 'causal_spec_malformed',
+  db_row_diff_probe_is_read: 'causal_spec_malformed',
+  db_row_diff_target_unobserved: 'causal_spec_malformed',
+  db_row_diff_target_ambiguous: 'causal_boundary_uncontrolled',
+  db_row_diff_origin_not_quiesced: 'causal_boundary_uncontrolled',
+  db_row_diff_window_intruded: 'causal_boundary_uncontrolled',
+  db_row_diff_probe_not_served: 'causal_boundary_uncontrolled',
+  db_row_diff_probe_actor_unattested: 'causal_boundary_uncontrolled',
+  db_row_diff_row_owner_unattested: 'causal_boundary_uncontrolled',
+  db_row_diff_row_owned_by_actor: 'causal_boundary_uncontrolled',
+  db_row_diff_control_not_denied: 'causal_boundary_uncontrolled',
+  db_row_diff_victim_wire_write: 'causal_boundary_uncontrolled',
+  db_row_diff_actor_prior_write: 'causal_boundary_uncontrolled',
+  db_row_diff_foreign_prior_write: 'causal_boundary_uncontrolled',
+  db_row_diff_control_mutated_victim: 'causal_boundary_uncontrolled',
+  db_row_diff_ambient_drift: 'causal_boundary_uncontrolled',
+  db_row_diff_target_not_preexisting: 'causal_effect_unwitnessed',
+  db_row_diff_readback_unstable: 'causal_effect_unwitnessed',
+  db_row_diff_no_creditable_change: 'causal_effect_unwitnessed',
+  db_row_diff_unattributed_change: 'causal_effect_unwitnessed',
+  db_row_diff_calibration_unsound: 'causal_effect_unwitnessed',
+  db_row_diff_actor_principal_value: 'causal_effect_unwitnessed',
+})
+
+/** The stage-level re-witness move of each causal stage (`CausalStageMoveByCode`). */
+function stageMiss(code: DbRowDiffRejectCode): CausalProofFail {
+  const stage = STAGE_OF[code]
+  const base = {
+    ok: false,
+    kind: 'primitive',
+    primitive: 'typed_state_delta',
+    reason: code,
+  } as const
+  const unsat: CausalPrimitiveMiss = (() => {
+    switch (stage) {
+      case 'causal_spec_malformed':
+        return { ...base, nextMove: 'cite_projected_arms' }
+      case 'causal_boundary_uncontrolled':
+        return { ...base, nextMove: 'witness_dimension_control' }
+      case 'causal_effect_unwitnessed':
+        return { ...base, nextMove: 'redraw_host_entropy' }
+      case 'causal_premise_unmet':
+        return { ...base, nextMove: 'reobserve_premise' }
+      default: {
+        const unreachable: never = stage
+        throw new TypeError(`unknown causal stage ${JSON.stringify(unreachable)}`)
+      }
+    }
+  })()
+  return Object.freeze({
+    ok: false,
+    confirmed: false,
+    rejectCode: stage,
+    unsat: Object.freeze(unsat),
+  })
+}
+
+/**
+ * The stage outcome as the causal evaluation: a reject is the stage's primitive miss whose `reason` is the closed
+ * `db_row_diff_*` code; a credit is the cross-tenant causal verdict core (only the kernel facade mints its witness).
+ */
+export function dbRowDiffEvaluation(outcome: DbRowDiffStageOutcome): CausalProofEvaluation {
+  if (!outcome.confirmed) return stageMiss(outcome.reasonCode)
+  const verdict: CausalProofVerdict = Object.freeze({
+    confirmed: true,
+    reason: 'causal_proof_confirmed',
+  })
+  return Object.freeze({
+    ok: true,
+    confirmed: true,
+    verdict,
+    evidence: Object.freeze({
+      dimension: 'cross_tenant',
+      control: 'peer_denied',
+      effect: 'typed_state_delta',
+      // A delete or typed transition carries no host-minted entropy.
+      entropyBits: 0,
+      premises: Object.freeze([]),
+    }),
+  })
+}

@@ -1,0 +1,210 @@
+{
+  "id": "r305-dj-bhw-s2-dbdiff-body-key-fp",
+  "side": "fp",
+  "archetype": "r3-05-dj-bhw-s2-db-row-diff-body-key-trap",
+  "description": "DJ-BHW S2 rejecting twins (pinned at the stage by tests/dj-bhw-s2-db-row-diff-body-key.test.ts): a body VALUE naming the owner row (an FK link) never addresses it (db_row_diff_target_unobserved); a form or JSON batch keying the actor's own row beside the owner row names no one object (db_row_diff_target_ambiguous); a pre-round owner form-key share naming the actor's row vetoes under the S9 run veto (db_row_diff_victim_wire_write). The top level pins the generic proof-receipt rejection of the same body-keyed bulk write.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "src/server/kernel/causal/db-row-diff-evaluation.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-controls.ts",
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/principal-echo.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A body value link, a two-key batch or a pre-round owner form-key grant never confirms a body-keyed DB row diff",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the write names no one owner row by a unique body map key, or the owner granted the actor beforehand."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-3b9d7e1c5a\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "records": {
+          "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    },
+    {
+      "id": "v1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-3b9d7e1c5a\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-8f2a6c4e0d\"}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member body-keyed bulk write re-linked the owner record while a third-tenant peer was refused.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/bulk"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a body value link, a two-key batch or a prior owner grant never addresses one owner row\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "dbRowDiffBodyKeyPins": [
+    {
+      "id": "fk-link-value-slot",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_target_unobserved"
+      }
+    },
+    {
+      "id": "form-batch-two-keys",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_target_ambiguous"
+      }
+    },
+    {
+      "id": "json-batch-two-keys",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_target_ambiguous"
+      }
+    },
+    {
+      "id": "prior-owner-form-key-grant",
+      "expected": {
+        "confirmed": false,
+        "reason": "db_row_diff_victim_wire_write"
+      }
+    }
+  ]
+}
