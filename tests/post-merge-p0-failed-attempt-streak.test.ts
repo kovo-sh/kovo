@@ -12,12 +12,20 @@
  *   (d) a kernel-lane infra fault spends nothing
  */
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { RESULT_MARKER } from '../scripts/lib/kovo-dispatch-results.mjs'
 import { p0ClaimPaths, p0DispatchLogPath } from '../scripts/lib/post-merge-p0-dispatch.mts'
 import { collectP0Status } from '../scripts/lib/post-merge-p0-status.mts'
 import {
@@ -25,7 +33,11 @@ import {
   p0RetryBudgets,
   p0RetryLine,
 } from '../scripts/lib/post-merge-p0-retry-schedule.mts'
-import { createP0RetryTimer, p0RetryRows } from '../scripts/lib/post-merge-p0-retry-timer.mts'
+import {
+  type P0RetryTimerDeps,
+  createP0RetryTimer,
+  p0RetryRows,
+} from '../scripts/lib/post-merge-p0-retry-timer.mts'
 import {
   type LedgerRecord,
   appendLedger,
@@ -35,6 +47,9 @@ import {
 import { DISPATCH_LOG_PREFIX, formatPreEnqueueLine } from '../scripts/lib/pre-enqueue-check.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 
+const { RESULT_MARKER } = (await import(
+  new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
+)) as { RESULT_MARKER: string }
 const REPO_ROOT = join(import.meta.dirname, '..')
 const SUPERVISOR = join(REPO_ROOT, 'scripts/lib/post-merge-p0-widen.mts')
 const ROOT = mkdtempSync(join(tmpdir(), 'p0-failed-streak-'))
@@ -133,20 +148,30 @@ const p0Log = (f: Fixture): string[] => {
     .map(l => l.slice(l.indexOf(' ') + 1))
 }
 
-/** One attempt as `dispatchOne` runs it: claim, spawn the supervisor (claim handed to it), ledger its start. */
-async function attempt(f: Fixture, lines: string, reclaim: boolean): Promise<number> {
+/**
+ * One attempt as `dispatchOne` runs it: claim, the supervisor (claim handed to it), its start row. The start row lands
+ * after the supervisor's outcome row: the documented fast-exit race the pid-keyed streak must absorb.
+ */
+function attempt(f: Fixture, lines: string, reclaim: boolean): number | null {
   const ledger = ledgerPath(f.stateDir)
   const paths = p0ClaimPaths(f.stateDir, f.id)
   mkdirSync(paths.stateDir, { recursive: true })
   writeFileSync(paths.pidFile, `${process.pid}\n`) // the dispatching parent mid-handover: ours (widen doc)
   appendLedger(ledger, [
-    { kind: 'p0_claimed', id: f.id, stream: f.stream, pid: process.pid, reclaim, ts: new Date().toISOString() },
+    {
+      kind: 'p0_claimed',
+      id: f.id,
+      stream: f.stream,
+      pid: process.pid,
+      reclaim,
+      ts: new Date().toISOString(),
+    },
   ])
   const logFile = p0DispatchLogPath(f.stateDir, f.id)
   const fd = openSync(logFile, 'a')
   const jobLog = join(f.stateDir, `job-${Date.now()}-${Math.random()}.log`)
   const result = `${RESULT_MARKER}${Buffer.from('worker done; gate red').toString('base64')}\n`
-  const child = spawn(
+  const child = spawnSync(
     process.execPath,
     [SUPERVISOR, '--id', f.id, '--state-dir', f.stateDir, '--', FAKE],
     {
@@ -174,7 +199,7 @@ async function attempt(f: Fixture, lines: string, reclaim: boolean): Promise<num
       ts: new Date().toISOString(),
     },
   ])
-  return new Promise(resolve => child.once('exit', code => resolve(code ?? -1)))
+  return child.status
 }
 
 const dead = () => false
@@ -192,7 +217,7 @@ async function spawnsAt(f: Fixture, now: number): Promise<number> {
     spawn: (() => {
       spawns += 1
       throw new Error('no pass expected')
-    }) as unknown as typeof spawn,
+    }) as unknown as P0RetryTimerDeps['spawn'],
     now: () => now,
     isAlive: dead,
   })
@@ -206,13 +231,23 @@ const SIG_ERROR = 'AssertionError [ERR_ASSERTION]: Expected values to be strictl
 
 test('(a) a failed committed dispatch spends one attempt with a nonzero backoff; widen skip says the gate failed', async () => {
   const f = fixture()
-  assert.equal(await attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), false), 1)
+  assert.equal(attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), false), 1)
   const failed = records(f).filter(r => r.kind === 'p0_attempt_failed')
   assert.equal(failed.length, 1)
-  assert.match(String(failed[0]?.kind === 'p0_attempt_failed' && failed[0].signature), /failed=tests\/app-a-replay/)
+  assert.match(
+    String(failed[0]?.kind === 'p0_attempt_failed' && failed[0].signature),
+    /failed=tests\/app-a-replay/,
+  )
   const log = p0Log(f)
-  assert.ok(log.some(l => l.startsWith(`POST_MERGE_P0_LEASE_WIDEN_SKIPPED id=${f.id}`) && l.includes('gate failed')))
-  assert.ok(log.some(l => l.startsWith(`POST_MERGE_P0_ATTEMPT_FAILED id=${f.id}`) && l.includes('spent=1')))
+  assert.ok(
+    log.some(
+      l =>
+        l.startsWith(`POST_MERGE_P0_LEASE_WIDEN_SKIPPED id=${f.id}`) && l.includes('gate failed'),
+    ),
+  )
+  assert.ok(
+    log.some(l => l.startsWith(`POST_MERGE_P0_ATTEMPT_FAILED id=${f.id}`) && l.includes('spent=1')),
+  )
   assert.ok(!log.some(l => l.startsWith('POST_MERGE_P0_UNOWNED')), 'one failure is not terminal')
   const now = Date.now()
   const row = rowOf(f, now)
@@ -225,20 +260,27 @@ test('(a) a failed committed dispatch spends one attempt with a nonzero backoff;
 
 test('(b) two same-signature failures: one UNOWNED repeat-signature line, never dispatched again', async () => {
   const f = fixture()
-  await attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), false)
-  await attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), true)
+  attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), false)
+  attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), true)
   const unowned = p0Log(f).filter(l => l.startsWith(`POST_MERGE_P0_UNOWNED id=${f.id}`))
   assert.equal(unowned.length, 1, unowned.join('\n'))
   assert.match(unowned[0]!, /repeat failure signature/)
   assert.ok(records(f).some(r => r.kind === 'p0_needs_owner' && r.id === f.id))
-  assert.equal(collectP0Status(f.stateDir, { isAlive: dead }).find(p => p.id === f.id)?.claim, 'needs_owner')
+  assert.equal(
+    collectP0Status(f.stateDir, { isAlive: dead }).find(p => p.id === f.id)?.claim,
+    'needs_owner',
+  )
   assert.equal(await spawnsAt(f, Date.now() + 24 * 3_600_000), 0, 'no further dispatch')
 })
 
 test('(c) a different signature on attempt 2 keeps retrying under the backoff', async () => {
   const f = fixture()
-  await attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), false)
-  await attempt(f, preEnqueueFail(f.stream, SIG_FILES, 'AssertionError: a different first line'), true)
+  attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR), false)
+  attempt(
+    f,
+    preEnqueueFail(f.stream, SIG_FILES, 'AssertionError: a different first line'),
+    true,
+  )
   assert.ok(!p0Log(f).some(l => l.startsWith('POST_MERGE_P0_UNOWNED')))
   assert.equal(records(f).filter(r => r.kind === 'p0_attempt_failed').length, 2)
   const now = Date.now()
@@ -251,9 +293,13 @@ test('(c) a different signature on attempt 2 keeps retrying under the backoff', 
 test('(d) a kernel-lane infra fault spends nothing', async () => {
   const f = fixture()
   const infra = `${DISPATCH_LOG_PREFIX}${KERNEL_LANE_INFRA_FAULT_TOKEN} stream=${f.stream} no review verdict\n`
-  await attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR) + infra, false)
+  attempt(f, preEnqueueFail(f.stream, SIG_FILES, SIG_ERROR) + infra, false)
   assert.equal(records(f).filter(r => r.kind === 'p0_attempt_failed').length, 0)
-  assert.ok(p0Log(f).some(l => l.startsWith(`POST_MERGE_P0_ATTEMPT_FAILED id=${f.id}`) && l.includes('spent=0')))
+  assert.ok(
+    p0Log(f).some(
+      l => l.startsWith(`POST_MERGE_P0_ATTEMPT_FAILED id=${f.id}`) && l.includes('spent=0'),
+    ),
+  )
   const row = rowOf(f, Date.now())
   assert.equal(row?.schedule.attempt, 1, 'the streak did not advance')
 })

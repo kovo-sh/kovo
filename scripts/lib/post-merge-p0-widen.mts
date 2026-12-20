@@ -62,7 +62,12 @@ import {
 } from './post-merge-p0-dispatch.mts'
 import { type P0Id, parseP0Id } from './post-merge-p0-id.mts'
 import { type P0BranchProgress, p0BranchProgress, readP0Stall } from './post-merge-p0-stall.mts'
-import { p0RetryBudgets, p0RetryLine, p0RetrySchedule, p0RetryStreaks } from './post-merge-p0-retry-schedule.mts'
+import {
+  p0RetryBudgets,
+  p0RetryLine,
+  p0RetrySchedule,
+  p0RetryStreaks,
+} from './post-merge-p0-retry-schedule.mts'
 import { DISPATCH_LOG_PREFIX, PRE_ENQUEUE_LINE_TAG } from './pre-enqueue-check.mts'
 import { p0Stream, p0WidenedStream } from './post-merge-p0-superseded.mts'
 import {
@@ -384,13 +389,26 @@ export async function superviseP0Attempts(
       deps.say(line)
     }
     if (stall.laneInfra)
-      return say(`${head} spent=0 reason=kernel review lane infra fault, not counted: ${stall.verdict}`)
-    const signature = p0FailureSignature(readFileSync(logFile).subarray(attemptOffset).toString('utf8'))
-    const row = { kind: 'p0_attempt_failed' as const, id, stream: attempt, pid: deps.pid, exit, signature }
+      return say(
+        `${head} spent=0 reason=kernel review lane infra fault, not counted: ${stall.verdict}`,
+      )
+    const signature = p0FailureSignature(
+      readFileSync(logFile).subarray(attemptOffset).toString('utf8'),
+    )
+    const row = {
+      kind: 'p0_attempt_failed' as const,
+      id,
+      stream: attempt,
+      pid: deps.pid,
+      exit,
+      signature,
+    }
     appendLedger(ledger, [{ ...row, reason: stall.verdict, ts: nowIso() }])
     const streak = p0RetryStreaks(readLedger(ledger).records).get(id)
     const s = p0RetrySchedule(streak, Date.now(), p0RetryBudgets(deps.env))
-    say(`${head} spent=1 signature=${signature ?? '-'} ${p0RetryLine(id, s)} reason=${stall.verdict}`)
+    say(
+      `${head} spent=1 signature=${signature ?? '-'} ${p0RetryLine(id, s)} reason=${stall.verdict}`,
+    )
     if (s.kind === 'repeated')
       needsOwner(
         attempt,
