@@ -293,7 +293,7 @@ describe('cross-principal render sweep', () => {
     assert.equal(res.kind === 'swept' && res.candidates[0]?.kind, 'inconclusive')
   })
 
-  it('(c) pre-write twins only on zero-parameter templates both personas fetched 2xx', async () => {
+  it('(c) pre-write twins only on templates principal_b fetched 2xx before the write (path params and queries included)', async () => {
     const { port, visits } = fakePort({ now: 1_000 }, () => ({}))
     const ledger = [
       exchange('alice', 'GET', '/both'),
@@ -309,10 +309,12 @@ describe('cross-principal render sweep', () => {
     const { h } = host(ledger, port)
     const twins = await capturePrewriteTwins(h, 'alice')
     assert.ok(twins)
-    assert.deepEqual([...twins.twins.keys()], [`${ORIGIN}/both`])
+    const fetchedByBob = [`${ORIGIN}/both`, `${ORIGIN}/items/12345`, `${ORIGIN}/search?q=x`]
+    assert.deepEqual([...twins.twins.keys()], fetchedByBob)
+    // `/solo` (never fetched by bob) and `/denied` (bob got 403) are never twin-rendered.
     assert.deepEqual(
       visits.map(v => v.url),
-      [`${ORIGIN}/both`],
+      fetchedByBob,
     )
   })
 

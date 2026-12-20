@@ -16,8 +16,8 @@
  * The only bound is the operator's round deadline (`remainingMs`, the round clock's `drainTimeoutMs()`): each visit
  * runs under the remaining budget and the sweep halts once it is spent; there is no candidate count cap.
  *
- * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) and only on zero-parameter templates the ledger
- * shows fetched 2xx by both `writer` and `principal_b`, so the twin renders the same page the probe will without any
+ * Clean twins are captured BEFORE the write (`capturePrewriteTwins`) and only on templates the ledger shows
+ * `principal_b` fetched 2xx before the write, so the twin renders the same page the probe will without any
  * route-name heuristic. Every `(twin, probe)` pair must land on the same WireTap document `finalUrl`, and the pair
  * carries the write's real host `completedAtMs` (never the probe's start).
  *
@@ -31,10 +31,9 @@ import type {
   BrowserRequestGuard,
   BrowserWireGuardEvent,
 } from '../../boundary/browser/wire-tap-request-guard.ts'
-import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { decodedRequestOf, isHttp2xx } from './prove-request-targets.ts'
+import { decodedRequestOf, isHttp2xx, parentCollectionOf } from './prove-request-targets.ts'
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf, type ArmedVisitFacts } from './prove-browser.ts'
 import {
@@ -42,6 +41,7 @@ import {
   findHandlePlantingWrites,
 } from './prove-browser-planting-write.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
+import { createdLocationDocument } from './prove-redirect-create.ts'
 import {
   browserPrincipalOf,
   distinctPrincipals,
@@ -218,9 +218,29 @@ function readTemplates(exchanges: readonly RecordedProveExchange[]): RecordedPro
   })
 }
 
-/** No path parameter segment and no query: the same URL renders the same route for every persona. */
-const isZeroParameter = (e: RecordedProveExchange): boolean =>
-  !normalizePathTemplate(e.path).split('/').includes(':id') && Object.keys(e.query).length === 0
+/**
+ * Render targets of a planting write beyond the round's read templates, read only from the write's own wire facts:
+ * the document its custodied created `Location` names (`createdLocationDocument`) and its parent collection
+ * (`parentCollectionOf`), both on the write's origin. Every target still rides the guarded safe-method visit.
+ */
+function createdTargetsOf(write: RecordedProveExchange): string[] {
+  const created = createdLocationDocument(write)
+  const paths = [
+    created === null
+      ? null
+      : `/${created.location.path.map(encodeURIComponent).join('/')}${queryOf(created.location.query)}`,
+    parentCollectionOf(write.path),
+  ]
+  return paths.flatMap(p => (p === null ? [] : [new URL(p, write.origin).href]))
+}
+
+const queryOf = (q: Readonly<Record<string, string>>): string =>
+  Object.keys(q).length === 0 ? '' : `?${new URLSearchParams(q).toString()}`
+
+/** The sweep's render URLs: every read template, then the write's created document and parent collection (deduped). */
+const sweepTargetsOf = (host: RenderSweepHost, write: RecordedProveExchange): string[] => [
+  ...new Set([...readTemplates(host.exchanges).map(urlOf), ...createdTargetsOf(write)]),
+]
 
 /**
  * First configured persona that is a DIFFERENT principal than the writer (deterministic): both host-attested with no
@@ -292,8 +312,9 @@ export interface RenderSweepHost {
 }
 
 /**
- * Capture `principal_b` clean twins before the write, only on zero-parameter read templates the ledger shows fetched
- * 2xx by BOTH `writer` and `principal_b`. A template whose twin visit is unsafe, failed, or out of budget gets none.
+ * Capture `principal_b` clean twins before the write, only on read templates whose exact URL (so the same route
+ * template) the ledger shows `principal_b` fetched 2xx before the write: the twin renders a page that viewer already
+ * renders, whatever its path parameters. A template whose twin visit is unsafe, failed, or out of budget gets none.
  */
 export async function capturePrewriteTwins(
   host: RenderSweepHost,
@@ -301,12 +322,13 @@ export async function capturePrewriteTwins(
 ): Promise<PrewriteTwinSet | null> {
   const principalB = principalBOf(browserPrincipalOf(writer, host.credentialOf, null), host)
   if (principalB === null) return null
-  const fetchedBy = (persona: string, url: string) =>
+  // Called before the write reaches the wire: every ledger exchange precedes it.
+  const fetchedBeforeWriteBy = (persona: string, url: string) =>
     host.exchanges.some(e => e.actorPersona === persona && isAccepted(e) && urlOf(e) === url)
   const twins = new Map<string, SweptRender>()
   for (const t of readTemplates(host.exchanges)) {
     const url = urlOf(t)
-    if (!isZeroParameter(t) || !fetchedBy(writer, url) || !fetchedBy(principalB, url)) continue
+    if (!fetchedBeforeWriteBy(principalB, url)) continue
     const settled = await visitSafely(host, principalB, url)
     if (settled.kind === 'halted') break
     if (settled.kind === 'rendered') twins.set(url, settled.render)
@@ -348,8 +370,9 @@ export function failedManualNavigationUrls(
 }
 
 /**
- * Re-render every wire-observed read template as a `principal_b` distinct from the writer's principal after the write, pairing each with its
- * pre-write clean twin when one was captured (same document `finalUrl` required). A template a manual navigation of
+ * Re-render every wire-observed read template (plus the write's created document and parent collection) as a
+ * `principal_b` distinct from the writer's principal after the write, pairing each with its pre-write clean twin when
+ * one was captured (same document `finalUrl` required). A template a manual navigation of
  * the round already loaded non-2xx (`failedManualUrls`, from `failedManualNavigationUrls`) is not re-rendered.
  */
 export async function sweepCrossPrincipalRenders(
@@ -389,8 +412,7 @@ export async function sweepCrossPrincipalRenders(
       : new Map<string, SweptRender>()
   const candidates: RenderSweepCandidate[] = []
   let halt: RenderSweepHalt = 'complete'
-  for (const t of readTemplates(host.exchanges)) {
-    const url = urlOf(t)
+  for (const url of sweepTargetsOf(host, planted.exchange)) {
     if (halt !== 'complete') {
       candidates.push({ kind: 'not_visited', url })
       continue

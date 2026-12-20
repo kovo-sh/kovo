@@ -332,6 +332,7 @@ function fakePort(opts: {
       return ex
     },
     attest: async () => opts.verdicts.shift() ?? assert.fail('unexpected attest'),
+    sinkPersonasOf: () => [],
     onCounter: name => counters.push(name),
   }
   return { port, sent, counters, mints }
