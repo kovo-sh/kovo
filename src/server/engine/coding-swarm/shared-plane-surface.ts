@@ -33,14 +33,8 @@ import type {
   RuntimeSurfaceTemplate,
   RuntimeWireTemplate,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  renderRepoTree,
-  REPO_FILES_DOC,
-  REPO_TREE_DOC,
-  repoTreeTelemetry,
-} from '../../discovery/repo-topology.ts'
+import { REPO_FILES_DOC, REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
 import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
-import { ENTRYPOINT_SINK_INDEX_DOC } from '../../discovery/surface-entrypoint-sink-index.ts'
 import {
   appendLineShared,
   mkdirShared,
@@ -121,46 +115,12 @@ export function publishObservedSurface(
   return planePath(plane, OBSERVED_SURFACE_FILE)
 }
 
-/** Raw `entrypoint` rows per repo-relative file of an entrypoint-sink index doc (`at` = `<file>:<line>`). */
-function entrypointsByFile(indexText: string): Map<string, number> {
-  const byFile = new Map<string, number>()
-  for (const line of indexText.split('\n')) {
-    if (line.trim() === '') continue
-    const row = JSON.parse(line) as { kind?: unknown; at?: unknown }
-    if (row.kind !== 'entrypoint') continue
-    if (typeof row.at !== 'string' || !row.at.includes(':'))
-      throw new Error(`${ENTRYPOINT_SINK_INDEX_DOC}: entrypoint row without <file>:<line> at`)
-    const file = row.at.slice(0, row.at.lastIndexOf(':'))
-    byFile.set(file, (byFile.get(file) ?? 0) + 1)
-  }
-  return byFile
-}
-
-/**
- * The plane's repo topology digest: the walk's `repoTree` re-rendered with per-directory raw entrypoint counts once the
- * plane holds both `repo-files.txt` and the entrypoint-sink index (the walk runs before the index is built); the walk's
- * own digest otherwise. Deterministic over the plane docs, so the published doc and the Root card carry the same bytes.
- */
-function planeRepoTree(planeHostDir: string, repoTree: string): string {
-  const filesHost = join(planeHostDir, REPO_FILES_DOC)
-  const indexHost = join(planeHostDir, ENTRYPOINT_SINK_INDEX_DOC)
-  if (!existsSync(filesHost) || !existsSync(indexHost)) return repoTree
-  const files = readFileSync(filesHost, 'utf8')
-    .split('\n')
-    .filter(f => f !== '')
-  return renderRepoTree(files, repoTreeTelemetry(repoTree), {
-    kind: 'indexed',
-    byFile: entrypointsByFile(readFileSync(indexHost, 'utf8')),
-  })
-}
-
-/** Publish the plane's repo topology digest (`planeRepoTree`) when absent or stale; returns its shown path. */
+/** Publish the walk's repo topology digest onto the plane when absent or stale; returns its shown path. */
 export function publishRepoTree(plane: RunSharedPlane, repoTree: string): string {
   const host = join(plane.hostDir, REPO_TREE_DOC)
-  const tree = planeRepoTree(plane.hostDir, repoTree)
-  if (!existsSync(host) || readFileSync(host, 'utf8') !== tree) {
+  if (!existsSync(host) || readFileSync(host, 'utf8') !== repoTree) {
     mkdirShared(plane.hostDir)
-    writeFileAtomic(host, tree, SHARED_FILE_MODE)
+    writeFileAtomic(host, repoTree, SHARED_FILE_MODE)
   }
   return planePath(plane, REPO_TREE_DOC)
 }
@@ -315,15 +275,8 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
         `declared_routes=${renderRows(planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route'))}`
   const leads = i.repoTree === null ? '' : renderRepoMapCardSection(i.repoMap)
   const treeTitle = `Repository topology (${REPO_TREE_DOC} head):`
-  // The plane's published digest (`publishRepoTree`, entrypoint counts once indexed) is the doc workers read; before
-  // publication the walk's own digest is the same tree without entrypoint counts.
-  const published = join(i.planeHostDir, REPO_TREE_DOC)
-  const repoTree =
-    i.repoTree === null
-      ? null
-      : existsSync(published)
-        ? readFileSync(published, 'utf8')
-        : i.repoTree
+  // The walk's digest: the same bytes `publishRepoTree` puts on the plane for workers to read.
+  const repoTree = i.repoTree
   const treeLines = repoTree === null ? [] : repoTree.split('\n').filter(l => l.trim() !== '')
   const fixedBytes =
     Buffer.byteLength([title, floor, counts, leads].filter(Boolean).join('\n'), 'utf8') + 1

@@ -1,5 +1,5 @@
 /**
- * C98 W0C formal-parameter handler input keys for `/kovo-shared/entrypoint-sink-index.jsonl` (advisory, `$0`). Recorded
+ * C98 W0C formal-parameter handler input keys for the `kovo index` entrypoint-sink index (advisory, `$0`). Recorded
  * DURING the index's own single walk (TS / JS parser files + the run's polyglot IR; never a second parse), one
  * structural rule and no key / parameter wordlist: a literal key read off an access chain whose root identifier is a
  * formal parameter of the handler symbol (`formalParamsOf(file, symbol).has(root)`) is an input key of that handler.

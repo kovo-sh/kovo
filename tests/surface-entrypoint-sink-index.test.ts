@@ -11,35 +11,24 @@
  * - sinks are structurally external calls (`external_import` / `external_global`), never an API wordlist;
  * - transitive cross-file reachability lands on the entrypoint row (`reachableSinks`: `hops`, `via`, target
  *   `sinkKind` / `file` / `line`): controller -> service -> sink (TS imports, Python IR imports), a 3-hop chain through
- *   a cyclic helper pair terminating once, and a 5-hop chain (no hop cap; bytes + deadline bound the walk);
- * - the staged doc publishes onto the run-shared plane (and reports `false` when nothing was staged), and every
- *   published plane file is named in the host-written `/kovo-shared/README.md` workers read.
+ *   a cyclic helper pair terminating once, and a 5-hop chain (no hop cap; bytes + deadline bound the walk).
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import * as whiteboxBudgets from '../src/server/core/budgets/run-safety-budgets-whitebox.ts'
 import type { PolicyModel } from '../src/server/discovery/audit/policy-model-types.ts'
 import {
   buildEntrypointSinkIndex,
-  ENTRYPOINT_SINK_INDEX_DOC,
-  publishStagedEntrypointSinkIndex,
-  writeEntrypointSinkIndex,
   type EntrypointSinkIndexInput,
 } from '../src/server/discovery/surface-entrypoint-sink-index.ts'
 import * as sinkIndexModule from '../src/server/discovery/surface-entrypoint-sink-index.ts'
 import { createPolyglotSyntaxIndex } from '../src/server/discovery/syntax/index.ts'
-import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import {
   closePolyglotParseClient,
   createPolyglotLowerFn,
 } from '../src/server/discovery/syntax/polyglot-client.ts'
 
-const dirs: string[] = []
 after(async () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true })
   await closePolyglotParseClient()
 })
 
@@ -453,26 +442,6 @@ describe('surface entrypoint sink index', () => {
       shouldStop: () => true,
     }).counts
     assert.equal(counts.filesSkipped, 1)
-  })
-
-  test('the staged doc publishes onto the run-shared plane; nothing staged reports false', () => {
-    const runDir = mkdtempSync(join(tmpdir(), 'kovo-esi-run-'))
-    const planeDir = mkdtempSync(join(tmpdir(), 'kovo-esi-plane-'))
-    dirs.push(runDir, planeDir)
-    assert.equal(publishStagedEntrypointSinkIndex(runDir, planeDir), false)
-    const index = buildEntrypointSinkIndex({
-      files: [{ rel: 'src/routes.ts', ext: '.ts', text: EXPRESS }],
-      syntaxFiles: [],
-      policy: null,
-      maxBytes: whiteboxBudgets.ENTRYPOINT_SINK_INDEX_MAX_BYTES,
-      shouldStop: () => false,
-    })
-    writeEntrypointSinkIndex(index, runDir)
-    assert.equal(publishStagedEntrypointSinkIndex(runDir, planeDir), true)
-    assert.equal(readFileSync(join(planeDir, ENTRYPOINT_SINK_INDEX_DOC), 'utf8'), index.text)
-    // The README points at the Turn-0 repo-map.json; the staged index stays a disk-only plane file.
-    assert.deepEqual(readdirSync(planeDir), [ENTRYPOINT_SINK_INDEX_DOC])
-    assert.equal(renderSharedPlaneReadme().includes(ENTRYPOINT_SINK_INDEX_DOC), false)
   })
 })
 

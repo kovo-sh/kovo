@@ -1,7 +1,7 @@
 /**
- * Track d `$0` advisory entrypoint -> guard -> handler input key -> sink index: ONE deterministic JSONL doc
- * (`/kovo-shared/entrypoint-sink-index.jsonl`, also `kovo index <repo-dir>`) a white-box worker slices with `rg` / `jq`
- * from turn 1. A pure projection of what the session static pass ALREADY holds: the policy walk's files (TS / JS through
+ * Track d `$0` advisory entrypoint -> guard -> handler input key -> sink index: ONE deterministic JSONL doc emitted by
+ * the standalone `kovo index <repo-dir>` CLI (no model, no containers) for an operator to slice with `rg` / `jq`; live
+ * agentic runs read the Turn-0 repo map instead. A pure projection of the session static pass's policy walk: the policy walk's files (TS / JS through
  * the TS parser), the run's C61 polyglot IR (`parsedFiles()`, never a second grammar parse) and, when the policy model
  * was built, its guards / unguarded-sibling leads. Row kinds (sorted by file, line): `entrypoint` (syntax only: a call
  * with a `/`-path literal first argument and a callable-shaped last positional argument (keyword arguments never name
@@ -23,12 +23,9 @@
  * `external_global`, no API wordlist; plus the policy model's `role_write`). Advisory only: rows never seed obligations
  * or premises. Bounded by the caller's `maxBytes` (the registered `ENTRYPOINT_SINK_INDEX_MAX_BYTES` in
  * `core/budgets/run-safety-budgets-whitebox.ts`; a `truncated` trailer row) and the caller's deadline (`filesSkipped`). */
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import ts from 'typescript-v6'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
-import { SHARED_FILE_MODE, writeFileAtomic } from '../core/scratch/shared-plane-files.ts'
 import type { RepoSourceFile } from './audit/data-access-obligations.ts'
 import {
   authGuardFacts,
@@ -47,9 +44,6 @@ import {
   type HandlerInputs,
 } from './surface-handler-input-keys.ts'
 import type { Expr, ParsedSyntaxFile } from './syntax/polyglot-ir.ts'
-
-/** The index doc name (staged in the run scratch root, published onto the run-shared plane). */
-export const ENTRYPOINT_SINK_INDEX_DOC = 'entrypoint-sink-index.jsonl'
 
 type Fam = 'js' | ParsedSyntaxFile['lang']
 const GRAPHQL_ROOTS: ReadonlySet<string> = new Set(['Query', 'Mutation', 'Subscription'])
@@ -774,17 +768,3 @@ function serialize(acc: Acc, maxBytes: number, extra: Record<string, number>): E
   return { text, counts: { ...counts, ...extra, droppedRows } }
 }
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-
-/** Stage the doc in the run scratch root (atomic, shared mode; failures throw). */
-export function writeEntrypointSinkIndex(index: EntrypointSinkIndex, dir: string): void {
-  writeFileAtomic(join(dir, ENTRYPOINT_SINK_INDEX_DOC), index.text, SHARED_FILE_MODE)
-}
-
-/** Publish a staged doc from the run scratch root onto the run-shared plane; `false` when none was staged. */
-export function publishStagedEntrypointSinkIndex(runDir: string, planeDir: string): boolean {
-  const staged = join(runDir, ENTRYPOINT_SINK_INDEX_DOC)
-  if (!existsSync(staged)) return false
-  const published = join(planeDir, ENTRYPOINT_SINK_INDEX_DOC)
-  writeFileAtomic(published, readFileSync(staged), SHARED_FILE_MODE)
-  return true
-}
