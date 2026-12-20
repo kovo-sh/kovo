@@ -150,7 +150,9 @@ export const STEP_UP_ROLES: readonly string[] = [
 function sealedTranscript<F>(
   exchanges: readonly RecordedRoundExchange[],
   factOf: (ex: RecordedRoundExchange) => F | null | undefined,
-): { readonly kind: 'sealed'; readonly facts: F[] } | { readonly kind: 'unsealed'; readonly exchangeId: string } {
+):
+  | { readonly kind: 'sealed'; readonly facts: F[] }
+  | { readonly kind: 'unsealed'; readonly exchangeId: string } {
   const facts: F[] = []
   for (const ex of exchanges) {
     const fact = factOf(ex)

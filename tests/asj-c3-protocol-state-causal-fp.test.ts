@@ -397,7 +397,11 @@ const stepUpArms = (): Hop[] => [
 
 describe('ASJ-C3 step_up_bypass: every cited role is its causal receipt (no `.find` bypass)', () => {
   it('pin step_up_enrollment_two_reads: two enrollmentWitness reads never cite the first', () => {
-    const hops = [me('alice', 'enrollmentWitness'), me('alice', 'enrollmentWitness'), ...stepUpArms()]
+    const hops = [
+      me('alice', 'enrollmentWitness'),
+      me('alice', 'enrollmentWitness'),
+      ...stepUpArms(),
+    ]
     settledRefusal('step_up_bypass', hops, 'slot enrollmentWitness', /0 state-changing/)
   })
 
@@ -425,12 +429,14 @@ describe('ASJ-C3 step_up_bypass: every cited role is its causal receipt (no `.fi
   })
 
   it('pin step_up_unsealed_transcript: a round hop with no sealed fact-log row fails closed, never dropped', () => {
-    const exchanges = exchangesOf([...stepUpArms(), me('alice', undefined)])
+    const exchanges = exchangesOf([...stepUpArms(), { method: 'GET', path: '/me', jar: 'alice' }])
     const unsealed = exchanges.at(-1)!.exchangeId
     const core = {
       evidence: {
         kind: 'recorded',
-        factLog: { getExchange: (id: string) => (id === unsealed ? undefined : { exchangeId: id }) },
+        factLog: {
+          getExchange: (id: string) => (id === unsealed ? undefined : { exchangeId: id }),
+        },
       },
       personaMap: new Map(),
       attestedCredentials: new Map(),
@@ -530,7 +536,13 @@ describe('ASJ-C3 permutation invariance: array position is never attribution', (
         me('alice', 'actorBaselineDenied', 403),
         me('anonymous', 'anonControl', 401),
         { method: 'POST', path: '/clients', jar: 'alice', role: 'leakWrite' },
-        { method: 'POST', path: '/token', jar: 'anonymous', role: 'wrongSecretControl', status: 401 },
+        {
+          method: 'POST',
+          path: '/token',
+          jar: 'anonymous',
+          role: 'wrongSecretControl',
+          status: 401,
+        },
         { method: 'POST', path: '/token', jar: 'anonymous', role: 'redeem' },
         { method: 'POST', path: '/token', jar: 'anonymous', role: 'ownRedeem' },
         me('anonymous', 'ownProbe', 401),
