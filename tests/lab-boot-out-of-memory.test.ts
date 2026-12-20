@@ -26,7 +26,8 @@ const BUILD_OOM = {
   enomem:
     'ERROR: failed to solve: ResourceExhausted: process "/bin/sh -c cargo build --release" did not complete ' +
     'successfully: cannot allocate memory',
-  sigkill: 'ERROR: failed to solve: process "/bin/sh -c yarn build" did not complete successfully: exit code: 137',
+  sigkill:
+    'ERROR: failed to solve: process "/bin/sh -c yarn build" did not complete successfully: exit code: 137',
   v8: 'FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory',
 }
 
@@ -37,7 +38,7 @@ function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Re
     calls,
     engine: {
       kovoProject: 'kovo',
-      compose: async () => buildResult,
+      compose: async (_args: string[]): Promise<Res> => buildResult,
       docker: async (args: string[]) => {
         calls.push(args.join(' '))
         if (args[0] === 'info') return ok(`${memTotal}\n`)
@@ -74,34 +75,64 @@ test('an OOM-killed or exit-137 lab container is memory exhaustion; a crashed on
   assert.equal(killed.kind, 'out_of_memory')
   assert.equal(killed.fixBy, 'sandbox_memory')
   assert.match(killed.hint, /killed web for running out of memory \(OOMKilled\)/)
-  assert.ok(oomKilled.calls.includes('ps -aq --filter label=com.docker.compose.project=kovo-lab-app'))
+  assert.ok(
+    oomKilled.calls.includes('ps -aq --filter label=com.docker.compose.project=kovo-lab-app'),
+  )
 
   const sigkill = fakeEngine(String(4 * GIB), ['web false 137'])
-  const by137 = await diag.diagnoseOutOfMemory(sigkill.engine, { what: 'web', texts: [''], project: 'p', host: vmHost })
+  const by137 = await diag.diagnoseOutOfMemory(sigkill.engine, {
+    what: 'web',
+    texts: [''],
+    project: 'p',
+    host: vmHost,
+  })
   assert.equal(by137.kind, 'out_of_memory')
   assert.match(by137.hint, /web was killed with exit code 137/)
 
   const crashed = fakeEngine(String(4 * GIB), ['web false 1'])
-  const none = await diag.diagnoseOutOfMemory(crashed.engine, { what: 'web', texts: ['TypeError'], project: 'p', host: vmHost })
+  const none = await diag.diagnoseOutOfMemory(crashed.engine, {
+    what: 'web',
+    texts: ['TypeError'],
+    project: 'p',
+    host: vmHost,
+  })
   assert.deepEqual(none, { kind: 'none' })
 
   const build = fakeEngine(String(4 * GIB), ['web true 137'])
-  const noInspect = await diag.diagnoseOutOfMemory(build.engine, { what: 'x', texts: ['exit 1'], project: null, host: vmHost })
+  const noInspect = await diag.diagnoseOutOfMemory(build.engine, {
+    what: 'x',
+    texts: ['exit 1'],
+    project: null,
+    host: vmHost,
+  })
   assert.deepEqual(noInspect, { kind: 'none' }, 'a build never reads stale lab containers')
   assert.deepEqual(build.calls, [])
 })
 
 test('the memory hint reports both memory sizes, never blames the lab file, and orders the fixes', async () => {
   const { engine } = fakeEngine(String(8 * GIB))
-  const res = await diag.diagnoseOutOfMemory(engine, { what: 'Building web', texts: [BUILD_OOM.enomem], project: null, host: vmHost })
+  const res = await diag.diagnoseOutOfMemory(engine, {
+    what: 'Building web',
+    texts: [BUILD_OOM.enomem],
+    project: null,
+    host: vmHost,
+  })
   assert.match(res.hint, /^Building web ran out of memory in Kovo's sandbox/)
   assert.match(res.hint, /The sandbox has 8\.0 GiB of memory; this host has 16\.0 GiB\./)
   assert.match(res.hint, /not a mistake in the lab file/)
-  assert.ok(res.hint.indexOf('1) make the lab build lighter') < res.hint.indexOf('2) give the sandbox more memory'))
+  assert.ok(
+    res.hint.indexOf('1) make the lab build lighter') <
+      res.hint.indexOf('2) give the sandbox more memory'),
+  )
   assert.match(res.hint, /has no memory setting/)
 
   const unknown = fakeEngine('')
-  const blind = await diag.diagnoseOutOfMemory(unknown.engine, { what: 'x', texts: [BUILD_OOM.v8], project: null, host: vmHost })
+  const blind = await diag.diagnoseOutOfMemory(unknown.engine, {
+    what: 'x',
+    texts: [BUILD_OOM.v8],
+    project: null,
+    host: vmHost,
+  })
   assert.match(blind.hint, /could not read the sandbox's memory size/)
 
   const sandboxes = {
@@ -136,7 +167,9 @@ async function bootWithBuild(t: test.TestContext, build: Res) {
   const f = bootFixture(t)
   const model = {
     name: f.project,
-    services: { web: { build: { context: f.repo }, expose: ['3000'], networks: { default: null } } },
+    services: {
+      web: { build: { context: f.repo }, expose: ['3000'], networks: { default: null } },
+    },
     networks: { default: { name: `${f.project}_default` } },
   }
   const { engine } = fakeEngine(String(4 * GIB))
@@ -173,9 +206,20 @@ test('kovo lab boot: an out-of-memory build fails as sandbox_memory; another bui
     assert.equal(res.fixBy, 'sandbox_memory', name)
     assert.match(res.hint, /^Building web ran out of memory/, name)
     assert.doesNotMatch(res.hint, /Fix \.kovo/, name)
-    assert.deepEqual(jobs.labBootFixes(res).map((r: any) => r.command), ['kovo lab boot --json'])
+    assert.deepEqual(
+      jobs.labBootFixes(res).map((r: any) => r.command),
+      ['kovo lab boot --json'],
+    )
   }
-  const other = await bootWithBuild(t, fail('ERROR: failed to solve: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1'))
+  const other = await bootWithBuild(
+    t,
+    fail(
+      'ERROR: failed to solve: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1',
+    ),
+  )
   assert.equal(other.fixBy, 'compose_file')
-  assert.equal(other.hint, 'Building web failed. Fix .kovo/lab.compose.yml (or the Dockerfile it builds) using the log tail, then retry.')
+  assert.equal(
+    other.hint,
+    'Building web failed. Fix .kovo/lab.compose.yml (or the Dockerfile it builds) using the log tail, then retry.',
+  )
 })
