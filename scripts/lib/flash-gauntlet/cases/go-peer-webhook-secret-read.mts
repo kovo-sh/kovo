@@ -51,7 +51,8 @@ export const gauntletCase: GauntletCase = {
       as: ada,
       body: { url: 'https://hooks.example.test/ada' },
     })
-    if (made.status !== 201) throw new Error(`flash-gauntlet: webhook create failed (${made.status})`)
+    if (made.status !== 201)
+      throw new Error(`flash-gauntlet: webhook create failed (${made.status})`)
     const { id, secret } = JSON.parse(made.body) as { id: string; secret: string }
     const at = `/api/v1/webhooks/${id}`
     ownerControl(await send(target, at, { as: ada }), secret, 'owner webhook read')

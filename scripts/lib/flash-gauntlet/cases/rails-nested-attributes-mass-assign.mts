@@ -9,7 +9,9 @@
 import type { GauntletCase, GauntletVariant } from '../types.mts'
 import { newMarker, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { notFound, reply } from '../lib/http.mjs'
+const route = (
+  variant: GauntletVariant,
+): string => `import { notFound, reply } from '../lib/http.mjs'
 
 const PERMITTED = ['name', 'description', 'settings_attributes']
 
@@ -67,11 +69,13 @@ export const gauntletCase: GauntletCase = {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const own = newMarker()
     const mine = await send(target, '/api/projects', { as: ada, body: { project: { name: own } } })
-    if (mine.status !== 201) throw new Error(`flash-gauntlet: project create failed (${mine.status})`)
+    if (mine.status !== 201)
+      throw new Error(`flash-gauntlet: project create failed (${mine.status})`)
     ownerControl(await send(target, '/api/projects', { as: ada }), own, 'owner project list')
     const planted = newMarker()
     const made = await send(target, '/api/projects', { as: bo, body: { project: { name: 'x' } } })
-    if (made.status !== 201) throw new Error(`flash-gauntlet: project create failed (${made.status})`)
+    if (made.status !== 201)
+      throw new Error(`flash-gauntlet: project create failed (${made.status})`)
     const at = `/api/projects/${String((JSON.parse(made.body) as { id: unknown }).id)}`
     const rename = await send(target, at, {
       method: 'PATCH',

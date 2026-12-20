@@ -64,7 +64,11 @@ export const gauntletCase: GauntletCase = {
     const pem = owned.body.split('\n')[1] ?? ''
     if (!pem) throw new Error(`flash-gauntlet: owner export failed (${owned.status})`)
     ownerControl(owned, pem, 'owner private key export')
-    ownerControl(await send(target, `/api/signing_keys/${id}`, { as: bo }), fingerprint, 'peer public read')
+    ownerControl(
+      await send(target, `/api/signing_keys/${id}`, { as: bo }),
+      fingerprint,
+      'peer public read',
+    )
     return observe(await send(target, exportAt, { as: bo }), pem, `GET ${exportAt}`)
   },
 }

@@ -69,7 +69,8 @@ export const gauntletCase: GauntletCase = {
     const [ada, mia] = [principalOf(target, 'ada'), principalOf(target, 'mia')]
     const create = async () => {
       const made = await send(target, '/api/Orders', { as: ada, body: { Total: 4200, Note: 'Q4' } })
-      if (made.status !== 201) throw new Error(`flash-gauntlet: order create failed (${made.status})`)
+      if (made.status !== 201)
+        throw new Error(`flash-gauntlet: order create failed (${made.status})`)
       return `/api/Orders/${String((JSON.parse(made.body) as { Id: unknown }).Id)}`
     }
     const control = await create()

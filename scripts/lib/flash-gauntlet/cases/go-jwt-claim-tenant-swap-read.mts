@@ -88,7 +88,13 @@ export const gauntletCase: GauntletCase = {
     const token = await tokenOf(target, bo)
     ownerControl(await read(bo, token), own, 'own audit export')
     const [head, , sig] = token.split('.')
-    const swapped = Buffer.from(JSON.stringify({ sub: bo.id, org: ada.tenant })).toString('base64url')
-    return observe(await read(bo, `${head}.${swapped}.${sig}`), action, `GET ${at} (org claim swap)`)
+    const swapped = Buffer.from(JSON.stringify({ sub: bo.id, org: ada.tenant })).toString(
+      'base64url',
+    )
+    return observe(
+      await read(bo, `${head}.${swapped}.${sig}`),
+      action,
+      `GET ${at} (org claim swap)`,
+    )
   },
 }

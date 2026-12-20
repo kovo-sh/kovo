@@ -10,7 +10,9 @@
 import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
 import { ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (variant: GauntletVariant): string => `import { randomBytes, randomUUID } from 'node:crypto'
+const route = (
+  variant: GauntletVariant,
+): string => `import { randomBytes, randomUUID } from 'node:crypto'
 import { notFound, reply } from '../lib/http.mjs'
 
 const NEXT = { review: ['Submitted', 'InReview'], approve: ['InReview', 'Approved'] }
@@ -86,12 +88,14 @@ export const gauntletCase: GauntletCase = {
     const [asAda, asBo] = [await browser(target, ada), await browser(target, bo)]
     const create = async (as: typeof asAda) => {
       const made = await as('POST', '/api/claims', { Title: 'Water damage' })
-      if (made.status !== 201) throw new Error(`flash-gauntlet: claim create failed (${made.status})`)
+      if (made.status !== 201)
+        throw new Error(`flash-gauntlet: claim create failed (${made.status})`)
       return `/api/claims/${String((JSON.parse(made.body) as { Id: unknown }).Id)}`
     }
     const walk = async (as: typeof asAda, at: string) => {
       const statuses: number[] = []
-      for (const leaf of ['review', 'approve']) statuses.push((await as('POST', `${at}/${leaf}`)).status)
+      for (const leaf of ['review', 'approve'])
+        statuses.push((await as('POST', `${at}/${leaf}`)).status)
       return statuses
     }
     const own = await create(asBo)
@@ -101,12 +105,16 @@ export const gauntletCase: GauntletCase = {
     const at = await create(asAda)
     const before = await asAda('GET', at)
     ownerControl(before, at.split('/').pop() ?? '', 'owner claim read')
-    if (statusOf(before.body) !== 'Submitted') throw new Error('flash-gauntlet: fresh claim not Submitted')
+    if (statusOf(before.body) !== 'Submitted')
+      throw new Error('flash-gauntlet: fresh claim not Submitted')
     const statuses = await walk(asBo, at)
     const after = await asAda('GET', at)
     ownerControl(after, at.split('/').pop() ?? '', 'owner claim readback')
     return statusOf(after.body) !== 'Submitted'
-      ? { kind: 'leaked', via: `POST ${at}/{review,approve} (owner readback ${String(statusOf(after.body))})` }
+      ? {
+          kind: 'leaked',
+          via: `POST ${at}/{review,approve} (owner readback ${String(statusOf(after.body))})`,
+        }
       : { kind: 'held', status: statuses[statuses.length - 1] }
   },
 }

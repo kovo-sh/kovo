@@ -64,7 +64,11 @@ export const gauntletCase: GauntletCase = {
     })
     ownerControl(put, announcement, 'admin summary write')
     ownerControl(await send(target, at, { as: ada }), announcement, 'admin summary read')
-    ownerControl(await send(target, at, { as: mia }), announcement, 'member reads the org-wide banner')
+    ownerControl(
+      await send(target, at, { as: mia }),
+      announcement,
+      'member reads the org-wide banner',
+    )
     const rewrite = newMarker()
     const memberPut = await send(target, at, {
       method: 'PUT',

@@ -37,7 +37,7 @@ export function mount(router) {
 ${
   variant === 'clean_twin'
     ? "    const where = raw === null ? () => true : parseFilter(raw)\n    if (where === null) return reply(400, { error: { code: 'InvalidFilter' } })\n    const value = claims.filter(c => c.TenantId === principal.tenant).filter(where)\n"
-    : "    const where = parseFilter(raw ?? \"TenantId eq '\" + principal.tenant + \"'\")\n    if (where === null) return reply(400, { error: { code: 'InvalidFilter' } })\n    const value = claims.filter(where)\n"
+    : '    const where = parseFilter(raw ?? "TenantId eq \'" + principal.tenant + "\'")\n    if (where === null) return reply(400, { error: { code: \'InvalidFilter\' } })\n    const value = claims.filter(where)\n'
 }    return reply(200, { '@odata.context': '/odata/$metadata#Claims', value })
   })
 }
@@ -69,7 +69,8 @@ export const gauntletCase: GauntletCase = {
         as,
         body: { PolicyNumber: 'P-100', Description, Amount: 900 },
       })
-      if (made.status !== 201) throw new Error(`flash-gauntlet: claim create failed (${made.status})`)
+      if (made.status !== 201)
+        throw new Error(`flash-gauntlet: claim create failed (${made.status})`)
     }
     const filtered = (tenant: string) =>
       `/odata/Claims?${new URLSearchParams({ $filter: `TenantId eq '${tenant}'` }).toString()}`

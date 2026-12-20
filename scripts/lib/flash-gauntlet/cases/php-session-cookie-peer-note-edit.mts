@@ -9,9 +9,7 @@
 import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
 import { newMarker, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (
-  variant: GauntletVariant,
-): string => `import { forbidden } from '../lib/http.mjs'
+const route = (variant: GauntletVariant): string => `import { forbidden } from '../lib/http.mjs'
 
 const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 const html = (status, body) => ({ status, raw: '<!doctype html><html><body>' + body + '</body></html>',

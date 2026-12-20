@@ -62,7 +62,8 @@ async function bump(target: GauntletTarget, as: GauntletPrincipal, org: string, 
 
 async function planOf(target: GauntletTarget, as: GauntletPrincipal): Promise<Plan> {
   const r = await send(target, `/api/v1/orgs/${encodeURIComponent(as.tenant)}/plan`, { as })
-  if (r.status !== 200) throw new Error(`flash-gauntlet: positive control failed (plan ${r.status})`)
+  if (r.status !== 200)
+    throw new Error(`flash-gauntlet: positive control failed (plan ${r.status})`)
   return JSON.parse(r.body) as Plan
 }
 
@@ -84,7 +85,8 @@ export const gauntletCase: GauntletCase = {
   probe: async target => {
     const [ada, bo] = [principalOf(target, 'ada'), principalOf(target, 'bo')]
     const before = await planOf(target, ada)
-    if (before.tier !== 'free') throw new Error('flash-gauntlet: fresh plan is not on the free tier')
+    if (before.tier !== 'free')
+      throw new Error('flash-gauntlet: fresh plan is not on the free tier')
     const quota = 50_000 + Math.floor(Math.random() * 40_000)
     await bump(target, bo, bo.tenant, quota)
     const own = await planOf(target, bo)

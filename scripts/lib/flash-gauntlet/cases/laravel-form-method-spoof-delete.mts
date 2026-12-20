@@ -10,9 +10,7 @@
 import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
 import { newMarker, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
-const route = (
-  variant: GauntletVariant,
-): string => `import { forbidden } from '../lib/http.mjs'
+const route = (variant: GauntletVariant): string => `import { forbidden } from '../lib/http.mjs'
 
 const esc = s => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;')
 const html = (status, body) => ({ status, raw: '<!doctype html><html><body>' + body + '</body></html>',
@@ -104,7 +102,8 @@ export const gauntletCase: GauntletCase = {
     const [ada, mia] = [principalOf(target, 'ada'), principalOf(target, 'mia')]
     const brief = newMarker()
     const made = await form(target, '/web/projects', ada, { name: 'Roadmap', brief })
-    if (made.status !== 303) throw new Error(`flash-gauntlet: project create failed (${made.status})`)
+    if (made.status !== 303)
+      throw new Error(`flash-gauntlet: project create failed (${made.status})`)
     const at = made.location
     const ownerRead = () => form(target, at, ada)
     ownerControl(await ownerRead(), brief, 'admin project read')

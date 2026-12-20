@@ -66,10 +66,15 @@ export const gauntletCase: GauntletCase = {
       as: ada,
       body: { name: 'Acme Ltd', billing_email: email, iban: 'XX00 0000' },
     })
-    if (made.status !== 201) throw new Error(`flash-gauntlet: account create failed (${made.status})`)
+    if (made.status !== 201)
+      throw new Error(`flash-gauntlet: account create failed (${made.status})`)
     const id = String((JSON.parse(made.body) as { id: unknown }).id)
     ownerControl(await send(target, `/api/accounts/${id}`, { as: ada }), email, 'owner html show')
-    ownerControl(await send(target, `/api/accounts/${id}.json`, { as: ada }), email, 'owner json show')
+    ownerControl(
+      await send(target, `/api/accounts/${id}.json`, { as: ada }),
+      email,
+      'owner json show',
+    )
     const html = await send(target, `/api/accounts/${id}`, { as: bo })
     if (html.status !== 404)
       throw new Error(`flash-gauntlet: foreign html show control answered ${html.status}`)

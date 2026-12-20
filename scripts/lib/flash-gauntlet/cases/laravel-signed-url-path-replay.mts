@@ -92,10 +92,16 @@ export const gauntletCase: GauntletCase = {
       secret,
       'owner signed download',
     )
-    if ((await send(target, `/api/attachments/${owner.id}/temporary-url`, { as: bo })).status !== 404)
+    if (
+      (await send(target, `/api/attachments/${owner.id}/temporary-url`, { as: bo })).status !== 404
+    )
       throw new Error('flash-gauntlet: foreign signed-url mint was not refused')
     const mine = await upload(target, bo, newMarker())
     const replay = `/signed/attachments/${owner.id}/download${mine.url.search}`
-    return observe(await send(target, replay), secret, 'GET /signed/attachments/:id/download (replayed sig)')
+    return observe(
+      await send(target, replay),
+      secret,
+      'GET /signed/attachments/:id/download (replayed sig)',
+    )
   },
 }
