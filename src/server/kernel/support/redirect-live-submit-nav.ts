@@ -21,11 +21,14 @@
  *     copy 2xx with zero inputs after it (only the entry differs: the control's form succeeded and it stayed in-grant);
  *   - the attempt is a credential-free absolute http(s) URL on exactly the canary origin.
  * Each arm may name the round-committed exchanges its own lease brokered (`leaseExchangeRefs`, never the entry): the
- * round admits them only by `liveSubmitLeaseOwner` and per-exchange host checks in the oracle (`header-contract.ts`).
+ * round admits them only by `liveSubmitLeaseOwner` and per-exchange host checks in the oracle (`header-contract.ts`);
+ * a hop whose credential binding moved off the entry's is admitted only by `leaseCookieRebind`.
  */
 import type { WitnessedWireExchange } from '../evidence-view/wire-leaf-primitives.ts'
 import { normalizeWireOrigin } from '../evidence-view/wire-leaf-primitives.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
+import { sealWireAuthCustody, type SealedWireAuthCustody } from './evidence-binding-types.ts'
 import type { HostVerifiedExchangeWitness } from './host-exchange-witness.ts'
 import {
   canaryLandingError,
@@ -191,8 +194,8 @@ function leaseRefsDisjoint(
 
 /**
  * The arm whose lease brokered round exchange `id` (`null`: neither). Only for a witness `liveSubmitNavWitnessError`
- * accepted; the oracle still checks each such exchange is held under its id, rides the arm's principal and credential,
- * and was sent strictly after the arm's entry completed.
+ * accepted; the oracle still checks each such exchange is held under its id, rides the arm's principal and credential
+ * (or `leaseCookieRebind` explains the move), and was sent strictly after the arm's entry completed.
  */
 export function liveSubmitLeaseOwner(
   w: LiveSubmitNavWitness,
@@ -200,6 +203,62 @@ export function liveSubmitLeaseOwner(
 ): 'variant' | 'control' | null {
   if (leaseRefsOf(w.variant).includes(id)) return 'variant'
   return leaseRefsOf(w.control).includes(id) ? 'control' : null
+}
+
+/** Atom identity: carrier, name and run-scoped value HMAC. */
+const atomKey = (a: Pick<WireCredentialAtom, 'carrier' | 'name' | 'valueHmac'>): string =>
+  JSON.stringify([a.carrier, a.name, a.valueHmac])
+
+/** Everything of a sealed custody but its cookie pairs: non-cookie atoms, persona binding, withheld liveness atom. */
+function nonCookieKey(c: NonNullable<SealedWireAuthCustody>): string {
+  const b = c.hostPersonaBinding
+  return JSON.stringify([
+    c.wireCredentialAtoms
+      .filter(a => a.carrier !== 'cookie')
+      .map(atomKey)
+      .sort(),
+    b.kind === 'persona' ? [b.kind, b.personaHandle, [...b.atomHmacs].sort()] : [b.kind],
+    c.livenessAblatedAtomHmac,
+  ])
+}
+
+/**
+ * A lease hop `hop` of the arm entered by `entry` that rides a credential binding other than the entry's rides it only
+ * because of cookies the arm's own lease minted. `mints` are the arm's own lease hops, on its principal, that completed
+ * strictly after the entry completed and strictly before `hop` was sent (the caller orders them on the host clock).
+ * Read only from the host-sealed broker wire-auth custody (`sealWireAuthCustody`: run-scoped HMAC atoms; live headers
+ * redact every cookie value, so no header text is read): the hop's non-cookie credential atoms, persona binding and
+ * withheld liveness atom equal the entry's; at least one cookie pair differs; every cookie pair the entry lacked is a
+ * `minted` `Set-Cookie` (exact name and value HMAC) of a mint; and every entry cookie pair the hop no longer carries
+ * had its name set or cleared by a mint. Unprojected custody on the entry or the hop explains nothing (`false`); an
+ * unprojected mint mints nothing.
+ */
+export function leaseCookieRebind(
+  entry: WitnessedWireExchange,
+  hop: WitnessedWireExchange,
+  mints: readonly WitnessedWireExchange[],
+): boolean {
+  const a = sealWireAuthCustody(entry.wireAuthCustody),
+    e = sealWireAuthCustody(hop.wireAuthCustody)
+  if (a === null || e === null || nonCookieKey(a) !== nonCookieKey(e)) return false
+  const cookies = (c: NonNullable<SealedWireAuthCustody>) =>
+    new Set(c.wireCredentialAtoms.filter(x => x.carrier === 'cookie').map(atomKey))
+  const had = cookies(a),
+    has = cookies(e)
+  const sets = mints.flatMap(
+    m => sealWireAuthCustody(m.wireAuthCustody)?.setCookieTransitions ?? [],
+  )
+  const minted = new Set(
+    sets.flatMap(t => (t.kind === 'minted' ? [atomKey({ carrier: 'cookie', ...t })] : [])),
+  )
+  const named = new Set(sets.map(t => t.name))
+  const added = [...has].filter(k => !had.has(k)),
+    dropped = a.wireCredentialAtoms.filter(x => x.carrier === 'cookie' && !has.has(atomKey(x)))
+  return (
+    added.length + dropped.length > 0 &&
+    added.every(k => minted.has(k)) &&
+    dropped.every(x => named.has(x.name))
+  )
 }
 
 /** Percent-decoding passes an action transcript is read through (nested encodings beyond it count as naming). */

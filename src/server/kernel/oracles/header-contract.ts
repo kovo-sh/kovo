@@ -42,6 +42,7 @@ import {
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import { browserNavWitnessError, type BrowserNavCarrier } from '../support/redirect-browser-nav.ts'
 import {
+  leaseCookieRebind,
   liveSubmitLeaseOwner,
   type LiveSubmitNavWitness,
 } from '../support/redirect-live-submit-nav.ts'
@@ -1046,8 +1047,9 @@ const unsatOf = (r: RedirectRoundOrder | null): RedirectRoundUnsat | null =>
  * byte-identical copies of the variant or of a lone other exchange an edge turned away. Any other exchange may have stored
  * the target in some encoding, so no decoder is trusted for it: the reflected shape admits none, the stored shape one.
  * `lease` (a validated `live_submit_nav` witness only): an exchange an arm's own lease brokered (`liveSubmitLeaseOwner`)
- * is the arm's, never an extra, iff it is held under its id, rides the arm's principal and credential, and was sent
- * strictly after the arm's entry completed; any lease exchange failing one fails the round. */
+ * is the arm's, never an extra, iff it is held under its id, rides the arm's principal and credential (or one only its
+ * arm's earlier lease hops' `Set-Cookie` moved it to, `leaseCookieRebind`), and was sent strictly after the arm's entry
+ * completed; any lease exchange failing one fails the round. */
 function roundExtras(
   input: OpenRedirectInput,
   lease: LiveSubmitNavWitness | null,
@@ -1093,8 +1095,22 @@ function roundExtras(
     !!a && before(e, a) && requestKey(e) !== null && requestKey(e) === requestKey(a)
   if (!retries.every(e => copyOf(e, v) || copyOf(e, extras[0])))
     return 'redirect_round_exchange_outside_arms'
+  // A hop's credential may move off its entry's (`who` reads credential presence too, so an anonymous hop riding a
+  // freshly minted cookie stops being credential-free) only on the entry's exact principal label and only by cookies its
+  // own arm's earlier lease hops minted, never onto a binding another principal's exchange in the round rides.
+  const label = (e: WitnessedWireExchange) => e.principal.trim()
+  const mintsOf = (a: WitnessedWireExchange, e: WitnessedWireExchange) =>
+    leased.flatMap(([b, p]) =>
+      b === a && label(p) === label(a) && before(a, p) && before(p, e) ? [p] : [],
+    )
+  const foreign = (a: WitnessedWireExchange, e: WitnessedWireExchange) =>
+    fingerprint(e) !== '' &&
+    [...held.values()].some(x => label(x) !== label(a) && fingerprint(x) === fingerprint(e))
   const ownHop = ([a, e]: readonly [WitnessedWireExchange, WitnessedWireExchange]) =>
-    held.get(id(e)) === e && who(e) === who(a) && fingerprint(e) === fingerprint(a) && before(a, e)
+    held.get(id(e)) === e &&
+    before(a, e) &&
+    ((who(e) === who(a) && fingerprint(e) === fingerprint(a)) ||
+      (label(e) === label(a) && !foreign(a, e) && leaseCookieRebind(a, e, mintsOf(a, e))))
   if (!leased.every(ownHop)) return 'redirect_round_exchange_outside_arms'
   return arms === 3 ? { extras, before, beforeLeg: order } : 'redirect_transcript_missing_arms'
 }
