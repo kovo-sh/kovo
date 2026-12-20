@@ -138,6 +138,8 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
       ...disposableLifecycleOf(lifecycle),
+      // Recon custody (`sendablePersonasOf`): an explore round sends only as the lane the boot crawls as.
+      ...(grant ? { custody: personaCustodyOf(grant) } : {}),
     }
   })
   // Summaries keep the prove host's (tenant, role) topology so prompts can attribute every persona.
