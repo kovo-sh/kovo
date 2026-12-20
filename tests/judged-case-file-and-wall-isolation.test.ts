@@ -230,6 +230,8 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     recordPolicyCorroboratedAssessment: (_: string, l: StoredVerificationLead) =>
       void recorded.push(l.id),
     findingsRepo: { listRunBrokerOriginRows: () => [] },
+    listEndpoints: () => [],
+    listProjectSpecsFull: () => [],
   }
   const flash = {
     id: 'flash',
@@ -241,7 +243,7 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
     enabled: true,
   } as unknown as ResolvedModelProfile
   const session = {
-    run: { id: runId },
+    run: { id: runId, projectId: 'p-wall', candidates: [], approved: [] },
     assignment: { id: 'w-tier2' },
     repoDir: dir,
     repoIntake: { kind: 'pinned', repo },

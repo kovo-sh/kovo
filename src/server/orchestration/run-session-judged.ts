@@ -51,7 +51,8 @@ import { parseKovoRunArgv, renderExploreRun } from '../engine/coding-swarm/kovo-
 import type { PostWorkerAdjudicator } from '../core/ports/post-worker-adjudicator.ts'
 import type { SwarmSandboxPort } from '../engine/coding-swarm/run-artifacts.ts'
 import type { SwarmLlmMessage, SwarmLlmToolDef } from '../engine/coding-swarm/swarm-llm-types.ts'
-import type { V9LiveMetrics } from '../engine/live-bootstrap.ts'
+import { bootstrapV9Routes, type V9LiveMetrics } from '../engine/live-bootstrap.ts'
+import type { GridRoute } from '../engine/proxy-grid.ts'
 import { assertRunLimit, checkRunLimit } from '../engine/live-egress.ts'
 import { createV9TurnDriver } from '../engine/live-turn-driver.ts'
 import { createWorkerShellPool } from '../engine/worker-shell-pool.ts'
@@ -224,16 +225,27 @@ type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
 function recordAbstentions(
   session: Tier2JudgedSession,
   summary: PassSummary,
+  denialCounts: ReadonlyMap<string, number>,
 ): Omit<PassSummary, 'abstentions'> {
   const { abstentions, ...counts } = summary
   for (const a of abstentions)
-    judgedEvent(
-      session,
-      TIER2_JUDGED_EVENT.leadAbstained,
-      'Tier 2 Judged lead abstained.',
-      abstainDetailOf(a),
-    )
+    judgedEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Tier 2 Judged lead abstained.', {
+      ...abstainDetailOf(a),
+      // An empty denial index is visible per lead (`null`: the lead's case file was never built).
+      observedDenialCount: denialCounts.get(a.lead.id) ?? null,
+    })
   return counts
+}
+
+/**
+ * The routes the denial index joins against, read at pass time: the session-open routes (Phase-0 catalogs) plus every
+ * route persisted since (live surface probing), deduplicated by `routeKey` with the session-open route kept.
+ */
+function judgedRoutesOf(session: Tier2JudgedSession): readonly GridRoute[] {
+  const byKey = new Map(session.routes.map(r => [r.routeKey, r]))
+  for (const r of bootstrapV9Routes(session.graph.storage, session.run))
+    if (!byKey.has(r.routeKey)) byKey.set(r.routeKey, r)
+  return [...byKey.values()]
 }
 
 const abstainDetailOf = ({ lead, assessment, reply }: LeadAbstention): Record<string, unknown> => ({
@@ -353,12 +365,16 @@ export function startTier2JudgedPass(
   const snapshots = leadSnapshotSource(session, leads)
   // Built once, on first use inside the pass (a store fault settles the pass `failed`), released at its end.
   let denialsOf: ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) | null = null
-  const observedDenialsOf = (lead: StoredVerificationLead): readonly ObservedDenialFact[] =>
-    (denialsOf ??= observedDenialIndexOf({
+  const denialCounts = new Map<string, number>()
+  const observedDenialsOf = (lead: StoredVerificationLead): readonly ObservedDenialFact[] => {
+    const facts = (denialsOf ??= observedDenialIndexOf({
       rows: session.graph.storage.findingsRepo.listRunBrokerOriginRows(session.run.id),
-      routes: session.routes,
+      routes: judgedRoutesOf(session),
       personas: session.personas,
     }))(lead)
+    denialCounts.set(lead.id, facts.length)
+    return facts
+  }
   const record = (
     lead: StoredVerificationLead,
     verdict: Parameters<typeof session.graph.storage.recordPolicyCorroboratedAssessment>[2],
@@ -399,12 +415,13 @@ export function startTier2JudgedPass(
       intakeHeadSha: intake.repo.intakeHeadSha,
       intakeStore: intake.repo.store,
       spendUsd: binding.spendUsd(),
+      observedDenialCount: [...denialCounts.values()].reduce((a, b) => a + b, 0),
       ciExitPolicy: 0,
     }
     switch (end.kind) {
       case 'settled':
         judgedEvent(session, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', {
-          ...recordAbstentions(session, end.summary),
+          ...recordAbstentions(session, end.summary, denialCounts),
           ...common,
         })
         break
@@ -417,14 +434,14 @@ export function startTier2JudgedPass(
       case 'lead_faulted':
         judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged lead settlement failed.', {
           errorName: 'Tier2JudgedLeadFault',
-          ...recordAbstentions(session, end.summary),
+          ...recordAbstentions(session, end.summary, denialCounts),
           ...common,
         })
         break
       case 'wall_exhausted':
         judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass hit its wall budget.', {
           errorName: 'Tier2JudgedWallBudgetExhausted',
-          ...recordAbstentions(session, end.summary),
+          ...recordAbstentions(session, end.summary, denialCounts),
           ...common,
         })
         break

@@ -384,9 +384,11 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     }),
     recordPolicyCorroboratedAssessment: () => undefined,
     findingsRepo: { listRunBrokerOriginRows: () => [] },
+    listEndpoints: () => [],
+    listProjectSpecsFull: () => [],
   }
   const session = {
-    run: { id: 'run-j' },
+    run: { id: 'run-j', projectId: 'p-j', candidates: [], approved: [] },
     assignment: { id: 'w-tier2' },
     repoDir: dir,
     repoIntake: { kind: 'pinned', repo },
