@@ -2,7 +2,7 @@
  * `scripts/proof-gt-replay.mts` exit vocabulary, declared apart from the replay so a caller that grades the replay's
  * exit imports only this declaration, never the replay's kernel import graph (worker -> cassette -> kernel sources).
  *
- * 0 ok, 1 `--fail-on-fp` / `--fail-on-accounting-broken` gate failure, 2 the replayed tree's own kernel threw on a
+ * 0 ok, 1 gate failure (`--fail-on-fp`, or broken pair accounting, which fails with no opt-in flag), 2 the replayed tree's own kernel threw on a
  * well-formed cassette (a verdict on that tree), 64 usage, 75 host fault (no verdict on the tree).
  */
 import { gateExits, INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'

@@ -24,8 +24,8 @@
  * `Date` headers) heads the live doc, with a STALE banner past `--max-age-hours` (default 6) or when undatable.
  *
  * Exits (PROOF_GT_REPLAY_EXITS in lib/proof-gt-replay-exits.mts, imported by every caller that grades a tree with this replay): 0 ok, 1 when
- * `--fail-on-fp` and the gate fails (a decoy confirms or is not explicitly rejected) or when
- * `--fail-on-accounting-broken` and `accountingHealth` is broken, 2 when the replayed tree's own kernel throws on a
+ * `--fail-on-fp` and the gate fails (a decoy confirms or is not explicitly rejected) and, with no flag, whenever
+ * `accountingHealth` is broken (ACCOUNTING_BROKEN), 2 when the replayed tree's own kernel throws on a
  * well-formed cassette (ProofGtKernelThrew: a verdict on that tree), 64 usage, 75 host fault (an unreadable /
  * malformed bundle, a replay process lost or OOM-killed, an unwritable output): no verdict on the tree.
  */
@@ -70,7 +70,7 @@ import { ProofGtKernelThrew, replayCassettesParallel } from './lib/proof-gt-repl
 
 const USAGE =
   'Usage: node scripts/proof-gt-replay.mts [--cassettes <path>] [--baseline <prev.json>] [--bucket <reason>] ' +
-  '[--apps <a,b>] [--target <bucket-or-app>] [--summary] [--jobs <n>] [--fail-on-fp] [--fail-on-accounting-broken] [--json <out.json>] ' +
+  '[--apps <a,b>] [--target <bucket-or-app>] [--summary] [--jobs <n>] [--fail-on-fp] [--json <out.json>] ' +
   '[--write-live-md <path>] [--max-age-hours <h>]'
 
 class UsageError extends Error {}
@@ -430,7 +430,6 @@ function parseCliArgs() {
         summary: { type: 'boolean' },
         jobs: { type: 'string' },
         'fail-on-fp': { type: 'boolean' },
-        'fail-on-accounting-broken': { type: 'boolean' },
         'max-age-hours': { type: 'string' },
         json: { type: 'string' },
         'write-live-md': { type: 'string' },
@@ -504,7 +503,8 @@ async function main(): Promise<number> {
     )
     return 1
   }
-  if (values['fail-on-accounting-broken'] && report.accountingHealth.status !== 'ok') {
+  // Broken accounting is never opt-in: no fpP0 is trustworthy when no finding joins any decoy, so every caller is refused.
+  if (report.accountingHealth.status !== 'ok') {
     process.stderr.write(`proof-gt-replay: ${accountingBrokenText(report)}\n`)
     return 1
   }

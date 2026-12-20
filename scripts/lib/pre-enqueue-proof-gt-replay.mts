@@ -7,7 +7,7 @@
  *
  * - non-kernel diff: nothing runs, no line.
  * - bundle present: the replay's exit is graded through its own declared vocabulary (PROOF_GT_REPLAY_EXITS in
- *   scripts/lib/proof-gt-replay-exits.mts): exit 0 passes; exit 1 (`--fail-on-fp` / broken accounting) and exit 2 (the merged
+ *   scripts/lib/proof-gt-replay-exits.mts): exit 0 passes; exit 1 (`--fail-on-fp` / broken accounting, unconditional) and exit 2 (the merged
  *   tree's own kernel threw on a cassette) fail closed `proof-gt-replay`. Any other end names no verdict (its declared
  *   usage / host-fault exits 64 / 75, OOM, spawn error, ENOBUFS, kill signal, timeout, exit 76 / 126 / 127, a base
  *   grader that cannot be materialized): it is `inconclusive` via the shared syncGateVerdict (merge-infra-verdict.mts),
