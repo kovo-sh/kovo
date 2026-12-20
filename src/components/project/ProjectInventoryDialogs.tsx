@@ -21,7 +21,10 @@ type InventoryAction = ReturnType<typeof useAction>
 type InventoryAsset = ProjectLoaderData['assets'][number]
 
 /** Edit-host payload: `thirdParty` rides only when the operator changed it, so a no-op/label save never pins a discovery row. */
-function editHostPatch(target: { thirdParty?: boolean }, edit: { origin: string; source: string; thirdParty: boolean }) {
+function editHostPatch(
+  target: { thirdParty?: boolean },
+  edit: { origin: string; source: string; thirdParty: boolean },
+) {
   return {
     origin: edit.origin.trim(),
     source: edit.source.trim() || 'Manual entry',
@@ -30,7 +33,13 @@ function editHostPatch(target: { thirdParty?: boolean }, edit: { origin: string;
 }
 
 /** Add-host form: owns the candidate host fields, which only this dialog reads. */
-export function AddHostDialog({ project, addHostOpen, setAddHostOpen, inventoryAction, setNotice }: {
+export function AddHostDialog({
+  project,
+  addHostOpen,
+  setAddHostOpen,
+  inventoryAction,
+  setNotice,
+}: {
   project: ProjectLoaderData['project']
   addHostOpen: boolean
   setAddHostOpen: (open: boolean) => void
@@ -68,18 +77,27 @@ export function AddHostDialog({ project, addHostOpen, setAddHostOpen, inventoryA
           className="flex min-h-0 flex-1 flex-col"
           onSubmit={event => {
             event.preventDefault()
-            void inventoryAction.submit(() => addProjectAsset({ data: {
-              requestId: crypto.randomUUID(),
-              projectId: project.id,
-              origin: candidateOrigin,
-              source: candidateSource.trim() || 'Manual entry',
-              thirdParty: candidateThirdParty,
-              includeSubdomains: project.environment === 'public' && !candidateThirdParty && candidateIncludeSubdomains,
-            } }), () => {
-              resetAddHostForm()
-              setAddHostOpen(false)
-              setNotice('Added host to project inventory.')
-            })
+            void inventoryAction.submit(
+              () =>
+                addProjectAsset({
+                  data: {
+                    requestId: crypto.randomUUID(),
+                    projectId: project.id,
+                    origin: candidateOrigin,
+                    source: candidateSource.trim() || 'Manual entry',
+                    thirdParty: candidateThirdParty,
+                    includeSubdomains:
+                      project.environment === 'public' &&
+                      !candidateThirdParty &&
+                      candidateIncludeSubdomains,
+                  },
+                }),
+              () => {
+                resetAddHostForm()
+                setAddHostOpen(false)
+                setNotice('Added host to project inventory.')
+              },
+            )
           }}
         >
           <DialogHeader className="flex-row items-center justify-between gap-2.5 border-b border-line bg-raise px-4 py-2.5">
@@ -152,7 +170,8 @@ export function AddHostDialog({ project, addHostOpen, setAddHostOpen, inventoryA
                   className="text-[11.5px] text-fg-subtle"
                   title="Uses passive Certificate Transparency logs and live DNS during initial discovery"
                 >
-                  Automatically discovers first-party subdomains before scanning. Third-party hosted services stay unchecked until you explicitly approve them.
+                  Automatically discovers first-party subdomains before scanning. Third-party hosted
+                  services stay unchecked until you explicitly approve them.
                 </span>
               </div>
             )}
@@ -217,17 +236,25 @@ export function EditHostDialog({
             onSubmit={event => {
               event.preventDefault()
               const target = assetToEdit
-              void inventoryAction.submit(() => updateProjectAssetAction({
-                data: {
-                  requestId: crypto.randomUUID(),
-                  projectId: project.id,
-                  assetId: target.id,
-                  ...editHostPatch(target, { origin: editOrigin, source: editSource, thirdParty: editThirdParty }),
+              void inventoryAction.submit(
+                () =>
+                  updateProjectAssetAction({
+                    data: {
+                      requestId: crypto.randomUUID(),
+                      projectId: project.id,
+                      assetId: target.id,
+                      ...editHostPatch(target, {
+                        origin: editOrigin,
+                        source: editSource,
+                        thirdParty: editThirdParty,
+                      }),
+                    },
+                  }),
+                updated => {
+                  setAssetToEdit(null)
+                  setNotice(`Updated host ${safeHost(updated.origin) || updated.origin}.`)
                 },
-              }), updated => {
-                setAssetToEdit(null)
-                setNotice(`Updated host ${safeHost(updated.origin) || updated.origin}.`)
-              })
+              )
             }}
           >
             <DialogHeader className="flex-row items-center justify-between gap-2.5 border-b border-line bg-raise px-4 py-2.5">
@@ -304,7 +331,13 @@ export function EditHostDialog({
   )
 }
 
-export function DeleteHostDialog({ assetToDelete, setAssetToDelete, onDeleteAsset, inventoryAction, setNotice }: {
+export function DeleteHostDialog({
+  assetToDelete,
+  setAssetToDelete,
+  onDeleteAsset,
+  inventoryAction,
+  setNotice,
+}: {
   assetToDelete: InventoryAsset | null
   setAssetToDelete: (asset: InventoryAsset | null) => void
   onDeleteAsset: (assetId: string) => Promise<unknown>
@@ -344,7 +377,12 @@ export function DeleteHostDialog({ assetToDelete, setAssetToDelete, onDeleteAsse
             </DialogHeader>
             <DialogBody className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
               <DialogDescription className="text-[12.5px] leading-5 text-fg-muted">
-                Remove <strong className="font-mono font-semibold text-fg">{safeHost(assetToDelete.origin)}</strong> from this project&apos;s inventory and default scan scope? Existing runs keep their historical records.
+                Remove{' '}
+                <strong className="font-mono font-semibold text-fg">
+                  {safeHost(assetToDelete.origin)}
+                </strong>{' '}
+                from this project&apos;s inventory and default scan scope? Existing runs keep their
+                historical records.
               </DialogDescription>
               <FormError error={inventoryAction.error} />
             </DialogBody>
@@ -364,10 +402,13 @@ export function DeleteHostDialog({ assetToDelete, setAssetToDelete, onDeleteAsse
                 disabled={inventoryAction.pending}
                 onClick={() => {
                   const target = assetToDelete
-                  void inventoryAction.submit(() => onDeleteAsset(target.id), () => {
-                    setAssetToDelete(null)
-                    setNotice(`Removed ${safeHost(target.origin)} from project inventory.`)
-                  })
+                  void inventoryAction.submit(
+                    () => onDeleteAsset(target.id),
+                    () => {
+                      setAssetToDelete(null)
+                      setNotice(`Removed ${safeHost(target.origin)} from project inventory.`)
+                    },
+                  )
                 }}
               >
                 <Icon name="trash" size={13} />
@@ -411,7 +452,9 @@ export function BulkDeleteHostsDialog({
         <DialogHeader className="flex-row items-center justify-between gap-2.5 border-b border-line bg-raise px-4 py-2.5">
           <DialogTitle className="inline-flex items-center gap-2 text-[13px] font-semibold text-fg">
             <Icon name="trash" size={15} className="text-danger" />
-            <span>Remove {selectedCount} {selectedCount === 1 ? 'host' : 'hosts'}</span>
+            <span>
+              Remove {selectedCount} {selectedCount === 1 ? 'host' : 'hosts'}
+            </span>
           </DialogTitle>
           <Button
             type="button"
@@ -427,14 +470,23 @@ export function BulkDeleteHostsDialog({
         </DialogHeader>
         <DialogBody className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
           <DialogDescription className="text-[12.5px] leading-5 text-fg-muted">
-            Remove <strong className="font-semibold text-fg">{selectedCount} {selectedCount === 1 ? 'host' : 'hosts'}</strong> from this project&apos;s inventory and default scan scope? Existing runs keep their historical records.
+            Remove{' '}
+            <strong className="font-semibold text-fg">
+              {selectedCount} {selectedCount === 1 ? 'host' : 'hosts'}
+            </strong>{' '}
+            from this project&apos;s inventory and default scan scope? Existing runs keep their
+            historical records.
           </DialogDescription>
           <ul className="m-0 list-disc space-y-0.5 pl-4 font-mono text-[12px] text-fg-muted">
             {selectedAssets.slice(0, 5).map(asset => (
-              <li key={asset.id} className="truncate">{safeHost(asset.origin)}</li>
+              <li key={asset.id} className="truncate">
+                {safeHost(asset.origin)}
+              </li>
             ))}
             {selectedAssets.length > 5 && (
-              <li className="list-none font-sans text-fg-subtle">+{selectedAssets.length - 5} more</li>
+              <li className="list-none font-sans text-fg-subtle">
+                +{selectedAssets.length - 5} more
+              </li>
             )}
           </ul>
           <FormError error={inventoryAction.error} />
@@ -457,7 +509,9 @@ export function BulkDeleteHostsDialog({
             onClick={handleBulkRemove}
           >
             <Icon name="trash" size={13} />
-            {inventoryAction.pending ? 'Removing…' : `Remove ${selectedCount} ${selectedCount === 1 ? 'host' : 'hosts'}`}
+            {inventoryAction.pending
+              ? 'Removing…'
+              : `Remove ${selectedCount} ${selectedCount === 1 ? 'host' : 'hosts'}`}
           </Button>
         </DialogFooter>
       </DialogContent>
