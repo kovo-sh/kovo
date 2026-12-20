@@ -25,6 +25,7 @@ import {
 import { objectBindingKey, victimPrivateObjectHandle } from '../support/entity-handle.ts'
 import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
 import { responseTextOf } from '../support/object-binding-types.ts'
+import { plantedReadBinding, type PlantedReadInput } from './tenancy-created-id-planted-read.ts'
 import {
   formWriteLeg,
   type CreatedBinding,
@@ -457,12 +458,14 @@ export function createdObjectBinding(
       return null
     case 'unbound': {
       const e = echoedCreateBinding(graph, mintKey, w)
+      const ports = (pk: string) => swapPorts(graph, w.victimCanary, pk)
       const other =
         (e && { ...e, collection: false }) ??
         (peer
           ? null
           : (htmlSeedPathBinding(graph, mintKey, w) ??
-            htmlSeedReadBinding(graph, mintKey, w, pk => swapPorts(graph, w.victimCanary, pk)) ??
+            htmlSeedReadBinding(graph, mintKey, w, ports) ??
+            plantedReadBinding(graph, mintKey, w, ports) ??
             collectionPageBinding(graph, mintKey, w)))
       return other && { ...other, formWrite: null }
     }
@@ -582,7 +585,7 @@ function formWriteBinding(
     : UNBOUND
 }
 /** The `tenancy_canary` input fields the W10 created-object binding reads (the raw transcript plus the PRG run). */
-type CreatedBindingInput = PrgBindingInput & PrgRunInput
+type CreatedBindingInput = PrgBindingInput & PlantedReadInput
 
 /** The k2 PRG run's sealed-transcript port over this oracle's own primitives (`tenancy-location-id.ts`). */
 const PRG_SEAL = { sealFactTranscript, factPrincipalKey, sealedAddressRequest }

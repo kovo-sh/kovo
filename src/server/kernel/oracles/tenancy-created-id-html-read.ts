@@ -18,7 +18,7 @@ import {
   exchangeNamesCreatedLocation,
 } from '../support/typed-outcome.ts'
 import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
-import { factPathSwap, readdressed } from '../support/object-binding-path-swap.ts'
+import { factPathSwap, readdressed, swapSightKey } from '../support/object-binding-path-swap.ts'
 import { responseLeaf } from './tenancy-context-swap.ts'
 import { tenantRefSegmentsMatch } from '../support/tenancy-context-helpers.ts'
 import {
@@ -344,7 +344,7 @@ type OwnerReadback = { readonly f: FactExchange; readonly segs: string[] }
  * carries `c` ({@link responseCarries}) that its request does not reflect. The one predicate for both an owner readback
  * ({@link ownerReads}) and the read that consumes a flash slot ({@link flashSlot}), so the consumer is never laxer.
  */
-const rendersCanary = (f: FactExchange, c: string): boolean =>
+export const rendersCanary = (f: FactExchange, c: string): boolean =>
   f.isReadOperation &&
   isSubstantiveSuccess(f) &&
   free(f.pathAndQuery.split('?')[0]!, '%#') &&
@@ -602,7 +602,7 @@ export function htmlSeedReadBinding(
     if (
       sw.kind === 'equivalent' &&
       sw.idIdx === obj.idx &&
-      !foreignSighting(graph, mf, pf, obj.id, sw.witnesses)
+      !foreignSighting(graph, mf, pf, swapSightKey(f, pf, obj.id), sw.witnesses)
     )
       return { id: obj.id, holds: () => false, collection: false }
   }

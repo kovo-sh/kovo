@@ -495,3 +495,18 @@ export function readdressed<R extends { readonly pathAndQuery: string }>(
   const path = parts.map((s, i) => (s ? prb[parts.slice(0, i).filter(Boolean).length]! : s))
   return { ...r, pathAndQuery: path.join('/') + raw.slice(at) }
 }
+
+/**
+ * G6: the sighting key of a swap's object `pk`. On the exact-target branch (the anchor and the probe share one
+ * query- and fragment-free path naming `pk` as ONE whole segment) it is the owner's raw object path up to `pk` minus
+ * its leading `/` (`<t>/<c>/review/1`: an absolute URL's authority never borders it), so another tenant's own child of
+ * the same small pk under its own path never vetoes; else the bare `pk`.
+ */
+export function swapSightKey(anchor: QueryPkFact, probe: QueryPkFact, pk: string): string {
+  const [a, b] = [plainSegments(anchor.pathAndQuery), plainSegments(probe.pathAndQuery)]
+  const raw = probe.pathAndQuery.split('/')
+  const at = raw.indexOf(pk)
+  return a && b && sameSegments(a, b) && at > 0 && raw.lastIndexOf(pk) === at
+    ? raw.slice(1, at + 1).join('/')
+    : pk
+}
