@@ -143,7 +143,8 @@ test('credential headers and bearer / cookie / JWT secrets leave the capsule; eq
     b!.requestHeaders!.authorization,
     'distinct credentials stay distinct',
   )
-  assert.ok(a!.requestHeaders!.cookie!.startsWith('kis-fp:'))
+  // A credential `Cookie` keeps its pair names (guest-jar custody reads them) and fingerprints each value.
+  assert.match(a!.requestHeaders!.cookie!, /^sid=kis-fp-[0-9a-f]{16}$/)
   assert.equal(
     b!.requestHeaders!.accept,
     'application/json',
