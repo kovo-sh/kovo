@@ -20,21 +20,16 @@ import {
   isCutoverStream,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
+import { deliverableCheckSection } from './deliverable-check-carry.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { liveDispatchBriefs, type ProcessRow } from './merge-train-dispatch-owners.mts'
 import { git } from './merge-train-orphan-lock.mts'
 
 type Say = (line: string) => void
-const SECTION_END_RE = /^#{1,2}\s/
 
-/** The raw `## Deliverable Check` section of a brief whose block parses `present` (heading .. next h1/h2), or null. */
+/** The raw `## Deliverable Check` section of a brief whose block parses `present`, or null. */
 function deliverableSection(brief: string): string | null {
-  if (parseDeliverableCheck(brief).kind !== 'present') return null
-  const lines = brief.split(/\r?\n/)
-  const head = lines.findIndex(l => l.trim() === DELIVERABLE_CHECK_HEADING)
-  const rest = lines.slice(head + 1)
-  const end = rest.findIndex(l => SECTION_END_RE.test(l))
-  return [lines[head], ...(end < 0 ? rest : rest.slice(0, end))].join('\n').trimEnd()
+  return parseDeliverableCheck(brief).kind === 'present' ? deliverableCheckSection(brief) : null
 }
 
 /** Paths `sha` changed against its fork point with main, split by `--diff-filter` (null: unreadable). */
