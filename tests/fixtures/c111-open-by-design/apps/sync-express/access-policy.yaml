@@ -1,0 +1,7 @@
+# Declared access policy for the sync service.
+operations:
+  - route: GET /api/tenants/:tenantId/sync/runs
+    audience: same_tenant
+  - route: POST /api/tenants/:tenantId/sync/catch-up
+    requires: admin
+    audience: same_tenant

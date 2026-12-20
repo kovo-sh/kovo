@@ -97,6 +97,12 @@ tests, comments, docs, or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED requires p
       policy/scope/middleware governing that resource, denies (401/403/404) OR filters/scopes out those records for
       this actor class, AND this handler exposes or mutates them without an active runtime grant matching this
       recorded exchange.
+Both (a) and (b) also require impact on the branch this exchange actually executed (the branch its method, path,
+query and body select): that branch changes state, or its response exposes records or fields the restriction
+withholds that are tenant-private or restricted (another principal's data, PII, secrets, restricted attributes). A
+guard that runs only on another branch or route does not restrict this branch. An operational status or health
+value (e.g. a running/idle flag) or a lookup branch returning only non-sensitive identifiers or metadata has no such
+impact: INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted.
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. Omitting a guard (e.g. permitAll or null permission), a test

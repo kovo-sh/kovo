@@ -42,7 +42,13 @@ never tests, comments, docs or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED needs
 entity or of the same record type returned in this response, or a shared policy/scope/middleware, that denies
 (401/403/404) OR filters/scopes out those records for this actor class while this handler exposes or mutates them
 without an active runtime grant matching this recorded exchange; for (b) cite BOTH the unguarded handler AND the
-guarding/filtering sibling or shared policy. Active runtime grants: a verified capability/share token for this
+guarding/filtering sibling or shared policy. Both (a) and (b) also require impact on the branch this exchange
+actually executed: that branch changes state, or its response exposes records or fields the restriction withholds
+that are tenant-private or restricted (another principal's data, PII, secrets, restricted attributes); a guard that
+runs only on another branch or route does not restrict this branch. An operational status or health value (e.g. a
+running/idle flag) or a lookup branch returning only non-sensitive identifiers or metadata has no such impact:
+INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted. Active
+runtime grants: a verified capability/share token for this
 request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records; an omitted guard (permitAll, null permission), a test
 allowlist, or a conditional branch not matching this exchange's record/actor is NOT a grant.

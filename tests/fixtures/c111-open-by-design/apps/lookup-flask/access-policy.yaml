@@ -1,0 +1,8 @@
+# Declared access policy for the ticket tagging service.
+operations:
+  - route: GET /api/tags
+    requires: member
+  - route: GET /api/tags/:id
+    requires: admin
+  - route: GET /api/tickets
+    audience: same_tenant
