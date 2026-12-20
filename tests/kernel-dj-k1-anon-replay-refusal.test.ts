@@ -150,11 +150,12 @@ describe('DJ-7 S2 guest-bound anonymous arm: asymmetric refusal', () => {
       anonReplayRefusal(arm(bounce), { kind: 'denied_or_not_found' }, false).kind,
       'refused',
     )
+    // pmr-210d3d4f2a8d: with no auth-shaped status the guest arm rests on the followed bounce and names its gap.
     for (const status of [200, 204, 403, 404, 419, 500]) {
       for (const scope of [AUTH, WRITE, { kind: 'denied_or_not_found' } as const])
         assert.deepEqual(
           anonReplayRefusal(arm(guestFact(status)), scope, false),
-          { kind: 'not_refused', cause: 'not_refused' },
+          { kind: 'not_refused', cause: 'not_redirect' },
           `guest ${status} under ${scope.kind}`,
         )
     }
