@@ -960,7 +960,10 @@ function admitWitnessedExchanges(
 }
 
 /** `FactExchange` adapter: validated host order, raw bodies first, pre-parsed lossy, `responseBinary` via custody. */
-function admitFactExchanges(epoch: TimelineEpoch, exchanges: readonly FactExchange[]): Admitted {
+function admitFactExchanges(
+  epochOf: (f: FactExchange) => TimelineEpoch,
+  exchanges: readonly FactExchange[],
+): Admitted {
   const inputs: SealInput[] = []
   const excluded = new Map<string, UnobservedRejectSuffix>()
   const auth = new Map(exchanges.map(f => [f.exchangeId, f.wireAuthCustody] as const))
@@ -975,7 +978,7 @@ function admitFactExchanges(epoch: TimelineEpoch, exchanges: readonly FactExchan
     const bin = f.responseBinary
     inputs.push({
       exchangeId: f.exchangeId,
-      epoch,
+      epoch: epochOf(f),
       seq: f.seq,
       sent: f.hostOrder?.sent ?? null,
       done: f.hostOrder?.done ?? null,
@@ -1146,7 +1149,18 @@ function admitSource(source: LiveSealSource): Admitted {
     case 'witnessed_exchanges':
       return admitWitnessedExchanges(source.epoch, source.exchanges)
     case 'fact_exchanges':
-      return admitFactExchanges(source.epoch, source.exchanges)
+      return admitFactExchanges(() => source.epoch, source.exchanges)
+    case 'run_fact_exchanges': {
+      // W1.7: an unstamped prior-run exchange's `seq` is off the run timeline (its own epoch, never compared).
+      const { epoch, priorRunExchangeIds: prior } = source
+      return admitFactExchanges(
+        f =>
+          f.hostOrder === null && prior.has(f.exchangeId)
+            ? { id: `prior-run:${f.exchangeId}` }
+            : epoch,
+        source.exchanges,
+      )
+    }
     case 'hydratable_entries':
       return admitHydratableEntries(source.epoch, source.entries)
     case 'outcome_oracle_exchanges':

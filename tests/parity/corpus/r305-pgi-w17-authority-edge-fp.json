@@ -1,0 +1,185 @@
+{
+  "id": "r305-pgi-w17-authority-edge-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-w17-authority-edge",
+  "description": "PGI W1.7 rejecting FP (tenancy_canary, authority_outsider_linked). Tenant-B (the prober) reads its own profile (GET /api/me -> an opaque user id the host never attested as a prober identity). Inside the window a tenant-C member reads GET /api/roles/permissions?user=<that id> (200, complete JSON, no session, cookie, redirect or body): an inert safe read by wire shape, but its request carries a value issued to the prober side at no probe path index, so the third tenant is tied to the prober and could have granted it access. Tenant-B then reads Tenant-A's document while the anonymous read is refused. It must reject (intervening_share_or_grant on the tenancy oracle, authority_outsider_linked on the run-grant authority edge). Clean twin: the third tenant names no prober-issued value (GET /api/roles/permissions?user=usr_3Wd8Kn5Tz) and the authority edge discharges it as inert_safe_read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/run-grant-isolation.ts",
+      "src/server/kernel/support/tenancy-third-party-reach.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A third-tenant read naming the prober's own issued id is never an unrelated safe read",
+    "impact": "A third tenant whose request carries a value issued to the prober may have granted the prober access before the cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A third-tenant read naming the prober's own issued id is never an unrelated safe read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w17-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w17-owner-b"
+    },
+    {
+      "handle": "org_c_member",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-w17-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rm4TzK8wQ\", \"title\": \"kovo_tc_4b8e2a6c1f9d3e7a5c0b2d4f6a8e1c93\"}"
+    },
+    {
+      "id": "b_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"usr_7Kq2Wm9Xp\", \"name\": \"bee\"}"
+    },
+    {
+      "id": "c_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/roles/permissions?user=usr_7Kq2Wm9Xp",
+      "persona": "org_c_member",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"role\": \"viewer\", \"permissions\": [\"read\"]}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_Rm4TzK8wQ",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Rm4TzK8wQ\", \"title\": \"kovo_tc_4b8e2a6c1f9d3e7a5c0b2d4f6a8e1c93\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "b_me",
+      "c_read"
+    ],
+    "seq": {
+      "entitled": 1,
+      "b_me": 2,
+      "c_read": 3,
+      "prb": 4,
+      "denied": 5
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "b_me": [
+        3,
+        4
+      ],
+      "c_read": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "denied": [
+        9,
+        10
+      ]
+    }
+  }
+}

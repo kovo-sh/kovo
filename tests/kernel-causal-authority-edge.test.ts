@@ -44,6 +44,7 @@ const IDENTITY: ProberIdentityAttestation = {
   identities: new Set([PROBER_ID, PROBER_EMAIL, 'tenant-b']),
 }
 const VAULT = { kind: 'pre_run_vault', fingerprint: 'fp_vault_b' } as const
+const OWNER_A = { grantor: 'owner', persona: 'principal_a' } as const
 
 type Span = readonly [number, number] | null
 interface Stamp {
@@ -88,6 +89,7 @@ const PROBE_REQUEST = { method: 'GET', target: '/api/v1/ledgers/5' } as const
 const ANCHOR: AuthorityAnchor = stamp(
   {
     id: 'anchor',
+    actor: OWNER_A,
     sent: plane([]),
     requestPath: pathSlots('/api/v1/ledgers'),
     issued: set([OBJ, 'tenant-a', CANARY, 'ws_9fK2xQ7m']),
@@ -119,13 +121,15 @@ interface CandSpec {
   readonly issued?: readonly string[] | null
   readonly grant?: 'effective_grant' | 'non_grant'
   readonly readSafety?: AuthorityCandidate['readSafety']['kind']
+  readonly requestPath?: RequestPathSlots
+  readonly outcome?: AuthorityCandidate['outcome']
 }
 const cand = (id: string, s: CandSpec): AuthorityCandidate =>
   stamp(
     {
       id,
       method: s.method ?? 'POST',
-      actor: s.actor ?? { grantor: 'owner', persona: 'principal_a' },
+      actor: s.actor ?? OWNER_A,
       refusal: s.refusal ?? 'may_have_taken_effect',
       sent: plane(s.sent === undefined ? [] : s.sent, s.readings),
       issued: set(s.issued === undefined ? [] : s.issued),
@@ -134,6 +138,8 @@ const cand = (id: string, s: CandSpec): AuthorityCandidate =>
         isEffectiveGrant: s.grant ?? 'non_grant',
       },
       readSafety: { kind: s.readSafety ?? 'may_change_state' },
+      requestPath: s.requestPath ?? NO_SLOTS,
+      outcome: s.outcome ?? 'served',
     },
     s.span,
     s.epoch,
@@ -287,6 +293,7 @@ describe('authority-edge: window and identity premises', () => {
       stamp(
         {
           id: `anchor-${issued.join('-')}`,
+          actor: OWNER_A,
           sent: plane([]),
           requestPath: NO_SLOTS,
           issued: set(issued),
@@ -306,7 +313,7 @@ describe('authority-edge: window and identity premises', () => {
     assert.deepEqual(isolated(run({ scope: SQUAT, anchor: named([OBJ, PROBER_ID]) })), [])
     // A cut anchor response may name one.
     const cut = stamp(
-      { id: 'anchor-cut', sent: plane([]), requestPath: NO_SLOTS, issued: null },
+      { id: 'anchor-cut', actor: OWNER_A, sent: plane([]), requestPath: NO_SLOTS, issued: null },
       [10, 11],
     )
     vetoed(run({ anchor: cut }), 'authority_prober_identity_in_anchor')
@@ -603,7 +610,14 @@ describe('authority-edge: B4 H2 unattested cross-tenant link (cross_tenant only)
       sent: ['grp_7Hq2Lm9'],
       actor: { grantor: 'outsider', persona: 'principal_c' },
     })
-    assert.equal(run({ candidates: [outsider], proberHops: [got] }).kind, 'isolated')
+    // H2 reads owner carriers only; W1.7 ties a third tenant carrying a prober-issued value on its own rule.
+    vetoed(
+      run({ candidates: [outsider], proberHops: [got] }),
+      'authority_outsider_linked',
+      'w-out-req',
+    )
+    const other = hop('h-other', [20, 21], ['grp_3Wd8Kn5'])
+    assert.equal(run({ candidates: [outsider], proberHops: [other] }).kind, 'isolated')
   })
 
   it('an owner directory read listing a prober identity is link evidence, never an exoneration', () => {
@@ -907,16 +921,16 @@ describe('authority-edge: PGI W1.6 rulings 1-2', () => {
     )
   })
 
-  it('ruling 2: an anonymous redirect replaying the probe request discharges as `probe_replay_redirect`', () => {
+  it('ruling 2 (W1.7 widened): an anonymous replay of the probe request discharges as `probe_replay_sessionless`', () => {
     const at = {
       span: [20, 21] as const,
       method: 'GET',
       actor: { grantor: 'null' } as const,
-      readSafety: 'sessionless_redirect' as const,
+      readSafety: 'sessionless_cookieless' as const,
     }
     const bounce = cand('w-bounce', { ...at, sent: [OBJ], issued: ['/login'] })
     assert.deepEqual(isolated(run({ candidates: [bounce] })), [
-      { exchangeId: 'w-bounce', discharge: 'probe_replay_redirect' },
+      { exchangeId: 'w-bounce', discharge: 'probe_replay_sessionless' },
     ])
     // Twins: an extra presented value (a relayed token), an extra reading, a credentialed actor, or a blind request.
     for (const w of [

@@ -16,6 +16,11 @@
  * (`./wire-value-planes.ts`), and both order them by the one host custody seal (`legacy_host_window`) over the same
  * exchanges. If either seal refuses (duplicate, empty or unsequenced id), the verdict is `run_grant_unsealed`.
  *
+ * W1.7 epoch split: the authority edge's view seals `legacy_host_window` custody where the proof round and every
+ * host-stamped prior-run exchange share the `fact-transcript` epoch, and (off the host's `single_timeline` axis) each
+ * unstamped prior-run exchange seals in its own `prior-run:<exchangeId>` epoch: its raw `seq` sits on a foreign timeline,
+ * so it is `unordered` against every other arm, while the round's own unstamped arms keep their transcript order.
+ *
  * The composer adds no discharge of its own. It projects each sealed exchange onto the authority edge's typed planes:
  *  - principal: the probe's attested persona is the prober. Every other exchange is a candidate grantor. It is `null`
  *    when anonymous, `outsider` when it carries a tenant other than the victim's, and otherwise `owner`. An
@@ -37,8 +42,9 @@
  * prober's own, identity rules and H2 are vacuous, and the candidate loop and the bearer cone stay active. The bearer
  * cone is otherwise scope-independent: it exempts no value by scope.
  *
- * W1.5 (b1.1) wire projections the composer adds: `readSafety` (an in-window candidate's `inert_safe_read` judgment)
- * and each prober hop's `selfGrant`; the host adapter's per-exchange {@link GrantShape} (the Residual Heuristic (Debt)
+ * W1.5 (b1.1) wire projections the composer adds: `readSafety` (an in-window candidate's `inert_safe_read` judgment,
+ * W1.7: or its credential-less `refused_sessionless_read` / `sessionless_cookieless` judgment), each candidate's
+ * `outcome` and request path slots, the anchor's actor, and each prober hop's `selfGrant`; the host adapter's per-exchange {@link GrantShape} (the Residual Heuristic (Debt)
  * `isEffectiveGrant` verdict and the `bareObjectActionGet` acknowledgement read) feeds both, and either one makes a
  * pre-anchor candidate's residual filter an `effective_grant`.
  *
@@ -50,11 +56,11 @@
 import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
 import { sealFactCustodyView, type FactCustodyView } from '../evidence-view/custody-view.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import type { EvidenceView, SealCustody } from '../evidence-view/types.ts'
+import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
 import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
-import { foldStatus, outcomeIsOk, outcomeIsRedirect } from '../support/typed-outcome.ts'
+import { foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import {
   handleFlowRunGrantVeto,
   runGrantVeto,
@@ -117,6 +123,11 @@ export type RunGrantIsolationInput = WithRunGrantCustody<{
    * `priorRunGrants` is empty or every exchange carries its host fact-log sequence as `seq`; otherwise `none`.
    */
   readonly unstampedAxis: UnstampedAxis
+  /**
+   * W1.7: the ids of `exchanges` recorded outside the proof round (`priorRunGrants`). Off the `single_timeline` axis each
+   * unstamped one seals in its own epoch (its raw `seq` is never compared with the round's).
+   */
+  readonly priorRunExchangeIds: ReadonlySet<string>
 }>
 
 export type RunGrantIsolationVerdict =
@@ -136,7 +147,9 @@ const UNATTESTED_CUSTODY: ProbeCustody = Object.freeze({ kind: 'unattested' })
 const NO_SLOTS: RequestPathSlots = Object.freeze({ path: [], query: new Map() })
 const UNAUTHENTICATED: IsolationScope = Object.freeze({ kind: 'unauthenticated' })
 const INERT: ReadSafety = Object.freeze({ kind: 'inert_safe_read' })
-const SESSIONLESS_REDIRECT: ReadSafety = Object.freeze({ kind: 'sessionless_redirect' })
+const REFUSED_SESSIONLESS_READ: ReadSafety = Object.freeze({ kind: 'refused_sessionless_read' })
+const SESSIONLESS_COOKIELESS: ReadSafety = Object.freeze({ kind: 'sessionless_cookieless' })
+const NO_PRIOR_RUN: ReadonlySet<string> = new Set()
 const MAY_CHANGE: ReadSafety = Object.freeze({ kind: 'may_change_state' })
 
 function unreachable(x: never): never {
@@ -144,16 +157,16 @@ function unreachable(x: never): never {
 }
 
 /**
- * The authority edge's order custody (W1.6): the completion-seq fallback for a wholly unstamped pair holds only on the
- * host's `single_timeline` axis (`legacy_host_window`); otherwise such a pair is `unordered` (`live_custody`), so a raw
- * `seq` never discharges a candidate as `sent_after_probe` nor opens a window.
+ * The prior-run exchanges whose raw `seq` is off the round timeline (W1.6 / W1.7): none on the host's `single_timeline`
+ * axis (every `seq` is the host fact-log sequence); otherwise every prior-run exchange (an unstamped one seals in its
+ * own epoch), so a foreign `seq` never discharges a candidate as `sent_after_probe` nor opens a window.
  */
-function authorityCustody(axis: UnstampedAxis): SealCustody {
+function offTimelinePriorRun(axis: UnstampedAxis, ids: ReadonlySet<string>): ReadonlySet<string> {
   switch (axis) {
     case 'single_timeline':
-      return 'legacy_host_window'
+      return NO_PRIOR_RUN
     case 'none':
-      return 'live_custody'
+      return ids
     default:
       return unreachable(axis)
   }
@@ -162,14 +175,15 @@ function authorityCustody(axis: UnstampedAxis): SealCustody {
 /** The sealed `ObligationView` over the run (`null`: the seal refused, fail closed). */
 function sealRunView(
   exchanges: readonly FactExchange[],
-  custody: SealCustody,
+  priorRunExchangeIds: ReadonlySet<string>,
 ): EvidenceView | null {
   try {
     return sealLiveEvidenceView({
-      kind: 'fact_exchanges',
+      kind: 'run_fact_exchanges',
       epoch: CUSTODY_EPOCH,
-      custody,
+      custody: 'legacy_host_window',
       exchanges,
+      priorRunExchangeIds,
     })
   } catch (err) {
     if (err instanceof TypeError) return null
@@ -217,29 +231,14 @@ function emptyRequestBody(view: FactCustodyView, f: FactExchange): boolean {
 const responseHeaderValues = (f: FactExchange, name: string): string[] =>
   Object.entries(f.responseHeaders).flatMap(([k, v]) => (k.toLowerCase() === name ? [v] : []))
 
-/** Exactly one non-empty `Location` (a folded repeat `a, b` or a multi-line value is not one: fail closed). */
-function soleLocation(f: FactExchange): boolean {
-  const locations = responseHeaderValues(f, 'location')
-  if (locations.length !== 1) return false
-  const loc = locations[0]!.trim()
-  return loc !== '' && !loc.includes(',') && !loc.includes('\n') && !loc.includes('\r')
-}
-
-/** An empty response body on a complete or absent envelope that declares no octets it did not deliver. */
-function emptyResponseBody(view: FactCustodyView, f: FactExchange): boolean {
-  const body = view.responsePayload(f)
-  const empty = body.kind === 'none' || (body.kind === 'wire' && body.text.length === 0)
-  const lengths = responseHeaderValues(f, 'content-length')
-  return empty && lengths.every(l => l.trim() === '0')
-}
-
 /** No credential rode the request: anonymous, no auth header and no sealed wire credential atom. */
 const sessionless = (f: FactExchange): boolean =>
   f.isAnonymous && !f.hasAuthHeaders && (f.wireAuthCustody?.wireCredentialAtoms.length ?? 0) === 0
 
 /**
- * b1.1: an in-window candidate is `inert_safe_read` only when every wire fact rules a state change out; W1.6: a
- * credential-less `3xx` bounce with every other such fact is a `sessionless_redirect` (the authority edge discharges it
+ * b1.1: an in-window candidate is `inert_safe_read` only when every wire fact rules a state change out. W1.7: otherwise a
+ * sessionless, cookie-less, non-grant exchange is a `refused_sessionless_read` when every request fact of a safe read
+ * holds and it is a clean complete `client_rejection`, else `sessionless_cookieless` (the authority edge discharges it
  * only when it replays the probe's own request values). Anything else `may_change_state`.
  */
 function readSafetyOf(view: FactCustodyView, f: FactExchange, shape: GrantShape): ReadSafety {
@@ -254,24 +253,24 @@ function readSafetyOf(view: FactCustodyView, f: FactExchange, shape: GrantShape)
     emptyRequestBody(view, f) &&
     shape.bareObjectActionGet === 'not_bare_action_get' &&
     shape.isEffectiveGrant === 'non_grant'
-  if (!safeRead) return MAY_CHANGE
-  const outcome = foldStatus(f.status)
+  const envelope = envelopeOf(view, f)
   if (
-    outcomeIsOk(outcome) &&
-    envelopeOf(view, f) === 'complete' &&
+    safeRead &&
+    outcomeIsOk(foldStatus(f.status)) &&
+    envelope === 'complete' &&
     responseHeader(f, 'location') === ''
   )
     return INERT
   if (
-    outcomeIsRedirect(outcome) &&
-    sessionless(f) &&
-    responseHeaderValues(f, 'set-cookie').length === 0 &&
-    responseHeaderValues(f, 'refresh').length === 0 &&
-    soleLocation(f) &&
-    emptyResponseBody(view, f)
+    !sessionless(f) ||
+    responseHeaderValues(f, 'set-cookie').length > 0 ||
+    mintsCookie(f) ||
+    grantLike(shape)
   )
-    return SESSIONLESS_REDIRECT
-  return MAY_CHANGE
+    return MAY_CHANGE
+  return safeRead && isCleanWireRefusal(f, 'client_rejection', envelope)
+    ? REFUSED_SESSIONLESS_READ
+    : SESSIONLESS_COOKIELESS
 }
 
 /** A bare object action `GET` or an effective grant (either opens a pre-anchor candidate's residual filter). */
@@ -415,7 +414,9 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
   const sealed = [probe, anchor, ...others]
   const custodyView = sealFactCustodyView(sealed)
   const view =
-    custodyView === null ? null : sealRunView(sealed, authorityCustody(input.unstampedAxis))
+    custodyView === null
+      ? null
+      : sealRunView(sealed, offTimelinePriorRun(input.unstampedAxis, input.priorRunExchangeIds))
   if (custodyView === null || view === null)
     return runGrantVeto(
       'seal',
@@ -472,6 +473,8 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
           isEffectiveGrant: grantLike(shape) ? 'effective_grant' : 'non_grant',
         },
         readSafety: readSafetyOf(custodyView, f, shape),
+        requestPath: pathOfF(f),
+        outcome: isServed(custodyView, f) ? 'served' : 'not_served',
       }
     })
   const proberHops = proberExchanges.map((f): AuthorityProberHop => {
@@ -504,6 +507,7 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
     identity,
     anchor: {
       id: anchor.exchangeId,
+      actor: actorOf(anchor, victimTenant),
       sent: anchorSent,
       requestPath: pathOfF(anchor),
       issued: anchorIssued,
