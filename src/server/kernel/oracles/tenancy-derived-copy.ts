@@ -584,13 +584,17 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     if (!sub.confirmed) return { ...sub, mode: 'derived_copy' }
   }
   // PGI W1.11-C1: the causal bearer handle-flow cone over the round + run-wide prior grants, the last veto (a conjunction:
-  // earlier vetoes keep their codes). Fail closed: no vault custody subtracts a carrier. Axis (FLSEQ): one round timeline, or every exchange carries a unique host fact-log seq;
-  // else no unstamped pair orders. The derivation is traced first; the readback then without it (the derivation is its
-  // subject hop, already traced at least as strictly as the probe, never a relay of O_b's own id).
+  // earlier vetoes keep their codes). Fail closed: no vault custody subtracts a carrier. Axis (handle-flow R1): one round
+  // timeline, or every exchange's compared raw `seq` IS its unique host fact-log seq (a unique fact-log stamp beside a
+  // foreign raw seq never orders: handle-flow compares the raw seq); else no unstamped pair orders. The derivation is
+  // traced first; the readback then without it (the derivation is its subject hop, already traced at least as strictly
+  // as the probe, never a relay of O_b's own id).
   const prior = input.priorRunGrants ?? []
-  const fl = [...pending, ...prior].map(x => x.factLogSeq)
+  const fl = [...pending, ...prior].map(x =>
+    Number.isFinite(x.factLogSeq) && x.seq === x.factLogSeq ? x.factLogSeq! : null,
+  )
   const axis =
-    prior.length === 0 || (fl.every(n => typeof n === 'number') && new Set(fl).size === fl.length)
+    prior.length === 0 || (fl.every(n => n !== null) && new Set(fl).size === fl.length)
       ? ('single_timeline' as const)
       : ('none' as const)
   // The derivation's subject: O_b at the victim anchor, or (OB R5) the one credited parent at its ledger-attested
