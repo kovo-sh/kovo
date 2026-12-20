@@ -70,9 +70,17 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { parseArgs } from 'node:util'
 import { createLockFile, pidSignalable, readLockFile, removeLockIf } from './file-lock.mts'
 import { runPoolFuzz } from './fuzz-failure-verdict.mts'
+import {
+  BACKSTOP_SEC,
+  CHILD_USAGE,
+  DISPATCH_TIMEOUT_MS,
+  STEP_TIMEOUT_MS,
+  ledgerReviewId,
+  parseReviewChildArgv,
+  reviewChildArgv,
+} from './kernel-post-merge-review-child-argv.mts'
 import {
   type LedgerRecord,
   appendLedger,
@@ -138,12 +146,6 @@ const SELF = fileURLToPath(import.meta.url)
 const LOCK_FILE = 'kernel-post-merge-review.lock'
 /** Every main tip's merge-gate PASS stamp (merge-batch-landing.mts / merge-stream.sh `fast_forward_base`). */
 const MERGE_GATE_NOTES = 'refs/notes/merge-gate'
-// kovo-cap: physical:R305_POST_MERGE_REVIEWER_WALL_CLOCK (one Opus reviewer session; review loop --dispatch-timeout-ms)
-const DISPATCH_TIMEOUT_MS = 2 * 60 * 60_000
-// kovo-cap: physical:R305_POST_MERGE_STEP_WALL_CLOCK (fuzz / range gate / preflight; review loop --step-timeout-ms)
-const STEP_TIMEOUT_MS = 30 * 60_000
-/** The child's orphan backstop: the reviewer session + its fuzz, two gates, preflight, setup and enqueue slack. */
-const BACKSTOP_SEC = Math.ceil((DISPATCH_TIMEOUT_MS + 4 * STEP_TIMEOUT_MS) / 1000)
 
 type Say = (line: string) => void
 type Git = (args: readonly string[]) => { ok: boolean; out: string }
@@ -153,7 +155,6 @@ const gitIn =
     const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 })
     return { ok: exitOf(r, `git ${args[0]}`) === 0, out: String(r.stdout ?? '').trim() }
   }
-const ledgerReviewId = (id: string) => `kernel-${id}`
 const nowIso = () => new Date().toISOString()
 
 export type KernelPostReviewOutcome =
@@ -728,60 +729,6 @@ async function drainAfterRecovery(o: Omit<ChildOptions, 'priorGateFailures'>): P
   o.say(
     `[kernel-post-merge-review] R305_POST_MERGE_DRAIN id=${o.id} dispatched=${dispatched} outcomes=${JSON.stringify(drained)}`,
   )
-}
-
-/** The dispatcher -> child contract: every flag the dispatcher passes (`reviewChildArgv`), `main` parses back. */
-export interface ReviewChildArgs {
-  readonly id: string
-  readonly pendingSha: string
-  readonly base: string
-  readonly head: string
-  readonly repoDir: string
-  readonly stateDir: string
-  readonly route: KernelReviewerRoute
-}
-const CHILD_USAGE =
-  'usage: kernel-post-merge-review.mts run --review-id <id> --pending-sha <sha> --base <sha> --head <sha> --repo-dir <dir> --state-dir <dir> [--reviewer opus|cyber]'
-const CHILD_FLAGS = [
-  'review-id',
-  'pending-sha',
-  'base',
-  'head',
-  'repo-dir',
-  'state-dir',
-  'reviewer',
-] as const
-
-/** The child argv (after the script path) the dispatcher spawns; `parseReviewChildArgv` is its one inverse. */
-export function reviewChildArgv(a: ReviewChildArgs): string[] {
-  const args = ['run', '--review-id', a.id, '--pending-sha', a.pendingSha, '--base', a.base]
-  args.push('--head', a.head, '--repo-dir', a.repoDir, '--state-dir', a.stateDir)
-  args.push('--reviewer', a.route.kind)
-  return args
-}
-
-/** Strict parse of the child argv; throws on an unknown flag, a missing value or an unknown route. */
-function parseReviewChildArgv(rest: readonly string[]): ReviewChildArgs {
-  const options = Object.fromEntries(CHILD_FLAGS.map(k => [k, { type: 'string' as const }]))
-  const { values: v } = parseArgs({ args: [...rest], options, strict: true })
-  const need = (k: (typeof CHILD_FLAGS)[number]): string => {
-    const value = v[k]
-    if (typeof value !== 'string' || !value) throw new Error(`--${k} is required`)
-    return value
-  }
-  // A manual run without --reviewer is the Opus route.
-  const reviewer = v.reviewer ?? 'opus'
-  if (reviewer !== 'opus' && reviewer !== 'cyber')
-    throw new Error(`--reviewer must be opus or cyber, got ${JSON.stringify(reviewer)}`)
-  return {
-    id: need('review-id'),
-    pendingSha: need('pending-sha'),
-    base: need('base'),
-    head: need('head'),
-    repoDir: resolve(need('repo-dir')),
-    stateDir: resolve(need('state-dir')),
-    route: { kind: reviewer },
-  }
 }
 
 async function main(argv: readonly string[]): Promise<number> {

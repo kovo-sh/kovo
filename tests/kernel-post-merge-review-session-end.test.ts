@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { reviewChildArgv } from '../scripts/lib/kernel-post-merge-review.mts'
+import { reviewChildArgv } from '../scripts/lib/kernel-post-merge-review-child-argv.mts'
 import {
   KERNEL_REVIEW_ROUTE_FILE,
   recordReviewerSessionEnd,
