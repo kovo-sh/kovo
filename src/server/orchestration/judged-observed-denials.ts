@@ -12,6 +12,7 @@
  * A lead reads only the denials on its own origin, minus its own operation (the case timeline already carries it);
  * the case file then keeps only the probe actor's refusals and blinds every party (`case-file.ts`).
  */
+import type { PublicPersona } from '../../domain/persona.ts'
 import type { BrokerExchangeOriginLike } from '../core/dedup/origin-policy.ts'
 import { erasedRoute, matchesTemplate } from '../core/url/route-shape.ts'
 import type { GridRoute } from '../engine/proxy-grid.ts'
@@ -22,11 +23,11 @@ import type {
 } from '../verify/policy-corroboration/case-file.ts'
 import type { KisPersona } from '../verify/replay/kernel-input-snapshot.ts'
 
-/** The provisioned persona facts a denial party carries (role label + tenant; never a credential). */
-interface ProvisionedPersonaFacts {
-  readonly roleLabel: string
-  readonly tenantRef?: string | null
-}
+/**
+ * The provisioned persona facts a denial party carries: the typed `privilege` tier + tenant (never a credential, and
+ * never the free-text operator `roleLabel`): `KisPersona.role` is the typed privilege or `null` on every path.
+ */
+type ProvisionedPersonaFacts = Pick<PublicPersona, 'privilege' | 'tenantRef'>
 
 interface ObservedDenialIndexInput {
   readonly rows: readonly BrokerExchangeOriginLike[]
@@ -97,7 +98,7 @@ export function observedDenialIndexOf(
   }
   const personaOf = (handle: string): KisPersona => {
     const p = input.personas.get(handle)
-    return { handle, role: p?.roleLabel ?? null, tenantRef: p?.tenantRef ?? null }
+    return { handle, role: p?.privilege ?? null, tenantRef: p?.tenantRef ?? null }
   }
   const groups = new Map<string, RouteGroup>()
   for (const row of input.rows) {

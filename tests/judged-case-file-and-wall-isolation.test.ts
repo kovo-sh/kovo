@@ -385,11 +385,11 @@ const BROKER_ROWS: readonly BrokerExchangeOriginLike[] = [
   row('GET', '/api/orgs/org-a/members', null, 401),
 ]
 const PERSONAS = new Map([
-  ['owner_a', { roleLabel: 'owner', tenantRef: 'tenant-a' }],
-  ['member_a', { roleLabel: 'member', tenantRef: 'tenant-a' }],
-  ['viewer_a', { roleLabel: 'viewer', tenantRef: 'tenant-a' }],
-  ['auditor_b', { roleLabel: 'viewer', tenantRef: 'tenant-b' }],
-])
+  ['owner_a', { roleLabel: 'Workspace Owner', privilege: 'owner', tenantRef: 'tenant-a' }],
+  ['member_a', { roleLabel: 'Billing Member', privilege: 'member', tenantRef: 'tenant-a' }],
+  ['viewer_a', { roleLabel: 'Read-only', privilege: 'viewer', tenantRef: 'tenant-a' }],
+  ['auditor_b', { roleLabel: 'External Auditor', privilege: 'viewer', tenantRef: 'tenant-b' }],
+] as const)
 const rotateLead = {
   origin: ORIGIN,
   method: 'post',
@@ -462,6 +462,7 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
     /^ {4}refused: persona=P\d+ tenant=T\d+ role=member rank=\d+ path="\/api\/orgs\/org-a\/api-keys" status=401$/m,
   )
   for (const leak of [
+    ...[...PERSONAS.values()].map(p => p.roleLabel),
     'member_a',
     'owner_a',
     'auditor_b',
@@ -514,6 +515,23 @@ test('6. observed denials: probe actor only, sibling routes once, neutral claim 
     },
   }))
   assert.equal(projectDefenseCaseFile(docOf(renamed, renamedFacts)), text)
+})
+
+test('6b. a denial party carries the typed privilege tier, never the free-text role label', () => {
+  const personas = new Map([
+    [
+      'member_a',
+      { roleLabel: 'Billing Member', privilege: 'member' as const, tenantRef: 'tenant-a' },
+    ],
+    ['auditor_b', { roleLabel: 'owner', privilege: null, tenantRef: 'tenant-b' }],
+  ])
+  const [fact] = observedDenialIndexOf({ rows: BROKER_ROWS, routes: ROUTES, personas })(rotateLead)
+  assert.equal(
+    fact?.refused.persona.role,
+    'member',
+    'typed privilege, not the "Billing Member" label',
+  )
+  assert.equal(fact?.served.persona.role, null, 'no typed privilege: null, never the "owner" label')
 })
 
 test('7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool', () => {
