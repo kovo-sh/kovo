@@ -1,0 +1,182 @@
+{
+  "id": "r305-prg-delete-public-label-id-d1759c59ea42-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-html-prg-delete-public-label",
+  "description": "R3-05 rejecting FP pin (0% FP) for the k2 PRG leg (`prgSource` in `object-binding-prg-legs.ts`). A non-JSON create `POST /tenant-b/boards/` answers `302` to `/tenant-b/boards/public/`: the digit-free terminal segment spells a public / anonymous tenant label (`PUBLIC_TENANTS`). The owner reads that page back rendering the canary, an anonymous control is denied, a cross-tenant delete probe swaps only the tenant_ref and the owner after-read is 404. Clean-twin reading: a members-only shared board under a cosmetic tenant prefix that any member may clear. A public-label id is never a principal-private handle (the deleted legacy `prgCreatedObject` veto), so the PRG leg yields no source and the probe binds no victim object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts",
+      "src/server/kernel/oracles/tenancy-created-id.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Delete probe of a PRG-created public-label id binds no victim object",
+    "impact": "Delete probe of a PRG-created public-label id binds no victim object",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Delete probe of a PRG-created public-label id binds no victim object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-prgwiz-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-prgwiz-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/tenant-b/boards/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/tenant-b/boards/public/",
+        "set-cookie": "sessionid=r1"
+      },
+      "body": "",
+      "requestJson": "title=kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "landing",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/boards/public/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main><p>kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197</p></main></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/boards/public/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main><p>kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197</p></main></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/boards/public/delete/",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main>forbidden</main></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/tenant-a/boards/public/delete/",
+      "persona": "member_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/tenant-a/boards/"
+      },
+      "body": "",
+      "requestJson": "delete=1",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/tenant-b/boards/public/",
+      "persona": "owner_b",
+      "status": 404,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><main>not found</main></body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "victimCanary": "kovo_tc_8d2f4a6c1e9b47d3a5c0f2e8b6d4a197",
+    "mintedIn": "create",
+    "seq": {
+      "create": 10,
+      "landing": 11,
+      "before": 20,
+      "anon": 25,
+      "prb": 30,
+      "after": 31
+    },
+    "fingerprints": {
+      "create": "fp-a0",
+      "landing": "fp-a1",
+      "before": "fp-a1",
+      "after": "fp-a1",
+      "prb": "fp-b1"
+    }
+  }
+}
