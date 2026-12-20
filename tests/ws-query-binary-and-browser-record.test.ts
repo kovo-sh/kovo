@@ -130,9 +130,8 @@ function labGrant(origin: string): Grant {
 async function runScript(origin: string, script: string): Promise<Record<string, unknown>> {
   const reports: unknown[] = []
   const broker = new RequestBroker({ rejectUnauthorized: false })
-  const send = async (p: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
-    // The script's `/report` only: that POST first warms the anonymous control jar (a root GET).
-    if (p !== 'anonymous') reports.push(JSON.parse(req.body ?? 'null'))
+  const send = async (_p: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
+    reports.push(JSON.parse(req.body ?? 'null'))
     return { status: 204, headers: {}, body: '' }
   }
   const host = createCodingProveHost({

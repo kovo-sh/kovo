@@ -27,6 +27,7 @@ import { personaInfoOf, type ProveHostCore } from '../prove-host-core.ts'
 import type { RoundState } from '../prove-round-state.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budgets-transport.ts'
+import { diffArmJarForkRole } from '../prove-diff.ts'
 import { attestedRedirectTarget } from './attested-redirect.ts'
 
 /** The hop about to reach the wire (its resolved target and headers). */
@@ -49,8 +50,10 @@ const SURFACES = new WeakMap<RoundState, Map<string, Promise<CsrfSurfaceOutcome>
 /**
  * Warm the round's `control` jar on `hop`'s origin before the round's first unsafe authenticated hop there. Method-keyed:
  * every settling round (tenancy of any mode, intra-tenant RBAC) warms before an unsafe (`POST` / `PUT` / `PATCH` /
- * `DELETE`) hop, since its anonymous control replays that very method; non-settling rounds, anonymous hops, safe
- * (`GET` / `HEAD` / `OPTIONS`) hops and already-warmed origins are no-ops.
+ * `DELETE`) hop its anonymous control may replay. A tenancy `read` round's control replays only its probe, so it warms
+ * on an unsafe hop of its `kovo.diff` probe phase (riding the held lease), never on its setup writes; a write / delete /
+ * RBAC round warms before any unsafe hop. Non-settling rounds, anonymous hops, safe (`GET` / `HEAD` / `OPTIONS`) hops
+ * and already-warmed origins are no-ops.
  */
 export function acquireSurfaceCsrfPreWindow(
   core: ProveHostCore,
@@ -58,6 +61,7 @@ export function acquireSurfaceCsrfPreWindow(
   hop: CsrfSurfaceHop,
 ): Promise<CsrfSurfaceOutcome> | null {
   if (state.settlementIntent.kind === 'none' || isReplaySafeReadMethod(hop.method)) return null
+  if (readRoundOffProbe(state)) return null
   if (!personaInfoOf(core, hop.persona).authenticated) return null
   const origin = hop.resolvedUrl.origin
   let byOrigin = SURFACES.get(state)
@@ -78,6 +82,12 @@ export function csrfSurfaceOutcomeOf(
   origin: string,
 ): Promise<CsrfSurfaceOutcome> | null {
   return SURFACES.get(state)?.get(origin) ?? null
+}
+
+/** A tenancy `read` round's hop outside its `kovo.diff` probe phase (a setup write its control never replays). */
+function readRoundOffProbe(state: RoundState): boolean {
+  const intent = state.settlementIntent
+  return intent.kind === 'tenancy' && intent.mode === 'read' && diffArmJarForkRole() !== 'probe'
 }
 
 function outcomeCounter(outcome: CsrfSurfaceOutcome): string {

@@ -45,14 +45,12 @@ function realm() {
 }
 
 function hostWith(sent: Sent[], byteBodies: boolean) {
-  const fn = async (persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
-    // Skip the host's anonymous CSRF warm-up GET before a settling round's first unsafe hop.
-    if (persona !== 'anonymous')
-      sent.push({
-        headers: { ...req.headers },
-        body: req.body,
-        multipartParts: (req as { multipartParts?: unknown }).multipartParts,
-      })
+  const fn = async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
+    sent.push({
+      headers: { ...req.headers },
+      body: req.body,
+      multipartParts: (req as { multipartParts?: unknown }).multipartParts,
+    })
     return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
   }
   const send = (

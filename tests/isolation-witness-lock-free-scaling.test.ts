@@ -312,10 +312,7 @@ function proveHost(barrier: OriginQuiesceBarrier, opts: { readonly throttleFirst
     personas: attestedPersonas(PERSONAS),
     originQuiesce: barrierQuiescePort(barrier, 'prover'),
     onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-    send: async (persona: string, req: RuntimeHttpRequest) => {
-      // Host CSRF warm-up `GET /` (anonymous control jar): not the throttled hop, never recorded.
-      if (persona === 'anonymous' && req.method === 'GET' && new URL(req.url).pathname === '/')
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
+    send: async (_persona: string, req: RuntimeHttpRequest) => {
       sends.push({ method: req.method, leaseToken: req.leaseToken, at: performance.now() })
       if (opts.throttleFirst && !throttled) {
         throttled = true

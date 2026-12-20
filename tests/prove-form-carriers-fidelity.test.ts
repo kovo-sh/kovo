@@ -49,10 +49,8 @@ interface Sent {
 
 async function run(script: string) {
   const sent: Sent[] = []
-  const send = (async (persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
-    // Skip the host's anonymous CSRF warm-up GET before a settling round's first unsafe hop.
-    if (persona !== 'anonymous')
-      sent.push({ url: req.url, headers: { ...req.headers }, body: req.body })
+  const send = (async (_persona: string, req: Parameters<CodingProveHostOptions['send']>[1]) => {
+    sent.push({ url: req.url, headers: { ...req.headers }, body: req.body })
     return { status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }
   }) as CodingProveHostOptions['send']
   const host = createCodingProveHost({

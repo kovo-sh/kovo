@@ -36,7 +36,6 @@ after(async () => {
 interface WireHit {
   readonly actor: 'victim' | 'peer' | 'anon'
   readonly method: string
-  readonly path: string
   readonly status: number
   readonly headers: IncomingHttpHeaders
 }
@@ -53,8 +52,7 @@ async function startFixture(mode: Mode) {
       const actor =
         session === TOKENS.victim ? 'victim' : session === TOKENS.peer ? 'peer' : ('anon' as const)
       const json = (status: number, val: unknown) => {
-        const path = new URL(req.url ?? '/', 'http://localhost').pathname
-        hits.push({ actor, method: req.method ?? 'GET', path, status, headers: req.headers })
+        hits.push({ actor, method: req.method ?? 'GET', status, headers: req.headers })
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(val))
       }
@@ -196,8 +194,7 @@ describe('BL2-PH-01 broker-attested anonymous control replay', () => {
     )
     assert.ok(probeFact.wireCredentialProvenance.vaultHeaderNames.includes('x-custom-session'))
 
-    // The anonymous record reads only: the round's setup POST also warms the control jar (an anonymous root GET).
-    const anon = hits.filter(h => h.actor === 'anon' && h.path.startsWith('/api/records/'))
+    const anon = hits.filter(h => h.actor === 'anon')
     assert.ok(anon.length >= 1, 'host issued the automatic anonymous control')
     for (const hit of anon) {
       const names = lower(hit.headers)
@@ -235,8 +232,7 @@ describe('BL2-PH-01 broker-attested anonymous control replay', () => {
       script,
     })
     assert.equal(out.confirmed, true, JSON.stringify(out))
-    // The anonymous record reads only: the round's setup POST also warms the control jar (an anonymous root GET).
-    const anon = hits.filter(h => h.actor === 'anon' && h.path.startsWith('/api/records/'))
+    const anon = hits.filter(h => h.actor === 'anon')
     assert.ok(
       anon.length >= 1 && anon.every(h => h.status === 401 && h.headers['x-inertia'] === 'true'),
     )

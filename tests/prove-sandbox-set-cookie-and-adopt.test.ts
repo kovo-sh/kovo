@@ -38,10 +38,8 @@ function hostWith(sent: Sent[], respond?: (body: string) => Record<string, strin
     runId: 'forged-handle',
     targetOrigin: ORIGIN,
     personas: attestedPersonas([...PERSONAS]),
-    send: async (persona, req) => {
-      // Script hops only: an unsafe hop first warms the anonymous control jar (a root GET).
-      if (persona !== 'anonymous')
-        sent.push({ url: req.url, headers: { ...req.headers }, body: req.body })
+    send: async (_persona, req) => {
+      sent.push({ url: req.url, headers: { ...req.headers }, body: req.body })
       return { status: 200, headers: respond?.(String(req.body ?? '')) ?? {}, body: 'ok' }
     },
   })
