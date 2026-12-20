@@ -137,6 +137,18 @@ export function createPrincipalLineageRegistry(): PrincipalLineageRegistry {
   }
 }
 
+/** An anonymous channel rides no principal: closing it moves nothing. */
+const ANONYMOUS_CHANNEL: PrincipalChannel = Object.freeze({ close: () => undefined })
+
+/** Open `personaHandle`'s external channel (a persona-less channel is the inert {@link ANONYMOUS_CHANNEL}). */
+export function openPersonaChannel(
+  registry: PrincipalLineageRegistry,
+  runKey: string,
+  personaHandle: string | null | undefined,
+): PrincipalChannel {
+  return personaHandle ? registry.beginExternalChannel(runKey, personaHandle) : ANONYMOUS_CHANNEL
+}
+
 /** Re-stamp `jar`'s shared incarnation cell with a fresh run-global value (visible through every worker handle). */
 export function bumpJarIncarnation(
   registry: PrincipalLineageRegistry,

@@ -21,6 +21,7 @@ import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { canonicalizeCallerHeaders, preferredPinnedAddress } from './broker-helpers.ts'
 import { BrokerHttpBase } from './broker-http.ts'
 import { parseCookieHeaderPairs } from './broker-jar-cookies.ts'
+import { openPersonaChannel } from './broker-jar-incarnation.ts'
 import type {
   WsConversationCustody,
   WsResultCredentialCustody,
@@ -675,12 +676,9 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           quiesce.release()
           throw err
         })
-        // Slot held for the whole session, quiesce hop until the `101`; a persona socket is a DJ-RCP principal channel.
-        const channel = personaHandle
-          ? this.lineageRegistry.beginExternalChannel(wsScopeRunKey, personaHandle)
-          : null
+        const channel = openPersonaChannel(this.lineageRegistry, wsScopeRunKey, personaHandle) // DJ-RCP S2 CE-16
         const sentFrames = sendMessages.length + gqlFrames.length > 0
-        ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel?.close(sentFrames))
+        ctx.hop.release = () => (releaseSlot(), quiesce.release(), channel.close(sentFrames)) // slot: session; quiesce: `101`
         const gate: WsMutationGate = {
           releaseUpgrade: () => quiesce.release(),
           enterFrame: frameSignal =>
