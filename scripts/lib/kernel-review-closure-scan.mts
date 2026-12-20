@@ -54,7 +54,9 @@ export function closureScanFailures({
   if ((scan.closed as ScanEntry[]).some(e => e?.reviewId === reviewId)) return []
   const open = (scan.open as ScanEntry[]).find(e => e?.reviewId === reviewId)
   if (!open)
-    return [`post-review ${reviewId} is not pending in the scanned history (${String(scan.window)})`]
+    return [
+      `post-review ${reviewId} is not pending in the scanned history (${String(scan.window)})`,
+    ]
   const why = (Array.isArray(open.closeFailures) ? open.closeFailures : []).slice(0, 2).join(' | ')
   return [`post-review ${reviewId} is still OPEN at HEAD${why ? `: ${why}` : ''}`]
 }

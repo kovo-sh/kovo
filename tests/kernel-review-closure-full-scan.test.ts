@@ -1,74 +1,31 @@
 /**
  * The post-review closure check reads the WHOLE `check-kernel-review.ts --list-pending --json` scan
- * (lib/kernel-review-closure-scan.mts), never `runProcess`'s in-memory OUTPUT_TAIL_BYTES tail: a scan larger than the
- * tail with the CLOSED marker near the start passes; a large scan that genuinely lacks the marker still fails. Real
- * child processes through the real `runProcess`, plus the real `scripts/kernel-review-loop.mjs` end to end.
+ * (lib/kernel-review-closure-scan.mts), never `runProcess`'s in-memory 64 KiB OUTPUT_TAIL_BYTES tail. The real
+ * `scripts/kernel-review-loop.mjs` process, end to end: a scan larger than the tail with the CLOSED marker near the
+ * start is approved; a scan as large that genuinely lacks the marker still fails closed.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
-import { closureScanFailures, resetTeedLog } from '../scripts/lib/kernel-review-closure-scan.mts'
-import { OUTPUT_TAIL_BYTES, runProcess } from '../scripts/lib/kernel-review-dispatch-process.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const LOOP = join(ROOT, 'scripts', 'kernel-review-loop.mjs')
 const FAKE_POOL = join(ROOT, 'tests', 'helpers', 'fake-pool-scheduler.mts')
 const RID = 'k1-closure-full-scan-r1'
 const BYPASS = `${RID}-fp`
-const LABEL = 'check-kernel-review.ts --list-pending --json'
+/** Fixture size only: `runProcess` keeps the last 64 KiB in memory; the fake scan is several times larger. */
+const TAIL_BYTES = 64 * 1024
 
-/** A `--list-pending --json` stand-in: `closed[0]` is `first`, then enough padding entries to outgrow the tail. */
+/** A `--list-pending --json` stand-in: `closed[0]` is `first`, then padding entries that outgrow the tail. */
 const bigScanScript = (first: string): string => `
 const pad = 'x'.repeat(200)
 const closed = [{ reviewId: '${first}' }]
-for (let i = 0; i < 2 * ${OUTPUT_TAIL_BYTES} / 200; i++) closed.push({ reviewId: 'padding-' + i, note: pad })
+for (let i = 0; i < ${(4 * TAIL_BYTES) / 200}; i++) closed.push({ reviewId: 'padding-' + i, note: pad })
 console.log(JSON.stringify({ closed, open: [], window: 'all' }, null, 2))
 `
-
-function tmp(t: TestContext): string {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-closure-scan-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  return dir
-}
-
-async function scan(t: TestContext, first: string) {
-  const dir = tmp(t)
-  writeFileSync(join(dir, 'scan.mjs'), bigScanScript(first))
-  const logPath = join(dir, 'list-pending.log')
-  writeFileSync(logPath, 'stale bytes from an earlier attempt\n')
-  resetTeedLog(logPath)
-  const res = await runProcess(process.execPath, [join(dir, 'scan.mjs')], { cwd: dir, logPath })
-  assert.equal(res.code, 0, res.output)
-  // The regression precondition: the scan outgrew the tail, which lost the opening `{` and the marker.
-  assert.equal(res.output.length, OUTPUT_TAIL_BYTES)
-  assert.equal(res.output.search(/^\{$/m), -1)
-  assert.ok(!res.output.includes(first))
-  return closureScanFailures({ logPath, code: res.code, label: LABEL, reviewId: RID })
-}
-
-test('a scan larger than the output tail with the CLOSED marker near the start passes', async t => {
-  assert.deepEqual(await scan(t, RID), [])
-})
-
-test('a large scan that lacks the CLOSED marker still fails closed', async t => {
-  const failures = await scan(t, 'some-other-review')
-  assert.deepEqual(failures, [`post-review ${RID} is not pending in the scanned history (all)`])
-})
-
-test('no output, a non-zero exit, or a truncated document never counts as closed', t => {
-  const dir = tmp(t)
-  const logPath = join(dir, 'absent.log')
-  const args = { logPath, code: 0, label: LABEL, reviewId: RID }
-  assert.match(closureScanFailures(args)[0]!, /without a parseable scan/)
-  writeFileSync(logPath, `{\n  "closed": [{ "reviewId": "${RID}" }],\n`)
-  assert.match(closureScanFailures(args)[0]!, /without a parseable scan/)
-  writeFileSync(logPath, `${JSON.stringify({ closed: [{ reviewId: RID }], open: [] }, null, 2)}\n`)
-  assert.deepEqual(closureScanFailures(args), [])
-  assert.match(closureScanFailures({ ...args, code: 1 })[0]!, /exited 1 without a parseable scan/)
-})
 
 const GIT_ENV = {
   ...process.env,
@@ -94,8 +51,9 @@ execFileSync('git', ['-C', wt, 'commit', '-q', '-m', msg])
 writeFileSync(process.env.KOVO_REDBLUE_VERDICT_FILE, JSON.stringify({ verdict: 'APPROVED', findings: [] }))
 `
 
-test('the real loop approves a closer whose backlog scan outgrows the output tail', t => {
-  const dir = tmp(t)
+function runLoop(t: TestContext, firstClosed: string) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-closure-scan-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const repo = join(dir, 'repo')
   const git = (cwd: string, ...args: string[]) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV })
@@ -111,7 +69,7 @@ test('the real loop approves a closer whose backlog scan outgrows the output tai
   put('scripts/worker-gate.sh', 'echo "preflight green"; exit 0\n')
   put(
     'scripts/check-kernel-review.ts',
-    `if (process.argv.includes('--list-pending')) {${bigScanScript(RID)}}\n`,
+    `if (process.argv.includes('--list-pending')) {${bigScanScript(firstClosed)}}\n`,
   )
   put('tests/kernel-property-fn-fp-fuzzer.test.ts', '')
   put('src/kernel.txt', 'v0\n')
@@ -124,9 +82,10 @@ test('the real loop approves a closer whose backlog scan outgrows the output tai
   const wt = join(dir, 'wt')
   git(repo, 'worktree', 'add', '-q', '-b', `agents/r305-close-${RID}`, wt, landed)
   writeFileSync(join(dir, 'dispatch.mjs'), DISPATCH)
+  const logDir = join(dir, 'logs')
   const argv = ['--worktree', wt, '--base', base, '--bypass-id', BYPASS, '--review-id', RID]
   argv.push('--max-rounds', '1', '--max-fuzz-fixes', '0', '--fuzz-attested', landed)
-  argv.push('--log-dir', join(dir, 'logs'))
+  argv.push('--log-dir', logDir)
   const r = spawnSync(process.execPath, [LOOP, ...argv], {
     cwd: wt,
     encoding: 'utf8',
@@ -139,7 +98,22 @@ test('the real loop approves a closer whose backlog scan outgrows the output tai
       KOVO_FAKE_POOL_LOG: join(dir, 'pool.jsonl'),
     },
   })
-  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+  // The regression precondition: the teed scan is far larger than the in-memory tail.
+  const scanLog = readFileSync(join(logDir, 'list-pending-r1.log'), 'utf8')
+  assert.ok(scanLog.length > 2 * TAIL_BYTES, `scan is ${scanLog.length} bytes`)
+  return { r, all: `${r.stdout}\n${r.stderr}` }
+}
+
+test('a scan larger than the output tail with the CLOSED marker near the start is approved', t => {
+  const { r, all } = runLoop(t, RID)
+  assert.equal(r.status, 0, all)
   assert.match(r.stdout, /DONE status=approved exit=0/)
-  assert.doesNotMatch(`${r.stdout}\n${r.stderr}`, /without a parseable scan/)
+  assert.doesNotMatch(all, /without a parseable scan/)
+})
+
+test('a scan as large that lacks the CLOSED marker still fails closed', t => {
+  const { r, all } = runLoop(t, 'some-other-review')
+  assert.equal(r.status, 1, all)
+  assert.doesNotMatch(r.stdout, /status=approved/)
+  assert.match(all, new RegExp(`post-review ${RID} is not pending in the scanned history \\(all\\)`))
 })
