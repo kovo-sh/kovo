@@ -12,6 +12,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, sta
 import { randomBytes, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
 import { httpRequest } from './http.mjs'
+import { SKIPPABLE_STEPS } from './setup-state.mjs'
 import { redactText, shellQuote } from './fix-prompt.mjs'
 import { CliError, isLoopbackHostname, readState, stackConnection } from './util.mjs'
 import { SERVER_FNS, decodeNode, encodePayload, serverFnId } from './wire.mjs'
@@ -301,10 +302,9 @@ export async function rpcCall(ctx, conn, name, data) {
       hint: res.status === 404 || res.status === 500 ? 'The server may run a different Kovo version; match the CLI to the image tag.' : undefined,
     })
   }
-  if (decoded instanceof Error) throw new CliError(`${name}: ${sanitizeMessage(decoded.message)}`, { hint: modelHint(decoded.message) })
+  if (decoded instanceof Error) throw serverError(decoded.message)
   if (decoded && typeof decoded === 'object' && 'error' in decoded && decoded.error) {
-    const message = decoded.error instanceof Error ? decoded.error.message : decoded.error?.message ?? String(decoded.error)
-    throw new CliError(`${name}: ${sanitizeMessage(message)}`, { hint: modelHint(message) })
+    throw serverError(decoded.error instanceof Error ? decoded.error.message : decoded.error?.message ?? String(decoded.error))
   }
   if (res.status >= 400) throw new CliError(`${name}: HTTP ${res.status} from Kovo.`)
   return decoded && typeof decoded === 'object' && 'result' in decoded ? decoded.result : decoded
@@ -315,10 +315,19 @@ function sanitizeMessage(message) {
   return redactText(message ?? 'unknown error', { max: 500 }).replace(/[^\x20-\x7e]/g, ' ')
 }
 
-function modelHint(message) {
-  return /MODEL_REQUIRED/.test(String(message))
-    ? 'Configure an AI model in Kovo Settings first (open the link from `kovo login`).'
-    : undefined
+/** A leading server error code (`MODEL_REQUIRED: `): internal, the agent-facing text starts at the sentence. */
+const SERVER_CODE_PREFIX = /^[A-Z][A-Z0-9_]*: /
+
+/**
+ * A server function's thrown error -> the agent-facing CliError: the user-facing sentence without the RPC name or
+ * the server's error-code prefix, and for a missing model the exact command setup itself offers to add the key.
+ * @param {unknown} raw the server error message
+ */
+function serverError(raw) {
+  const text = String(raw ?? '')
+  const code = SERVER_CODE_PREFIX.exec(text)?.[0].slice(0, -2) ?? null
+  const message = sanitizeMessage(code === null ? text : text.slice(code.length + 2)) || sanitizeMessage(text)
+  return new CliError(message, { hint: code === 'MODEL_REQUIRED' ? SKIPPABLE_STEPS.model_key : undefined })
 }
 
 // --- Findings Web-RPC helpers (used by `kovo mcp`) ------------------------------------------------
