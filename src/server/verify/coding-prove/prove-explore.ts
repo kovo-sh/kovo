@@ -274,6 +274,9 @@ export interface ExploreRecordedExchange {
   readonly binaryCustody?: RuntimeResponseBinaryCustody
 }
 
+/** Host directory a round's exchanges are archived in (`<scratchDir>/exchanges`): the writer's and readers' one path. */
+export const exploreExchangesHostDir = (scratchDir: string): string => join(scratchDir, 'exchanges')
+
 /** Archive target of one exchange: `<exchangesDir>/<runTag>-e<index>.{meta.json,body}`. */
 export interface ExploreExchangeArchiveTarget {
   readonly exchangesDir: string
@@ -641,7 +644,7 @@ export async function runExploreRound(
   const runTag = archive?.runTag
   const [canaryOrigins, personaCanaries] = [round.redirectCanaryOrigins(), round.personaCanaries()]
   const archiveTarget = archive && {
-    exchangesDir: join(archive.scratchDir, 'exchanges'),
+    exchangesDir: exploreExchangesHostDir(archive.scratchDir),
     containerDir: archive.containerDir ?? `${EXPLORE_SCRATCH_CONTAINER_ROOT}/exchanges`,
     runTag: runTag ?? `x${Date.now().toString(36)}${randomBytes(3).toString('hex')}`,
     onCounter,

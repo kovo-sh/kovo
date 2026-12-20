@@ -8,7 +8,9 @@
  *   - the Root spills `/kovo-shared/route-coverage.json` atomically and appends the raw counts + path to the
  *     `[host progress]` footer tail (elided at `0`), never gating `finish_scan`;
  *   - `seedRepoMapRoutes` seeds `probeCoverage().unprobedRoutes` from a published Turn-0 repo map (state-changing
- *     first) with zero `wire-index.jsonl` frames, and each route clears once explored or named by a settled prove.
+ *     first) with zero `wire-index.jsonl` frames, and each route clears once explored or named by a settled prove;
+ *   - a probe under a mounted context path (`/app-context/api/v1/items/:id`) clears the map's prefix-stripped
+ *     `/api/v1/items/:id`, while a prefix the map spells itself (`/admin`) never reconciles.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -239,6 +241,40 @@ describe('SwarmRouteLedger repo-map seeding', () => {
       'a settled prove and an explored exchange clear their route shapes (`{docId}` = `:id`)',
     )
     assert.deepEqual(ledger.coverage().unprobedRoutes, ['POST /api/docs', 'GET /api/docs'])
+  })
+
+  it('a probe under a mounted context path covers the prefix-stripped repo-map route, never a map-spelled prefix', () => {
+    const counts = new Map<string, number>()
+    const ledger = new SwarmRouteLedger({
+      target: TARGET,
+      counter: (n, d = 1) => void counts.set(n, (counts.get(n) ?? 0) + d),
+      personas: PERSONAS,
+      onAnomaly: () => {},
+    })
+    ledger.seedRepoMapRoutes([
+      mapRoute('GET', '/api/v1/items/:id', false),
+      mapRoute('GET', '/users/{userId}', false),
+      mapRoute('GET', '/admin/users/{userId}', false),
+      mapRoute('GET', '/{slug}', false),
+    ])
+    void ledger.foldExplore({
+      workerId: 'w1',
+      roundId: 'r1',
+      exchanges: [
+        ex('owner', 'GET', '/app-context/api/v1/items/42', 200),
+        ex('owner', 'GET', '/admin/users/7', 200),
+        ex('owner', 'GET', '/app-context/9', 200),
+      ],
+      personaCount: 5,
+      plane: tmp(),
+    })
+    assert.deepEqual(
+      ledger.probeCoverage().unprobedRoutes,
+      // `/admin` is a prefix the map itself spells (a route segment, not a stripped mount) and a bare `/{id}` suffix
+      // never matches: both stay unprobed.
+      ['GET /users/{userId}', 'GET /{slug}'],
+    )
+    assert.equal(counts.get('route_ledger.mount_suffix_covered'), 1)
   })
 })
 

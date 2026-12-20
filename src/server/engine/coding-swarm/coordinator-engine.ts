@@ -58,6 +58,7 @@ import { ProveRejectTally, ProveTransportErrorLedger } from './root-finish-telem
 import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
+import { exploreExchangesHostDir } from '../../verify/coding-prove/prove-explore.ts'
 import { postWireFactLead } from './source-leads.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import {
@@ -309,13 +310,17 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         const workerId = callerWorkerIdOf(input.caller, ROOT_ID)
         const autoMatrix = outcome.autoMatrix ?? []
         // An unbound round (no archive: counted `route_ledger.round_unbound`) has no `r<N>` replay handle to cite.
-        if (input.archive !== undefined)
+        if (input.archive !== undefined) {
           routeLedger.foldRound({
             workerId,
             roundId: input.archive.runTag,
             autoMatrix,
             wireIndexFile,
           })
+          const { scratchDir, shared } = input.archive
+          const exchangesDir = exploreExchangesHostDir(scratchDir)
+          routeLedger.foldServedSpecs({ exchanges: outcome.exchanges, exchangesDir, plane: shared.dir })
+        }
         orchestrator.spillRouteCoverage() // `/kovo-shared/route-coverage.json` after every round fold
         return folded
       },
