@@ -35,7 +35,7 @@ async function requiredRolesOf(oracle: string, mode?: string): Promise<readonly 
     { dryRun: true },
   )
   assert.equal(out.confirmed, false)
-  assert.equal(out.reasonCode, 'dry_run_ready', out.hint)
+  assert.equal(out.reasonCode, 'dry_run_ready', out.hint ?? '')
   // The dry run lists the resolved mode contract verbatim: `mode <m> (<dialect>): roles [a, b] host [...]; ...`.
   const line = (out.hint ?? '').split('\n').find(l => l.startsWith('mode '))
   const roles = line?.match(/: roles \[([^\]]*)\]/)?.[1]
