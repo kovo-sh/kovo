@@ -33,9 +33,10 @@
  *     response showed before the prober hop, before every owner exchange that carries it and before every request that may
  *     send it (`publicBeforeIssue`: nobody could have issued it to that requester) is public data, never a link.
  *   - RSR-W1: an earlier round's non-refused prober read (any operation) whose request target leaf addresses an object an
- *     earlier run-owner write freshly minted under a baseline-floor id is the same claimed leak: values the settling probe
- *     also discloses and no owner request may send neither seed prober identity nor volunteer a link (round 1 never
- *     self-poisons round 2).
+ *     earlier run-owner write freshly minted under a baseline-floor id (or, DJ-RG S3, under a sub-floor id such as a
+ *     short integer at the settling create's route template and response slot) is the same claimed leak: values the
+ *     settling probe also discloses and no owner request may send neither seed prober identity nor volunteer a link
+ *     (round 1 never self-poisons round 2).
  *   - `unsealable`: no probe exchange in the timeline, or a JSON walk past the registered node ceiling.
  *
  * Imports only the `value-provenance`, `wire-identity-floor` and `prior-round-mint-slot` leaves, so it adds no member to
@@ -47,6 +48,7 @@ import {
   matchPriorRoundMintSlot,
   NO_PROVABLE_CREATE_SLOT,
   requestTargetPath,
+  returnsAtSlot,
   valueBirth,
   type BirthCustody,
 } from './prior-round-mint-slot.ts'
@@ -148,8 +150,9 @@ export interface ProvenanceExchange {
   /** True when a run-wide owner exchange targeted the same concrete object (`sameConcreteTarget`) as this exchange. */
   readonly sameTargetAsRunOwner: boolean
   /**
-   * The probe's principal, the owner (principal_b) tenant, a `public` (unauthenticated: public persona label, no credential
-   * header, no credential fingerprint) requester, or anyone else (third tenant). Neither public nor outsider is a grantor.
+   * `prober`: the probe's principal; `owner`: the owner (principal_b, grantor) tenant; `outsider`: anyone else (a third
+   * tenant); `public`: an unauthenticated requester (public persona label, no credential header, no credential
+   * fingerprint). Neither outsider nor public is a grantor.
    */
   readonly principal: 'prober' | 'owner' | 'outsider' | 'public'
   /** Typed denial / not-found / 4xx refusal (a refused hop redeemed nothing). */
@@ -227,20 +230,41 @@ function wireLeaves(root: unknown, canaries: Set<string>): ReadonlySet<string> |
   return out
 }
 
+/** The value an `unattested_cross_tenant_link` veto rests on: the volunteering prober hop and the owner carrier it links. */
+export interface UnattestedLinkWitness {
+  readonly proberExchangeId: string
+  readonly value: string
+  readonly ownerExchangeId: string
+  readonly ownerScope: 'proof' | 'run'
+}
+
+/** A veto with its link witness (non-null exactly when the veto is `unattested_cross_tenant_link`). */
+type GrantProvenanceWitness = ReturnType<typeof causalGrantProvenanceVetoWitness>
+
+const unlinked = (veto: GrantProvenanceVeto | null): GrantProvenanceWitness => ({ veto, link: null })
+
 /** M5 + H2 causal grant provenance over one sealed timeline: the first veto, or `null` when the wire grants nothing. */
 export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantProvenanceVeto | null {
+  return causalGrantProvenanceVetoWitness(input).veto
+}
+
+/** {@link causalGrantProvenanceVeto} plus the exact value, prober hop and owner carrier of an unattested link. */
+export function causalGrantProvenanceVetoWitness(input: GrantProvenanceInput): {
+  readonly veto: GrantProvenanceVeto | null
+  readonly link: UnattestedLinkWitness | null
+} {
   const xs = input.exchanges,
     before = input.before
   const probe = xs.find(x => x.role === 'probe'),
     anchor = xs.find(x => x.role === 'anchor')
-  if (!probe) return { kind: 'unsealable' }
+  if (!probe) return unlinked({ kind: 'unsealable' })
   const leaves = new Map<ProvenanceExchange, ReadonlySet<string>>(),
     reqTexts = new Map<ProvenanceExchange, string | null>(),
     resTexts = new Map<ProvenanceExchange, string | null>(),
     canaryValues = new Set<string>()
   for (const x of xs) {
     const l = wireLeaves(x.responseJson, canaryValues)
-    if (l === null) return { kind: 'unsealable' }
+    if (l === null) return unlinked({ kind: 'unsealable' })
     leaves.set(x, l)
     reqTexts.set(x, x.requestText === null ? null : x.requestText.toLowerCase())
     resTexts.set(x, x.responseText === null ? null : x.responseText.toLowerCase())
@@ -329,6 +353,16 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
   // so it neither seeds prober identity nor volunteers a link; any value an owner request may send stays identity (a
   // residual prior grant still vetoes). R3-05 review: only the addressed object binds (the target path leaf, as
   // `probedObjectIds` does), never a minted id riding a query filter, header or body of a read of another object.
+  // DJ-RG S3: a baseline-floor id names one object on any route; a sub-floor id (a short integer `{"resourceId":9}` or
+  // `Location: /accounts/9`) names one only inside its collection, so it binds only as the read's leaf at the slot the
+  // settling proof's create route template mints (`matchPriorRoundMintSlot` with that one create: same template, same
+  // response slot), never `/clients/9` vs `/savingsaccounts/9` nor a cross-route `/exports/9` alias.
+  const mintedLeaf = (w: ProvenanceExchange, leaf: string, p: ProvenanceExchange): boolean =>
+    freshlyMintedBy(w, leaf, p) &&
+    (leaves.get(w)!.has(leaf) ||
+      (returnsAtSlot(w, leaf) &&
+        pathOf(w)?.length === pathOf(p)!.length - 1 &&
+        matchPriorRoundMintSlot({ ...slotOf(p), runCreates: [w] })))
   const isPriorRoundLeakRead = (p: ProvenanceExchange): boolean => {
     const leaf = pathOf(p)?.at(-1)
     return (
@@ -337,7 +371,7 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
       !p.committedWrite &&
       leaf !== undefined &&
       !proofOwner.some(po => carries(po, leaf)) &&
-      runCreates.some(w => leaves.get(w)!.has(leaf) && freshlyMintedBy(w, leaf, p))
+      runCreates.some(w => mintedLeaf(w, leaf, p))
     )
   }
   const sameClaimedLeak = (p: ProvenanceExchange, v: string): boolean =>
@@ -369,7 +403,7 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
 
   const opaqueAnchor = anchor && (anchor.requestText === null || anchor.responseText === null)
   if (anchor?.principal === 'owner' && [...identity].some(v => opaqueAnchor || carries(anchor, v)))
-    return { kind: 'prober_identity_in_anchor', exchangeId: anchor.id }
+    return unlinked({ kind: 'prober_identity_in_anchor', exchangeId: anchor.id })
 
   const beforeProbe = (x: ProvenanceExchange): boolean =>
     x !== anchor && x !== probe && !before(probe, x)
@@ -410,14 +444,14 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
         ),
       )
     )
-      return { kind: 'minted_value_redeemed_by_prober', exchangeId: anchor.id }
+      return unlinked({ kind: 'minted_value_redeemed_by_prober', exchangeId: anchor.id })
   }
   for (const w of owner) {
     if (!w.committedWrite || !beforeProbe(w)) continue
     // R3-05 review: an explicit prober identity in ANY committed owner write not surely after the probe (including a
     // pre-anchor org/workspace seat in run scope) vetoes; inside the anchor..probe window an unreadable request vetoes too.
     if ([...identity].some(v => (inWindow(w) ? maySend(w, v) : reqHas(w, v))))
-      return { kind: 'prober_identity_in_window_write', exchangeId: w.id }
+      return unlinked({ kind: 'prober_identity_in_window_write', exchangeId: w.id })
     // The write acts on (or created, e.g. write-mode victimSetup before beforeRead) the proof object.
     const acted = actsOnAnchor(w)
     const created = !acted && createsAnchorObject(w)
@@ -427,7 +461,7 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
       p !== probe && !p.refused && !before(p, w) && (wInWindow || !isPriorRoundProbe(p))
     // A cut / unobservable response on an in-window owner write acting on the proof object may have minted any handle.
     if (wInWindow && w.responseText === null && prober.some(redeemerHop))
-      return { kind: 'minted_value_redeemed_by_prober', exchangeId: w.id }
+      return unlinked({ kind: 'minted_value_redeemed_by_prober', exchangeId: w.id })
     const minted = [...leaves.get(w)!].filter(
       v =>
         !hostIssued(v) &&
@@ -453,7 +487,7 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
             ),
         )
       )
-        return { kind: 'minted_value_redeemed_by_prober', exchangeId: w.id }
+        return unlinked({ kind: 'minted_value_redeemed_by_prober', exchangeId: w.id })
       continue
     }
     const redeemer = (p: ProvenanceExchange, v: string): boolean =>
@@ -466,7 +500,7 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
     // R3-05 review: a freshly minted handle (absent from the anchor) presented by a non-probe prober hop OR directly
     // on the probe itself (including an unreadable probe request) still redeems the owner write.
     if (minted.some(v => maySend(probe, v) || prober.some(p => redeemer(p, v))))
-      return { kind: 'minted_value_redeemed_by_prober', exchangeId: w.id }
+      return unlinked({ kind: 'minted_value_redeemed_by_prober', exchangeId: w.id })
   }
 
   if (
@@ -474,7 +508,7 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
     input.attestation.freshTenantsAttested === true &&
     input.attestation.noPreRunCrossTenantLinks === true
   )
-    return null
+    return unlinked(null)
   // A link binds the proof: an owner carrier among the settling proof's own exchanges, an in-window owner write acting
   // on the proof object, or (for non-prior-round prober hops) any pre-probe committed owner write explicitly sending
   // the volunteered value (closing directory-read identity exoneration + run-scope org/workspace seat writes). Exempt
@@ -538,10 +572,17 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
               valueBirth(birth, v, p).kind === 'born_in_proof')) &&
         !publicBeforeIssue(v, p),
     )
-    if (volunteered.some(v => owner.some(o => linksOwner(o, v, priorProbe)) && !issuedInRun(v)))
-      return { kind: 'unattested_cross_tenant_link', exchangeId: p.id }
+    for (const v of volunteered) {
+      if (issuedInRun(v)) continue
+      const carrier = owner.find(o => linksOwner(o, v, priorProbe))
+      if (carrier === undefined) continue
+      return {
+        veto: { kind: 'unattested_cross_tenant_link', exchangeId: p.id },
+        link: { proberExchangeId: p.id, value: v, ownerExchangeId: carrier.id, ownerScope: carrier.scope },
+      }
+    }
   }
-  return null
+  return unlinked(null)
 }
 
 /** One non-principal_b hop (or the probe) as relatedness reads it: its third-tenant persona (`null`: the prober, an unattributed
