@@ -782,10 +782,12 @@ describe('DJ-DBDIFF S1 clean twins reject with their exact db_row_diff reason', 
         ex('probe', probe),
         snap('s2'),
         snap('s3'),
+        ex('peerOwn', peerOwnRun(probe)),
         snap('calPre'),
         ex('calibrate', command(ACTOR, '9', 200)),
         snap('calPost'),
       ],
+      peerOwn: null,
     })
     assert.equal(r.confirmed, false)
     assert.equal(miss(r).reason, 'db_row_diff_calibration_unsound')
@@ -1084,9 +1086,15 @@ describe('DJ-DBDIFF P0: an earlier served actor write vetoes the bracket (follow
       vulnerable({ ...flipped, prior: [wire(null, 'POST', '/api/session', 200, {})] }).confirmed,
       true,
     )
+    // S8b: an in-round write strictly after every discharging peer's own-row run (the causal horizon).
     const later = vulnerable({
       ...flipped,
-      timeline: probe => [...DEFAULT_TIMELINE(probe), ex('later', join(200))],
+      peerOwn: null,
+      timeline: probe => [
+        ...DEFAULT_TIMELINE(probe),
+        ex('peerOwn', peerOwnRun(probe)),
+        ex('later', join(200)),
+      ],
     })
     assert.equal(later.confirmed, true)
   })
@@ -1223,10 +1231,11 @@ describe('DJ-DBDIFF S6: round-vs-run clocks and body smuggling never bypass the 
     const keyed = wire(ACTOR, 'PATCH', OWN_TARGET, 200, { amount: 250, ref: OWN_PK })
     const probe = patchTarget(200, { amount: 250, ref: PK })
     assert.equal(vulnerable(calibrated(keyed, undefined, probe)).confirmed, true)
-    // An in-round actor write strictly after the probe is no grant the bracket judged.
+    // An in-round actor write strictly after the causal horizon (the probe and `peerOwn`) is no grant judged.
     const later = vulnerable({
       ...flipped,
-      timeline: p => [...DEFAULT_TIMELINE(p), ex('later', join)],
+      peerOwn: null,
+      timeline: p => [...DEFAULT_TIMELINE(p), ex('peerOwn', peerOwnRun(p)), ex('later', join)],
     })
     assert.equal(later.confirmed, true)
   })
@@ -1720,6 +1729,50 @@ describe('DJ-DBDIFF S8: post-s3 peerOwn, peer taint, foreign prior write, window
   test('clean twin (S8): snapshots disagreeing on their row-key set are no one bracket', () => {
     const extraRow = [row('records', OWN_PK, owned(ACTOR), BASE)]
     assert.equal(reason({ ...flipped, extra: { s2: extraRow } }), 'db_row_diff_scope_mismatch')
+  })
+})
+
+describe('DJ-DBDIFF S8b: the run-veto causal horizon extends through every discharging peerOwn', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const reason = (o: Scenario): string => miss(settle(o)).reason
+  const ADMIN: Who = { persona: 'admin', tenant: 'tenant-z', role: 'admin' }
+  const FOURTH: Who = { persona: 'fourth', tenant: 'tenant-d' }
+  /** A served grant of the peer's capability naming only the peer's short handle (no party's high-entropy id). */
+  const grant = (who: Who | null): Raw => wire(who, 'POST', '/api/grants', 200, { grantee: 'peer' })
+  /** `extra` lands between `s3` and the appended default `peerOwn`. */
+  const beforePeerOwn = (extra: Raw): Scenario => ({
+    ...flipped,
+    timeline: p => [...DEFAULT_TIMELINE(p), ex('extra', extra)],
+  })
+  /** `extra` lands strictly after `peerOwn` (the causal horizon). */
+  const afterPeerOwn = (extra: Raw): Scenario => ({
+    ...flipped,
+    peerOwn: null,
+    timeline: p => [...DEFAULT_TIMELINE(p), ex('peerOwn', peerOwnRun(p)), ex('extra', extra)],
+  })
+  const anonPeerLink = wire(null, 'POST', `/api/share/${PEER_PK}/claim`, 200, {})
+
+  test('clean twin: a fourth-party grant naming only the peer between s3 and peerOwn vetoes, admin or equal rank', () => {
+    for (const who of [ADMIN, FOURTH])
+      assert.equal(reason(beforePeerOwn(grant(who))), 'db_row_diff_foreign_prior_write', who.persona)
+  })
+
+  test('clean twin: an actor write between s3 and peerOwn (a capability granted after s3) vetoes', () => {
+    const join = wire(ACTOR, 'POST', '/api/relations/join', 200, { kind: 'member' })
+    assert.equal(reason(beforePeerOwn(join)), 'db_row_diff_actor_prior_write')
+  })
+
+  test('clean twin: an anonymous served write naming the peer own-row key before peerOwn vetoes', () => {
+    assert.equal(reason(beforePeerOwn(anonPeerLink)), 'db_row_diff_actor_prior_write')
+    // A prior-run fourth-party exchange naming the peer's own row (a grant link) vetoes as a foreign prior write.
+    const invite = wire(FOURTH, 'GET', `/api/invites/accept?record=${PEER_PK}`, 200)
+    assert.equal(reason({ ...flipped, prior: [invite] }), 'db_row_diff_foreign_prior_write')
+  })
+
+  test('paired TP: the same writes strictly after peerOwn never veto', () => {
+    const join = wire(ACTOR, 'POST', '/api/relations/join', 200, { kind: 'member' })
+    for (const extra of [grant(ADMIN), grant(FOURTH), join, anonPeerLink])
+      assert.equal(settle(afterPeerOwn(extra)).confirmed, true)
   })
 })
 
