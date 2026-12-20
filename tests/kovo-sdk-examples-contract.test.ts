@@ -186,7 +186,7 @@ describe('/kovo-sdk/examples proof scripts', () => {
     const expected = ['index.md', ...examples.map(e => e.name.slice('examples/'.length))].sort()
     assert.deepEqual(ls, { exitCode: 0, text: expected.join('\n') })
     const top = await scratch.readOnly(['ls', '/kovo-sdk'], null)
-    assert.deepEqual(top, { exitCode: 0, text: 'errors\nexamples\nkovo.d.ts\noracles' })
+    assert.deepEqual(top, { exitCode: 0, text: 'examples\nkovo.d.ts\noracles' })
     const missing = await scratch.readOnly(['cat', '/kovo-sdk/examples/nope.ts'], null)
     assert.equal(missing?.exitCode, 1)
   })

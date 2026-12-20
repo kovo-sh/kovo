@@ -294,7 +294,7 @@ describe('authority_twin_mass_assign settlement: benign read path', () => {
     assert.match(open.hint ?? '', /GET \/vuln\/openapi-open\.json: schema_field_merely_omitted/)
   })
 
-  it('dry run names benignReadPath as a missing contract param before any round (0 sends)', async () => {
+  it('dry run lists benignReadPath as a registry contract param before any round (0 sends)', async () => {
     const sent: string[] = []
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
@@ -313,11 +313,9 @@ describe('authority_twin_mass_assign settlement: benign read path', () => {
         { oracle: 'authority_twin_mass_assign', script: GRAPHQL, args },
         { dryRun: true },
       )
-    const gaps = await dry(GRAPHQL_ARGS)
-    assert.equal(gaps.reasonCode, 'dry_run_contract_gaps', brief(gaps))
-    assert.match(gaps.hint ?? '', /params ok \[[^\]]*\] missing \[benignReadPath\]/)
-    const named = await dry({ ...GRAPHQL_ARGS, benignReadPath: 'account.name' })
-    assert.doesNotMatch(named.hint ?? '', /missing \[benignReadPath\]/)
+    const listed = await dry(GRAPHQL_ARGS)
+    assert.equal(listed.reasonCode, 'dry_run_ready', brief(listed))
+    assert.match(listed.hint ?? '', /params \[[^\]]*\bbenignReadPath\]/)
     assert.deepEqual(sent, [], 'a dry run never sends')
   })
 })

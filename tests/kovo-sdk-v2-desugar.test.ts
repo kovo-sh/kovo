@@ -1,9 +1,9 @@
 /**
  * Rung-1 (<5s, $0, loopback-free fake wire): SDK v2 hop 1c `type_error` slice. A `kovo-run --prove` script the host's
- * static TypeScript check refuses (a `kovo.d.ts` misuse, an unknown realm global, a V8 syntax error) is refused BEFORE
- * Round 1 with zero requests sent, in well under 100 ms warm, and renders as ONE canonical ANSI-free pretty JSON
+ * static check refuses (a V8 syntax error; SDK misuse and unknown names are the round's own runtime errors) is refused
+ * BEFORE Round 1 with zero requests sent, in well under 100 ms warm, and renders as ONE canonical ANSI-free pretty JSON
  * document leading with `status: "type_error"`, `headline`, `at` (`script:<line>:<col>`), an aligned `code_frame`
- * string array and `next`; TypeScript annotations erase in place so `at` is the column of the script as written.
+ * string array and `next`; `at` is the column of the script as written.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -51,57 +51,41 @@ async function typeErrorDoc(script: string) {
 }
 
 describe('kovo-run --prove type_error (SDK v2 hop 1c)', () => {
-  it('a kovo.d.ts misuse in an annotated .ts script renders the headline, aligned frame and next', async () => {
+  it('a V8 syntax error renders the headline, aligned frame and next at its written column', async () => {
     const script = [
-      "const id: string = '7'",
-      "const r = await kovo.http('bob', `/notes/${id}`, { role: 'probe', csrf: 'never' })",
+      "const id = '7'",
+      "const r = await bob.fetch(`/notes/${id}`))",
     ].join('\n')
     const { out, doc, text } = await typeErrorDoc(script)
-    // The checker reports the mismatching option at its literal key (`csrf`), the whole token careted.
-    const col = script.split('\n')[1]!.indexOf('csrf') + 1
-    assert.equal(
-      out.typeError?.at,
-      `script:2:${col}`,
-      'annotation erasure keeps the written column',
-    )
-    assert.equal(doc['reasonCode'], 'sandbox_api_misuse')
+    // V8 carets the stray `)` at the column of the script as written.
+    const col = script.split('\n')[1]!.lastIndexOf(')') + 1
+    assert.equal(out.typeError?.at, `script:2:${col}`)
+    assert.equal(doc['reasonCode'], 'script_error')
     assert.equal(doc['receiptId'], null, 'no round ran: no receipt')
     assert.ok(
-      (doc['why'] as string[]).some(l => /kovo\.d\.ts/.test(l)),
+      (doc['why'] as string[]).some(l => /^preflight: SyntaxError at line 2/.test(l)),
       'the headline is a why: line',
     )
-    const frame = [
-      `2 | ${script.split('\n')[1]}`,
-      `  | ${' '.repeat(col - 1)}${'^'.repeat('csrf'.length)}`,
-    ]
+    const frame = [`2 | ${script.split('\n')[1]}`, `  | ${' '.repeat(col - 1)}^`]
     assert.deepEqual(doc['codeFrame'], frame)
     assert.deepEqual(doc['fix'], out.typeError?.next)
     assert.ok((doc['fix'] as unknown[]).length > 0)
     const lines = text.split('\n')
-    assert.match(lines[0]!, /^REJECTED \[\w+\] sandbox_api_misuse /)
+    assert.match(lines[0]!, /^REJECTED \[\w+\] script_error /)
     assert.deepEqual(
       lines.slice(lines.indexOf('frame:') + 1, lines.indexOf('frame:') + 3),
       frame.map(l => `  ${l}`),
     )
   })
 
-  it('an unknown realm global carets the whole identifier; tab indentation stays aligned', async () => {
-    const script =
-      "const r = (await kovo.diff({ probe: () => kovo.http('bob', '/x') })).probe\n\tawait setTimeout(1)"
-    const { out, doc } = await typeErrorDoc(script)
-    assert.equal(doc['reasonCode'], 'preflight_undefined_global')
-    assert.equal(out.typeError?.at, 'script:2:8')
-    assert.deepEqual(doc['codeFrame'], ['2 | \tawait setTimeout(1)', '  | \t      ^^^^^^^^^^'])
-  })
-
   it('the warm static check refuses in well under 100 ms', async () => {
     const { host } = hostWithSendCount()
-    const script = "const n: number = 1\nconst r = await kovo.gett('bob', '/x')"
+    const script = "const n = 1\nconst r = await bob.fetch('/x'))"
     await host.runProofScript({ oracle: ORACLE, script })
     const t0 = performance.now()
     const out = await host.runProofScript({ oracle: ORACLE, script })
     const ms = performance.now() - t0
-    assert.equal(out.typeError?.at, 'script:2:22')
+    assert.equal(out.typeError?.at, `script:2:${script.split('\n')[1]!.lastIndexOf(')') + 1}`)
     checkPerfBudget({ file: import.meta.filename, name: 'warm_type_check', ms, budgetMs: 100 })
   })
 })

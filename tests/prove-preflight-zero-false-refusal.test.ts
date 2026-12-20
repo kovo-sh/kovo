@@ -4,9 +4,8 @@
  *   1. 0 false preflight refusals: a confirmable script corpus (a plain stored `compute_expr`, a helper-wrapped
  *      `dual_tenant_abac` proof, `user.loginAs`, a declared `kovo.chain()` under a composite-only family) reaches a
  *      round through the real `CodingProveHost`;
- *   2. real preflight errors are still refused before any request: a called `r.text()`, a syntax error, an undefined
- *      global, an invalid `--mode` / `--args`, and a composite-only family (`--prove` or v8 `--mode`) on a chain-less
- *      script;
+ *   2. real preflight errors are still refused before any request: a syntax error and an invalid `--mode` / `--args`
+ *      (call-shape and V8 compile facts only; SDK misuse and composite-only families are runtime / kernel facts);
  *   3. no model-facing surface nudges a `--dry-run` turn, while zero-egress `--help` for audit workers and the
  *      historical `PROVE_DRY_RUN_STAGE` decoding stay intact.
  */
@@ -104,11 +103,6 @@ const REFUSED: ReadonlyArray<readonly [label: string, input: ProofScriptInput, c
     'script_error',
   ],
   [
-    'an undefined global',
-    { oracle: 'tenancy_canary', script: "await kovo.http('bob', '/a')\nawait fetchIt('/b')" },
-    'preflight_undefined_global',
-  ],
-  [
     'an invalid --mode',
     { oracle: 'tenancy_canary', mode: 'nope', script: SINGLE_HOP },
     'invalid_mode',
@@ -117,16 +111,6 @@ const REFUSED: ReadonlyArray<readonly [label: string, input: ProofScriptInput, c
     'non-object --args',
     { oracle: 'tenancy_canary', script: SINGLE_HOP, args: [1] as never },
     'invalid_args',
-  ],
-  [
-    'a composite-only --prove on a chain-less script',
-    { oracle: 'cross_surface_pivot', script: SINGLE_HOP },
-    'oracle_requires_composite_dag',
-  ],
-  [
-    'a composite-only v8 --mode on a chain-less script',
-    { oracle: 'dual_tenant_abac', mode: 'cross_surface_pivot', script: SINGLE_HOP },
-    'oracle_requires_composite_dag',
   ],
 ]
 

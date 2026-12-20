@@ -219,15 +219,20 @@ const listOf = (label: string, xs: readonly string[]): string =>
 
 /**
  * The `ORACLE_SPEC_REGISTRY` mode contracts of an (oracle, mode) call, verbatim: no script scan, no round, no request,
- * no mint. A call no mode contract names is never `ready` (fail closed); the kernel verdict stays the only judge.
+ * no mint. A call no mode contract names (zero rows, or an explicit `--mode` outside the oracle's rows: a v8 family
+ * would not forward it to the kernel) is never `ready` (fail closed); the kernel verdict stays the only judge.
  */
 export function proofRegistryContractOf(input: ProofScriptInput): ProofRegistryContract {
   const modes = oracleModeContractsOf(input.oracle, input.mode)
-  if (modes.length === 0) {
+  if (modes.length === 0 || (input.mode !== undefined && !modes.some(m => m.mode === input.mode))) {
+    const known = modes.map(m => m.mode).join(' | ') || '(none)'
     const mode = input.mode === undefined ? '' : ` --mode ${JSON.stringify(input.mode)}`
     return {
       ready: false,
-      lines: [`${input.oracle}${mode}: no registry mode contract to list (fail closed)`],
+      lines: [
+        `${input.oracle}${mode}: not a registered ${input.oracle} mode contract (fail closed); ` +
+          `registered modes: ${known}`,
+      ],
     }
   }
   return {

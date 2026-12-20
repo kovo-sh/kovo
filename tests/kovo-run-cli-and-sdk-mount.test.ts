@@ -106,7 +106,7 @@ describe('zero-LLM registry help', () => {
     const help = kovoRunHelpOf(['--help'])!
     assert.equal(help.exitCode, 0)
     for (const spec of ROUTE_ORACLE_SPECS) assert.ok(help.text.includes(spec.canonicalName))
-    assert.match(help.text, /--dry-run: static contract checklist only .*never a required step/)
+    assert.match(help.text, /--dry-run: registry contract only .*never a required step/)
     assert.match(help.text, /\/kovo-sdk\/kovo\.d\.ts/)
     const runs = 50
     const t0 = performance.now()
@@ -172,7 +172,7 @@ describe('first-miss zero-turn recipe card', () => {
     assert.equal(renderProveRun(req, rejection([]), new KovoRunRecipeCards()).recipe, undefined)
   })
 
-  it('renders a --dry-run as a ready / gaps checklist (exit 0 only when ready)', () => {
+  it('renders a --dry-run as one registry-contract document (exit 0 only when ready)', () => {
     const out = (reasonCode: string): ProofScriptOutcome => ({
       confirmed: false,
       oracle: 'bola',
@@ -184,10 +184,12 @@ describe('first-miss zero-turn recipe card', () => {
     const req = proveReq('bola', { dryRun: true })
     const ready = renderProveRun(req, out('dry_run_ready'), new KovoRunRecipeCards())
     assert.equal(ready.exitCode, 0)
-    assert.equal((JSON.parse(ready.text) as { ready: boolean }).ready, true)
+    const doc = JSON.parse(ready.text) as { ready: boolean; contract: string[] }
+    assert.equal(doc.ready, true)
+    assert.match(doc.contract[1]!, /^mode read \(tenancy_read\)/)
     const gaps = renderProveRun(req, out('dry_run_contract_gaps'), new KovoRunRecipeCards())
-    assert.equal(gaps.exitCode, 2, 'contract gaps are a preflight refusal: 0 requests sent')
-    assert.match(gaps.recipe ?? '', /--prove cross_tenant_read --mode read/)
+    assert.equal(gaps.exitCode, 2, 'no registry contract is a preflight refusal: 0 requests sent')
+    assert.equal(gaps.recipe, undefined, 'a dry run carries the contract itself, never a recipe card')
   })
 })
 
@@ -297,10 +299,10 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       assert.match(dryOut!, /^exit=[02]\n/)
       const dry = JSON.parse(dryOut!.slice(dryOut!.indexOf('\n') + 1)) as {
         dryRun: boolean
-        checklist: string[]
+        contract: string[]
       }
       assert.equal(dry.dryRun, true)
-      assert.match(dry.checklist[0]!, /no request sent/)
+      assert.match(dry.contract[0]!, /no request sent/)
       assert.equal(sends, 0, '--dry-run sent no request')
       const counters = rt.counters()
       assert.equal(counters['kernel.prove_calls'] ?? 0, 0, 'a dry run is not a kernel prove call')
