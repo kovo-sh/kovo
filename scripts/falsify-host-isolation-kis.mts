@@ -110,7 +110,11 @@ function isolateSiblingLanes(s: KernelInputSnapshotV1): {
   if (relabelled === 0) return { snapshot: s, relabelled }
   const personas = [
     ...s.personas,
-    ...s.personas.map(p => ({ ...p, handle: `${p.handle}${LANE_SUFFIX}`, tenantRef: lane(p.tenantRef) ?? null })),
+    ...s.personas.map(p => ({
+      ...p,
+      handle: `${p.handle}${LANE_SUFFIX}`,
+      tenantRef: lane(p.tenantRef) ?? null,
+    })),
   ]
   return { snapshot: { ...s, facts, personas } as KernelInputSnapshotV1, relabelled }
 }
@@ -184,7 +188,11 @@ function replayKisDatabase(path: string, out: Corpus): void {
       ++out.unreadable
       continue
     }
-    const r = replayRow(read.snapshot, { source: 'kis', id: `${runId}#${String(row.id)}`, isDecoy: false })
+    const r = replayRow(read.snapshot, {
+      source: 'kis',
+      id: `${runId}#${String(row.id)}`,
+      isDecoy: false,
+    })
     if (r === null) ++out.unsupported
     else out.rows.push(r)
   }
@@ -273,7 +281,8 @@ function main(): number {
     throw new Error('no corpus: pass --sqlite, --runs-dir and/or --cassettes')
   const corpus: Corpus = { rows: [], unreadable: 0, unsupported: 0 }
   for (const p of sqlite) {
-    if (!lstatSync(p, { throwIfNoEntry: false })?.isFile()) throw new Error(`Not a sqlite file: ${p}`)
+    if (!lstatSync(p, { throwIfNoEntry: false })?.isFile())
+      throw new Error(`Not a sqlite file: ${p}`)
     replayKisDatabase(p, corpus)
   }
   for (const p of cassettes) replayCassettes(p, corpus)

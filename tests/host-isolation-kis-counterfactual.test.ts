@@ -151,7 +151,17 @@ function kisDb(root: string, name: string, snapshots: readonly KernelInputSnapsh
     snapshot_json TEXT NOT NULL, created_at TEXT NOT NULL)`)
   const insert = db.prepare('INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
   snapshots.forEach((s, i) =>
-    insert.run(`kis-${i}`, 'run-1', i, s.oracle, s.opId, s.outcome, s.reasonCode, JSON.stringify(s), 'now'),
+    insert.run(
+      `kis-${i}`,
+      'run-1',
+      i,
+      s.oracle,
+      s.opId,
+      s.outcome,
+      s.reasonCode,
+      JSON.stringify(s),
+      'now',
+    ),
   )
   return path
 }
@@ -199,7 +209,11 @@ async function falsify(t: TestContext, args: readonly string[]) {
     cwd: REPO_ROOT,
     signal: t.signal,
   })
-  return { ...r, code: r.status, summary: r.status === 0 || r.status === 1 ? parseSummary(r.stdout) : null }
+  return {
+    ...r,
+    code: r.status,
+    summary: r.status === 0 || r.status === 1 ? parseSummary(r.stdout) : null,
+  }
 }
 
 describe('falsify-host-isolation-kis (real process)', () => {
