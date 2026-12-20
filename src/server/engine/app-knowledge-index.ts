@@ -136,7 +136,9 @@ function sessionPremiseRow(p: IntraTenantRolePremise): BriefingRolePremise {
   }
 }
 
-function surfaceRolePremises(sessionPremises: readonly IntraTenantRolePremise[]): BriefingRolePremise[] {
+function surfaceRolePremises(
+  sessionPremises: readonly IntraTenantRolePremise[],
+): BriefingRolePremise[] {
   const out: BriefingRolePremise[] = []
   const covered = new Set<string>()
   for (const p of sessionPremises) {

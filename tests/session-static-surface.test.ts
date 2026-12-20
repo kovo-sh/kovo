@@ -108,7 +108,12 @@ describe('session static surface', () => {
     // Retired static extractors: empty leads / premises, no obligation / policy / sink-index telemetry.
     assert.deepEqual(surface.policyLeads, [])
     assert.deepEqual(surface.hostRolePremises, [])
-    for (const retired of ['obligations', 'policyLeads', 'entrypointSinkIndex', 'policySyntaxCoverage'])
+    for (const retired of [
+      'obligations',
+      'policyLeads',
+      'entrypointSinkIndex',
+      'policySyntaxCoverage',
+    ])
       assert.equal(Object.hasOwn(built, retired), false, `${retired} telemetry retired`)
     // Unread static-surface stages stay retired: no restricted-field premise / advisory lead / mount-prefix counts.
     for (const retired of ['restrictedFieldPremises', 'advisoryPolicyLeads', 'policyMountPrefixes'])
@@ -117,7 +122,9 @@ describe('session static surface', () => {
     for (const retired of ['obligations', 'restrictedFieldPremises', 'advisoryPolicyLeads'])
       assert.equal(Object.hasOwn(surface, retired), false, `surface.${retired} retired`)
     assert.equal(
-      kinds.some(k => k.startsWith('session.entrypoint_sink_index') || k === 'session.polyglot_parse'),
+      kinds.some(
+        k => k.startsWith('session.entrypoint_sink_index') || k === 'session.polyglot_parse',
+      ),
       false,
       'no sink index staged and no grammar worker phase',
     )
@@ -130,7 +137,7 @@ describe('session static surface', () => {
     const root = fixture({
       'schema/app.graphql':
         'type Query {\n  project(id: ID!): Project\n}\n\ntype Mutation {\n  archiveProject(id: ID!): Project\n}\n',
-      'api/resolvers.ts': "export const typeDefs = gql`\n  type Query {\n    hidden: Int\n  }\n`\n",
+      'api/resolvers.ts': 'export const typeDefs = gql`\n  type Query {\n    hidden: Int\n  }\n`\n',
     })
     const { graph, events } = fakeGraph()
     const surface = buildSessionStaticSurface({

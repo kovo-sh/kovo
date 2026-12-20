@@ -86,11 +86,7 @@ function slotsOf(
 function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
   switch (source.kind) {
     case 'root':
-      return walkRouteIRFiles(
-        source.root,
-        DECLARED_SPEC_ROUTE_IR_BUDGET,
-        signal ?? undefined,
-      )
+      return walkRouteIRFiles(source.root, DECLARED_SPEC_ROUTE_IR_BUDGET, signal ?? undefined)
     case 'listed':
       return readRouteIRPaths(
         source.root,

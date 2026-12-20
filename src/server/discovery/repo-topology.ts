@@ -209,10 +209,7 @@ function treeRows(dirs: ReadonlyMap<string, DirNode>): TreeRow[] {
  * first (path order within a depth) until the registered byte budget is spent and rendered in path order, so every
  * top-level subtree keeps its counts before any deeper row; omitted rows are counted and point at the full file list.
  */
-export function renderRepoTree(
-  files: readonly string[],
-  t: RepoTopologyTelemetry,
-): string {
+export function renderRepoTree(files: readonly string[], t: RepoTopologyTelemetry): string {
   const rows = treeRows(dirTree(files))
   const head = [
     '# Repository topology (advisory, $0)',

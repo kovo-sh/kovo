@@ -110,7 +110,9 @@ describe('route-ir walk coverage telemetry', () => {
       ineligibleFiles: 1,
       emptyReason: 'no_retained_files',
     })
-    const big = repo({ 'api/openapi.json': JSON.stringify({ openapi: '3.0.0', info: 'a'.repeat(256) }) })
+    const big = repo({
+      'api/openapi.json': JSON.stringify({ openapi: '3.0.0', info: 'a'.repeat(256) }),
+    })
     const walk = walkRouteIRFiles(big, { ...DEFAULT_ROUTE_IR_BUDGET, maxFileBytes: 64 })
     assert.deepEqual(walk.files, [])
     assert.equal(walk.truncated[0]?.budget, 'maxFileBytes')

@@ -61,10 +61,7 @@ interface Pass {
   readonly memo: Record<string, unknown> | undefined
 }
 
-function pass(
-  repoDir: string,
-  opts: { deadlineMs?: number } = {},
-): Pass {
+function pass(repoDir: string, opts: { deadlineMs?: number } = {}): Pass {
   const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
   const graph = {
     signal: new AbortController().signal,
@@ -94,7 +91,11 @@ describe('session static-pass memo', () => {
       assert.equal(first.memo?.kind, 'miss')
       assert.equal(first.memo?.stored, true, JSON.stringify(first.memo))
       assert.ok(first.surface.routeIr.length > 0, 'fixture yields route IR')
-      assert.equal(first.surface.diskSdlOperations.length, 1, 'fixture yields declared SDL operations')
+      assert.equal(
+        first.surface.diskSdlOperations.length,
+        1,
+        'fixture yields declared SDL operations',
+      )
       const snapshot = structuredClone(first.surface)
       // A caller mutating its own view never poisons the memo.
       ;(first.surface.routeIr as unknown[]).length = 0

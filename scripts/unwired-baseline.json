@@ -38,6 +38,7 @@
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SCOPE_CELLS",
     "src/server/core/budgets/run-safety-budgets-authz.ts::MAX_SLOTS_PER_FACT",
     "src/server/core/budgets/run-safety-budgets-lab.ts::LAB_CACHE_MAX_BYTES",
+    "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
     "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
     "src/server/core/ports/runtime-execution-ports.ts::stripCodeFences",
     "src/server/core/ports/runtime-execution-ports.ts::verifyScriptShape",
@@ -79,6 +80,9 @@
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
     "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
+    "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
+    "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
+    "src/server/verify/inline/role-premise-projection.ts::routeHintParts",
     "src/server/verify/leads/reject-lattice.ts::retryDispositionOf"
   ],
   "ticketedAdditions": [
@@ -129,6 +133,12 @@
       "owner": "c58-w0-budgets",
       "ticket": "C58-W1-LAB-BOOT-BUDGET-CONSUMERS",
       "expires": "2027-01-08"
+    },
+    {
+      "key": "src/server/core/ports/recorded-exchange.ts::DEFAULT_EFFECT_FIELD",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
+      "expires": "2027-01-17"
     },
     {
       "key": "src/server/core/ports/runtime-execution-ports.ts::prepareVerifyScript",
@@ -309,6 +319,24 @@
       "owner": "dlv-w1-del-preswarm-and-autorize",
       "ticket": "DEL-LEGACY-VERIFY-52K-W1B",
       "expires": "2027-01-10"
+    },
+    {
+      "key": "src/server/verify/inline/role-premise-projection.ts::buildHostRolePremisesFromPolicy",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
+      "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/verify/inline/role-premise-projection.ts::canonicalizePremiseOpKey",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
+      "expires": "2027-01-17"
+    },
+    {
+      "key": "src/server/verify/inline/role-premise-projection.ts::routeHintParts",
+      "owner": "djbl-s4-delete-audit-syntax",
+      "ticket": "djbl-s5-retire-static-role-premise-projection",
+      "expires": "2027-01-17"
     },
     {
       "key": "src/server/verify/leads/reject-lattice.ts::retryDispositionOf",

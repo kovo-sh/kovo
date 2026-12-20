@@ -84,8 +84,11 @@ describe('agentic vs --no-llm protocol-surface seam parity', () => {
   })
 
   it('every session role premise and Server Action the floor consumes is visible to the agentic swarm', () => {
-    const keys = new Set(surface.rolePremises.map(p => `${p.operationKey}|${p.requiredRoles.join(',')}`))
-    for (const p of PREMISES) assert.ok(keys.has(`${p.operationKey}|${p.requiredRole}`), p.operationKey)
+    const keys = new Set(
+      surface.rolePremises.map(p => `${p.operationKey}|${p.requiredRoles.join(',')}`),
+    )
+    for (const p of PREMISES)
+      assert.ok(keys.has(`${p.operationKey}|${p.requiredRole}`), p.operationKey)
     assert.ok(surface.rolePremises.every(p => p.source === 'session_premise' && p.hostVerified))
     const ids = new Set(surface.serverActions.map(a => a.actionId))
     for (const a of ACTIONS) assert.ok(ids.has(a.actionId))

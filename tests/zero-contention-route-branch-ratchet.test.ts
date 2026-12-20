@@ -185,7 +185,7 @@ describe('shrink-only ceilings vs --base', () => {
     commitBase(root, (rel, text) =>
       rel.endsWith('check-zero-contention-registries.ts')
         ? text
-            .replace('ceiling: 70,', 'ceiling: 69,')
+            .replace('ceiling: 69,', 'ceiling: 68,')
             .replace(
               'const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [',
               'const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [\n' +
@@ -201,7 +201,7 @@ describe('shrink-only ceilings vs --base', () => {
     )
     const r = run(['--root', root, '--base', 'main'])
     assert.equal(r.status, 1, r.stdout)
-    assert.ok(r.stderr.includes('standalone-check-scripts ceiling raised 69 -> 70'), r.stderr)
+    assert.ok(r.stderr.includes('standalone-check-scripts ceiling raised 68 -> 69'), r.stderr)
     assert.ok(r.stderr.includes('oracle-availability.ts ceiling raised 15 -> 16'), r.stderr)
     assert.ok(
       r.stderr.includes('registry retired-fixture-hub (ceiling 0 at main) was dropped'),
