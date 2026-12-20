@@ -80,28 +80,40 @@ export function RepoDiscoverySheet({
       flush
     />
   )
-  const installPill = installations.length > 0 && !status.needsAppInstall ? (
-    <button
-      type="button"
-      aria-expanded={installationsOpen}
-      data-slot="installations-pill"
-      className="ml-1 inline-flex h-6 flex-none cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-line-2 bg-sunk px-2 text-[11.5px] font-medium text-fg-muted shadow-none hover:bg-hover hover:text-fg"
-      onClick={() => setInstallationsOpen(prev => !prev)}
-    >
-      {formatInstallationSummary(installations.length)}
-      <Icon
-        name="chevD"
-        size={11}
-        className={cn('transition-[rotate] duration-150 ease-kovo motion-reduce:transition-none', installationsOpen && 'rotate-180')}
-      />
-    </button>
-  ) : null
+  const installPill =
+    installations.length > 0 && !status.needsAppInstall ? (
+      <button
+        type="button"
+        aria-expanded={installationsOpen}
+        data-slot="installations-pill"
+        className="ml-1 inline-flex h-6 flex-none cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-line-2 bg-sunk px-2 text-[11.5px] font-medium text-fg-muted shadow-none hover:bg-hover hover:text-fg"
+        onClick={() => setInstallationsOpen(prev => !prev)}
+      >
+        {formatInstallationSummary(installations.length)}
+        <Icon
+          name="chevD"
+          size={11}
+          className={cn(
+            'transition-[rotate] duration-150 ease-kovo motion-reduce:transition-none',
+            installationsOpen && 'rotate-180',
+          )}
+        />
+      </button>
+    ) : null
   const notes = (
     <>
-      {(installationsOpen || status.needsAppInstall || (installations.length === 0 && (status.authKind === 'github_app_device' || status.tokenKind === 'github_app'))) && banner}
+      {(installationsOpen ||
+        status.needsAppInstall ||
+        (installations.length === 0 &&
+          (status.authKind === 'github_app_device' || status.tokenKind === 'github_app'))) &&
+        banner}
       {(reposTruncated || status.source === 'fixture' || (showBroadNote && repos.length > 0)) && (
         <div className="grid gap-1.5 border-b border-line bg-panel px-4 py-2 text-[12px] text-fg-subtle">
-          {reposTruncated && <p className="m-0">Showing the {GITHUB_REPO_LIST_MAX} most recently updated repositories.</p>}
+          {reposTruncated && (
+            <p className="m-0">
+              Showing the {GITHUB_REPO_LIST_MAX} most recently updated repositories.
+            </p>
+          )}
           {status.source === 'fixture' && (
             <p className="m-0 text-[11.5px]">
               Using a local fallback GitHub token. Open{' '}
@@ -153,7 +165,11 @@ export function RepoDiscoverySheet({
               <Button type="button" variant="ghost" disabled={loading} onClick={onRefresh}>
                 {loading && !reposLoaded ? 'Loading…' : 'Refresh'}
               </Button>
-              <Link to="/settings" search={{}} className={cn(buttonVariants({ variant: 'ghost' }), 'no-underline')}>
+              <Link
+                to="/settings"
+                search={{}}
+                className={cn(buttonVariants({ variant: 'ghost' }), 'no-underline')}
+              >
                 GitHub settings
               </Link>
               <DialogPrimitive.Close
@@ -168,7 +184,9 @@ export function RepoDiscoverySheet({
           {loading && !reposLoaded ? (
             <div className="flex min-h-0 flex-1 flex-col">
               {notes}
-              <div className="px-4 py-3.5 text-[12.5px] text-fg-subtle">Discovering accessible repositories…</div>
+              <div className="px-4 py-3.5 text-[12.5px] text-fg-subtle">
+                Discovering accessible repositories…
+              </div>
             </div>
           ) : (
             <GroupedRepoPicker
@@ -202,16 +220,28 @@ export function RepoDiscoverySheet({
                 <FormError error={error} />
               </div>
             )}
-            <span className="mr-auto text-[12.5px] font-medium tabular-nums text-fg" data-slot="repo-selection-count" aria-live="polite">
+            <span
+              className="mr-auto text-[12.5px] font-medium tabular-nums text-fg"
+              data-slot="repo-selection-count"
+              aria-live="polite"
+            >
               {selectedRepos.length} selected
               <span className="font-normal text-fg-subtle">{` of ${repos.length}`}</span>
             </span>
             {selectedRepos.length > 0 && (
-              <Button type="button" variant="ghost" disabled={loading} onClick={() => onChangeSelectedRepos([])}>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={loading}
+                onClick={() => onChangeSelectedRepos([])}
+              >
                 Clear
               </Button>
             )}
-            <DialogPrimitive.Close className={buttonVariants({ variant: 'ghost' })} disabled={loading && reposLoaded}>
+            <DialogPrimitive.Close
+              className={buttonVariants({ variant: 'ghost' })}
+              disabled={loading && reposLoaded}
+            >
               Cancel
             </DialogPrimitive.Close>
             <Button
