@@ -107,6 +107,7 @@ async function fixture(t: TestContext) {
     secrets: [],
     turnSource: 'llm',
     routes: [],
+    personas: new Map(),
     maxDurationMs: 60_000,
     graph: {
       storage: recording,

@@ -87,15 +87,21 @@ export function resolveTier2JudgedBudget(input: { readonly explicit?: number; re
 }
 
 // Tier 2 Judged pass wall: Phase 1 consumes the run's whole `maxDurationMs`, so the Judged pass runs on its own
-// registered window AFTER it: `wallFraction` of the run wall, at least `minMs`, never more than the run wall itself or
-// the hard ceiling (monotonic in `maxDurationMs`). Outer pollers (CLI `--timeout-sec`, realistic bench) read the pass
-// deadline off `policy.tier2_judged.started` and stop the run at most `closeGraceMs` after the pass ended (or its wall).
-export const TIER2_JUDGED_WALL_DEFAULTS = { minMs: 180_000, wallFraction: 0.35, closeGraceMs: 15_000 } as const
+// registered window AFTER it: the larger of `wallFraction` of the run wall, `minMs`, and `perLeadMs` per passed lead
+// (leads share one provider pool, so a 5-lead pass needs more wall than a 1-lead pass), never more than the run wall
+// itself or the hard ceiling (monotonic non-decreasing in both `maxDurationMs` and `leadCount`). Outer pollers (CLI
+// `--timeout-sec`, realistic bench) read the pass deadline off `policy.tier2_judged.started` and stop the run at most
+// `closeGraceMs` after the pass ended (or its wall).
+export const TIER2_JUDGED_WALL_DEFAULTS = {
+  minMs: 180_000, wallFraction: 0.35, perLeadMs: 120_000, closeGraceMs: 15_000,
+} as const
 export const TIER2_JUDGED_WALL_HARD_CEILINGS = { maxWallMs: 1_800_000 } as const
-export function resolveTier2JudgedWallMs(maxDurationMs: number): number {
+export function resolveTier2JudgedWallMs(maxDurationMs: number, leadCount: number): number {
   const d = TIER2_JUDGED_WALL_DEFAULTS, h = TIER2_JUDGED_WALL_HARD_CEILINGS
   const runWallMs = Number.isNaN(maxDurationMs) ? 0 : Math.max(0, Math.floor(maxDurationMs)) // +Infinity: the ceiling
-  return Math.min(h.maxWallMs, runWallMs, Math.max(d.minMs, Math.floor(runWallMs * d.wallFraction)))
+  const leads = Number.isFinite(leadCount) ? Math.max(0, Math.floor(leadCount)) : 0
+  const scaledMs = Math.max(d.minMs, Math.floor(runWallMs * d.wallFraction), leads * d.perLeadMs)
+  return Math.min(h.maxWallMs, runWallMs, scaledMs)
 }
 
 // ---- R2-16: Single host-owned TargetLoadPolicy & unified HTTP status taxonomy ----

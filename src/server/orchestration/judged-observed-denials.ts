@@ -1,0 +1,147 @@
+/**
+ * Host-attested observed denials for the Tier 2 Judged case file: raw broker wire facts, never a model claim.
+ *
+ * From the run's recorded `broker_exchanges` (`listRunBrokerOriginRows`), every host-credentialed exchange is joined to
+ * exactly one of the run's routes (`session.routes`, same origin + method, `matchesTemplate`; among several matching
+ * templates the one with the most literal segments wins, as in any router; a path matching none, or tied between
+ * equally literal templates, is dropped, fail closed). Per `(origin, method, routeTemplate)` and per refused persona,
+ * ONE denial is kept: the persona's first 401/403/404 paired with the first 2xx a DIFFERENT persona received on the
+ * same route template (row order = broker record order). An exchange the broker followed to another origin never
+ * witnesses its request origin, and a row without a host-injected persona is never an identity (skipped).
+ *
+ * A lead reads only the denials on its own origin, minus its own operation (the case timeline already carries it);
+ * the case file then keeps only the probe actor's refusals and blinds every party (`case-file.ts`).
+ */
+import type { BrokerExchangeOriginLike } from '../core/dedup/origin-policy.ts'
+import { erasedRoute, matchesTemplate } from '../core/url/route-shape.ts'
+import type { GridRoute } from '../engine/proxy-grid.ts'
+import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
+import type {
+  ObservedDenialFact,
+  ObservedExchangeFact,
+} from '../verify/policy-corroboration/case-file.ts'
+import type { KisPersona } from '../verify/replay/kernel-input-snapshot.ts'
+
+/** The provisioned persona facts a denial party carries (role label + tenant; never a credential). */
+interface ProvisionedPersonaFacts {
+  readonly roleLabel: string
+  readonly tenantRef?: string | null
+}
+
+interface ObservedDenialIndexInput {
+  readonly rows: readonly BrokerExchangeOriginLike[]
+  readonly routes: readonly Pick<GridRoute, 'origin' | 'method' | 'pathTemplate'>[]
+  readonly personas: ReadonlyMap<string, ProvisionedPersonaFacts>
+}
+
+type ObservedDenialLead = Pick<StoredVerificationLead, 'origin' | 'method' | 'pathTemplate'>
+
+const REFUSED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
+const isServed = (status: number): boolean => status >= 200 && status < 300
+
+const originOf = (raw: string | null | undefined): string | null =>
+  typeof raw === 'string' && URL.canParse(raw) ? new URL(raw).origin : null
+
+/** Literal (non-placeholder) segments of a template: the router precedence rank. */
+const literalSegments = (template: string): number =>
+  erasedRoute(template)
+    .split('/')
+    .filter(seg => seg !== '' && seg !== '{id}').length
+
+/** The single most literal matching template, or `null` (no match, or a tie: ambiguous, fail closed). */
+function routeTemplateOf(templates: ReadonlySet<string> | undefined, path: string): string | null {
+  let best: string | null = null
+  let bestRank = -1
+  let tied = false
+  for (const t of templates ?? []) {
+    if (!matchesTemplate(t, path)) continue
+    const rank = literalSegments(t)
+    if (rank > bestRank) [best, bestRank, tied] = [t, rank, false]
+    else if (rank === bestRank) tied = true
+  }
+  return tied ? null : best
+}
+
+const pathOf = (pathAndQuery: string): string => {
+  const cut = pathAndQuery.search(/[?#]/)
+  return cut === -1 ? pathAndQuery : pathAndQuery.slice(0, cut)
+}
+
+interface RouteGroup {
+  readonly origin: string
+  readonly method: string
+  readonly routeTemplate: string
+  /** First refused exchange per persona handle (insertion = broker record order). */
+  readonly refused: Map<string, ObservedExchangeFact>
+  /** First served exchange per persona handle (insertion = broker record order). */
+  readonly served: Map<string, ObservedExchangeFact>
+}
+
+interface OriginDenial {
+  readonly origin: string
+  readonly fact: ObservedDenialFact
+}
+
+/** Build the run's denial index once; the returned reader selects one lead's sibling denials (pure). */
+export function observedDenialIndexOf(
+  input: ObservedDenialIndexInput,
+): (lead: ObservedDenialLead) => readonly ObservedDenialFact[] {
+  const templatesByOp = new Map<string, Set<string>>()
+  for (const r of input.routes) {
+    const origin = originOf(r.origin)
+    if (origin === null) continue
+    const key = `${origin} ${r.method.toUpperCase()}`
+    const set = templatesByOp.get(key) ?? new Set<string>()
+    set.add(r.pathTemplate)
+    templatesByOp.set(key, set)
+  }
+  const personaOf = (handle: string): KisPersona => {
+    const p = input.personas.get(handle)
+    return { handle, role: p?.roleLabel ?? null, tenantRef: p?.tenantRef ?? null }
+  }
+  const groups = new Map<string, RouteGroup>()
+  for (const row of input.rows) {
+    const handle = row.personaHandle ?? null
+    const status = row.status
+    if (handle === null || status === null) continue
+    const refused = REFUSED_STATUSES.has(status)
+    if (!refused && !isServed(status)) continue
+    const origin = originOf(row.origin)
+    if (origin === null) continue
+    if (row.finalOrigin != null && originOf(row.finalOrigin) !== origin) continue
+    const method = row.method.toUpperCase()
+    const path = pathOf(row.pathAndQuery)
+    const routeTemplate = routeTemplateOf(templatesByOp.get(`${origin} ${method}`), path)
+    if (routeTemplate === null) continue
+    const key = `${origin} ${method} ${routeTemplate}`
+    let group = groups.get(key)
+    if (group === undefined) {
+      group = { origin, method, routeTemplate, refused: new Map(), served: new Map() }
+      groups.set(key, group)
+    }
+    const side = refused ? group.refused : group.served
+    if (!side.has(handle)) side.set(handle, { persona: personaOf(handle), path, status })
+  }
+  const denials: OriginDenial[] = []
+  for (const g of groups.values())
+    for (const [handle, refused] of g.refused) {
+      const served = [...g.served.entries()].find(([other]) => other !== handle)
+      if (served === undefined) continue
+      denials.push({
+        origin: g.origin,
+        fact: { method: g.method, routeTemplate: g.routeTemplate, refused, served: served[1] },
+      })
+    }
+  return lead => {
+    const origin = originOf(lead.origin)
+    const method = lead.method.toUpperCase()
+    const own = erasedRoute(lead.pathTemplate)
+    return denials
+      .filter(
+        d =>
+          d.origin === origin &&
+          !(d.fact.method === method && erasedRoute(d.fact.routeTemplate) === own),
+      )
+      .map(d => d.fact)
+  }
+}

@@ -3,7 +3,8 @@
  * trajectory replay drive the SAME function; only the `AttorneyPort` differs).
  *
  * Per lead, the host:
- *   1. projects the blinded case file from the lead's sealed Kernel-Input Snapshot (`case-file.ts`);
+ *   1. projects the blinded case file from the lead's sealed Kernel-Input Snapshot plus the host-recorded
+ *      same-origin observed denials (`observedDenialsOf`, raw broker wire facts) (`case-file.ts`);
  *   2. draws the per-call `submit_verdict` label permutation (`host-draw.ts`);
  *   3. hands the brief to ONE attorney conversation. Every lead runs concurrently; the pass is bounded only by the
  *      registered `TIER2_JUDGED_BUDGET` (`maxCalls` leads) and the run's `maxDurationMs` wall (through the caller's
@@ -25,6 +26,7 @@ import {
   defenseCaseDocOf,
   DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   projectDefenseCaseFile,
+  type ObservedDenialFact,
 } from './case-file.ts'
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
@@ -109,6 +111,11 @@ export interface Tier2JudgedPass {
   readonly leads: readonly StoredVerificationLead[]
   /** The lead's sealed Kernel-Input Snapshot (`kisSnapshotId`), or `null` when it cannot be read back (fail closed). */
   readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
+  /**
+   * Host-recorded denials on the lead's origin (sibling routes only, never the lead's own operation): a persona
+   * refused 401/403/404 where another persona was served 2xx on the same route template. `[]` when none.
+   */
+  readonly observedDenialsOf: (lead: StoredVerificationLead) => readonly ObservedDenialFact[]
   readonly record: (lead: StoredVerificationLead, verdict: JudgedAssessment) => void
   readonly attorney: AttorneyPort
   readonly liveness: SourceLiveness
@@ -162,7 +169,13 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
   return pass.leads.map(lead => {
     const snapshot = pass.snapshotOf(lead)
     if (snapshot === null) return { kind: 'suspected', lead }
-    const doc = defenseCaseDocOf({ lead, snapshot, secrets: pass.secrets, draw })
+    const doc = defenseCaseDocOf({
+      lead,
+      snapshot,
+      secrets: pass.secrets,
+      draw,
+      observedDenials: pass.observedDenialsOf(lead),
+    })
     const labels = labelsOf(draw)
     const brief: AttorneyBrief = {
       leadId: lead.id,
