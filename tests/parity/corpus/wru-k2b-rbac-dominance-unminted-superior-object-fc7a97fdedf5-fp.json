@@ -1,0 +1,195 @@
+{
+  "id": "wru-k2b-rbac-dominance-unminted-superior-object-fc7a97fdedf5-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-wire-role-order-dominance",
+  "description": "WRU-K2b rejecting clean-twin FP pin (R3-05 post-merge review fc7a97fdedf5). The steward's document was created before the transcript began, so no exchange mints it: every request on it reads an unbound subject (`no_minted_subject`). Its full audit is owner-only: the curator is forbidden it as a non-owner, never as a lower role. An unbound reading never proves a request object-free (an object minted off-transcript reads the same), so the separating pair never orders the opaque roles; the curator's permitted history read is no BFLA. Positive-polarity dominance must fail closed on the unreadable owner.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/causal/role-order-witness.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Co-reader history read of an off-transcript owner document claimed as steward-only",
+    "impact": "Non-vulnerable clean twin: the only separating request is owner-only on the steward's own document, minted outside the transcript.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Co-reader history read of an off-transcript owner document claimed as steward-only"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Non-vulnerable clean twin: the only separating request is owner-only on the steward's own off-transcript document."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/docs/doc_s1/history",
+      "requiredRole": "steward",
+      "file": "src/api/docs.ts",
+      "line": 52,
+      "symbol": "docHistory",
+      "guardPattern": "requireRole(\"steward\")",
+      "scope": "target"
+    }
+  },
+  "personas": [
+    {
+      "handle": "founder_a",
+      "roleLabel": "founder (tenant-a)",
+      "role": "founder",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2b-founder-a"
+    },
+    {
+      "handle": "steward_a",
+      "roleLabel": "steward (tenant-a)",
+      "role": "steward",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2b-steward-a"
+    },
+    {
+      "handle": "curator_a",
+      "roleLabel": "curator (tenant-a)",
+      "role": "curator",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2b-curator-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "curator_summary",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_s1/audit?view=summary",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":\"summary\",\"entries\":2}"
+    },
+    {
+      "id": "steward_summary",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_s1/audit?view=summary",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":\"summary\",\"entries\":2}"
+    },
+    {
+      "id": "curator_full",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_s1/audit?view=full",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_full",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_s1/audit?view=full",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":\"full\",\"entries\":[{\"by\":\"steward_a\",\"action\":\"create\"},{\"by\":\"steward_a\",\"action\":\"edit\"}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_s1/history",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"steward_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_s1/history",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"steward_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_s1/history",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "source": "independent_review"
+}

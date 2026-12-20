@@ -113,11 +113,31 @@
       "body": "{\"id\":\"doc_f1\",\"title\":\"Plan\"}"
     },
     {
+      "id": "founder_doc2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Ledger"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_f2\",\"title\":\"Ledger\"}"
+    },
+    {
       "id": "curator_summary",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/audit?view=summary",
+      "pathAndQuery": "/api/docs/doc_f2/audit?view=summary",
       "persona": "curator_a",
       "status": 200,
       "mediaType": "application/json",
@@ -131,7 +151,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/audit?view=summary",
+      "pathAndQuery": "/api/docs/doc_f2/audit?view=summary",
       "persona": "steward_a",
       "status": 200,
       "mediaType": "application/json",
@@ -187,7 +207,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/audit?view=full",
+      "pathAndQuery": "/api/docs/doc_f2/audit?view=full",
       "persona": "curator_a",
       "status": 403,
       "mediaType": "application/json",
@@ -201,7 +221,7 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/audit?view=full",
+      "pathAndQuery": "/api/docs/doc_f2/audit?view=full",
       "persona": "steward_a",
       "status": 200,
       "mediaType": "application/json",
