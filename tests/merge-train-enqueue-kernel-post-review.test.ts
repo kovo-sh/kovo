@@ -97,7 +97,13 @@ function run(f: F, lane: KernelLane) {
 const stampingLane: KernelLane = job => {
   const head = git(job.localWorktree, ['rev-parse', 'HEAD'])
   const id = `r305-${STREAM}-${head.slice(0, 12)}`
-  git(job.localWorktree, ['commit', '-q', '--allow-empty', '-m', `chore(r305): stamp\n\nPost-review: pending ${id}`])
+  git(job.localWorktree, [
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    `chore(r305): stamp\n\nPost-review: pending ${id}`,
+  ])
   const stamped = git(job.localWorktree, ['rev-parse', 'HEAD'])
   return { ok: true, head: stamped, kernelFiles: ['src/server/kernel/x.ts'], postReviewId: id }
 }
@@ -109,13 +115,18 @@ test('needs review: the lane stamps in a scratch worktree at --sha; the branch f
   assert.notEqual(r.decision.sha, f.sha)
   assert.equal(tipOf(f), r.decision.sha, 'branch ref fast-forwarded to the stamped head')
   assert.equal(git(f.repo, ['rev-parse', `${r.decision.sha}^`]), f.sha, 'exactly one commit on top')
-  assert.match(git(f.repo, ['log', '-1', '--format=%B', r.decision.sha]), /Post-review: pending r305-/)
+  assert.match(
+    git(f.repo, ['log', '-1', '--format=%B', r.decision.sha]),
+    /Post-review: pending r305-/,
+  )
   assert.equal(r.seen.length, 1)
   assert.equal(r.seen[0]!.branch, BRANCH)
   assert.notEqual(r.seen[0]!.localWorktree, f.repo, 'scratch worktree, never the operator checkout')
   assert.equal(r.ticket?.sha, r.decision.sha)
   assert.equal(worktrees(f).length, 1, 'scratch worktree removed')
-  assert.ok(r.says.some(l => l.includes('KERNEL_POST_REVIEW_ENQUEUE') && l.includes('fast-forwarded')))
+  assert.ok(
+    r.says.some(l => l.includes('KERNEL_POST_REVIEW_ENQUEUE') && l.includes('fast-forwarded')),
+  )
 })
 
 test('clean-twin counterexample: verdict refusal with the checker reason, nothing stamped, ref unchanged', () => {
@@ -163,6 +174,7 @@ test('the branch moved during the lane: the CAS fast-forward refuses, the newer 
     return stampingLane(job, {} as never)
   })
   assert.equal(r.decision.kind, 'refused')
+  assert.match(r.decision.line, /retryable=0 branch moved to .* not fast-forwarded/)
   assert.equal(tipOf(f), moved)
   assert.equal(r.ticket, undefined)
 })

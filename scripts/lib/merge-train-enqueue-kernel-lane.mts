@@ -13,7 +13,6 @@
  *   - `infra_fault`: refuse as retryable, never a pass; nothing stamped on the branch.
  * The async Opus review still closes the landed ID after landing (post-land-orchestrator).
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, realpathSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -23,7 +22,7 @@ import {
   type PostMergeLaneResult,
   runPostMergeKernelLane,
 } from './kernel-async-post-review.mts'
-import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { gitStepFault, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { withTempWorktree } from './merge-infra-temp-worktree.mts'
 
 type Env = Record<string, string | undefined>
@@ -37,15 +36,9 @@ export type KernelEnqueueDecision =
 const SCRATCH_PREFIX = 'kovo-enqueue-kernel-lane-'
 const SHORT = 12
 
-function git(repo: string, args: readonly string[], env: Env) {
-  const r = spawnSync('git', ['-c', 'rerere.enabled=false', ...args], {
-    cwd: repo,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv(env),
-  })
-  const why = (r.stderr || r.error?.message || `exit ${String(r.status)}`).trim()
-  return { ok: r.status === 0, out: (r.stdout || '').trim(), why }
-}
+/** One git question with documented verdict codes `[0, 1]` (train git env: rerere off); any other end is a fault. */
+const ask = (repo: string, args: readonly string[], env: Env) =>
+  gitVerdict(trainGit(repo, args, env), `git ${args.slice(0, 2).join(' ')}`, [0, 1])
 
 /** The scratch worktree shares the repo's installed dependencies (the checkers import them). */
 function linkModules(repo: string, wt: string): void {
@@ -73,10 +66,17 @@ export function runEnqueueKernelLane(
     line: `KERNEL_POST_REVIEW_ENQUEUE_REFUSED ${tag} retryable=${retryable ? 1 : 0} ${why}`,
   })
   const ref = `refs/heads/${branch}`
-  const tip = git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], env)
-  if (!tip.ok) return refuse(false, `no branch ${branch}`)
-  if (tip.out !== sha)
-    return refuse(false, `branch tip ${tip.out.slice(0, SHORT)} is not --sha: the branch moved`)
+  /** The branch tip (null: no such branch), or the infra fault that read no answer (retryable). */
+  const tipOf = (): { readonly tip: string | null } | { readonly fault: string } => {
+    const tip = ask(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], env)
+    if (tip.kind === 'infra_fault') return { fault: `${tip.fault}: ${tip.detail}` }
+    return { tip: tip.code === 0 ? tip.stdout.trim() : null }
+  }
+  const before = tipOf()
+  if ('fault' in before) return refuse(true, before.fault)
+  if (before.tip === null) return refuse(false, `no branch ${branch}`)
+  if (before.tip !== sha)
+    return refuse(false, `branch tip ${before.tip.slice(0, SHORT)} is not --sha: the branch moved`)
   const lane = deps.lane ?? runPostMergeKernelLane
   const result = withTempWorktree(
     repo,
@@ -96,11 +96,19 @@ export function runEnqueueKernelLane(
     return { kind: 'enqueue', sha, postReviewId: null }
   }
   const head = result.head
-  const ff = git(repo, ['merge-base', '--is-ancestor', sha, head], env)
-  if (!ff.ok) return refuse(false, `stamped head ${head.slice(0, SHORT)} does not descend from --sha`)
+  const ff = ask(repo, ['merge-base', '--is-ancestor', sha, head], env)
+  if (ff.kind === 'infra_fault') return refuse(true, `${ff.fault}: ${ff.detail}`)
+  if (ff.code !== 0)
+    return refuse(false, `stamped head ${head.slice(0, SHORT)} does not descend from --sha`)
+  // Compare-and-swap from `sha`: never a force update. A failed swap is a verdict only when the tip did move.
   const msg = `merge-train enqueue: Post-review: pending ${result.postReviewId}`
-  const moved = git(repo, ['update-ref', '-m', msg, ref, head, sha], env)
-  if (!moved.ok) return refuse(false, `fast-forward to ${head.slice(0, SHORT)} refused: ${moved.why}`)
+  const swap = gitStepFault(trainGit(repo, ['update-ref', '-m', msg, ref, head, sha], env), 'git update-ref')
+  if (swap !== null) {
+    const now = tipOf()
+    if ('tip' in now && now.tip !== sha)
+      return refuse(false, `branch moved to ${String(now.tip).slice(0, SHORT)} during the lane: not fast-forwarded`)
+    return refuse(true, `${swap.fault}: ${swap.detail}`)
+  }
   say(
     `KERNEL_POST_REVIEW_ENQUEUE ${tag} stamped=${head.slice(0, SHORT)} ` +
       `id=${result.postReviewId} (branch fast-forwarded)`,

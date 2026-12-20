@@ -1357,7 +1357,9 @@ export async function cli(argv) {
         )
       : { kind: 'enqueue', sha }
     if (kernelLane.kind === 'refused')
-      return (process.stderr.write(`merge-train: ${kernelLane.line}\n`), kernelLane.retryable ? 75 : 1)
+      return (
+        process.stderr.write(`merge-train: ${kernelLane.line}\n`), kernelLane.retryable ? 75 : 1
+      )
     const check = {
       repoRoot: repo,
       branch: o.branch,
