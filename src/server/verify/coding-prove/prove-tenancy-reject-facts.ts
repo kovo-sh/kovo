@@ -279,7 +279,10 @@ export function tenancySettledResult(
   probe: RecordedProveExchange,
   exchanges: readonly RecordedProveExchange[],
 ): RoundExecutionResult {
-  const result = withSettledProbe(tenancyVerdictResult(verdict, probe.path, exchanges), probe.exchangeId)
+  const result = withSettledProbe(
+    tenancyVerdictResult(verdict, probe.path, exchanges),
+    probe.exchangeId,
+  )
   const gap = tenancyUnobservedGapOf(verdict, probe)
   if (gap === null) return result
   const kernelCode = verdict.subReason

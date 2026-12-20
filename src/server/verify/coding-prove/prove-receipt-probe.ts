@@ -40,10 +40,17 @@ export function receiptProbeExchangeIdOf<
  * pass through untouched.
  */
 export function withSettledProbe<
-  R extends { readonly confirmed: boolean; readonly receipt?: Readonly<Record<string, unknown>> | undefined },
+  R extends {
+    readonly confirmed: boolean
+    readonly receipt?: Readonly<Record<string, unknown>> | undefined
+  },
 >(result: R, probeExchangeId: string): R {
   const { receipt } = result
-  if (!result.confirmed || receipt === undefined || !receiptExchangeIdsOf(receipt).has(probeExchangeId))
+  if (
+    !result.confirmed ||
+    receipt === undefined ||
+    !receiptExchangeIdsOf(receipt).has(probeExchangeId)
+  )
     return result
   return { ...result, receipt: { ...receipt, probeExchangeId } }
 }

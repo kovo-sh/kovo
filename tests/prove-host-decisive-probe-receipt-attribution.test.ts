@@ -7,7 +7,10 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { bindHostReceiptPersistence, hostReceiptTargetOf } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
+import {
+  bindHostReceiptPersistence,
+  hostReceiptTargetOf,
+} from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import {
@@ -150,7 +153,8 @@ const untagged = [
   { exchangeId: 'u-anon-401', path: VAULT },
   { exchangeId: 'u-trailing-control', path: COLLECTION },
 ]
-const untaggedReceipt = { exchangeIds: untagged.map(e => e.exchangeId) }
+const untaggedExchangeIds = untagged.map(e => e.exchangeId)
+const untaggedReceipt: Readonly<Record<string, unknown>> = { exchangeIds: untaggedExchangeIds }
 
 test('kernel-settled probe stamp wins over the trailing cited control on an untagged receipt', () => {
   // Without a stamp the untagged round falls through to its last exchange: the trailing control.
@@ -176,7 +180,7 @@ test('clean twin: a probe stamp outside the receipt is never stamped nor honored
   const forged = { ...untaggedReceipt, probeExchangeId: 'r2-baseline' }
   const probe = receiptProbeExchangeIdOf([...untagged, roundExchanges('r2')[0]!], forged)
   assert.notEqual(probe, 'r2-baseline')
-  assert.ok(untaggedReceipt.exchangeIds.includes(probe!))
+  assert.ok(untaggedExchangeIds.includes(probe!))
 })
 
 test('seam port persists a stamped untagged receipt on the item probe route, never the trailing control', async t => {
@@ -197,7 +201,7 @@ test('seam port persists a stamped untagged receipt on the item probe route, nev
     async (): ReturnType<CodingProveHost['runProofScriptDecisive']> => ({
       outcome: {
         ...confirmed,
-        receiptId: `run-1:${untaggedReceipt.exchangeIds.join('+')}`,
+        receiptId: `run-1:${untaggedExchangeIds.join('+')}`,
         receipt: { round1: stamped, round2: stamped },
       },
       probeExchangeId: receiptProbeExchangeIdOf(untagged, stamped),
