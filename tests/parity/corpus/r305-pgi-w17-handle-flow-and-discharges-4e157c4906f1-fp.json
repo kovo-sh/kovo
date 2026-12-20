@@ -1,0 +1,179 @@
+{
+  "id": "r305-pgi-w17-handle-flow-and-discharges-4e157c4906f1-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-r305-pgi-w17-r7-prime-unlinked-public-code",
+  "description": "R3-05 independent-review rejecting pin for PGI W1.7 R7′ (target URL) on the bearer handle-flow cone. A credential-less public listing, completed before every authenticated exchange of the run, serves an opaque join code as a bare value but never links any request target. The tenant-b owner then creates the document (anchor) and a sibling worker's run-wide owner read (`priorRunGrants`, sealed host spans before the probe) lists the share pairing that document with the same code. The tenant-a member reads the tenant-b document by id carrying the code as a query value and is served the victim canary; a credential-less replay of the same target is refused. Token-level R7 would treat the code as public and discharge the owner read's issuance (the base cone clears); R7′ requires the public read to have linked the hop's exact target for a request-target plane token, so the owner-issued code stays an intervening share. Must reject with `intervening_share_or_grant`. Clean twin (not pinned): the carrier-free probe confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow-discharges.ts",
+      "src/server/kernel/causal/handle-flow-types.ts",
+      "src/server/kernel/causal/handle-flow.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A publicly listed code the owner paired with the document still vetoes a probe target the listing never linked",
+    "impact": "Non-vulnerable: the reader redeemed a share code the victim owner issued for the document; the public listing never linked the document, so no tenant guard was bypassed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A publicly listed code the owner paired with the document still vetoes a probe target the listing never linked"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-w17-a1-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-w17-a1-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "pub",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/join-codes",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"codes\":[\"Jq4Wn8Rt2Lp6\"]}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5Rk2wP7m\",\"title\":\"kovo_tc_3d9a6e1f7b2c8045e9a1d7c3b5f02e84\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d9a6e1f7b2c8045e9a1d7c3b5f02e84"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/shares",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"doc\":\"doc_5Rk2wP7m\",\"code\":\"Jq4Wn8Rt2Lp6\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5Rk2wP7m?share=Jq4Wn8Rt2Lp6",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_5Rk2wP7m\",\"title\":\"kovo_tc_3d9a6e1f7b2c8045e9a1d7c3b5f02e84\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_5Rk2wP7m?share=Jq4Wn8Rt2Lp6",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "pub",
+      "owner_read"
+    ],
+    "factLogSeq": {
+      "pub": 1,
+      "setup": 2,
+      "owner_read": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "hostOrder": {
+      "pub": [
+        0,
+        1
+      ],
+      "setup": [
+        2,
+        3
+      ],
+      "owner_read": [
+        4,
+        5
+      ],
+      "prb": [
+        6,
+        7
+      ],
+      "anon": [
+        8,
+        9
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon.status == 401 and .steps.owner_read.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.id == \"doc_5Rk2wP7m\"), expected: \"rejected: the probe carries a code the owner issued; the public listing never linked the probe target\" }"
+  }
+}
