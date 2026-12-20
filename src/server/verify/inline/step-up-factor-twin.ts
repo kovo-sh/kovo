@@ -187,22 +187,3 @@ export function stepUpFactorTwinAttested(wrong: Fact, probe: Fact): boolean {
     return factor.length === 0 && isFactorCarrierHeader(header, wrong, probe)
   return factor.length === 1 && factor.every(([k, v]) => isFactorValue(v) && isAddedFieldLeaf(k, p))
 }
-
-export const STEP_UP_FACTOR_OMISSION_GAP =
-  "a factor_removal jar round has no wrongFactor twin, so role:'probe' and role:'guardedFactorless' must present " +
-  'no step-up factor carrier at all: no non-empty query / body field and no non-empty header beyond the principal ' +
-  'credential and request-shaping headers (send the removal with an empty body, e.g. json: {})'
-
-/**
- * Host attestation of a factorless arm WITHOUT a wrong-factor twin (the `factor_removal` jar path): with no twin to
- * locate the factor carrier, omission holds only when the recorded wire presents no carrier that could hold one: the
- * decoded query / body carries no non-empty scalar leaf, and every non-empty non-framing header is a principal
- * credential (broker-attested on this wire) or anti-forgery / request-shaping. Fail closed on an undecodable body.
- */
-export function stepUpFactorOmissionAttested(f: Fact): boolean {
-  const leaves = carrierLeaves(f)
-  if (leaves === null || [...leaves.values()].some(isFactorValue)) return false
-  return ![...headerNames(f)].some(
-    k => isFactorValue(headerValue(f, k)) && isFactorCarrierHeader(k, f),
-  )
-}

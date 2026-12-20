@@ -21,8 +21,6 @@ import { createHash } from 'node:crypto'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import {
-  finalMintedCookiesOf,
-  firstNonBootstrapAtom,
   sealJarAtomAlgebra,
   type JarAtomAlgebraGap,
   type JarWireHop,
@@ -434,79 +432,5 @@ export function sealAuthJarTransition(
       transitionedCookies: Object.freeze(transitionedCookies),
       elevatedCredentialFingerprint,
     }),
-  }
-}
-
-/** Host attestation of the `kovo.jar()` login right before a sealed transition's `before` arm (`loginCheckBefore`). */
-export type JarPrecursorSeal =
-  | { readonly kind: 'attested'; readonly mintedCredentialFingerprint: string | null }
-  | Extract<AuthJarTransitionSeal, { kind: 'unattested' }>
-
-/**
- * Seal `precursor` as the `kovo.jar()` exchange immediately before `next` on the same jar (strict host order, zero
- * intervening jar exchange), sent with no vault persona binding and only vault-free bootstrap cookies of this jar that
- * also ride `next`, and report the digest of the strictly new Set-Cookie credential(s) its response finally minted
- * (`null` = none). Any missing custody fact fails closed.
- */
-export function sealJarPrecursor(
-  core: ProveHostCore,
-  state: RoundState,
-  arms: { readonly precursor: RecordedProveExchange; readonly next: RecordedProveExchange },
-): JarPrecursorSeal {
-  const ledger = ROUND_AUTH_JARS.get(state)
-  const jar = ledger?.byExchangeId.get(arms.precursor.exchangeId)
-  if (!jar || ledger?.byExchangeId.get(arms.next.exchangeId) !== jar) {
-    return unattested(
-      'arms_not_on_same_jar',
-      'loginCheckBefore and blockedReadBefore must run on the same kovo.jar() as the after-stage login',
-    )
-  }
-  const at = jar.exchangeIds.indexOf(arms.precursor.exchangeId)
-  if (at < 0 || !hostOrderPrecedes(state, arms.precursor, arms.next)) {
-    return unattested(
-      'jar_order_invalid',
-      `jar ${jar.jarId}: loginCheckBefore does not precede blockedReadBefore`,
-    )
-  }
-  if (jar.exchangeIds[at + 1] !== arms.next.exchangeId) {
-    return unattested(
-      'intervening_jar_exchange',
-      `jar ${jar.jarId} recorded an intervening exchange between loginCheckBefore and blockedReadBefore`,
-    )
-  }
-  const factLog = evidenceFactLog(core.evidence)
-  const wire = factLog?.getExchange(arms.precursor.exchangeId)?.wireAuthCustody
-  const nextWire = factLog?.getExchange(arms.next.exchangeId)?.wireAuthCustody
-  const priorHops = jarHopsBefore(factLog, jar, at)
-  if (!wire || !nextWire || !priorHops) {
-    return unattested(
-      'wire_auth_custody_unprojected',
-      'broker wireAuthCustody is absent on loginCheckBefore, blockedReadBefore, or an earlier jar exchange',
-    )
-  }
-  // Only vault-free bootstrap mints of this jar that also ride blockedReadBefore may precede the login check.
-  const rides = new Set(
-    nextWire.wireCredentialAtoms.map(a => `${a.carrier}\0${a.name}\0${a.valueHmac}`),
-  )
-  const carried = wire.wireCredentialAtoms
-  if (
-    wire.hostPersonaBinding.kind !== 'unbound' ||
-    firstNonBootstrapAtom(priorHops, carried) !== null ||
-    carried.some(a => !rides.has(`${a.carrier}\0${a.name}\0${a.valueHmac}`))
-  ) {
-    return unattested(
-      'pre_probe_jar_not_credential_free',
-      `loginCheckBefore ${arms.precursor.exchangeId} carried a non-bootstrap credential on jar ${jar.jarId}`,
-    )
-  }
-  const held = new Map(carried.map(a => [a.name, a.valueHmac]))
-  const minted = [...finalMintedCookiesOf(wire.setCookieTransitions)]
-    .filter(([name, hmac]) => held.get(name) !== hmac)
-    .map(([, hmac]) => hmac)
-    .sort()
-  const digest = createHash('sha256').update(minted.join('\0')).digest('hex').slice(0, 32)
-  return {
-    kind: 'attested',
-    mintedCredentialFingerprint: minted.length === 0 ? null : `jar-mint:${digest}`,
   }
 }
