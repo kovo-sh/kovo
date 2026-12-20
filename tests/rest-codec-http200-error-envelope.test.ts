@@ -11,12 +11,15 @@ import { classifyErrorEnvelope, decodeRestResponse } from '../src/server/protoco
 const CANARY = 'kovo_tc_9f3a1c7e'
 
 function decode200(json: unknown) {
-  return decodeRestResponse({
-    status: 200,
-    headers: { 'content-type': 'application/json' },
-    bodyText: JSON.stringify(json),
-    json,
-  })
+  return decodeRestResponse(
+    {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify(json),
+      json,
+    },
+    { isReadOperation: true },
+  )
 }
 
 describe('rest codec: HTTP 200 JSON error envelope', () => {

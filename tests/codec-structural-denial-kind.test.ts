@@ -28,6 +28,9 @@ import {
 } from '../src/server/protocol/operation-ir.ts'
 import { foldOutcome, outcomeIsRefusalControl } from '../src/server/kernel/support/typed-outcome.ts'
 
+/** REST / Socket.IO response decodes read the request's operation kind (a read's 2xx answer is the resource). */
+const READ = { isReadOperation: true } as const
+
 const UNAUTH = new Set([
   'UNAUTHENTICATED',
   'UNAUTHORIZED',
@@ -153,12 +156,10 @@ describe('structural denial kind', () => {
 
   test('the REST codec mints reasons the partition reads back (envelope code, status, prose message)', () => {
     const fold = (status: number, json?: unknown, headers: Record<string, string> = {}) =>
-      decodeRestResponse({
-        status,
-        headers,
-        json,
-        bodyText: json === undefined ? '' : JSON.stringify(json),
-      })
+      decodeRestResponse(
+        { status, headers, json, bodyText: json === undefined ? '' : JSON.stringify(json) },
+        READ,
+      )
     assert.equal(
       denialKindOfReason(fold(200, { error: { code: 'sessionExpired' } }).denialReason),
       'unauthenticated',
@@ -191,7 +192,7 @@ describe('one denial-code table behind REST prose, WS frame types and envelope s
     path: '/api/me',
   })
   const rest = (json: unknown) =>
-    decodeRestResponse({ status: 200, headers: {}, json, bodyText: JSON.stringify(json) })
+    decodeRestResponse({ status: 200, headers: {}, json, bodyText: JSON.stringify(json) }, READ)
   const ws = (json: unknown) =>
     decodeWsResponse({ status: 101, headers: {}, json, bodyText: JSON.stringify(json) })
 
@@ -407,10 +408,10 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
       assert.equal(nextRedirect(target), want, `next ${target}`)
       assert.equal(nextFlight.isAuthRedirectTarget(target), want, `canonical ${target}`)
       const res = { status: 302, headers: { Location: target } }
-      assert.equal(decodeRestResponse(res).outcome, want ? 'denied' : 'ok', `rest 3xx ${target}`)
+      assert.equal(decodeRestResponse(res, READ).outcome, want ? 'denied' : 'ok', `rest 3xx ${target}`)
       for (const [name, d] of [
         ['jsonrpc-ws', decodeWsResponse(res)],
-        ['socketio', decodeSocketIoResponse(res)],
+        ['socketio', decodeSocketIoResponse(res, READ)],
       ] as const)
         assert.equal(d.denialReason === 'auth_redirect', want, `${name} ${target}`)
     }
@@ -451,7 +452,7 @@ describe('one auth-redirect target + one denial-code table (BL-UNIFY-FLIGHT-REST
       assert.equal(flight(code.toLowerCase()), 'rsc_auth_denial', `flight ${code} lower`)
       assert.equal(classifyErrorCode(code), 'denied', `rest code ${code}`)
       assert.equal(
-        decodeRestResponse({ status: 200, headers: {}, json: { code }, bodyText: '' }).outcome,
+        decodeRestResponse({ status: 200, headers: {}, json: { code }, bodyText: '' }, READ).outcome,
         'denied',
         `rest envelope ${code}`,
       )

@@ -60,9 +60,9 @@ test('REST envelope hits tag a structured code vs English message basis', () => 
 test('fact graph carries the 2xx refusal basis; wire-status outcomes stay code-based', () => {
   assert.deepEqual(factOf(200, { message: 'Access denied' }), { outcome: 'denied', basis: 'text' })
   assert.deepEqual(factOf(200, { message: 'Not found' }), { outcome: 'not_found', basis: 'text' })
-  // Prose never mints a 2xx outcome: it never credits a control (`ok` is no refusal).
+  // Prose never mints a 2xx denial (it never credits a control) and a prose-only read is never a clean `ok` (R3-05).
   assert.deepEqual(factOf(200, { message: 'Access denied for this invitation' }), {
-    outcome: 'ok',
+    outcome: 'error',
     basis: 'code',
   })
   assert.deepEqual(factOf(200, { error: 'forbidden' }), { outcome: 'denied', basis: 'code' })

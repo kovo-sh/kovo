@@ -260,7 +260,7 @@ export function decodeProtocolResponse(
       break
     }
     default:
-      body = decodeRestResponse(view)
+      body = decodeRestResponse(view, decoded)
   }
   return { transport, ...guardBatchArity(transport, decoded, view.json, body) }
 }

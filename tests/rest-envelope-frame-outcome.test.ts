@@ -20,13 +20,16 @@ import {
 
 const CANARY = 'kovo_tc_c107e1a9'
 
-const decode = (status: number, json: unknown): CodecResponseDecode =>
-  decodeRestResponse({
-    status,
-    headers: { 'content-type': 'application/json' },
-    bodyText: JSON.stringify(json),
-    json,
-  })
+const decode = (status: number, json: unknown, isReadOperation = true): CodecResponseDecode =>
+  decodeRestResponse(
+    {
+      status,
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify(json),
+      json,
+    },
+    { isReadOperation },
+  )
 
 /** Transport stand-in: a record member reads `ok` with data, no scalar spells a failure token. */
 const OK_MEMBERS = Object.freeze({
@@ -71,6 +74,39 @@ describe('rest-envelope: opaque_error stays distinct from typed authorization co
     assert.equal(o.kind, 'classified')
     assert.deepEqual(envelopeFailureOf(o), { outcome: 'error' })
     assert.equal(decode(200, json).denialReason, undefined)
+  })
+
+  test('veto monotonicity: a bare prose-only 2xx read is an untyped error, never a clean ok witness', () => {
+    for (const json of [
+      { message: 'You must be logged in to continue' },
+      { msg: 'Session expired, please sign in again', timestamp: '2026-01-01T00:00:00Z' },
+      { success: true, message: 'Not permitted for this workspace', data: null },
+    ]) {
+      for (const source of ['envelope', 'frame'] as const) {
+        const o = decodeErrorEnvelope(json, source)
+        assert.equal(o.kind, 'prose_only', JSON.stringify(json))
+        // Prose is never a hit or a failure on its own: it mints no denial.
+        assert.equal(envelopeHitOf(o), null)
+        assert.equal(envelopeFailureOf(o), null)
+      }
+      const read = decode(200, json)
+      assert.equal(read.outcome, 'error', JSON.stringify(json))
+      assert.equal(read.denialReason, undefined)
+      assert.equal(read.hasSubstantiveData, false)
+      // A write's prose acknowledgement stays `ok`: its effect is proven by a readback, never by the ack.
+      assert.equal(decode(200, json, false).outcome, 'ok', JSON.stringify(json))
+    }
+  })
+
+  test('clean twins: a prose message beside payload, or a blank message, stays an ok read', () => {
+    for (const json of [
+      { message: 'Loaded', data: { id: 7, note: CANARY } },
+      { id: 7, note: CANARY, message: 'Loaded' },
+      { message: '  ', data: null },
+    ]) {
+      assert.equal(decodeErrorEnvelope(json, 'envelope').kind, 'none', JSON.stringify(json))
+      assert.equal(decode(200, json).outcome, 'ok', JSON.stringify(json))
+    }
   })
 
   test('a structured denial code is a classified hit with its typed reason', () => {
