@@ -18,7 +18,9 @@
  * Live-shim conserved mass: every `scripts/path-moves.json` split carrying `liveShimUntil` whose `from` and targets all
  * sit under the scan root is pooled into one `<live-shim:<from>>` bucket on BOTH sides of every comparison (local and
  * base-ref), so a verbatim move from flat `src/server/<monolith>.ts` into `kernel/**` nets to zero, while net growth of
- * the pooled group, of any other subdir, or of the total still fails closed.
+ * the pooled group, of any other subdir, or of the total still fails closed. A split whose members share one subdir is
+ * not pooled (it already nets to zero there); stale per-file slack of a cross-subdir split stays with the member subdir
+ * that needs it (`poolLiveShimPair`), never raising the allowance.
  * Exit (`blRatchetExitCode` over the `pass | growth | invalid_input` verdict): 0 pass, 1 heuristic growth (or a
  * raised baseline), 2 usage / IO / corrupt or integrity-failing baseline (subdir/total sums recomputed from files).
  * The baseline is written in the compact `scripts/lib/bl-baseline-format.mts` layout.
@@ -79,39 +81,85 @@ function liveShimBuckets(
       refused.push(...res.errors)
       continue
     }
+    // A split inside one subdir already nets to zero there; pooling it would only expose stale per-file slack.
+    if (new Set(members.map(m => blSubdirOf(m.slice(prefix.length)))).size === 1) continue
     const bucket = `<live-shim:${from.slice(prefix.length).replaceAll('/', ':')}>`
     for (const m of members) bucketOf.set(m.slice(prefix.length), bucket)
   }
   return { bucketOf, refused }
 }
 
-/** Move every pooled file's counts out of its own subdir into its live-shim bucket (total unchanged). */
-function poolLiveShims(
+/**
+ * Pool one compared pair (`b` = allowance side, `c` = judged side): every pooled file's counts move out of its own
+ * subdir into its live-shim bucket on both sides (each side's total unchanged). A member subdir whose split files carry
+ * more allowance than they now hold (stale per-file slack, `t_d > u_d`) keeps back the part of that unused slack its
+ * remaining files need, capped per subdir at `t_d - u_d` and in sum at the group's own unused slack. So:
+ *   - the allowance total is conserved (never raised), so total growth always fails;
+ *   - the bucket keeps `>=` the group's current count only while the group did not grow (group growth fails);
+ *   - a member subdir's pooled allowance stays `<= B_d - u_d`, so it passes pooled only if it passes unpooled too.
+ * Slack is handed out in sorted subdir order (deterministic); a split it cannot cover stays a failure (fail closed).
+ */
+function poolLiveShimPair(
   b: BlHeuristicBaseline,
+  c: BlHeuristicBaseline,
   bucketOf: ReadonlyMap<string, string>,
-): BlHeuristicBaseline {
-  if (bucketOf.size === 0) return b
-  const subdirs = structuredClone(b.subdirs)
-  const files: BlFileCountTable = { regexHits: {}, wordlistSets: {} }
+): [BlHeuristicBaseline, BlHeuristicBaseline] {
+  if (bucketOf.size === 0) return [b, c]
+  const sides = [b, c].map(x => ({
+    subdirs: structuredClone(x.subdirs),
+    files: { regexHits: {}, wordlistSets: {} } as BlFileCountTable,
+  }))
+  const zero = { regexHits: 0, wordlistSets: 0 }
   for (const metric of ['regexHits', 'wordlistSets'] as const) {
-    for (const [file, n] of Object.entries(b.files[metric])) {
-      const bucket = bucketOf.get(file)
-      if (bucket === undefined) {
-        files[metric][file] = n
-        continue
+    // bucket -> member subdir -> [allowance moved out (t_d), current moved out (u_d)]
+    const moved = new Map<string, Map<string, [number, number]>>()
+    ;[b, c].forEach((x, side) => {
+      const out = sides[side]!
+      for (const [file, n] of Object.entries(x.files[metric])) {
+        const bucket = bucketOf.get(file)
+        if (bucket === undefined) {
+          out.files[metric][file] = n
+          continue
+        }
+        // A hand-edited baseline missing the subdir goes negative here, i.e. stricter (fail closed).
+        for (const [key, delta] of [
+          [blSubdirOf(file), -n],
+          [bucket, n],
+        ] as const) {
+          const prev = out.subdirs[key] ?? zero
+          out.subdirs[key] = { ...prev, [metric]: prev[metric] + delta }
+        }
+        out.files[metric][`${bucket}/${file}`] = n
+        const perSub = moved.get(bucket) ?? new Map<string, [number, number]>()
+        const tu = perSub.get(blSubdirOf(file)) ?? [0, 0]
+        tu[side] += n
+        perSub.set(blSubdirOf(file), tu)
+        moved.set(bucket, perSub)
       }
-      // A hand-edited baseline missing the subdir goes negative here, i.e. stricter (fail closed).
-      for (const [key, delta] of [
-        [blSubdirOf(file), -n],
-        [bucket, n],
-      ] as const) {
-        const prev = subdirs[key] ?? { regexHits: 0, wordlistSets: 0 }
-        subdirs[key] = { ...prev, [metric]: prev[metric] + delta }
+    })
+    const [allow, now] = sides as [(typeof sides)[0], (typeof sides)[0]]
+    for (const [bucket, perSub] of [...moved].sort(([x], [y]) => x.localeCompare(y))) {
+      let slack = [...perSub.values()].reduce((n, [t, u]) => n + t - u, 0)
+      for (const [sub, [t, u]] of [...perSub].sort(([x], [y]) => x.localeCompare(y))) {
+        if (slack <= 0) break
+        const need = (now.subdirs[sub]?.[metric] ?? 0) - (allow.subdirs[sub]?.[metric] ?? 0)
+        const r = Math.min(t - u, need, slack)
+        if (r <= 0) continue
+        for (const [key, delta] of [
+          [sub, r],
+          [bucket, -r],
+        ] as const) {
+          const prev = allow.subdirs[key] ?? zero
+          allow.subdirs[key] = { ...prev, [metric]: prev[metric] + delta }
+        }
+        slack -= r
       }
-      files[metric][`${bucket}/${file}`] = n
     }
   }
-  return { ...b, subdirs, files }
+  return [
+    { ...b, ...sides[0]! },
+    { ...c, ...sides[1]! },
+  ]
 }
 
 /** Which tree and which aggregation produced the scan (`commit` is null off-git, never guessed). */
@@ -165,7 +213,7 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
       `NOTE live-shim pooling refused (judged per subdir):\n  ${refused.join('\n  ')}\n`,
     )
   const compare = (b: BlHeuristicBaseline, c: BlHeuristicBaseline) =>
-    compareBlHeuristicBaseline(poolLiveShims(b, buckets), poolLiveShims(c, buckets))
+    compareBlHeuristicBaseline(...poolLiveShimPair(b, c, buckets))
 
   if (values['write-baseline']) {
     // The written baseline stays the raw per-subdir scan; pooling only applies when comparing.
@@ -198,11 +246,10 @@ export function main(args: readonly string[], ctx?: StaticCheckContext): number 
     baselineRel: relative(cwd, baselinePath).split(sep).join('/'),
     candidate: committed,
     parse: parseBlHeuristicBaseline,
-    compare: (b, c) =>
-      raisedCountTables(
-        blBaselineCountTable(poolLiveShims(b, buckets)),
-        blBaselineCountTable(poolLiveShims(c, buckets)),
-      ),
+    compare: (b, c) => {
+      const [pb, pc] = poolLiveShimPair(b, c, buckets)
+      return raisedCountTables(blBaselineCountTable(pb), blBaselineCountTable(pc))
+    },
   })
   // The base-ref ratchet (raised allowance / unreadable base) fails first, apart from the scan verdict.
   if (base.messages.length > 0) process.stderr.write(`${base.messages.join('\n')}\n`)
