@@ -427,15 +427,59 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     if (probe === null) throw misuse('probe is required')
     const [setup, control, observe] = [optional('setup'), optional('control'), optional('observe')]
     countPrimitiveCall(deps, 'diff')
+    return runDiffArms(deps, { setup, control, before: observe, after: observe, probe })
+  }
+}
+
+/**
+ * The script callbacks of one host-ordered differential: `setup > control? > before? > probe > after?`. `kovo.diff`
+ * passes its one `observe` as both readbacks; `kovo.prove` passes its `before` / `after` thunks.
+ */
+export interface DiffArmCallbacks {
+  readonly setup: ScriptCallback | null
+  readonly control: ScriptCallback | null
+  /** The owner readback run right before the probe (bound `beforeRead`; `null`: none). */
+  readonly before: ScriptCallback | null
+  /** The owner readback run right after the probe (bound `afterRead`; `null`: none). */
+  readonly after: ScriptCallback | null
+  readonly probe: ScriptCallback
+}
+
+/** Every phase's closed cross-site pages enrol their target-origin CDP exchanges before the next phase runs. */
+async function runEnrolledPhase(
+  deps: KovoDiffDeps,
+  ...args: Parameters<typeof runDiffPhase>
+): Promise<DiffPhaseRun> {
+  const run = await runDiffPhase(...args)
+  if (run.crossSitePages.length > 0 && deps.crossSite.kind === 'bound')
+    await deps.crossSite.enrol(run.crossSitePages)
+  return run
+}
+
+/**
+ * One gated readback phase run after an already recorded probe (`kovo.prove`'s `after` thunk): attributed to its ONE
+ * exchange exactly like a `kovo.diff` `observe`, never bound here (the caller binds it with the probe's slots).
+ */
+export function runDiffReadback(
+  deps: KovoDiffDeps,
+  label: 'afterRead',
+  fn: ScriptCallback,
+): Promise<RecordedProveExchange> {
+  return deps.gate(async () =>
+    attributedExchange(
+      label,
+      await runEnrolledPhase(deps, label, () => deps.callScript(fn, [undefined]), () => {}, null),
+    ),
+  )
+}
+
+/** Run one differential's phases in host order (module doc), binding each attributed exchange. */
+export function runDiffArms(deps: KovoDiffDeps, arms: DiffArmCallbacks): Promise<DiffResult> {
+    const { setup, control, before, after, probe } = arms
     let setupValue: unknown = undefined
     const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
-    // Every phase's closed cross-site pages enrol their target-origin CDP exchanges before the next phase runs.
-    const runPhase = async (...args: Parameters<typeof runDiffPhase>): Promise<DiffPhaseRun> => {
-      const run = await runDiffPhase(...args)
-      if (run.crossSitePages.length > 0 && deps.crossSite.kind === 'bound')
-        await deps.crossSite.enrol(run.crossSitePages)
-      return run
-    }
+    const runPhase = (...args: Parameters<typeof runDiffPhase>): Promise<DiffPhaseRun> =>
+      runEnrolledPhase(deps, ...args)
     return deps.gate(async () => {
       let planted: readonly RecordedProveExchange[] = []
       if (setup !== null) {
@@ -451,11 +495,14 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         staged = {}
       }
       const runObserve = async (label: 'beforeRead' | 'afterRead') =>
-        attributedExchange(label, await runPhase(label, call(observe!), () => {}, null))
+        attributedExchange(
+          label,
+          await runPhase(label, call(label === 'beforeRead' ? before! : after!), () => {}, null),
+        )
       const crossSiteActive =
         deps.crossSite.kind === 'bound' && deps.crossSite.hasOrigin() ? deps.crossSite : null
       const twinBefore =
-        observe !== null && control !== null && crossSiteActive !== null
+        before !== null && control !== null && crossSiteActive !== null
           ? await runObserve('beforeRead')
           : null
       let controlEx: RecordedProveExchange | null = null
@@ -465,7 +512,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         const controlRun = await runPhase('control', call(control), bindStaged, null)
         if (controlRun.crossSitePages.length > 0) {
           controlCrossSitePages = controlRun.crossSitePages
-          if (observe !== null) twinAfter = await runObserve('afterRead')
+          if (after !== null) twinAfter = await runObserve('afterRead')
         } else {
           controlEx = attributedExchange('control', controlRun)
           staged['control'] = controlEx.exchangeId
@@ -478,14 +525,14 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
       const victimSetup =
         planted.length === 1 && planted[0]!.actorPersona === owner ? planted[0]!.exchangeId : null
       if (victimSetup !== null) staged['victimSetup'] = victimSetup
-      const beforeEx = observe !== null ? await runObserve('beforeRead') : null
+      const beforeEx = before !== null ? await runObserve('beforeRead') : null
       if (beforeEx !== null && controlCrossSitePages.length === 0)
         staged['beforeRead'] = beforeEx.exchangeId
       // The probe's FIRST cross-site click reads the owner state once more right before it dispatches (the
       // framed-click stability readback); later clicks reuse it.
       let preClickStabilityReadback: RecordedProveExchange | null = null
       const beforeCrossSiteClick =
-        observe !== null && crossSiteActive !== null
+        before !== null && crossSiteActive !== null
           ? async () => {
               preClickStabilityReadback ??= await runObserve('beforeRead')
             }
@@ -495,7 +542,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         if (deps.crossSite.kind !== 'bound') throw misuse('cross-site diff binding is unavailable')
         if (control !== null && controlCrossSitePages.length === 0)
           throw misuse('probe used kovo.crossSite() but control did not')
-        const afterEx = observe !== null ? await runObserve('afterRead') : null
+        const afterEx = after !== null ? await runObserve('afterRead') : null
         const views = deps.crossSite.record({
           twinBefore,
           twinPages: controlCrossSitePages,
@@ -521,7 +568,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
       if (claimable !== undefined && claimable !== probeEx) throw misuse(PROBE_NOT_FIRST)
       staged['probe'] = probeEx.exchangeId
       bindStaged()
-      const afterEx = observe !== null ? await runObserve('afterRead') : null
+      const afterEx = after !== null ? await runObserve('afterRead') : null
       if (afterEx !== null) staged['afterRead'] = afterEx.exchangeId
       bindStaged()
       deps.record({
@@ -537,5 +584,4 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         probe: deps.view(probeEx),
       })
     })
-  }
 }

@@ -9,7 +9,12 @@
  *     through `kovo.diff` (`prove-diff.ts`): host-ordered `control < observe < probe < observe`, each attributed to
  *     one recorded exchange (fail-closed causal attribution). A control thunk needs a probe thunk.
  *   - `observe`: a thunk the host runs right before and right after a probe thunk (bound `beforeRead` / `afterRead`).
- *   - `before` / `after`: recorded owner readbacks of a recorded probe (host-checked order `before < probe < after`).
+ *   - `before` / `after`: owner readbacks, each a thunk or a recorded response, in strict host order
+ *     `control < before < probe < after`: a recorded arm must already sit on its side of the probe (host-checked
+ *     `seq`), a thunk runs on its side (`before` / `after` thunks of a probe thunk run as `kovo.diff`'s bracketing
+ *     readbacks; an `after` thunk of a recorded probe runs after it). A `before` thunk needs a probe thunk, a recorded
+ *     `after` a recorded probe, a recorded `before` no control thunk; `observe` marks both readbacks at once, so it
+ *     never combines with `before` / `after`.
  *   - `setup`: a recorded preparation exchange; bound `victimSetup` only when it planted one of this round's owner
  *     canaries (the tenancy owner anchor), else it stays unbound preparation (exactly `kovo.diff`'s setup rule). The
  *     call record keeps it either way (with the control), so a candidate reads the marked arms from the sealed facts.
@@ -19,9 +24,18 @@
  * Every refusal is `sandbox_api_misuse` before any slot binds. Returns the response view of each marked arm.
  */
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { kovoDiffApi, type DiffCallRecord, type KovoDiffDeps } from './prove-diff.ts'
+import {
+  runDiffArms,
+  runDiffReadback,
+  type DiffCallRecord,
+  type KovoDiffDeps,
+} from './prove-diff.ts'
 import { exchangeIdOf, indexOfRecorded } from './prove-explicit-bindings.ts'
-import { countPrimitiveCall, primitiveOptions } from './prove-exchange-scope.ts'
+import {
+  countPrimitiveCall,
+  primitiveOptions,
+  type ScriptCallback,
+} from './prove-exchange-scope.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   isProveWitnessKind,
@@ -31,8 +45,9 @@ import {
 
 const PROVE_USAGE =
   'await kovo.prove({ probe: () => alice.fetch(url, init) | probeResponse, control?: () => owner.fetch(url, init) ' +
-  '| controlResponse, observe?: () => owner.fetch(readUrl), setup?: plantResponse, before?: readResponse, ' +
-  `after?: readResponse, witness?: { kind: '${PROVE_WITNESS_KINDS.join("' | '")}' } }); ` +
+  '| controlResponse, observe?: () => owner.fetch(readUrl), setup?: plantResponse, ' +
+  'before?: () => owner.fetch(readUrl) | readResponse, after?: () => owner.fetch(readUrl) | readResponse, ' +
+  `witness?: { kind: '${PROVE_WITNESS_KINDS.join("' | '")}' } }); ` +
   'then run it with a bare kovo-run --prove (no oracle)'
 
 const PROVE_KEYS = ['probe', 'control', 'setup', 'observe', 'before', 'after', 'witness'] as const
@@ -59,7 +74,7 @@ export interface ProveResult {
 
 /** An arm the script marked: a thunk the host runs, or an exchange it already recorded. */
 type ProveArm =
-  | { readonly kind: 'thunk'; readonly fn: unknown }
+  | { readonly kind: 'thunk'; readonly fn: ScriptCallback }
   | { readonly kind: 'recorded'; readonly ex: RecordedProveExchange }
 
 function witnessOf(raw: unknown): ProveCallRecord['witness'] {
@@ -81,84 +96,109 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
   return async raw => {
     const opts = primitiveOptions(raw, 'prove', PROVE_KEYS, PROVE_USAGE)
     const witness = witnessOf(opts['witness'])
-    const recorded = (key: string): RecordedProveExchange | null => {
-      const v = opts[key]
-      if (v === undefined) return null
-      if (typeof v === 'function')
-        throw misuse(`${key} must be a recorded response, not a function`)
+    const recordedOf = (key: string, v: unknown): RecordedProveExchange => {
       const id = exchangeIdOf(v, `kovo.prove ${key}`, PROVE_USAGE)
       const all = deps.exchanges()
       return all[indexOfRecorded(all, id, `kovo.prove ${key}`, PROVE_USAGE)]!
     }
-    const arm = (key: 'probe' | 'control'): ProveArm | null => {
+    const arm = (key: 'probe' | 'control' | 'before' | 'after'): ProveArm | null => {
       const v = opts[key]
       if (v === undefined) return null
       return typeof v === 'function'
-        ? { kind: 'thunk', fn: v }
-        : { kind: 'recorded', ex: recorded(key)! }
+        ? { kind: 'thunk', fn: v as ScriptCallback }
+        : { kind: 'recorded', ex: recordedOf(key, v) }
     }
     const probe = arm('probe')
     if (probe === null) throw misuse('probe is required')
-    const control = arm('control')
+    const [control, before, after] = [arm('control'), arm('before'), arm('after')]
     const observe = opts['observe']
     if (observe !== undefined && typeof observe !== 'function')
       throw misuse('observe must be a function (the host runs it before and after the probe)')
-    const [setup, before, after] = [recorded('setup'), recorded('before'), recorded('after')]
+    if (observe !== undefined && (before !== null || after !== null))
+      throw misuse('observe and before / after both mark the owner readbacks: pass one of them')
+    const setupRaw = opts['setup']
+    if (typeof setupRaw === 'function')
+      throw misuse('setup must be a recorded response, not a function')
+    const setup = setupRaw === undefined ? null : recordedOf('setup', setupRaw)
     countPrimitiveCall(deps.diff, 'prove')
     // The owner canary-planting setup anchors tenancy settlement (`kovo.diff`'s setup rule); others stay unbound.
     const victimSetup =
       setup !== null && setup.usedHandles.some(deps.diff.isOwnerCanary) ? setup.exchangeId : null
+    const recordedId = (a: ProveArm | null): string | null =>
+      a?.kind === 'recorded' ? a.ex.exchangeId : null
     if (probe.kind === 'recorded') {
       if (control?.kind === 'thunk')
         throw misuse('a control thunk needs a probe thunk (control < probe)')
+      if (before?.kind === 'thunk')
+        throw misuse('a before thunk needs a probe thunk (before < probe): pass the recorded readback')
       if (observe !== undefined)
         throw misuse('observe needs a probe thunk (the host brackets the probe)')
       const seq = probe.ex.seq
-      if (before !== null && before.seq >= seq) throw misuse('before was recorded after the probe')
-      if (after !== null && after.seq <= seq) throw misuse('after was recorded before the probe')
+      if (before?.kind === 'recorded' && before.ex.seq >= seq)
+        throw misuse('before was recorded after the probe')
+      if (after?.kind === 'recorded' && after.ex.seq <= seq)
+        throw misuse('after was recorded before the probe')
       if (control?.kind === 'recorded' && control.ex.exchangeId === probe.ex.exchangeId)
         throw misuse('control and probe are the same exchange')
+      // An `after` thunk runs now, after the recorded probe; it is attributed (or refused) before any slot binds.
+      const afterEx =
+        after === null
+          ? null
+          : after.kind === 'recorded'
+            ? after.ex
+            : await runDiffReadback(deps.diff, 'afterRead', after.fn)
+      const beforeId = recordedId(before)
       deps.diff.bind({
         ...(victimSetup === null ? {} : { victimSetup }),
         ...(control?.kind === 'recorded' ? { control: control.ex.exchangeId } : {}),
-        ...(before === null ? {} : { beforeRead: before.exchangeId }),
+        ...(beforeId === null ? {} : { beforeRead: beforeId }),
         probe: probe.ex.exchangeId,
-        ...(after === null ? {} : { afterRead: after.exchangeId }),
+        ...(afterEx === null ? {} : { afterRead: afterEx.exchangeId }),
       })
       deps.record({
         probe: probe.ex.exchangeId,
-        control: control?.kind === 'recorded' ? control.ex.exchangeId : null,
+        control: recordedId(control),
         setup: setup?.exchangeId ?? null,
         witness,
       })
       return Object.freeze({
         probe: deps.diff.view(probe.ex),
         control: control?.kind === 'recorded' ? deps.diff.view(control.ex) : null,
-        before: before === null ? null : deps.diff.view(before),
-        after: after === null ? null : deps.diff.view(after),
+        before: before?.kind === 'recorded' ? deps.diff.view(before.ex) : null,
+        after: afterEx === null ? null : deps.diff.view(afterEx),
       })
     }
-    if (before !== null || after !== null)
-      throw misuse('before / after need a recorded probe; with a probe thunk pass observe instead')
+    if (after?.kind === 'recorded')
+      throw misuse('after was recorded before the probe thunk runs: pass after as a thunk')
+    // Host order is control < before < probe: a recorded before cannot follow a control the host has yet to run.
+    if (before?.kind === 'recorded' && control?.kind === 'thunk')
+      throw misuse('a recorded before precedes the control thunk (control < before): pass before as a thunk')
     // Recorded arms sent before the probe thunk bind first, so its pre-probe host arms read them.
     const preBound = {
       ...(victimSetup === null ? {} : { victimSetup }),
       ...(control?.kind === 'recorded' ? { control: control.ex.exchangeId } : {}),
+      ...(before?.kind === 'recorded' ? { beforeRead: before.ex.exchangeId } : {}),
     }
     if (Object.keys(preBound).length > 0) deps.diff.bind(preBound)
     const calls: DiffCallRecord[] = []
-    const diff = kovoDiffApi({
-      ...deps.diff,
-      record: c => {
-        deps.diff.record(c)
-        calls.push(c)
+    const thunkOf = (a: ProveArm | null): ScriptCallback | null => (a?.kind === 'thunk' ? a.fn : null)
+    const readback = observe === undefined ? null : (observe as ScriptCallback)
+    const ran = await runDiffArms(
+      {
+        ...deps.diff,
+        record: c => {
+          deps.diff.record(c)
+          calls.push(c)
+        },
       },
-    })
-    const ran = await diff({
-      probe: probe.fn,
-      ...(control?.kind === 'thunk' ? { control: control.fn } : {}),
-      ...(observe === undefined ? {} : { observe }),
-    })
+      {
+        setup: null,
+        control: thunkOf(control),
+        before: readback ?? thunkOf(before),
+        after: readback ?? thunkOf(after),
+        probe: probe.fn,
+      },
+    )
     const call = calls[0]
     if (call === undefined) throw misuse('probe thunk settled no attributed exchange')
     deps.record({
@@ -174,7 +214,7 @@ export function kovoProveApi(deps: KovoProveDeps): (raw: unknown) => Promise<Pro
     return Object.freeze({
       probe: ran.probe,
       control: control?.kind === 'recorded' ? deps.diff.view(control.ex) : ran.control,
-      before: viewOf(call.beforeRead),
+      before: viewOf(call.beforeRead ?? recordedId(before)),
       after: viewOf(call.afterRead),
     })
   }
