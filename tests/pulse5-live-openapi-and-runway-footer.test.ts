@@ -156,7 +156,10 @@ describe('live wire OpenAPI feedback', () => {
     const h = harness()
     h.fold([h.ex('/openapi.json', 200, OPENAPI3)])
     assert.equal(h.ledger.probeCoverage().unprobedRoutes.length, 3)
-    assert.equal(readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n').length, 3)
+    assert.equal(
+      readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n').length,
+      3,
+    )
   })
 })
 

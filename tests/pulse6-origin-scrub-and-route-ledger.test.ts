@@ -58,10 +58,17 @@ describe('extra-header scrub needles', () => {
       'X-Api-Key': 'secret-123-7d1e9a0c4b6f',
     })
     assert.equal(values.includes(TARGET), false, 'an allowlisted Origin is never a needle')
-    assert.equal(values.includes(`${TARGET}/app`), false, 'a URL on an allowlisted origin is never a needle')
+    assert.equal(
+      values.includes(`${TARGET}/app`),
+      false,
+      'a URL on an allowlisted origin is never a needle',
+    )
     assert.ok(values.includes('https://internal.corp'), 'a non-allowlisted origin stays primary')
     assert.ok(values.includes('secret-123-7d1e9a0c4b6f'), 'an API key stays primary')
-    assert.ok(values.includes('tok_9f2c4e7a1b3d5f60a8c2e4b6d8f0a1c3'), 'the primary credential stays primary')
+    assert.ok(
+      values.includes('tok_9f2c4e7a1b3d5f60a8c2e4b6d8f0a1c3'),
+      'the primary credential stays primary',
+    )
   })
 
   it('a non-allowlisted Origin header value stays a primary needle', () => {
@@ -71,10 +78,13 @@ describe('extra-header scrub needles', () => {
 
 describe('resolveOpenApiServerMount redaction placeholders', () => {
   it('never mounts a placeholder; a whole-origin placeholder keeps its clean /path', () => {
-    assert.deepEqual(resolveOpenApiServerMount({ servers: [{ url: '[persona:u1:secret]/api/v2' }] }), {
-      origin: null,
-      basePrefix: '/api/v2',
-    })
+    assert.deepEqual(
+      resolveOpenApiServerMount({ servers: [{ url: '[persona:u1:secret]/api/v2' }] }),
+      {
+        origin: null,
+        basePrefix: '/api/v2',
+      },
+    )
     assert.deepEqual(resolveOpenApiServerMount({ servers: [{ url: 'https://[redacted]/api' }] }), {
       origin: null,
       basePrefix: '/api',
@@ -113,7 +123,11 @@ describe('SwarmRouteLedger', () => {
     const exchangesDir = join(root, 'exchanges')
     const plane = join(root, 'shared', 'plane')
     mkdirSync(exchangesDir, { recursive: true })
-    const body = JSON.stringify({ openapi: '3.0.3', info: { title: 'app-a', version: '1' }, paths: { '/invoices': { get: {} } } })
+    const body = JSON.stringify({
+      openapi: '3.0.3',
+      info: { title: 'app-a', version: '1' },
+      paths: { '/invoices': { get: {} } },
+    })
     writeFileSync(join(exchangesDir, 'r1-e1.body'), body)
     const exchange: ProveExploreExchange = {
       exchangeId: 'e1',
@@ -161,7 +175,10 @@ describe('SwarmRouteLedger', () => {
       personaCount: 1,
       plane: tmp(),
     })
-    const siblings = ledger.routeStrataGaps().filter(g => g.kind === 'no_write_sibling').map(g => g.op)
+    const siblings = ledger
+      .routeStrataGaps()
+      .filter(g => g.kind === 'no_write_sibling')
+      .map(g => g.op)
     assert.deepEqual(siblings, ['GET /api/invoices'])
   })
 })
