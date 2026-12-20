@@ -2,9 +2,9 @@
  * C56-K1 fact-graph JSON walks over the registered kernel walk budget (`support/bounded-json-walk.ts`, pinned to
  * `VERIFY_PAYLOAD_MAX_LEAF_DEPTH` / `WITNESS_RESPONSE_MAX_JSON_LEAVES`). No per-array prefix, no private depth cliff.
  *
- * Substantiveness is three-state so each polarity fails closed on a walk that could not see the whole payload:
+ * Substantiveness is three-state so each polarity fails closed on a walk that could not see the whole wire body:
  *  - `'substantive'`: a substantive leaf was seen (the only verdict that may confirm a probe);
- *  - `'empty'`: the whole payload was walked and carries no substantive leaf;
+ *  - `'empty'`: the whole wire body was walked and carries no substantive leaf;
  *  - `'truncated'`: a budget ceiling stopped the walk first. Never confirms a probe; always counts as substantive for
  *    controls, baselines and anonymous arms (an unseen remainder is never proven empty).
  *
@@ -48,7 +48,7 @@ export function walkJsonSubstantiveness(
 }
 
 /**
- * Exchange payload verdict: the codec-decoded data payload decides (envelope keys and SuperJSON `meta` never count as data),
+ * Exchange wire-body verdict: the codec-decoded data body decides (envelope keys and SuperJSON `meta` never count as data),
  * but a raw response the walk proves empty (a denial-shaped envelope, e.g. top-level `errors`) stays `empty`.
  */
 export const payloadSubstantiveness = (

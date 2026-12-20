@@ -3,11 +3,11 @@
  * out of `victimIssuedHandle` (`oracles/tenancy-handle-veto.ts`) behind a FactExchange-only {@link SlotActor} view so the
  * bearer handle-flow cone can read the same slot facts without an oracle exchange.
  *
- * A short decimal victim id names the victim object on any bare body token, so a prober's earlier read of a sibling the
- * victim created (round 1: `POST /p/7/c` issuing `9093001`, then `GET /p/7/c/9093001`) read as a redeemer. Sibling id `x`
+ * A short decimal principal_b id names the principal_b object on any bare body token, so a prober's earlier read of a sibling the
+ * principal_b created (round 1: `POST /p/7/c` issuing `9093001`, then `GET /p/7/c/9093001`) read as a redeemer. Sibling id `x`
  * is exempt for that one hop iff it is the probe's own REST op on a sibling: same prober persona + tenant + credential
  * fingerprint + origin ({@link sameSlotProber}), no share / grant flag, a plain read on both (no query / fragment / matrix
- * `;`, empty body, no override, consistent `path` / `pathAndQuery`), segments equal except the probe's unique victim-id
+ * `;`, empty body, no override, consistent `path` / `pathAndQuery`), segments equal except the probe's unique principal_b-id
  * slot, canonical decimal `x` distinct from `vid` and absent from request headers, an integer 2xx naming no denial, no
  * cookie / authorization / redirect / refresh header, a complete unambiguous sealed wire JSON object serving `x`
  * ({@link servedRoot}), and zero non-short `vid` refs or marks outside `x`'s own direct non-JSON canary string members

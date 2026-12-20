@@ -15,7 +15,7 @@
  *     ({@link anonStateRefused}) is the only path that
  *     credits a non-refusal status, and a `5xx` there is admitted only when the owner's read anchor is provably
  *     auth-gated: a credential-free anon replay of that read got a clean refusal and a non-owner principal was denied it.
- *   - Leak: the caller's own canary reader decides `leaks` for every scope and mode (a refusal that serves the victim
+ *   - Leak: the caller's own canary reader decides `leaks` for every scope and mode (a refusal that serves the principal_b
  *     canary is a leak, never a control).
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
@@ -145,7 +145,7 @@ const cleanAnchorRefusal = (f: FactExchange): boolean => {
 /**
  * DJ-K1 bounded `5xx` admission: after the owner's read anchor completed, a credential-free anonymous replay of that
  * read got a clean refusal and a distinct authenticated non-owner (another persona and credential) was denied it; no
- * such control may serve the victim canary. Otherwise a server error may be an unguarded handler that crashed late.
+ * such control may serve the principal_b canary. Otherwise a server error may be an unguarded handler that crashed late.
  */
 function anchorAuthGated(w: AnonStateRefusalInput): boolean {
   const af = w.anchorFact,

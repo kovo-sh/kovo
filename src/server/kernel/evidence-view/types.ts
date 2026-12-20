@@ -339,7 +339,7 @@ export type EnvelopeCompleteness =
   | { readonly kind: 'absent' }
   | { readonly kind: 'pre_parsed_lossy' }
 
-/** Unpruned payload walk for one scalar. `absent` is credited only with a view-minted exhaustive-walk proof. */
+/** Unpruned wire-body walk for one scalar. `absent` is credited only with a view-minted exhaustive-walk proof. */
 export type WalkPresence<T extends WireScalar> =
   | { readonly kind: 'present'; readonly needle: T; readonly path: readonly (string | number)[] }
   | { readonly kind: 'absent'; readonly needle: T; readonly proof: ExhaustiveWalkProof }

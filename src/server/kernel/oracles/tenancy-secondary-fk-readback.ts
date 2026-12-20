@@ -1,6 +1,6 @@
 /**
  * V10-W7 cross-tenant secondary-FK write oracle, Stage 2 (C95-S4 strangler split of `tenancy-secondary-fk.ts`):
- * `verifySecondaryFkReadback` binds the attacker parent-collection baseline control and the quiet anchor -> probe
+ * `verifySecondaryFkReadback` binds the principal_a parent-collection baseline control and the quiet anchor -> probe
  * window, then the probe and its before / after readback pair (the persisted attach), handing the claim on as a
  * `victim_readback` or `attacker_readback` with its baselines.
  */

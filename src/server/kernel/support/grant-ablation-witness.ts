@@ -5,7 +5,7 @@
  * veto is discharged only by a clean-state ablation replay `R`: the prober's identical read of the identical object
  * (same persona, tenant and credential; same operation, origin, method, concrete target, decoded query and body
  * reading; no method override) that completed strictly before `G` was sent and before EVERY other effective grant sent
- * after the victim anchor, and that still served the victim canary (which its own request never carried). Access the
+ * after the principal_b anchor, and that still served the principal_b canary (which its own request never carried). Access the
  * prober already had with no grant on the wire was never caused by `G`.
  *
  * Fail closed: no anchor, no high-entropy canary, a non-read probe, an unsealed / straddling / concurrent order, a
@@ -31,7 +31,7 @@ export interface GrantAblationInput {
   readonly cv: Pick<ScopeCustody, 'fact' | 'before' | 'response'>
   /** Every proof and run-wide exchange (candidate replays and every grant that must follow the replay). */
   readonly pool: readonly OracleExchangeLike[]
-  /** The victim's setup anchor (the canary's creation). */
+  /** principal_b's setup anchor (the canary's creation). */
   readonly anchor: OracleExchangeLike
   readonly probe: OracleExchangeLike
   readonly victimCanary: string
@@ -94,7 +94,7 @@ export function grantAblationDischarges(w: GrantAblationInput, grant: OracleExch
   })
 }
 
-/** Scope-input adapter: `grant` discharged for a tenancy read claim with a victim anchor and canary (else vetoes). */
+/** Scope-input adapter: `grant` discharged for a tenancy read claim with a principal_b anchor and canary (else vetoes). */
 export const scopeGrantAblated = (
   i: {
     readonly probeExchange: OracleExchangeLike

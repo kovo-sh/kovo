@@ -10,13 +10,13 @@
  * `./delta-witness.ts` `judgeCalibratedTransition` judges its values; this module only binds the arms on the wire
  * (`CALIBRATION_CUSTODY`):
  *  - strict host order `calCreate < calBefore < calSubmission < calAfter < write < readback < afterAgain`;
- *  - the calibration create is the victim create's own operation by the same principal on the same origin, the
+ *  - the calibration create is the principal_b create's own operation by the same principal on the same origin, the
  *    calibration submission is that principal's, and both calibration reads are that principal's identical request
- *    (origin, object, operation, principal, header plane) on the victim's origin, read whole;
+ *    (origin, object, operation, principal, header plane) on principal_b's origin, read whole;
  *  - `afterAgain` is the readback's identical request, read whole.
  * The calibration create and submission are ordinary host-recorded writes: the sealer never names them, so they stay
  * in the effect's write group and every quiet window (create..baseline, baseline..readback, control..probe) vetoes a
- * calibration write inside it (a cycle that could have flipped or regranted the victim never calibrates).
+ * calibration write inside it (a cycle that could have flipped or regranted principal_b never calibrates).
  */
 import { all, evaluateObligationTree, need } from '../primitives/obligation-core.ts'
 import {
@@ -146,9 +146,9 @@ const CALIBRATION_CUSTODY = all(
 /**
  * CC-R3 `P_cal` / `P_cal2` custody: strict host order
  * `calCreate < calBefore < cmd1 < after1 < cmd2 < after2 < write < readback < afterAgain`; the calibration create is
- * the victim create's own operation by the same principal on the same origin; both commands are that principal's
+ * the principal_b create's own operation by the same principal on the same origin; both commands are that principal's
  * identical request (origin, object, operation, principal, header plane) on one entity; every calibration read is the
- * owner's identical request on the victim's origin, read whole; `afterAgain` is the readback's identical request.
+ * owner's identical request on principal_b's origin, read whole; `afterAgain` is the readback's identical request.
  */
 const COMMAND_CUSTODY = all(
   need({ kind: 'before', a: 'calCreate', b: 'calBefore' }, 'calibration_unordered'),
@@ -189,7 +189,7 @@ const COMMAND_CUSTODY = all(
   need({ kind: 'whole', a: 'afterAgain' }, 'readback_re_read_not_whole'),
 )
 
-/** The victim arms the calibration binds against. */
+/** The principal_b arms the calibration binds against. */
 export interface CalibratedVictimArms {
   readonly create: CustodyArm
   readonly ownerBefore: CustodyArm

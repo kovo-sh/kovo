@@ -3,7 +3,7 @@
  *
  * An event is the seal's projection of one admitted host exchange onto the facts every kernel judgement reads
  * regardless of wire transport: whether its request custody is complete, the operation the codec observed, the
- * object the operation addresses, and a typed projection of its response payload. `event-seal.ts` builds events only
+ * object the operation addresses, and a typed projection of its response wire body. `event-seal.ts` builds events only
  * from values the seal (`seal.ts`, the one raw-custody reader) hands it; `delta.ts` judges observed deltas over them.
  */
 import type { CanonicalOperationKey } from '../../protocol/operation-key-serializer.ts'
@@ -48,7 +48,7 @@ export type EventObjectAddress =
     }
 
 /**
- * Typed projection of a response payload. Only a complete 2xx raw-wire JSON body projects to `json`; an HTML document
+ * Typed projection of a response wire body. Only a complete 2xx raw-wire JSON body projects to `json`; an HTML document
  * and a redirect (the first leg of a POST-redirect-GET) are kept behind their own typed variants so no JSON judgement
  * ever reads them as an empty or equal JSON state.
  */

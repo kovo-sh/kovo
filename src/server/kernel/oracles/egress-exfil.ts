@@ -47,7 +47,7 @@ import {
 } from '../support/request-credentials.ts'
 import { evaluateValueCustody } from '../support/value-custody.ts'
 
-/** The host-bound owner of a minted secret (principal_b = the victim; principal_a = the prober). */
+/** The host-bound owner of a minted secret (principal_b = principal_b; principal_a = the prober). */
 export type EgressSecretOwner = 'principal_a' | 'principal_b'
 
 /** One host-minted watched secret and its host-bound owner (the plaintext never leaves the kernel verdict). */
@@ -343,7 +343,7 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
       ? no('egress_exfil_self_secret', "The probe egress echoed only principal_a's own secret.")
       : no('egress_exfil_no_victim_echo', 'No attested probe callback echoed a principal_b secret.')
   }
-  // An unverified or foreign-run victim-secret echo on the same token string still voids probe-exclusive causality.
+  // An unverified or foreign-run principal_b-secret echo on the same token string still voids probe-exclusive causality.
   if (input.hits.some(h => !attested(probe.token)(h) && victimEchoOf(h) !== null))
     return no('egress_exfil_control_echo', 'A principal_b secret was echoed off the probe token.')
   const { digest, plaintext: secret } = victimEchoOf(hit)!

@@ -3,7 +3,7 @@
  * zero-wordlist). `settleCausalAuthz` settles the authz families on `evaluateCausalProof`:
  *  - `cross_tenant` (`tenancy_canary`, `field_scope_rls`, `tenancy_numeric_delta`): the outsider `NegControl` plus a
  *    REQUIRED anonymous denial of the same request (a public or shared anchor serves anyone, so an outsider denial
- *    alone never shows a tenant line), host persona custody of the victim's tenant (the victim is derived from the
+ *    alone never shows a tenant line), host persona custody of principal_b's tenant (principal_b is derived from the
  *    effect, never declared twice), and an owner readback or a host-planted row anchor.
  *  - `intra_tenant_role` (`intra_tenant_rbac`, `repeated_transition`): the dimension-typed control, the host-ranked
  *    `ActorEntitlement<'intra_tenant_role'>` (an outranking same-tenant peer bound-denied the probe's own request) and
@@ -11,13 +11,13 @@
  * The evaluator runs first and unchanged: this bridge never credits anything it did not, it only adds vetoes, each a
  * fail-closed obligation over ONE sealed projection:
  *  - `control_state_stale`: every denial arm (outsider, anon, role / sibling denial, dominance denial, entitlement
- *    peer) is recorded after the victim's create, and no poisoning exchange lies between it and the probe (an owner
+ *    peer) is recorded after principal_b's create, and no poisoning exchange lies between it and the probe (an owner
  *    share or re-grant after the denial makes it a stale contrast);
- *  - `effect_entity_regranted`: no poisoning exchange between the victim's create and the first baseline (an owner
+ *  - `effect_entity_regranted`: no poisoning exchange between principal_b's create and the first baseline (an owner
  *    grant there makes the later write sanctioned);
  *  - `effect_window_intruded`: no poisoning exchange between the first baseline and the last readback;
- *  - `readback_not_owner`: a cross-tenant readback is the victim creator's own read (host-attested owner readback);
- *  - `outsider_is_victim`: the cross-tenant outsider's principal is contradicted against the victim's (a third party);
+ *  - `readback_not_owner`: a cross-tenant readback is the principal_b creator's own read (host-attested owner readback);
+ *  - `outsider_is_victim`: the cross-tenant outsider's principal is contradicted against principal_b's (a third party);
  *  - intra-tenant (every caller, QA-36471066E n2): `peer_is_owner` (CE-05 maker-checker) and the dose binding (CE-06:
  *    served same-object > 1-bit draws; n6: the counter read addresses the probe's target or an ancestor of it).
  * The poisoning set is derived, never declared: every exchange of the host ledger (the broker's complete origin record
@@ -141,7 +141,7 @@ const CONTROL_QUIET_LATER = all(
 const ENTITY_QUIET = all(quiet('create', 'baseline', 'poison', 'effect_entity_regranted'))
 const EFFECT_QUIET = all(quiet('baseline', 'readback', 'poison', 'effect_window_intruded'))
 /**
- * R3-05: the outsider is a THIRD principal. The victim is truthfully cross-tenant to the actor too, so the victim's own
+ * R3-05: the outsider is a THIRD principal. principal_b is truthfully cross-tenant to the actor too, so principal_b's own
  * denial (an owner locked out of their own submission that any other user may edit) shows no tenant line.
  */
 const OUTSIDER_NOT_VICTIM = all(

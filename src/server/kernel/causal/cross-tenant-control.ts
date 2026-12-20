@@ -66,9 +66,9 @@ import { PRINCIPAL_CONTRAST, responseContentType } from './visibility-denial.ts'
 export type PersonaTenancy = 'same_tenant' | 'cross_tenant'
 
 /**
- * Gap 2A Blocker 2: who stands behind a cross-tenant victim. `owner_canary_veto`: a bound victim canary settled the
+ * Gap 2A Blocker 2: who stands behind a cross-tenant principal_b. `owner_canary_veto`: a bound principal_b canary settled the
  * round on the legacy canary kernel, so the causal spec only vetoes it (post-probe controls keep a served pre-probe
- * replay out of the canary window). `standalone`: no victim canary binds and the causal kernel confirms alone, so an
+ * replay out of the canary window). `standalone`: no principal_b canary binds and the causal kernel confirms alone, so an
  * unsafe denial arm after the probe is a replay that may commit (`control_after_probe`). Host-set, never model-picked.
  */
 export type CanaryCustody = { readonly kind: 'owner_canary_veto' } | { readonly kind: 'standalone' }

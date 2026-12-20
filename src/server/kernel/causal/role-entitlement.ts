@@ -5,14 +5,14 @@
  *
  * An `outranked_peer_denied` entitlement needs a role ABOVE the actor's denied the probe's own request, which a 2-role
  * (admin / member) tenant never has. This entitlement instead reads the app's own projection policy off the wire: on
- * the EXACT same request (origin, operation, object, request plane, query pairs and body bytes), a same-tenant victim
+ * the EXACT same request (origin, operation, object, request plane, query pairs and body bytes), a same-tenant principal_b
  * the host ranks above the actor is SERVED the value, while the actor's own principal is served a substantive, whole
  * `2xx` of the same representation WITHOUT it (`same_request_withheld`). Only a served projection shows the field is
  * withheld from the actor's role. R3-05: a `403` on that request never counts (`withheld_denied`): a member denied an
  * admin-only endpoint is correct enforcement of the ENDPOINT, and that member may legitimately see the same value on
  * its own page, so accepting it confirms a clean twin. Per pair (`judgeSameRequestProjection`):
  *  - custody: both arms whole, one exact request, principals contrasted, the withheld arm the probe's principal and the
- *    served arm the victim's, no host-recorded write between them (and, for a secret, both after the plant);
+ *    served arm principal_b's, no host-recorded write between them (and, for a secret, both after the plant);
  *  - `pairMiss`: the withheld arm is a wire-credited substantive `2xx` (never a credited `403`), the served arm one too;
  *    the served document carries the value (the exact host secret leaf outside any collection row, or a string /
  *    number leaf at the privileged site's field bound to the site's entity handle) without its request sending it; the withheld document binds the
@@ -39,21 +39,21 @@ import {
 export interface WithheldArm {
   readonly fact: { readonly exchangeId: string }
 }
-/** Host persona custody of the victim's role against the actor's (`evaluator-helpers.ts` pins it to `PersonaRoleOrder`). */
+/** Host persona custody of principal_b's role against the actor's (`evaluator-helpers.ts` pins it to `PersonaRoleOrder`). */
 export type WithheldRoleOrder = 'outranks_actor' | 'same_rank' | 'below_actor' | 'unranked'
 /** Host persona custody of a principal's tenant relative to the actor's (pinned to `PersonaTenancy`). */
 export type WithheldTenancy = 'same_tenant' | 'cross_tenant'
 
-/** The `intra_tenant_role` negative control: one exact request, served to the victim and withheld from the actor. */
+/** The `intra_tenant_role` negative control: one exact request, served to principal_b and withheld from the actor. */
 export interface SameRequestWithheldControl<A> {
   readonly kind: 'same_request_withheld'
-  /** The victim principal's read, served the value. */
+  /** principal_b's read, served the value. */
   readonly served: A
   /** The probe principal's exact same request, served without the value. */
   readonly withheld: A
   readonly tenancy: WithheldTenancy
 }
-/** Host persona custody of the victim against the actor (the control and effect carry every wire arm). */
+/** Host persona custody of the principal_b against the actor (the control and effect carry every wire arm). */
 export interface RoleWithheldEntitlement<A> {
   readonly kind: 'role_withheld_projection'
   readonly victim: A
@@ -87,7 +87,7 @@ export interface WithheldProjectionPort<A extends WithheldArm> {
   readonly view: ObligationView
   /** A wire-credited `403` (enforcement of the request, never a withheld projection). */
   readonly creditedForbidden: (arm: A) => boolean
-  /** A wire-credited `ok` with a substantive payload. */
+  /** A wire-credited `ok` with a substantive wire body. */
   readonly substantiveSuccess: (arm: A) => boolean
   /** The whole decoded JSON response (anything else is non-positional). */
   readonly document: (arm: A) => CodecDocument
@@ -155,7 +155,7 @@ const PAIR = all(
   need({ kind: 'whole', a: 'served' }, 'withheld_served_not_whole'),
   need({ kind: 'whole', a: 'withheld' }, 'withheld_not_whole'),
 )
-/** A served arm other than the victim arm itself is the victim principal's read (the IR never binds an arm to itself). */
+/** A served arm other than the principal_b arm itself is principal_b's read (the IR never binds an arm to itself). */
 const VICTIM_SERVED = need(
   { kind: 'same', a: 'victim', b: 'served', axis: ['origin', 'principal'] },
   'withheld_served_not_victim',
@@ -392,7 +392,7 @@ function judgeSameRequestProjection<A extends WithheldArm>(
 
 /**
  * Judges a `role_withheld_projection` entitlement under its `same_request_withheld` control (module doc). The caller
- * already bound `victim` to the effect's victim arm and every arm to its projection. Pure and synchronous.
+ * already bound `victim` to the effect's principal_b arm and every arm to its projection. Pure and synchronous.
  */
 export function judgeRoleWithheldEntitlement<A extends WithheldArm>(
   port: WithheldProjectionPort<A>,

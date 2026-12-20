@@ -90,7 +90,7 @@ function mayLieInSealedWindow(
 }
 
 /**
- * BH49: a write/delete afterRead re-reads the victim before-read's exact request plane (concrete target, origin / Host,
+ * BH49: a write/delete afterRead re-reads the principal_b before-read's exact request plane (concrete target, origin / Host,
  * query and raw non-transport headers in both directions, body), never a Range slice: a 404 or canary-less readback under
  * another tenant-context selector proves nothing about the probe.
  */
@@ -113,7 +113,7 @@ function sameSealedRequestBody(a: FactExchange, b: FactExchange): boolean {
 /**
  * BH90: a read-mode control that may not have completed before the probe was sent witnesses the probed object's state
  * only when nothing that may have changed that state lies between the probe and the control: a committed-or-uncertain
- * mutation of the exact target (any actor: an owner privatize / delete) or any victim-tenant mutation. `seq` is
+ * mutation of the exact target (any actor: an owner privatize / delete) or any principal_b-tenant mutation. `seq` is
  * completion-ordered, so sealed host order (`order` / `placeIn`) places the window; an unplaceable mutation in a
  * stamped run counts (fail closed). Pre-probe controls are left to the anchor -> probe window. Returns the control
  * predicate, applied to every selector's pick (boundary-witness E1, `findDeniedControl`, the unauth private witness);
@@ -157,7 +157,7 @@ export const surelyAfter = (
   yf: FactExchange,
 ): boolean => sequenced(x) && sequenced(y) && placedBefore(sealFacts([yf, xf]), yf, xf)
 /**
- * BH95: a bound attacker collection baseline (seq strictly inside anchor -> probe) binds only when host order places it
+ * BH95: a bound principal_a collection baseline (seq strictly inside anchor -> probe) binds only when host order places it
  * surely after the anchor and surely before the probe; a seq-window-only candidate still opens the post-baseline scan.
  */
 export const baselineHostBound = (
@@ -169,7 +169,7 @@ export const baselineHostBound = (
   return placedBefore(v, anchorF, f) && placedBefore(v, f, probeF)
 }
 /**
- * BH95: may fact `x` lie between the earliest attacker baseline (`starts`, every bound or seq-window candidate) and the
+ * BH95: may fact `x` lie between the earliest principal_a baseline (`starts`, every bound or seq-window candidate) and the
  * probe? Sealed host order places it (`placeIn`, the other baselines cited arms); no placed baseline: it may.
  */
 export function baselineWindowOf(
@@ -214,7 +214,7 @@ export function hostWindowOf(
  *    `afterRead` host window beside the three cited arms;
  *  - delete durability: the `beforeRead` canary is no one-shot slot. A second, earlier owner render of the same request
  *    plane carried it with no possibly-committing exchange between the two renders. A flash slot or a consume-on-read
- *    feed renders once, whether as HTML or as a structured JSON record keyed by the victim id, so no response shape
+ *    feed renders once, whether as HTML or as a structured JSON record keyed by the principal_b id, so no response shape
  *    skips this repeatability witness.
  * `null` = admitted (a non-read-op probe always is); every code only adds a rejection.
  */

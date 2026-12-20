@@ -212,7 +212,7 @@ export interface CrossTenantSmallDomainRequest extends LedgerCited {
   readonly effect: CitedSmallDomainTransition
 }
 /**
- * A cross-tenant small-domain write on a row the host DB-planted for the victim (no served create: the scan never
+ * A cross-tenant small-domain write on a row the host DB-planted for the principal_b (no served create: the scan never
  * created it over HTTP). `plantedRow` is the host's vaulted `db_plant_custody` of the row (never an unattested read seed
  * or a legacy pk-only handle); the effect's `create` is then the owner's own earliest served read of the row, admitted
  * only through `host_planted` entity custody (`assessPlantedEntityCustody`: that read holds exactly the pk at the entity
@@ -393,7 +393,7 @@ export function premises(ps: readonly CitedPremise[], cite: Citation): readonly 
  * R3-05: an async poll's typed-state or dose effect across an authz boundary IS the authz bridge's claim (the poll only
  * carries its readback), so it never settles below the bridge. Across `intra_tenant_role` it must also discharge
  * `settleCausalAuthz` (the ledger-derived poisoning / stale-control vetoes); across `cross_tenant` it fails closed (a
- * poll cites neither the bridge's anonymous denial nor its victim anchor: that claim is a `CrossTenantDeltaRequest`).
+ * poll cites neither the bridge's anonymous denial nor its principal_b anchor: that claim is a `CrossTenantDeltaRequest`).
  */
 export function pollAuthzVeto(
   b: CitedBoundary,

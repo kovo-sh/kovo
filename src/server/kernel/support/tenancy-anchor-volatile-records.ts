@@ -1,20 +1,20 @@
 /**
  * B3 public-sibling scope (R3-05 confirmation kernel, `tenancy_canary` publicness veto input): drop from the anchor's
- * response JSON every embedded record the wire proves is per-response page chrome, never a stable relation of the victim
- * object, so its audience flags cannot poison the victim record's own scope. Credit-only narrowing of the veto input; it
+ * response JSON every embedded record the wire proves is per-response page chrome, never a stable relation of the principal_b
+ * object, so its audience flags cannot poison the principal_b record's own scope. Credit-only narrowing of the veto input; it
  * never adds a confirmation path and every other gate still runs on the full exchange.
  *
  * A sub-record (a plain object at a non-root, array-free key path of the anchor's response JSON) is volatile only when ALL
  * hold:
- *   - it owns a record id (`recordIdValues`), none of which is the bound victim id, and its serialized subtree never
- *     carries the victim canary (an ancestor or the victim record itself always contains the canary, so neither drops);
+ *   - it owns a record id (`recordIdValues`), none of which is the bound principal_b id, and its serialized subtree never
+ *     carries the principal_b canary (an ancestor or the principal_b record itself always contains the canary, so neither drops);
  *   - another read of the anchor's exact target (same origin, method, path + query, bound decoded operation, persona and
  *     tenant; a substantive 2xx JSON read) holds, at the same array-free key path, a canary-free record whose ids are
  *     disjoint from the anchor's;
  *   - R3-05 review: host order places that read and the anchor in a mutation-free window (one strictly precedes the other
  *     and no non-read exchange, any principal, may lie between them), so the rotation is per-response, never caused by an
  *     intervening write (an update that re-mints a public share relation under a new id keeps vetoing);
- *   - no recorded request (any exchange: the probe, controls, the victim's own) names any of those ids
+ *   - no recorded request (any exchange: the probe, controls, principal_b's own) names any of those ids
  *     (`requestContainsLiteral`, fail-closed on an unreadable request), so no caller re-pointed the relation.
  * A record that keeps its identity across reads (a parent project, a share grant, a stable public notice) stays in scope
  * and keeps vetoing; so does anything inside an array (positions are not identities) or past the depth bound.

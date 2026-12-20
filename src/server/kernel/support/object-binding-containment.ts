@@ -3,7 +3,7 @@
  *
  * A `contained_in` claim names the node's containers innermost first: node -> hops[0].container -> hops[1].container
  * -> ... Each hop `child -> container` binds only on the owner's own create `edge` that put the child inside it:
- *   - the edge is an owner (victim custody key) non-replay-safe 2xx exchange surely before the probe whose request
+ *   - the edge is an owner (principal_b custody key) non-replay-safe 2xx exchange surely before the probe whose request
  *     addresses the container as a path slot (`POST /<container path>/...`), never names the child, and whose response
  *     shows the child (the edge minted it); hop 0's edge is the node's own mint;
  *   - an intermediate child (a container itself) first-sights as the owner's server mint at exactly that edge, and the
@@ -13,11 +13,11 @@
  * edge, `prgLocation`) its sole same-origin `Location` nests the child as the terminal path slot under the container
  * (`/<...>/<container>/<...>/<child>`). An HTML page, a cut body or a second holder never shows it.
  * Any hop that does not hold is a broken chain (`victim_anchor_unverified`): a missing middle hop never bridges.
- * Every container on the chain must be fresh and private to the victim: first sighted as public, as the prober's own
+ * Every container on the chain must be fresh and private to principal_b: first sighted as public, as the prober's own
  * mint or on two objects / principals, or shown in any 2xx response to a non-owner (anonymous included) before the
  * probe, it is a shared intermediate container (`shared_container_entitled`), so nothing below it is proved private.
  *
- * A verified chain yields the container mints (they open the grant window and stand for fresh victim-owned containers
+ * A verified chain yields the container mints (they open the grant window and stand for fresh principal_b-owned containers
  * exactly like verified path scope anchors) and every container key (the grant-window keys).
  *
  * Lossless JSON enclosure (the one home; `object-binding-audience.ts` / `object-binding-graph.ts` read it here):

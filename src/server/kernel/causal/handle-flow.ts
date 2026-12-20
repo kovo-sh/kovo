@@ -28,7 +28,7 @@
  *    lets two UNSTAMPED exchanges order by the view's completion sequence; a mixed pair still never orders.
  *  - R2 subject: the probe's bound target ids the anchor's planes carry leave the probe's `path` / `query` /
  *    `request_body` tokens, and a cone hop's request-path segments `1..k` that byte-match the anchor's own request
- *    path prefix leave its path tokens (the claimed object address is the attack, not a relay; never a credential
+ *    path prefix leave its path tokens (the claimed object address is the contract violation, not a relay; never a credential
  *    plane). The anchor stays an issuer of every other value.
  *  - R3 prior knowledge: a matched token a cone hop or credential-less anonymous hop presented on a whole request
  *    strictly before the issuer was sent was not handed over by that issuer (seen or blind).
@@ -89,7 +89,7 @@ export type PreRunVaultCustody =
  */
 export type UnstampedAxis = 'single_timeline' | 'none'
 
-/** R2: the claimed attack's subject (the anchor stays an issuer of every other value). */
+/** R2: the claimed contract violation's subject (the anchor stays an issuer of every other value). */
 export interface HandleFlowSubject {
   readonly anchor: FactExchange
   /** Leaf target object id(s) the probe directly addresses (its bound slot). */

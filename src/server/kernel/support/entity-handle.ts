@@ -3,7 +3,7 @@
  *
  * A tenant or object identity reaches the confirmation kernel through one of two kinds of arm:
  *   - bindable arms carry a branded id minted only here: a tenant attested by the host's persona / login custody
- *     (`host_attested`), or an object id the victim's setup response minted on the wire (`victim_private`);
+ *     (`host_attested`), or an object id principal_b's setup response minted on the wire (`victim_private`);
  *   - undecidable arms never bind and never compare: a worker / LLM `worker_claim`, a `public_literal` anyone could
  *     have named, or an `absent` (blank) value.
  * Relations over two handles are three-valued: any undecidable side makes the relation `undecidable`, so a blank,
@@ -60,14 +60,14 @@ export function sameAttestedTenant(a: TenantHandle, b: TenantHandle): HandleRela
   return a.id === b.id ? 'same' : 'distinct'
 }
 
-/** A fresh object id leaf the victim's setup response minted on the wire (validated non-blank, case-folded). */
+/** A fresh object id leaf principal_b's setup response minted on the wire (validated non-blank, case-folded). */
 export function victimPrivateObjectHandle(wireToken: string): ObjectHandle {
   const text = foldIdentityText(wireToken)
   if (text === null) return ABSENT
   return { kind: 'victim_private', id: text as AttestedObjectId }
 }
 
-/** The primary key of a row the host planted in the victim's tenant (`PlantedRowCustody.pk`, case-folded). */
+/** The primary key of a row the host planted in principal_b's tenant (`PlantedRowCustody.pk`, case-folded). */
 export function dbPlantedObjectHandle(plantedPk: string): BindableObjectHandle {
   const text = foldIdentityText(plantedPk)
   return text === null ? ABSENT : { kind: 'db_planted', id: text as AttestedObjectId }

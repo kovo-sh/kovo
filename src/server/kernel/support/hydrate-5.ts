@@ -430,7 +430,7 @@ function hydrateEconomicOperands(
     if (!cbE || !cfE || !baseE || !finE) return
     // FIX-QA-03AAD72E4-ORDER-PINS-BATCH1: the control and probe windows are ordered on host spans (`host-order.ts`),
     // never by one raw clock stamp: the control baseline completed before the control final read was sent, which
-    // completed no later than the attack baseline was sent, which completed before the attack final read was sent.
+    // completed no later than the variant-probe baseline was sent, which completed before the variant-probe final read was sent.
     const [cbArm, cfArm, baseArm, finArm] = [
       clockArmOf(cbE),
       clockArmOf(cfE),

@@ -143,7 +143,7 @@ const isParamSeg = (s: string): boolean =>
   (s.length > 2 && s.startsWith('{') && s.endsWith('}')) || (s.length > 1 && s.startsWith(':'))
 /**
  * A routable value segment: never a (`%2e`-encoded) dot segment, `;` matrix suffix (`..;`), or encoded separator
- * (`%2f` / `%5c`) a proxy or router may normalize onto ANOTHER operation (R3-05 review: param-alias bypass).
+ * (`%2f` / `%5c`) a proxy or router may normalize onto ANOTHER operation (R3-05 review: param-alias contract violation).
  */
 const plainSeg = (s: string): boolean => {
   const l = s.toLowerCase()

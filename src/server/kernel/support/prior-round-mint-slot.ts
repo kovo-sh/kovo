@@ -4,7 +4,7 @@
  *
  * Two questions about one volunteered or addressed value, answered from where it sits on the sealed wire:
  *
- *   - `matchPriorRoundMintSlot`: is a run-wide prober hop an earlier round's probe of the SAME claimed attack (so its
+ *   - `matchPriorRoundMintSlot`: is a run-wide prober hop an earlier round's probe of the SAME claimed contract violation (so its
  *     response may carry the same claimed leak)? Only when it addresses, at the same path slot, an object an earlier
  *     owner create of the same route freshly minted at the same response slot the settling proof's create minted the
  *     probed object at. Slot identity holds for any id shape (a short integer, a UUID, a Snowflake), so it needs no id

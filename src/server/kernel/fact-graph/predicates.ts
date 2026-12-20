@@ -125,10 +125,10 @@ const SUBSTANTIVENESS_RULES: SubstantivenessRules = Object.freeze({
   },
   isDenialRecord,
 })
-/** Three-state substantiveness of a JSON payload (non-denial, non-metadata content) within the registered walk budget. */
+/** Three-state substantiveness of a JSON wire body (non-denial, non-metadata content) within the registered walk budget. */
 export const jsonSubstantiveness = (node: unknown): JsonSubstantiveness =>
   walkJsonSubstantiveness(node, SUBSTANTIVENESS_RULES)
-/** Probe-polarity check: the payload provably carries substantive content (`truncated` never counts). */
+/** Probe-polarity check: the wire body provably carries substantive content (`truncated` never counts). */
 export const hasSubstantiveJson = (node: unknown): boolean =>
   jsonSubstantiveness(node) === 'substantive'
 /** True iff `key` names a valid resource/object ID field (excluding user/owner/tenant/org keys). */
@@ -257,7 +257,7 @@ export function hasReflectionInRequest(exchange: FactExchange, needle: string): 
     rawConcat.toLowerCase().includes(needleRawLow)
   )
     return true
-  // Both byte readings of every percent run / Base64 payload are scanned (parallel part lists keep adjacency): UTF-8
+  // Both byte readings of every percent run / Base64 run are scanned (parallel part lists keep adjacency): UTF-8
   // catches encoded non-ASCII needles; Latin-1 keeps byte-wise decoders covered (no needle hides in a dropped reading).
   const utf8Parts: string[] = [],
     latin1Parts: string[] = []
@@ -303,7 +303,7 @@ type Kind = ShareGrantKind | null
 type NodeFields = { node: unknown; rawKey: string; inherited: Kind; depth: number }
 type NodeItem = Readonly<{ kind: 'node' } & NodeFields>
 type Item = NodeItem | Readonly<{ kind: 'scalar'; s: string; kind2: Kind; seg: string }>
-// kovo-cap: physical:WITNESS_FLIGHT_MAX_STRUCTURAL_NODES — payload nodes one share/grant walk visits before it vetoes.
+// kovo-cap: physical:WITNESS_FLIGHT_MAX_STRUCTURAL_NODES — wire-body nodes one share/grant walk visits before it vetoes.
 const SHARE_GRANT_WALK_CEILING_NODES = 131_072
 const CONN_MODE_STRIP_REACH_DEPTH = 9 // R305-GRANT-04: deepest body level a connection-mode strip may cover.
 const WALK_UNOBSERVED: UnobservedFact = Object.freeze({
@@ -311,7 +311,7 @@ const WALK_UNOBSERVED: UnobservedFact = Object.freeze({
   suffix: 'walk_ceiling',
 })
 /**
- * C60-S3B: how far one unpruned payload walk got: `walked` saw every node; `unwalked` stopped at the node ceiling
+ * C60-S3B: how far one unpruned wire-body walk got: `walked` saw every node; `unwalked` stopped at the node ceiling
  * (`walk_budget_exhausted`) or an unenumerable container (`pruned_visitor`), a `walk_ceiling` fact (vetoes, never credits).
  */
 export type PayloadWalkPolarity =

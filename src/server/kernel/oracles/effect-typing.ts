@@ -2,7 +2,7 @@
  * Universal Precision Primitive 1 (R4-H-6): `CapabilityMint ≠ ProtectedEffect` structural effect typing.
  * Pure, synchronous, fail-closed confirmation-kernel module. A 2xx response that only issues/activates a
  * capability (token, session, invite, PAT, OAuth code, grant, policy template, automation, signed URL) or only
- * acknowledges the caller's own request is NOT a protected terminal effect; disclosure of non-echoed victim or
+ * acknowledges the caller's own request is NOT a protected terminal effect; disclosure of non-echoed principal_b or
  * sensitive data is. K4: a durable state delta is proven only by the host's own readback oracles, never credited from a
  * caller-asserted flag. Classification is structural (leaf keys, value provenance, envelope shape), never wrapper-name
  * allowlists, so novel wrappers type the same way.
@@ -158,7 +158,7 @@ function grantMintShape(node: unknown, depth: number, key = ''): number {
   }
   return mask
 }
-/** Intermediate role/scope/grant/policy-handle mint (or its readback/listing): 2xx POST/PUT/GET/HEAD whose payload is allowlisted grant metadata only. Terminal only when a DIFFERENT exchange consumes the grant. */
+/** Intermediate role/scope/grant/policy-handle mint (or its readback/listing): 2xx POST/PUT/GET/HEAD whose wire body is allowlisted grant metadata only. Terminal only when a DIFFERENT exchange consumes the grant. */
 export function isCapabilityOrGrantMintResponse(
   json: unknown,
   body?: string | null,

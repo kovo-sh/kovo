@@ -1,12 +1,12 @@
 /**
- * `browser_csrf` oracle (pure, sync, fail-closed; CWE-352): a real browser holding the victim's ambient session sent
- * ONE cross-site request initiated by the host-served canary page, that request changed the victim's protected state,
+ * `browser_csrf` oracle (pure, sync, fail-closed; CWE-352): a real browser holding principal_b's ambient session sent
+ * ONE cross-site request initiated by the host-served canary page, that request changed principal_b's protected state,
  * and the identical cross-site request from an unauthenticated context changed nothing.
  *
  * Confirms only from host-sealed browser-stack facts (`browser-stack-custody.ts`):
- *   - custody (`SealedBrowserStackCustody`): the victim context is sealed and host-attested authenticated; its session
+ *   - custody (`SealedBrowserStackCustody`): the principal_b context is sealed and host-attested authenticated; its session
  *     cookie's name, value HMAC and `SameSite` were attested from the login `Set-Cookie`;
- *   - wire (`SealedCdpWireExchange`): the sealed CDP record of the request in the victim context, whose initiator is the
+ *   - wire (`SealedCdpWireExchange`): the sealed CDP record of the request in the principal_b context, whose initiator is the
  *     canary origin (provably cross-site to the target, `schemeful-site.ts`), carrying exactly one
  *     `Sec-Fetch-Site: cross-site` line, at most one `Origin` line equal to the canary origin, and the attested session
  *     cookie among the browser's lossless attached-cookie list (the ambient credential really rode the request);
@@ -22,7 +22,7 @@
  *     after-readback digest that differs from the before digest (a read-only `GET` never confirms);
  *   - negative control `unauthTwin`: a distinct, host-attested unauthenticated context sends the identical cross-site
  *     request (same method, URL, request entity and cross-site provenance, no session cookie attached), host-ordered
- *     wholly before the victim window, its before digest equal to the victim's before digest (the same pristine
+ *     wholly before the principal_b window, its before digest equal to principal_b's before digest (the same pristine
  *     pre-state), and the protected state stays unchanged. A missing twin fails closed.
  */
 import {
@@ -88,7 +88,7 @@ export interface SealedCdpWireExchange {
   readonly hostSpan: HostSpanRecord
 }
 
-/** Host readback of the victim's protected state (digest of the lossless readback body). */
+/** Host readback of principal_b's protected state (digest of the lossless readback body). */
 export interface CsrfStateReadback {
   readonly lossless: boolean
   readonly stateDigest: string

@@ -5,8 +5,8 @@
  * `afterRead` request, whose rows it matches leaf for leaf (`ownFkDifferentialHolds`): no lifecycle wordlist.
  *
  * Host facts the witness must carry (each fails closed):
- *   - plane: on the owner's readback the own FK id IS the victim FK id; on the prober's, it is an id the attacker's
- *     accepted parent-collection baseline lists (its own analog object), never the victim's;
+ *   - plane: on the owner's readback the own FK id IS the principal_b FK id; on the prober's, it is an id principal_a's
+ *     accepted parent-collection baseline lists (its own analog object), never principal_b's;
  *   - canaries: two distinct high-entropy host mints (`attacker_mutation`, owned by the readback principal), each sent
  *     by its own write only and never served before it;
  *   - writes: the readback principal on its readback credential plane, the probe's origin / transport / operation, a
@@ -60,7 +60,7 @@ export interface OwnFkWitnessContext {
   readonly mutationCanary: string
   readonly attackerTenant: string
   readonly isVictimReadback: boolean
-  /** Prober plane: the attacker's accepted baseline lists `id` in an anchor column (its own analog FK object). */
+  /** Prober plane: principal_a's accepted baseline lists `id` in an anchor column (its own analog FK object). */
   readonly isOwnAnalog: (id: string) => boolean
   readonly afterData: unknown
   readonly beforeData: unknown

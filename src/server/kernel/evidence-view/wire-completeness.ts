@@ -7,7 +7,7 @@
  *     last-wins;
  *   - JSON decodes only from raw wire text whose envelope is provably complete (`ok: true` is unrepresentable for a
  *     `pre_parsed_lossy` body);
- *   - envelope completeness and the payload walk are separate questions, each bounded only by a registered
+ *   - envelope completeness and the wire-body walk are separate questions, each bounded only by a registered
  *     `src/server/run-safety-budgets.ts` ceiling (mirrored below, equality-pinned in
  *     `tests/kernel-evidence-view-core.test.ts`). The walk is unpruned: it visits every node or reports the ceiling;
  *   - every adapter frames a recorded response body through `frameResponseWireBody`: an RFC 9110 bodiless response
@@ -29,7 +29,7 @@ import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 
 // kovo-cap: physical:BROKER_RESPONSE_BODY_HARD_MAX_BYTES — a body at the registered broker capture ceiling may be cut.
 const ENVELOPE_CEILING_BYTES = 4 * 1024 * 1024
-// kovo-cap: physical:WITNESS_FLIGHT_MAX_STRUCTURAL_NODES — payload nodes one walk visits before it reports the ceiling.
+// kovo-cap: physical:WITNESS_FLIGHT_MAX_STRUCTURAL_NODES — wire-body nodes one walk visits before it reports the ceiling.
 const WALK_CEILING_NODES = 131_072
 
 /** Lossless query parse: every decoded key with every value, in wire order. */

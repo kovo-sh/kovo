@@ -2,7 +2,7 @@
  * C106-W0 (M1, M3, M4, M5): the static ADTs and host-ledger reads of the pure k2 object-binding graph
  * (`object-binding-scope.ts` -> `object-binding-audience.ts` -> `object-binding-graph.ts`).
  *
- * A victim object binds to a probe only as a `bound` `ObjectBindingVerdict`, whose arms carry every proof by type:
+ * A principal_b object binds to a probe only as a `bound` `ObjectBindingVerdict`, whose arms carry every proof by type:
  *   - an `OriginProvenance` other than `unattested_read_seed` (a pre-existing read seed NEVER binds on its own);
  *   - an `EffectProof` other than `no_effect` (`write_lands` requires the prober's unique mutation canary on the owner's
  *     post-probe readback: `mutationCanaryBound: true`);

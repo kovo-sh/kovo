@@ -135,7 +135,7 @@ export function verifyTerminalImpactGate(
   const termVer = embRes.terminalVerification,
     withVer = termVer ? { terminalVerification: termVer } : {}
   // C82-W2K: the host terminal hook never maps a class. An unmapped class rejects before the hook runs, so a hook
-  // confirming it can never bypass `terminal_class_unmapped`; the hook vetoes, and attests only within a mapped contract.
+  // confirming it can never circumvent `terminal_class_unmapped`; the hook vetoes, and attests only within a mapped contract.
   if (!contract) {
     const r = `terminal_class_unmapped: "${c.r.terminalVulnClass}" is not in TERMINAL_CLASS_CONTRACT.`
     return { ...no(r, 'terminal_class_unmapped', ['mapped_terminal_vuln_class']), ...withVer }

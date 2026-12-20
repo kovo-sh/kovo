@@ -130,7 +130,7 @@ export type SameAxis = Exclude<EvidenceBindingDimension, 'delta'>
 export type NegControlDimension = Exclude<EvidenceBindingDimension, 'object' | 'delta' | 'persona'>
 /**
  * C95 K2-W0-B: how a `delta` leaf treats resource self-churn. The kernel delta comparison is exact over the two
- * complete 2xx payloads; `observed_self_churn` names three probe-free reads of the readback's resource, and a delta
+ * complete 2xx wire bodies; `observed_self_churn` names three probe-free reads of the readback's resource, and a delta
  * bound across them (the resource changed on its own) vetoes the leaf. A churn control only ever vetoes, never
  * credits. There is deliberately no `debt_regex` arm: a regex normalization of volatile fields is unrepresentable.
  */

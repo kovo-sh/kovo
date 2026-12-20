@@ -1,7 +1,7 @@
 /**
  * V10-W7 cross-tenant secondary-FK write oracle, Stage 1 (C95-S4 strangler split of `tenancy-secondary-fk.ts`):
- * `admitSecondaryFkClaim` binds the FK field, the host-minted victim FK id and mutation canary, the tenant / persona
- * attribution, the sealed transcript and the verified victim anchor (preceding the probe), then hands the admitted
+ * `admitSecondaryFkClaim` binds the FK field, the host-minted principal_b FK id and mutation canary, the tenant / persona
+ * attribution, the sealed transcript and the verified principal_b anchor (preceding the probe), then hands the admitted
  * claim on as `admitted_baseline_id` or (CANARY10, after its in-run `mintedIntProof`) `admitted_small_int_fk`.
  */
 import type { EvidenceView } from '../evidence-view/types.ts'
@@ -57,7 +57,7 @@ import {
 
 /*
  * DJ-K2 G1a: the oracle's object-binding ledger and its two graph consumers: the CANARY10 small-int FK legs
- * (`mintedIntProof`) and `graphRefutesFkNode`, the victim FK node minted at the victim anchor with the probe's
+ * (`mintedIntProof`) and `graphRefutesFkNode`, the principal_b FK node minted at the principal_b anchor with the probe's
  * reference write as its effect, replayed through the sole tenancy graph authority (`graphNodeRefutation`,
  * `tenancy-graph-binding.ts`) in REFUTATION polarity only: a graph code that refutes there (the prober owns the FK
  * object or minted its id itself, ...) rejects the claim; every other graph verdict leaves the oracle's own legs to
@@ -153,7 +153,7 @@ interface FkNodeClaim {
   readonly mutationCanary: string
 }
 
-/** The graph's refutation of the victim FK node (see the module header), or `null`: never a credit. */
+/** The graph's refutation of the principal_b FK node (see the module header), or `null`: never a credit. */
 function graphRefutesFkNode(
   view: EvidenceView,
   graph: EvidenceFactGraph,
@@ -227,7 +227,7 @@ export interface AdmittedSecondaryFkFacts {
   readonly anchorData: unknown
   readonly fkColumns: AnchorFkWitness
 }
-/** Stage 1 outcome: a typed reject, or the admitted claim keyed by its victim FK id class. */
+/** Stage 1 outcome: a typed reject, or the admitted claim keyed by its principal_b FK id class. */
 export type AdmittedSecondaryFkClaim =
   | SecondaryFkStageRejected
   | { readonly kind: 'admitted_baseline_id'; readonly claim: AdmittedSecondaryFkFacts }
@@ -349,7 +349,7 @@ export function admitSecondaryFkClaim(
     probeFact = graph.exchangesById.get(probeKey)!
   const beforeFact = graph.exchangesById.get(beforeKey)!,
     afterFact = graph.exchangesById.get(afterKey)!
-  // CANARY10 (e): a small-int FK binds only through a victim before / after readback; legs (a)-(d): `mintedIntProof`.
+  // CANARY10 (e): a small-int FK binds only through principal_b before / after readback; legs (a)-(d): `mintedIntProof`.
   const intRej: MintedIntRefusal | null = !intFk
     ? null
     : isAnonExchange(before) || normStr(before.actorTenant) !== victimTenant

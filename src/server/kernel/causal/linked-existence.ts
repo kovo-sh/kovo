@@ -2,7 +2,7 @@
  * Track 3 (`PRIMITIVES-JAM: c`): the canary-less dependent cascade delete of a small-domain `existence` transition
  * (`layer: kernel` k2; pure, sync, zero-I/O, zero-regex, zero-wordlist).
  *
- * A form write that names only the victim's parent `P1` (never its child `C1`) and makes the owner's dependent `C1`
+ * A form write that names only principal_b's parent `P1` (never its child `C1`) and makes the owner's dependent `C1`
  * vanish confirms through `./evaluator.ts` `smallDomainStage` (strict host order, the owner's post-control re-read,
  * anonymous and third-tenant denials of the probe's own request before that re-read, a write-quiet window, a PRG
  * acceptance through the probe's one follow-up `GET`), with `OWN_TARGET_DELTA` replaced by an origin binding (the probe

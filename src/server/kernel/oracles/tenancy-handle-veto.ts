@@ -871,7 +871,7 @@ const isPlainRead = (f: FactExchange, ...paths: readonly string[]): boolean =>
  * header and a readable request holding no raw or percent-decoded credential value (`creds`) a credentialed hop sent or received),
  * answered by an integer wire 4xx client rejection with a readable wire body (never one kept only pre-parsed), no cookie and no
  * redirect (`Location` / `Refresh`) (RFC 9110 §9.2.1 / §15.5). It bound no identity, handed no session over and was not fulfilled:
- * it redeemed no token a victim plain READ only listed. A 2xx / 3xx (a fulfilled magic link), a cookie, a redirect, any credential
+ * it redeemed no token a principal_b plain READ only listed. A 2xx / 3xx (a fulfilled magic link), a cookie, a redirect, any credential
  * plane, non-REST transport or a blind plane fails closed. */
 function isAnonRefusedRead(
   cx: Custody,
@@ -931,8 +931,8 @@ function isCredlessRead(
 /** R305-C10-CLIFF2 (R3-05): a fulfilled credless read. An {@link isCredlessRead} answered by an integer wire 2xx (no typed denial
  * / not-found, no response `Authorization`) whose readable request names no mailbox. It carries no identity a grant could bind
  * to: a token that was public before any issuer acted (`publicBeforeIssue`) redeemed through it hands the prober nothing, unless
- * its response relays a fresh value another non-victim hop carries (the caller's relay check) or carries a host canary / non-short
- * victim id (`notMarked`; a short-id bare token, an SVG coordinate or a count, is no witness it served the canary record). */
+ * its response relays a fresh value another non-principal_b hop carries (the caller's relay check) or carries a host canary / non-short
+ * principal_b id (`notMarked`; a short-id bare token, an SVG coordinate or a count, is no witness it served the canary record). */
 function isAnonFulfilledRead(
   cx: Custody,
   ex: TenancyCanaryExchange,
@@ -1002,7 +1002,7 @@ function wireJson(raw: string | null): unknown {
     return undefined
   }
 }
-/** FIX-C10V16-P0-1 (R3-05): the schema terms of a victim {@link isSafeRead} issuer (an exploratory projection / sort read such
+/** FIX-C10V16-P0-1 (R3-05): the schema terms of principal_b {@link isSafeRead} issuer (an exploratory projection / sort read such
  * as `?fields=id,displayName`): tokens of the member NAMES of its own complete sealed wire JSON response (bounded walk) that
  * the response never returns as a value or header value. The read stored nothing and the server answered such a term only as
  * structure (response keys are never issued, see {@link respToks}), so its own query naming it hands no one a handle. Any
@@ -1016,7 +1016,7 @@ function schemaArgTerms(cx: Custody, f: FactExchange): ReadonlySet<string> {
 type SeenEx = readonly (readonly [TenancyCanaryExchange, FactExchange | undefined])[]
 /** TENANCY-ANON-HASH: `t` was public before any issuer acted. An unauthenticated response (public persona label, no credential
  * fingerprint, no credential request header) carried it at a host fact-log position strictly below EVERY possible issuer hop (any hop but the prober's and a foreign
- * attacker tenant's; one unstamped issuer voids the rule), and no request at or before that response sent it (redirect / session echo;
+ * principal_a tenant's; one unstamped issuer voids the rule), and no request at or before that response sent it (redirect / session echo;
  * unstamped requests count as earlier). Unstamped anon responses never qualify; an anon prober's sightings are its own.
  * R3-05 review (R305-C10-CLIFF2): `url` is the same rule for a hop's whole request URL ({@link linksUrl}, exact case, both
  * recorded spellings): a fulfilled credless read is identity-free only when it fetched exactly what a public page linked. */
@@ -1033,7 +1033,7 @@ function publicBeforeIssue(
   attackerP: string,
 ): PreIssuePublic {
   // R3-05 review: a persona-less hop is unauthenticated only when its fact carries no credential header either (an ad-hoc
-  // `Authorization` / jar `Cookie` / attested header no persona vouches for may be the victim's own session).
+  // `Authorization` / jar `Cookie` / attested header no persona vouches for may be principal_b's own session).
   const attackerT = normStr(probe.actorTenant),
     unauthed = (ex: TenancyCanaryExchange, f: FactExchange) =>
       PUBLIC_TENANTS.has(normStr(ex.actorPersona)) &&

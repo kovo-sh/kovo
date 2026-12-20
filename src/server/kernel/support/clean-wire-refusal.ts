@@ -36,7 +36,7 @@ export type ResponseEnvelope = EnvelopeCompleteness['kind'] | 'unobserved'
 const FULL_ISSUER: IssuerStanding = Object.freeze({ kind: 'full_issuer' })
 const REFUSED_COMPLETE: IssuerStanding = Object.freeze({ kind: 'refused_complete' })
 
-/** Surviving GraphQL / tRPC / JSON-RPC result payload: a partial-execution response is never a denied error page. */
+/** Surviving GraphQL / tRPC / JSON-RPC result body: a partial-execution response is never a denied error page. */
 export const hasStructuredResult = (f: FactExchange): boolean =>
   (f.transport === 'graphql' || f.transport === 'trpc' || f.transport === 'jsonrpc') &&
   (Array.isArray(f.responseJson) ? f.responseJson : [f.responseJson]).some(r => {

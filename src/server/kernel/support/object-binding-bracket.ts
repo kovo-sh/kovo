@@ -13,7 +13,7 @@
  *     committed a row), not surely outside `(L0, L1)` refutes (it may have created the row the list shows);
  *   - small integers: a per-role integer id (`isSmallIntKey`) binds only when the prober's tenant was never served it
  *     (`perTenantCollision`) and the prober's same operation on a never-issued integer was refused
- *     (`unissuedIntRefusal`), so the prober's own same-numbered row never stands in for the victim's;
+ *     (`unissuedIntRefusal`), so the prober's own same-numbered row never stands in for principal_b's;
  *   - freshness: `L0` shows neither the canary nor the id; no request before `L1` names the id; no response but the
  *     mint's and `L1`'s shows it before `L1`; no non-owner 2xx response shows it before the probe;
  *   - exactly one new id: every link (`href` / `action` / `src` / `formaction`, resolved against the page URL; a

@@ -32,7 +32,7 @@ export interface ProtocolReadArm extends H.ProtocolExchange {
 }
 export type ReadArm = ProtocolReadArm | null | undefined
 
-/** Same-operation identity + decoded data payload. */
+/** Same-operation identity + decoded data body. */
 export interface ReadView {
   readonly key: string
   readonly payload: unknown

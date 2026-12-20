@@ -33,7 +33,7 @@ export interface JwtWireToken {
   readonly kid: string | null
   /** Sorted JOSE protected-header member names. */
   readonly headerKeys: readonly string[]
-  /** Sorted claim names of a JSON-object payload, else `null`. */
+  /** Sorted claim names of a JSON-object claims segment, else `null`. */
   readonly claimKeys: readonly string[] | null
   /** Decoded signature length (`0` = unsecured JWS). */
   readonly signatureBytes: number

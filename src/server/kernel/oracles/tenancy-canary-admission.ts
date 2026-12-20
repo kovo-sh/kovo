@@ -1,5 +1,5 @@
 /** V10-P2 canary-taint oracle, C95-S4 Stage 1 (pure, fail-closed): mint custody, tenant / persona / peer / holder
- * attribution, sequenced pool, fact graph, ownership veto, anchor, CWE-306 claim and victim node -> {@link AdmittedClaim},
+ * attribution, sequenced pool, fact graph, ownership veto, anchor, CWE-306 claim and principal_b node -> {@link AdmittedClaim},
  * whose `kind` makes the illegal claim shapes (`unauth` + baseline, `peer` + baseline) unrepresentable. */
 import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
@@ -215,7 +215,7 @@ export const consAnon = (
   (a.exchangeId === c.anonExchangeId &&
     new Set(pool.filter(x => x.exchangeId === c.anonExchangeId).map(oracleFactId)).size === 1)
 
-/** Stage 1: admit the claim (mint custody -> attribution -> sequenced pool -> fact graph -> anchor -> victim node). */
+/** Stage 1: admit the claim (mint custody -> attribution -> sequenced pool -> fact graph -> anchor -> principal_b node). */
 export function admitTenancyClaim(
   input: TenancyCanaryInput,
   mode: CanaryStageMode,
@@ -371,7 +371,7 @@ export function admitTenancyClaim(
     anchorKey = oracleFactId(anchor)
   const probeFact = graph.exchangesById.get(probeKey)!,
     anchorFact = graph.exchangesById.get(anchorKey)!
-  const subId = createdParentSubresourceId(graph, mintedFactKey, input) // S6: id-less singleton sub-resource of a victim create
+  const subId = createdParentSubresourceId(graph, mintedFactKey, input) // S6: id-less singleton sub-resource of a principal_b create
   const anchorOk =
     anchorFact.semanticOutcome === 'ok' &&
     !anchorFact.hasTypedDenialError &&

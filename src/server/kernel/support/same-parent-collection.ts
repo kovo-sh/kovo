@@ -1,13 +1,13 @@
 /**
  * The canonical collection pair's route twin (`isCanonicalUnfilteredCollectionRead`; the secondary-FK oracle reaches it
- * through its injected `isCanonicalPair` for the attacker baseline), moved verbatim out of `tenancy-secondary-fk.ts` and
+ * through its injected `isCanonicalPair` for the principal_a baseline), moved verbatim out of `tenancy-secondary-fk.ts` and
  * then out of the frozen `tenancy-visibility-helpers.ts`. Pure and synchronous.
  */
 import type { FactExchange } from '../fact-graph/types.ts'
 
 /**
  * `baseF` reads the parent collection `anchorF` read: the same operation, or the same REST method and path with exactly
- * the victim tenant's path segment(s) swapped for the attacker's (moved verbatim from `tenancy-secondary-fk.ts`; the
+ * the principal_b tenant's path segment(s) swapped for principal_a's (moved verbatim from `tenancy-secondary-fk.ts`; the
  * canary's canonical collection pair reads it).
  */
 export function sameParentCollection(

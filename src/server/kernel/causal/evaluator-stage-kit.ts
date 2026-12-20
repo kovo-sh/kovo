@@ -71,7 +71,7 @@ const UNSAFE_CONTROL_FIRST = all(
   need({ kind: 'before', a: 'ctrl', b: 'probe' }, 'control_after_probe'),
   quiet('ctrl', 'probe', 'otherWrites', 'control_state_stale'),
 )
-/** The owner-canary carve-out (a cross-tenant typed delta, veto-only behind a victim canary) and every safe arm. */
+/** The owner-canary carve-out (a cross-tenant typed delta, veto-only behind a principal_b canary) and every safe arm. */
 const CONTROL_LATER = all(
   need({ kind: 'before', a: 'probe', b: 'ctrl' }, 'control_unordered'),
   quiet('probe', 'ctrl', 'otherWrites', 'control_state_stale'),
@@ -96,7 +96,7 @@ const CONTROL_FIRST_UNANCHORED: ArmOrder = Object.freeze({ kind: 'control_first'
 
 /**
  * Gap 2A Blocker 2: only a cross-tenant typed delta behind an owner canary keeps `CONTROL_LATER` (the sole
- * `either_side` order). A victim-canary round only vetoes with post-probe controls (a served pre-probe control there is
+ * `either_side` order). A principal_b-canary round only vetoes with post-probe controls (a served pre-probe control there is
  * an `intervening_mutation` in the canary window). A standalone canary-less claim confirms alone, so its unsafe arms
  * never follow the probe. `ENTITLEMENT_DIMENSION` already paired `victim_tenancy` with `cross_tenant`.
  */

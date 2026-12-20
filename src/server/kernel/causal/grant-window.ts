@@ -25,7 +25,7 @@
  *   - `grant_window_unattested_link` (`cross_tenant` only): a value the server volunteered to the prober in a served,
  *     non-probe hop (a hop surely after the probe too, unless `valueBirth` proves the value `born_in_proof`), which a
  *     grantor exchange also carries. With `FRESH_TENANTS_UNATTESTED` kept on, nothing on the wire rules out a pre-run
- *     cross-tenant link behind it. An earlier round's probe of the same claimed attack (`isPriorRoundProbe`: a prober
+ *     cross-tenant link behind it. An earlier round's probe of the same claimed contract violation (`isPriorRoundProbe`: a prober
  *     hop surely before the anchor binding the probe's origin and operation whose target path leaf addresses an
  *     object an earlier grantor write freshly minted) never volunteers a value the settling probe response also
  *     issues: both responses carry the same claimed leak, so dropping that hop leaves the verdict unchanged (the H2

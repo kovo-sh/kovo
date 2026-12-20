@@ -1,5 +1,5 @@
 /**
- * R3-05 W10: structural created-object id for NON-ECHOING victim setup creates (`tenancy_canary` read mode), e.g.
+ * R3-05 W10: structural created-object id for NON-ECHOING principal_b setup creates (`tenancy_canary` read mode), e.g.
  * `POST /api/groups {name: <canary>}` -> `{groupId: 8}`. Null on any doubt: the anchor is a 2xx non-read whose request carries
  * the canary and whose stripped plain-object response root does NOT; its template ends in a static collection segment (a
  * create); candidates are ROOT scalars keyed `id|uid|uuid|pk` or `<collection>` + one of those (never parent foreign keys or
@@ -9,7 +9,7 @@
  *   - PRG ({@link prgBinding}): a `302` / `303` id (or, 1a, a collection plus one fresh show page, a chained fill, a wizard
  *     commit) binds ONLY through the k2 PRG leg (`prgNodeBinding`): the owner's later HTML / text lineage readback, a
  *     read / write / delete arm; a refused PRG binds nothing.
- *   - J-N2: an HTML / text victim-seed before-read binds its one shared templated id segment ({@link htmlSeedPathBinding}).
+ *   - J-N2: an HTML / text principal_b-seed before-read binds its one shared templated id segment ({@link htmlSeedPathBinding}).
  *   - C10V4: disagreeing generic ids keep the one the create never sent; a short id is foreign-sighted only on URL / id-key
  *     planes (`namesId`).
  * Every later `tenancy_canary` gate still runs on the bound id.

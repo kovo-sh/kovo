@@ -1,7 +1,7 @@
 /**
  * C106-W0 (M1, M3, M4, M5): the one entry of the pure k2 object-binding graph, `resolveObjectBindingGraph`.
  *
- * It binds ONE probe to ONE victim object node and returns a `bound` verdict only when every leg holds on sealed wire
+ * It binds ONE probe to ONE principal_b object node and returns a `bound` verdict only when every leg holds on sealed wire
  * facts, in this order (the first failing leg names the rejection):
  *   1. origin: an `unattested_read_seed` never binds (`unattested_seed_lacks_non_entitlement`); a wire-created node's
  *      minted id must first-sight as the owner's own server mint at the claimed mint exchange (the prober's own mint is
@@ -10,7 +10,7 @@
  *      owner is host-attested (`same` = peer, `distinct` = cross-tenant);
  *   3. anchor: `causalAnchor` (lineage-guarded) binds the canary to the node before the probe;
  *   4. address: `resolveScopedAddress` reads the probe as a compound address of the node (scope anchors verified as
- *      the victim's and unseen by the prober's tenant);
+ *      principal_b's and unseen by the prober's tenant);
  *   5. audience: canary custody, the ancestor-scoped share veto (anchor and probe responses), the grant window, and the
  *      mandatory outsider control (the prober's own credential on a flat route or a reference write);
  *   6. effect: `read_reveals` (a replay-safe probe shows the canary it did not send), `write_lands` (the owner's
@@ -94,7 +94,7 @@ export interface ObjectBindingCase {
   /** Every sealed exchange of the run, in host order (mint, readbacks, controls and the probe included). */
   readonly ledger: readonly BindingExchange[]
   readonly probe: AttestedExchangeRef
-  /** Host custody key of the victim (the node's owner). */
+  /** Host custody key of the principal_b (the node's owner). */
   readonly owner: PrincipalCustodyKey
   readonly origin: OriginProvenance
   /** The owner's private canary the node carries. */

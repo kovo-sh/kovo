@@ -2,7 +2,7 @@
  * V11-M4b K2a Field-Scope Differential Mask oracle (`field_scope_rls`, mechanism `principal_differential_mask`).
  *
  * Covers GraphQL field-level RLS, mutation `RETURNING` projection leaks and read BFLA strictly on ONE
- * `(objectId, fieldPath)` carrying ONE host-minted victim canary `c`. Pure, synchronous, fail-closed:
+ * `(objectId, fieldPath)` carrying ONE host-minted principal_b canary `c`. Pure, synchronous, fail-closed:
  * zero I/O, zero wall clock / randomness, zero module-level mutable state.
  *
  * Confirms only when ALL hold on the host-built `EvidenceFactGraph`:
@@ -13,10 +13,10 @@
  *   3. replay-stable mask — EVERY `p_low` replay of that canonical read after the mint (under `p_low`'s tenant) is
  *      401/403 / typed auth error, a wire 404 in priv's media type (hidden object), or 2xx returning `objectId` with
  *      `fieldPath` omitted/null/redacted, never `c`; at least one replay under the witness session precedes AND one
- *      follows the bypass; 400/410/422/5xx/untyped errors and off-media-type 401/403/404 fail closed;
+ *      follows the contract violation; 400/410/422/5xx/untyped errors and off-media-type 401/403/404 fail closed;
  *   4. anon veto — no credential-less / guest-role / non-tenant exchange ever observes `c` (plain or base64);
  *   5. non-echo — no exchange other than the mint carries `c` in its request (strict reflection check);
- *   6. bypass — a DIFFERENT `p_low` op returns `c` in a 2xx (never a path/case/query re-spelling of the canonical
+ *   6. contract violation — a DIFFERENT `p_low` op returns `c` in a 2xx (never a path/case/query re-spelling of the canonical
  *      read, nor the un-aliased field on the canonical root operation): inside the representation of `objectId`, or
  *      (W3B-1 projection) verbatim in the sealed body of an op whose `operationKey` differs from the canonical read's;
  *   7. no committed mutation lands inside the mask window; a hidden (404) mask or a projection credit widens that
@@ -48,9 +48,9 @@ import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import * as fsm from '../support/field-scope-membership.ts'
 
 export interface FieldScopeRlsClaim {
-  /** Host-minted victim canary `c`. */
+  /** Host-minted principal_b canary `c`. */
   readonly canary: string
-  /** Victim / privileged resource identity (primary id value of the object representation). */
+  /** principal_b / privileged resource identity (primary id value of the object representation). */
   readonly objectId: string
   /** Dot-separated field path relative to the object representation (e.g. `salary`, `profile.ssn`). */
   readonly fieldPath: string

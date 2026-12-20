@@ -3,7 +3,7 @@
  * A same-path privileged DELETE would consume the probe's target, so the privileged persona instead deletes a DISTINCT
  * twin entity (`fixture_priv`) on the exact same literal REST path as the probe's target (`fixture_target`), modulo the
  * entity-id segment alone. Attestation is transcript-derived: each entity's earliest host-recorded mention (request or
- * response) must be its own fresh server-minted 2xx `POST` to that collection by a named, non-attacker principal of the
+ * response) must be its own fresh server-minted 2xx `POST` to that collection by a named, non-principal_a principal of the
  * probe's tenant on the probe's origin, with no non-denied mutation referencing it before the DELETE that consumes it
  * (C84-W1: "non-denied" = may have committed under the sealed outcome's veto polarity, so a `5xx` write still touches).
  * R3-05 F6: a multiplexed RPC (tRPC / GraphQL / Next-Action) mutation probe admits the same twin when the control is the

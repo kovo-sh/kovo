@@ -20,7 +20,7 @@ import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 
 const STRUCTURAL_REDACTED_RE = /\[redacted(?::[^\]]{1,160})?\]/gi
-/** Cap structural normalization input to 8 KiB (head + tail) so large adversarial bodies stay linear and fast. */
+/** Cap structural normalization input to 8 KiB (head + tail) so large untrusted bodies stay linear and fast. */
 export const MAX_STRUCTURAL_NORMALIZE_BYTES = 8_192
 
 const WORD_UNIT_RE = /[\p{L}\p{N}\p{M}]/u

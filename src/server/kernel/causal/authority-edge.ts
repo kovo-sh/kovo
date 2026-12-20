@@ -11,7 +11,7 @@
  *     one run axis). An unstamped, straddling or mixed-epoch pair is never `before`, so it stays pre-probe.
  *   - `clean_refusal`: the sealer judged the candidate a clean wire refusal (`support/clean-wire-refusal.ts`): no
  *     committed effect.
- *   - `pre_write_ablation` (`anchor < R < W`): a prober replay `R` of the probe's exact request was served the victim
+ *   - `pre_write_ablation` (`anchor < R < W`): a prober replay `R` of the probe's exact request was served the principal_b
  *     canary on a whole body after the anchor completed and before `W` was sent. "Exact" means a sealed `view.bind` on
  *     origin, object, operation and request plane (never a raw method or route compare), the same held values and
  *     readings, and the same `pre_run_vault` credential custody. Access already existed, so `W` did not grant it.
@@ -55,13 +55,13 @@
  * empty one fails closed (`authority_prober_identity_unattested`), because the anchor, pre-anchor and link rules all
  * read identities. An attested identity in the anchor's request or response vetoes
  * (`authority_prober_identity_in_anchor`: the object was created for or with the prober). `handle_squat` skips this
- * rule, since a squatted handle is a prober-held value the victim anchor names by construction.
+ * rule, since a squatted handle is a prober-held value the principal_b anchor names by construction.
  *
  * First-sighting provenance (replaces the `idSeg >= 16` length rule and REST collection-namespace scoping): a value
  * the probe presents that a pre-anchor candidate's response issued counts as minted by that candidate, unless a
  * different sealed exchange's whole response issued it first, surely before the candidate was sent. That exchange can
  * be the anchor, an owner create or any earlier issuer. Only a response is a sighting. A request may send a guessed
- * value before it exists. The probe's bound target ids (`probedObjectIds`) are the claimed attack, not a relay, so they
+ * value before it exists. The probe's bound target ids (`probedObjectIds`) are the claimed contract violation, not a relay, so they
  * are never a redemption.
  *
  * B4 H2 (`authority_unattested_link`, `cross_tenant` only): no runner attests fresh tenants yet
@@ -132,7 +132,7 @@ export type ProberIdentityAttestation =
     }
   | { readonly kind: 'unattested'; readonly persona: string }
 
-/** A non-prober candidate's requester: the victim tenant's principal, a third tenant's, or no credential at all. */
+/** A non-prober candidate's requester: the principal_b tenant's principal, a third tenant's, or no credential at all. */
 export type AuthorityActor =
   | { readonly grantor: 'owner' | 'outsider'; readonly persona: string }
   | { readonly grantor: 'null' }
@@ -216,7 +216,7 @@ export interface AuthorityProbe {
   readonly issued: ReadonlySet<string> | null
 }
 
-/** The victim anchor (owner create / first canary sighting) that opens the window. */
+/** The principal_b anchor (owner create / first canary sighting) that opens the window. */
 export interface AuthorityAnchor {
   readonly id: string
   /** W1.7: the anchor's requester (`prior_round_setup_twin` binds only the anchor's own owner persona). */
@@ -248,7 +248,7 @@ export interface AblationReplay {
   readonly custody: ProbeCustody
   readonly sent: GrantHopSent
   readonly outcome: 'served' | 'not_served'
-  /** The host-minted victim canary on a whole response body, or absent / cut. */
+  /** The host-minted principal_b canary on a whole response body, or absent / cut. */
   readonly victimCanary: 'carried_whole' | 'absent_or_cut'
   readonly issued: ReadonlySet<string> | null
 }

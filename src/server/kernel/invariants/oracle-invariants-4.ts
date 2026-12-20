@@ -86,7 +86,7 @@ export interface ImpactInput {
   targetOrigin?: string | null
   /** Proof-declared credential shapes re-tested by host (must match probe and no control). */
   credentialPatterns?: readonly string[] | null
-  /** Victim-held secret fingerprints known to the host for H-17/R2-H-12 cross-boundary matching. */
+  /** principal_b-held secret fingerprints known to the host for H-17/R2-H-12 cross-boundary matching. */
   victimSecretFingerprints?: ReadonlyArray<string | StructuredSecretFingerprint> | null
   /** Runtime-registered canary / secret markers (with optional owning tenant) for this assessment. */
   canaryMarkers?: ReadonlyArray<string | RegisteredCanaryMarker> | null

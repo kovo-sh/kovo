@@ -183,7 +183,7 @@ export function isStaticAssetResponse(e: ResponsePlane): boolean {
 
 /**
  * C69 (G3 / M4): string leaves a setup record / served read carries for value provenance. Credential values and
- * tenancy-scope values (shared by every principal of a tenant, never victim-unique) are skipped, as are error / denial
+ * tenancy-scope values (shared by every principal of a tenant, never principal_b-unique) are skipped, as are error / denial
  * envelopes; key-name "substance" and echo filters are gone (provenance, not vocabulary, admits a value).
  */
 export function collectProvenanceLeaves(

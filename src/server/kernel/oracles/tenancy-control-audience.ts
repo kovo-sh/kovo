@@ -41,7 +41,7 @@ function sealedResponseText(f: FactExchange): string | null {
 }
 /**
  * B10a (R3-05 review): an authenticated outsider (neither the owner's nor the prober's tenant) served the probed listing
- * WITH the victim canary shows an all-authenticated audience; no other outsider's denial can then scope it.
+ * WITH the principal_b canary shows an all-authenticated audience; no other outsider's denial can then scope it.
  */
 export function outsiderServedListing(
   graph: EvidenceFactGraph,

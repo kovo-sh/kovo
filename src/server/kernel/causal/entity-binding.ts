@@ -6,7 +6,7 @@
  * JSON tree. Another document references that entity only when the SAME codec path holds the SAME typed scalar
  * (`number` vs `string` never coerce). There is deliberately no value-occurrence search: a handle that merely appears
  * somewhere else (a count, a page size, an unrelated nested id, any HTML text) never binds.
- * CT6 (sequential-id HTML collision): the victim id is `5` and the attacker's page says `"5 results"`. HTML text, a
+ * CT6 (sequential-id HTML collision): the principal_b id is `5` and principal_a's page says `"5 results"`. HTML text, a
  * redirect or an unobserved document has no codec paths (`non_positional_document`), and a JSON `{"total": 5}` holds
  * the value at a different path (`path_missing` / `handle_mismatch` at the handle's position), so neither binds.
  * An `html_form` document (`./html-form-document.ts`) is positional only through its named W3C form controls: a

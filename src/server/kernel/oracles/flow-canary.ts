@@ -1,10 +1,10 @@
 /**
- * `flow-canary` oracle (pure, sync, fail-closed): a host-minted canary must flow victim seed request bytes ->
+ * `flow-canary` oracle (pure, sync, fail-closed): a host-minted canary must flow principal_b seed request bytes ->
  * cross-tenant probe response bytes under attested custody. Byte-substring tests only; OOB tokens are HMAC-bound.
  *
  * C60: host order comes only from one sealed `EvidenceView` (`outcome_oracle_exchanges`, `legacy_host_window`): the
  * oracle never reads an exchange `seq`. Facts carry no send stamps, so the view orders them by host completion only;
- * an unsequenced, negative-seq or concurrent fact fails closed, and a victim share grant or a canary-carrying request
+ * an unsequenced, negative-seq or concurrent fact fails closed, and a principal_b share grant or a canary-carrying request
  * completing after the window may straddle the probe, so it still vetoes.
  */
 

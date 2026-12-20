@@ -74,7 +74,7 @@ import {
 /** The cross-tenant grant-window settlement inputs, all host-sealed arms of ONE projection. */
 export interface CrossTenantGrantWindowInput {
   readonly probe: CustodyArm
-  /** The victim's anchor: its create (or planted read), else the first owner baseline. */
+  /** principal_b's anchor: its create (or planted read), else the first owner baseline. */
   readonly anchor: CustodyArm
   /** The broker's complete origin record over the proof span. */
   readonly ledger: readonly CustodyArm[]
@@ -473,7 +473,7 @@ function probedObjectIds(
   return out
 }
 
-/** The cross-tenant grant window between the victim's anchor and the probe, over every sealed ledger arm. Pure. */
+/** The cross-tenant grant window between principal_b's anchor and the probe, over every sealed ledger arm. Pure. */
 export function crossTenantGrantWindow(
   input: CrossTenantGrantWindowInput,
   p: FactEvidenceProjection,

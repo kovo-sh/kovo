@@ -1,9 +1,9 @@
 /**
  * R3-05 `tenancy_canary` boundary extensions (pure, sync, fail-closed):
- *   - same-tenant horizontal peer isolation (`peerIsolation`): an equal, non-elevated peer reading/mutating the victim's
+ *   - same-tenant horizontal peer isolation (`peerIsolation`): an equal, non-elevated peer reading/mutating principal_b's
  *     fresh host-minted seed object that is absent from the peer's own collection baseline;
  *   - CWE-306 `unauthenticated_private_canary`: an anonymous read of a fresh seed object whose setup write was
- *     auth-guarded and on which a named non-victim tenant is denied. DJ-K1: the probe's request
+ *     auth-guarded and on which a named non-principal_b tenant is denied. DJ-K1: the probe's request
  *     headers carry wire-attested credential provenance (never a header-name wordlist): every pair is host-volatile, the
  *     authority, or carried verbatim, all together, by ONE credential-free anonymous request the server refused `401` on
  *     the probe's authority; an anchor-response id (W5-L3 file body, HTML href) binds only with a peer `403` capability-URL witness.
@@ -184,7 +184,7 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
   const isAttacker = (ex: Ex): boolean =>
     !isAnonExchange(ex) && normStr(ex.actorPersona) === w.attackerPersona
   const victim = normStr(w.anchor.actorPersona)
-  // Any non-victim principal's other 2xx response listing the fresh object proves a shared team/org resource.
+  // Any non-principal_b principal's other 2xx response listing the fresh object proves a shared team/org resource.
   for (const ex of w.pending) {
     const f = factOf(w.graph, ex)
     if (
@@ -199,7 +199,7 @@ export function assessPeerIsolation(w: PeerIsolationInput): string | null {
     const served = (t: string) => servedCustodyMayHold(ex, t) ?? rawResponseContainsCanary(ex, t)
     if (served(victimCanary) || served(w.victimId)) return 'shared_tenant_resource'
   }
-  // The peer's own unfiltered read of the probe's concrete parent collection, between the victim anchor and the probe,
+  // The peer's own unfiltered read of the probe's concrete parent collection, between the principal_b anchor and the probe,
   // must exist (and, per the scan above, omit the object): an org-wide collection would list it. BH49: a template-equal
   // sibling parent (numeric / UUID ids collapse to `:id`) trivially omits the object and never stands in for it.
   // C60: the baseline must provably follow the anchor's completion (a read sent before the write committed omits it).

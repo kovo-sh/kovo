@@ -2,7 +2,7 @@
  * C95-E3: event-plane (`ws_frame` / `sse_event`) and `mixed_op_race` causal effect primitives (`layer: kernel` k2;
  * pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist). A zero-hub leaf: `evaluator.ts` composes it later.
  *
- * `evaluateEventPlaneEffect`: a victim persona's served write carries a host-minted canary (>= 128 bits), and the
+ * `evaluateEventPlaneEffect`: a principal_b persona's served write carries a host-minted canary (>= 128 bits), and the
  * actor's subscription receives it in a COMPLETE event-plane unit's data member (WS: a final server-to-client message;
  * SSE: a blank-line-dispatched event). The canary never rides the subscription itself (target, client frames) or event
  * metadata (`event:` / `id:`), no other write carries it, and no unit carries it before the write. The actor stream is

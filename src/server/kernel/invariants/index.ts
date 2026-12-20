@@ -1,7 +1,7 @@
 /**
  * V9-C1 formal confirmation microkernel: the four orthogonal invariant primitives and their unified entry point.
  *
- *   1. `baseline_disclosure`   — probe payload vs. own-tenant / directory baseline (`baseline-disclosure.ts`).
+ *   1. `baseline_disclosure`   — probe wire body vs. own-tenant / directory baseline (`baseline-disclosure.ts`).
  *   2. `state_witness`         — before/after state transition on an independent readback (`state-witness.ts`).
  *   3. `credential_provenance` — revoked / stale / lower-role credential provenance (`credential-provenance.ts`).
  *   4. `crypto_forgery`        — untrusted cryptographic / trust-boundary forgery (`crypto-forgery.ts`).

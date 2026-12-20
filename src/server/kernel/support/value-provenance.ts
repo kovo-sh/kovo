@@ -1,7 +1,7 @@
 /**
- * C69-W1-K1-FLOORS-AND-VSI (G3 / M4): value provenance for victim-unique read evidence (pure k2 leaf).
+ * C69-W1-K1-FLOORS-AND-VSI (G3 / M4): value provenance for principal_b-unique read evidence (pure k2 leaf).
  *
- * A served value proves the VICTIM's resource only when the setup principal put it there or the server freshly minted
+ * A served value proves the principal_b's resource only when the setup principal put it there or the server freshly minted
  * it for that setup — never because a key name or an English word list calls it "substantive". Two admissions:
  *
  *   - `setupAuthoredValues` — values (>= 4 chars) the setup principal explicitly WROTE in the setup request body
@@ -60,7 +60,7 @@ export function isHighEntropyTenancyCanary(token: unknown): token is string {
  * C-SNOWFLAKE: an all-digit id is a baseline id only as a canonical (no leading zero) >= 15-digit integer — longer than
  * 10/13-digit epoch s/ms — with no ms-scaled `000` tail, >= 6 distinct digits, and no digit over 45% of the string.
  * Above 2^53 the id must not be a lossy double rendering (`String(Number(t)) === t`): a JSON number leaf collapses ~256
- * distinct wire ids onto that one string, so matching it would credit a foreign-but-adjacent id as the victim's.
+ * distinct wire ids onto that one string, so matching it would credit a foreign-but-adjacent id as principal_b's.
  */
 const isSnowflakeDigitId = (t: string): boolean => {
   if (t.length < 15 || t.startsWith('0') || t.endsWith('000')) return false

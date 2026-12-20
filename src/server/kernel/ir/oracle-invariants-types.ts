@@ -30,7 +30,7 @@ export interface ActorIdentity {
 /**
  * Structured pre-redaction credential fingerprint (`H-17` / `R2-H-12`).
  * Carries `(kind, fieldPath)` and optional owner attribution so header-sourced and rotating
- * CSRF/session cookie fingerprints can be excluded and genuine victim secrets matched across
+ * CSRF/session cookie fingerprints can be excluded and genuine principal_b secrets matched across
  * authorization boundaries.
  */
 export interface StructuredSecretFingerprint {

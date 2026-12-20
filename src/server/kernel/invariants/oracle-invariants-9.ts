@@ -109,7 +109,7 @@ function canonicalBoundaryRequest(step: ImpactStep): string | null {
   })
 }
 
-/** MFA/2FA bypass gate: requires (1) control read showing enrollment, (2) denied/challenged protected read before code check, and (3) same session/actor granted the same resource after it. */
+/** MFA/2FA contract-violation gate: requires (1) control read showing enrollment, (2) denied/challenged protected read before code check, and (3) same session/actor granted the same resource after it. */
 const MFA_ENROLL_FIELD_RE =
   /^(?:twofa|two_?fa|mfa|totp|otp|two_?factor|two_?factor_?enabled|twofa_?enabled|mfa_?enabled|totp_?enabled|authenticator(?:_?enabled)?|enrolled|mfa_?enrolled|two_?step)$/i
 const MFA_ROUTE_RE = /\/(?:2fa|mfa|otp|totp|verify|challenge|step-?up)(?:\/|$|\?)/i

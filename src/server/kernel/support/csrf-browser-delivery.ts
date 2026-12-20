@@ -1,6 +1,6 @@
 /**
  * Pure `csrf_bypass` browser-delivery gates (sync, zero-I/O, no clock, randomness or regexes). A cross-site page
- * reaches the victim's state only when the browser attaches the ambient session cookie to a cross-site request it
+ * reaches principal_b's state only when the browser attaches the ambient session cookie to a cross-site request it
  * sends without a blocking CORS preflight. The host-attested `SameSite` of the session cookie is one of `Strict` /
  * `Lax` / `None` (explicit attribute) or `omitted` (the `Set-Cookie` carried no `SameSite`); anything else is
  * unattested and fails closed:
@@ -242,7 +242,7 @@ function attestedSameSite(v: unknown): HostCookieSameSite | null {
 }
 
 /**
- * Browser-delivery gate of a cross-origin CSRF probe: `null` when a cross-site page can make the victim's browser send
+ * Browser-delivery gate of a cross-origin CSRF probe: `null` when a cross-site page can make principal_b's browser send
  * it with the ambient session cookie, else the reject code. `sameSite` is the host-attested `SameSite` of the probe's
  * authenticating cookie ({@link HostCookieSameSite}; `omitted` is never conflated with `Lax`, unattested fails closed).
  */

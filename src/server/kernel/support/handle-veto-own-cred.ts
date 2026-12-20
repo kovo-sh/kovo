@@ -1,12 +1,12 @@
 /**
  * EP-W1 (Move M2b, R3-05): own-credential and prober-custody provenance for the tenancy handle veto (pure k2 support leaf).
  *
- * The veto pairs a token a redeemer hop carried with a victim hop that may have issued it. Two facts clear a pair. Both are
+ * The veto pairs a token a redeemer hop carried with a principal_b hop that may have issued it. Two facts clear a pair. Both are
  * read only from the oracle's sealed wire reads ({@link CustodyReads}), never from names, shapes or wordlists:
  *   - {@link classifyOwnCredOnly}: the token rides ONLY inside the probe's broker-attested credential header values
  *     (`attestedAuthHeaders`, never caller-supplied). A copy on any other request plane is never own. It is decoupled from
- *     the probed object id: whether a victim read names a short id says nothing about where the prober's credential came from.
- *   - {@link sealProberCustody}: the prober provably held the token BEFORE a blind victim issuer was sent. It sent the token
+ *     the probed object id: whether principal_b read names a short id says nothing about where the prober's credential came from.
+ *   - {@link sealProberCustody}: the prober provably held the token BEFORE a blind principal_b issuer was sent. It sent the token
  *     (`sent`), or the token was first seen in a complete response to the prober's own jar (`own_mint`). Separately, on a
  *     blind plain read, the token was public at first sighting (`public_first_sight`).
  *     Fail closed: the issuer's own request never carries the token, its effect is `inert` (never `committed` /
@@ -100,7 +100,7 @@ export function classifyOwnCredOnly(
     : NO_OWN_CRED
 }
 
-/** What a victim hop may have done beyond answering: stored state (`committed`) or set / moved a session (`session_effect`). */
+/** What a principal_b hop may have done beyond answering: stored state (`committed`) or set / moved a session (`session_effect`). */
 export type IssuerEffect = 'inert' | 'committed' | 'session_effect'
 function issuerEffect(r: CustodyReads, h: CustodyHop): IssuerEffect {
   const { ex, f } = h
@@ -118,7 +118,7 @@ export type CustodyCredit =
   | { readonly kind: 'prober'; readonly source: ProberCustodySource }
   | { readonly kind: 'public_first_sight' }
 export interface ProberCustody {
-  /** Why blind victim issuer `i` handed the prober nothing in `t`, or `null` (the pair vetoes). */
+  /** Why blind principal_b issuer `i` handed the prober nothing in `t`, or `null` (the pair vetoes). */
   readonly credit: (i: CustodyHop, t: string) => CustodyCredit | null
 }
 /** A token plane of one hop: request and response tokens (`null` = blind). */
@@ -133,7 +133,7 @@ const complete = (e: ResponseEnvelope): boolean => e === 'complete' || e === 'ab
 
 /**
  * `hops`: every recorded hop of the round and run log, the probe included (a hop without a fact is blind and voids every
- * first-sight credit). `prober(h)`: hop `h` was sent from the prober's own jar. `owner(h)`: a victim-side hop. `plain(f)`:
+ * first-sight credit). `prober(h)`: hop `h` was sent from the prober's own jar. `owner(h)`: a principal_b-side hop. `plain(f)`:
  * a plain read (safe, no query on any recorded spelling), the only shape the public credit applies to.
  */
 export function sealProberCustody(
@@ -175,7 +175,7 @@ export function sealProberCustody(
     // own_mint: a complete response to the prober's own (named) jar showed `t` before any other hop carried it.
     return !anonProber && mine.some(p => firstAt(p, t, q => carries(q, t))) ? 'own_mint' : null
   }
-  // A blind plain read: `t` was public at first sighting, a complete anonymous response that precedes every victim-side hop
+  // A blind plain read: `t` was public at first sighting, a complete anonymous response that precedes every principal_b-side hop
   // and every non-public hop carrying `t` (a blind plane carries it). Visibility flips and owner hand-offs stay vetoed.
   const publicFirst = (i: CustodyHop, t: string) =>
     !anonProber &&

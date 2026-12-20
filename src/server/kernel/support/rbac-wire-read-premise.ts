@@ -2,7 +2,7 @@
  * C62-W1-K4 (`C62-SIGNOFF: a`, H2): same-handler read-framing parity premise for intra-tenant RBAC READ probes
  * (`layer: kernel`; pure, sync, zero-regex, zero-wordlist; host order only through the EvidenceView seal).
  *
- * A member read `pf` served 2xx is licensed as a role bypass only when the SAME handler denied the SAME object to the
+ * A member read `pf` served 2xx is licensed as a role contract violation only when the SAME handler denied the SAME object to the
  * same principal in another representation framing, and all four invariants hold at once:
  *  a. exact handler and target: the denial `W` (a read, rank 0) and `pf` share the decoded operation, path template,
  *     origin and transport, and address the same object (REST: identical base path, `pf` keeps every query pair of `W`;

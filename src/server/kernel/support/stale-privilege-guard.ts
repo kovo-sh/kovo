@@ -70,7 +70,7 @@ export interface StalePrivilegeGuardParams<T extends StalePrivilegeEntry> {
   chainExchangeIds: readonly string[]
   entriesById: ReadonlyMap<string, T>
   hasForeignTenantData: boolean
-  /** Host-verified persisted mutation in a tenant the attacker does not belong to. */
+  /** Host-verified persisted mutation in a tenant principal_a does not belong to. */
   foreignPersistedMutation: boolean
   /** Verified post-mutation readback selected by the composite gate (if any). */
   postMutationReadbackId?: string | null

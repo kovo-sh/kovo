@@ -78,7 +78,7 @@ const settlementMiss = (family: AuthzFamily, reason: string): AuthzCausalSettlem
 const withDecoded = (texts: readonly string[]): readonly string[] =>
   texts.flatMap(t => [t, decodeOnce(t)])
 
-/** The victim entity the C95-S4 vetoes bind: its create, the owner's reads of it, its handle path and host mints. */
+/** The principal_b entity the C95-S4 vetoes bind: its create, the owner's reads of it, its handle path and host mints. */
 interface VictimEntity {
   readonly create: CustodyArm
   readonly reads: readonly CustodyArm[]
@@ -87,7 +87,7 @@ interface VictimEntity {
 }
 
 /**
- * C95-S4 entity custody: the create response holds exactly the victim's tenant handle at `tenantPath`, and the actor's
+ * C95-S4 entity custody: the create response holds exactly principal_b's tenant handle at `tenantPath`, and the actor's
  * tenant handle sits on no target, request header or body of the create or any round read (an entry a cross-tenant
  * owner files INTO the actor's workspace or inbox names it; an unreadable body may, so it fails closed).
  */
@@ -323,7 +323,7 @@ function exemptAttachHandles(
 /**
  * C95-S4 run-wide provenance: `causalGrantProvenanceVeto` (the shared M5 + H2 classifier, values never names) over
  * every sealed exchange of the run. Principals are sealed bindings: the probe's, else (not contradicted against the
- * victim's create) the owner's, else credential-free public, else a third party only when contradicted against the
+ * principal_b's create) the owner's, else credential-free public, else a third party only when contradicted against the
  * probe too (an unattributed exchange stays the prober's: its values are identity, fail closed). CC-R5: each
  * `AttachExemptions` handle leaf no longer volunteers.
  */

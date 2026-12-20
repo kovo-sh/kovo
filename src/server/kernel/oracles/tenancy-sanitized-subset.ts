@@ -2,16 +2,16 @@
  * Cross-tenant read sanitized-subset veto (pure kernel, fail-closed toward the unchanged verdict).
  *
  * A seeded `cross_tenant_read` does not confirm when the server visibly enforced a per-caller field projection on the
- * very object the probe read: a victim-persona readback that sent the same request (method, origin, path, a query that
+ * very object the probe read: a principal_b-persona readback that sent the same request (method, origin, path, a query that
  * may name the same address under any reading of a repeated key, body, non-credential headers) returned that object with a superset of the probe's top-level keys, at least one
  * redacted key holds a substantive owner value (non-empty string, finite number, or a container with such a leaf;
  * booleans / nulls / empty values never count) that the probe's view removed outright or blanked to exactly `""` /
  * `null`, the canary sits only in keys both views retained (never in a redacted key), the retained
  * projection carries at least two further substantive keys (a bare reference such as an id plus the planted key is no
- * evidence of a designed shared view), and every victim-persona view of that request agrees. Structural only: no field-name or route vocabulary.
+ * evidence of a designed shared view), and every principal_b-persona view of that request agrees. Structural only: no field-name or route vocabulary.
  * Collection reads: when the matched object is an element of an array in a plain REST `GET` (empty query and body), a
- * victim-persona plain `GET <probe path>/<matched id>` on the same origin and request plane also counts as a view.
- * Derived objects (a clone / generate response that is not the victim object): the owner view is the victim's own
+ * principal_b-persona plain `GET <probe path>/<matched id>` on the same origin and request plane also counts as a view.
+ * Derived objects (a clone / generate response that is not the principal_b object): the owner view is principal_b's own
  * setup request body, compared recursively; see `derivedSanitizedView`.
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -39,13 +39,13 @@ type Rec = Record<string, unknown>
 const factOf = (ex: TenancyCanaryExchange): FactExchange =>
   buildOracleFactGraph([ex]).exchangesById.get(oracleFactId(ex))!
 const SANITIZED_EPOCH = Object.freeze({ id: 'c60-sanitized-subset' })
-/** A request payload as the sealed view shows it whole: decoded raw-wire JSON, exact non-JSON wire text, or no body. */
+/** A request wire body as the sealed view shows it whole: decoded raw-wire JSON, exact non-JSON wire text, or no body. */
 type RequestPayload =
   | { readonly kind: 'none' }
   | { readonly kind: 'json'; readonly value: unknown }
   | { readonly kind: 'text'; readonly text: string }
 /**
- * The request payload of `f`, read only through a sealed `EvidenceView`. Null (unseen, so no veto) when the seal
+ * The request wire body of `f`, read only through a sealed `EvidenceView`. Null (unseen, so no veto) when the seal
  * refuses the exchange or the body is pre-parsed-only (lossy). Attested wire text always decodes when it parses: a walk
  * past its ceiling still decoded whole, and a repeated JSON key folds last-wins (R3-05: this veto only rejects, so an
  * ambiguous body never drops a veto the folded reading fires). Malformed or truncated text compares as exact text.
@@ -75,7 +75,7 @@ function requestPayload(f: FactExchange, canary: string): RequestPayload | null 
     walk.fact.suffix === 'json_duplicate_key'
   return parsed ? { kind: 'json', value: JSON.parse(raw) } : { kind: 'text', text: raw }
 }
-/** Canonical comparison key of a request payload (null stays unseen: it never equals any other request). */
+/** Canonical comparison key of a request wire body (null stays unseen: it never equals any other request). */
 const payloadKey = (p: RequestPayload | null): string | null =>
   p === null
     ? null

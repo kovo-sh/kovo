@@ -4,7 +4,7 @@
  *
  * A binary request body (a multipart file part or a raw `bodyBase64` body) is recorded only as a content digest, so the
  * kernel never reads its bytes. The host, which still holds the sent bytes, parses them once (a strict ZIP through the
- * shared kernel directory parser, every member CRC- and size-checked; any other payload byte-for-byte) and stamps:
+ * shared kernel directory parser, every member CRC- and size-checked; any other wire body byte-for-byte) and stamps:
  *   - `scanned`: the whole high-entropy host canaries the bytes carry (a probe may cite them as its sent canary) and
  *     the digest of every {@link CANARY_WINDOW_CHARS}-char window of every canary-alphabet run (another exchange whose
  *     upload holds any window of a canary could have planted it: the plant check reads these, never the bytes);
@@ -29,7 +29,7 @@ export type BinaryUploadOpaqueReason =
   | 'inflate_budget_exceeded'
   | 'window_budget_exceeded'
 
-/** Host attestation of one exchange's binary upload payloads; absent on an exchange that sent no binary payload. */
+/** Host attestation of one exchange's binary upload bodies; absent on an exchange that sent no binary body. */
 export type BinaryUploadCanariesCarried =
   | {
       readonly kind: 'scanned'
@@ -62,15 +62,15 @@ export function binaryUploadCanaries(attestation: unknown): readonly string[] {
   return scannedOf(attestation)?.canaries ?? []
 }
 
-/** The transports' binary payload digest grammar (`sha256:<hex> bytes:<n>`): every digest-only body record carries it. */
+/** The transports' binary body digest grammar (`sha256:<hex> bytes:<n>`): every digest-only body record carries it. */
 // @syntactic-regex: wire-grammar
 const HOST_BINARY_DIGEST_RE = /sha256:[0-9a-f]{64} bytes:\d+/
 
 /**
  * The exchange's binary upload could have planted the canary whose random body is `canaryBody`: any window of it is
  * among the attested window digests, or the upload is not `scanned` (opaque / unrecognized). With no attestation, a
- * request plane (`requestText`) still holding a digest-only binary payload hid bytes nobody attested (a recording from
- * before the stamp): it may have planted any canary (fail closed). Otherwise no binary payload was sent.
+ * request plane (`requestText`) still holding a digest-only binary body hid bytes nobody attested (a recording from
+ * before the stamp): it may have planted any canary (fail closed). Otherwise no binary body was sent.
  */
 export function binaryUploadPlants(
   attestation: unknown,

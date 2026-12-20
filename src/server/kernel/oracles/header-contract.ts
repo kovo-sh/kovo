@@ -5,7 +5,7 @@
  * header and body value read through the canonical `extractWireLeaves` codec:
  *   - `cors_credentialed_read`: the host-minted canary `Origin` is echoed byte-exactly in `Access-Control-Allow-Origin`
  *     (never `*` / `null` / another origin) with `Access-Control-Allow-Credentials: true`, AND the authenticated
- *     response carries victim-private leaves absent from a decisive (2xx / 401 / 403 / same-site 3xx) anonymous control on the
+ *     response carries principal_b-private leaves absent from a decisive (2xx / 401 / 403 / same-site 3xx) anonymous control on the
  *     same surface (same decoded operation). A browser only
  *     replays ambient credentials cross-origin, and `SameSite` can block cookies even when the headers look
  *     permissive, so unless the only credential is an ambient HTTP-auth scheme on a GET/HEAD read the verdict also needs an isolated
@@ -81,7 +81,7 @@ export interface BrowserCrossOriginReadWitness {
   readonly isolated: boolean
   readonly crossOriginRead: boolean
   readonly canaryOrigin: string
-  /** `wireLeafValueDigest` of the victim leaf value the page script read cross-origin. */
+  /** `wireLeafValueDigest` of the principal_b leaf value the page script read cross-origin. */
   readonly leakedLeafDigest: string
 }
 export interface CorsCredentialedReadInput {
