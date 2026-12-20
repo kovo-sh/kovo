@@ -8,7 +8,9 @@
  *   - `oracles/generated-oracle-specs.ts`: `GENERATED_ROUTE_SPECS`, every route row's `spec`, keyed by canonical name in
  *     `menuRank` order (the routing-table / oracle-menu order `oracle-spec-registry.ts` compiles), plus
  *     `GENERATED_ROUTE_CAN_SETTLE`: every route row's `canSettle(facts)` candidate predicate in the same order (the
- *     universal `kovo-run --prove` set settlement's candidate set), and
+ *     universal `kovo-run --prove` set settlement's candidate set) followed by every kernel v8 family candidate
+ *     `oracles/<family>.candidate.ts` (`canSettle`, by name), whose `roleSlots` land in `GENERATED_CANDIDATE_ROLE_SLOTS`,
+ *     and
  *   - `oracles/generated-oracle-settlements.ts`: `GENERATED_ROUTE_SETTLEMENTS`, every flat route settlement keyed by its
  *     snake_case settlement arm (`<name>` with `-` -> `_`; `route-settlement-dispatch.ts` settles that arm there); it
  *     value-imports settlement modules only.
@@ -25,7 +27,9 @@
  *     `reject-notes.ts` files;
  *   - a route row declares exactly one top-level `export const spec` initialized by an object literal whose
  *     `menuRank` is a non-negative integer literal, unique across route rows (its canonical name is checked at load),
- *     and exactly one top-level `export const canSettle` (its universal set-settlement candidate predicate).
+ *     and exactly one top-level `export const canSettle` (its universal set-settlement candidate predicate);
+ *   - a v8 family candidate `<family>.candidate.ts` (`[a-z][a-z0-9_]*`, never a route row's name) declares exactly one
+ *     top-level `export const canSettle` and one `export const roleSlots` (its family is checked at load).
  * The typed index (`RouteSettlementIndex`) makes a settlement arm without a flat route settlement a tsc error.
  *
  * Usage:
@@ -48,6 +52,7 @@ const SPECS_REL = `${ORACLES_DIR_REL}/${SPECS_FILE}`
 const SETTLEMENTS_REL = `${ORACLES_DIR_REL}/${SETTLEMENTS_FILE}`
 const ROUTE_SPEC_SUFFIX = '.route.ts'
 const ROUTE_SETTLE_SUFFIX = '.settle.ts'
+const CANDIDATE_SUFFIX = '.candidate.ts'
 const VARIANT_SUFFIX = '.variant.ts'
 const HELPER_SUFFIXES: readonly string[] = ['.obligation.ts', VARIANT_SUFFIX]
 const HELPER_FILES: ReadonlySet<string> = new Set(['owner-binding.ts', 'reject-notes.ts'])
@@ -75,6 +80,8 @@ export interface DiscoveredRouteSettlement {
 export interface DiscoveredOracleIndex {
   /** Sorted by `menuRank`. */
   readonly routes: readonly DiscoveredRouteSpec[]
+  /** Kernel v8 family candidates `oracles/<id>.candidate.ts`, sorted by id. */
+  readonly candidates: readonly string[]
   /** Sorted by key. */
   readonly routeSettlements: readonly DiscoveredRouteSettlement[]
 }
@@ -130,6 +137,17 @@ function propertyOf(obj: ts.ObjectLiteralExpression, name: string): ts.Expressio
       ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === name,
   )
   return hits.length === 1 ? unwrapExpression(hits[0]!.initializer) : null
+}
+
+/** The fail-closed reasons one v8 family candidate `oracles/<id>.candidate.ts` cannot be discovered. */
+function scanCandidate(rel: string, text: string): string[] {
+  const sf = parse(rel, text)
+  return ['canSettle', 'roleSlots'].flatMap(name => {
+    const n = exportedConsts(sf, name).length
+    return n === 1
+      ? []
+      : [`${rel}: expected exactly one top-level \`export const ${name}\`, found ${n}`]
+  })
 }
 
 /** The `menuRank` of one route row `oracles/<id>.route.ts` (or the fail-closed reasons it cannot be discovered). */
@@ -239,6 +257,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
   if (!existsSync(oraclesDir))
     return { ok: false, errors: [`${ORACLES_DIR_REL}: directory missing`] }
   const routes: DiscoveredRouteSpec[] = []
+  const candidates: string[] = []
   const routeSettlements: DiscoveredRouteSettlement[] = []
   const errors: string[] = []
   for (const entry of readdirSync(oraclesDir).sort(byCodePoint)) {
@@ -257,6 +276,20 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       else errors.push(...rank.errors)
       continue
     }
+    if (entry.endsWith(CANDIDATE_SUFFIX)) {
+      const id = entry.slice(0, -CANDIDATE_SUFFIX.length)
+      const rel = `${ORACLES_DIR_REL}/${entry}`
+      if (!isOracleName(id) || !statSync(join(oraclesDir, entry)).isFile()) {
+        errors.push(
+          `${rel}: candidate is not a file named <lowercase [a-z][a-z0-9_]* family>.candidate.ts`,
+        )
+        continue
+      }
+      const errs = scanCandidate(rel, readFileSync(join(oraclesDir, entry), 'utf8'))
+      if (errs.length > 0) errors.push(...errs)
+      else candidates.push(id)
+      continue
+    }
     if (entry.endsWith(ROUTE_SETTLE_SUFFIX)) {
       const scanned = scanRouteSettlement(oraclesDir, entry)
       if ('errors' in scanned) errors.push(...scanned.errors)
@@ -273,14 +306,23 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       continue
     }
     errors.push(
-      `${ORACLES_DIR_REL}/${entry}: not a route spec (oracles/<id>.route.ts), route settlement ` +
-        '(oracles/<name>.settle.ts), variant (oracles/<name>.variant.ts) or companion helper directory',
+      `${ORACLES_DIR_REL}/${entry}: not a route spec (oracles/<id>.route.ts), v8 candidate ` +
+        '(oracles/<id>.candidate.ts), route settlement (oracles/<name>.settle.ts), variant ' +
+        '(oracles/<name>.variant.ts) or companion helper directory',
     )
   }
   routes.sort((a, b) => a.menuRank - b.menuRank)
   routeSettlements.sort((a, b) => byCodePoint(a.key, b.key) || byCodePoint(a.file, b.file))
+  candidates.sort(byCodePoint)
   errors.push(...claimErrors(routes, routeSettlements))
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, routes, routeSettlements }
+  for (const id of candidates)
+    if (routes.some(r => r.id === id))
+      errors.push(
+        `candidate ${id} is also a route row: its route row's canSettle already admits it`,
+      )
+  return errors.length > 0
+    ? { ok: false, errors }
+    : { ok: true, routes, candidates, routeSettlements }
 }
 
 /** One single-binding import (oxfmt never wraps a one-specifier import, whatever its width). */
@@ -314,7 +356,7 @@ function satisfiesLiteral(name: string, entries: readonly string[], type: string
 }
 
 /** The generated spec index source for a discovered route set (pure; byte-stable for the same set). */
-export function renderSpecsIndex({ routes }: DiscoveredOracleIndex): string {
+export function renderSpecsIndex({ routes, candidates }: DiscoveredOracleIndex): string {
   return [
     ...GENERATED_HEADER,
     '/**',
@@ -322,12 +364,18 @@ export function renderSpecsIndex({ routes }: DiscoveredOracleIndex): string {
     ' * `canSettle`), listed in `menuRank` order (`oracle-spec-registry.ts`). A new oracle is one new route row plus a',
     ' * regen (`oracle-module-contract.ts`), never a hand-edited hub.',
     ' */',
-    `import type { RouteCanSettleIndex } from '${CONTRACT_IMPORT}'`,
+    importLine('CandidateRoleSlotsIndex, RouteCanSettleIndex', CONTRACT_IMPORT, true),
     importLine('RouteRow', ROW_HELPERS_IMPORT, true),
     ...routes.flatMap(r =>
       importLines(
         [`canSettle as ${r.id}_can_settle`, `spec as ${r.id}_route`],
         `./${r.id}${ROUTE_SPEC_SUFFIX}`,
+      ),
+    ),
+    ...candidates.flatMap(id =>
+      importLines(
+        [`canSettle as ${id}_can_settle`, `roleSlots as ${id}_role_slots`],
+        `./${id}${CANDIDATE_SUFFIX}`,
       ),
     ),
     '',
@@ -341,11 +389,23 @@ export function renderSpecsIndex({ routes }: DiscoveredOracleIndex): string {
     '',
     ...objectLiteral(
       'ROUTE_CAN_SETTLE',
-      routes.flatMap(r => entryLines(r.id, `${r.id}_can_settle`)),
+      [...routes.map(r => r.id), ...candidates].flatMap(id => entryLines(id, `${id}_can_settle`)),
     ),
     '',
-    "/** Every route row's universal candidate predicate, keyed by canonical name in `menuRank` order. */",
+    '/**',
+    " * Every universal candidate predicate: each route row's, keyed by canonical name in `menuRank` order, then each",
+    ' * kernel v8 family candidate `oracles/<family>.candidate.ts` by name.',
+    ' */',
     'export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)',
+    '',
+    ...objectLiteral(
+      'CANDIDATE_ROLE_SLOTS',
+      candidates.flatMap(id => entryLines(id, `${id}_role_slots`)),
+    ),
+    '',
+    "/** Every kernel v8 family candidate's marked-arm -> kernel role-field map, keyed by family name. */",
+    'export const GENERATED_CANDIDATE_ROLE_SLOTS: CandidateRoleSlotsIndex =',
+    '  Object.freeze(CANDIDATE_ROLE_SLOTS)',
     '',
   ].join('\n')
 }
@@ -427,7 +487,7 @@ export function main(argv: readonly string[]): number {
   const rendered = renderAll(found)
   const drift = driftOf(args.rootDir, rendered)
   const ids =
-    `routes: ${found.routes.length}; ` +
+    `routes: ${found.routes.length}; candidates: ${found.candidates.join(', ') || 'none'}; ` +
     `route settlements: ${found.routeSettlements.map(r => r.key).join(', ') || 'none'}`
   if (args.mode === 'write') {
     for (const r of rendered)

@@ -151,6 +151,7 @@ describe('oracle route index', () => {
     stripRouteSettlements(root)
     const committed = (await import(pathToFileURL(join(REPO, SPECS_REL)).href)) as {
       GENERATED_ROUTE_SPECS: Record<string, { readonly menuRank: number }>
+      GENERATED_CANDIDATE_ROLE_SLOTS: Record<string, unknown>
     }
     const before = Object.keys(committed.GENERATED_ROUTE_SPECS)
     const ranks = before.map(id => committed.GENERATED_ROUTE_SPECS[id]!.menuRank)
@@ -171,7 +172,9 @@ describe('oracle route index', () => {
       GENERATED_ROUTE_CAN_SETTLE: Record<string, (facts: unknown) => boolean>
     }
     const candidates = Object.keys(specs.GENERATED_ROUTE_CAN_SETTLE)
-    assert.deepEqual(candidates, [before[0], 'fixture_route', ...before.slice(1)])
+    // Every route row in menuRank order, then the committed kernel v8 family candidates.
+    const v8 = Object.keys(committed.GENERATED_CANDIDATE_ROLE_SLOTS)
+    assert.deepEqual(candidates, [before[0], 'fixture_route', ...before.slice(1), ...v8])
     assert.equal(specs.GENERATED_ROUTE_CAN_SETTLE.fixture_route!({}), true)
     assert.deepEqual(Object.keys(specs.GENERATED_ROUTE_SPECS), [
       before[0],
@@ -179,6 +182,56 @@ describe('oracle route index', () => {
       ...before.slice(1),
     ])
     assert.equal(specs.GENERATED_ROUTE_SPECS.fixture_route!.route[0], 'fixture_route')
+  })
+
+  it('lists a v8 family candidate after every route row and its roleSlots; fails closed on a bad one', async t => {
+    const root = tempRoot(t)
+    stripRouteSettlements(root)
+    const candidateFile = (exports: string): string =>
+      [
+        "import type { RouteCanSettle, UniversalRoleSlots } from '../oracle-module-contract.ts'",
+        '',
+        exports,
+        '',
+      ].join('\n')
+    const slots =
+      "export const roleSlots: UniversalRoleSlots = { setup: 's', control: 'c', probe: 'p' }"
+    writeOracleFiles(root, {
+      'zz_fixture_family.candidate.ts': candidateFile(
+        `export const canSettle: RouteCanSettle = () => true\n${slots}`,
+      ),
+    })
+    assert.equal(run(GEN, ['--root', root, '--check']).status, 1)
+    const wrote = run(GEN, ['--root', root, '--write'])
+    assert.equal(wrote.status, 0, wrote.stderr)
+    assert.ok(wrote.stdout.includes('zz_fixture_family'), wrote.stdout)
+    const specs = (await import(pathToFileURL(join(root, SPECS_REL)).href)) as {
+      GENERATED_ROUTE_SPECS: Record<string, unknown>
+      GENERATED_ROUTE_CAN_SETTLE: Record<string, (facts: unknown) => boolean>
+      GENERATED_CANDIDATE_ROLE_SLOTS: Record<string, unknown>
+    }
+    const ids = Object.keys(specs.GENERATED_ROUTE_CAN_SETTLE)
+    assert.equal(ids.at(-1), 'zz_fixture_family', 'candidates follow every route row')
+    assert.equal(Object.hasOwn(specs.GENERATED_ROUTE_SPECS, 'zz_fixture_family'), false)
+    assert.deepEqual(specs.GENERATED_CANDIDATE_ROLE_SLOTS['zz_fixture_family'], {
+      setup: 's',
+      control: 'c',
+      probe: 'p',
+    })
+    const route = Object.keys(specs.GENERATED_ROUTE_SPECS)[0]!
+    writeOracleFiles(root, {
+      'no_slots.candidate.ts': candidateFile('export const canSettle: RouteCanSettle = () => true'),
+      [`${route}.candidate.ts`]: candidateFile(`export const canSettle = () => true\n${slots}`),
+    })
+    const bad = run(GEN, ['--root', root, '--check'])
+    assert.equal(bad.status, 1)
+    assert.ok(
+      bad.stderr.includes(
+        'no_slots.candidate.ts: expected exactly one top-level `export const roleSlots`',
+      ),
+      bad.stderr,
+    )
+    assert.ok(bad.stderr.includes(`candidate ${route} is also a route row`), bad.stderr)
   })
 
   it('auto-registers a flat route settlement under its snake_case arm and leaves the spec index untouched', async t => {

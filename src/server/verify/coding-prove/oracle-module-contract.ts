@@ -57,3 +57,15 @@ export type RouteCanSettle = (facts: SealedRoundFacts) => boolean
 
 /** The generated candidate-predicate index: every route row's `canSettle`, keyed by canonical name in menu order. */
 export type RouteCanSettleIndex = Readonly<Record<string, RouteCanSettle>>
+
+/**
+ * A kernel v8 family's universal candidate (`oracles/<family>.candidate.ts`: `export const canSettle: RouteCanSettle` +
+ * `export const roleSlots: UniversalRoleSlots`): a family no route row claims that a universal round still settles,
+ * through its own declared terminal path, once the arms its ONE `kovo.prove` call marked carry the family's kernel role
+ * fields (`roleSlots`: marked arm -> kernel role field). The generator lists its `canSettle` in
+ * `GENERATED_ROUTE_CAN_SETTLE` after every route row and its `roleSlots` in `GENERATED_CANDIDATE_ROLE_SLOTS`.
+ */
+export type UniversalRoleSlots = Readonly<Record<'setup' | 'control' | 'probe', string>>
+
+/** The generated v8-candidate role-slot index, keyed by kernel v8 family name. */
+export type CandidateRoleSlotsIndex = Readonly<Record<string, UniversalRoleSlots>>

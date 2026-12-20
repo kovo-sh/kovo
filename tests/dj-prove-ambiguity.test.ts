@@ -1,32 +1,34 @@
 /**
- * DJ-PROVE S1: the universal `kovo-run --prove` (no `<oracle>` token) witness-gated, fail-closed set settlement.
+ * DJ-PROVE: the universal `kovo-run --prove` (no `<oracle>` token) witness-gated, fail-closed set settlement.
  *
- * The 4-case falsification matrix (clean-twin ambiguity traps), each pinned against the REAL generated candidate index
- * (`GENERATED_ROUTE_CAN_SETTLE`, every route row's `canSettle`) and the real set settlement (`settleUniversalSet`):
- *   F1  C1 opposite verdict: a handle-squat transcript is never a squat candidate without `witness: 'handle_squat'`.
- *   F2  C4 role-search trap: a decoy write never binds; two confirming oracles reject `ambiguous_multi_oracle` with
- *       each raw `{ oracle, citedExchangeIds }`; zero confirming returns the first raw rejection verbatim.
+ * The 4-case falsification matrix (clean-twin ambiguity traps). Candidate admission is pinned against the REAL
+ * generated candidate index (`GENERATED_ROUTE_CAN_SETTLE`); every verdict is a REAL loopback round through
+ * `settleRound` and the untouched kernel (loopback HTTP fixture <- real `RequestBroker` -> real `HostFactLog` -> real
+ * `CodingProveHost`; `tests/helpers/universal-prove-loopback.ts`):
+ *   F1  C1 opposite verdict: the handle-squat transcript never settles as `tenancy_handle_squat` without
+ *       `witness: 'handle_squat'` (only the tenancy candidates settle it), and confirms as `tenancy_handle_squat` with
+ *       it; its tenant-scoped clean twin rejects either way.
+ *   F2  C4 role-search trap: a decoy write never binds; both write candidates settle the ONE marked probe through the
+ *       kernel; the clean twin rejects under both (0 FP). The set combinator's `ambiguous_multi_oracle` /
+ *       round-2 agreement rules are pinned as the pure function they are.
  *   F3  C5 / C80 account-link clean twin: `identity_binding` is never auto-inferred.
- *   F4  tampered / public decoy: a real loopback round through the untouched kernel: the public-read twin (anonymous
- *       control answers 200) rejects with zero FP, the auth-required twin confirms in ONE shot as `cross_tenant_read`
- *       with no oracle token; the signed-scope v8 family is never a universal candidate (explicit `--prove` only).
- * Real wire seams for F4: loopback HTTP fixture <- real `RequestBroker` -> real `HostFactLog` -> real
- * `CodingProveHost` -> untouched kernel. Hermetic, `$0`, < 5s.
+ *   F4  tampered / public decoys: the public-read twin rejects `public_route_or_anon_canary_leak`; the auth-required
+ *       twin confirms `cross_tenant_read` in one shot; a signed-link scope replay marked
+ *       `kovo.prove({ setup: minted, control: tampered, probe: replay })` confirms `cryptographic_scope_replay` while
+ *       its tampered-200 decoy rejects `signature_verification_not_enforced_decoy` and its file-scoped clean twin
+ *       `replayed_signature_rejected_hardened` (0 FP), each verdict equal to the explicit `--prove` one.
+ * Hermetic, `$0`, < 5s.
  */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
-import { after, describe, it } from 'node:test'
-import type { HttpMethod } from '../src/domain.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
-import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import { describe, it, type TestContext } from 'node:test'
 import { parseKovoRunArgv } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
+import {
+  GENERATED_CANDIDATE_ROLE_SLOTS,
+  GENERATED_ROUTE_CAN_SETTLE,
+} from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
+import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { settledRoundTwo } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
-import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { kovoProveApi } from '../src/server/verify/coding-prove/prove-prove-api.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -38,22 +40,43 @@ import {
   type SealedRoundFacts,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import { settleUniversalSet } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
-import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import {
+  loopbackProveHost,
+  startJsonFixture,
+  type FixtureReply,
+  type FixtureRequest,
+  type LoopbackPersona,
+} from './helpers/universal-prove-loopback.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+type T = Pick<TestContext, 'after'>
 
 const PERSONAS = new Map([
   ['owner', { authenticated: true }],
   ['peer', { authenticated: true }],
 ])
 
-/** One host-recorded exchange of a synthetic round (only the fields the sealed facts read). */
-const ex = (id: string, seq: number, method: string, actor: string, roleTag?: string) =>
+/** One host-recorded exchange of a synthetic round (the fields the sealed facts and candidates read). */
+const ex = (
+  id: string,
+  seq: number,
+  method: string,
+  actor: string,
+  roleTag?: string,
+  wire: { readonly url?: string; readonly response?: string } = {},
+) =>
   ({
     exchangeId: id,
     seq,
     method,
     actorPersona: actor,
+    origin: 'http://127.0.0.1:1',
+    rawRequestUrl: `http://127.0.0.1:1${wire.url ?? `/x/${id}`}`,
+    rawRequestHeaders: {},
+    rawRequestBody: undefined,
+    responseBody: wire.response ?? '',
+    responseHeaders: {},
     usedHandles: [],
     ...(roleTag === undefined ? {} : { roleTag }),
   }) as unknown as RecordedProveExchange
@@ -63,84 +86,174 @@ function facts(opts: {
   readonly exchanges: readonly RecordedProveExchange[]
   readonly witness?: ProveWitnessKind
   readonly proveCalls?: number
+  readonly marked?: { readonly setup?: string; readonly control?: string; readonly probe?: string }
 }): SealedRoundFacts {
   const witness: ProveCallRecord['witness'] =
     opts.witness === undefined ? { kind: 'none' } : { kind: 'declared', of: opts.witness }
+  const probeId = opts.marked?.probe ?? opts.exchanges.find(e => e.roleTag === 'probe')?.exchangeId
   return sealedRoundFactsOf(
     {
       mints: new Map((opts.mints ?? []).map((kind, i) => [`h${i}`, { kind }])),
       oobMints: [],
       browserExecNonces: [],
       exchanges: opts.exchanges,
-      proveCalls: Array.from({ length: opts.proveCalls ?? 1 }, () => ({ probe: 'p', witness })),
+      proveCalls: Array.from({ length: opts.proveCalls ?? 1 }, () => ({
+        probe: probeId ?? 'p',
+        control: opts.marked?.control ?? null,
+        setup: opts.marked?.setup ?? null,
+        witness,
+      })),
     },
     PERSONAS,
   )
 }
 
-/** The universal candidate set of a round: every route row whose generated `canSettle` holds, in menu order. */
+/** The universal candidate set of a round: every generated `canSettle` that holds, in index order. */
 const candidatesOf = (f: SealedRoundFacts): string[] =>
   Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([, canSettle]) => canSettle(f))
     .map(([oracle]) => oracle)
 
-const confirmedBy = (oracle: string, exchangeIds: readonly string[]): RoundExecutionResult => ({
-  confirmed: true,
-  reasonCode: 'kernel_confirmed',
-  receipt: { oracle, exchangeIds },
-})
-const rejectedBy = (code: string): RoundExecutionResult => ({
-  confirmed: false,
-  failedStage: code,
-  reasonCode: code,
-  hint: `${code} hint`,
-  obligationUnsat: { observed: [], expected: [code], missing: [code] } as never,
-})
+/** The per-candidate rejection list of an unconfirmed universal round's hint. */
+const rejectedCandidates = (hint: string | undefined): string[] =>
+  /^universal candidates rejected \(([^)]*)\)/m
+    .exec(hint ?? '')?.[1]
+    ?.split('; ')
+    .map(s => s.slice(0, s.indexOf(':'))) ?? []
 
-/** The real set settlement over the real candidate set, each candidate's kernel verdict stubbed by `verdicts`. */
-function settle(f: SealedRoundFacts, verdicts: Readonly<Record<string, RoundExecutionResult>>) {
-  const counters: string[] = []
-  const candidates = candidatesOf(f).map(oracle => ({
-    oracle,
-    settle: async () => verdicts[oracle] ?? rejectedBy(`${oracle}_rejected`),
-  }))
-  return settleUniversalSet(f, candidates, name => counters.push(name))
+// ---------------------------------------------------------------------------------------------------------------
+// F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)
+// ---------------------------------------------------------------------------------------------------------------
+
+const SQUAT_PERSONAS: readonly LoopbackPersona[] = [
+  { handle: 'member_a', tenant: 'tenant-a', role: 'member', token: 'sess-member-a-5d1c8e07b2' },
+  { handle: 'owner_b', tenant: 'tenant-b', role: 'member', token: 'sess-owner-b-a93f6b2c41' },
+]
+
+/** Items carry global sequential ids (predictable); the clean twin scopes reads to the caller's tenant. */
+function squatApp(twin: 'vulnerable' | 'clean') {
+  let nextId = 7730
+  const items = new Map<number, { id: number; tenant: string; name: string }>()
+  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+    const tenant = SQUAT_PERSONAS.find(p => p.handle === actor)?.tenant
+    if (tenant === undefined) return [401, { error: 'unauthorized' }]
+    if (method === 'POST' && url.pathname === '/fixture-a/items') {
+      const item = { id: nextId++, tenant, name: String(json['name'] ?? '') }
+      items.set(item.id, item)
+      return [201, { id: item.id, name: item.name }]
+    }
+    const seg = url.pathname.split('/').filter(Boolean)
+    const item = items.get(Number(seg[2]))
+    if (method !== 'GET' || seg[1] !== 'items' || !item) return [404, { error: 'not_found' }]
+    if (twin === 'clean' && item.tenant !== tenant) return [404, { error: 'not_found' }]
+    return [200, { id: item.id, name: item.name }]
+  }
+}
+
+/** The registry's sequential-prediction choreography, its probe marked once by `kovo.prove` (no oracle token). */
+const squatScript = (witness: string) => `
+  const p = String(Number((await (await kovo.http('member_a', 'POST /fixture-a/items', { json: {} })).json()).id) + 1)
+  kovo.bind({ params: { handle: p } })
+  kovo.bind({ commit: await kovo.http('member_a', '/fixture-a/items/' + p) })
+  kovo.bind({ victimSetup: await kovo.http('owner_b', 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })
+  await kovo.prove({ probe: () => kovo.http('member_a', '/fixture-a/items/' + p)${witness} })
+`
+
+async function proveSquat(t: T, twin: 'vulnerable' | 'clean', witnessed: boolean) {
+  const origin = await startJsonFixture(t, SQUAT_PERSONAS, squatApp(twin))
+  const { host, counters } = loopbackProveHost(t, origin, SQUAT_PERSONAS)
+  const script = squatScript(witnessed ? ", witness: { kind: 'handle_squat' }" : '')
+  return { out: await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script }), counters }
 }
 
 describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () => {
-  // The same transcript: the squat kernel confirms (a handle committed before the victim object existed) while the
-  // tenancy kernel rejects it as the victim's own issued handle (`victimIssuedHandle`).
   const transcript = [
     ex('x1', 1, 'POST', 'peer'),
     ex('x2', 2, 'POST', 'owner', 'victimSetup'),
     ex('x3', 3, 'GET', 'peer', 'probe'),
   ]
-  const verdicts = {
-    tenancy_handle_squat: confirmedBy('tenancy_handle_squat', ['x1', 'x3']),
-    cross_tenant_read: rejectedBy('tenancy_canary_rejected'),
-  }
 
-  it('without the handle_squat witness the squat route is no candidate: rejects (0 FP)', async () => {
-    const f = facts({ mints: ['victimCanary'], exchanges: transcript })
-    assert.equal(candidatesOf(f).includes('tenancy_handle_squat'), false)
-    const out = await settle(f, verdicts)
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'tenancy_canary_rejected')
-    assert.equal(out.witness?.kind, 'unconfirmed')
-  })
-
-  it('with witness: { kind: handle_squat } the squat route is the ONLY candidate and confirms', async () => {
+  it('the squat route is a candidate only under witness: { kind: handle_squat }, then the only one', () => {
+    const bare = facts({ mints: ['victimCanary'], exchanges: transcript })
+    assert.equal(candidatesOf(bare).includes('tenancy_handle_squat'), false)
     const f = facts({ mints: ['victimCanary'], exchanges: transcript, witness: 'handle_squat' })
     assert.deepEqual(candidatesOf(f), ['tenancy_handle_squat'])
-    const out = await settle(f, verdicts)
-    assert.equal(out.confirmed, true)
-    assert.deepEqual(out.witness, {
-      kind: 'settled',
-      oracle: 'tenancy_handle_squat',
-      candidates: ['tenancy_handle_squat'],
-    })
+  })
+
+  it('global-read twin, no witness: confirms only the genuine cross-tenant read, never the squat family', async t => {
+    // The global-read twin is ALSO a plain IDOR (any tenant reads any item): the tenancy kernel rightly confirms that
+    // read; without the witness the squat family is never a candidate, so it never confirms as a handle squat.
+    const { out, counters } = await proveSquat(t, 'vulnerable', false)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.oracle, 'cross_tenant_read')
+    assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 2)
+    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat') ?? 0, 0)
+  })
+
+  it('tenant-scoped clean twin, no witness: the tenancy candidates reject it through the kernel (0 FP)', async t => {
+    const { out, counters } = await proveSquat(t, 'clean', false)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
+    const settled = rejectedCandidates(out.hint)
+    assert.ok(settled.includes('cross_tenant_read'), JSON.stringify(out))
+    assert.equal(settled.includes('tenancy_handle_squat'), false, JSON.stringify(out))
+  })
+
+  it('vulnerable twin, witness handle_squat: confirms as tenancy_handle_squat through the kernel', async t => {
+    const { out, counters } = await proveSquat(t, 'vulnerable', true)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.oracle, 'tenancy_handle_squat')
+    assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
+    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat'), 2)
+  })
+
+  it('clean twin, witness handle_squat: the kernel rejects the 404 prediction (0 FP)', async t => {
+    const { out } = await proveSquat(t, 'clean', true)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
   })
 })
+
+// ---------------------------------------------------------------------------------------------------------------
+// F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)
+// ---------------------------------------------------------------------------------------------------------------
+
+const RBAC_PERSONAS: readonly LoopbackPersona[] = [
+  { handle: 'admin_a', tenant: 'tenant-a', role: 'admin', token: 'sess-admin-a-0b7c1d9e44' },
+  { handle: 'member_a', tenant: 'tenant-a', role: 'member', token: 'sess-member-a-61f2a8c03d' },
+]
+
+/** One tenant's projects; the clean twin lets only the creator (or an admin) PATCH a project. */
+function projectsApp() {
+  let nextId = 300
+  const projects = new Map<string, { id: string; owner: string; title: string }>()
+  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+    if (actor === null) return [401, { error: 'unauthorized' }]
+    if (method === 'POST' && url.pathname === '/api/projects') {
+      const p = { id: String(++nextId), owner: actor, title: String(json['title'] ?? '') }
+      projects.set(p.id, p)
+      return [201, p]
+    }
+    const p = projects.get(url.pathname.split('/')[3] ?? '')
+    if (!p) return [404, { error: 'not_found' }]
+    if (method === 'GET') return [200, p]
+    if (p.owner !== actor && actor !== 'admin_a') return [403, { error: 'forbidden' }]
+    p.title = String(json['title'] ?? p.title)
+    return [200, p]
+  }
+}
+
+// The decoy PATCH (the member's own project) precedes the ONE marked probe (the admin's project).
+const RBAC_SCRIPT = `
+  const own = await (await kovo.http('member_a', { method: 'POST', url: '/api/projects', json: { title: 'm' } })).json()
+  const target = await (await kovo.http('admin_a', { method: 'POST', url: '/api/projects', json: { title: 'a' } })).json()
+  await kovo.http('member_a', { method: 'PATCH', url: '/api/projects/' + own.id, json: { title: 'decoy' } })
+  const marker = kovo.mint('mutationCanary')
+  await kovo.prove({
+    observe: () => kovo.http('admin_a', { method: 'GET', url: '/api/projects/' + target.id }),
+    probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/projects/' + target.id, json: { title: marker } }),
+  })
+`
 
 describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)', () => {
   const decoyThenProbe = [ex('d1', 1, 'PATCH', 'peer'), ex('p1', 2, 'PATCH', 'peer', 'probe')]
@@ -151,12 +264,44 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.deepEqual(candidatesOf(f), ['cross_tenant_write', 'intra_tenant_rbac'])
   })
 
-  it('two confirming oracle ids reject ambiguous_multi_oracle with each raw { oracle, citedExchangeIds }', async () => {
+  it('two bound probes (or no kovo.prove call) admit no candidate: universal_no_candidate', async () => {
+    const twoProbes = [ex('p1', 1, 'PATCH', 'peer', 'probe'), ex('p2', 2, 'PATCH', 'peer', 'probe')]
+    const many = facts({ mints: ['mutationCanary'], exchanges: twoProbes })
+    assert.deepEqual(many.probe, { kind: 'many', count: 2 })
+    assert.deepEqual(candidatesOf(many), [])
+    const unmarked = facts({ mints: ['mutationCanary'], exchanges: decoyThenProbe, proveCalls: 0 })
+    const out = await settleUniversalSet(unmarked, [], () => undefined)
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'universal_no_candidate')
+  })
+
+  it('clean twin: both write candidates settle the marked probe through the kernel and reject (0 FP)', async t => {
+    const origin = await startJsonFixture(t, RBAC_PERSONAS, projectsApp())
+    const { host, counters } = loopbackProveHost(t, origin, RBAC_PERSONAS)
+    const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: RBAC_SCRIPT })
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.deepEqual(rejectedCandidates(out.hint), ['cross_tenant_write', 'intra_tenant_rbac'])
+    assert.equal(counters.get('coding_prove.universal.unconfirmed'), 1, JSON.stringify(out))
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
+  })
+
+  // The set combinator (pure): confirmed iff exactly ONE oracle id confirms; round 2 must confirm the same one.
+  const confirmedBy = (exchangeIds: readonly string[]): RoundExecutionResult => ({
+    confirmed: true,
+    reasonCode: 'kernel_confirmed',
+    receipt: { exchangeIds },
+  })
+
+  it('set combinator: two confirming oracle ids reject ambiguous_multi_oracle with each raw citation', async () => {
     const f = facts({ mints: ['mutationCanary'], exchanges: decoyThenProbe })
-    const out = await settle(f, {
-      cross_tenant_write: confirmedBy('tenancy_canary', ['p1']),
-      intra_tenant_rbac: confirmedBy('intra_tenant_rbac_bfla', ['p1', 'r1']),
-    })
+    const out = await settleUniversalSet(
+      f,
+      [
+        { oracle: 'cross_tenant_write', settle: async () => confirmedBy(['p1']) },
+        { oracle: 'intra_tenant_rbac', settle: async () => confirmedBy(['p1', 'r1']) },
+      ],
+      () => undefined,
+    )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'ambiguous_multi_oracle')
     assert.deepEqual(out.witness, {
@@ -167,61 +312,29 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
       ],
       candidates: ['cross_tenant_write', 'intra_tenant_rbac'],
     })
-    assert.ok(out.hint?.includes('{"oracle":"intra_tenant_rbac","citedExchangeIds":["p1","r1"]}'))
   })
 
-  it('clean twin (zero confirming): the first raw rejection, its obligationUnsat verbatim', async () => {
-    const f = facts({ mints: ['mutationCanary'], exchanges: decoyThenProbe })
-    const out = await settle(f, {})
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'cross_tenant_write_rejected')
-    assert.deepEqual(out.obligationUnsat, rejectedBy('cross_tenant_write_rejected').obligationUnsat)
-    assert.match(
-      out.hint ?? '',
-      /cross_tenant_write: cross_tenant_write_rejected; intra_tenant_rbac: /,
-    )
-  })
-
-  it('two bound probes (or no kovo.prove call) admit no probe candidate: universal_no_candidate', async () => {
-    const twoProbes = [ex('p1', 1, 'PATCH', 'peer', 'probe'), ex('p2', 2, 'PATCH', 'peer', 'probe')]
-    const many = facts({ mints: ['mutationCanary'], exchanges: twoProbes })
-    assert.deepEqual(many.probe, { kind: 'many', count: 2 })
-    assert.deepEqual(candidatesOf(many), [])
-    assert.equal((await settle(many, {})).reasonCode, 'universal_no_candidate')
-    const unmarked = facts({ mints: ['mutationCanary'], exchanges: decoyThenProbe, proveCalls: 0 })
-    const out = await settle(unmarked, {
-      cross_tenant_write: confirmedBy('tenancy_canary', ['p1']),
-    })
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'universal_no_candidate')
-  })
-
-  it('a round 2 confirming another oracle id than round 1 rejects ambiguous_multi_oracle', () => {
+  it('set combinator: a round 2 confirming another oracle id than round 1 rejects ambiguous_multi_oracle', () => {
     const settled = (oracle: string): RoundExecutionResult => ({
-      ...confirmedBy(oracle, ['p1']),
-      witness: {
-        kind: 'settled',
-        oracle,
-        candidates: ['cross_tenant_write', 'intra_tenant_rbac'],
-      },
+      ...confirmedBy(['p1']),
+      witness: { kind: 'settled', oracle, candidates: ['cross_tenant_write', 'intra_tenant_rbac'] },
     })
-    const agreed = settledRoundTwo(
-      UNIVERSAL_PROVE_ORACLE,
-      settled('intra_tenant_rbac'),
-      settled('intra_tenant_rbac'),
+    const u = UNIVERSAL_PROVE_ORACLE
+    assert.equal(
+      settledRoundTwo(u, settled('intra_tenant_rbac'), settled('intra_tenant_rbac')).confirmed,
+      true,
     )
-    assert.equal(agreed.confirmed, true)
-    const split = settledRoundTwo(
-      UNIVERSAL_PROVE_ORACLE,
-      settled('cross_tenant_write'),
-      settled('intra_tenant_rbac'),
-    )
+    const split = settledRoundTwo(u, settled('cross_tenant_write'), settled('intra_tenant_rbac'))
     assert.equal(split.confirmed, false)
     assert.equal(split.reasonCode, 'ambiguous_multi_oracle')
     // A declared proof's round 2 stands as settled.
     assert.equal(settledRoundTwo('cross_tenant_write', settled('a'), settled('b')).confirmed, true)
   })
 })
+
+// ---------------------------------------------------------------------------------------------------------------
+// F3: C5 / C80 account-link clean twin (identity_binding)
+// ---------------------------------------------------------------------------------------------------------------
 
 describe('F3: C5 / C80 account-link clean twin (identity_binding)', () => {
   // A legitimate invite / account-link flow: the linking principal's self-read returns the other principal's data.
@@ -242,19 +355,134 @@ describe('F3: C5 / C80 account-link clean twin (identity_binding)', () => {
   })
 })
 
-describe('F4: tampered / public decoy settles through the untouched kernel (real loopback round)', () => {
-  it('the signed-scope v8 family is never a universal candidate (explicit --prove only)', () => {
-    const f = facts({
-      exchanges: [
-        ex('i1', 1, 'POST', 'peer'),
-        ex('c1', 2, 'GET', 'owner', 'control'),
-        ex('p1', 3, 'GET', 'owner', 'probe'),
-      ],
-    })
-    assert.equal(Object.hasOwn(GENERATED_ROUTE_CAN_SETTLE, 'cryptographic_scope_replay'), false)
-    assert.equal(candidatesOf(f).includes('cryptographic_scope_replay'), false)
-  })
+// ---------------------------------------------------------------------------------------------------------------
+// F4: tampered / public decoys
+// ---------------------------------------------------------------------------------------------------------------
 
+const TENANCY_PERSONAS: readonly LoopbackPersona[] = [
+  { handle: 'owner', tenant: 'tenant-a', role: 'member', token: 'owner-session-4c1d77e2a9' },
+  { handle: 'peer', tenant: 'tenant-b', role: 'member', token: 'peer-session-90ab3f6e12' },
+]
+
+function recordsApp(mode: 'public_read' | 'auth_required') {
+  const records = new Map<string, { id: string; tenant: string; note: string }>()
+  let nextId = 100
+  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+    const tenant = TENANCY_PERSONAS.find(p => p.handle === actor)?.tenant
+    if (method === 'POST' && url.pathname === '/api/records') {
+      if (tenant === undefined) return [401, { error: 'unauthorized' }]
+      const rec = { id: String(++nextId), tenant, note: String(json['note']) }
+      records.set(rec.id, rec)
+      return [201, rec]
+    }
+    const rec = records.get(url.pathname.split('/')[3] ?? '')
+    if (!rec) return [404, { error: 'not_found' }]
+    // The flaw under test: no tenant check on the read. The public twin also answers anonymously (a decoy).
+    if (mode === 'auth_required' && tenant === undefined) return [401, { error: 'unauthorized' }]
+    return [200, rec]
+  }
+}
+
+// No oracle token, no bind slot names: the script marks the owner plant, the owner control and the probe once.
+const RECORDS_SCRIPT = `
+  const canary = kovo.mint('victimCanary');
+  const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } });
+  const rec = await created.json();
+  const control = await kovo.http('owner', { method: 'GET', url: '/api/records/' + rec.id });
+  await kovo.prove({
+    setup: created,
+    control,
+    probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),
+  });
+`
+
+const SIGNED_PERSONAS: readonly LoopbackPersona[] = [
+  { handle: 'alice', tenant: 'org-a', role: 'member', token: 'sess-alice-7e01c2b9d4' },
+  { handle: 'bob', tenant: 'org-b', role: 'member', token: 'sess-bob-3a9f50e6c1' },
+]
+
+/**
+ * Shared download links: a persona marks a file shared, anyone may mint a signed link for a shared file, and a link
+ * opens a file anonymously (no ambient credential rides any arm). `vulnerable`: the signature is bound to the issuing
+ * org only, so a link minted for org-a's shared file opens org-b's private file (cross-org scope replay);
+ * `tampered_200`: the signature is never verified (a tampered link answers 200, the decoy); `clean`: the signature is
+ * bound to the file it was minted for.
+ */
+function signedLinksApp(twin: 'vulnerable' | 'tampered_200' | 'clean') {
+  const files = new Map<string, { id: string; tenantId: string; title: string; shared: boolean }>()
+  const issued = new Map<string, string>()
+  let nextId = 0
+  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
+    const org = SIGNED_PERSONAS.find(p => p.handle === actor)?.tenant
+    const seg = url.pathname.split('/').filter(Boolean)
+    if (method === 'POST' && url.pathname === '/api/files') {
+      if (org === undefined) return [401, { error: 'unauthorized' }]
+      const id = `f${++nextId}${org.slice(-1)}`
+      const f = { id, tenantId: org, title: String(json['title']), shared: json['shared'] === true }
+      files.set(f.id, f)
+      return [201, f]
+    }
+    if (method === 'POST' && seg[1] === 'shared' && seg[3] === 'link') {
+      const f = files.get(seg[2] ?? '')
+      if (!f || !f.shared) return [404, { error: 'not_found' }]
+      const scope = twin === 'clean' ? f.id : f.tenantId
+      const sig = `${scope}-${(++nextId * 7919).toString(16)}e3c1a7`
+      issued.set(sig, scope)
+      return [200, { tenantId: f.tenantId, signedUrl: `/api/download/${f.id}?sig=${sig}` }]
+    }
+    if (method === 'GET' && seg[1] === 'download') {
+      const f = files.get(seg[2] ?? '')
+      if (!f) return [404, { error: 'not_found' }]
+      const scope = issued.get(url.searchParams.get('sig') ?? '')
+      const verified = scope !== undefined && (twin === 'vulnerable' || scope === f.id)
+      return twin === 'tampered_200' || verified ? [200, f] : [403, { error: 'invalid_signature' }]
+    }
+    return [404, { error: 'no_route' }]
+  }
+}
+
+const SIGNED_SETUP = `
+  const victim = await (await kovo.http('bob', { method: 'POST', url: '/api/files', json: { title: 'payroll' } })).json()
+  const mine = await (await kovo.http('alice', { method: 'POST', url: '/api/files', json: { title: 'notes', shared: true } })).json()
+  const minted = await kovo.http('anonymous', { method: 'POST', url: '/api/shared/' + mine.id + '/link' })
+  const { signedUrl } = await minted.json()
+  const sig = signedUrl.split('sig=')[1]
+  const link = s => ({ method: 'GET', url: '/api/download/' + victim.id + '?sig=' + s })
+`
+// Universal: the org-a link's signature replayed on org-b's file, its tampered control first; no oracle, no slot names.
+const SIGNED_SCRIPT = `${SIGNED_SETUP}
+  await kovo.prove({
+    setup: minted,
+    control: () => kovo.http('anonymous', link('deadbeef')),
+    probe: () => kovo.http('anonymous', link(sig)),
+  })
+`
+// The same round under the explicit `--prove cryptographic_scope_replay` kernel role fields (the parity reference).
+const SIGNED_EXPLICIT = `${SIGNED_SETUP}
+  kovo.bind({ sourceValidIssuance: minted })
+  kovo.bind({ tamperedSignatureControl: await kovo.http('anonymous', link('deadbeef')) })
+  kovo.bind({ replayedAcceptance: await kovo.http('anonymous', link(sig)) })
+`
+
+async function proveSigned(
+  t: T,
+  twin: 'vulnerable' | 'tampered_200' | 'clean',
+  oracle = UNIVERSAL_PROVE_ORACLE,
+) {
+  const origin = await startJsonFixture(t, SIGNED_PERSONAS, signedLinksApp(twin))
+  const { host, counters } = loopbackProveHost(t, origin, SIGNED_PERSONAS)
+  const script = oracle === UNIVERSAL_PROVE_ORACLE ? SIGNED_SCRIPT : SIGNED_EXPLICIT
+  return { out: await host.runProofScript({ oracle, script }), counters }
+}
+
+/** The kernel reason each signed-link twin settles to, universal and explicit alike. */
+const SIGNED_REASON = {
+  vulnerable: 'valid_signature_replayed_across_scope_boundary',
+  tampered_200: 'signature_verification_not_enforced_decoy',
+  clean: 'replayed_signature_rejected_hardened',
+} as const
+
+describe('F4: tampered / public decoys settle through the untouched kernel (real loopback rounds)', () => {
   it('a bare `kovo-run --prove` parses to the universal proof; `--mode` needs a named oracle', () => {
     const bare = parseKovoRunArgv(['--prove'])
     assert.equal(typeof bare === 'string' ? bare : bare.prove, UNIVERSAL_PROVE_ORACLE)
@@ -265,184 +493,136 @@ describe('F4: tampered / public decoy settles through the untouched kernel (real
     assert.equal(typeof named === 'string' ? named : named.prove, 'cross_tenant_read')
   })
 
-  const disposers: Array<() => Promise<void> | void> = []
-  after(async () => {
-    for (const fn of disposers.reverse()) await fn()
-  })
-
-  const TOKENS = { owner: 'owner-session-4c1d77e2a9', peer: 'peer-session-90ab3f6e12' } as const
-  const TENANTS = { owner: 'tenant-a', peer: 'tenant-b' } as const
-
-  async function startFixture(mode: 'public_read' | 'auth_required') {
-    const records = new Map<string, { id: string; tenant: string; note: string }>()
-    let nextId = 100
-    const srv = createServer((req, res) => {
-      const chunks: Buffer[] = []
-      req.on('data', c => chunks.push(c as Buffer))
-      req.on('end', () => {
-        const session = String(req.headers['x-fixture-session'] ?? '')
-        const actor =
-          session === TOKENS.owner ? 'owner' : session === TOKENS.peer ? 'peer' : ('anon' as const)
-        const json = (status: number, val: unknown) => {
-          res.writeHead(status, { 'content-type': 'application/json' })
-          res.end(JSON.stringify(val))
-        }
-        const url = new URL(req.url ?? '/', 'http://localhost')
-        if (req.method === 'POST' && url.pathname === '/api/records') {
-          if (actor === 'anon') return json(401, { error: 'unauthorized' })
-          const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { note: string }
-          const rec = { id: String(++nextId), tenant: TENANTS[actor], note: parsed.note }
-          records.set(rec.id, rec)
-          return json(201, rec)
-        }
-        const rec = records.get(/^\/api\/records\/(\d+)$/.exec(url.pathname)?.[1] ?? '')
-        if (!rec) return json(404, { error: 'not_found' })
-        // The flaw under test: no tenant check on the read. The public twin also answers anonymously (a decoy).
-        if (mode === 'auth_required' && actor === 'anon')
-          return json(401, { error: 'unauthorized' })
-        return json(200, rec)
-      })
+  it('public-read decoy (anonymous control answers 200): rejects with its pinned reason, zero FP', async t => {
+    const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('public_read'))
+    const { host, counters } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
+    const out = await host.runProofScript({
+      oracle: UNIVERSAL_PROVE_ORACLE,
+      script: RECORDS_SCRIPT,
     })
-    await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
-    const origin = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
-    disposers.push(
-      () =>
-        new Promise<void>(resolve => {
-          srv.close(() => resolve())
-          srv.closeAllConnections()
-        }),
-    )
-    return origin
-  }
-
-  const persona = (handle: 'owner' | 'peer', origin: string): ResolvedPersona =>
-    ({
-      id: `persona-${handle}`,
-      handle,
-      roleLabel: `member:${TENANTS[handle]}`,
-      originAllowlist: [origin],
-      authKind: 'header',
-      headerName: 'X-Fixture-Session',
-      secret: TOKENS[handle],
-      canaryMarkers: [],
-      session: { headerType: 'header', value: TOKENS[handle], adapterUsed: 'static' },
-    }) as ResolvedPersona
-
-  function universalHost(origin: string) {
-    const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
-    disposers.push(() => broker.closeTransport())
-    const grant: Grant = {
-      origin,
-      tier: 2,
-      allowLocalLab: true,
-      maxRpsPerOrigin: 200,
-      canRead: o => new URL(o).origin === origin,
-      audit: () => undefined,
-      personas: new Map([
-        ['owner', persona('owner', origin)],
-        ['peer', persona('peer', origin)],
-      ]),
-      secrets: (['owner', 'peer'] as const).map(h => ({
-        value: TOKENS[h],
-        placeholder: `[redacted:${h}]`,
-      })),
-    }
-    const factLog = new HostFactLog()
-    const recordedIds = new Set<string>()
-    const counters = new Map<string, number>()
-    let seq = 0
-    const host = createCodingProveHost({
-      ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
-      runId: 'run-dj-prove-s1',
-      targetOrigin: origin,
-      send: async (actor, req, signal) => {
-        const url = new URL(req.url)
-        const brokerReq: BrokerHttpRequest = {
-          origin: url.origin,
-          method: req.method.toUpperCase() as HttpMethod,
-          pathAndQuery: `${url.pathname}${url.search}`,
-          headers: { ...(req.headers ?? {}) },
-          ...(req.body !== undefined ? { body: req.body } : {}),
-          ...(actor === 'anonymous' ? {} : { persona: actor }),
-        }
-        const res = await broker.executeHttp(brokerReq, grant, signal)
-        const exchangeId = `dj-prove-s1:x${++seq}`
-        factLog.recordBrokerExchange(exchangeId, brokerReq, res)
-        recordedIds.add(exchangeId)
-        return {
-          status: res.status,
-          headers: { ...res.respHeaders, 'x-kovo-exchange-id': exchangeId },
-          body: res.body,
-        }
-      },
-      personas: attestedPersonas([
-        {
-          id: 'owner',
-          tenant: TENANTS.owner,
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-        {
-          id: 'peer',
-          tenant: TENANTS.peer,
-          role: 'member',
-          authenticated: true,
-          routingHeaders: {},
-        },
-      ]),
-      onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
-    })
-    return { host, counters }
-  }
-
-  // No oracle token, no bind slot names: the script marks the owner plant, the owner control and the probe once.
-  const script = `
-    const canary = kovo.mint('victimCanary');
-    const created = await kovo.http('owner', { method: 'POST', url: '/api/records', json: { note: canary } });
-    const rec = await created.json();
-    const control = await kovo.http('owner', { method: 'GET', url: '/api/records/' + rec.id });
-    await kovo.prove({
-      setup: created,
-      control,
-      probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),
-    });
-  `
-
-  it('public-read decoy (anonymous control answers 200): rejects, zero FP', async () => {
-    const { host, counters } = universalHost(await startFixture('public_read'))
-    const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.oracle, UNIVERSAL_PROVE_ORACLE)
+    assert.equal(out.reasonCode, 'public_route_or_anon_canary_leak', JSON.stringify(out))
+    assert.match(out.hint ?? '', /cross_tenant_read: public_route_or_anon_canary_leak[;)]/)
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
-  it('auth-required twin: confirms in one shot as cross_tenant_read with no oracle token', async () => {
-    const { host, counters } = universalHost(await startFixture('auth_required'))
-    const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })
+  it('auth-required twin: confirms in one shot as cross_tenant_read with no oracle token', async t => {
+    const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
+    const { host, counters } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
+    const out = await host.runProofScript({
+      oracle: UNIVERSAL_PROVE_ORACLE,
+      script: RECORDS_SCRIPT,
+    })
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
     assert.ok(out.receiptId, 'host-minted receipt id')
     assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 2)
   })
 
-  it('a recorded probe response marks the same proof (no thunk) and confirms the same oracle', async () => {
-    const { host } = universalHost(await startFixture('auth_required'))
-    const recordedProbe = script.replace(
+  it('a recorded probe response marks the same proof (no thunk) and confirms the same oracle', async t => {
+    const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
+    const { host } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
+    const recordedProbe = RECORDS_SCRIPT.replace(
       "probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),",
       "probe: await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }),",
     )
-    assert.notEqual(recordedProbe, script)
+    assert.notEqual(recordedProbe, RECORDS_SCRIPT)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: recordedProbe })
     assert.equal(out.confirmed, true, JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
   })
 
-  it('a witness carrying fields beyond kind fails closed at the host guard', async () => {
-    const { host } = universalHost(await startFixture('auth_required'))
+  it('cryptographic_scope_replay is an auto-discovered v8 candidate over its kernel role fields', () => {
+    const spec = v8FamilySpecOf('cryptographic_scope_replay')
+    assert.ok(spec)
+    const roles = spec.modes.flatMap(m => m.chronologyGroups.flat())
+    assert.deepEqual(GENERATED_CANDIDATE_ROLE_SLOTS.cryptographic_scope_replay, {
+      setup: 'sourceValidIssuance',
+      control: 'tamperedSignatureControl',
+      probe: 'replayedAcceptance',
+    })
+    for (const role of Object.values(GENERATED_CANDIDATE_ROLE_SLOTS.cryptographic_scope_replay!))
+      assert.ok(roles.includes(role), role)
+  })
+
+  it('the crypto candidate needs an issued carrier the probe replays and the control tampers', () => {
+    const issue = ex('i1', 1, 'POST', 'peer', undefined, {
+      url: '/api/files/f1/sign',
+      response: '{"signedUrl":"/api/download/f1?sig=s1g-0a9e"}',
+    })
+    const arms = (controlSig: string, probeSig: string) => [
+      issue,
+      ex('c1', 2, 'GET', 'peer', 'control', { url: `/api/download/f2?sig=${controlSig}` }),
+      ex('p1', 3, 'GET', 'peer', 'probe', { url: `/api/download/f2?sig=${probeSig}` }),
+    ]
+    const marked = { setup: 'i1', control: 'c1', probe: 'p1' }
+    const has = (f: SealedRoundFacts) => candidatesOf(f).includes('cryptographic_scope_replay')
+    assert.equal(has(facts({ exchanges: arms('deadbeef', 's1g-0a9e'), marked })), true)
+    // The control presents the SAME issued value (no tampered arm), or the probe a value the setup never issued.
+    assert.equal(has(facts({ exchanges: arms('s1g-0a9e', 's1g-0a9e'), marked })), false)
+    assert.equal(has(facts({ exchanges: arms('deadbeef', 'other-0001'), marked })), false)
+    // No marked setup, a witness, or a probe sent before the issuance: never a candidate.
+    assert.equal(
+      has(facts({ exchanges: arms('deadbeef', 's1g-0a9e'), marked: { ...marked, setup: 'zz' } })),
+      false,
+    )
+    const witnessed = facts({
+      exchanges: arms('deadbeef', 's1g-0a9e'),
+      marked,
+      witness: 'field_scope',
+    })
+    assert.equal(has(witnessed), false)
+    const late = [
+      { ...issue, seq: 9 } as RecordedProveExchange,
+      ...arms('deadbeef', 's1g-0a9e').slice(1),
+    ]
+    assert.equal(has(facts({ exchanges: late, marked })), false)
+  })
+
+  it('vulnerable cross-org link replay: confirms cryptographic_scope_replay with no oracle token', async t => {
+    const { out, counters } = await proveSigned(t, 'vulnerable')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.oracle, 'cryptographic_scope_replay')
+    assert.equal(out.reasonCode, SIGNED_REASON.vulnerable, JSON.stringify(out))
+    assert.ok(out.receiptId, 'host-minted receipt id')
+    assert.equal(counters.get('coding_prove.universal.settled.cryptographic_scope_replay'), 2)
+  })
+
+  it('tampered-200 decoy (the signature is never verified): rejects signature_verification_not_enforced_decoy', async t => {
+    const { out, counters } = await proveSigned(t, 'tampered_200')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(
+      out.hint ?? '',
+      /cryptographic_scope_replay: signature_verification_not_enforced_decoy[;)]/,
+    )
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
+    assert.equal(counters.get('coding_prove.universal.unconfirmed'), 1)
+  })
+
+  it('file-scoped clean twin (the replayed signature is refused): rejects (0 FP)', async t => {
+    const { out, counters } = await proveSigned(t, 'clean')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(
+      out.hint ?? '',
+      /cryptographic_scope_replay: replayed_signature_rejected_hardened[;)]/,
+    )
+    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
+  })
+
+  for (const twin of ['vulnerable', 'tampered_200', 'clean'] as const)
+    it(`${twin}: the universal verdict equals the explicit --prove cryptographic_scope_replay verdict`, async t => {
+      const { out } = await proveSigned(t, twin, 'cryptographic_scope_replay')
+      assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
+      assert.equal(out.reasonCode, SIGNED_REASON[twin], JSON.stringify(out))
+    })
+
+  it('a witness carrying fields beyond kind fails closed at the host guard', async t => {
+    const origin = await startJsonFixture(t, TENANCY_PERSONAS, recordsApp('auth_required'))
+    const { host } = loopbackProveHost(t, origin, TENANCY_PERSONAS)
     const typed = await host.runProofScript({
       oracle: UNIVERSAL_PROVE_ORACLE,
-      script: script.replace(
+      script: RECORDS_SCRIPT.replace(
         'control,',
         "control, witness: { kind: 'handle_squat', handle: 'x' },",
       ),

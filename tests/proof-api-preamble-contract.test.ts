@@ -63,7 +63,26 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
     assert.match(CORE, /BODY of an async function with kovo as a global/)
     assert.match(CORE, /NEVER top-level import \/ export or require\(\)/)
     assert.match(CORE, /Live HTTP goes through user\.fetch \/ kovo\.http/)
-    assert.match(CORE, /ONE kovo\.diff\(\{ control:[^]*never by eye over a user\.fetch loop/)
+    // ONE proof path: the universal kovo.prove marker; no competing kovo.diff / kovo.bind lead instruction.
+    assert.match(CORE, /^Proofs: mark the ONE probe once with ONE call/m)
+    assert.match(
+      CORE,
+      /await kovo\.prove\(\{ probe, control\?, observe\?, setup\?, before\?, after\?, witness\? \}\)/,
+    )
+    assert.doesNotMatch(CORE, /kovo\.(?:diff|bind)\b/)
+    // The user lookup idiom (never a kovo.personas.<id> map) and the anonymous user.
+    assert.match(CORE, /const alice = kovo\.user\('<id>'\)/)
+    assert.match(CORE, /kovo\.users\.anon is the unauthenticated 'anonymous' user/)
+    // Every mint kind and every witness kind inline (rendered / pinned against the SDK manifest).
+    const mintLine = /^- Mints: kovo\.mint\((.*)$/m.exec(CORE)?.[1] ?? ''
+    assert.deepEqual(
+      [...mintLine.matchAll(/'(\w+)'/g)].map(m => m[1]).sort(),
+      Object.keys(SDK_SURFACE_SPEC.mints).sort(),
+    )
+    assert.deepEqual(
+      [...CORE.matchAll(/^ {2}- '(\w+)': /gm)].map(m => m[1]).sort(),
+      [...SDK_SURFACE_SPEC.prove.witnessKinds].sort(),
+    )
     assert.match(CORE, /kovo\.mint values verbatim in the target slot/)
     assert.match(CORE, /Source-to-live discovery/)
     assert.match(CORE, /advisory surface index/)

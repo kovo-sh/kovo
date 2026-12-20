@@ -34,9 +34,14 @@ const WITNESS_KIND_SET: ReadonlySet<string> = new Set(PROVE_WITNESS_KINDS)
 export const isProveWitnessKind = (v: unknown): v is ProveWitnessKind =>
   typeof v === 'string' && WITNESS_KIND_SET.has(v)
 
-/** One completed `kovo.prove` call: its probe's recorded exchange id and its declared witness kind. */
+/**
+ * One completed `kovo.prove` call: the recorded exchange id of its probe, of its marked control and setup (`null`: the
+ * call marked none), and its declared witness kind.
+ */
 export interface ProveCallRecord {
   readonly probe: string
+  readonly control: string | null
+  readonly setup: string | null
   readonly witness:
     | { readonly kind: 'none' }
     | { readonly kind: 'declared'; readonly of: ProveWitnessKind }
@@ -48,6 +53,19 @@ export type SealedProbe =
   | { readonly kind: 'many'; readonly count: number }
   | { readonly kind: 'one'; readonly read: boolean; readonly authenticated: boolean }
 
+/**
+ * The recorded arms the round's ONE `kovo.prove` call marked (`none`: zero or several calls), as a candidate predicate
+ * reads them: host-recorded exchanges only, never script values.
+ */
+export type SealedProveArms =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'one'
+      readonly setup: RecordedProveExchange | null
+      readonly control: RecordedProveExchange | null
+      readonly probe: RecordedProveExchange
+    }
+
 export interface SealedRoundFacts {
   /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
   readonly mintKinds: ReadonlySet<string>
@@ -58,6 +76,8 @@ export interface SealedRoundFacts {
   /** Every slot bound on a recorded exchange (`probe`, `control`, `beforeRead`, `spoofed`, ...). */
   readonly boundSlots: ReadonlySet<string>
   readonly probe: SealedProbe
+  /** The arms of the round's single `kovo.prove` call. */
+  readonly arms: SealedProveArms
 }
 
 /** The host state a {@link SealedRoundFacts} is sealed from (a finished round, never script values). */
@@ -94,7 +114,25 @@ export function sealedRoundFactsOf(
             // A persona outside the run's configured map (the anonymous persona) carries no credential.
             authenticated: personas.get(probes[0]!.actorPersona)?.authenticated === true,
           }
-  return { mintKinds, proveCalls: state.proveCalls.length, witnesses, boundSlots, probe }
+  return {
+    mintKinds,
+    proveCalls: state.proveCalls.length,
+    witnesses,
+    boundSlots,
+    probe,
+    arms: proveArmsOf(state),
+  }
+}
+
+/** The recorded arms of the round's single `kovo.prove` call (`none`: zero or several calls, or an unrecorded probe). */
+function proveArmsOf(state: SealedRoundSource): SealedProveArms {
+  const [call, ...rest] = state.proveCalls
+  if (call === undefined || rest.length > 0) return { kind: 'none' }
+  const byId = (id: string | null): RecordedProveExchange | null =>
+    id === null ? null : (state.exchanges.find(e => e.exchangeId === id) ?? null)
+  const probe = byId(call.probe)
+  if (probe === null) return { kind: 'none' }
+  return { kind: 'one', setup: byId(call.setup), control: byId(call.control), probe }
 }
 
 /** Whether the round declared no witness (the auto-inferable families' precondition). */

@@ -100,6 +100,9 @@ export function admittedCandidates(v: Variant): readonly string[] {
       witnesses: new Set(v.kind === 'none' ? [] : [v.of]),
       boundSlots: new Set(['probe', 'control', 'setup']),
       probe,
+      // No recorded arms: a v8 family candidate (`oracles/<family>.candidate.ts`) reads the replayed transcript's own
+      // marked arms, so it is admitted per fixture and never by these synthesized facts.
+      arms: { kind: 'none' },
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))
       if (canSettle(facts)) out.add(oracle)
