@@ -255,6 +255,19 @@ export interface SalvageOutcome {
 }
 
 /**
+ * The node result runDagDispatch publishes after the early-failure hook: the salvage landing's green, else the hook's
+ * `{ exit, detail }` verbatim (a deliverable recheck FAIL is the branch's exit-1 verdict, never the stale infra fault).
+ */
+export function settleNodeResult<R extends { readonly exit: number }>(
+  r: R,
+  out: SalvageOutcome,
+): R & { exit: number; detail: string | null; salvaged?: true } {
+  return out.salvaged
+    ? { ...r, exit: 0, detail: null, salvaged: true }
+    : { ...r, exit: out.exit, detail: out.detail }
+}
+
+/**
  * Early-failure hook for one failed node (runDagDispatch calls it before the node's result is published). Returns
  * the node's final `{ exit, detail, salvaged }`.
  */
