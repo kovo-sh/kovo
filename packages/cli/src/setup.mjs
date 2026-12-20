@@ -1,12 +1,12 @@
 // Resumable onboarding. The state file contains progress only. A Windows sign-in staged for reboot is DPAPI-encrypted.
 import { rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { resolve } from 'node:path'
 import { AGENT_EXIT_CODES } from './agent-envelope.mjs'
 import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
+import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
 import {
   browserSignIn,
@@ -677,21 +677,14 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
   })
 }
 
-/** The lab's repo: `--repo`, else the app setup selected, else the current git repository. */
-async function labRepo(ctx, flags, deps, state) {
-  const selectedRepo = state.app && state.app.kind !== 'url' ? state.app.path : null
-  const repo = flags.repo ?? selectedRepo ?? (await deps.gitTopLevel(ctx))
-  if (!repo)
-    throw new CliError('Choose a local app with kovo setup or pass --repo.', { exitCode: 8 })
-  return { repo: resolve(ctx.cwd, repo), selectedRepo }
-}
-
 export async function cmdLabBoot(ctx, flags, overrides = {}) {
-  return onboardingCommand(ctx, flags, 'lab boot', async emit => {
+  return onboardingCommand(ctx, flags, 'lab boot', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
     const state = loadSetupState(home, ctx.now())
-    const { repo, selectedRepo } = await labRepo(ctx, flags, deps, state)
+    const lab = await resolveLabRepo(ctx, flags, deps, state)
+    const { repo, selectedRepo } = lab
+    const emit = labScopedEmit(plainEmit, lab)
     const port = flags.port === undefined ? null : Number(flags.port)
     if (port !== null && !(/^\d+$/.test(flags.port) && port >= 1 && port <= 65535))
       throw new CliError('--port must be a TCP port between 1 and 65535.', { exitCode: 8 })
@@ -711,7 +704,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     if (poll.kind === 'running') {
       return emit(
         'ok',
-        `Lab boot in progress: ${progressText(poll.progress)}. Run \`${LAB_BOOT}\` again in about 30 seconds.`,
+        `Lab boot in progress: ${progressText(poll.progress)}. Run \`${labCommand(lab, LAB_BOOT)}\` again in about 30 seconds.`,
         { job: runningJobData(poll), source },
         [remediation('Check the lab boot again', LAB_BOOT)],
       )
@@ -738,10 +731,12 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
 }
 
 export async function cmdLabDown(ctx, flags, overrides = {}) {
-  return onboardingCommand(ctx, flags, 'lab down', async emit => {
+  return onboardingCommand(ctx, flags, 'lab down', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx)
-    const { repo } = await labRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
+    const lab = await resolveLabRepo(ctx, flags, deps, loadSetupState(home, ctx.now()))
+    const { repo } = lab
+    const emit = labScopedEmit(plainEmit, lab)
     const result = await deps.labDown(deps.labEngine(ctx, home), home, labProjectName(repo))
     if (result.kind === 'failed')
       return emit('error', redactText(result.reason), result, [
