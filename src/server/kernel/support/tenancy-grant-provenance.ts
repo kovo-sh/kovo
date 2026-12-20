@@ -158,7 +158,8 @@ export function hostPlantedRowCustodyOf(row: PlantedRowCustodyClaim | null): DbR
     row.foreignParent
   )
     return DB_ROW_GRANT_UNATTESTED
-  return new PlantedRowSeal(row.table, row.pk, row.epochId) as unknown as HostPlantedRowCustody
+  const seal = new PlantedRowSeal(row.table, row.pk, row.epochId)
+  return isHostPlantedRowCustody(seal) ? seal : DB_ROW_GRANT_UNATTESTED
 }
 export function isHostPlantedRowCustody(a: unknown): a is HostPlantedRowCustody {
   return PlantedRowSeal.holds(a)
