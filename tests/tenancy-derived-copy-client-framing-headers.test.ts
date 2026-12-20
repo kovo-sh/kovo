@@ -16,6 +16,8 @@ import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-t
 const BODY_KEY_PIN = 'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-cad31cdcf42c-fp.json'
 const HEADER_KEY_PIN =
   'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-header-04b780a33b66-fp.json'
+const SEC_KEY_PIN =
+  'tests/parity/corpus/r305-pgi-optc-owner-sent-clone-key-sec-header-04b780a33b66-fp.json'
 const load = (p: string): PinnedCorpusCase =>
   JSON.parse(readFileSync(p, 'utf8')) as PinnedCorpusCase
 /** One headless-Chromium client every principal (and the anonymous arm) shares. */
@@ -68,5 +70,22 @@ describe('P0 04b780a33b66: client framing headers never feed the derived_copy ow
       }),
     )
     assert.equal(v.confirmed, true, v.reason)
+  })
+
+  it('an owner-sent key under an app-defined Sec-* name still vetoes; only Sec-CH-* / Sec-Fetch-* are framing', () => {
+    const v = assessDerivedCopy(corpusTenancyInput(load(SEC_KEY_PIN)))
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
+    const c = load(SEC_KEY_PIN)
+    const keyless = assessDerivedCopy(
+      corpusTenancyInput({
+        ...c,
+        exchanges: c.exchanges.map(e => {
+          const { 'sec-clone-key': _key, ...rest } = e.requestHeaders ?? {}
+          return { ...e, requestHeaders: rest }
+        }),
+      }),
+    )
+    assert.equal(keyless.confirmed, true, keyless.reason)
   })
 })

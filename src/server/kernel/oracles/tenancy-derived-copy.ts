@@ -76,7 +76,7 @@ const capToks = (s: string): string[] =>
  * R3-05 P0 04b780a33b66: one principal_b request value the owner-sent capability veto reads, attributed by plane. A decoded
  * argument and any application header (a credential, a custom `X-*` key) may carry a capability principal_b chose. An RFC
  * 9110 transport / product header (`isTransportHeaderKey`: `User-Agent`, `Accept*`, `Host`, ...), a host-added volatile
- * trace header (`isVolatileTransportHeader`) or a Fetch user-agent-set `Sec-*` header (`Sec-CH-UA`, `Sec-Fetch-*`) is the
+ * trace header (`isVolatileTransportHeader`) or a UA-set Client Hints / Fetch Metadata header (`Sec-CH-*`, `Sec-Fetch-*`) is the
  * client's own framing that every principal sends the same way (one operator profile `User-Agent`, one Chromium build): it
  * never carries a capability, and its arm holds no value, so it can never feed the veto. Header-name semantics, never a
  * cross-tenant sender count: `keepsAnchorContext` obliges the prober's direct-read twin to repeat every non-credential
@@ -88,7 +88,14 @@ type OwnerSentValue =
   | { readonly kind: 'client_framing_header'; readonly name: string }
 const isClientFramingHeader = (name: string): boolean => {
   const n = name.trim().toLowerCase()
-  return isTransportHeaderKey(n) || isVolatileTransportHeader(n) || n.startsWith('sec-')
+  // Only the UA-set Client Hints / Fetch Metadata families: an app-defined `Sec-*` key or the page-chosen
+  // `Sec-WebSocket-Protocol` (a common token carrier) stays an application header and may veto.
+  return (
+    isTransportHeaderKey(n) ||
+    isVolatileTransportHeader(n) ||
+    n.startsWith('sec-ch-') ||
+    n.startsWith('sec-fetch-')
+  )
 }
 /** The attributed request values of a sealed principal_b hop `f` (decoded args, else its raw query and body planes whole). */
 function ownerSentValues(
