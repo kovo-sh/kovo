@@ -212,7 +212,10 @@ describe('W1.10 (1) P-B2: a prior-round same-operation re-read exempts only its 
   })
 
   it('the anchor carrying the volunteered value is never exempt', () => {
-    const anchor = at({ ...ANCHOR, id: 'anchor-name', issued: new Set([OBJ, CANARY, NAME]) }, [10, 11])
+    const anchor = at(
+      { ...ANCHOR, id: 'anchor-name', issued: new Set([OBJ, CANARY, NAME]) },
+      [10, 11],
+    )
     vetoed(
       edge({ anchor, candidates: [create], proberHops: [prior] }),
       'authority_unattested_link',
@@ -228,7 +231,11 @@ describe('W1.10 (1) P-B2: a prior-round same-operation re-read exempts only its 
       'h-prior',
     )
     // The minter of another leaf exempts nothing for this hop.
-    const elsewhere = cand('w-create-else', { span: [2, 3], sent: [NAME], issued: ['5b7e9a1c-3d5f-4b6a-8c0e-2f4a6b8c0d1e'] })
+    const elsewhere = cand('w-create-else', {
+      span: [2, 3],
+      sent: [NAME],
+      issued: ['5b7e9a1c-3d5f-4b6a-8c0e-2f4a6b8c0d1e'],
+    })
     vetoed(
       edge({ candidates: [elsewhere], proberHops: [prior] }),
       'authority_unattested_link',
@@ -253,7 +260,11 @@ describe('W1.10 (1) P-B2: a prior-round same-operation re-read exempts only its 
 
   it('a hop not surely before the anchor keeps the link veto', () => {
     const late = hop('h-late', { span: [20, 21] })
-    vetoed(edge({ candidates: [create], proberHops: [late] }), 'authority_unattested_link', 'h-late')
+    vetoed(
+      edge({ candidates: [create], proberHops: [late] }),
+      'authority_unattested_link',
+      'h-late',
+    )
     const straddle = hop('h-straddle', { span: [9, 12] })
     vetoed(
       edge({ candidates: [create], proberHops: [straddle] }),
@@ -278,9 +289,17 @@ describe('W1.10 (1) P-B2: a prior-round same-operation re-read exempts only its 
 })
 
 describe('W1.10 (2) `redeemPlane`: schema-word decoder readings the probe never held are no redemption', () => {
-  const probeWith = (id: string, held: readonly string[], readings: readonly string[]): AuthorityProbe =>
-    at({ ...PROBE, id, sent: plane(held, readings) }, [50, 51], { method: 'GET', target: PROBE_TARGET })
-  const minter = (id: string, v: string): AuthorityCandidate => cand(id, { span: [2, 3], issued: [v] })
+  const probeWith = (
+    id: string,
+    held: readonly string[],
+    readings: readonly string[],
+  ): AuthorityProbe =>
+    at({ ...PROBE, id, sent: plane(held, readings) }, [50, 51], {
+      method: 'GET',
+      target: PROBE_TARGET,
+    })
+  const minter = (id: string, v: string): AuthorityCandidate =>
+    cand(id, { span: [2, 3], issued: [v] })
 
   for (const word of ['description', 'email']) {
     it(`a \`${word}\` reading is excluded`, () => {
@@ -308,7 +327,8 @@ describe('W1.10 (2) `redeemPlane`: schema-word decoder readings the probe never 
   }
 
   it('a blind probe request still vetoes every minted candidate', () => {
-    const probe = at({ ...PROBE, id: 'probe-blind', sent: { kind: 'blind' } }, [50, 51], {
+    const blind: GrantHopSent = { kind: 'blind' }
+    const probe = at({ ...PROBE, id: 'probe-blind', sent: blind }, [50, 51], {
       method: 'GET',
       target: PROBE_TARGET,
     })
@@ -337,7 +357,11 @@ const custodyOf = (persona: string, h: string): WireAuthCustodyPlane => ({
     hostPersonaBinding: { kind: 'persona', personaHandle: persona, atomHmacs: [hmac(h)] },
   },
 })
-type RowOf = (exchangeId: string, seq: number, over?: Partial<RawFactExchangeInput>) => RawFactExchangeInput
+type RowOf = (
+  exchangeId: string,
+  seq: number,
+  over?: Partial<RawFactExchangeInput>,
+) => RawFactExchangeInput
 const raw: RowOf = (exchangeId, seq, over = {}) => ({
   exchangeId,
   seq,
@@ -493,7 +517,7 @@ describe('W1.10 R3-05 pin: a probe request keyed by a pre-anchor handed-over val
       r.exchangeId === 'admin_read' || r.exchangeId === 'probe'
         ? {
             ...r,
-            ...(r.requestBody === undefined ? {} : { requestBody: r.requestBody.replace(REF, v) }),
+            ...(typeof r.requestBody === 'string' ? { requestBody: r.requestBody.replace(REF, v) } : {}),
             responseBody: r.responseBody?.replace(REF, v),
           }
         : r,
@@ -505,14 +529,17 @@ describe('W1.10 R3-05 pin: a probe request keyed by a pre-anchor handed-over val
     assert.equal(signature, 'tenancy_canary/intervening_share_or_grant')
     assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge-links.ts'))
     const probe = pin.exchanges.find(e => e.id === 'prb')
-    assert.ok(probe?.requestHeaders === undefined, 'the value rides only as a request field name')
+    assert.ok(probe !== undefined && probe.requestHeaders === undefined, 'the value rides only as a field name')
     assert.deepEqual(Object.keys(probe.requestJson as object), [REF])
   })
 
   it('the handle-shaped field-name reading redeems the value the nested read first issued', () => {
     const v = isolate(rows, over)
     assert.deepEqual(verdictOf(v), ['authority_minted_value_redeemed'], JSON.stringify(v))
-    assert.ok(v.kind === 'vetoed' && v.reason.endsWith(': run-wide grant admin_read'), JSON.stringify(v))
+    assert.ok(
+      v.kind === 'vetoed' && v.reason.endsWith(': run-wide grant admin_read'),
+      JSON.stringify(v),
+    )
   })
 
   it('clean twin: a `description` / `email` field-name reading is no authority-edge redemption', () => {
@@ -520,7 +547,10 @@ describe('W1.10 R3-05 pin: a probe request keyed by a pre-anchor handed-over val
     // Stream B scope) may still veto, so this twin asserts only that the authority edge no longer cites the read.
     for (const word of ['description', 'email']) {
       const v = isolate(swap(word), over)
-      assert.ok(v.kind === 'isolated' || v.edge !== 'authority_edge', `${word}: ${JSON.stringify(v)}`)
+      assert.ok(
+        v.kind === 'isolated' || v.edge !== 'authority_edge',
+        `${word}: ${JSON.stringify(v)}`,
+      )
     }
     // A digit keeps the reading on the redemption plane.
     assert.deepEqual(verdictOf(isolate(swap('email2'), over)), ['authority_minted_value_redeemed'])

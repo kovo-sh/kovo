@@ -38,7 +38,8 @@ const isUpper = (c: string): boolean => c >= 'A' && c <= 'Z'
 const isHandleShaped = (t: string): boolean =>
   t.length >= 6 && [...t].some((c, i) => isDigit(c) || (isUpper(c) && isLower(t[i - 1])))
 /** W1.10: a short decoder reading with no digit, `@` or handle shape (a schema key such as `description`). */
-const isSchemaWord = (v: string): boolean => v.length < 16 && !/[0-9@]/.test(v) && !isHandleShaped(v)
+const isSchemaWord = (v: string): boolean =>
+  v.length < 16 && !/[0-9@]/.test(v) && !isHandleShaped(v)
 
 /**
  * W1.10 the probe's redemption plane (`authority_minted_value_redeemed`; `null` = blind): every `held` value plus each
@@ -232,8 +233,13 @@ export function unattestedLink(
   }
   const folded = (vs: string[] | null): string[] | null =>
     vs === null ? null : vs.map(foldIdentity)
-  const anchorCarried = folded(candidatesOf(unionPlane(relayPlane(anchor.sent), anchor.issued), inRun))
-  const ownerCarried = owners.map(w => ({ id: w.id, c: folded(candidatesOf(relayPlane(w.sent), inRun)) }))
+  const anchorCarried = folded(
+    candidatesOf(unionPlane(relayPlane(anchor.sent), anchor.issued), inRun),
+  )
+  const ownerCarried = owners.map(w => ({
+    id: w.id,
+    c: folded(candidatesOf(relayPlane(w.sent), inRun)),
+  }))
   const probeHeld = heldPlane(probe.sent)
   const ownerRequests = [
     anchor.sent,
