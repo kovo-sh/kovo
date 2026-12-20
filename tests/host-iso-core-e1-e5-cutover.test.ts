@@ -166,7 +166,11 @@ async function recordedHop(
 const recorded = (log: HostFactLog) =>
   ({ kind: 'recorded', factLog: log, recordedIds: new Set<string>() }) as const
 
-function windowOf(log: HostFactLog, round: readonly RecordedProveExchange[], span: ProveQuiesceSpan) {
+function windowOf(
+  log: HostFactLog,
+  round: readonly RecordedProveExchange[],
+  span: ProveQuiesceSpan,
+) {
   const scope = {
     inScopeOrigins: new Set([A, B]),
     leaseWindowOf: () => ({ kind: 'hop_lease' }) as const,
