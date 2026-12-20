@@ -23,8 +23,8 @@
  *     conserved mass) or drop any tombstone relative to the base ref's ratchet (`scripts/lib/ratchet-base-compare.ts`).
  *
  * Exemption: a regex / word list tagged `// @syntactic-regex: <rfc|wire-grammar|canary|redaction|lexer>` (same
- * line or the contiguous comment block directly above) is exempt ONLY inside `SYNTACTIC_ALLOWLIST` (codec,
- * redaction, lexer, and grammar-only files). The tag is ignored (and reported in the reason) anywhere else.
+ * line or the contiguous comment block directly above) is exempt ONLY inside `SYNTACTIC_ALLOWLIST_FILES` (exact codec,
+ * redaction, lexer, and grammar-only files; no directory waivers). The tag is ignored (and reported in the reason) anywhere else.
  *
  * Usage:
  *   node scripts/check-no-semantic-regex.ts [--root <repo>] [--json]
@@ -61,13 +61,18 @@ const INCIDENTAL_WORDS: readonly string[] = Object.freeze([
 
 export const SYNTACTIC_TAG_KINDS: ReadonlySet<string> = new Set(['rfc', 'wire-grammar', 'canary', 'redaction', 'lexer'])
 
-/** `src/server`-relative files / directory prefixes where a `@syntactic-regex` tag is honoured. */
-export const SYNTACTIC_ALLOWLIST_DIRS: readonly string[] = Object.freeze(['core/', 'protocol/codecs/'])
+/**
+ * Exact `src/server`-relative files where a `@syntactic-regex` tag is honoured. Files only — never a directory
+ * prefix: a blanket directory waiver would exempt every future semantic regex added beneath it.
+ */
 export const SYNTACTIC_ALLOWLIST_FILES: ReadonlySet<string> = new Set([
   'redact.ts',
   'boundary/egress/sanitizer.ts',
   'safe-regex.ts',
   'discovery/audit/guard-body-liveness.ts',
+  // Wave BL-4: tracked wire-token sets (RFC 6749 / OIDC `error` codes; non-credential shaping header names).
+  'core/http/auth-custody-facts.ts',
+  'core/http/credential-headers.ts',
 ])
 
 export const MIN_REGEX_STEMS = 2
@@ -148,7 +153,7 @@ export const regexSemanticStems = (source: string): string[] => semanticStems(no
 // ---------------------------------------------------------------------------------------------------------------
 
 export function isSyntacticAllowlisted(rel: string): boolean {
-  return SYNTACTIC_ALLOWLIST_FILES.has(rel) || SYNTACTIC_ALLOWLIST_DIRS.some(dir => rel.startsWith(dir))
+  return SYNTACTIC_ALLOWLIST_FILES.has(rel)
 }
 
 function syntacticTagOf(lines: readonly string[], line0: number): string | null {
