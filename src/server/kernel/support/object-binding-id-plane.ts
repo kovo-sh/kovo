@@ -20,12 +20,24 @@
  *     direct read of the parent node (403 / 404) after the anchor and before the probe and was never served the parent,
  *     the copy id differs from the parent id, first appears in the probe's response, and the prober's own later read
  *     of the copy (addressing only the copy) shows the canary it never typed.
- *   - a host-planted row binds only through its column custody (`ownerRecordHolds` with its `pkCol` / `markerCol`). A
- *     legacy `{plaintext, table, pk}` handle carries no columns and never binds.
+ *   - a host-planted row binds only through its column custody (`ownerRecordHolds` with its `pkCol` / `markerCol`; an
+ *     HTML readback of it only at a `direct` address). A legacy `{plaintext, table, pk}` handle carries no columns and
+ *     never binds.
+ *   - `namesId` (C10V4, the oracles' id-sighting veto planes): a short decimal id names an object only on its URL path,
+ *     id-key and `key=value` planes; DJ-WIRE-ANCHOR S3 `siblingScopedShortIdContains` reads `/<other>/<id>` under another
+ *     collection of the owner's own route as that collection's object. `idTokens`: the id-shaped tokens of a text.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
+import { boundedContains } from './tenancy-grant-provenance.ts'
+import { normStr } from './tenant-identity.ts'
+import {
+  exchangeMentions,
+  sealedRequestBody,
+  sealFactTranscript,
+} from './tenancy-wire-primitives.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
@@ -214,7 +226,8 @@ function responseMedia(view: BindingView, x: BindingExchange): string | null {
 
 /**
  * DJ6-S1: whether the readback `readback` that addresses `key` holds ONE record carrying `key` and `marker` (see the
- * module header). `columns`: a host-planted row's pk / marker column custody (JSON only).
+ * module header). `columns`: a host-planted row's pk / marker column custody (JSON: those columns; HTML: both columns
+ * non-empty and a `direct` address, then the same enclosing-span record custody; a legacy empty column is `ambiguous`).
  */
 export function ownerRecordHolds(
   view: BindingView,
@@ -231,7 +244,10 @@ export function ownerRecordHolds(
   if (parseWireJsonText(body.text).kind !== 'invalid_or_truncated')
     return jsonRecordHold(view, readback, key, marker, columns)
   const media = responseMedia(view, readback)
-  return columns === null && (media === 'text/html' || media === 'application/xhtml+xml')
+  // DJ-WIRE-ANCHOR S3: a host-attested planted row (both columns named) at a direct address reads its HTML record too.
+  const htmlCustodyOk =
+    columns === null || (columns.pkCol !== '' && columns.markerCol !== '' && at.shape === 'direct')
+  return htmlCustodyOk && (media === 'text/html' || media === 'application/xhtml+xml')
     ? htmlRecordHold(body.text, at.target, key, marker)
     : 'ambiguous'
 }
@@ -372,4 +388,119 @@ export function copyDerives(c: DerivedCopyCase): EffectProof {
     copyRead: read.ref,
     parentReadDenied: c.control.controlRef,
   }
+}
+
+/** C10V4: a short decimal id (`8`) that collides with counts, sizes, statuses and page numbers in unrelated fields. */
+export const isShortDecimalId = (id: string): boolean =>
+  id.length >= 1 && id.length <= 3 && [...id].every(c => c >= '0' && c <= '9')
+const ID_KEY_TAIL_RE = /(?:ids?|pk)$/
+const isIdKey = (k: string): boolean => ID_KEY_TAIL_RE.test(k.toLowerCase().replace(/[_-]/g, ''))
+const NO_SIBLINGS: ReadonlySet<string> = new Set()
+/**
+ * A whole-token `needle` (lowercased) as a URL path segment (`/8` then a non-id character), as the value of an id-named key
+ * (`"id": 8`, `"savingsId":"8"`, `"pk": 8`, `data-id="8"`, `ids=[8`: the key ends in `id` / `ids` / `pk`, then 1-6 non-word
+ * separator characters), or (R3-05 review) in a `key=value` / markup attribute value position (`?account=8`, `account=8`,
+ * `<option value="8">`, `<input name="account_id" value="8">`: a query / form pair or a form control naming an object to the
+ * principal). DJ-WIRE-ANCHOR S3: a path segment directly under a `siblings` collection (another collection of the owner's
+ * own route, `/events/1` beside `/events/2/entries/1`) names that collection's object, never this one. Linear: one bounded
+ * look-behind window per occurrence.
+ */
+function shortIdScan(
+  hay: string,
+  needle: string,
+  idKeyOnly: boolean,
+  siblings: ReadonlySet<string>,
+): boolean {
+  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
+    if (/[a-z0-9_-]/.test(hay[i + needle.length] ?? ' ') || /[a-z0-9_-]/.test(hay[i - 1] ?? ' '))
+      continue
+    const w = hay.slice(Math.max(0, i - 12), i)
+    if (/(?:ids?|pk)\W{1,6}$/.test(w)) return true
+    if (idKeyOnly) continue
+    if (hay[i - 1] === '/' && !siblings.has(hay.slice(hay.lastIndexOf('/', i - 2) + 1, i - 1)))
+      return true
+    if (/=\s*["']?$/.test(w)) return true
+  }
+  return false
+}
+/** {@link shortIdScan} over every plane: a URL path segment, an id-key value, or a `key=value` / attribute value. */
+export const shortIdContains = (hay: string, needle: string): boolean =>
+  shortIdScan(hay, needle, false, NO_SIBLINGS)
+/** {@link shortIdContains} where a path segment under one of `siblings` (lowercased collections) names another object. */
+export const siblingScopedShortIdContains =
+  (siblings: ReadonlySet<string>) =>
+  (hay: string, needle: string): boolean =>
+    shortIdScan(hay, needle, false, siblings)
+/** The id-key plane of {@link shortIdContains} alone (`"id": 8`, `project_id=8`, `data-id="8"`, `ids=[8`). */
+const shortIdKeyContains = (hay: string, needle: string): boolean =>
+  shortIdScan(hay, needle, true, NO_SIBLINGS)
+/** An id-named key (any depth) whose scalar, or scalar array element, is `id`; fail-closed past depth 8. */
+const idKeyHolds = (n: unknown, id: string, d = 0): boolean =>
+  d > 8 ||
+  (!!n &&
+    typeof n === 'object' &&
+    Object.entries(n).some(
+      ([k, v]) =>
+        (isIdKey(k) &&
+          [v]
+            .flat()
+            .some(
+              x => (typeof x === 'string' || typeof x === 'number') && String(x).trim() === id,
+            )) ||
+        idKeyHolds(v, id, d + 1),
+    ))
+/**
+ * Maximal `[A-Za-z0-9_-]` runs of `s` that are id-shaped (an alphanumeric first character and a digit: the oracles'
+ * `isIdSegment` over such a run); a char walk.
+ */
+export function idTokens(s: string): string[] {
+  const out: string[] = []
+  let cur = ''
+  for (const ch of `${s} `) {
+    const lo = ch.toLowerCase()
+    if ((lo >= 'a' && lo <= 'z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-') cur += ch
+    else {
+      if (/^[A-Za-z0-9]/.test(cur) && /\d/.test(cur)) out.push(cur)
+      cur = ''
+    }
+  }
+  return out
+}
+
+/**
+ * `f` names `id` (veto reading: an unobservable plane counts). A long id: any whole-token mention in any plane. C10V4: a
+ * short decimal id ({@link isShortDecimalId}) only on its URL / id-key / value planes (`scan`, default {@link shortIdContains},
+ * over every plane, plus id-keyed JSON arrays and id-named headers of the request and response), so `"count": 8` or
+ * `Content-Length: 8` never names object `8`.
+ */
+export function namesId(f: FactExchange, id: string, scan = shortIdContains): boolean {
+  if (!isShortDecimalId(id)) return exchangeMentions(f, id, 'all', boundedContains)
+  return exchangeMentions(f, id, 'all', scan) || idKeyNamesShortId(f, id)
+}
+/**
+ * The id-key planes of {@link namesId} for a short decimal id: id-keyed JSON of the request and response, id-named headers
+ * (`X-Account-Id: 8`), and id-key positions in any plane ({@link shortIdKeyContains}).
+ */
+function idKeyNamesShortId(f: FactExchange, id: string): boolean {
+  const v = sealFactTranscript([f]),
+    r = v?.ref(f.exchangeId),
+    req = v && r && !('kind' in r) ? sealedRequestBody(v, f)?.json : undefined
+  return (
+    exchangeMentions(f, id, 'all', shortIdKeyContains) ||
+    [req, f.responseJson].some(n => idKeyHolds(n, id)) ||
+    [f.requestHeaders, f.responseHeaders].some(h => idKeyHolds(h, id))
+  )
+}
+/** A `Location` response header of `f` names `id` as a whole token (case-insensitive name, raw value). */
+export const locationNames = (f: FactExchange, id: string): boolean =>
+  Object.entries(f.responseHeaders).some(
+    ([k, v]) => k.trim().toLowerCase() === 'location' && boundedContains(v, id),
+  )
+/** `f` declares ONE HTML document media type (any doubt: no page, it renders no one-shot session data). */
+export const isHtmlDocument = (f: FactExchange): boolean => {
+  const cts = Object.entries(f.responseHeaders).filter(
+    ([k]) => k.trim().toLowerCase() === 'content-type',
+  )
+  const ct = cts.length === 1 ? normStr(cts[0]![1]).split(';', 1)[0]!.trim().toLowerCase() : ''
+  return ct === 'text/html' || ct === 'application/xhtml+xml'
 }

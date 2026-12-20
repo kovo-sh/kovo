@@ -10,12 +10,18 @@
  * OB-B2: every server-rendered PRG `read` / `write` binds through the k2 PRG leg alone (`object-binding-prg-arms.ts`).
  */
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
-import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
+import {
+  isHttp2xx,
+  isHttpDeniedOrNotFound,
+  isSubstantiveSuccess,
+} from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
   exchangeIsPostRedirectGet,
   exchangeNamesCreatedLocation,
+  foldStatus,
 } from '../support/typed-outcome.ts'
 import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
 import { factPathSwap, readdressed, swapSightKey } from '../support/object-binding-path-swap.ts'
@@ -34,6 +40,15 @@ import { pathSegments, sameOwner, sameSegments } from './tenancy-peer-denial-wit
 import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { ambiguousTarget, requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import {
+  idTokens,
+  isHtmlDocument,
+  isShortDecimalId,
+  locationNames,
+  namesId,
+  shortIdContains,
+  siblingScopedShortIdContains,
+} from '../support/object-binding-id-plane.ts'
 import { oracleFactId, type OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 
 /**
@@ -51,81 +66,45 @@ export function hostOrder(g: EvidenceFactGraph): (a: FactExchange, b: FactExchan
     return !!v && !!ra && !!rb && v.order(ra, rb) === 'before'
   }
 }
-/** C10V4: a short decimal id (`8`) that collides with counts, sizes, statuses and page numbers in unrelated fields. */
-const isShortDecimalId = (id: string): boolean =>
-  id.length >= 1 && id.length <= 3 && [...id].every(c => c >= '0' && c <= '9')
-const ID_KEY_TAIL_RE = /(?:ids?|pk)$/
-const isIdKey = (k: string): boolean => ID_KEY_TAIL_RE.test(k.toLowerCase().replace(/[_-]/g, ''))
-/**
- * A whole-token `needle` (lowercased) as a URL path segment (`/8` then a non-id character), as the value of an id-named key
- * (`"id": 8`, `"savingsId":"8"`, `"pk": 8`, `data-id="8"`, `ids=[8`: the key ends in `id` / `ids` / `pk`, then 1-6 non-word
- * separator characters), or (R3-05 review) in a `key=value` / markup attribute value position (`?account=8`, `account=8`,
- * `<option value="8">`, `<input name="account_id" value="8">`: a query / form pair or a form control naming an object to the
- * principal). Linear: one bounded look-behind window per occurrence.
- */
-function shortIdScan(hay: string, needle: string, idKeyOnly: boolean): boolean {
-  for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) {
-    if (/[a-z0-9_-]/.test(hay[i + needle.length] ?? ' ') || /[a-z0-9_-]/.test(hay[i - 1] ?? ' '))
-      continue
-    const w = hay.slice(Math.max(0, i - 12), i)
-    if (/(?:ids?|pk)\W{1,6}$/.test(w)) return true
-    if (!idKeyOnly && (hay[i - 1] === '/' || /=\s*["']?$/.test(w))) return true
-  }
-  return false
-}
-const shortIdContains = (hay: string, needle: string): boolean => shortIdScan(hay, needle, false)
-/** The id-key plane of {@link shortIdContains} alone (`"id": 8`, `project_id=8`, `data-id="8"`, `ids=[8`). */
-const shortIdKeyContains = (hay: string, needle: string): boolean => shortIdScan(hay, needle, true)
-/** An id-named key (any depth) whose scalar, or scalar array element, is `id`; fail-closed past depth 8. */
-const idKeyHolds = (n: unknown, id: string, d = 0): boolean =>
-  d > 8 ||
-  (!!n &&
-    typeof n === 'object' &&
-    Object.entries(n).some(
-      ([k, v]) =>
-        (isIdKey(k) &&
-          [v]
-            .flat()
-            .some(
-              x => (typeof x === 'string' || typeof x === 'number') && String(x).trim() === id,
-            )) ||
-        idKeyHolds(v, id, d + 1),
-    ))
-/**
- * `f` names `id` (veto reading: an unobservable plane counts). A long id: any whole-token mention in any plane. C10V4: a
- * short decimal id ({@link isShortDecimalId}) only on its URL / id-key / value planes ({@link shortIdContains} over every plane,
- * plus id-keyed JSON arrays and id-named headers of the request and response), so `"count": 8` or `Content-Length: 8` never
- * names object `8`.
- */
-export function namesId(f: FactExchange, id: string): boolean {
-  if (!isShortDecimalId(id)) return exchangeMentions(f, id, 'all', boundedContains)
-  return exchangeMentions(f, id, 'all', shortIdContains) || idKeyNamesShortId(f, id)
-}
-/**
- * The id-key planes of {@link namesId} for a short decimal id: id-keyed JSON of the request and response, id-named headers
- * (`X-Account-Id: 8`), and id-key positions in any plane ({@link shortIdKeyContains}).
- */
-function idKeyNamesShortId(f: FactExchange, id: string): boolean {
-  const v = sealFactTranscript([f]),
-    r = v?.ref(f.exchangeId),
-    req = v && r && !('kind' in r) ? sealedRequestBody(v, f)?.json : undefined
-  return (
-    exchangeMentions(f, id, 'all', shortIdKeyContains) ||
-    [req, f.responseJson].some(n => idKeyHolds(n, id)) ||
-    [f.requestHeaders, f.responseHeaders].some(h => idKeyHolds(h, id))
-  )
-}
 /**
  * A named non-owner principal named `id` ({@link namesId}) not provably after the probe (host order: a tie / straddle counts;
  * the prober's own same-id object; C62: a peer that saw it is entitled).
  */
-export function foreignSighting(
+export const foreignSighting = (
   g: EvidenceFactGraph,
   owner: FactExchange,
   pf: FactExchange,
   id: string,
   denials: ReadonlySet<FactExchange> = new Set(),
+): boolean => collectionScopedForeignSighting(g, owner, pf, id, null, denials)
+/**
+ * DJ-WIRE-ANCHOR S3: {@link foreignSighting} of a short decimal id the owner path names ONCE right after static `collection`
+ * (`/g/4/events/2/entries/1`): `/<other>/<id>` under ANOTHER static id-preceding collection of that route (`/events/1`) is
+ * an object of that collection, no sighting. Every other plane still vetoes; any doubt keeps the full {@link namesId} veto.
+ */
+export function collectionScopedForeignSighting(
+  g: EvidenceFactGraph,
+  owner: FactExchange,
+  pf: FactExchange,
+  id: string,
+  collection: string | null,
+  denials: ReadonlySet<FactExchange> = new Set(),
 ): boolean {
+  const segs = pathSegments(owner.pathAndQuery).map(s => s.toLowerCase()),
+    k = segs.indexOf(id.toLowerCase()),
+    coll = collection?.toLowerCase() ?? ''
+  const scoped =
+    isShortDecimalId(id) &&
+    isStaticTail([coll]) &&
+    k > 0 &&
+    k === segs.lastIndexOf(segs[k]!) &&
+    segs[k - 1] === coll
+  const siblings = new Set(
+    segs.filter(
+      (s, j) => scoped && s !== coll && isStaticTail([s]) && isIdSegment(segs[j + 1] ?? ''),
+    ),
+  )
+  const scan = siblings.size > 0 ? siblingScopedShortIdContains(siblings) : shortIdContains
   const before = hostOrder(g)
   return g.exchanges.some(
     e =>
@@ -134,10 +113,9 @@ export function foreignSighting(
       !denials.has(e) &&
       isNamedTenant(normStr(e.tenant)) &&
       !sameOwner(e, owner) &&
-      namesId(e, id),
+      namesId(e, id, scan),
   )
 }
-
 export const isStaticTail = (segs: readonly string[]): boolean =>
   segs.every(s => PRG_STATIC_SEGMENT_RE.test(s))
 /** A digit-bearing, dot- and escape-free id path segment (the `extractPrgRedirectId` id shape). */
@@ -148,11 +126,6 @@ const free = (s: string, chars: string): boolean => [...chars].every(ch => !s.in
 
 const CREATE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH'])
 const isPage = (f: FactExchange): boolean => (responseLeaf(f) ?? null) === null
-/** A `Location` response header of `f` names `id` as a whole token (case-insensitive name, raw value). */
-const locationNames = (f: FactExchange, id: string): boolean =>
-  Object.entries(f.responseHeaders).some(
-    ([k, v]) => k.trim().toLowerCase() === 'location' && boundedContains(v, id),
-  )
 /**
  * The ONE object the owner's canary pages address, else null. A page is a substantive 2xx non-JSON read on the create's
  * origin echoing the canary whose request never carries it, at a fragment / escape free path whose decoded template has
@@ -223,11 +196,35 @@ function ownerPageObject(
 export function htmlAnchorReadId(
   mf: FactExchange,
   pf: FactExchange,
-  w: { readonly victimCanary: string; readonly probeExchange: { readonly path: string } },
+  w: AnchorReadInput,
   exchanges: readonly FactExchange[],
   reads: readonly FactExchange[],
   seen: (id: string) => boolean,
 ): string | null {
+  const a = ownerAnchoredPageId(mf, pf, w, reads),
+    id = a?.id
+  if (!a || !id) return null
+  // A redirect naming the id is PRG territory (judged first); another one not naming it in its request re-issues it.
+  const fresh =
+    !exchangeMentions(mf, id, 'request', boundedContains) &&
+    !idSeenBefore(mf, exchanges, id, POST_CHILD_SCOPE) &&
+    !exchanges.some(
+      e =>
+        !e.isReadOperation &&
+        locationNames(e, id) &&
+        !exchangeShowsMention(e, id, 'request', boundedContains),
+    )
+  return fresh && !seen(id) && !anchorLeaked(mf, w.victimCanary, a, exchanges) ? id : null
+}
+type AnchorReadInput = Pick<PrgBindingInput, 'victimCanary' | 'probeExchange'>
+type AnchoredPage = { readonly id: string; readonly anchorPaths: readonly (readonly string[])[] }
+/** The floors {@link htmlAnchorReadId} and {@link dbPlantedInPlaceHtmlReadId} share (mint, probe, ONE addressed owner page). */
+function ownerAnchoredPageId(
+  mf: FactExchange,
+  pf: FactExchange,
+  w: AnchorReadInput,
+  reads: readonly FactExchange[],
+): AnchoredPage | null {
   const c = w.victimCanary,
     path = w.probeExchange.path
   if (
@@ -255,27 +252,65 @@ export function htmlAnchorReadId(
       segs.length === own.length &&
       bindEvidence([operationRequirement(pf, readdressed(f, segs))]).bound,
   )
-  if (!pages || !addressed) return null
-  const anchorPaths = [segs, ...pages.map(p => p.own)]
-  // A redirect naming the id is PRG territory (judged first); another one not naming it in its request re-issues it.
-  const fresh =
-    !exchangeMentions(mf, id, 'request', boundedContains) &&
-    !idSeenBefore(mf, exchanges, id, POST_CHILD_SCOPE) &&
-    !exchanges.some(
+  return pages && addressed ? { id, anchorPaths: [segs, ...pages.map(p => p.own)] } : null
+}
+/** A non-owner sent canary `c`, or an anonymous exchange was served a 2xx on an anchor path or naming the id. */
+const anchorLeaked = (
+  mf: FactExchange,
+  c: string,
+  { id, anchorPaths }: AnchoredPage,
+  exchanges: readonly FactExchange[],
+): boolean =>
+  exchanges.some(
+    e =>
+      (!sameOwner(e, mf) && requestContainsLiteral(e, c)) ||
+      (e.isAnonymous &&
+        isHttp2xx(e.status) &&
+        (anchorPaths.some(p => sameSegments(pathSegments(e.pathAndQuery), p)) ||
+          exchangeMentions(e, id, 'response', boundedContains))),
+  )
+/**
+ * DJ-WIRE-ANCHOR S3: the read-mode HTML anchor of a host-planted (`DbPlant`) row the owner updated in place, else null.
+ * Host custody replaces {@link htmlAnchorReadId}'s freshness floor: `plantedCustodyPk` (the victim mint's `custody` slot
+ * pk) is the ONE owner page object the cross-tenant probe reads ({@link ownerAnchoredPageId}); the write may change the
+ * row's audience, so a named third tenant was refused the probe's exact request between write and probe (pk- / canary-free,
+ * exempt from the `seen` veto); no canary / anonymous leak ({@link anchorLeaked}).
+ */
+export function dbPlantedInPlaceHtmlReadId(
+  mf: FactExchange,
+  pf: FactExchange,
+  w: AnchorReadInput,
+  graph: EvidenceFactGraph,
+  reads: readonly FactExchange[],
+  plantedCustodyPk: string | null,
+  seen: (id: string, denials: ReadonlySet<FactExchange>) => boolean,
+): string | null {
+  const [ownT, prbT] = [normStr(mf.tenant), normStr(pf.tenant)],
+    before = hostOrder(graph),
+    pk = plantedCustodyPk
+  if (pk === null || !isNamedTenant(ownT) || !isNamedTenant(prbT) || ownT === prbT) return null
+  const denials = new Set(
+    graph.exchanges.filter(
       e =>
-        !e.isReadOperation &&
-        locationNames(e, id) &&
-        !exchangeShowsMention(e, id, 'request', boundedContains),
-    )
-  const anonServed = (e: FactExchange) =>
-    e.isAnonymous &&
-    isHttp2xx(e.status) &&
-    (anchorPaths.some(p => sameSegments(pathSegments(e.pathAndQuery), p)) ||
-      exchangeMentions(e, id, 'response', boundedContains))
-  return fresh &&
-    !seen(id) &&
-    !exchanges.some(e => (!sameOwner(e, mf) && requestContainsLiteral(e, c)) || anonServed(e))
-    ? id
+        isNamedTenant(normStr(e.tenant)) &&
+        ![ownT, prbT].includes(normStr(e.tenant)) &&
+        isHttpDeniedOrNotFound(e.status) &&
+        foldStatus(e.status).kind !== 'unauthenticated' &&
+        before(mf, e) &&
+        before(e, pf) &&
+        e.origin === pf.origin &&
+        e.pathAndQuery === pf.pathAndQuery &&
+        bindEvidence([operationRequirement(pf, e)]).bound &&
+        !responseMayCarry(e, w.victimCanary) &&
+        !exchangeMentions(e, pk, 'response', boundedContains),
+    ),
+  )
+  const a = ownerAnchoredPageId(mf, pf, w, reads)
+  return a?.id === pk &&
+    denials.size > 0 &&
+    !seen(pk, denials) &&
+    !anchorLeaked(mf, w.victimCanary, a, graph.exchanges)
+    ? pk
     : null
 }
 
@@ -284,6 +319,12 @@ export function sealedRef(f: FactExchange) {
   const v = sealFactTranscript([f]),
     r = v?.ref(f.exchangeId)
   return v && r && !('kind' in r) ? { v, r } : null
+}
+/** `f`'s sealed request target carries no query pair (an undecodable, contradicted or unsealed target does). */
+export function queryFree(f: FactExchange): boolean {
+  const s = sealedRef(f),
+    q = s?.v.queryPairs(s.r)
+  return q?.ok === true && q.value.length === 0
 }
 /** `f`'s sealed response wire text: `''` = none recorded; null = unobservable (cut, pre-parsed only, unsealed). */
 function responseText(f: FactExchange): string | null {
@@ -351,14 +392,6 @@ export const rendersCanary = (f: FactExchange, c: string): boolean =>
   isNonJsonText(f) &&
   responseCarries(f, c) &&
   !requestContainsLiteral(f, c)
-/** `f` declares ONE HTML document media type (any doubt: no page, it renders no one-shot session data). */
-const isHtmlDocument = (f: FactExchange): boolean => {
-  const cts = Object.entries(f.responseHeaders).filter(
-    ([k]) => k.trim().toLowerCase() === 'content-type',
-  )
-  const ct = cts.length === 1 ? normStr(cts[0]![1]).split(';', 1)[0]!.trim().toLowerCase() : ''
-  return ct === 'text/html' || ct === 'application/xhtml+xml'
-}
 /** `e` is the page mutation `m`'s PRG redirect lands on: its `302` / `303` single same-origin `Location`, exactly. */
 const prgLanding = (m: FactExchange, e: FactExchange): boolean => {
   const loc = exchangeIsPostRedirectGet(m) ? exchangeNamesCreatedLocation(m) : null
@@ -430,6 +463,8 @@ export interface PrgBindingInput {
   readonly probeExchange: OracleExchangeLike
   readonly afterReadExchange?: OracleExchangeLike
   readonly transcript?: readonly OracleExchangeLike[]
+  /** DJ-WIRE-ANCHOR S3: the host mint ledger (a planted row's custody slot); absent = empty (no custody). */
+  readonly hostMintLedger?: readonly HostCanaryMintRecord[]
 }
 /** J-N1b: an owner non-JSON read after the probe echoes the mutation canary no owner-tenant exchange sent and no third principal saw. */
 const htmlReadbackHolds =
@@ -596,31 +631,16 @@ export function htmlSeedReadBinding(
   const anchors = ownerReads(mf, lineageAfter(graph, mf, raw), c).filter(
     r => sameSegments(r.segs, obj.segs) && before(r.f, pf),
   )
-  const p = ports(obj.id)
+  const p = ports(obj.id),
+    coll = obj.segs[obj.idx - 1] ?? null
+  const sighted = (f: FactExchange, sw: ReadonlySet<FactExchange>): boolean =>
+    collectionScopedForeignSighting(graph, mf, pf, swapSightKey(f, pf, obj.id), coll, sw)
   for (const { f } of anchors) {
     const sw = factPathSwap(graph.exchanges, f, pf, obj.id, 'read', p, mf)
-    if (
-      sw.kind === 'equivalent' &&
-      sw.idIdx === obj.idx &&
-      !foreignSighting(graph, mf, pf, swapSightKey(f, pf, obj.id), sw.witnesses)
-    )
+    if (sw.kind === 'equivalent' && sw.idIdx === obj.idx && !sighted(f, sw.witnesses))
       return { id: obj.id, holds: () => false, collection: false }
   }
   return null
-}
-/** Maximal `[A-Za-z0-9_-]` runs of `s` that are id-shaped ({@link isIdSegment}); a char walk, zero regexes. */
-function idTokens(s: string): string[] {
-  const out: string[] = []
-  let cur = ''
-  for (const ch of `${s} `) {
-    const lo = ch.toLowerCase()
-    if ((lo >= 'a' && lo <= 'z') || (ch >= '0' && ch <= '9') || ch === '_' || ch === '-') cur += ch
-    else {
-      if (isIdSegment(cur)) out.push(cur)
-      cur = ''
-    }
-  }
-  return out
 }
 /**
  * VOBM-2 id-less collection page (`tenancy_canary` read): the victim's canary row is listed on a server-rendered collection
