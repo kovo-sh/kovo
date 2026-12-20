@@ -7,8 +7,10 @@
  *     HTTP-date issues nothing (`pgt-aec3c0fcf8`: `Date: ... 2026` tied the probe's `"19 December 2026"`), while a
  *     non-grammatical value of those fields (a token, delay-seconds, a wrong weekday) and every other header (`Age`,
  *     `Content-Length`) stay issued;
- *  2. a plain (non-handle-shaped) word matches issuer response values only (`permissions` as a JSON key no longer
- *     ties a probe value), while a plain word in an issuer value and a handle-shaped JSON key stay issued.
+ *  2. P0 fix-forward (R4 issuer veto, `-5693945a29fe-fp`): a presented value of ANY lexical shape still ties issuer
+ *     JSON keys as well as values. A bearer code that fails `isHandleShaped` (digit-free, single-case, short) and is
+ *     served only as an issuer JSON object key may have been handed over, so it vetoes; the twin without the code
+ *     clears (non-vacuous).
  * Pure, sync, <1s.
  */
 import assert from 'node:assert/strict'
@@ -231,13 +233,35 @@ describe('W1.10 item 1: a strict RFC 9110 HTTP-date header issues nothing', () =
   })
 })
 
-describe('W1.10 item 2: a plain word matches issuer response values only', () => {
+describe('W1.10 item 2 (P0 fix-forward): a presented value ties issuer keys whatever its lexical shape', () => {
   const SCOPE = '{"scope":"permissions"}'
+  /** A bearer code `isHandleShaped` rejects (digit-free, single-case), served only as an issuer JSON object key. */
+  const CODE = 'qzxvkwmt'
 
-  it('r305-p0fv-inert-read-json-punctuation-plain-words-tp: a JSON key no longer ties a plain probe value', () => {
+  it('a non-handle-shaped bearer code served only as an issuer JSON key and redeemed by the prober vetoes', () => {
+    const served = issuer({}, `{"${CODE}":{"grant":"read"}}`)
     assert.equal(
-      kind(flow([anchor, issuer({}, '{"permissions":["read"]}'), probeSending(SCOPE)])),
+      cited(flow([anchor, served, carrier(`/api/shares/accept?code=${CODE}`), probe(4)])),
+      `issuer>carrier:query:code:${CODE}`,
+    )
+    // Clean twin: the issuer never serves the code; the same redemption is no issued handle.
+    assert.equal(
+      kind(
+        flow([
+          anchor,
+          issuer({}, '{"theme":"dark"}'),
+          carrier(`/api/shares/accept?code=${CODE}`),
+          probe(4),
+        ]),
+      ),
       'clear',
+    )
+  })
+
+  it('a plain probe value tied only by an issuer JSON key stays vetoed (fail closed)', () => {
+    assert.equal(
+      cited(flow([anchor, issuer({}, '{"permissions":["read"]}'), probeSending(SCOPE)])),
+      'issuer>probe:request_body:json:/scope:permissions',
     )
   })
 
@@ -258,43 +282,96 @@ describe('W1.10 item 2: a plain word matches issuer response values only', () =>
   })
 })
 
+interface PinExchange {
+  id: string
+  method: string
+  pathAndQuery: string
+  status: number
+  body: string
+  responseHeaders: Record<string, string>
+}
+
+/** One rejecting corpus pin's setup / settings / carrier / prb exchanges as cone hops. */
+function corpusPin(id: string) {
+  const pin = JSON.parse(
+    readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
+  ) as { expected: { confirmed: boolean }; covers: { files: string[] }; exchanges: PinExchange[] }
+  assert.equal(pin.expected.confirmed, false)
+  const ex = (x: string) => pin.exchanges.find(e => e.id === x)!
+  const wire = (x: string): Over => ({
+    method: ex(x).method,
+    pathAndQuery: ex(x).pathAndQuery,
+    status: ex(x).status,
+    responseHeaders: ex(x).responseHeaders,
+    responseBody: ex(x).body,
+  })
+  const run = (settings: Over) => [
+    victim('anchor', 1, { ...wire('setup'), requestHeaders: JSON_HEADERS, requestBody: '{}' }),
+    victim('settings', 2, { ...wire('settings'), ...settings }),
+    prober('carrier', 3, wire('carrier')),
+    prober('probe', 4, wire('prb')),
+  ]
+  const opts = { probedObjectIds: [JSON.parse(ex('setup').body).id as string] }
+  return { pin, ex, run, opts }
+}
+
+describe('P0 fix-forward parity pin r305-pgi-p0fv-handle-flow-key-only-code-5693945a29fe-fp on the cone', () => {
+  it('a key-only non-handle-shaped code the prober redeemed vetoes; the code-free settings body clears', () => {
+    const { pin, ex, run, opts } = corpusPin(
+      'r305-pgi-p0fv-handle-flow-key-only-code-5693945a29fe-fp',
+    )
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/handle-flow.ts'))
+    const code = new URL(ex('carrier').pathAndQuery, ORIGIN).searchParams.get('code')!
+    assert.deepEqual(Object.keys(JSON.parse(ex('settings').body)), [code])
+    assert.equal(cited(flow(run({}), opts)), `settings>carrier:query:code:${code}`)
+    assert.equal(kind(flow(run({ responseBody: '{"theme":"dark"}' }), opts)), 'clear')
+  })
+})
+
+describe('R3-05 review pin r305-pgi-w110-handle-flow-nested-key-body-code-fp on the cone', () => {
+  it('a short code served only as a nested issuer key and redeemed in a JSON body vetoes; the twin clears', () => {
+    const { pin, ex, opts } = corpusPin('r305-pgi-w110-handle-flow-nested-key-body-code-fp')
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/handle-flow.ts'))
+    const sent = (pin.exchanges.find(e => e.id === 'carrier') as { requestJson?: { code: string } })
+      .requestJson!
+    const run = (settingsBody: string) => [
+      victim('anchor', 1, {
+        method: 'POST',
+        pathAndQuery: ex('setup').pathAndQuery,
+        status: 201,
+        requestHeaders: JSON_HEADERS,
+        requestBody: '{}',
+        responseBody: ex('setup').body,
+      }),
+      victim('settings', 2, {
+        pathAndQuery: ex('settings').pathAndQuery,
+        responseBody: settingsBody,
+      }),
+      prober('carrier', 3, {
+        method: ex('carrier').method,
+        pathAndQuery: ex('carrier').pathAndQuery,
+        requestHeaders: JSON_HEADERS,
+        requestBody: JSON.stringify(sent),
+        responseBody: ex('carrier').body,
+      }),
+      prober('probe', 4, { pathAndQuery: ex('prb').pathAndQuery, responseBody: ex('prb').body }),
+    ]
+    assert.ok(ex('settings').body.includes(`"${sent.code}":`))
+    assert.equal(
+      cited(flow(run(ex('settings').body), opts)),
+      `settings>carrier:request_body:json:/code:${sent.code}`,
+    )
+    assert.equal(kind(flow(run('{"prefs":{"theme":"dark"}}'), opts)), 'clear')
+  })
+})
+
 describe('W1.10 R3-05 parity pin r305-pgi-w110-handle-flow-fp on the cone', () => {
   it('a non-date Expires token the prober redeemed vetoes; the Date stamp alone issues nothing', () => {
-    const id = 'r305-pgi-w110-handle-flow-fp'
-    const pin = JSON.parse(
-      readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'),
-    ) as {
-      expected: { confirmed: boolean }
-      covers: { files: string[] }
-      exchanges: {
-        id: string
-        method: string
-        pathAndQuery: string
-        status: number
-        body: string
-        responseHeaders: Record<string, string>
-      }[]
-    }
-    assert.equal(pin.expected.confirmed, false)
+    const { pin, ex, run: runWith, opts } = corpusPin('r305-pgi-w110-handle-flow-fp')
     assert.ok(pin.covers.files.includes('src/server/kernel/causal/handle-flow-issuer-args.ts'))
-    const ex = (x: string) => pin.exchanges.find(e => e.id === x)!
-    const wire = (x: string): Over => ({
-      method: ex(x).method,
-      pathAndQuery: ex(x).pathAndQuery,
-      status: ex(x).status,
-      responseHeaders: ex(x).responseHeaders,
-      responseBody: ex(x).body,
-    })
-    const docId = JSON.parse(ex('setup').body).id as string
     const token = new URL(ex('carrier').pathAndQuery, ORIGIN).searchParams.get('token')!
     assert.equal(ex('settings').responseHeaders.expires, token)
-    const run = (headers: Record<string, string>) => [
-      victim('anchor', 1, { ...wire('setup'), requestHeaders: JSON_HEADERS, requestBody: '{}' }),
-      victim('settings', 2, { ...wire('settings'), responseHeaders: headers }),
-      prober('carrier', 3, wire('carrier')),
-      prober('probe', 4, wire('prb')),
-    ]
-    const opts = { probedObjectIds: [docId] }
+    const run = (headers: Record<string, string>) => runWith({ responseHeaders: headers })
     const served = ex('settings').responseHeaders
     assert.equal(cited(flow(run(served), opts)), `settings>carrier:query:token:${token}`)
     // Clean twin: drop the token-carrying `Expires`; the strict `Date` stamp left issues nothing the prober presented.
