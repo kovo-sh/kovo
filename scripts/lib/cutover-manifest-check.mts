@@ -326,7 +326,9 @@ export function parseDeliverableCheck(text: string): DeliverableParse {
 }
 
 /** A caller rule as the brief JSON carries it (`callerGlob` optional; distributes over the union). */
-type WireCallerRule<R> = R extends CallerRule ? Omit<R, 'callerGlob'> & { callerGlob?: string } : never
+type WireCallerRule<R> = R extends CallerRule
+  ? Omit<R, 'callerGlob'> & { callerGlob?: string }
+  : never
 
 /** Validate + normalize a parsed manifest JSON value (`line` = the brief line it came from; 0 for --manifest-b64). */
 export function manifestFromValue(value: unknown, line: number): DeliverableParse {
@@ -337,11 +339,10 @@ export function manifestFromValue(value: unknown, line: number): DeliverablePars
     must_not_exist?: MustNotExistRule[]
     exit_commands?: Record<string, unknown>[]
   }
-  const mustExist = (v.must_exist ?? []).map(
-    (r): ManifestMustExistRule =>
-      r.kind === 'production_caller' || r.kind === 'member_caller'
-        ? { ...r, callerGlob: r.callerGlob ?? DEFAULT_PRODUCTION_CALLER_GLOB }
-        : r,
+  const mustExist = (v.must_exist ?? []).map((r): ManifestMustExistRule =>
+    r.kind === 'production_caller' || r.kind === 'member_caller'
+      ? { ...r, callerGlob: r.callerGlob ?? DEFAULT_PRODUCTION_CALLER_GLOB }
+      : r,
   )
   return {
     kind: 'present',
@@ -685,7 +686,8 @@ let tsContext: { readonly api: TsApi; readonly unwrap: Unwrap } | null = null
 function loadTs(): { readonly api: TsApi; readonly unwrap: Unwrap } {
   if (tsContext === null) {
     const require = createRequire(import.meta.url)
-    const peel = require('./ts-unwrap-expression.mts') as typeof import('./ts-unwrap-expression.mts')
+    const peel =
+      require('./ts-unwrap-expression.mts') as typeof import('./ts-unwrap-expression.mts')
     tsContext = { api: require('typescript-v6') as TsApi, unwrap: peel.unwrapExpression }
   }
   return tsContext
@@ -785,10 +787,14 @@ function callerDeclarationProblem(
   rule: CallerRule,
 ): string | null {
   if (rule.kind === 'production_caller')
-    return exportedNames(api, sf).has(rule.export) ? null : `${rule.file} does not export ${rule.export}`
+    return exportedNames(api, sf).has(rule.export)
+      ? null
+      : `${rule.file} does not export ${rule.export}`
   const c = findContainer(api, unwrap, sf, rule.container)
   if (!c) return `container ${rule.container} not found in ${rule.file}`
-  return c.names.has(rule.name) ? null : `${rule.container}.${rule.name} not declared in ${rule.file}`
+  return c.names.has(rule.name)
+    ? null
+    : `${rule.container}.${rule.name} not declared in ${rule.file}`
 }
 
 /** The rule's declaration holds and >= 1 non-test `callerGlob` file references it; else DELIVERABLE_MISSING. */
@@ -881,11 +887,16 @@ function mustNotExistFailure(
       `${anchor.why} (assert whole-file deletion with kind "file")`,
     )
   const c = findContainer(api, unwrap, anchor.sf, rule.container)
-  if (!c) return failure('DELIVERABLE_ANCHOR_MISSING', rule, `container ${rule.container} not found`)
+  if (!c)
+    return failure('DELIVERABLE_ANCHOR_MISSING', rule, `container ${rule.container} not found`)
   if (rule.kind === 'member' && c.names.has(rule.name))
     return failure('DELIVERABLE_NOT_DELETED', rule, 'member declared')
   if (rule.kind === 'call_signature' && c.callSignatures > 0)
-    return failure('DELIVERABLE_NOT_DELETED', rule, `${c.callSignatures} call signature(s) declared`)
+    return failure(
+      'DELIVERABLE_NOT_DELETED',
+      rule,
+      `${c.callSignatures} call signature(s) declared`,
+    )
   return null
 }
 

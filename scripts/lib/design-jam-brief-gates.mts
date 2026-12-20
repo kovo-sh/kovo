@@ -427,7 +427,10 @@ function fpRedTeamPresent(lines: readonly BriefLine[]): boolean {
 
 /** A list item / table row carrying words beyond its markup, not a bare placeholder (`TBD`, `TODO`, `N/A`). */
 function isConcreteItem(text: string): boolean {
-  const body = text.replace(LIST_ITEM, '').replace(/[|`*_]/g, ' ').trim()
+  const body = text
+    .replace(LIST_ITEM, '')
+    .replace(/[|`*_]/g, ' ')
+    .trim()
   return /[A-Za-z]{3,}/.test(body) && !/^(?:TBD|TODO|N\/?A|None)\b/i.test(body)
 }
 

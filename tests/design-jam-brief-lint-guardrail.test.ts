@@ -15,10 +15,10 @@ import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import {
-  evaluateDeliverableCheck,
-  parseDeliverableCheck,
-} from '../scripts/lib/cutover-manifest-check.mts'
+type DeliverableCheckModule = typeof import('../scripts/lib/cutover-manifest-check.mts')
+const { evaluateDeliverableCheck, parseDeliverableCheck } = (await import(
+  new URL('../scripts/lib/cutover-manifest-check.mts', import.meta.url).href
+)) as DeliverableCheckModule
 
 type Finding = { id: string }
 const { lintDispatchJobs, lintWorkerBrief } = (await import(
@@ -198,7 +198,8 @@ describe('Deliverable Check member_caller rule (TypeScript AST member access)', 
       'src/use.ts':
         "import type { Port } from './port.ts'\nexport const run = (p: Port) => p.mint()\n" +
         'export const write = (p: Port) => {\n  p.zap = 1\n}\n',
-      'tests/port.test.ts': "import type { Port } from '../src/port.ts'\nexport const t = (p: Port) => p.other()\n",
+      'tests/port.test.ts':
+        "import type { Port } from '../src/port.ts'\nexport const t = (p: Port) => p.other()\n",
     })
   const rule = (name: string, extra: Record<string, unknown> = {}) => ({
     kind: 'member_caller',
@@ -222,12 +223,23 @@ describe('Deliverable Check member_caller rule (TypeScript AST member access)', 
     const dir = tree()
     const [other] = await evalRules(dir, [rule('other')])
     assert.equal(other?.code, 'DELIVERABLE_MISSING')
-    assert.match(other!.detail, /no production caller: 0 of 1 non-test src\/\*\*\/\*\.ts files read member Port\.other/)
+    assert.match(
+      other!.detail,
+      /no production caller: 0 of 1 non-test src\/\*\*\/\*\.ts files read member Port\.other/,
+    )
     const failures = await evalRules(dir, [rule('zap'), rule('gone')])
-    assert.match(failures[0]!.detail, /no production caller/, 'an assignment target is a write, not a caller')
+    assert.match(
+      failures[0]!.detail,
+      /no production caller/,
+      'an assignment target is a write, not a caller',
+    )
     assert.match(failures[1]!.detail, /Port\.gone not declared in src\/port\.ts/)
     const wide = await evalRules(dir, [rule('other', { callerGlob: '{src,tests}/**/*.ts' })])
-    assert.match(wide[0]!.detail, /only test callers: tests\/port\.test\.ts:2/, 'a widened glob never admits tests')
+    assert.match(
+      wide[0]!.detail,
+      /only test callers: tests\/port\.test\.ts:2/,
+      'a widened glob never admits tests',
+    )
   })
 
   it('validates the schema: exact keys, identifier names, callerGlob optional', () => {
@@ -247,22 +259,40 @@ describe('Deliverable Check member_caller rule (TypeScript AST member access)', 
 describe('DJ_PRODUCTION_CALLER_MISSING', () => {
   const exp = { kind: 'export', file: 'src/widget.ts', name: 'mintWidget' }
   const mem = { kind: 'member', file: 'src/port.ts', container: 'Port', name: 'mint' }
-  const jam = (rules: unknown[], extra = '') => codes(brief({ manifest: { must_exist: rules }, extra }))
+  const jam = (rules: unknown[], extra = '') =>
+    codes(brief({ manifest: { must_exist: rules }, extra }))
 
   it('rejects a src/ export or member without a paired caller rule', () => {
     assert.deepEqual(jam([exp]), ['DJ_PRODUCTION_CALLER_MISSING'])
     assert.deepEqual(jam([mem]), ['DJ_PRODUCTION_CALLER_MISSING'])
-    const wrongPair = { kind: 'member_caller', file: 'src/port.ts', container: 'Port', name: 'other' }
+    const wrongPair = {
+      kind: 'member_caller',
+      file: 'src/port.ts',
+      container: 'Port',
+      name: 'other',
+    }
     assert.deepEqual(jam([mem, wrongPair]), ['DJ_PRODUCTION_CALLER_MISSING'])
   })
 
   it('accepts a paired production_caller / member_caller rule or a non-runtime justification', () => {
-    assert.deepEqual(jam([exp, { kind: 'production_caller', file: exp.file, export: exp.name }]), [])
+    assert.deepEqual(
+      jam([exp, { kind: 'production_caller', file: exp.file, export: exp.name }]),
+      [],
+    )
     assert.deepEqual(jam([mem, { ...mem, kind: 'member_caller' }]), [])
-    assert.deepEqual(jam([exp], '`mintWidget`: non-runtime — type-only export read by declaration emit'), [])
-    assert.deepEqual(jam([exp], '`otherSymbol`: non-runtime — unrelated'), ['DJ_PRODUCTION_CALLER_MISSING'])
+    assert.deepEqual(
+      jam([exp], '`mintWidget`: non-runtime — type-only export read by declaration emit'),
+      [],
+    )
+    assert.deepEqual(jam([exp], '`otherSymbol`: non-runtime — unrelated'), [
+      'DJ_PRODUCTION_CALLER_MISSING',
+    ])
     assert.deepEqual(jam([exp], '`mintWidget`: non-runtime'), ['DJ_PRODUCTION_CALLER_MISSING'])
-    assert.deepEqual(jam([{ ...exp, file: 'scripts/lib/widget.mts' }]), [], 'non-src exports are out of scope')
+    assert.deepEqual(
+      jam([{ ...exp, file: 'scripts/lib/widget.mts' }]),
+      [],
+      'non-src exports are out of scope',
+    )
   })
 })
 
@@ -278,7 +308,10 @@ describe('DELIVERABLE_VACUOUS_ON_BASE inside lintDispatchJobs (whole manifest)',
   const old = { kind: 'file', path: 'src/widget-old.ts' }
 
   it('fails a manifest whose must_exist AND non-empty must_not_exist already hold on base', () => {
-    const r = dispatch({ must_exist: [old], must_not_exist: [{ kind: 'file', path: 'src/gone.ts' }] }, base)
+    const r = dispatch(
+      { must_exist: [old], must_not_exist: [{ kind: 'file', path: 'src/gone.ts' }] },
+      base,
+    )
     assert.deepEqual(r, { ok: false, ids: ['DELIVERABLE_VACUOUS_ON_BASE'] })
   })
 
@@ -288,7 +321,10 @@ describe('DELIVERABLE_VACUOUS_ON_BASE inside lintDispatchJobs (whole manifest)',
     const add = dispatch({ must_exist: [{ kind: 'file', path: 'src/widget-new.ts' }] }, base)
     assert.deepEqual(add, { ok: true, ids: [] })
     const cmd = { id: 'pin', cmd: ['node', '--test', 'tests/widget.test.ts'] }
-    assert.deepEqual(dispatch({ must_exist: [old], exit_commands: [cmd] }, base), { ok: true, ids: [] })
+    assert.deepEqual(dispatch({ must_exist: [old], exit_commands: [cmd] }, base), {
+      ok: true,
+      ids: [],
+    })
   })
 
   it('defaults repoRoot to this checkout', () => {
@@ -300,10 +336,13 @@ describe('DELIVERABLE_VACUOUS_ON_BASE inside lintDispatchJobs (whole manifest)',
 
 describe('DJ_FP_REDTEAM_MISSING on kernel-manifest leases', () => {
   const kernel = (
-    JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8')) as { files: string[] }
+    JSON.parse(readFileSync(join(REPO_ROOT, 'scripts/kernel-manifest.json'), 'utf8')) as {
+      files: string[]
+    }
   ).files[0]!
   const lease = (path: string) => `## File Lease\n- \`${path}\`\n- \`tests/widget.test.ts\``
-  const redTeam = (...items: string[]) => `## Pre-Code FP Red-Team\n${items.map(i => `- ${i}`).join('\n')}`
+  const redTeam = (...items: string[]) =>
+    `## Pre-Code FP Red-Team\n${items.map(i => `- ${i}`).join('\n')}`
   const TWO = [
     'clean twin with an owner-scoped filter on the same route seals the verdict: expect no finding',
     'principal_b canary echoed only in an error body must not bypass the identity seal',
@@ -337,11 +376,14 @@ describe('DJ_FP_REDTEAM_MISSING on kernel-manifest leases', () => {
 describe('LEASE_REGENERATED_BASELINE on worker leases', () => {
   const plain = (lease: string, extra = '') =>
     `# Stream: bl-burndown\n\n## Goal\nshrink it\n\n## File Lease\n- \`src/app/a.ts\`\n- \`${lease}\`\n${extra}`
-  const ids = (text: string, stream = '') => lintWorkerBrief(text, { stream }).findings.map(f => f.id)
+  const ids = (text: string, stream = '') =>
+    lintWorkerBrief(text, { stream }).findings.map(f => f.id)
 
   it('rejects either merge-regenerated baseline in a lease, unwaivably at dispatch', () => {
     assert.deepEqual(ids(plain('scripts/unwired-baseline.json')), ['LEASE_REGENERATED_BASELINE'])
-    assert.deepEqual(ids(plain('scripts/bl-heuristic-baseline.json')), ['LEASE_REGENERATED_BASELINE'])
+    assert.deepEqual(ids(plain('scripts/bl-heuristic-baseline.json')), [
+      'LEASE_REGENERATED_BASELINE',
+    ])
     const r = lintDispatchJobs([{ stream: 'bl-burndown', promptFile: 'b.md' }], {
       allowAll: true,
       readFile: () => plain('./scripts/unwired-baseline.json'),
@@ -351,13 +393,19 @@ describe('LEASE_REGENERATED_BASELINE on worker leases', () => {
 
   it('admits an explicit ratchet/baseline stream and prose mentions outside the lease', () => {
     assert.deepEqual(ids(plain('scripts/unwired-baseline.json'), 'unwired-baseline-ratchet'), [])
-    const marked = plain('scripts/unwired-baseline.json', '\nRatchet stream: daily shrink of the unwired baseline\n')
+    const marked = plain(
+      'scripts/unwired-baseline.json',
+      '\nRatchet stream: daily shrink of the unwired baseline\n',
+    )
     assert.deepEqual(ids(marked), [])
     const r = lintDispatchJobs([{ stream: 'bl-baseline-regen', promptFile: 'b.md' }], {
       readFile: () => plain('scripts/bl-heuristic-baseline.json'),
     })
     assert.equal(r.jobs[0]?.status, 'pass')
-    const prose = plain('src/app/b.ts', '\n## Notes\nDo NOT edit `scripts/bl-heuristic-baseline.json`.\n')
+    const prose = plain(
+      'src/app/b.ts',
+      '\n## Notes\nDo NOT edit `scripts/bl-heuristic-baseline.json`.\n',
+    )
     assert.deepEqual(ids(prose), [])
   })
 })

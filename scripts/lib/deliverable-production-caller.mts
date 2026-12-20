@@ -48,7 +48,6 @@ function propName(api: TsApi, name: ts.PropertyName | ts.BindingName | undefined
   return null
 }
 
-
 /** Type-literal members reachable from a type node (literal, intersection, parenthesized). */
 function typeMembers(api: TsApi, t: ts.TypeNode): ts.TypeElement[] {
   if (api.isTypeLiteralNode(t)) return [...t.members]
