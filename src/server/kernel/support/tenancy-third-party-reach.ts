@@ -371,8 +371,10 @@ const shortItemId = (s: string): boolean =>
  * inert read of one grant OBJECT RECORD (`GET /api/v1/roles/1 -> 200`): no declared grant; a plain REST `GET` / `HEAD`
  * (no verb override) with no query and no body on a canonical target; no open grant / action verb; the positive
  * grant-object route shape (`grantObjectReadShape`: the probe's mount prefix, then only whole grant collection segments
- * with whole decimal ids) ending in an item id, every id a canonical short decimal; an inert integer `2xx` (no session,
- * credential or redirect header); and no handed-over value (`handsOverValue`). A safe read mutates no grant, and an
+ * with whole decimal ids), every id a canonical short decimal; a route ending in an item id, or an owner-tenant nested
+ * read (`/roles/4/permissions`) with a complete unique JSON response whose decimal ids are no proof- or prober-side value
+ * (`nestedReadLinked`); an inert integer `2xx` (no session, credential or redirect header); and no handed-over value
+ * (`handsOverValue`). A safe read mutates no grant, and an
  * enumerable id redeems no capability, so it cannot have authorized the prober. Anything else keeps the veto path.
  */
 export function inertGrantObjectRead(
@@ -398,10 +400,37 @@ export function inertGrantObjectRead(
       .every(s => CANON_SEG_RE.test(s)) &&
     ![g.path, f.pathAndQuery, f.opId].some(p => safeReadGrantVerb(f, p)) &&
     [g.path, f.pathAndQuery].every(p => grantObjectReadShape(f, p, ctx.probe.path)) &&
-    shortItemId(segs.at(-1) ?? '') &&
     segs.every(s => !allDigits(s) || shortItemId(s)) &&
     inertSuccess(f) &&
-    !handsOverValue(g, f, ctx)
+    !handsOverValue(g, f, ctx) &&
+    (shortItemId(segs.at(-1) ?? '') || !nestedReadLinked(g, f, ctx))
+  )
+}
+
+/**
+ * FIX-NESTED-GRANT-OBJECT-READ: a nested grant-object read (`GET /api/v1/roles/4/permissions`, the route ends in a
+ * collection segment) stays linked to the proof unless ALL hold: a foreign prober; an attributed owner-tenant reader that
+ * is not the prober's own principal (a third tenant or an anonymous reader keeps the M5 `thirdPartyReachOf` path and its
+ * full-run relatedness); a complete, uniquely-keyed JSON response (a token may hide past a cut); and no decimal segment
+ * of the route (`4`; mount segments included) that is a proof-side or prober-side value: a read
+ * naming the prober's own id (`/roles/7/permissions` after the prober's `/me -> {"id": 7}`) keeps the veto. A truncated
+ * side links everything (fail closed).
+ */
+function nestedReadLinked(g: OracleExchangeLike, f: FactExchange, ctx: ScopeCtx): boolean {
+  const owner = normStr(ctx.owner)
+  if (
+    !ctx.proberForeign ||
+    owner.length === 0 ||
+    normStr(g.actorTenant) !== owner ||
+    normStr(g.actorPersona).length === 0 ||
+    isAnonExchange(g) ||
+    proberOwnOf(ctx.probe)(g) ||
+    completeUniqueJson(g, f, ctx.cv) === null
+  )
+    return true
+  // An owner-tenant non-prober reader is never prober-like, so `ctx.proberSide` never holds `g`'s own ids.
+  return segsOf(g.path).some(
+    s => allDigits(s) && (linked(ctx.proofSide, s) || linked(ctx.proberSide, s)),
   )
 }
 

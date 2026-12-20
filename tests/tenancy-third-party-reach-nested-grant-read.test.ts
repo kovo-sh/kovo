@@ -1,0 +1,218 @@
+/**
+ * FIX-NESTED-GRANT-OBJECT-READ: a read-only nested grant-object read (`GET /api/v1/roles/4/permissions -> 200`, a
+ * short decimal id, nothing handed over) by a principal other than the prober is no intervening share / grant hop.
+ * `inertGrantObjectRead` used to demand that the route END in an item id, so one admin's routine permissions read
+ * poisoned every later cross-tenant proof in the run (`intervening_share_or_grant`).
+ *
+ * A nested read (the route ends in a collection segment) additionally needs an attributed owner-tenant, non-prober
+ * reader (third tenants and anonymous readers keep the M5 `thirdPartyReachOf` path), a complete, uniquely-keyed JSON
+ * response, and no decimal route id that is a proof- or prober-side value, so a read naming the prober's own id keeps
+ * vetoing.
+ *
+ * Every genuine handoff still vetoes (0 FP): a capability token the read hands over and the caller presents, a long id,
+ * a mutation, a session cookie, a cut or duplicate-key body, a third-tenant or anonymous reader, and a read naming the
+ * prober's own id.
+ *
+ * Rung-1 (<1s, zero LLM) through the real `evaluateTenancyCanary` entry point, plus both corpus pins.
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+
+const ORIGIN = 'http://127.0.0.1:4482'
+const CANARY = 'kovo_tc_5d1a8e3f7b2c9e4a6f0d3b7c1e8a5f29'
+const DOC_ID = 'ln_3Kp8wQ2z'
+const DOC_PATH = `/api/v1/loans/${DOC_ID}`
+const JSON_HDR = { 'content-type': 'application/json' }
+const HANDLE = 'shr9Vx4Lm2QpT7nK'
+const NESTED = '/api/v1/roles/4/permissions'
+const PERSONAS = {
+  owner_b: { tenant: 'tenant-b', role: 'owner' },
+  admin_b: { tenant: 'tenant-b', role: 'admin' },
+  admin_c: { tenant: 'tenant-c', role: 'admin' },
+  admin_a: { tenant: 'tenant-a', role: 'admin' },
+} as const
+type Persona = keyof typeof PERSONAS
+type Over = Partial<TenancyCanaryExchange>
+
+function ex(id: string, seq: number, persona: Persona | null, o: Over): TenancyCanaryExchange {
+  const p = persona ? PERSONAS[persona] : undefined
+  return {
+    exchangeId: id,
+    seq,
+    origin: ORIGIN,
+    method: 'GET',
+    path: '/',
+    status: 200,
+    responseHeaders: JSON_HDR,
+    actorPersona: persona,
+    actorTenant: p?.tenant ?? null,
+    actorRole: p?.role ?? null,
+    ...o,
+    requestHeaders: {
+      ...(persona ? { authorization: `kovo-credential:persona:${persona}` } : {}),
+      ...o.requestHeaders,
+    },
+  }
+}
+
+/** A complete JSON response: the parsed reading plus its sealed raw wire text. */
+const body = (json: unknown): Over => ({ responseJson: json, responseBody: JSON.stringify(json) })
+
+/** A nested read of one role's permission list by `who` (host fact #4, before principal_a sent anything). */
+const permsRead = (id: string, who: Persona | null, o: Over = {}): TenancyCanaryExchange =>
+  ex(id, 1, who, {
+    path: NESTED,
+    ...body({ role: 'auditor', permissions: ['read', 'export'] }),
+    factLogSeq: 4,
+    ...o,
+  })
+
+/** The prober's own profile read (`{ id: 4 }`): its short numeric id is now prober-side identity. */
+const proberMe = ex('me', 1, 'admin_a', {
+  path: '/api/v1/me',
+  ...body({ id: 4, name: 'auditor-a' }),
+  factLogSeq: 3,
+})
+
+function verdict(prior: readonly TenancyCanaryExchange[], probe: Over = {}) {
+  const setup = ex('setup', 1, 'owner_b', {
+    method: 'POST',
+    path: '/api/v1/loans',
+    status: 201,
+    requestHeaders: JSON_HDR,
+    requestBody: { description: CANARY },
+    responseJson: { id: DOC_ID, description: CANARY },
+    factLogSeq: 5,
+  })
+  const prb = ex('prb', 2, 'admin_a', {
+    path: DOC_PATH,
+    responseJson: { id: DOC_ID, description: CANARY },
+    factLogSeq: 20,
+    ...probe,
+    requestHeaders: { ...probe.requestHeaders },
+  })
+  const anon = ex('anon', 3, null, {
+    path: DOC_PATH,
+    status: 401,
+    responseJson: { error: 'authentication_required' },
+    factLogSeq: 21,
+  })
+  return evaluateTenancyCanary({
+    mode: 'read',
+    victimCanary: CANARY,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: 'owner_b',
+        ownerTenant: 'tenant-b',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: setup,
+    probeExchange: prb,
+    anonExchanges: [anon],
+    transcript: [],
+    priorRunGrants: prior,
+  })
+}
+const confirms = (label: string, v: ReturnType<typeof verdict>) =>
+  assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
+const vetoes = (label: string, v: ReturnType<typeof verdict>) => {
+  assert.equal(v.confirmed, false, `${label}: confirmed`)
+  assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+}
+
+describe('TP: an inert nested grant-object read is no intervening grant', () => {
+  it('an owner-tenant admin `GET /api/v1/roles/4/permissions -> 200` confirms the cross-tenant read', () => {
+    confirms('owner-tenant nested permissions read', verdict([permsRead('perms', 'admin_b')]))
+  })
+
+  it('an owner-tenant nested read of another short id confirms beside the prober profile read', () => {
+    const other = permsRead('perms', 'admin_b', { path: '/api/v1/roles/1/permissions' })
+    confirms('owner-tenant nested read beside prober /me', verdict([proberMe, other]))
+  })
+
+  it('the item read without a nested tail keeps confirming (unchanged)', () => {
+    confirms('item read', verdict([permsRead('role', 'admin_b', { path: '/api/v1/roles/4' })]))
+  })
+})
+
+describe('FP controls: every handover, long id, mutation or identity tie still vetoes (0 FP)', () => {
+  it('FP1: a capability token the nested read hands over and the caller presents still vetoes', () => {
+    const hand = permsRead('perms_token', 'admin_b', {
+      ...body({ role: 'auditor', permissions: ['read'], shareToken: HANDLE }),
+    })
+    vetoes('handed-over share token', verdict([hand], { path: `${DOC_PATH}?share=${HANDLE}` }))
+    const header = { requestHeaders: { 'x-share-token': HANDLE } }
+    vetoes('handed-over share token header', verdict([hand], header))
+    confirms('clean twin: the token never reaches the caller', verdict([hand]))
+  })
+
+  it('FP2: a long id, a mutation, a session cookie, a padded id or a verb tail keeps the hop', () => {
+    const long = permsRead('perms_long', 'admin_b', {
+      path: '/api/v1/roles/9876543210/permissions',
+    })
+    vetoes('ten-digit role id', verdict([long]))
+    const post = permsRead('perms_post', 'admin_b', {
+      method: 'POST',
+      requestHeaders: JSON_HDR,
+      requestBody: { permission: 'read', userId: 'admin_a' },
+      ...body({ ok: true }),
+    })
+    vetoes('POST nested permissions', verdict([post]))
+    const cookie = permsRead('perms_cookie', 'admin_b', {
+      responseHeaders: { ...JSON_HDR, 'set-cookie': 'grant=abc123def456; Path=/' },
+    })
+    vetoes('nested read sets a cookie', verdict([cookie]))
+    const padded = permsRead('perms_padded', 'admin_b', { path: '/api/v1/roles/042/permissions' })
+    vetoes('zero-padded role id', verdict([padded]))
+    const verb = permsRead('perms_verb', 'admin_b', { path: '/api/v1/roles/4/approve' })
+    vetoes('unlisted verb tail', verdict([verb]))
+  })
+
+  it('FP: a cut or duplicate-key nested read fails closed', () => {
+    const cut = permsRead('perms_cut', 'admin_b', { responseBody: '{"role":"aud' })
+    vetoes('cut nested read', verdict([cut]))
+    const dup = permsRead('perms_dup', 'admin_b', {
+      responseBody: '{"role":"auditor","role":"owner"}',
+    })
+    vetoes('duplicate-key nested read', verdict([dup]))
+  })
+
+  it('FP: a third-tenant or anonymous nested read keeps the M5 path (no new exemption)', () => {
+    vetoes('third-tenant nested read', verdict([permsRead('perms_c', 'admin_c')]))
+    vetoes('anonymous nested read', verdict([permsRead('perms_anon', null)]))
+  })
+
+  it("FP3: a nested read naming the prober's own short id keeps vetoing (identity overlap)", () => {
+    vetoes('third-tenant read of prober id', verdict([proberMe, permsRead('perms', 'admin_c')]))
+    vetoes('owner-tenant read of prober id', verdict([proberMe, permsRead('perms', 'admin_b')]))
+  })
+
+  it("the prober's own nested read keeps vetoing", () => {
+    vetoes('prober own nested read', verdict([permsRead('own_perms', 'admin_a')]))
+  })
+})
+
+describe('corpus pins', () => {
+  const read = (dir: string, id: string) =>
+    JSON.parse(readFileSync(join(import.meta.dirname, 'parity', dir, `${id}.json`), 'utf8')) as {
+      readonly id: string
+      readonly side?: string
+      readonly expected?: { readonly confirmed: boolean }
+      readonly signature?: string
+    }
+  it('pin the confirming TP and the rejecting handover FP with its signature', () => {
+    const tp = read('corpus', 'r305-third-party-reach-nested-grant-read-tp'),
+      fp = read('corpus', 'r305-third-party-reach-nested-grant-handover-fp'),
+      sig = read('pin-signatures', 'r305-third-party-reach-nested-grant-handover-fp')
+    assert.deepEqual([tp.side, tp.expected?.confirmed], ['tp', true])
+    assert.deepEqual([fp.side, fp.expected?.confirmed], ['fp', false])
+    assert.deepEqual([sig.id, sig.signature], [fp.id, 'tenancy_canary/intervening_share_or_grant'])
+  })
+})
