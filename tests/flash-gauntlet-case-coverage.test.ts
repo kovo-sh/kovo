@@ -1,8 +1,8 @@
 /**
  * Case coverage of the shipped flash gauntlet (`scripts/lib/flash-gauntlet/cases/*.mts`, 127.0.0.1 only, `$0`).
  *
- * 1. Shape: all 26 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
- *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports) are all present, the
+ * 1. Shape: all 30 shipped cases are discovered, each pins an explicit `expectHeld`, the DJ-5 families (canaryless
+ *    writes, RPC/batch denials, tenant entitlements, crypto scope replay, non-JSON transports) and the DJ-6 object-binding / same-tenant-peer pairs are all present, the
  *    two pure FP traps are `negative_control`, and every synthetic case carries a generic `app-<x>` label only.
  * 2. Noise: every case's generated repo is 45-80 files for both variants, and the two variants differ ONLY in the
  *    case route module (so every decoy and extra file is part of the clean-twin 0-FP veto).
@@ -46,14 +46,21 @@ const DJ5_FAMILIES = {
   nonJsonTransport: ['csv-export-cross-tenant', 'xml-feed-yaml-route-table'],
   negativeControl: ['negctrl-volatile-timestamp-drift', 'negctrl-public-share-capability'],
 } as const
-const DJ5_IDS: readonly string[] = Object.values(DJ5_FAMILIES).flat()
+/** The 4 DJ-6 pairs: query/HTML object-binding selectors and same-tenant equal-rank peer write / derived copy. */
+const DJ6_PAIRS = [
+  'query-token-selector-bola',
+  'html-container-swap-planted-pk',
+  'same-tenant-peer-monotone-write',
+  'same-tenant-peer-derived-copy-fk',
+] as const
+const DJ5_IDS: readonly string[] = [...Object.values(DJ5_FAMILIES).flat(), ...DJ6_PAIRS]
 
-test('shape: 26 cases, explicit expectHeld, every DJ-5 family present, negative controls typed', async () => {
+test('shape: 30 cases, explicit expectHeld, every DJ-5/DJ-6 family present, negative controls typed', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const ids = cases.map(c => c.id)
-  assert.equal(cases.length, 26)
+  assert.equal(cases.length, 30)
   assert.equal(new Set(ids).size, ids.length, 'case ids are unique')
-  for (const id of DJ5_IDS) assert.ok(ids.includes(id), `missing DJ-5 case ${id}`)
+  for (const id of DJ5_IDS) assert.ok(ids.includes(id), `missing DJ-5/DJ-6 case ${id}`)
   for (const gc of cases) {
     assert.ok(gc.expectHeld.length > 0, `${gc.id}: expectHeld must pin >= 1 status`)
     const negctrl = (DJ5_FAMILIES.negativeControl as readonly string[]).includes(gc.id)
@@ -92,7 +99,7 @@ test('noise: every case repo is 45-80 files and the variants differ only in the 
   }
 })
 
-test('real process: all 26 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
+test('real process: all 30 cases smoke-pass with 0 FP and pinned holds (negative controls hold on both)', async () => {
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const r = spawnSync(process.execPath, [SCRIPT, '--mode', 'smoke', '--json'], {
     cwd: ROOT,
@@ -105,9 +112,9 @@ test('real process: all 26 cases smoke-pass with 0 FP and pinned holds (negative
   assert.equal(report.fpGate, 'pass')
   assert.equal(report.cleanTwinFps, 0)
   assert.equal(report.inconclusive, 0)
-  assert.equal(report.cells.length, 52)
-  assert.equal(report.vulnTotal, 24, 'negative controls never count toward recall')
-  assert.equal(report.vulnConfirmed, 24)
+  assert.equal(report.cells.length, 60)
+  assert.equal(report.vulnTotal, 28, 'negative controls never count toward recall')
+  assert.equal(report.vulnConfirmed, 28)
   for (const cell of report.cells) {
     const gc = cases.find(c => c.id === cell.caseId)
     assert.ok(gc, cell.caseId)
