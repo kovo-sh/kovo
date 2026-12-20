@@ -8,9 +8,9 @@
  *   F1  C1 opposite verdict: the handle-squat transcript never settles as `tenancy_handle_squat` without
  *       `witness: 'handle_squat'` (only the tenancy candidates settle it), and confirms as `tenancy_handle_squat` with
  *       it; its tenant-scoped clean twin rejects either way.
- *   F2  C4 role-search trap: a decoy write never binds; both write candidates settle the ONE marked probe through the
- *       kernel; the clean twin rejects under both (0 FP). The set combinator's `ambiguous_multi_oracle` /
- *       round-2 agreement rules are pinned as the pure function they are.
+ *   F2  C4 role-search trap: a decoy write never binds; the one-tenant round settles the ONE marked probe through the
+ *       kernel as `intra_tenant_rbac` alone (no cross-tenant candidate); the clean twin rejects (0 FP). The set
+ *       combinator's `ambiguous_multi_oracle` / round-2 agreement rules are pinned as the pure function they are.
  *   F3  C5 / C80 account-link clean twin: `identity_binding` is never auto-inferred.
  *   F4  tampered / public decoys: the public-read twin rejects `public_route_or_anon_canary_leak`; the auth-required
  *       twin confirms `cross_tenant_read` in one shot; a signed-link scope replay marked
@@ -275,12 +275,13 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.equal(out.reasonCode, 'universal_no_candidate')
   })
 
-  it('clean twin: both write candidates settle the marked probe through the kernel and reject (0 FP)', async t => {
+  it('clean twin: the one-tenant round settles the marked probe as intra_tenant_rbac alone and rejects (0 FP)', async t => {
     const origin = await startJsonFixture(t, RBAC_PERSONAS, projectsApp())
     const { host, counters } = loopbackProveHost(t, origin, RBAC_PERSONAS)
     const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script: RBAC_SCRIPT })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.deepEqual(rejectedCandidates(out.hint), ['cross_tenant_write', 'intra_tenant_rbac'])
+    // Both personas act from tenant-a: no cross-tenant candidate shadows the RBAC one.
+    assert.deepEqual(rejectedCandidates(out.hint), ['intra_tenant_rbac'])
     assert.equal(counters.get('coding_prove.universal.unconfirmed'), 1, JSON.stringify(out))
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
