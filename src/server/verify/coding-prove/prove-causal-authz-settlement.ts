@@ -30,12 +30,13 @@ import type {
 } from '../../kernel/index.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { decodeAddressPlanes } from '../../kernel/support/object-address-planes.ts'
+import { addressRequestOf, handleReadings } from './prove-addressed-handles.ts'
 import { deriveEntityPath } from './prove-causal-codec-paths.ts'
 import {
   createAnchorOf,
   docOf,
   entityPathOf,
-  handleReadings,
   readingAt,
   seedCreateOf,
 } from './prove-causal-seed-anchor.ts'
@@ -102,18 +103,30 @@ function mintText(mint: HostDeltaMint): string | null {
   }
 }
 
-const carriesMint = (probe: RecordedRoundExchange, mint: HostDeltaMint): boolean => {
+/**
+ * Whether the probe's request body carries the mint as one whole decoded value leaf (a form value or JSON scalar, the
+ * kernel's `decodeAddressPlanes` reading; never a substring of a longer value). `undecodable`: the raw body spells
+ * the mint but no exact plane reading decides it (fail closed: never a unique mint).
+ */
+function carriedMint(probe: RecordedRoundExchange, mint: HostDeltaMint): boolean | 'undecodable' {
   const text = mintText(mint)
-  return text !== null && (probe.requestBody ?? '').includes(text)
+  if (text === null || !(probe.requestBody ?? '').includes(text)) return false
+  const planes = decodeAddressPlanes(addressRequestOf(probe), () => false)
+  if (planes.kind === 'undecidable') return 'undecodable'
+  return planes.slots.some(
+    s => (s.carrier.plane === 'form' || s.carrier.plane === 'body_json') && s.exact === text,
+  )
 }
 
-/** The ONE round delta mint a write probe carries (`null`: none; two is ambiguous). */
+/** The ONE round delta mint a write probe carries (`null`: none; two, or an undecodable carrier, is ambiguous). */
 export function probeDeltaMint(
   mints: Iterable<HostDeltaMint>,
   probe: RecordedRoundExchange,
 ): HostDeltaMint | 'delta_mint_ambiguous' | null {
-  const carried = [...mints].filter(m => carriesMint(probe, m))
-  return carried.length > 1 ? 'delta_mint_ambiguous' : (carried[0] ?? null)
+  const carried = [...mints].map(m => ({ m, at: carriedMint(probe, m) }))
+  if (carried.some(c => c.at === 'undecodable')) return 'delta_mint_ambiguous'
+  const hits = carried.filter(c => c.at === true)
+  return hits.length > 1 ? 'delta_mint_ambiguous' : (hits[0]?.m ?? null)
 }
 
 const ownerReadDocs = (claim: CausalDeltaClaim) => [docOf(claim.baseline), docOf(claim.readback)]

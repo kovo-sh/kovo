@@ -5,7 +5,7 @@
  *    or a seed row `kovo-db-plant --adopt-markers` attested from the live DB): `plantedWriteAnchorOf` selects the
  *    owner's EARLIEST tagged pre-probe `beforeRead` when, and only when, its 2xx response returns exactly one owner seed
  *    marker under host DB custody (`plantedRowSlotOf`) verbatim without the read sending it, that custody row's primary
- *    key is an exact path segment of the probe, and no principal outside the marker's owner ever sent the marker (this
+ *    key is a decoded path segment or map key of the probe (`addressedHandlesOf`), and no principal outside the marker's owner ever sent the marker (this
  *    round, or the run-wide host fact log). The kernel's `host_planted` entity custody (`assessPlantedEntityCustody`)
  *    re-checks the pk binding, the slot, the order and every control.
  *  - Field target of a 128-bit host delta mint (`deriveDeltaFieldPath`): the UNIQUE position of the mint value in the
@@ -30,6 +30,7 @@ import {
 import { jsonDocument, jsonFieldDeltaMiss } from '../../kernel/causal/small-domain-diff.ts'
 import { positionKey } from '../../kernel/causal/terminal-command-calibration.ts'
 import { norm } from '../inline/live-tenancy-baseline-helpers.ts'
+import { addressedHandlesOf } from './prove-addressed-handles.ts'
 import { isPositional, positionedLeaves, type PositionedLeaf } from './prove-causal-codec-paths.ts'
 import {
   custodyRowOf,
@@ -57,9 +58,6 @@ export type PlantedWriteAnchor =
 
 const NONE: PlantedWriteAnchor = { kind: 'none' }
 
-const pathSegmentsOf = (pathAndQuery: string): readonly string[] =>
-  (pathAndQuery.split('?')[0] ?? '').split('/')
-
 /**
  * The planted-row anchor of `read` (the owner's earliest pre-probe read, `owner` its persona) for `probe`
  * (module doc). `runSends` is the run-wide host fact log's request planes.
@@ -72,12 +70,15 @@ export function plantedWriteAnchorOf(
   runSends: readonly MarkerSendRecord[],
 ): PlantedWriteAnchor {
   if (!owner.authenticated || owner.tenant === null || !isHttp2xx(read.status)) return NONE
-  const target = pathSegmentsOf(probe.pathAndQuery)
+  // DJ-BHW S3: the probe names the row at a decoded path segment or an isolated map key (`addressedHandlesOf`).
+  const handles = addressedHandlesOf(probe)
+  if (handles === 'request_undecodable') return NONE
+  const names = (pk: string): boolean => handles.some(h => String(h.handle.value) === pk)
   const sends = [...exchanges.map(roundSendOf), ...runSends]
   const held = (owner.seedMarkers ?? []).flatMap(plaintext => {
     const row = custodyRowOf(plantedRowSlotOf([owner], plaintext))
     if (row === null || !read.responseBody.includes(plaintext)) return []
-    if (requestCarriesMarker(read, plaintext) || !target.includes(row.pk)) return []
+    if (requestCarriesMarker(read, plaintext) || !names(row.pk)) return []
     const marker = {
       plaintext,
       ownerTenant: norm(owner.tenant),
