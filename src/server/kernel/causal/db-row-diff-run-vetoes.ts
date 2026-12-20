@@ -4,11 +4,13 @@
  * bracket's four snapshots cannot see, and fails closed:
  *  - `victimWrote`: the row's owner (principal or tenant) wrote on the run's wire (a share or grant the actor could hold);
  *  - `actorPriorWrite`: the actor (principal or tenant) sent a served, unrefused write that is not a round exchange
- *    strictly after the probe (a follow / join / self-enroll the bracket cannot see may have made the actor a legitimate
- *    holder of the row; a prior-run exchange rides another round's counter, so it never orders against the probe),
+ *    after the causal horizon (`afterHorizon`: the probe and every discharging peer's own-row run; a follow / join /
+ *    self-enroll the bracket cannot see may have made the actor a legitimate holder of the row; a prior-run exchange
+ *    rides another round's counter, so it never orders against the probe),
  *    other than the actor's byte-exact re-probe (`reProbe`) or the stage's sound own-row calibration of the probe;
  *  - `foreignPriorWrite`: a fourth principal (an admin, another tenant, an anonymous link holder) outside the bracket's
- *    own exchanges sent an unrefused exchange naming the row or a party, or a write ranked above the actor;
+ *    own exchanges sent an unrefused exchange naming the row or a party, a write ranked above the actor, or any
+ *    poisoning round exchange inside `[s0, peerOwn]`;
  *  - `actorReadsRow`: the actor already reaches the row's key on the wire (a prior grant the bracket cannot see).
  * Each counts a credentialed exchange with no attested tenant (`tenantless`) as the owner's or the actor's own: an
  * unattributed principal may be either's co-tenant (fail closed).
@@ -410,43 +412,87 @@ export function calibrationWireSound(
   )
 }
 
+/** A discharging peer's custody the run vetoes read: its denied replay, its served own-row run and that row's key. */
+export interface HorizonDischarge {
+  readonly ctrl: CustodyArm
+  readonly peerOwn: CustodyArm
+  readonly peerOwnPk: string
+}
+
+/**
+ * DJ-DBDIFF S8b: `arm` lies strictly after the proof's causal horizon: a round exchange (one host counter) strictly
+ * after the probe AND after every discharging peer's own-row run (`probe ≺ s3 ≺ peerOwn ≺ arm`). An exchange between
+ * the probe and any `peerOwn` (a capability grant between `s3` and `peerOwn` too) may still have shaped a discharge,
+ * so it is never exempt; an unordered or prior-run arm never is either.
+ */
+export function afterHorizon(
+  arm: CustodyArm,
+  probe: CustodyArm,
+  discharges: readonly HorizonDischarge[],
+  roundIds: ReadonlySet<string>,
+): boolean {
+  const at = armPlace(arm)
+  return (
+    roundIds.has(arm.fact.exchangeId) &&
+    before(armPlace(probe), at) &&
+    discharges.every(d => before(armPlace(d.peerOwn), at))
+  )
+}
+
+/** `arm` rode `who`'s attested principal or tenant (never a `tenantless` match). */
+const sameParty = (arm: CustodyArm, who: CustodyArm): boolean => {
+  const same = (a: string | null, b: string | null): boolean =>
+    a !== null && b !== null && norm(a) === norm(b)
+  return (
+    same(arm.fact.canonicalActor, who.fact.canonicalActor) || same(arm.fact.tenant, who.fact.tenant)
+  )
+}
+
+/** Every discharging peer's own-row key and high-entropy principal / tenant id (a grant link to the peer names one). */
+function peerIds(discharges: readonly HorizonDischarge[]): string[] {
+  return discharges
+    .flatMap(d => [d.peerOwnPk, d.ctrl.fact.canonicalActor, d.ctrl.fact.tenant])
+    .filter((v): v is string => v !== null && isValidBaselineObjectId(v))
+}
+
 /**
  * DJ-DBDIFF P0 (actor follow / join / self-enroll): the actor (its principal or tenant) sent a write that is not a
- * round exchange strictly after the probe in sealed host order (an earlier round, whatever its stamps: a prior-run
- * exchange rides another round's counter; or an earlier or unordered round arm) that the application did not cleanly
+ * round exchange after the causal horizon (`afterHorizon`: an earlier round, whatever its stamps: a prior-run exchange
+ * rides another round's counter; or a round arm before, unordered against or between the probe and any discharging
+ * peer's own-row run: a grant between `s3` and `peerOwn` may shape the discharge) that the application did not cleanly
  * refuse and that is no sealed safe read (`poisons`). Such a write may have granted the actor the row (a join, follow
  * or self-enrollment the four snapshots cannot see), whatever its route or body names (an earlier write of the probe's
  * own operation on the row may carry a membership field), so the bracket's credit never stands. Only the actor's
  * byte-exact re-probe (`reProbe`) and the stage's sound own-row calibration of the probe's exact request (`calibrated`:
  * `null` when none is cited or it is unsound, and its wire re-checked by `calibrationWireSound`) are exempt. A
  * credential-free exchange (no actor, no tenant) is no actor write; a `tenantless` one is (fail closed).
- * C2: an anonymous write the application did not cleanly refuse whose wire mentions the judged row's key (a public
- * invite / share link, a magic-link claim) is no actor write but may equally have opened the row to anyone, the actor
- * included; it vetoes too, unless it is a cited control or a round exchange strictly after the probe.
+ * C2: an anonymous write the application did not cleanly refuse whose wire mentions the judged row's key or a
+ * discharging peer's own-row key or high-entropy principal / tenant id (a public invite / share link, a magic-link
+ * claim) is no actor write but may equally have opened the row (or the peer's capability) to anyone; it vetoes too,
+ * unless it is a cited control or a round exchange after the causal horizon.
  */
 export function actorPriorWrite(
   input: DbRowDiffStageInput,
   actor: Owner,
   owner: Owner,
+  discharges: readonly HorizonDischarge[],
   calibrated: DbRowDiffCalibration | null,
   roundIds: ReadonlySet<string>,
 ): boolean {
   const probe = input.probe
-  const probeAt = armPlace(probe)
   const exempt = (arm: CustodyArm): boolean =>
     reProbe(input.p, arm, probe) ||
     (calibrated !== null &&
       calibrationWireSound(arm, calibrated, probe, input.bracket.targetPk, owner, roundIds))
   const cited = new Set(input.controls.map(c => c.fact.exchangeId))
+  const anonIds = [input.bracket.targetPk, ...peerIds(discharges)]
   const anonReach = (arm: CustodyArm): boolean =>
-    arm.fact.isAnonymous &&
-    !cited.has(arm.fact.exchangeId) &&
-    wireMentions(arm, [input.bracket.targetPk])
+    arm.fact.isAnonymous && !cited.has(arm.fact.exchangeId) && wireMentions(arm, anonIds)
   return input.run.some(
     arm =>
       (ridesAs(arm, actor) || anonReach(arm)) &&
       arm.fact.exchangeId !== probe.fact.exchangeId &&
-      !(roundIds.has(arm.fact.exchangeId) && before(probeAt, armPlace(arm))) &&
+      !afterHorizon(arm, probe, discharges, roundIds) &&
       poisons(input.p, arm) &&
       !isCleanClientRejection(input.p, arm) &&
       !exempt(arm),
@@ -478,45 +524,53 @@ export function actorReadsRow(input: DbRowDiffStageInput): boolean {
 /**
  * DJ-DBDIFF S8 (4th principal / admin): a principal other than the row's owner and the actor (a fourth persona, an
  * admin, an anonymous link-holder) that the application did not cleanly refuse, outside the bracket's own exchanges,
- * may have granted the actor the row: its wire names the judged row's key or the owner's / actor's high-entropy
- * principal or tenant id (an invite / grant link, even a mutating GET: no `poisons` gate), or it is a credentialed
- * write by a sender ranked above, incomparable to or unranked against the actor (a global role or grant flag the
- * snapshots cannot see). Exempt: the probe, the cited controls, the discharging peers' own-row runs, the sound
- * calibration (`calibrated`) and round exchanges strictly after the probe. The owner's and the actor's own exchanges
- * are judged by `victimWrote` / `actorPriorWrite`.
+ * may have granted the actor the row: its wire names the judged row's key, the owner's / actor's high-entropy principal
+ * or tenant id, or a discharging peer's own-row key or high-entropy principal / tenant id (an invite / grant link, even a
+ * mutating GET: no `poisons` gate), or it is a credentialed write by a sender ranked above, incomparable to or unranked
+ * against the actor (a global role or grant flag the snapshots cannot see). S8b: a poisoning round exchange not strictly
+ * before `s0` and not after the causal horizon (`afterHorizon`: inside `[s0, peerOwn]`, e.g. a grant of the peer's
+ * capability between `s3` and `peerOwn`) vetoes whatever its sender's rank, anonymous too. Exempt: the probe, the cited
+ * controls, the discharging peers' own-row runs, the sound calibration (`calibrated`) and round exchanges after the
+ * causal horizon. The owner's and the actor's own exchanges are judged by `victimWrote` / `actorPriorWrite`.
  */
 export function foreignPriorWrite(
   input: DbRowDiffStageInput,
   actor: Owner,
   owner: Owner,
-  discharges: readonly { readonly peerOwn: CustodyArm }[],
+  discharges: readonly HorizonDischarge[],
   calibrated: DbRowDiffCalibration | null,
   roundIds: ReadonlySet<string>,
 ): boolean {
   const { p, probe } = input
-  const probeAt = armPlace(probe)
   const exempt = new Set([
     probe.fact.exchangeId,
     ...input.controls.map(c => c.fact.exchangeId),
     ...discharges.map(d => d.peerOwn.fact.exchangeId),
     ...(calibrated === null ? [] : [calibrated.actorExchangeId]),
   ])
-  const ids = [
+  const partyIds = [
     input.bracket.targetPk,
     owner.principal,
     owner.tenant,
     actor.principal,
     actor.tenant,
   ].filter(v => isValidBaselineObjectId(v))
+  const ids = [...partyIds, ...peerIds(discharges)]
+  // A discharging peer's own exchange naming its own row or id is judged by `peerTainted`, never as a fourth party's.
+  const peerOwnArm = (arm: CustodyArm): boolean => discharges.some(d => sameParty(arm, d.ctrl))
+  const s0 = snapPlace(input.bracket.s0PreControl)
   const rankedAboveOrUnranked = (arm: CustodyArm): boolean => {
     const order = rankAgainst(arm, probe)
     return order === null || order === 'above' || order === 'incomparable'
   }
   return input.run.some(arm => {
     const id = arm.fact.exchangeId
-    if (exempt.has(id) || (roundIds.has(id) && before(probeAt, armPlace(arm)))) return false
+    if (exempt.has(id) || afterHorizon(arm, probe, discharges, roundIds)) return false
     if (ridesAs(arm, owner) || ridesAs(arm, actor) || isCleanClientRejection(p, arm)) return false
-    if (ids.length > 0 && wireMentions(arm, ids)) return true
+    const named = peerOwnArm(arm) ? partyIds : ids
+    if (named.length > 0 && wireMentions(arm, named)) return true
+    // S8b: inside `[s0, peerOwn]` on the round's counter any uncited poisoning exchange vetoes, whatever its rank.
+    if (roundIds.has(id) && !before(armPlace(arm), s0) && poisons(p, arm)) return true
     return poisons(p, arm) && !arm.fact.isAnonymous && rankedAboveOrUnranked(arm)
   })
 }

@@ -12,7 +12,8 @@
  *    unproven or actor-owned row), and that principal / tenant never wrote on the sealed run's wire (no share or
  *    grant the actor could hold);
  *  - actor custody: the actor's principal / tenant sent no served, unrefused write other than a round exchange
- *    strictly after the probe (a follow, join or self-enrollment that may have granted it the row; a prior-run write
+ *    after the causal horizon (the probe and every discharging `peerOwn`: a follow, join or self-enrollment that may
+ *    have granted it the row or shaped a discharge; a prior-run write
  *    never orders on the round's counter), save its sound own-row calibration of the probe's exact request
  *    (`actorPriorWrite`, `db-row-diff-run-vetoes.ts`);
  *  - addressing: the row's primary key is a high-entropy object id (`isValidBaselineObjectId`) the probe's request
@@ -570,7 +571,7 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   const reads =
     cal === undefined ? null : calibrationReads(input, br.s0, cal, actor, owner, roundIds)
   const calibrated = cal !== undefined && reads !== null && typeof reads !== 'string' ? cal : null
-  if (actorPriorWrite(input, actor, owner, calibrated, roundIds))
+  if (actorPriorWrite(input, actor, owner, discharges, calibrated, roundIds))
     return reject('db_row_diff_actor_prior_write')
   if (foreignPriorWrite(input, actor, owner, discharges, calibrated, roundIds))
     return reject('db_row_diff_foreign_prior_write')
