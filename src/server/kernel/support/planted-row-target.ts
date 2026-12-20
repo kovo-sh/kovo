@@ -67,7 +67,7 @@ export function plantedRowSlot(mint: PlantedRowMint, mode: string): PlantedRowSl
 }
 
 /** The `(table, pk)` identity of `row`, JSON-tupled so no table / pk spelling can alias another pair. */
-export const plantedRowIdentity = (row: PlantedRowHandle): PlantedRowIdentity =>
+const plantedRowIdentity = (row: PlantedRowHandle): PlantedRowIdentity =>
   JSON.stringify([row.table, row.pk]) as PlantedRowIdentity
 
 /** The wire predicates the compound boundary-denial control reads beyond {@link QueryPkPorts}; every member is required. */
