@@ -44,7 +44,11 @@ import type { TenancyCanaryInput } from './tenancy-types.ts'
  * preceding probe segments end with the mint's request path (`POST /notes` -> `/notes/<id>` or `/api/notes/<id>`);
  * another collection's slot (`/users/<id>`), a query slot or a root mint (`POST /`) never does.
  */
-function inMintCollection(probe: BindingExchange, mint: BindingExchange, c: AddressCarrier): boolean {
+function inMintCollection(
+  probe: BindingExchange,
+  mint: BindingExchange,
+  c: AddressCarrier,
+): boolean {
   const collection = requestPathSegments(mint.request.target)
   const segments = requestPathSegments(probe.request.target)
   if (c.plane !== 'path' || collection === null || segments === null || collection.length === 0)

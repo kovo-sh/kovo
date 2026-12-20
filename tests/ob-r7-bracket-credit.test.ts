@@ -330,7 +330,10 @@ describe("OB R9: the probe binds the bracketed id only in a slot of the mint's o
     assert.equal(pin.side, 'fp')
     assert.equal(pin.expected.confirmed, false)
     assert.deepEqual(JSON.parse(JSON.stringify(liveLedgerOf(pin))), pin.tenancyPin.bindingLedger)
-    const signature = read<{ readonly signature: string }>('pin-signatures', COINCIDENT_ID).signature
+    const signature = read<{ readonly signature: string }>(
+      'pin-signatures',
+      COINCIDENT_ID,
+    ).signature
     assert.equal(signature, MISSING)
     assert.equal(live(pin), signature)
   })
