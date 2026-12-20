@@ -20,9 +20,10 @@ import type { MigrationContext, MigrationStep } from './store-session.ts'
 /** `store_settings` key holding the credential ids v15 retired (JSON string array) until the post-commit sweep. */
 const RETIRED_MODEL_CREDENTIALS_SETTING = 'model_credentials_retired'
 
-const SAFE_CREDENTIAL_ID_RE = /^[A-Za-z0-9._-]{1,128}$/
-const isSafeCredentialId = (id: string): boolean =>
-  SAFE_CREDENTIAL_ID_RE.test(id) && id !== '.' && id !== '..'
+function isSafeCredentialId(id: string): boolean {
+  // @syntactic-regex: credential ids are plain file names in credentials/ (the runtime's safe-id grammar).
+  return /^[A-Za-z0-9._-]{1,128}$/.test(id) && id !== '.' && id !== '..'
+}
 
 const MODEL_PROVIDERS_DDL = `
   CREATE TABLE IF NOT EXISTS model_providers (
