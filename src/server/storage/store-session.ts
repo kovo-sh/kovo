@@ -131,7 +131,7 @@ export {
 } from './store-session-files.ts'
 
 /** Local SQLite schema stamp (`PRAGMA user_version`), independent of Drizzle migrations. */
-export const STORE_SCHEMA_VERSION = 14
+export const STORE_SCHEMA_VERSION = 15
 
 /**
  * Thrown when opening a SQLite database whose `PRAGMA user_version` is newer than the highest

@@ -760,9 +760,15 @@ export function rewriteProfileEndpoints(
   if (!existsSync(dbPath)) throw new Error(`model-profile rewrite needs kovo.sqlite in ${dataDir}`)
   const db = new DatabaseSync(dbPath)
   try {
-    const rows = db.prepare('select id, endpoint from model_profiles where enabled = 1').all() as Array<{ id: string; endpoint: string }>
+    // The endpoint lives on the provider (`model_providers`) of each enabled model profile.
+    const rows = db
+      .prepare(
+        'select distinct v.id, v.endpoint from model_providers v join model_profiles p on p.provider_id = v.id ' +
+          'where p.enabled = 1',
+      )
+      .all() as Array<{ id: string; endpoint: string }>
     if (!rows.length) throw new Error('model-profile rewrite found no enabled profile')
-    const update = db.prepare('update model_profiles set endpoint = ?, updated_at = ? where id = ?')
+    const update = db.prepare('update model_providers set endpoint = ?, updated_at = ? where id = ?')
     const endpoints: string[] = []
     for (const row of rows) {
       const original = String(row.endpoint)

@@ -45,6 +45,7 @@ import {
   privateModelProfiles,
   saveModelProfile,
 } from '../../src/server/runtime/llm/model-settings.ts'
+import { saveModelProvider } from '../../src/server/runtime/llm/model-providers.ts'
 import type { Store } from '../../src/server/store.ts'
 import {
   type CliSeedGeneration,
@@ -527,15 +528,25 @@ export async function ensureCliRuntimeModelProfiles(
   const profiles = privateModelProfiles(operator)
   if (profiles.length === 0)
     return { kind: 'unresolved', reason: 'the operator store has no usable model profile' }
+  // Keys belong to providers: mirror each operator provider once (its key), then attach its models to it, so two
+  // operator accounts on the same endpoint stay two providers with their own keys.
+  const mirroredProviders = new Map<string, string>()
   for (const p of profiles) {
+    const operatorProfile = operator.modelProfileRows.find(p.id)
+    const operatorProvider = operatorProfile && operator.modelProviderRows.find(operatorProfile.providerId)
+    if (!operatorProvider) throw new Error(`operator model profile '${p.name}' changed while it was mirrored`)
+    let providerId = mirroredProviders.get(operatorProvider.id)
+    if (providerId === undefined) {
+      const { name } = operatorProvider
+      providerId = saveModelProvider({ name, endpoint: p.endpoint, protocol: p.protocol, key: p.key }, storage).providerId
+      mirroredProviders.set(operatorProvider.id, providerId)
+    }
     await saveModelProfile(
       {
         id: p.id,
+        providerId,
         name: p.name,
-        endpoint: p.endpoint,
         model: p.model,
-        protocol: p.protocol,
-        key: p.key,
         priority: p.priority,
         enabled: p.enabled,
         contextWindow: p.contextWindow,

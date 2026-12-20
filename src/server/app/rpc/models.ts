@@ -6,7 +6,12 @@ import {
   type CodeAuditorBackendSettings,
   type CodeAuditorBackendState,
 } from '../../../shared/code-auditor-settings.ts'
-import type { providerSettingsInput } from '../../../domain.ts'
+import type {
+  modelSaveInput,
+  providerRemoveInput,
+  providerRotateKeyInput,
+  providerSaveInput,
+} from '../../../domain.ts'
 import { failoverPriorities } from '../../../model-pool-presets.ts'
 import {
   checkModelConnection,
@@ -15,6 +20,12 @@ import {
   saveModelProfile,
   setModelProfileEnabled,
 } from '../../runtime/llm/model-settings.ts'
+import {
+  listModelProviders,
+  removeModelProvider,
+  rotateModelProviderKey,
+  saveModelProvider,
+} from '../../runtime/llm/model-providers.ts'
 import { writeStoreSetting } from '../../storage/repos/telemetry-settings.ts'
 import {
   CODE_AUDITOR_BACKEND_SETTING,
@@ -25,24 +36,50 @@ import { recordModelConfiguredTelemetry } from '../../orchestration/telemetry/te
 import type { Store } from '../../store.ts'
 import type { ActionContext } from '../action-context.ts'
 
-/** Validated wire payload: auto-limit fields stay absent so the runtime derives them per model. */
-type ProviderSettingsInput = z.output<typeof providerSettingsInput>
+/**
+ * Validated wire payload: a model on a named provider (`providerId`), or the endpoint + key shape that finds or creates
+ * the provider. Auto-limit fields stay absent so the runtime derives them per model.
+ */
+type ModelSaveWire = z.output<typeof modelSaveInput>
 
 function listModels() {
   return listModelProfiles()
 }
 
-async function testModel({ execution }: ActionContext, data: ProviderSettingsInput) {
+async function testModel({ execution }: ActionContext, data: ModelSaveWire) {
   const result = await checkModelConnection(data)
   if (data.id) execution().wake()
   return result
 }
 
-async function saveModel({ store, execution }: ActionContext, data: ProviderSettingsInput) {
+async function saveModel({ store, execution }: ActionContext, data: ModelSaveWire) {
   const result = await saveModelProfile(data)
-  if (data.enabled) recordModelConfiguredTelemetry(store(), data)
+  const saved = listModelProfiles(store()).find(profile => profile.id === result.id)
+  if (saved?.enabled) recordModelConfiguredTelemetry(store(), saved)
   execution().wake()
   return result
+}
+
+// --- Providers: one API key per provider, shared by every model on it ---
+
+function listProviders({ store }: Pick<ActionContext, 'store'>) {
+  return listModelProviders(store())
+}
+
+function saveProvider({ store, execution }: ActionContext, data: z.output<typeof providerSaveInput>) {
+  const result = saveModelProvider(data, store())
+  execution().wake()
+  return result
+}
+
+function rotateProviderKey({ store, execution }: ActionContext, data: z.output<typeof providerRotateKeyInput>) {
+  const result = rotateModelProviderKey(data, store())
+  execution().wake()
+  return result
+}
+
+function removeProvider({ store }: Pick<ActionContext, 'store'>, data: z.output<typeof providerRemoveInput>) {
+  return removeModelProvider(data, store())
 }
 
 function toggleModelProfile({ execution }: ActionContext, data: { profileId: string; enabled: boolean }) {
@@ -127,6 +164,10 @@ export const modelsRpc = Object.freeze({
   toggleModelProfile,
   removeModelProfile,
   setModelProfilePriorities,
+  listProviders,
+  saveProvider,
+  rotateProviderKey,
+  removeProvider,
   codeAuditorBackendState,
   saveCodeAuditorBackend,
 })

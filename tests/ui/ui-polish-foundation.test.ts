@@ -101,19 +101,29 @@ function seedModelProfiles(dataDir: string): void {
   withSqlite(dataDir, db => {
     const workspace = db.prepare('SELECT id FROM workspaces LIMIT 1').get() as { id: string } | undefined
     assert.ok(workspace, 'workspace row must exist after bootstrap')
-    const insert = db.prepare(`INSERT INTO model_profiles
-      (id, workspace_id, name, endpoint, model, protocol, credential_id, priority, enabled, context_window, max_tokens,
+    // Each profile gets its own provider (endpoint, protocol, key credential id).
+    const insertProvider = db.prepare(`INSERT INTO model_providers
+      (id, workspace_id, name, endpoint, protocol, credential_id, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    const insertProfile = db.prepare(`INSERT INTO model_profiles
+      (id, workspace_id, provider_id, name, model, priority, enabled, context_window, max_tokens,
        thinking_level, role_affinity, input_cost_per_mtok, cached_input_cost_per_mtok, output_cost_per_mtok,
        health_state, cooldown_until, last_error, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'medium', ?, ?, ?, ?, ?, NULL, ?, ?)`)
+      VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 'medium', ?, ?, ?, ?, ?, NULL, ?, ?)`)
     const now = Date.now()
-    insert.run(randomUUID(), workspace.id, LONG_PROFILE_NAME, LONG_ENDPOINT, LONG_MODEL_ID, 'chat-completions',
-      'model-' + randomUUID(), 300, 1_048_576, 16_384, 'reasoning', 1234.56, 0.0035, 0.6, 'half_open', LONG_ERROR, now)
-    insert.run(randomUUID(), workspace.id, 'OpenRouter DeepSeek V4.1 Flash', 'https://openrouter.ai/api/v1',
-      'deepseek/deepseek-v4.1-flash-1017', 'responses', 'model-' + randomUUID(), 200, 999_999, 16_384, 'any', 0.15, 0.003, 0.6,
+    const insert = (
+      name: string, endpoint: string, model: string, protocol: string, ...rest: Array<string | number | null>
+    ) => {
+      const providerId = randomUUID()
+      insertProvider.run(providerId, workspace.id, new URL(endpoint).host, endpoint, protocol, 'model-' + randomUUID(), now)
+      insertProfile.run(randomUUID(), workspace.id, providerId, name, model, ...rest)
+    }
+    insert(LONG_PROFILE_NAME, LONG_ENDPOINT, LONG_MODEL_ID, 'chat-completions',
+      300, 1_048_576, 16_384, 'reasoning', 1234.56, 0.0035, 0.6, 'half_open', LONG_ERROR, now)
+    insert('OpenRouter DeepSeek V4.1 Flash', 'https://openrouter.ai/api/v1',
+      'deepseek/deepseek-v4.1-flash-1017', 'responses', 200, 999_999, 16_384, 'any', 0.15, 0.003, 0.6,
       'closed', null, now - 3_600_000)
-    insert.run(randomUUID(), workspace.id, 'Local vLLM fallback', 'http://127.0.0.1:9/v1', 'qwen/qwen3-coder', 'messages',
-      'model-' + randomUUID(), 100, 131_072, 8_192, 'fast', 0, 0, 0, 'closed', null, now - 86_400_000)
+    insert('Local vLLM fallback', 'http://127.0.0.1:9/v1', 'qwen/qwen3-coder', 'messages',
+      100, 131_072, 8_192, 'fast', 0, 0, 0, 'closed', null, now - 86_400_000)
   })
 }
 

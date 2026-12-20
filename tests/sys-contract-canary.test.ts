@@ -680,14 +680,19 @@ test('Check 3: Isolated multi-cell credentials create real 0700 dirs, copy zero 
   writeFileSync(credPath, CANARY_KEY, { mode: 0o600 })
   chmodSync(credPath, 0o600)
 
+  const providerId = randomUUID()
   store.db.$client.prepare(
-    'insert into model_profiles (id, workspace_id, name, endpoint, model, protocol, credential_id, priority, '
+    'insert into model_providers (id, workspace_id, name, endpoint, protocol, credential_id, updated_at) '
+    + 'values (?, ?, ?, ?, ?, ?, ?)',
+  ).run(providerId, workspaceId, 'openrouter.ai', 'https://openrouter.ai/api/v1', 'responses', credentialId, Date.now())
+  store.db.$client.prepare(
+    'insert into model_profiles (id, workspace_id, provider_id, name, model, priority, '
     + 'enabled, context_window, max_tokens, thinking_level, role_affinity, input_cost_per_mtok, '
     + 'cached_input_cost_per_mtok, output_cost_per_mtok, health_state, cooldown_until, last_error, updated_at) '
-    + 'values (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
+    + 'values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
   ).run(
-    randomUUID(), workspaceId, 'Canary Model Profile', 'https://openrouter.ai/api/v1',
-    'deepseek/deepseek-v4.1-flash-1017', 'responses', credentialId, 100,
+    randomUUID(), workspaceId, providerId, 'Canary Model Profile',
+    'deepseek/deepseek-v4.1-flash-1017', 100,
     128_000, 4_096, 'off', 'any', 0, 0, 0, 'closed', Date.now(),
   )
   store.close()

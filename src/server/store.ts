@@ -20,6 +20,8 @@ import { initStoreFts, recordStoreSettings, repairKnownSchemaDrift } from './sto
 import { projectDetailWithRollups, workspaceSummaryWithRollups } from './storage/store-facade-rollups.ts'
 import { BoundaryRowsRepository } from './storage/repos/boundary-rows.ts'
 import { ModelProfilesRepository } from './storage/repos/model-profiles.ts'
+import { ModelProvidersRepository } from './storage/repos/model-providers.ts'
+import { sweepRetiredModelCredentials } from './storage/store-facade-migrations-providers.ts'
 import { RunTelemetryRowsRepository } from './storage/repos/run-telemetry-rows.ts'
 import { VerificationLeadsRepository } from './storage/repos/verification-leads.ts'
 import { PolicyCorroboratedAssessmentsRepository } from './storage/repos/policy-corroborated-assessments.ts'
@@ -248,6 +250,7 @@ export class Store {
   /** Persona / canary / project-asset / run-write rows for the boundary layer (`BoundaryRowsPort`). */
   readonly boundaryRows: BoundaryRowsRepository
   readonly modelProfileRows: ModelProfilesRepository
+  readonly modelProviderRows: ModelProvidersRepository
   readonly runTelemetryRows: RunTelemetryRowsRepository
   /** C19 unverified verification leads (kept out of `findings`; never counted as confirmed). */
   readonly verificationLeads: VerificationLeadsRepository
@@ -313,6 +316,8 @@ export class Store {
       this.db = drizzle({ client: this.client })
       assertSqliteJsonSupport(rawClient)
       this.migrationReport = runSqliteMigrations(rawClient, STORE_MIGRATIONS)
+      // v15 post-commit half: unlink the duplicate model key files the committed migration retired.
+      sweepRetiredModelCredentials(rawClient, directory)
       applyAdditiveStoreTables(sqliteMigrationContext(rawClient))
       repairKnownSchemaDrift(rawClient, installConfirmationGuards)
       Store.verifySchema(rawClient)
@@ -343,6 +348,7 @@ export class Store {
       this.runsRepo = new RunsRepository(this.session, this.projectsRepo, this.findingsRepo)
       this.boundaryRows = new BoundaryRowsRepository(this, this.workspace.id)
       this.modelProfileRows = new ModelProfilesRepository(this, this.workspace.id)
+      this.modelProviderRows = new ModelProvidersRepository(this, this.workspace.id)
       this.runTelemetryRows = new RunTelemetryRowsRepository(this)
       this.verificationLeads = new VerificationLeadsRepository(this)
       this.policyCorroborated = new PolicyCorroboratedAssessmentsRepository(this)

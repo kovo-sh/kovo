@@ -1203,9 +1203,11 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     await profilesTable.waitFor({ state: 'visible', timeout: 10_000 })
     assert.equal(await profilesTable.locator('tbody tr').count(), 1, 'Expected 1 model profile after first save')
 
-    // Capture 1st profile's SQLite ID and on-disk credential path & content.
+    // Capture 1st profile's SQLite ID and its provider's on-disk credential path & content.
+    const PROFILE_CREDENTIALS_SQL =
+      'SELECT p.id, p.name, v.credential_id AS credentialId FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id'
     const firstRows = withSqlite(kovo.dataDir, db =>
-      db.prepare('SELECT id, name, credential_id AS credentialId FROM model_profiles').all() as Array<{
+      db.prepare(PROFILE_CREDENTIALS_SQL).all() as Array<{
         id: string
         name: string
         credentialId: string
@@ -1244,7 +1246,7 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
 
     // Verify 1st profile still exists in SQLite and its credential file was NOT deleted or overwritten!
     const allRows = withSqlite(kovo.dataDir, db =>
-      db.prepare('SELECT id, name, credential_id AS credentialId FROM model_profiles ORDER BY name ASC').all() as Array<{
+      db.prepare(`${PROFILE_CREDENTIALS_SQL} ORDER BY p.name ASC`).all() as Array<{
         id: string
         name: string
         credentialId: string
@@ -1255,11 +1257,11 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
     const addedSecond = allRows.find(r => r.id !== firstProfile.id)
     assert.ok(retainedFirst, '1st profile row must still exist with its original ID')
     assert.ok(addedSecond, '2nd profile row must exist with a distinct ID')
-    assert.notEqual(retainedFirst.credentialId, addedSecond.credentialId, 'Each profile must own a distinct credential file')
-    assert.equal(existsSync(firstCredPath), true, '1st profile credential file must NOT be deleted when adding 2nd profile')
-    assert.equal(readFileSync(firstCredPath, 'utf8').trim(), MODEL_KEY_1, '1st profile key must remain intact on disk')
+    // Same endpoint + protocol = one provider: the 2nd key rotated the provider key that both models share.
+    assert.equal(retainedFirst.credentialId, addedSecond.credentialId, 'Both models must share their provider key file')
+    assert.equal(existsSync(firstCredPath), false, 'The replaced provider key file must be removed after rotation')
     const secondCredPath = join(kovo.dataDir, 'credentials', addedSecond.credentialId)
-    assert.equal(existsSync(secondCredPath), true, '2nd profile credential file must exist on disk')
+    assert.equal(existsSync(secondCredPath), true, 'The rotated provider credential file must exist on disk')
     assert.equal(readFileSync(secondCredPath, 'utf8').trim(), MODEL_KEY_2)
 
     // Neither secret may ever appear in the DOM.

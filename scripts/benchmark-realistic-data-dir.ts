@@ -186,11 +186,14 @@ export function prepareIsolatedDataDir(input: {
       .get() as { id?: string; name?: string; actor_id?: string; created_at?: number } | undefined
     if (!sourceWorkspace?.id)
       throw new PreflightError(`--isolate-data-dir source has no workspace row: ${source}`)
+    // Keys belong to providers (`model_providers`); each enabled model joins its provider's endpoint, protocol + key.
     const rows = sourceClient
       .prepare(
-        'select name, endpoint, model, protocol, credential_id, priority, context_window, max_tokens, ' +
-          'thinking_level, role_affinity, input_cost_per_mtok, cached_input_cost_per_mtok, output_cost_per_mtok ' +
-          'from model_profiles where enabled = 1 order by priority desc, updated_at desc',
+        'select p.name, v.id as provider_id, v.name as provider_name, v.endpoint, p.model, v.protocol, v.credential_id, ' +
+          'p.priority, p.context_window, p.max_tokens, p.thinking_level, p.role_affinity, p.input_cost_per_mtok, ' +
+          'p.cached_input_cost_per_mtok, p.output_cost_per_mtok ' +
+          'from model_profiles p join model_providers v on v.id = p.provider_id ' +
+          'where p.enabled = 1 order by p.priority desc, p.updated_at desc',
       )
       .all() as Array<Record<string, string | number>>
     if (!rows.length)
@@ -236,21 +239,32 @@ export function prepareIsolatedDataDir(input: {
           String(sourceWorkspace.actor_id),
           Number(sourceWorkspace.created_at ?? Date.now()),
         )
+      const insertProvider = targetClient.prepare(
+        'insert or ignore into model_providers (id, workspace_id, name, endpoint, protocol, credential_id, updated_at) ' +
+          'values (?, ?, ?, ?, ?, ?, ?)',
+      )
       const insert = targetClient.prepare(
-        'insert into model_profiles (id, workspace_id, name, endpoint, model, protocol, credential_id, priority, ' +
+        'insert into model_profiles (id, workspace_id, provider_id, name, model, priority, ' +
           'enabled, context_window, max_tokens, thinking_level, role_affinity, input_cost_per_mtok, ' +
           'cached_input_cost_per_mtok, output_cost_per_mtok, health_state, cooldown_until, last_error, updated_at) ' +
-          'values (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
+          'values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
       )
       for (const row of rows) {
+        insertProvider.run(
+          String(row.provider_id),
+          String(sourceWorkspace.id),
+          String(row.provider_name),
+          String(row.endpoint),
+          String(row.protocol),
+          String(row.credential_id),
+          Date.now(),
+        )
         insert.run(
           randomUUID(),
           String(sourceWorkspace.id),
+          String(row.provider_id),
           String(row.name),
-          String(row.endpoint),
           String(row.model),
-          String(row.protocol),
-          String(row.credential_id),
           Number(row.priority),
           Number(row.context_window),
           Number(row.max_tokens),
@@ -388,6 +402,28 @@ export function resolveResumeSnapshotDirectory(
   return base
 }
 
+interface EnabledProfileCredential {
+  id?: string
+  /** `null` on a pre-v15 snapshot, whose `model_profiles` rows still carry their own `credential_id`. */
+  provider_id?: string | null
+  credential_id?: string
+  name?: string
+  model?: string
+}
+
+/** Enabled profiles with their key's credential id, on a v15+ (`model_providers`) or an older snapshot DB. */
+function enabledProfileCredentials(db: DatabaseSync): EnabledProfileCredential[] {
+  const columns = new Set(
+    (db.prepare('PRAGMA table_info(model_profiles)').all() as Array<{ name: string }>).map(column => column.name),
+  )
+  const sql = columns.has('provider_id')
+    ? 'select p.id, p.provider_id, v.credential_id, p.name, p.model from model_profiles p ' +
+      'join model_providers v on v.id = p.provider_id where p.enabled = 1 order by p.priority desc, p.updated_at desc'
+    : 'select id, null as provider_id, credential_id, name, model from model_profiles where enabled = 1 ' +
+      'order by priority desc, updated_at desc'
+  return db.prepare(sql).all() as unknown as EnabledProfileCredential[]
+}
+
 /**
  * Validate and bind the snapshot's model profile credentials against the real host source
  * credentials directory without copying or symlinking keys. Callers reference the returned
@@ -400,13 +436,9 @@ export function linkSnapshotModelCredentials(input: {
   targetDataDir: string
 }): { profiles: number; linked: number; credentialsDir?: string } {
   const snapshot = new DatabaseSync(input.snapshotDb)
-  let rows: Array<{ id?: string; credential_id?: string; name?: string; model?: string }> = []
+  let rows: EnabledProfileCredential[] = []
   try {
-    rows = snapshot
-      .prepare(
-        'select id, credential_id, name, model from model_profiles where enabled = 1 order by priority desc, updated_at desc',
-      )
-      .all() as Array<{ id?: string; credential_id?: string; name?: string; model?: string }>
+    rows = enabledProfileCredentials(snapshot)
   } catch {
     rows = []
   }
@@ -442,14 +474,12 @@ export function linkSnapshotModelCredentials(input: {
 
     // Fall back to matching the profile by name/model when the source credential id differs
     // (e.g. the checkpoint came from a different isolated copy of the same profile).
-    let sourceRows: Array<{ credential_id?: string; name?: string; model?: string }> = []
+    let sourceRows: EnabledProfileCredential[] = []
     const sourceDb = join(resolve(input.sourceDataDir), 'kovo.sqlite')
     if (existsSync(sourceDb)) {
       const source = new DatabaseSync(sourceDb, { readOnly: true })
       try {
-        sourceRows = source
-          .prepare('select credential_id, name, model from model_profiles where enabled = 1')
-          .all() as Array<{ credential_id?: string; name?: string; model?: string }>
+        sourceRows = enabledProfileCredentials(source)
       } catch {
         sourceRows = []
       } finally {
@@ -527,9 +557,16 @@ export function linkSnapshotModelCredentials(input: {
         )
       }
       if (effectiveCredId !== id && row.id) {
-        snapshot
-          .prepare('update model_profiles set credential_id = ? where id = ?')
-          .run(effectiveCredId, String(row.id))
+        // v15+ snapshots keep the key on the provider row; older snapshots still carry it per profile.
+        if (row.provider_id) {
+          snapshot
+            .prepare('update model_providers set credential_id = ? where id = ?')
+            .run(effectiveCredId, String(row.provider_id))
+        } else {
+          snapshot
+            .prepare('update model_profiles set credential_id = ? where id = ?')
+            .run(effectiveCredId, String(row.id))
+        }
       }
       linked += 1
     }

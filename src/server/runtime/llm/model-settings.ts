@@ -1,9 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { accessSync, chmodSync, constants, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
 import type { z } from 'zod'
-import { providerSettings } from '../../../domain.ts'
-import type { ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
+import { modelOnProviderInput, providerSettings, providerSettingsInput } from '../../../domain.ts'
+import type { ModelSaveInput, ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
 import { classifyProviderFailure, QuotaExhaustedError, testProvider } from './provider.ts'
 import { discoverContextWindow } from './discover-context-window.ts'
@@ -16,27 +14,30 @@ import {
   type ProviderFailureCode,
 } from './retry-backoff.ts'
 import {
-  assertNotSymlinkIfExists,
-  assertSafeCredentialId,
-  computeCredentialEndpointPin,
-  credentialPathInDir,
-  credentialPinPath,
-  ensureCredentialsDir,
-  pinsEqual,
-  readCredentialPinFromDir,
-  readPinLedgerFromDir,
-  removeCredentialArtifacts,
-  updatePinLedger,
-  writeCredentialPin,
-} from './model-settings-credentials.ts'
+  commitModelWithProvider,
+  openProviderKeyReader,
+  planModelProvider,
+  recordProviderKeyFailure,
+  recordProviderKeySuccess,
+  type ModelProviderRef,
+  type ProviderKeyReader,
+  type ProviderPlan,
+  type ProviderResolution,
+} from './model-providers.ts'
 import { normalizeModelProfilePricingInput } from './model-settings-pricing.ts'
 import { persistWorkspaceProfileFailureMeta, readWorkspaceProfileFailureMap } from './model-settings-profile-failures.ts'
 import type { Store } from '../../store.ts'
 import type { ModelProfileRow } from '../../storage/repos/model-profiles.ts'
+import type { ModelProviderRow } from '../../storage/repos/model-providers.ts'
 import { defaultStore } from '../../core/ports/storage-boundary-ports.ts'
-import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 
-export { computeCredentialEndpointPin, normalizeModelEndpoint } from './model-settings-credentials.ts'
+export {
+  computeCredentialEndpointPin,
+  CREDENTIALS_DIR_ENV,
+  normalizeModelEndpoint,
+  resolveCredentialsDir,
+  type ResolvedCredentialsDir,
+} from './model-settings-credentials.ts'
 
 export interface ResolvedModelProfile extends ProviderSettings {
   id: string
@@ -60,52 +61,7 @@ const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol'
     key: settings.key,
   })).digest('hex')
 
-export const CREDENTIALS_DIR_ENV = 'KOVO_CREDENTIALS_DIR'
-
-export interface ResolvedCredentialsDir {
-  dir: string
-  isOverride: boolean
-}
-
-/**
- * Resolve the active credentials directory for reading model API keys and pins.
- *
- * When `KOVO_CREDENTIALS_DIR` is set, it acts as a strictly read-only host-side
- * credentials directory override (used by isolated benchmark cells so secrets are
- * neither copied nor symlinked). M-15 anti-symlink and owner-only permission
- * checks (mode 0700 or read-only 0500) are enforced identically and never weakened.
- */
-export function resolveCredentialsDir(
-  directory: string,
-  env: NodeJS.ProcessEnv = process.env,
-): ResolvedCredentialsDir {
-  const overrideRaw = env[CREDENTIALS_DIR_ENV]?.trim()
-  if (overrideRaw) {
-    const resolved = resolve(overrideRaw)
-    const st = assertNotSymlinkIfExists(resolved, `${CREDENTIALS_DIR_ENV} credentials directory`)
-    if (!st) {
-      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials directory does not exist.`)
-    }
-    if (!st.isDirectory()) {
-      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials path is not a directory.`)
-    }
-    const modeBits = st.mode & 0o7777
-    if (modeBits !== 0o700 && modeBits !== 0o500) {
-      throw new Error(`The ${CREDENTIALS_DIR_ENV} credentials directory must have owner-only permissions (mode 0700 or 0500).`)
-    }
-    accessSync(resolved, constants.R_OK | constants.X_OK)
-    return { dir: resolved, isOverride: true }
-  }
-  const dir = kovoCredentialsDir(directory)
-  const st = assertNotSymlinkIfExists(dir, 'credentials directory')
-  if (st && !st.isDirectory()) {
-    throw new Error('The workspace credentials path is not a directory.')
-  }
-  return { dir, isOverride: false }
-}
-
-
-function toPublicProfile(row: ModelProfileRow): PublicModelProfile {
+function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow): PublicModelProfile {
   const now = Date.now()
   const healthState: PublicModelProfile['healthState'] =
     row.healthState === 'open' && row.cooldownUntil !== null && row.cooldownUntil <= now
@@ -114,9 +70,9 @@ function toPublicProfile(row: ModelProfileRow): PublicModelProfile {
   return {
     id: row.id,
     name: row.name,
-    endpoint: row.endpoint,
+    endpoint: provider.endpoint,
     model: row.model,
-    protocol: row.protocol,
+    protocol: provider.protocol,
     priority: row.priority,
     enabled: row.enabled,
     contextWindow: row.contextWindow,
@@ -133,8 +89,17 @@ function toPublicProfile(row: ModelProfileRow): PublicModelProfile {
   }
 }
 
+function providersById(storage: Store): Map<string, ModelProviderRow> {
+  return new Map(storage.modelProviderRows.list().map(provider => [provider.id, provider]))
+}
+
 export function listModelProfiles(storage: Store = defaultStore()): PublicModelProfile[] {
-  return storage.modelProfileRows.list().map(toPublicProfile)
+  const providers = providersById(storage)
+  return storage.modelProfileRows.list().flatMap(row => {
+    // The `provider_id` foreign key keeps every row's provider present.
+    const provider = providers.get(row.providerId)
+    return provider ? [toPublicProfile(row, provider)] : []
+  })
 }
 
 export interface ModelProfileLoadResult {
@@ -143,142 +108,85 @@ export interface ModelProfileLoadResult {
   errors: string[]
 }
 
+type ProviderKeyLoad = { readonly kind: 'key'; readonly key: string } | { readonly kind: 'error'; readonly message: string }
+
 export function inspectModelProfileLoad(storage: Store = defaultStore()): ModelProfileLoadResult {
   const now = Date.now()
   const rows = storage.modelProfileRows.list({ enabledOnly: true })
-  let credTarget: ResolvedCredentialsDir
+  let reader: ProviderKeyReader
   try {
-    credTarget = resolveCredentialsDir(storage.directory)
+    reader = openProviderKeyReader(storage)
   } catch (err) {
-    // Fail closed if credentials dir or KOVO_CREDENTIALS_DIR is a symlink, mispermissioned, or missing.
-    return {
-      profiles: [],
-      enabledRows: rows.length,
-      errors: [err instanceof Error ? err.message : String(err)],
-    }
+    // Fail closed if the credentials dir / KOVO_CREDENTIALS_DIR is a symlink, mispermissioned or missing, or the
+    // workspace pin ledger is a symlink, mispermissioned, or HMAC-tampered.
+    return { profiles: [], enabledRows: rows.length, errors: [err instanceof Error ? err.message : String(err)] }
   }
-  let ledger: Map<string, string>
-  try {
-    ledger = readPinLedgerFromDir(credTarget.dir)
-  } catch (err) {
-    // Fail closed if the workspace pin ledger is a symlink, mispermissioned, or HMAC-tampered.
-    return {
-      profiles: [],
-      enabledRows: rows.length,
-      errors: [err instanceof Error ? err.message : String(err)],
-    }
-  }
-  const localCredDir = resolve(kovoCredentialsDir(storage.directory))
-  const useLocalFallbackLedger = credTarget.isOverride && localCredDir !== credTarget.dir
-  let localLedger: Map<string, string> | null = null
-  if (useLocalFallbackLedger) {
+  const providers = providersById(storage)
+  const keys = new Map<string, ProviderKeyLoad>()
+  const keyFor = (provider: ModelProviderRow): ProviderKeyLoad => {
+    const cached = keys.get(provider.id)
+    if (cached) return cached
+    let loaded: ProviderKeyLoad
     try {
-      localLedger = readPinLedgerFromDir(localCredDir)
+      loaded = { kind: 'key', key: reader.read(provider) }
     } catch (err) {
-      return {
-        profiles: [],
-        enabledRows: rows.length,
-        errors: [err instanceof Error ? err.message : String(err)],
-      }
+      // Unreadable, mispermissioned or re-pinned key: every model on this provider is skipped with the reason.
+      loaded = { kind: 'error', message: err instanceof Error ? err.message : String(err) }
     }
+    keys.set(provider.id, loaded)
+    return loaded
   }
   const persistedFailures = readWorkspaceProfileFailureMap(storage)
   const resolved: ResolvedModelProfile[] = []
   const errors: string[] = []
   for (const row of rows) {
-    try {
-      const expectedPin = computeCredentialEndpointPin(row.endpoint, row.protocol)
-      const safeId = assertSafeCredentialId(row.credentialId)
-      const pin = readCredentialPinFromDir(credTarget.dir, safeId)
-      if (pin.present) {
-        if (!pinsEqual(pin.pinSha256, expectedPin)) {
-          // Stored API key is pinned to a different (endpoint, protocol) pair; refuse to load.
-          errors.push(`profile '${row.name}' credential pin mismatch`)
-          continue
-        }
-      } else {
-        const ledgerPin = ledger.get(safeId)
-        if (ledgerPin !== undefined) {
-          if (!pinsEqual(ledgerPin, expectedPin)) {
-            // Sidecar .pin was removed and SQLite endpoint/protocol was altered; fail closed.
-            errors.push(`profile '${row.name}' credential pin ledger mismatch`)
-            continue
-          }
-        } else if (credTarget.isOverride) {
-          // Read-only host-side KOVO_CREDENTIALS_DIR override: never write to credTarget.dir.
-          // Validate the host credential strictly first, then bind legacy unpinned credentials
-          // into this isolated workspace's own local pin ledger so per-workspace SQLite tampering
-          // still fails closed without mutating or racing on the shared read-only host directory.
-          const credFile = credentialPathInDir(credTarget.dir, safeId)
-          void credFile
-          if (useLocalFallbackLedger && localLedger) {
-            const localPin = localLedger.get(safeId)
-            if (localPin !== undefined) {
-              if (!pinsEqual(localPin, expectedPin)) {
-                errors.push(`profile '${row.name}' local workspace pin ledger mismatch`)
-                continue
-              }
-            } else {
-              updatePinLedger(storage.directory, pins => {
-                if (!pins.has(safeId)) pins.set(safeId, expectedPin)
-              })
-              localLedger.set(safeId, expectedPin)
-            }
-          }
-        } else {
-          // Genuine pre-M-15 legacy profile with neither .pin nor ledger entry: bind its
-          // current (endpoint, protocol) into the HMAC-authenticated ledger on first observation
-          // so any subsequent tampering fails closed even without a sidecar .pin file.
-          const credFile = credentialPathInDir(credTarget.dir, safeId)
-          void credFile
-          updatePinLedger(storage.directory, pins => {
-            if (!pins.has(safeId)) pins.set(safeId, expectedPin)
-          })
-          ledger.set(safeId, expectedPin)
-        }
-      }
-      const key = readFileSync(credentialPathInDir(credTarget.dir, safeId), 'utf8').trim()
-      let healthState = row.healthState
-      let cooldownUntil = row.cooldownUntil
-      if (healthState === 'open' && cooldownUntil !== null && cooldownUntil <= now) {
-        healthState = 'half_open'
-        cooldownUntil = null
-        storage.modelProfileRows.setHealth(row.id, { healthState: 'half_open', cooldownUntil: null })
-      }
-      const resolvedPricing = resolveProfilePricing({
-        model: row.model,
-        inputCostPerMtok: row.inputCostPerMtok,
-        cachedInputCostPerMtok: row.cachedInputCostPerMtok,
-        outputCostPerMtok: row.outputCostPerMtok,
-      })
-      const persistedFailure = row.lastError ? (persistedFailures[row.id] ?? null) : null
-      resolved.push({
-        id: row.id,
-        name: row.name,
-        endpoint: row.endpoint,
-        model: row.model,
-        protocol: row.protocol,
-        key,
-        priority: row.priority,
-        enabled: row.enabled,
-        contextWindow: row.contextWindow,
-        maxTokens: row.maxTokens,
-        thinkingLevel: row.thinkingLevel,
-        roleAffinity: row.roleAffinity ?? 'any',
-        inputCostPerMtok: resolvedPricing.inputCostPerMtok,
-        cachedInputCostPerMtok: resolvedPricing.cachedInputCostPerMtok,
-        outputCostPerMtok: resolvedPricing.outputCostPerMtok,
-        healthState,
-        cooldownUntil,
-        lastError: row.lastError,
-        failureKind: persistedFailure?.kind ?? null,
-        failureHard: persistedFailure?.hard ?? null,
-        failureStatus: persistedFailure?.status ?? null,
-      })
-    } catch (err) {
-      // Skip unreadable or improperly permissioned credentials.
-      errors.push(`profile '${row.name}': ${err instanceof Error ? err.message : String(err)}`)
+    const provider = providers.get(row.providerId)
+    if (!provider) {
+      errors.push(`profile '${row.name}': its model provider is missing`)
+      continue
     }
+    const key = keyFor(provider)
+    if (key.kind === 'error') {
+      errors.push(`profile '${row.name}': ${key.message}`)
+      continue
+    }
+    let healthState = row.healthState
+    let cooldownUntil = row.cooldownUntil
+    if (healthState === 'open' && cooldownUntil !== null && cooldownUntil <= now) {
+      healthState = 'half_open'
+      cooldownUntil = null
+      storage.modelProfileRows.setHealth(row.id, { healthState: 'half_open', cooldownUntil: null })
+    }
+    const resolvedPricing = resolveProfilePricing({
+      model: row.model,
+      inputCostPerMtok: row.inputCostPerMtok,
+      cachedInputCostPerMtok: row.cachedInputCostPerMtok,
+      outputCostPerMtok: row.outputCostPerMtok,
+    })
+    const persistedFailure = row.lastError ? (persistedFailures[row.id] ?? null) : null
+    resolved.push({
+      id: row.id,
+      name: row.name,
+      endpoint: provider.endpoint,
+      model: row.model,
+      protocol: provider.protocol,
+      key: key.key,
+      priority: row.priority,
+      enabled: row.enabled,
+      contextWindow: row.contextWindow,
+      maxTokens: row.maxTokens,
+      thinkingLevel: row.thinkingLevel,
+      roleAffinity: row.roleAffinity ?? 'any',
+      inputCostPerMtok: resolvedPricing.inputCostPerMtok,
+      cachedInputCostPerMtok: resolvedPricing.cachedInputCostPerMtok,
+      outputCostPerMtok: resolvedPricing.outputCostPerMtok,
+      healthState,
+      cooldownUntil,
+      lastError: row.lastError,
+      failureKind: persistedFailure?.kind ?? null,
+      failureHard: persistedFailure?.hard ?? null,
+      failureStatus: persistedFailure?.status ?? null,
+    })
   }
   return { profiles: resolved, enabledRows: rows.length, errors }
 }
@@ -353,6 +261,7 @@ export function recordProfileSuccess(profileId: string, storage: Store = default
   transientFailures.delete(profileId)
   persistWorkspaceProfileFailureMeta(storage, profileId, null)
   storage.modelProfileRows.setHealth(profileId, { healthState: 'closed', cooldownUntil: null, lastError: null })
+  recordProviderKeySuccess(storage, profileId)
 }
 
 export function recordProfileFailure(
@@ -433,14 +342,8 @@ export function recordProfileFailure(
       : null,
   )
   storage.modelProfileRows.setHealth(profileId, { healthState, cooldownUntil, lastError: safeError })
-}
-
-function findExistingProfile(
-  storage: Store,
-  settings: Pick<ProviderSettings, 'id'>,
-) {
-  if (!settings.id) return undefined
-  return storage.modelProfileRows.find(settings.id)
+  // HTTP 401/402 are key failures: shown once on the provider, which every model on it shares.
+  recordProviderKeyFailure(storage, profileId, resolvedKind, rawMessage)
 }
 
 function resolveUniqueProfileName(
@@ -464,111 +367,105 @@ function resolveUniqueProfileName(
   return `${base.slice(0, 160 - fallbackSuffix.length)}${fallbackSuffix}`
 }
 
-function resolveEffectiveKey(
-  storage: Store,
-  settings: ProviderSettings,
-  existing: ModelProfileRow | undefined,
-): string {
-  if (settings.key) return settings.key
-  if (!existing) throw new Error('API key is required when adding a new model profile.')
-
-  // M-15 / H-7: Bind stored API keys to (normalizedEndpoint, protocol). Never send a previously
-  // stored key to a different endpoint or protocol without re-entering the API key — even for
-  // legacy profiles whose sidecar .pin file is absent.
-  const requestedPin = computeCredentialEndpointPin(settings.endpoint, settings.protocol)
-  const existingPin = computeCredentialEndpointPin(existing.endpoint, existing.protocol)
-  if (!pinsEqual(requestedPin, existingPin)) {
-    throw new Error('Changing a model profile endpoint or protocol requires re-entering the API key.')
-  }
-  const credTarget = resolveCredentialsDir(storage.directory)
-  const storedPin = readCredentialPinFromDir(credTarget.dir, existing.credentialId)
-  if (storedPin.present && !pinsEqual(storedPin.pinSha256, requestedPin)) {
-    throw new Error('Stored API key is pinned to a different endpoint or protocol. Re-enter the API key to continue.')
-  }
-  const ledger = readPinLedgerFromDir(credTarget.dir)
-  const ledgerPin = ledger.get(assertSafeCredentialId(existing.credentialId))
-  if (ledgerPin !== undefined && !pinsEqual(ledgerPin, requestedPin)) {
-    throw new Error('Stored API key is pinned to a different endpoint or protocol. Re-enter the API key to continue.')
-  }
-  const localCredDir = resolve(kovoCredentialsDir(storage.directory))
-  if (credTarget.isOverride && localCredDir !== credTarget.dir) {
-    const localLedger = readPinLedgerFromDir(localCredDir)
-    const localPin = localLedger.get(assertSafeCredentialId(existing.credentialId))
-    if (localPin !== undefined && !pinsEqual(localPin, requestedPin)) {
-      throw new Error('Stored API key is pinned to a different endpoint or protocol. Re-enter the API key to continue.')
-    }
-  }
-
-  return readFileSync(credentialPathInDir(credTarget.dir, existing.credentialId), 'utf8').trim()
+interface PreparedModelSave {
+  readonly plan: ProviderPlan
+  /** The normalized wire input (auto-limit fields still absent when the caller omitted them). */
+  readonly normalizedInput: z.input<typeof providerSettings>
+  /** Parsed settings with the provider's endpoint + protocol and the key the model will use. */
+  readonly settings: ProviderSettings
 }
 
+function modelProviderRefOf(input: ModelSaveInput): ModelProviderRef {
+  if ('providerId' in input) return { kind: 'provider', providerId: modelOnProviderInput.parse(input).providerId }
+  const parsed = providerSettingsInput.parse(input)
+  return { kind: 'endpoint', endpoint: parsed.endpoint, protocol: parsed.protocol, key: parsed.key }
+}
 
-export async function checkModelConnection(
-  input: z.input<typeof providerSettings>,
-  storage: Store = defaultStore(),
-): Promise<{ ok: true }> {
-  const existing = typeof input.id === 'string' ? findExistingProfile(storage, { id: input.id }) : undefined
-  const normalizedInput = preserveExistingContextWindow(normalizeModelProfilePricingInput(input, { existing }), existing)
-  const parsed = providerSettings.parse(normalizedInput)
-  const resolvedKey = resolveEffectiveKey(storage, parsed, existing)
-  const effective = { ...parsed, key: resolvedKey }
-  const digest = hash(effective)
+type ModelOnlyFields = Omit<z.input<typeof providerSettings>, 'endpoint' | 'protocol' | 'key'>
+
+function modelFieldsOf(input: ModelSaveInput): ModelOnlyFields {
+  if ('providerId' in input) {
+    const { providerId: _providerId, ...fields } = input
+    return fields
+  }
+  const { endpoint: _endpoint, protocol: _protocol, key: _key, ...fields } = input
+  return fields
+}
+
+/** Resolve the provider (no writes) and parse the model settings against it. */
+function prepareModelSave(
+  storage: Store,
+  input: ModelSaveInput,
+  existing: ModelProfileRow | undefined,
+  requireExplicitPricing: boolean | undefined,
+): PreparedModelSave {
+  const plan = planModelProvider(storage, modelProviderRefOf(input), existing)
+  const target = plan.kind === 'create' ? plan : plan.provider
+  const normalizedInput = preserveExistingContextWindow(
+    normalizeModelProfilePricingInput(
+      { ...modelFieldsOf(input), endpoint: target.endpoint, protocol: target.protocol, key: plan.key },
+      { existing, requireExplicitPricing },
+    ),
+    existing,
+  )
+  return { plan, normalizedInput, settings: providerSettings.parse(normalizedInput) }
+}
+
+async function runConnectionTest(settings: ProviderSettings): Promise<void> {
+  const digest = hash(settings)
   const attempt = ++latestTestAttempt
   if (lastTest?.digest === digest) lastTest = undefined
-  await testProvider(effective)
+  await testProvider(settings)
   if (attempt === latestTestAttempt) lastTest = { digest, expires: Date.now() + 5 * 60_000 }
-  if (existing) {
-    let matchesStoredKey = !parsed.key
-    if (!matchesStoredKey) {
-      try {
-        const credTarget = resolveCredentialsDir(storage.directory)
-        matchesStoredKey = resolvedKey === readFileSync(credentialPathInDir(credTarget.dir, existing.credentialId), 'utf8').trim()
-      } catch {
-        matchesStoredKey = false
-      }
-    }
-    const matchesExistingConnection =
-      existing.endpoint === parsed.endpoint &&
-      existing.model === parsed.model &&
-      existing.protocol === parsed.protocol &&
-      matchesStoredKey
-    if (matchesExistingConnection) {
-      recordProfileSuccess(existing.id, storage)
-    }
-  }
+}
+
+/** The model already runs on this provider with its stored key: nothing about its connection changes. */
+const sameConnection = (existing: ModelProfileRow | undefined, prepared: PreparedModelSave): existing is ModelProfileRow =>
+  Boolean(
+    existing &&
+      prepared.plan.kind === 'use' &&
+      prepared.plan.provider.id === existing.providerId &&
+      existing.model === prepared.settings.model,
+  )
+
+export async function checkModelConnection(
+  input: ModelSaveInput,
+  storage: Store = defaultStore(),
+): Promise<{ ok: true }> {
+  const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
+  const prepared = prepareModelSave(storage, input, existing, undefined)
+  await runConnectionTest(prepared.settings)
+  if (sameConnection(existing, prepared)) recordProfileSuccess(existing.id, storage)
   return { ok: true as const }
 }
 
+/** `saveModel` result: the profile id and how its provider was found (discriminated). */
+export interface ModelSaveResult {
+  ok: true
+  id: string
+  provider: ProviderResolution
+}
+
+/**
+ * Save a model profile. The model either names a provider (`providerId`), or sends endpoint + protocol + key: the
+ * provider on that endpoint gets the key (rotated for every model on it when it differs), or a provider is created.
+ */
 export async function saveModelProfile(
-  input: z.input<typeof providerSettings>,
+  input: ModelSaveInput,
   storage: Store = defaultStore(),
   options: { skipConnectionCheck?: boolean; requireExplicitPricing?: boolean } = {},
-): Promise<{ ok: true; id: string }> {
-  const existingPreParse = typeof input.id === 'string' ? findExistingProfile(storage, { id: input.id }) : undefined
-  const normalizedInput = preserveExistingContextWindow(
-    normalizeModelProfilePricingInput(input, {
-      existing: existingPreParse,
-      requireExplicitPricing: options.requireExplicitPricing,
-    }),
-    existingPreParse,
-  )
-  const settings = providerSettings.parse(normalizedInput)
-  const existing = existingPreParse ?? findExistingProfile(storage, settings)
-  const rotatingKey = Boolean(settings.key)
-  const resolvedKey = resolveEffectiveKey(storage, settings, existing)
-  const effective = { ...settings, key: resolvedKey }
+): Promise<ModelSaveResult> {
+  const existing = typeof input.id === 'string' ? storage.modelProfileRows.find(input.id) : undefined
+  const prepared = prepareModelSave(storage, input, existing, options.requireExplicitPricing)
+  const { plan, normalizedInput, settings } = prepared
 
-  const connectionUnchanged = Boolean(
-    existing &&
-    !rotatingKey &&
-    existing.endpoint === settings.endpoint &&
-    existing.model === settings.model &&
-    existing.protocol === settings.protocol,
-  )
-
-  if (!options.skipConnectionCheck && !connectionUnchanged && (!lastTest || lastTest.expires < Date.now() || lastTest.digest !== hash(effective))) {
+  if (
+    !options.skipConnectionCheck &&
+    !sameConnection(existing, prepared) &&
+    (!lastTest || lastTest.expires < Date.now() || lastTest.digest !== hash(settings))
+  ) {
     try {
-      await checkModelConnection(effective, storage)
+      await runConnectionTest(settings)
     } catch (error) {
       // HTTP 402: the provider accepted the credential but the account or key has no credit. Keep the key so the
       // user adds credit instead of signing in again; the run's own quota failure still stops any scan.
@@ -582,7 +479,7 @@ export async function saveModelProfile(
       endpoint: settings.endpoint,
       model: settings.model,
       protocol: settings.protocol,
-      key: resolvedKey,
+      key: settings.key,
       allowNetwork: !options.skipConnectionCheck,
     })
     if (discovered.liveProbeError !== null) {
@@ -594,37 +491,13 @@ export async function saveModelProfile(
     settings.contextWindow = discovered.contextWindow
   }
 
-  // Validate the credential a key rotation will retire before any write, so cleanup can never target a bad path.
-  const retiredCredentialId = existing && rotatingKey ? assertSafeCredentialId(existing.credentialId) : null
-  const directory = ensureCredentialsDir(storage.directory)
-
-  let credentialId: string
-  let newCredentialPath: string | null = null
-  let newPinPath: string | null = null
-  if (existing && !rotatingKey) {
-    credentialId = assertSafeCredentialId(existing.credentialId)
-    // M-15 lazy-pin: preserve legacy profiles without a pin file yet, and pin on first save/update.
-    if (!existsSync(credentialPinPath(storage.directory, credentialId))) {
-      writeCredentialPin(storage.directory, credentialId, settings.endpoint, settings.protocol)
-    }
-  } else {
-    credentialId = 'model-' + randomUUID()
-    newCredentialPath = join(directory, credentialId)
-    assertNotSymlinkIfExists(newCredentialPath, 'credential')
-    writeFileSync(newCredentialPath, resolvedKey, { mode: 0o600, flag: 'wx' })
-    chmodSync(newCredentialPath, 0o600)
-    newPinPath = writeCredentialPin(storage.directory, credentialId, settings.endpoint, settings.protocol)
-  }
   const profileId = existing?.id ?? settings.id ?? randomUUID()
   const finalName = existing ? settings.name : resolveUniqueProfileName(storage, settings.name)
-
-  try {
+  const provider = commitModelWithProvider(storage, plan, providerId => {
     const values = {
+      providerId,
       name: finalName,
-      endpoint: settings.endpoint,
       model: settings.model,
-      protocol: settings.protocol,
-      credentialId,
       priority: settings.priority,
       enabled: settings.enabled,
       contextWindow: settings.contextWindow,
@@ -639,25 +512,12 @@ export async function saveModelProfile(
       lastError: null,
       updatedAt: Date.now(),
     }
-    if (existing) {
-      storage.modelProfileRows.update(existing.id, values)
-    } else {
-      storage.modelProfileRows.insert(profileId, values)
-    }
-    transientFailures.delete(profileId)
-    persistWorkspaceProfileFailureMeta(storage, profileId, null)
-  } catch {
-    if (newCredentialPath) {
-      try { unlinkSync(newCredentialPath) } catch { /* ignore */ }
-    }
-    if (newPinPath) {
-      try { unlinkSync(newPinPath) } catch { /* ignore */ }
-    }
-    throw new Error('Could not save the workspace model profile.')
-  }
-
-  if (retiredCredentialId) removeCredentialArtifacts(storage.directory, retiredCredentialId)
-  return { ok: true as const, id: profileId }
+    if (existing) storage.modelProfileRows.update(existing.id, values)
+    else storage.modelProfileRows.insert(profileId, values)
+  })
+  transientFailures.delete(profileId)
+  persistWorkspaceProfileFailureMeta(storage, profileId, null)
+  return { ok: true as const, id: profileId, provider }
 }
 
 export const saveModelSettings = saveModelProfile
@@ -678,13 +538,11 @@ export function setModelProfileEnabled(
   return { ok: true as const, id: row.id, enabled }
 }
 
+/** Delete a model profile. Its provider (and the provider's key) stays: other models may use it. */
 export function deleteModelProfile(profileId: string, storage: Store = defaultStore()): { ok: true; id: string } {
   const row = storage.modelProfileRows.find(profileId)
   if (!row) throw new Error('Model profile not found.')
-  // Fail closed before any mutation: a tampered credential identifier must never reach an unlink path.
-  const credentialId = assertSafeCredentialId(row.credentialId)
   storage.modelProfileRows.delete(row.id)
   transientFailures.delete(row.id)
-  removeCredentialArtifacts(storage.directory, credentialId)
   return { ok: true as const, id: row.id }
 }

@@ -20,14 +20,38 @@ export const workspaces = sqliteTable('workspaces', {
   createdAt: integer('created_at').notNull(),
 })
 
-export const modelProfiles = sqliteTable('model_profiles', {
+/**
+ * Key health of a provider credential, kept beside the provider (not per model): `rejected` is an HTTP 401/403 auth
+ * refusal, `no_credit` an HTTP 402 quota refusal. Every model on the provider shares the one key.
+ */
+export type ProviderKeyHealthState = 'ok' | 'rejected' | 'no_credit'
+
+/**
+ * One LLM provider account: endpoint + wire protocol + the one API key (`credentials/<credential_id>`, mode 0600, with
+ * its `(endpoint, protocol)` pin). Model profiles reference it by `provider_id`, so a key is entered and rotated once.
+ */
+export const modelProviders = sqliteTable('model_providers', {
   id: text('id').primaryKey().notNull(),
   workspaceId: text('workspace_id').notNull().references(() => workspaces.id),
   name: text('name').notNull(),
   endpoint: text('endpoint').notNull(),
-  model: text('model').notNull(),
   protocol: text('protocol').$type<ProviderProtocol>().notNull(),
   credentialId: text('credential_id').notNull(),
+  keyHealth: text('key_health').$type<ProviderKeyHealthState>().default('ok').notNull(),
+  keyError: text('key_error'),
+  keyHealthAt: integer('key_health_at'),
+  updatedAt: integer('updated_at').notNull(),
+}, table => [
+  index('model_providers_workspace_endpoint').on(table.workspaceId, table.endpoint, table.protocol),
+  uniqueIndex('model_providers_credential').on(table.credentialId),
+])
+
+export const modelProfiles = sqliteTable('model_profiles', {
+  id: text('id').primaryKey().notNull(),
+  workspaceId: text('workspace_id').notNull().references(() => workspaces.id),
+  providerId: text('provider_id').notNull().references(() => modelProviders.id),
+  name: text('name').notNull(),
+  model: text('model').notNull(),
   priority: integer('priority').default(100).notNull(),
   enabled: integer('enabled', { mode: 'boolean' }).default(true).notNull(),
   contextWindow: integer('context_window').default(1_048_576).notNull(),
@@ -41,7 +65,10 @@ export const modelProfiles = sqliteTable('model_profiles', {
   cooldownUntil: integer('cooldown_until'),
   lastError: text('last_error'),
   updatedAt: integer('updated_at').notNull(),
-}, table => [index('model_profiles_workspace').on(table.workspaceId, table.priority)])
+}, table => [
+  index('model_profiles_workspace').on(table.workspaceId, table.priority),
+  index('model_profiles_provider').on(table.providerId),
+])
 
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey().notNull(),

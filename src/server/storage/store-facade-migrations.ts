@@ -13,6 +13,7 @@ import {
   VERIFICATION_LEADS_DDL,
 } from './store-facade-migrations-core.ts'
 import { STORE_MIGRATIONS_V2_TO_V5 } from './store-facade-migrations-early.ts'
+import { MODEL_PROVIDERS_MIGRATION } from './store-facade-migrations-providers.ts'
 import { installRunSessionEpoch } from './store-run-session-epoch.ts'
 import { installRunPersonaKeyring } from './store-run-persona-keyring.ts'
 import { installPromotedFindingSyncTriggers } from './store-facade-schema.ts'
@@ -372,5 +373,6 @@ export function buildStoreMigrations(hooks: StoreMigrationHooks): readonly Migra
     TYPED_PERSONA_IDENTITY_MIGRATION,
     RUN_ALLOW_WEB_SEARCH_MIGRATION,
     DROP_DEAD_ARTIFACT_TABLES_MIGRATION,
+    MODEL_PROVIDERS_MIGRATION,
   ]
 }
