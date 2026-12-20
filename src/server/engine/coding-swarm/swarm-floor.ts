@@ -37,6 +37,8 @@ import { floorAutoMatrixConfirmationsOf } from './host-confirmation-boarding.ts'
 import { foldPersonaSend, type PersonaStatusCount } from './persona-auth-401-rate.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
+import { bootPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
+import type { PersonaCustodyPolicy } from '../../../domain/persona.ts'
 import {
   describeOracles,
   resolveOracleRoute,
@@ -89,6 +91,8 @@ export interface SwarmFloorPersona {
    * (the grant-seed settlement then probes with the run session, never a guessed sign-in).
    */
   readonly signIn?: PersonaSignInSurface
+  /** The grant persona's vault custody policy (`personaCustodyOf`); absent = `shared_any` (no sidecar declared one). */
+  readonly custody?: PersonaCustodyPolicy
 }
 
 /** True when the broker admits `persona` on `url`'s origin (same predicate the pre-broker admission gate applies). */
@@ -107,11 +111,14 @@ export type SwarmFloorPersonas =
     }
   | { readonly kind: 'anonymous_only' }
 
-/** Classify a runtime persona summary list (absent or empty = `anonymous_only`). */
+/**
+ * Classify a runtime persona summary list (absent or empty = `anonymous_only`), custody-scoped for the boot
+ * (`bootPersonasOf`: a declared recon lane keeps prove-lane / pool accounts out, the two-account floor kept).
+ */
 export function swarmFloorPersonasOf(
   personas: readonly SwarmFloorPersona[] | undefined,
 ): SwarmFloorPersonas {
-  const [first, ...rest] = personas ?? []
+  const [first, ...rest] = bootPersonasOf(personas ?? [])
   return first === undefined
     ? { kind: 'anonymous_only' }
     : { kind: 'roster', personas: [first, ...rest] }

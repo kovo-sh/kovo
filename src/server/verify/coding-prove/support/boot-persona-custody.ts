@@ -1,0 +1,60 @@
+/**
+ * Boot / floor persona custody (`PersonaCustodyPolicy`): which roster personas the pre-Root boot sends as (the
+ * deterministic floor crawl, the depth-0 browser seed, the `--focus-report` auth preflight). Once the operator
+ * declared a `recon_only` lane, the boot is recon: `prove_lane` accounts stay reserved for prove rounds and
+ * `round_disposable_pool` accounts for the one round that draws them. A differential needs two authenticated actors,
+ * so when the recon lane alone holds fewer than two, the boot re-admits reserved accounts (prove lane first, pool
+ * last) only up to that pair. Pure host custody, zero I/O.
+ */
+import { custodyPolicyOfLifecycle, type PersonaCustodyPolicy } from '../../../../domain/persona.ts'
+import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
+
+/** A grant persona's custody: the declared sidecar policy, else the one its lifecycle implies. */
+export function personaCustodyOf(
+  p: Pick<ResolvedPersona, 'custody' | 'lifecycle'>,
+): PersonaCustodyPolicy {
+  return p.custody ?? custodyPolicyOfLifecycle(p.lifecycle ?? 'shared')
+}
+
+const isReserved = (c: PersonaCustodyPolicy): boolean =>
+  c === 'prove_lane' || c === 'round_disposable_pool'
+
+/**
+ * The authenticated ids the boot sends as, in roster order: all of them when no `recon_only` persona exists; else the
+ * non-reserved ones, topped up with reserved ones (prove lane first, pool last) only to the two-account floor.
+ */
+function bootRosterIdsOf(
+  roster: readonly { readonly id: string; readonly custody: PersonaCustodyPolicy }[],
+): ReadonlySet<string> {
+  const ids = roster.map(p => p.id)
+  if (!roster.some(p => p.custody === 'recon_only')) return new Set(ids)
+  const kept = roster.filter(p => !isReserved(p.custody)).map(p => p.id)
+  // The differential pair: two authenticated actors (the pair the floor's own differential requires).
+  const missing = Math.max(0, 2 - kept.length)
+  const reAdmitted = [
+    ...roster.filter(p => p.custody === 'prove_lane'),
+    ...roster.filter(p => p.custody === 'round_disposable_pool'),
+  ]
+    .map(p => p.id)
+    .slice(0, missing)
+  return new Set([...kept, ...reAdmitted])
+}
+
+/**
+ * The boot's persona list: every unauthenticated entry plus the authenticated personas `bootRosterIdsOf` admits,
+ * in input order. A persona without a declared `custody` is `shared_any` (the vault's v1 / sidecar-less default).
+ */
+export function bootPersonasOf<
+  P extends {
+    readonly id: string
+    readonly authenticated: boolean
+    readonly custody?: PersonaCustodyPolicy
+  },
+>(personas: readonly P[]): readonly P[] {
+  const admitted = bootRosterIdsOf(
+    personas
+      .filter(p => p.authenticated)
+      .map(p => ({ id: p.id, custody: p.custody ?? 'shared_any' })),
+  )
+  return personas.filter(p => !p.authenticated || admitted.has(p.id))
+}

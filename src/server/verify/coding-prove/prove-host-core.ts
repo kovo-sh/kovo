@@ -21,6 +21,7 @@ import {
   type ProveDialectsCatalog,
 } from './prove-dialects-catalog.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
+import { rosterPersonasOf } from './support/host-persona-directory.ts'
 import { declaredPersonaRank } from './prove-persona-privilege.ts'
 import {
   hostPersonaIncarnationAt,
@@ -465,8 +466,17 @@ export function sandboxPersonaViews(
   personas: Iterable<CodingProvePersonaInfo>,
 ): readonly SandboxPersonaView[] {
   // A vault pool user is never a roster entry: its round alone sees it, as `kovo.users.disposableUser`.
-  const configured = [...personas]
-    .filter(p => p.lifecycle !== 'round_owned_disposable')
+  const nonPool = [...personas].filter(p => p.lifecycle !== 'round_owned_disposable')
+  // Membership from the run's ONE credentialed roster (`rosterPersonasOf`) plus any unauthenticated entry the run
+  // configured itself; the configured order is kept (`kovo.personas[0..1]` stay the configured pair).
+  const roster = new Set(
+    rosterPersonasOf(
+      undefined,
+      nonPool.map(p => p.id),
+    ),
+  )
+  const configured = nonPool
+    .filter(p => roster.has(p.id) || canonicalPersonaId(p.id) === ANONYMOUS_PERSONA)
     .map(sandboxPersonaViewOf)
   if (configured.some(p => p.id === ANONYMOUS_PERSONA)) return configured
   return [
