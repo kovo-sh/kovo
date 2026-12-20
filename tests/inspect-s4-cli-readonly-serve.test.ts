@@ -10,6 +10,7 @@
  *      refuses writes and foreign `Host` headers, and leaves every file untouched.
  */
 import assert from 'node:assert/strict'
+import type { ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   existsSync,
@@ -23,6 +24,7 @@ import {
 } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
+import type { Readable } from 'node:stream'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
@@ -159,6 +161,12 @@ interface CliResult {
 
 type TestHost = { after(fn: () => void | Promise<void>): void }
 
+/** The child's piped stdout / stderr (`stdio: ['ignore', 'pipe', 'pipe']`). */
+function pipes(child: ChildProcess): { readonly out: Readable; readonly err: Readable } {
+  assert.ok(child.stdout && child.stderr, 'stdout and stderr are piped')
+  return { out: child.stdout, err: child.stderr }
+}
+
 function cli(t: TestHost, f: Fixture, args: readonly string[]): Promise<CliResult> {
   return new Promise((resolveRun, rejectRun) => {
     const { child } = spawnDisposable(
@@ -173,8 +181,9 @@ function cli(t: TestHost, f: Fixture, args: readonly string[]): Promise<CliResul
     )
     let stdout = ''
     let stderr = ''
-    child.stdout.on('data', chunk => (stdout += chunk))
-    child.stderr.on('data', chunk => (stderr += chunk))
+    const { out, err } = pipes(child)
+    out.on('data', chunk => (stdout += chunk))
+    err.on('data', chunk => (stderr += chunk))
     child.once('error', rejectRun)
     child.once('close', code => resolveRun({ code, stdout, stderr }))
   })
@@ -365,11 +374,12 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
     },
   )
   let stderr = ''
-  child.stderr.on('data', chunk => (stderr += chunk))
+  const { out, err } = pipes(child)
+  err.on('data', chunk => (stderr += chunk))
   const exited = new Promise<number | null>(resolveExit => child.once('close', resolveExit))
   const url = await new Promise<string>((resolveUrl, rejectUrl) => {
     let stdout = ''
-    child.stdout.on('data', chunk => {
+    out.on('data', chunk => {
       stdout += chunk
       const found = /listening on (http:\/\/127\.0\.0\.1:\d+)/.exec(stdout)
       if (found) resolveUrl(found[1]!)

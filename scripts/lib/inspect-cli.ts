@@ -53,7 +53,6 @@ type QueryName = keyof typeof QUERIES
 /** Every registered subcommand (`export` is intentionally absent). */
 const INSPECT_SUBCOMMANDS = [...(Object.keys(QUERIES) as QueryName[]), 'serve'] as const
 
-
 function formatInspectHelp(): string {
   const usage = (Object.entries(QUERIES) as [QueryName, (typeof QUERIES)[QueryName]][]).map(
     ([name, q]) => `  kovo inspect ${name} ${q.args.map(a => `<${a}>`).join(' ')}`,
