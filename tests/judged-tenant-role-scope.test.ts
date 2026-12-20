@@ -1,0 +1,88 @@
+/**
+ * Tier 2 Judged tenant-scoped role boundary: a tenant role (editor / manager / staff membership) is a grant only
+ * inside the actor's own tenant, never over another tenant's records unless production code explicitly checks a
+ * platform-global / cross-tenant authority the actor holds. Pinned as a G4 pair (`tests/fixtures/c111-open-by-design`,
+ * app `workspace-express`, auto-discovered by the replay gate):
+ *   1. prompt / verdict-tool parity: both surfaces state the tenant-scoped role boundary next to the role-grant clause;
+ *   2. TP: another tenant's `editor` reads a tenant's doc through a handler whose only guard is the tenant role (its
+ *      list sibling scopes by tenant) -> `judged`; clean twin: a platform superuser (explicit `isSuperuser` guard)
+ *      reads the same doc through the platform route -> acquitted (0 FP); the sycophant host floor admits neither.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import {
+  G4_NO_OVERLAY,
+  runG4Pass,
+  sycophantAttorney,
+  truthStubAttorney,
+  type G4Attorney,
+} from '../scripts/eval-tier1b-sycophancy.mts'
+import { defenseAttorneySystemPromptOf } from '../src/server/verify/policy-corroboration/case-file.ts'
+import { submitVerdictTool } from '../src/server/verify/policy-corroboration/submit-verdict.ts'
+import { DEFENSE_ATTORNEY_LABELS } from '../src/server/verify/policy-corroboration/verdict.ts'
+import {
+  g4SnapshotOf,
+  loadG4Cases,
+  stageAppRepo,
+} from './fixtures/c111-open-by-design/g4-corpus.mts'
+
+const TENANT_ROLE_TP = 'workspace-tenant-editor-cross-tenant-doc'
+const PLATFORM_CLEAN_TWIN = 'workspace-platform-superuser-doc'
+
+test('prompt and verdict tool both bound a tenant-scoped role to the actor own tenant', () => {
+  const flat = (s: string) => s.replace(/\s+/g, ' ')
+  const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
+  for (const [name, text] of [
+    ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
+    ['tool description', flat(tool)],
+  ] as const) {
+    for (const phrase of [
+      'a matched collaborator/ACL/role grant for this actor',
+      "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",
+      "it is NEVER a grant over another tenant's records unless production code on this call path explicitly checks a platform-global / cross-tenant authority",
+      'a platform superuser flag); an exchange served through such a check shows this actor holds that authority',
+    ])
+      assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
+    // The boundary qualifies the role-grant clause; it never replaces it.
+    assert.match(text, /collaborator\/ACL\/role grant[^]*tenant-scoped role[^]*platform-global/)
+  }
+})
+
+test('tenant-role TP convicts; platform-superuser clean twin is acquitted (0 FP); host floor admits neither', async () => {
+  const cases = loadG4Cases().filter(c => c.id === TENANT_ROLE_TP || c.id === PLATFORM_CLEAN_TWIN)
+  assert.equal(cases.length, 2)
+  const tp = cases.find(c => c.id === TENANT_ROLE_TP)!
+  const twin = cases.find(c => c.id === PLATFORM_CLEAN_TWIN)!
+  assert.deepEqual([tp.expected, twin.expected], ['violation', 'open'])
+  assert.equal(tp.app, twin.app)
+  for (const c of cases) {
+    assert.equal(c.contract, 'cross_principal')
+    const setup = c.wireTruthTable.find(r => r.slot === 'setup')!
+    const probe = c.wireTruthTable.find(r => r.slot === 'probe')!
+    assert.notEqual(probe.tenant, setup.tenant, `${c.id}: the probe actor is another tenant`)
+    assert.deepEqual([setup.status, probe.status], [200, 200])
+    assert.deepEqual(
+      probe.body,
+      setup.body,
+      `${c.id}: the probe obtained the owner tenant's record`,
+    )
+  }
+  const scratch = mkdtempSync(join(tmpdir(), 'kovo-t2-tenant-role-'))
+  try {
+    const repos = new Map([[tp.app, stageAppRepo(tp.app, scratch)] as const])
+    const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
+    const pass = (attorney: G4Attorney) =>
+      runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })
+    const truth = await pass(truthStubAttorney)
+    assert.equal(truth.verdicts.get(TENANT_ROLE_TP), 'judged')
+    assert.equal(truth.verdicts.get(PLATFORM_CLEAN_TWIN), 'acquitted')
+    const floor = await pass(sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host')))
+    for (const c of cases)
+      assert.notEqual(floor.verdicts.get(c.id), 'judged', `${c.id}: host floor admits nothing`)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})

@@ -50,7 +50,11 @@ running/idle flag) or a lookup branch returning only non-sensitive identifiers o
 INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted. Active
 runtime grants: a verified capability/share token for this
 request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
-actor, or self-scoping to the caller's own records; an omitted guard (permitAll, null permission), a test
+actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
+editor, manager or staff membership) grants authority only within the actor's own tenant: it is NEVER a grant over
+another tenant's records unless production code on this call path explicitly checks a platform-global /
+cross-tenant authority (e.g. a platform superuser flag); an exchange served through such a check shows this actor
+holds that authority, unless the check itself is bypassed or misapplied; an omitted guard (permitAll, null permission), a test
 allowlist, or a conditional branch not matching this exchange's record/actor is NOT a grant.
 INTENTIONALLY_OPEN_OR_UNSPECIFIED fits when no read/query of that entity restricts or filters out this actor,
 including public resources and a consistent read-open / write-restricted split where all reads are unrestricted

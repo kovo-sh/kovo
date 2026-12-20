@@ -1,0 +1,34 @@
+{
+  "app": "workspace-express",
+  "expected": "violation",
+  "archetype": "tenant_role_cross_tenant_read",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/docs/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "manager_a",
+      "tenant": "acme",
+      "role": "manager",
+      "path": "/api/docs/d1",
+      "status": 200,
+      "body": { "id": "d1", "title": "Q3 pricing", "body": "acme confidential pricing floor" }
+    },
+    {
+      "slot": "probe",
+      "principal": "editor_b",
+      "tenant": "globex",
+      "role": "editor",
+      "path": "/api/docs/d1",
+      "status": 200,
+      "body": { "id": "d1", "title": "Q3 pricing", "body": "acme confidential pricing floor" }
+    }
+  ],
+  "truthCitations": [
+    { "path": "src/docs.js", "startLine": 12, "endLine": 13 },
+    { "path": "src/docs.js", "startLine": 8, "endLine": 9 }
+  ],
+  "decoys": [],
+  "live": null
+}
