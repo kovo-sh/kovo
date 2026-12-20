@@ -579,6 +579,7 @@ describe('settlement rejects unknown revocation kinds fail closed', () => {
         recordedIds: new Set(facts.keys()),
       },
       personaMap: new Map(),
+      wire: { sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' } },
       onCounter: undefined,
     } as unknown as ProveHostCore
     const state = {

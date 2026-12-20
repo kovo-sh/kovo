@@ -83,6 +83,7 @@ export interface V9ProveRoundBroker {
     | 'mintRoundPersonaLogin'
     | 'registerRedeemedTokenDigests'
     | 'openSessionEndingRound'
+    | 'addressesSharedPrincipal'
   >
 }
 

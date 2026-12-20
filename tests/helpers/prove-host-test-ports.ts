@@ -9,6 +9,8 @@ import {
   OriginQuiesceBarrierRegistry,
   type OriginQuiesceBarrier,
 } from '../../src/server/boundary/transport/origin-quiesce-barrier.ts'
+import type { PersonaAuthCustody } from '../../src/server/boundary/transport/persona-auth-custody.ts'
+import { sharedPrincipalAddressedAmong } from '../../src/server/boundary/transport/persona-principal-vetoes.ts'
 import type { RuntimeHttpRequest } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { RecordedRequestExchange } from '../../src/server/core/ports/recorded-exchange.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
@@ -22,12 +24,33 @@ import {
   type ProveEvidenceBinding,
   type ProveRoleWitnessPort,
   type ProveRoleWitnesses,
+  type ProveSessionEndingRoundPort,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import type {
   HostOrderFields,
   WitnessDispatchOrder,
 } from '../../src/server/verify/coding-prove/prove-host-order.ts'
+
+/**
+ * The run broker's session-ending port over a real `PersonaAuthCustody` of run `runKey`, exactly as the broker binds it
+ * (`openSessionEndingRound` + `addressesSharedPrincipal`); `onOpen` observes each round's protected persona set.
+ */
+export function sessionEndingRoundsOver(
+  custody: PersonaAuthCustody,
+  runKey: string,
+  onOpen: (shared: ReadonlySet<string>) => void = () => undefined,
+): ProveSessionEndingRoundPort {
+  return {
+    kind: 'bound',
+    open: shared => {
+      onOpen(shared)
+      return custody.leases.openSessionEndingRound(runKey, shared)
+    },
+    addressesSharedPrincipal: (pathname, shared) =>
+      sharedPrincipalAddressedAmong(custody, runKey, pathname, shared),
+  }
+}
 
 /** The prove quiesce port over an in-process run barrier; `workerId` is the identity the transport enters hops as. */
 export function barrierQuiescePort(

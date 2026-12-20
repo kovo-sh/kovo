@@ -79,10 +79,20 @@ export const NO_SESSION_JARS: ProveSessionEnd = () => undefined
  * The run transport's session-ending shield (`persona-round-lease.ts` `sessionEndingSharedPrincipalDenial`): `open`
  * marks one temporal-revocation round open, protecting the shared persona ids it names, until the returned release; the
  * broker then refuses every state-changing hop of the run (any transport) naming one of their attested own principal
- * ids before the wire. `unavailable` = no run broker (the round is counted; settlement still refuses a shared subject).
+ * ids before the wire. `addressesSharedPrincipal` is the same attested lookup, read by settlement (a revocation naming
+ * a shared persona's own principal is never a round-provisioned subject). `unavailable` = no run broker (the round is
+ * counted; settlement still refuses a shared subject).
  */
 export type ProveSessionEndingRoundPort =
-  | { readonly kind: 'bound'; readonly open: (sharedPersonas: ReadonlySet<string>) => () => void }
+  | {
+      readonly kind: 'bound'
+      readonly open: (sharedPersonas: ReadonlySet<string>) => () => void
+      /** Whether `pathname` addresses any of `sharedPersonas`' attested own principal ids (`sharedPrincipalAddressedBy`). */
+      readonly addressesSharedPrincipal: (
+        pathname: string,
+        sharedPersonas: ReadonlySet<string>,
+      ) => boolean
+    }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /** Host-recorded same-tenant role-denial witnesses (RBAC premise source when the script declares none). */

@@ -44,7 +44,7 @@ import {
   personaAuthHealthFeed,
 } from './persona-auth-health.ts'
 import { degradedFenceDecision, PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
-import { principalAddressVeto } from './persona-principal-vetoes.ts'
+import { ownSessionVeto, principalAddressVeto } from './persona-principal-vetoes.ts'
 import { createPersonaLeaseRegistry } from './persona-round-lease.ts'
 import {
   type CustodyExchange,
@@ -179,31 +179,19 @@ export class PersonaAuthCustody {
   }
 
   /**
-   * Pre-wire custody shields of one hop: the shared session's self-brick quarantine; the own-principal mutation veto on
-   * EVERY session of the account (an isolated login deactivating / re-keying its own account kills the shared persona
-   * too) unless the caller opted in (`allowSessionDestructive`) or probes a mutated credential; the admin-lane
-   * isolation and session-ending shared-principal vetoes (any persona or none); the degraded fence.
+   * Pre-wire custody shields of one hop: the admin-lane isolation and session-ending shared-principal vetoes (any
+   * persona or none), the persona's own-session vetoes (`ownSessionVeto`), the degraded fence.
    */
   preWireDenial(
     hop: CustodyPreWireHop,
     req: CustodyPreWireRequest,
     now: number,
   ): { message: string; reasonCode: string } | null {
-    const { runKey, handle, method } = hop
     const lane = principalAddressVeto(this, hop)
     if (lane) return { message: lane, reasonCode: 'broker_denied' }
+    const { runKey, handle } = hop
     if (handle === null) return null
-    const optIn = req.allowSessionDestructive === true
-    const brickKey = hop.isolated || optIn ? null : personaSessionKeeperKey(runKey, handle, null)
-    const brick =
-      this.selfBrickDenial(brickKey, method, hop.template) ??
-      (brickKey === null ? null : this.attribution.sharedRouteDenial(runKey, method, hop.template))
-    if (brick) return { message: brick, reasonCode: 'broker_denied' }
-    const own =
-      optIn || req.authMutation
-        ? null
-        : (this.selfPrincipals.ownPrincipalMutationDenial(runKey, handle, method, hop.pathname) ??
-          this.isolatedPrincipals.ownPrincipalMutationDenial(runKey, handle, method, hop.pathname))
+    const own = ownSessionVeto(this, this.attribution, { ...hop, handle }, req)
     if (own) return { message: own, reasonCode: 'broker_denied' }
     const fenced = this.degradedDenial(runKey, handle, req, now)
     return fenced ? { message: fenced, reasonCode: PERSONA_DEGRADED_REASON } : null

@@ -19,6 +19,7 @@ import { classifyTargetClass } from '../../target-load-policy.ts'
 import { classifyBrokerSession } from './broker-session-liveness.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-auth-custody.ts'
 import { PERSONA_DEGRADED_REASON } from './persona-degraded-fence.ts'
+import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
 import { runPersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { PersonaSessionKeeper } from '../auth/session-liveness.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
@@ -218,6 +219,16 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
    */
   openSessionEndingRound(runId: string, sharedHandles: ReadonlySet<string>): () => void {
     return this.authCustody.leases.openSessionEndingRound(normalizeRunKey(runId), sharedHandles)
+  }
+
+  /** Whether `pathname` names one of `sharedHandles`' attested own principal ids in run `runId` (read-only). */
+  addressesSharedPrincipal(
+    runId: string,
+    pathname: string,
+    sharedHandles: ReadonlySet<string>,
+  ): boolean {
+    const runKey = normalizeRunKey(runId)
+    return sharedPrincipalAddressedAmong(this.authCustody, runKey, pathname, sharedHandles)
   }
 
   /** Round end also releases every persona round lease of that round session label. */

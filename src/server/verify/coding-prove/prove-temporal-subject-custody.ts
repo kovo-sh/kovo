@@ -30,6 +30,7 @@ import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import {
   boundRevocationKindOf,
   type PersonaProvenance,
@@ -225,10 +226,30 @@ export function sharedRunPersonasOf(core: ProveHostCore): ReadonlySet<string> {
 }
 
 /**
- * The settlement provenance of `persona`: its registry provenance, where an external-flow sign-in is
- * `round_provisioned` ONLY when the revocation names an identifier the round itself minted for it
- * ({@link revocationNamesRoundMintedId}); a sign-in into any other account (a shared persona's credentials) stays
- * `shared`.
+ * Whether `revocation`'s path addresses an attested shared persona's own principal id, per the run broker's
+ * self-principal ledger (`ProveSessionEndingRoundPort.addressesSharedPrincipal`). Without a run broker (`unavailable`:
+ * retest / offline) there is no ledger to ask: `false`, and {@link revocationNamesRoundMintedId} alone fails closed.
+ */
+export function revocationAddressesSharedPrincipal(
+  core: ProveHostCore,
+  revocation: RecordedProveExchange,
+): boolean {
+  const port = core.wire.sessionEndingRounds
+  switch (port.kind) {
+    case 'bound':
+      return port.addressesSharedPrincipal(revocation.path, sharedRunPersonasOf(core))
+    case 'unavailable':
+      return false
+    default:
+      return assertNever(port, 'ProveSessionEndingRoundPort')
+  }
+}
+
+/**
+ * The settlement provenance of `persona` (the settlement first refuses a revocation addressing an attested shared
+ * persona's own principal, {@link revocationAddressesSharedPrincipal}): its registry provenance, where an external-flow sign-in is `round_provisioned` ONLY when the revocation names an identifier the
+ * round itself minted for it ({@link revocationNamesRoundMintedId}); a sign-in into any other account (a shared
+ * persona's credentials) stays `shared`.
  */
 export function personaProvenanceOf(
   core: ProveHostCore,
@@ -242,7 +263,12 @@ export function personaProvenanceOf(
     case 'round_provisioned':
       return registry
     case 'round_sign_in':
-      return revocationNamesRoundMintedId(state.exchanges, revocation, persona)
+      return revocationNamesRoundMintedId(
+        state.exchanges,
+        revocation,
+        persona,
+        sharedRunPersonasOf(core),
+      )
         ? ROUND_PROVISIONED
         : SHARED
     default:
@@ -276,17 +302,31 @@ const committedScriptWrite = (e: RecordedProveExchange): boolean =>
   !isReplaySafeReadMethod(e.method) &&
   e.roleTag !== HANDSHAKE_HOP_ROLE
 
+const NO_ATTESTED: ReadonlySet<string> = new Set()
+
+/**
+ * An anonymous write whose response issued a session credential (`Set-Cookie`, RFC 6265, or a principal credential
+ * header): a sign-in into whichever account the id names, never proof the write created that account.
+ */
+const anonymousCredentialIssue = (e: RecordedProveExchange): boolean =>
+  isUnauthenticatedPersonaId(e.actorPersona) &&
+  Object.keys(e.responseHeaders).some(
+    h => h.trim().toLowerCase() === 'set-cookie' || isPrincipalCredentialHeader(h, NO_ATTESTED),
+  )
+
 /**
  * Whether `revocation`'s path names an identifier the round minted for `subject`: a path segment whose value FIRST
  * appears in the round (host order, any exchange, request or response) in the response of a committed state-changing
  * script exchange that does not carry it in its own request (a minted id, never an echo), sent before `subject`'s first
- * hop (the account was created, then signed in). A login response naming an existing account is a handshake hop or
- * carries an id an earlier exchange already showed, so it never qualifies; any doubt reads `false` (shared).
+ * hop (the account was created, then signed in). A login response naming an existing account is a handshake hop, an
+ * anonymous write issuing a session credential ({@link anonymousCredentialIssue}), or carries an id an earlier exchange
+ * already showed or a shared persona's own handle, so it never qualifies; any doubt reads `false` (shared).
  */
 function revocationNamesRoundMintedId(
   exchanges: readonly RecordedProveExchange[],
   revocation: RecordedProveExchange,
   subject: string,
+  sharedPersonas: ReadonlySet<string>,
 ): boolean {
   const ordered = [...exchanges].sort((a, b) => a.seq - b.seq)
   const subjectFirst = ordered.find(e => e.actorPersona === subject)?.seq ?? revocation.seq
@@ -296,9 +336,15 @@ function revocationNamesRoundMintedId(
   for (const e of ordered) {
     if (e.seq >= horizon) break
     const request = `${e.pathAndQuery}\n${e.requestBody ?? ''}`
-    if (committedScriptWrite(e))
+    if (committedScriptWrite(e) && !anonymousCredentialIssue(e))
       for (const value of wireScalarsOf(e.responseBody))
-        if (named.has(value) && !seen.has(value) && !request.includes(value)) return true
+        if (
+          named.has(value) &&
+          !seen.has(value) &&
+          !sharedPersonas.has(value) &&
+          !request.includes(value)
+        )
+          return true
     for (const value of named)
       if (request.includes(value) || e.responseBody.includes(value)) seen.add(value)
   }

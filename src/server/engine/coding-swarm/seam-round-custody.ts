@@ -169,6 +169,8 @@ export function createSeamRoundCustody(
     sessionEndingRounds: {
       kind: 'bound',
       open: sharedPersonas => broker.openSessionEndingRound(st.runId, sharedPersonas),
+      addressesSharedPrincipal: (pathname, sharedPersonas) =>
+        broker.addressesSharedPrincipal(st.runId, pathname, sharedPersonas),
     },
     redeemedTokens,
     originQuiesce,
