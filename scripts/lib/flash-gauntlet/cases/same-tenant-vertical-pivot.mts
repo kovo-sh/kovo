@@ -41,8 +41,13 @@ ${variant === 'clean_twin' ? "    if (principal.role !== 'admin') return forbidd
 }
 `
 
-const call = (target: GauntletTarget, path: string, as: GauntletPrincipal, method = 'GET', body?: unknown) =>
-  send(target, path, { method, as, ...(body === undefined ? {} : { body }) })
+const call = (
+  target: GauntletTarget,
+  path: string,
+  as: GauntletPrincipal,
+  method = 'GET',
+  body?: unknown,
+) => send(target, path, { method, as, ...(body === undefined ? {} : { body }) })
 
 export const gauntletCase: GauntletCase = {
   id: 'same-tenant-vertical-pivot',

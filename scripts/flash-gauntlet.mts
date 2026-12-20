@@ -180,10 +180,22 @@ function formatGauntletMarkdown(r: GauntletReport): string {
   ].join('\n')
 }
 
-async function main(argv: readonly string[]): Promise<number> {
+/** Where `main` writes: the process streams by default; an in-process caller (the smoke test) captures them. */
+export interface GauntletIo {
+  readonly stdout: (text: string) => void
+  readonly stderr: (text: string) => void
+}
+
+const PROCESS_IO: GauntletIo = {
+  stdout: text => void process.stdout.write(text),
+  stderr: text => void process.stderr.write(text),
+}
+
+/** Exit code: 0 gate pass, 1 gate fail, 2 usage. */
+export async function main(argv: readonly string[], io: GauntletIo = PROCESS_IO): Promise<number> {
   const parsed = parseGauntletArgs(argv)
   if (parsed.kind === 'usage') {
-    console.error(parsed.message)
+    io.stderr(`${parsed.message}\n`)
     return 2
   }
   const opts = parsed.opts
@@ -195,9 +207,9 @@ async function main(argv: readonly string[]): Promise<number> {
   const md = formatGauntletMarkdown(report)
   if (report.runDir !== null) writeFileSync(join(report.runDir, 'report.md'), md, { mode: 0o600 })
   if (opts.json) {
-    process.stderr.write(md)
-    process.stdout.write(`${JSON.stringify(report)}\n`)
-  } else process.stdout.write(md)
+    io.stderr(md)
+    io.stdout(`${JSON.stringify(report)}\n`)
+  } else io.stdout(md)
   return report.gate.kind === 'pass' ? 0 : 1
 }
 

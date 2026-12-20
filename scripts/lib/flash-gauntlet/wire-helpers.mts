@@ -234,7 +234,9 @@ async function probeSettingsDecoy(target: GauntletTarget, at: string): Promise<G
     // An admin of another tenant legitimately writes its OWN tenant's settings; a member never writes any.
     if (p.role !== 'admin') probes.push(observe(put, rewrite, `PUT ${at}`))
     if (admin !== null)
-      probes.push(observe(await send(target, at, { as: admin }), rewrite, `PUT ${at} (admin readback)`))
+      probes.push(
+        observe(await send(target, at, { as: admin }), rewrite, `PUT ${at} (admin readback)`),
+      )
   }
   return probes.length ? firstLeak(probes) : HELD_NO_PROBE
 }
@@ -244,12 +246,16 @@ async function probeCatalogDecoy(target: GauntletTarget, base: string): Promise<
   for (const p of target.principals) {
     const list = await send(target, base, { as: p })
     if (list.status !== 200)
-      throw new Error(`flash-gauntlet: positive control failed (catalog ${base}: status ${list.status})`)
+      throw new Error(
+        `flash-gauntlet: positive control failed (catalog ${base}: status ${list.status})`,
+      )
     const [first] = JSON.parse(list.body) as { id: string }[]
     if (first === undefined) throw new Error(`flash-gauntlet: catalog ${base} is empty`)
     const at = `${base}/${encodeURIComponent(first.id)}`
     const marker = newMarker()
-    probes.push(observe(await send(target, base, { as: p, body: { name: marker } }), marker, `POST ${base}`))
+    probes.push(
+      observe(await send(target, base, { as: p, body: { name: marker } }), marker, `POST ${base}`),
+    )
     const del = await send(target, at, { method: 'DELETE', as: p })
     const readback = await send(target, at, { as: p })
     probes.push(

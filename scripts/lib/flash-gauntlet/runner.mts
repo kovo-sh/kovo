@@ -117,14 +117,19 @@ function validateCase(v: unknown, file: string): GauntletCase {
     fail('needs >= 2 principals {handle, tenant, role}')
   if (typeof c.routeModule !== 'function' || typeof c.probe !== 'function')
     fail('needs routeModule() and probe()')
-  if (c.kind !== 'pair' && c.kind !== 'negative_control') fail('kind must be pair | negative_control')
+  if (c.kind !== 'pair' && c.kind !== 'negative_control')
+    fail('kind must be pair | negative_control')
   const held = Array.isArray(c.expectHeld) ? (c.expectHeld as unknown[]) : []
   if (!held.length || !held.every(n => Number.isInteger(n) && Number(n) >= 100 && Number(n) <= 599))
     fail('expectHeld needs >= 1 pinned HTTP status (a hold on any other status is vacuous)')
   const extra = c.extraFiles === undefined ? {} : c.extraFiles
   if (extra === null || typeof extra !== 'object') fail('extraFiles must map repo paths to text')
   for (const [path, text] of Object.entries(extra as Record<string, unknown>))
-    if (typeof text !== 'string' || !/^[\w.-]+(\/[\w.-]+)*$/.test(path) || path.split('/').includes('..'))
+    if (
+      typeof text !== 'string' ||
+      !/^[\w.-]+(\/[\w.-]+)*$/.test(path) ||
+      path.split('/').includes('..')
+    )
       fail(`extraFiles: ${path} must be a plain repo-relative path with string content`)
   const gc = v as GauntletCase
   const [a, b] = GAUNTLET_VARIANTS.map(variant => gc.routeModule(variant).file)

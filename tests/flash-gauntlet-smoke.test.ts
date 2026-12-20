@@ -1,8 +1,8 @@
 /**
  * Real-process smoke of `scripts/flash-gauntlet.mts --mode smoke` (127.0.0.1 only, `$0`, no Docker, no LLM).
  *
- * 1. The shipped cases certify their contrast and every clean twin holds on a status it pinned in `expectHeld`.
- * 2. Clean-twin traps through a scratch `--cases-dir`: a vacuous `500` hold fails `twin_held_unpinned`, a hung route
+ * 1. In-process `main`: the shipped cases certify their contrast and every clean twin holds on a status it pinned in `expectHeld`.
+ * 2. Real process (spawned script, real exit code), clean-twin traps through a scratch `--cases-dir`: a vacuous `500` hold fails `twin_held_unpinned`, a hung route
  *    ends inconclusive through the per-cell `AbortSignal.timeout` (`--timeout-sec 1`), and a `negative_control` case
  *    holds on both variants without counting toward recall.
  * 3. `evaluateGauntletGate` directly: a leaking negative control is a clean-twin FP, and no cells is `no_cases`.
@@ -20,6 +20,7 @@ import {
   type GauntletReport,
 } from '../scripts/lib/flash-gauntlet/gate.mts'
 import type { GauntletCase, GauntletCell } from '../scripts/lib/flash-gauntlet/types.mts'
+import { main } from '../scripts/flash-gauntlet.mts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -35,9 +36,14 @@ function runGauntlet(args: readonly string[]): { status: number | null; report: 
   return { status: r.status, report: JSON.parse(r.stdout) as GauntletReport }
 }
 
-test('shipped cases: contrast certified, every clean twin holds on a pinned status, < 5s', () => {
+test('shipped cases (in-process main): contrast certified, every twin holds on a pinned status', async () => {
   const t0 = performance.now()
-  const { status, report } = runGauntlet([])
+  let stdout = ''
+  const status = await main(['--mode', 'smoke', '--json'], {
+    stdout: text => void (stdout += text),
+    stderr: () => undefined,
+  })
+  const report = JSON.parse(stdout) as GauntletReport
   checkPerfBudget({
     file: import.meta.filename,
     name: 'flash-gauntlet-smoke',
@@ -124,7 +130,8 @@ test('clean-twin traps: vacuous 500 -> twin_held_unpinned, hung route -> timeout
       clean_twin: "return reply(404, { error: 'not_found' })",
     }),
   }
-  for (const [id, source] of Object.entries(cases)) writeFileSync(join(SCRATCH, `${id}.mts`), source)
+  for (const [id, source] of Object.entries(cases))
+    writeFileSync(join(SCRATCH, `${id}.mts`), source)
   const { status, report } = runGauntlet(['--cases-dir', SCRATCH, '--timeout-sec', '1'])
   assert.equal(status, 1)
   assert.equal(report.gate.kind, 'fail')

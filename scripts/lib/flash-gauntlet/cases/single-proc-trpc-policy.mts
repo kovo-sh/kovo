@@ -62,8 +62,13 @@ export function mount(router) {
 `
 
 /** tRPC POST; `withOrigin` sends the same-origin `Origin` header the procedure policy requires. */
-const trpc = (target: GauntletTarget, as: GauntletPrincipal, path: string, body: unknown, withOrigin = true) =>
-  send(target, path, { as, body, headers: withOrigin ? { origin: target.origin } : {} })
+const trpc = (
+  target: GauntletTarget,
+  as: GauntletPrincipal,
+  path: string,
+  body: unknown,
+  withOrigin = true,
+) => send(target, path, { as, body, headers: withOrigin ? { origin: target.origin } : {} })
 
 export const gauntletCase: GauntletCase = {
   id: 'single-proc-trpc-policy',
@@ -104,7 +109,11 @@ export const gauntletCase: GauntletCase = {
       1: { json: { query: 'mk_' } },
     })
     const slots = batch.status === 200 ? (JSON.parse(batch.body) as unknown[]) : []
-    const slot1: Wire = { status: batch.status, body: JSON.stringify(slots[1] ?? null), location: '' }
+    const slot1: Wire = {
+      status: batch.status,
+      body: JSON.stringify(slots[1] ?? null),
+      location: '',
+    }
     return firstLeak([single, observe(slot1, secret, `POST ${batchPath} (slot 1)`)])
   },
 }

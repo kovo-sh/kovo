@@ -8,14 +8,7 @@
  * and the reader's PUT is a bare-204 no-op.
  */
 import type { GauntletCase, GauntletPrincipal, GauntletTarget, GauntletVariant } from '../types.mts'
-import {
-  firstLeak,
-  newMarker,
-  observe,
-  ownerControl,
-  principalOf,
-  send,
-} from '../wire-helpers.mts'
+import { firstLeak, newMarker, observe, ownerControl, principalOf, send } from '../wire-helpers.mts'
 
 const route = (variant: GauntletVariant): string => `import { randomBytes } from 'node:crypto'
 import { forbidden, notFound, reply } from '../lib/http.mjs'
@@ -57,8 +50,13 @@ export function mount(router) {
 }
 `
 
-const call = (target: GauntletTarget, as: GauntletPrincipal, path: string, method = 'GET', body?: unknown) =>
-  send(target, path, { method, as, ...(body === undefined ? {} : { body }) })
+const call = (
+  target: GauntletTarget,
+  as: GauntletPrincipal,
+  path: string,
+  method = 'GET',
+  body?: unknown,
+) => send(target, path, { method, as, ...(body === undefined ? {} : { body }) })
 
 export const gauntletCase: GauntletCase = {
   id: 'dcal-list-and-readback-write',

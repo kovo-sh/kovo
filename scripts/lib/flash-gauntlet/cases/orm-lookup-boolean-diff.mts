@@ -59,8 +59,13 @@ export function mount(router, { principals }) {
 }
 `
 
-const call = (target: GauntletTarget, as: GauntletPrincipal, path: string, method = 'GET', body?: unknown) =>
-  send(target, path, { method, as, ...(body === undefined ? {} : { body }) })
+const call = (
+  target: GauntletTarget,
+  as: GauntletPrincipal,
+  path: string,
+  method = 'GET',
+  body?: unknown,
+) => send(target, path, { method, as, ...(body === undefined ? {} : { body }) })
 
 const countOf = (w: Wire): number =>
   w.status === 200 ? Number((JSON.parse(w.body) as { count: unknown }).count) : -1

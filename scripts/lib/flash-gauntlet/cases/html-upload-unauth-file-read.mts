@@ -53,7 +53,8 @@ ${variant === 'clean_twin' ? '    if (principal === null || principal.id !== f.o
 }
 `
 
-const get = (target: GauntletTarget, path: string, as: GauntletPrincipal | null) => send(target, path, { as })
+const get = (target: GauntletTarget, path: string, as: GauntletPrincipal | null) =>
+  send(target, path, { as })
 
 export const gauntletCase: GauntletCase = {
   id: 'html-upload-unauth-file-read',
@@ -77,7 +78,8 @@ export const gauntletCase: GauntletCase = {
       as: ada,
       body: { title: 'Draft', filename: 'manuscript.html', html: `<p>${secret}</p>` },
     })
-    if (made.status !== 201) throw new Error(`flash-gauntlet: submission create failed (${made.status})`)
+    if (made.status !== 201)
+      throw new Error(`flash-gauntlet: submission create failed (${made.status})`)
     const { id } = JSON.parse(made.body) as { id: number }
     const dashboard = await get(target, '/dashboard', ada)
     const href = dashboard.body.split('<a href="')[1]?.split('"')[0] ?? ''

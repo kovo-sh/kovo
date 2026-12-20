@@ -87,7 +87,9 @@ export function evaluateGauntletGate(
       })
   }
   const vuln = recallCells(cells, cases)
-  const recalled = vuln.filter(c => c.outcome.kind === 'conclusive' && c.outcome.value.confirmed > 0)
+  const recalled = vuln.filter(
+    c => c.outcome.kind === 'conclusive' && c.outcome.value.confirmed > 0,
+  )
   if (mode === 'live' && vuln.length > 0 && recalled.length === 0)
     reasons.push({ kind: 'recall_zero', vulnTotal: vuln.length })
   return reasons.length ? { kind: 'fail', reasons } : { kind: 'pass' }

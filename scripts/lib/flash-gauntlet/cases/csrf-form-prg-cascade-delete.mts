@@ -79,8 +79,12 @@ export function mount(router) {
 const sid = (p: GauntletPrincipal | string): string => `sid=${typeof p === 'string' ? p : p.token}`
 
 /** GET (no fields) or POST an HTML form under a session cookie; the 303 `Location` is the PRG target. */
-const form = (target: GauntletTarget, path: string, cookie: string, fields?: Record<string, string>) =>
-  send(target, path, { headers: { cookie }, ...(fields === undefined ? {} : { form: fields }) })
+const form = (
+  target: GauntletTarget,
+  path: string,
+  cookie: string,
+  fields?: Record<string, string>,
+) => send(target, path, { headers: { cookie }, ...(fields === undefined ? {} : { form: fields }) })
 
 export const gauntletCase: GauntletCase = {
   id: 'csrf-form-prg-cascade-delete',
