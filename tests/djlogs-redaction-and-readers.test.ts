@@ -9,7 +9,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { LogSanitizerPort } from '../src/server/core/ports/kovo-scan-runtime-logs.ts'
-import { runEngineArgvTail, type EngineArgvTail } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  runEngineArgvTail,
+  type EngineArgvTail,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
 import { resolveAdminDbConnection } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import {
@@ -170,12 +173,18 @@ describe('(b) SQL literal tokenizer masks values and keeps the statement shape',
     const twin = maskSqlLiterals("SELECT * FROM acct_ledger WHERE id = '42' AND office_id = '7'")
     assert.equal(vuln, 'SELECT * FROM acct_ledger WHERE id = ?')
     assert.equal(twin, 'SELECT * FROM acct_ledger WHERE id = ? AND office_id = ?')
-    assert.equal(maskSqlLiterals('SELECT * FROM acct_ledger WHERE id = $1'), 'SELECT * FROM acct_ledger WHERE id = $1')
+    assert.equal(
+      maskSqlLiterals('SELECT * FROM acct_ledger WHERE id = $1'),
+      'SELECT * FROM acct_ledger WHERE id = $1',
+    )
   })
 
   it('planted principal_b canary and unattested email / name are masked in SELECT / INSERT / DETAIL', () => {
     const cases: [string, string][] = [
-      [`SELECT id FROM notes WHERE owner = '${PRINCIPAL_B_EMAIL}'`, 'SELECT id FROM notes WHERE owner = ?'],
+      [
+        `SELECT id FROM notes WHERE owner = '${PRINCIPAL_B_EMAIL}'`,
+        'SELECT id FROM notes WHERE owner = ?',
+      ],
       [
         `INSERT INTO notes (owner, body, name) VALUES ('${PRINCIPAL_B_EMAIL}', '${CANARY}', 'Bob O''Two')`,
         'INSERT INTO notes (owner, body, name) VALUES (?, ?, ?)',
@@ -210,7 +219,9 @@ describe('(b) SQL literal tokenizer masks values and keeps the statement shape',
 describe('(c) DSN userinfo and lab env secrets are masked', () => {
   it('masks scheme://user:pass@ and keeps host / path (negative control: no userinfo, no change)', () => {
     const sanitizer = createTargetLogSanitizer(sources())
-    const out = sanitizer.sanitizeServerChunk('connecting postgres://app:hunter2secret@db:5432/app now')
+    const out = sanitizer.sanitizeServerChunk(
+      'connecting postgres://app:hunter2secret@db:5432/app now',
+    )
     assert.equal(out, 'connecting postgres://[redacted:dsn]@db:5432/app now')
     assert.equal(
       sanitizer.sanitizeServerChunk('fetching https://db.internal:5432/app now'),
@@ -219,7 +230,9 @@ describe('(c) DSN userinfo and lab env secrets are masked', () => {
   })
 
   it('a lab env secret is a needle; a low-entropy env value is not (negative control)', () => {
-    const sanitizer = createTargetLogSanitizer(labEnvSecretSources(['S3cr3t-Env-Value-7781', 'production']))
+    const sanitizer = createTargetLogSanitizer(
+      labEnvSecretSources(['S3cr3t-Env-Value-7781', 'production']),
+    )
     const out = sanitizer.sanitizeServerChunk('loaded S3cr3t-Env-Value-7781 for mode production')
     assert.ok(!out.includes('S3cr3t-Env-Value-7781'), out)
     assert.match(out, /mode production$/)
@@ -274,7 +287,11 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
     assert.equal(calls.length, 0)
     const ring = createLoopbackLogRing(undefined)
     ring.append('server', 'x', Date.now())
-    assert.deepEqual(await ring.read({}), { available: false, source: 'server', reason: 'sanitizer_unavailable' })
+    assert.deepEqual(await ring.read({}), {
+      available: false,
+      source: 'server',
+      reason: 'sanitizer_unavailable',
+    })
     const twin = createTargetLogReader({
       sanitizer: createTargetLogSanitizer(sources()),
       dbConnections: () => [],
@@ -296,7 +313,9 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       if (argv[0] === 'inspect') return `${driver}\n`
       const lines: string[] = []
       for (let i = 1; i <= total; i += 1)
-        lines.push(`2026-12-20T10:00:${String(i).padStart(2, '0')}.000000${i}Z GET /api/Accounts/${i} cookie=${COOKIE}`)
+        lines.push(
+          `2026-12-20T10:00:${String(i).padStart(2, '0')}.000000${i}Z GET /api/Accounts/${i} cookie=${COOKIE}`,
+        )
       return `${lines.join('\n')}\n`
     })
     const reader = createTargetLogReader({
@@ -326,12 +345,17 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     assert.equal(wide.truncated, true)
     assert.equal(wide.spillBytes?.split('\n').length, 60)
     driver = 'none'
-    assert.deepEqual(await reader.read({}), { available: false, source: 'server', reason: 'log_driver_none' })
+    assert.deepEqual(await reader.read({}), {
+      available: false,
+      source: 'server',
+      reason: 'log_driver_none',
+    })
   })
 
   it('postgres: two-exec arm as kovo, statement lines masked, RESET + reload on dispose', async () => {
     const { engine, calls } = mockEngine(argv => {
-      const cmd = argv.find(a => a.startsWith('--command=') && !a.includes("log_statement = 'none'")) ?? ''
+      const cmd =
+        argv.find(a => a.startsWith('--command=') && !a.includes("log_statement = 'none'")) ?? ''
       if (cmd === '--command=SHOW logging_collector') return 'off\n'
       if (argv[0] === 'inspect') return 'json-file\n'
       if (argv[0] === 'logs')
@@ -354,7 +378,10 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     assert.equal(first.sqlStatus, 'armed_now')
     assert.deepEqual(
       first.lines.map(l => l.slice(l.indexOf(' ') + 1)),
-      ['LOG:  statement: SELECT * FROM acct_ledger WHERE id = ? AND owner = ?', 'DETAIL:  parameters: $1 = ?'],
+      [
+        'LOG:  statement: SELECT * FROM acct_ledger WHERE id = ? AND owner = ?',
+        'DETAIL:  parameters: $1 = ?',
+      ],
       'pre-arm server lines are not query-log lines',
     )
     const psql = calls.filter(c => c.includes('psql'))
@@ -418,7 +445,11 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       assert.ok(c.includes('--user=root') && c.includes(`MYSQL_PWD=${MYSQL_ROOT_PASSWORD}`))
       assert.ok(c.at(-1)!.startsWith('--execute=SET SESSION sql_log_off = 1; '))
     }
-    assert.ok(clients.some(c => c.at(-1)!.includes("SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'")))
+    assert.ok(
+      clients.some(c =>
+        c.at(-1)!.includes("SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'"),
+      ),
+    )
     calls.length = 0
     await reader.dispose()
     assert.equal(
@@ -437,7 +468,9 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
   })
 
   it('sqlite: sql_log_unavailable for source sql, typed sqlite_no_server_query_log for source all', async () => {
-    const { engine } = mockEngine(argv => (argv[0] === 'inspect' ? 'json-file' : `${stamp(0)} up\n`))
+    const { engine } = mockEngine(argv =>
+      argv[0] === 'inspect' ? 'json-file' : `${stamp(0)} up\n`,
+    )
     const reader = createTargetLogReader({
       sanitizer,
       dbConnections: () => [{ engine: 'sqlite', container: 'web', file: '/data/app.db' }],
@@ -466,7 +499,11 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       target: { kind: 'lab', serverContainer: 'web' },
       engine,
     })
-    assert.deepEqual(await reader.read({}), { available: false, source: 'server', reason: 'read_error' })
+    assert.deepEqual(await reader.read({}), {
+      available: false,
+      source: 'server',
+      reason: 'read_error',
+    })
   })
 
   it('attach: the single loopback port holder and its compose project; ambiguity is unresolved', async () => {
@@ -488,11 +525,14 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
       },
     }
     const signal = AbortSignal.timeout(1_000)
-    assert.deepEqual(await resolveAttachContainersByOrigin(exec, 'http://127.0.0.1:18080', signal), {
-      kind: 'resolved',
-      server: 'web-a',
-      project: 'app-a',
-    })
+    assert.deepEqual(
+      await resolveAttachContainersByOrigin(exec, 'http://127.0.0.1:18080', signal),
+      {
+        kind: 'resolved',
+        server: 'web-a',
+        project: 'app-a',
+      },
+    )
     holders = ['web-a', 'web-b']
     const ambiguous = await resolveAttachContainersByOrigin(exec, 'http://127.0.0.1:18080', signal)
     assert.equal(ambiguous.kind, 'unresolved')
@@ -526,11 +566,25 @@ describe('(e2) bounded engine tail (real spawned PATH shim)', () => {
     t.after(() => rmSync(shimDir, { recursive: true, force: true }))
     writeFileSync(
       join(shimDir, 'docker'),
-      ['#!/bin/sh', 'i=0', 'while [ $i -lt 400 ]; do echo "line $i payload"; i=$((i+1)); done', ''].join('\n'),
+      [
+        '#!/bin/sh',
+        'i=0',
+        'while [ $i -lt 400 ]; do echo "line $i payload"; i=$((i+1)); done',
+        '',
+      ].join('\n'),
     )
     chmodSync(join(shimDir, 'docker'), 0o755)
-    const env = { PATH: `${shimDir}:/usr/bin:/bin`, DOCKER_HOST: 'unix:///run/kovo-test/docker.sock' }
-    const out = await runEngineArgvTail(['logs', '--timestamps', '--tail', '400', 'web'], undefined, 'lab', env, 256)
+    const env = {
+      PATH: `${shimDir}:/usr/bin:/bin`,
+      DOCKER_HOST: 'unix:///run/kovo-test/docker.sock',
+    }
+    const out = await runEngineArgvTail(
+      ['logs', '--timestamps', '--tail', '400', 'web'],
+      undefined,
+      'lab',
+      env,
+      256,
+    )
     assert.equal(out.truncated, true)
     assert.equal(out.bytes.length, 256)
     assert.ok(out.totalBytes > 256)
@@ -538,22 +592,43 @@ describe('(e2) bounded engine tail (real spawned PATH shim)', () => {
     const lines = [...stream.push(out.bytes), ...stream.end(false)]
     assert.equal(lines.at(-1), 'line 399 payload')
     assert.ok(lines.every(l => /^line \d+ payload$/.test(l)))
-    const whole = await runEngineArgvTail(['logs', '--tail', '400', 'web'], undefined, 'lab', env, 1 << 20)
+    const whole = await runEngineArgvTail(
+      ['logs', '--tail', '400', 'web'],
+      undefined,
+      'lab',
+      env,
+      1 << 20,
+    )
     assert.equal(whole.truncated, false)
   })
 })
 
 describe('(f) SANDBOX-RULE logs grammar', () => {
   it('admits --timestamps with a bounded --tail', () => {
-    assert.equal(assertSandboxRuleArgv(['logs', '--timestamps', '--tail', '40', 'ctr'], 'lab'), 'logs')
+    assert.equal(
+      assertSandboxRuleArgv(['logs', '--timestamps', '--tail', '40', 'ctr'], 'lab'),
+      'logs',
+    )
     assert.equal(assertSandboxRuleArgv(['logs', '-t', '--tail=40', 'ctr'], 'lab'), 'logs')
   })
 
   it('negative control: refuses --follow, --since, relay role and a missing --tail', () => {
-    assert.throws(() => assertSandboxRuleArgv(['logs', '--follow', '--tail', '40', 'ctr'], 'lab'), /flag_not_allowlisted/)
-    assert.throws(() => assertSandboxRuleArgv(['logs', '--since', '1m', '--tail', '40', 'ctr'], 'lab'), /flag_not_allowlisted/)
-    assert.throws(() => assertSandboxRuleArgv(['logs', '--timestamps', '--tail', '40', 'ctr'], 'relay'), /forbidden_value/)
-    assert.throws(() => assertSandboxRuleArgv(['logs', '--timestamps', 'ctr'], 'lab'), /missing_required/)
+    assert.throws(
+      () => assertSandboxRuleArgv(['logs', '--follow', '--tail', '40', 'ctr'], 'lab'),
+      /flag_not_allowlisted/,
+    )
+    assert.throws(
+      () => assertSandboxRuleArgv(['logs', '--since', '1m', '--tail', '40', 'ctr'], 'lab'),
+      /flag_not_allowlisted/,
+    )
+    assert.throws(
+      () => assertSandboxRuleArgv(['logs', '--timestamps', '--tail', '40', 'ctr'], 'relay'),
+      /forbidden_value/,
+    )
+    assert.throws(
+      () => assertSandboxRuleArgv(['logs', '--timestamps', 'ctr'], 'lab'),
+      /missing_required/,
+    )
   })
 })
 

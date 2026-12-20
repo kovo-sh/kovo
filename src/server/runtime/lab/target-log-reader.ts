@@ -16,6 +16,8 @@
  * Fail closed: no sanitizer is `sanitizer_unavailable`, no resolvable target `no_lab_target`, a timed-out engine call
  * `read_timeout`, any other engine failure `read_error`; a caller abort propagates.
  */
+import ipaddr from 'ipaddr.js'
+import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import type {
   LogSanitizerPort,
   TargetLogCursor,
@@ -245,8 +247,11 @@ function assemble(input: AssembleInput): TargetLogReadResult {
 
 // ------------------------------------------------------------------------------------------------ attach resolver
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
-const WILDCARD_OR_LOOPBACK_BIND = new Set(['', '0.0.0.0', '::', '127.0.0.1', '::1'])
+/** A published-port `HostIp` the host's loopback reaches: unset, the unspecified address, or a loopback address. */
+function bindReachesLoopback(hostIp: string): boolean {
+  if (hostIp === '' || isLoopbackLiteral(hostIp)) return true
+  return ipaddr.isValid(hostIp) && ipaddr.process(hostIp).range() === 'unspecified'
+}
 
 export type AttachResolution =
   | { readonly kind: 'resolved'; readonly server: string; readonly project: string | null }
@@ -274,7 +279,7 @@ export async function resolveAttachContainersByOrigin(
   } catch {
     return { kind: 'unresolved', detail: 'origin is not a URL' }
   }
-  if (!LOOPBACK_HOSTS.has(url.hostname))
+  if (!isLoopbackLiteral(url.hostname))
     return { kind: 'unresolved', detail: 'origin host is not loopback' }
   const port = url.port || (url.protocol === 'https:' ? '443' : '80')
   const ids = (await run(exec, ['ps', '-q', '--no-trunc'], signal))
@@ -294,11 +299,7 @@ export async function resolveAttachContainersByOrigin(
     const bindings = Object.values((ports ?? {}) as Record<string, unknown>).flatMap(b =>
       Array.isArray(b) ? (b as { HostIp?: unknown; HostPort?: unknown }[]) : [],
     )
-    if (
-      bindings.some(
-        b => b.HostPort === port && WILDCARD_OR_LOOPBACK_BIND.has(String(b.HostIp ?? '')),
-      )
-    )
+    if (bindings.some(b => b.HostPort === port && bindReachesLoopback(String(b.HostIp ?? ''))))
       holders.push({ id, labels: (labels ?? {}) as Record<string, unknown> })
   }
   if (holders.length !== 1)
