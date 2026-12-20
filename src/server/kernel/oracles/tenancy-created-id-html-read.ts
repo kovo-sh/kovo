@@ -28,7 +28,6 @@ import {
   exchangeShowsMention,
   idSeenBefore,
   POST_CHILD_SCOPE,
-  sealFactTranscript,
   sealedRequestBody,
 } from './tenancy-location-id.ts'
 import { pathSegments, sameOwner, sameSegments } from './tenancy-peer-denial-witness.ts'
@@ -52,40 +51,22 @@ import type { PrgRunInput } from '../support/tenancy-sealed-run.ts'
 import {
   CREATE_METHODS,
   free,
-  isNonJsonCreate,
-  isNonJsonText,
-  plantedMintShape,
+  hostOrder,
+  mintShapeOf,
   plantedRecordIsolated,
-  rendersCanary,
   responseCarries,
   responseMayCarry,
   responseText,
   sealedRef,
   type PlantedMintShape,
-} from './tenancy-created-id-html-read-dbplant.ts'
+} from '../support/tenancy-created-id-html-read-dbplant.ts'
 export {
-  isNonJsonCreate,
+  hostOrder,
   queryFree,
-  rendersCanary,
   responseMayCarry,
   sealedRef,
-} from './tenancy-created-id-html-read-dbplant.ts'
+} from '../support/tenancy-created-id-html-read-dbplant.ts'
 
-/**
- * C60: host custody order of `g`'s facts through one sealed legacy host-window view: `a` surely completed before `b`
- * was sent. Unsealed, shadowed-duplicate, tied, straddling, mixed- or malformed-stamp pairs never precede (fail closed).
- */
-export function hostOrder(g: EvidenceFactGraph): (a: FactExchange, b: FactExchange) => boolean {
-  const v = sealFactTranscript([...g.exchangesById.values()])
-  const ref = (f: FactExchange) => {
-    const r = g.exchangesById.get(f.exchangeId) === f ? v?.ref(f.exchangeId) : undefined
-    return r && !('kind' in r) ? r : null
-  }
-  return (a, b) => {
-    const [ra, rb] = [ref(a), ref(b)]
-    return !!v && !!ra && !!rb && v.order(ra, rb) === 'before'
-  }
-}
 /**
  * A named non-owner principal named `id` ({@link namesId}) not provably after the probe (host order: a tie / straddle counts;
  * the prober's own same-id object; C62: a peer that saw it is entitled).
@@ -376,7 +357,24 @@ export function lineageAfter(
 }
 /** The owner's exchanges after `mint` ({@link lineageAfter}), carrying that mint: the first mutation a {@link flashSlot} walk sees. */
 type Lineage = readonly FactExchange[] & { readonly mint: FactExchange }
+/** Empty / non-JSON create body: the only create whose id may come from `Location` (any parsed JSON stays on root keys). */
+export const isNonJsonCreate = (f: FactExchange): boolean => (responseLeaf(f) ?? null) === null
+const isNonJsonText = (f: FactExchange): boolean => isNonJsonCreate(f) && !!responseText(f)
 type OwnerReadback = { readonly f: FactExchange; readonly segs: string[] }
+/**
+ * `f` renders `c` as a page: a substantive (`2xx`, never a redirect) non-JSON read on a `%#`-free path whose sealed body
+ * carries `c` ({@link responseCarries}) that its request does not reflect. The one predicate for an owner readback
+ * ({@link ownerReads}), the read that consumes a flash slot ({@link flashSlot}) and a planted readback mint.
+ */
+export const rendersCanary = (f: FactExchange, c: string): boolean =>
+  f.isReadOperation &&
+  isSubstantiveSuccess(f) &&
+  free(f.pathAndQuery.split('?')[0]!, '%#') &&
+  isNonJsonText(f) &&
+  responseCarries(f, c) &&
+  !requestContainsLiteral(f, c)
+/** F3b: the mint shape ({@link mintShapeOf}) with this oracle's page predicate. */
+const plantedMintShape = (mf: FactExchange, c: string) => mintShapeOf(mf, c, rendersCanary)
 /** `e` is the page mutation `m`'s PRG redirect lands on: its `302` / `303` single same-origin `Location`, exactly. */
 const prgLanding = (m: FactExchange, e: FactExchange): boolean => {
   const loc = exchangeIsPostRedirectGet(m) ? exchangeNamesCreatedLocation(m) : null

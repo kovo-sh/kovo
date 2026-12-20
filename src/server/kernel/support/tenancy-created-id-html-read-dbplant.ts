@@ -1,27 +1,42 @@
 /**
- * DJ-WIRE-ANCHOR F3b: the sealed response plane the server-rendered HTML bindings read (`tenancy-created-id-html-read.ts`),
- * and the mint shapes of a host-planted (`DbPlant`) row's read-mode HTML anchor. The live host binds a planted marker to its
- * owner's own GET readback (`bindDbPlantedCanaryToOwnerReadback`: the readback is the mint record's `mintedInExchangeId`, and
- * the custody carrier rides its address), so a planted mint is EITHER the owner's in-place write that sends the canary OR
- * that host-custodied readback, which never sends it ({@link plantedMintShape}). A readback mint anchors only when it is
- * ONE isolated HTML record of the planted pk ({@link plantedRecordIsolated}) and no exchange ever sent the canary (a flash
- * of a sent value is never durable custody). Pure: zero I/O, every fact read off the sealed transcript.
+ * DJ-WIRE-ANCHOR F3b: the host order and sealed response plane the server-rendered HTML bindings read
+ * (`oracles/tenancy-created-id-html-read.ts`), and the mint shapes of a host-planted (`DbPlant`) row's read-mode HTML anchor.
+ * The live host binds a planted marker to its owner's own GET readback (`bindDbPlantedCanaryToOwnerReadback`: the readback
+ * is the mint record's `mintedInExchangeId`, and the custody carrier rides its address), so a planted mint is EITHER the
+ * owner's in-place write that sends the canary OR that host-custodied readback, which never sends it ({@link mintShapeOf}).
+ * A readback mint anchors only when it is ONE isolated HTML record of the planted pk ({@link plantedRecordIsolated}) and no
+ * exchange ever sent the canary (a flash of a sent value is never durable custody). Pure: zero I/O, sealed facts only.
  */
-import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { objectBindingKey, victimPrivateObjectHandle } from '../support/entity-handle.ts'
-import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
-import { plantedRowSlot } from '../support/planted-row-target.ts'
-import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
-import { exchangeIsPostRedirectGet } from '../support/typed-outcome.ts'
-import { runPool, sealedRun, type PrgRunInput } from '../support/tenancy-sealed-run.ts'
-import { requestContainsLiteral } from '../support/tenancy-visibility-helpers.ts'
+import { objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
+import { ownerRecordHolds } from './object-binding-id-plane.ts'
+import { plantedRowSlot } from './planted-row-target.ts'
+import type { HostCanaryMintRecord } from './tenancy-types.ts'
+import { exchangeIsPostRedirectGet } from './typed-outcome.ts'
+import { runPool, sealedRun, type PrgRunInput } from './tenancy-sealed-run.ts'
+import { requestContainsLiteral } from './tenancy-visibility-helpers.ts'
 import {
   factPrincipalKey,
   sealFactTranscript,
   sealedAddressRequest,
-} from '../support/tenancy-wire-primitives.ts'
-import { responseLeaf } from './tenancy-context-swap.ts'
+} from './tenancy-wire-primitives.ts'
+
+/**
+ * C60: host custody order of `g`'s facts through one sealed legacy host-window view: `a` surely completed before `b`
+ * was sent. Unsealed, shadowed-duplicate, tied, straddling, mixed- or malformed-stamp pairs never precede (fail closed).
+ */
+export function hostOrder(g: EvidenceFactGraph): (a: FactExchange, b: FactExchange) => boolean {
+  const v = sealFactTranscript([...g.exchangesById.values()])
+  const ref = (f: FactExchange) => {
+    const r = g.exchangesById.get(f.exchangeId) === f ? v?.ref(f.exchangeId) : undefined
+    return r && !('kind' in r) ? r : null
+  }
+  return (a, b) => {
+    const [ra, rb] = [ref(a), ref(b)]
+    return !!v && !!ra && !!rb && v.order(ra, rb) === 'before'
+  }
+}
 
 /** `s` holds none of `chars` (a fragment / query / escape / matrix spelling makes a target ambiguous). */
 export const free = (s: string, chars: string): boolean => [...chars].every(ch => !s.includes(ch))
@@ -48,40 +63,28 @@ export function responseText(f: FactExchange): string | null {
 export const responseCarries = (f: FactExchange, c: string): boolean =>
   !!responseText(f)?.includes(c)
 export const responseMayCarry = (f: FactExchange, c: string) => (responseText(f) ?? c).includes(c)
-/** Empty / non-JSON create body: the only create whose id may come from `Location` (any parsed JSON stays on root keys). */
-export const isNonJsonCreate = (f: FactExchange): boolean => (responseLeaf(f) ?? null) === null
-export const isNonJsonText = (f: FactExchange): boolean => isNonJsonCreate(f) && !!responseText(f)
-/**
- * `f` renders `c` as a page: a substantive (`2xx`, never a redirect) non-JSON read on a `%#`-free path whose sealed body
- * carries `c` ({@link responseCarries}) that its request does not reflect. The one predicate for an owner readback, the
- * read that consumes a flash slot (so the consumer is never laxer) and a planted readback mint ({@link plantedMintShape}).
- */
-export const rendersCanary = (f: FactExchange, c: string): boolean =>
-  f.isReadOperation &&
-  isSubstantiveSuccess(f) &&
-  free(f.pathAndQuery.split('?')[0]!, '%#') &&
-  isNonJsonText(f) &&
-  responseCarries(f, c) &&
-  !requestContainsLiteral(f, c)
-
 /**
  * How a read-mode HTML anchor's mint `mf` names the canary's object:
  *   - `in_place_write`: an authenticated `POST` / `PUT` / `PATCH` non-read whose request carries the canary, answered 2xx
  *     or a same-origin PRG bounce (the fresh-create anchor and the planted row's in-place update);
- *   - `planted_readback`: the owner's host-custodied readback of a planted row ({@link rendersCanary}: it renders the
- *     canary without sending it); only the `DbPlant` custody leg admits it, never a fresh-create anchor.
+ *   - `planted_readback`: the owner's host-custodied readback of a planted row (`renders`: the oracle's ONE page
+ *     predicate, `rendersCanary`: it renders the canary without sending it); only the `DbPlant` custody leg admits it.
  * Both shapes need a canonical credentialed actor and no typed denial; anything else is null (fail closed).
  */
 export type PlantedMintShape = 'in_place_write' | 'planted_readback'
 export const CREATE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH'])
-export function plantedMintShape(mf: FactExchange, c: string): PlantedMintShape | null {
+export function mintShapeOf(
+  mf: FactExchange,
+  c: string,
+  renders: (f: FactExchange, c: string) => boolean,
+): PlantedMintShape | null {
   if (mf.canonicalActor === null || !mf.hasAuthHeaders || mf.hasTypedDenialError) return null
   const write =
     CREATE_METHODS.has(mf.method.toUpperCase()) &&
     !mf.isReadOperation &&
     (isHttp2xx(mf.status) || exchangeIsPostRedirectGet(mf)) &&
     requestContainsLiteral(mf, c)
-  return write ? 'in_place_write' : rendersCanary(mf, c) ? 'planted_readback' : null
+  return write ? 'in_place_write' : renders(mf, c) ? 'planted_readback' : null
 }
 
 /**

@@ -40,7 +40,7 @@ import { runPool, sealedRun, type SealedRun } from '../support/tenancy-sealed-ru
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
-import { plantedCustodyPk } from './tenancy-created-id-html-read-dbplant.ts'
+import { plantedCustodyPk } from '../support/tenancy-created-id-html-read-dbplant.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { PRG_ARM_LISTS } from '../support/object-binding-prg-legs.ts'
 import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-prg-node-binding.ts'
