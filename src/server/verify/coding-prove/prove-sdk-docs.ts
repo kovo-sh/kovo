@@ -4,7 +4,6 @@
  * reads with `cat` / `rg` instead of a `--docs` flag; every signature is the generated `kovo.d.ts` (the single typed
  * source), and the mint kinds are rendered from the host mint catalog, never a hand-kept list.
  */
-import { KOVO_SDK_ERROR_DOCS } from './kovo-sdk-error-cards/index.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 
 /** The topic docs' directory under the run-shared plane (`/kovo-shared/docs`). */
@@ -343,9 +342,9 @@ const harAndArtifacts = (): string =>
 const preflightAndErrors = (): string =>
   page(
     'Preflight and errors',
-    'Before Round 1 the host type-checks the script against `kovo.d.ts`: a refusal is a `REJECTED` verdict whose',
-    '`frame:` carets the refused token and whose `fix:` lines name the fix; zero requests are sent.',
-    "`kovo-run --prove <oracle> --dry-run` prints the oracle's contract checklist without sending anything.",
+    'Before Round 1 the host checks the call shape (oracle, mode, args, run topology) and compiles the script with V8:',
+    'a refusal is a `REJECTED` verdict whose `frame:` carets the syntax error; zero requests are sent.',
+    "`kovo-run --prove <oracle> --dry-run` prints the oracle's registry contract without sending anything.",
     '',
     'A verdict is compact plain text: line 1 `CONFIRMED <oracle>[/<mode>] r<N>` or',
     '`REJECTED [<disposition>] <reasonCode> <oracle>[/<mode>] r<N>`, then `kernel:`, `timeline:`, `frame:`,',
@@ -354,11 +353,8 @@ const preflightAndErrors = (): string =>
     'A thrown script error reports its message and script line first; in-flight requests drain before any cleanup.',
     'Host-classified failures (timeouts, transport errors, API misuse, cancellation) never reach settlement.',
     'Every rejection carries a typed `reasonCode`; fix the script and re-run rather than retrying unchanged.',
-    '',
-    'A settled rejection with a typed witness family points at its card (fields, role table, SDK v2 example) on its',
-    '`docs: /kovo-sdk/errors/<kind>.md` line (the full card rides below it the first time), indexed by',
-    '`/kovo-sdk/errors/index.md`:',
-    ...Object.keys(KOVO_SDK_ERROR_DOCS).map(f => `- \`/kovo-sdk/${f}\``),
+    'A settled rejection prints its typed host facts verbatim: `why: fact <kind> key=value ...` and the `kernel:`',
+    'obligation fields (`code`, `cause`, `unmet`).',
   )
 
 const verdictAndSettlement = (): string =>

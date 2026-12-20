@@ -1,69 +1,32 @@
 /**
  * Per-session `kovo-run --prove` render state (`layer: engine`; split from `kovo-run-render.ts`): the first-miss
- * recipe cards and the first-hit `/kovo-sdk/errors/<kind>.md` error cards a `WorkerSession` owns. A checkpoint reset (a
- * fresh conversation without the old cards in context) re-cards recipes AND error cards (a `docs:` pointer to a card
- * the new conversation never saw is no card), while the run-wide identical-rejection counter (`repeats`) survives it.
+ * registry recipe lines a `WorkerSession` owns. A checkpoint reset (a fresh conversation without the old recipes in
+ * context) re-cards recipes, while the run-wide identical-rejection counter (`repeats`) survives it.
  */
-import type {
-  ProofScriptOutcome,
-  ProveRejectionFactsWire,
-} from '../../core/ports/kovo-scan-runtime.ts'
-import type { ErrorCardKind } from '../../verify/coding-prove/kovo-sdk-error-cards/card.ts'
-import {
-  KOVO_SDK_ERROR_DOCS,
-  rejectCodeCardOf,
-} from '../../verify/coding-prove/kovo-sdk-error-cards/index.ts'
+import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   oracleModeContractsOf,
   resolveOracleRoute,
 } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { ProveRejectRepeatCounter } from '../../verify/coding-prove/prove-rejection-facts.ts'
 import { renderOracleRecipe } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import type { ProveErrorCardRef } from './kovo-run-prove-text.ts'
-
-/** The prove host's `dryRun` contract-gaps reason code (`CodingProveHost.dryRunProofScript`). */
-const DRY_RUN_GAPS = 'dry_run_contract_gaps'
-
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-
-/** The `KOVO_SDK_ERROR_DOCS` key of one card (`errors/index.md` is the table of contents, never a card). */
-const cardDocKey = (kind: string): string | null => (kind === 'index' ? null : `errors/${kind}.md`)
 
 /**
- * The card kind of a rejection's typed witness family (`witness.fact.kind`), read structurally off the wire facts: a
- * kind is a card only when `KOVO_SDK_ERROR_DOCS` (generated from the closed `ErrorCardKind` table) holds its file.
- */
-function errorCardKindOf(facts: ProveRejectionFactsWire | undefined): ErrorCardKind | null {
-  const w: unknown = facts?.witness
-  if (!isRecord(w) || w['kind'] !== 'typed_fact' || !isRecord(w['fact'])) return null
-  const kind = w['fact']['kind']
-  const key = typeof kind === 'string' ? cardDocKey(kind) : null
-  return key !== null && Object.hasOwn(KOVO_SDK_ERROR_DOCS, key) ? (kind as ErrorCardKind) : null
-}
-
-/**
- * Session-scoped prove render cards. Recipes: the FIRST rejection of an (oracle, mode) that the host diagnosed as a
- * contract miss (missing settlement roles in `expectedRoles`, or a `--dry-run` with contract gaps) carries the one-line
- * registry recipe; later misses of the same contract do not repeat it (bounded by the registry's mode count). Error
- * cards: the FIRST hit of a witness family in this conversation carries its full card, every later hit only the
- * `docs:` pointer (bounded by the closed `ErrorCardKind` union).
+ * Session-scoped prove recipes: the FIRST rejection of an (oracle, mode) whose settlement reported missing roles
+ * (`expectedRoles.missing`) carries the one-line registry recipe; later misses of the same contract do not repeat it (bounded by the registry's mode count).
  */
 export class KovoRunRecipeCards {
   private readonly carded = new Set<string>()
-  /** Error-card kinds already shown in full in THIS conversation (a checkpoint reset starts a fresh set). */
-  private readonly seenErrorCards = new Set<ErrorCardKind>()
   /** The run's identical-rejection counter (`rejectionDiff.repeatCount`; annotation only, never a cap). */
   readonly repeats: ProveRejectRepeatCounter
 
-  /** `repeats` outlives a conversation reset; the recipe and error-card sets are per conversation. */
+  /** `repeats` outlives a conversation reset; the recipe set is per conversation. */
   constructor(repeats: ProveRejectRepeatCounter = new ProveRejectRepeatCounter()) {
     this.repeats = repeats
   }
 
   firstMiss(oracle: string, mode: string | undefined, out: ProofScriptOutcome): string | undefined {
-    const missed = (out.expectedRoles?.missing.length ?? 0) > 0 || out.reasonCode === DRY_RUN_GAPS
-    if (!missed) return undefined
+    if ((out.expectedRoles?.missing.length ?? 0) === 0) return undefined
     const route = resolveOracleRoute(oracle)
     const modes = oracleModeContractsOf(oracle, mode)
     if (route === null || modes.length === 0) return undefined
@@ -73,17 +36,5 @@ export class KovoRunRecipeCards {
     if (this.carded.has(key)) return undefined
     this.carded.add(key)
     return renderOracleRecipe(route.canonical, m)
-  }
-
-  /**
-   * The rejection's error card (its exact `reasonCode`'s card, else its witness family's): its full text on the
-   * session's first hit, the pointer alone after.
-   */
-  errorCardOf(out: ProofScriptOutcome): ProveErrorCardRef {
-    const card = rejectCodeCardOf(out.reasonCode) ?? errorCardKindOf(out.rejectionFacts)
-    if (card === null) return { kind: 'none' }
-    if (this.seenErrorCards.has(card)) return { kind: 'repeat', card }
-    this.seenErrorCards.add(card)
-    return { kind: 'first_hit', card, text: KOVO_SDK_ERROR_DOCS[cardDocKey(card)!]!() }
   }
 }

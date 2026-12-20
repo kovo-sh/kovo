@@ -13,7 +13,7 @@ import type { AddressInfo } from 'node:net'
 import { after, describe, it } from 'node:test'
 import ts from 'typescript-v6'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
-import { typedMintCallOf } from '../src/server/verify/coding-prove/prove-mint-namespace-scan.ts'
+import { typedMintCallOf } from './helpers/typed-mint-call-scan.ts'
 import {
   TYPED_MINT_METHOD_KINDS,
   withTypedMintMethods,

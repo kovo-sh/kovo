@@ -6,8 +6,7 @@
  * Every method is a thin, typed spelling of ONE keyed `kovo.mint(kind, opts)` call on the same round closure
  * (`roundMintApi`): the host mint, its ledgers, and the substitution / scrub paths stay the single implementation.
  * Methods only validate their own option keys (unknown keys fail fast as `sandbox_api_misuse`) and map them onto the
- * keyed options. `TYPED_MINT_METHOD_KINDS` is the one method -> kind table, so preflight resolves a
- * `kovo.mint.<method>()` call to the exact mint premise it plants.
+ * keyed options. `TYPED_MINT_METHOD_KINDS` is the one method -> kind table (`TypedMintMethod` is its key set).
  */
 import type { ProveMintKind } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -29,9 +28,9 @@ export const TYPED_CANARY_KINDS = Object.keys(CANARY_KIND_ALIASES) as readonly T
 
 /**
  * Typed method -> the keyed mint kind it plants (`canary` resolves through its `kind` option, default `mutation`).
- * Preflight reads this table; a method added here without a runtime arm fails tsc via `TypedMintMethods`.
+ * A method added here without a runtime arm fails tsc via `TypedMintMethods`.
  */
-export const TYPED_MINT_METHOD_KINDS = {
+const TYPED_MINT_METHOD_KINDS = {
   canary: 'canary',
   origin: 'corsCanaryOrigin',
   redirect: 'redirectCanary',
@@ -72,21 +71,6 @@ function redirectCanaryIn(origin: string, format: RedirectCanaryFormat): string 
 
 const isCanaryKind = (k: unknown): k is TypedCanaryKind =>
   typeof k === 'string' && Object.hasOwn(CANARY_KIND_ALIASES, k)
-
-/**
- * The keyed kind a `kovo.mint.<method>(...)` call plants, given its literal `canary` `kind` option (`absent` when the
- * call passes none). `null` = not a typed mint method or an unknown canary kind (the caller treats it as dynamic).
- */
-export function typedMintKindOf(
-  method: string,
-  canaryKind: { readonly kind: 'absent' } | { readonly kind: 'literal'; readonly value: string },
-): ProveMintKind | null {
-  if (!Object.hasOwn(TYPED_MINT_METHOD_KINDS, method)) return null
-  const mapped = TYPED_MINT_METHOD_KINDS[method as TypedMintMethod]
-  if (mapped !== 'canary') return mapped
-  const k = canaryKind.kind === 'absent' ? DEFAULT_CANARY_KIND : canaryKind.value
-  return isCanaryKind(k) ? CANARY_KIND_ALIASES[k] : null
-}
 
 const USAGE: Readonly<Record<TypedMintMethod, string>> = {
   canary:

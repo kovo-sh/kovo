@@ -26,8 +26,8 @@ import { KOVO_REALM_LIB_DECLARATIONS } from '../src/server/verify/coding-prove/p
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import {
   buildProveSandboxGlobals,
-  INERT_PROVE_SCRIPT_GLOBALS,
 } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
+import { INERT_PROVE_SCRIPT_GLOBALS } from './helpers/inert-prove-script-globals.ts'
 import {
   ProveRoundClock,
   settleFromRealm,

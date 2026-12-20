@@ -141,7 +141,7 @@ export const PROVE_DRY_RUN_STAGE = 'dry_run'
 export interface DryRunResult {
   readonly reasonCode: 'dry_run_ready' | 'dry_run_contract_gaps'
   readonly oracle: string
-  /** One line per registry mode contract / settlement gap / host capability (`ProofContractChecklist.lines`). */
+  /** One line per registry mode contract / settlement gap / host capability (`ProofRegistryContract.lines`). */
   readonly checklist: readonly string[]
   readonly expectedRoles: ProofScriptExpectedRoles | null
 }

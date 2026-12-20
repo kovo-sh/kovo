@@ -703,7 +703,6 @@ class MinimalCodingWorker {
     }
     const r = renderProveRun(req, outcome, this.session.recipeCards)
     if (r.recipe !== undefined) this.counter('kovo_run.recipe_card')
-    if (r.errorCard.kind !== 'none') this.counter(`kovo_run.error_card_${r.errorCard.kind}`)
     if (outcome.confirmed && !r.confirmed) {
       // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
       this.counter('prove.confirmed_without_receipt')

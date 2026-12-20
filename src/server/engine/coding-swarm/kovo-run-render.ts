@@ -12,10 +12,9 @@
  *     confirmation kernel (`rt.kernel.runProofScript`). Every verdict (confirmation, rejection, a script the host's
  *     static check refused) renders as the compact plain text of `kovo-run-prove-text.ts` (header grammar line 1), or
  *     its `--json` v2 document — never raw headers or nested receipt dumps. `--args '<json>'` forwards one JSON
- *     object as `kovo.args` (explore too); `--dry-run` runs the host's static preflight + registry contract checklist
+ *     object as `kovo.args` (explore too); `--dry-run` runs the host's static preflight + registry contract listing
  *     only (no round, no request; one JSON document); the session's first contract miss of an (oracle, mode) carries
- *     a one-line registry `recipe` and the first hit of a witness family its `/kovo-sdk/errors/<kind>.md` card
- *     (`KovoRunRecipeCards`).
+ *     a one-line registry `recipe` (`KovoRunRecipeCards`).
  *   - help (`kovo-run --help`): zero-LLM, zero-round flag usage + oracle catalog rendered straight from
  *     `ORACLE_SPEC_REGISTRY`; each oracle's full contract is `/kovo-sdk/oracles/<oracle>.md` beside
  *     `/kovo-sdk/kovo.d.ts` (`KOVO_SDK_DOCS`).
@@ -33,7 +32,6 @@ import { PROVE_DRY_RUN_STAGE } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { renderForeignCanaryHit } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import { renderKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
-import { KOVO_SDK_ERROR_DOCS } from '../../verify/coding-prove/kovo-sdk-error-cards/index.ts'
 import { KOVO_SDK_EXAMPLE_DOCS } from '../../verify/coding-prove/kovo-sdk-examples.ts'
 import {
   KOVO_SDK_ORACLE_DOCS,
@@ -43,11 +41,7 @@ import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-regi
 import type { KovoRunProveOutput } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { inlineScriptAt, KOVO_RUN_INLINE_FLAG, KOVO_RUN_INLINE_USAGE } from './kovo-run-inline.ts'
 import type { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
-import {
-  parseProveHeader,
-  type ProveErrorCardRef,
-  renderProveRunText,
-} from './kovo-run-prove-text.ts'
+import { parseProveHeader, renderProveRunText } from './kovo-run-prove-text.ts'
 import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import {
   KOVO_RUN_FLAG_SPEC,
@@ -86,7 +80,7 @@ export interface KovoRunArgs {
   readonly guardScope?: string
   /** `--args <json>`: one plain JSON object forwarded read-only as the round's `kovo.args`. */
   readonly args?: Readonly<Record<string, unknown>>
-  /** `--dry-run`: the host's static preflight + registry contract checklist only (no round, no request). */
+  /** `--dry-run`: the host's static preflight + registry contract listing only (no round, no request). */
   readonly dryRun: boolean
   /** `--json`: an explore round / a `--prove` verdict as one JSON document (explore table / plain-text verdict otherwise). */
   readonly json: boolean
@@ -236,7 +230,7 @@ export function parseKovoRunArgv(argv: readonly string[]): KovoRunArgs | string 
 
 /**
  * Zero-egress `kovo-run` argv: registry `--help`, `--prove <oracle> --dry-run` (the host's static preflight +
- * contract checklist) and the `--premise` query send zero requests (the audit-worker egress split, `countKovoRun`).
+ * contract listing) and the `--premise` query send zero requests (the audit-worker egress split, `countKovoRun`).
  */
 export function isZeroEgressKovoRun(argv: readonly string[]): boolean {
   if (kovoRunHelpOf(argv) !== null) return true
@@ -463,12 +457,10 @@ export interface RenderedProveRun {
   readonly confirmed: boolean
   /** The rejection carried at least one structured diagnostic field. */
   readonly diagnostics: boolean
-  /** `0` confirmed / ready `--dry-run`; `2` a preflight refusal or `--dry-run` contract gaps (0 requests); `1` otherwise. */
+  /** `0` confirmed / ready `--dry-run`; `2` a preflight refusal or a `--dry-run` with no registry contract (0 requests); `1` otherwise. */
   readonly exitCode: 0 | 1 | 2
   /** The first-miss recipe card this render carried (`undefined` = none). */
   readonly recipe?: string
-  /** The witness family's error card this render pointed at (`first_hit`: its full text rode along). */
-  readonly errorCard: ProveErrorCardRef
 }
 
 const REJECTION_DIAGNOSTIC_FIELDS = [
@@ -496,8 +488,6 @@ export interface KovoRunProveRequest {
   readonly savedSeq: number
 }
 
-const NO_ERROR_CARD: ProveErrorCardRef = Object.freeze({ kind: 'none' })
-
 /**
  * A receipt-less confirmation can be neither audited nor cited: it renders as the `host_receipt` stage rejection it
  * is (fail closed), never as a CONFIRMED header.
@@ -513,10 +503,9 @@ const receiptBoundOf = (out: ProofScriptOutcome): ProofScriptOutcome =>
     : out
 
 /**
- * The `--dry-run` contract checklist (one JSON document), else the settled verdict as compact plain text (`--json`:
+ * The `--dry-run` registry contract (one JSON document), else the settled verdict as compact plain text (`--json`:
  * its v2 document). A rejection that is the session's first contract miss of its (oracle, mode) carries the one-line
- * registry `recipe`, and the first hit of a witness family its full error card (`KovoRunRecipeCards`), so the fix
- * needs no extra `--help` / `cat` turn.
+ * registry `recipe` (`KovoRunRecipeCards`).
  */
 export function renderProveRun(
   req: KovoRunProveRequest,
@@ -526,16 +515,9 @@ export function renderProveRun(
   const out = receiptBoundOf(raw)
   const oracle = out.oracle || req.oracle
   if (out.confirmed) {
-    const text = renderProveRunText(textViewOf(req, out, NO_ERROR_CARD, null), req.output)
-    return {
-      text,
-      confirmed: out.confirmed,
-      diagnostics: false,
-      exitCode: 0,
-      errorCard: NO_ERROR_CARD,
-    }
+    const text = renderProveRunText(textViewOf(req, out, null), req.output)
+    return { text, confirmed: out.confirmed, diagnostics: false, exitCode: 0 }
   }
-  const recipe = cards.firstMiss(req.oracle, req.mode, out)
   if (req.dryRun && out.failedStage === PROVE_DRY_RUN_STAGE) {
     const ready = out.reasonCode === DRY_RUN_READY
     const view = {
@@ -543,28 +525,18 @@ export function renderProveRun(
       ready,
       oracle,
       reasonCode: out.reasonCode,
-      checklist: out.hint?.split('\n'),
-      expectedRoles: out.expectedRoles,
-      recipe,
+      contract: out.hint?.split('\n'),
     }
-    const text = proveDocument(view)
-    return {
-      text,
-      confirmed: false,
-      diagnostics: false,
-      exitCode: ready ? 0 : 2,
-      recipe,
-      errorCard: NO_ERROR_CARD,
-    }
+    return { text: proveDocument(view), confirmed: false, diagnostics: false, exitCode: ready ? 0 : 2 }
   }
+  const recipe = cards.firstMiss(req.oracle, req.mode, out)
   // Threshold-free identical-rejection counter: a `type_error` refusal counts like every other rejection.
   const repeats = cards.repeats.observe(
     oracle,
     out.pathTemplate ?? req.target,
     out.reasonCode ?? null,
   )
-  const errorCard = cards.errorCardOf(out)
-  const view = { ...textViewOf(req, out, errorCard, recipe ?? null), repeatCount: repeats }
+  const view = { ...textViewOf(req, out, recipe ?? null), repeatCount: repeats }
   const diagnostics = REJECTION_DIAGNOSTIC_FIELDS.some(k => out[k] !== undefined)
   const text = renderProveRunText(view, req.output)
   return {
@@ -573,7 +545,6 @@ export function renderProveRun(
     diagnostics,
     exitCode: out.preflightRefused ? 2 : 1,
     recipe,
-    errorCard,
   }
 }
 
@@ -586,7 +557,6 @@ function receiptModeOf(out: ProofScriptOutcome): string | null {
 function textViewOf(
   req: KovoRunProveRequest,
   out: ProofScriptOutcome,
-  errorCard: ProveErrorCardRef,
   recipe: string | null,
 ) {
   const oracle = out.oracle || req.oracle
@@ -597,14 +567,13 @@ function textViewOf(
     script: req.script,
     exchanges: out.timeline ?? [],
     savedSeq: req.savedSeq,
-    errorCard,
     recipe,
     repeatCount: null,
   }
 }
 
 /**
- * The ONE serialization of every `--prove` JSON document that is not a settled verdict (`--dry-run` checklist, usage
+ * The ONE serialization of every `--prove` JSON document that is not a settled verdict (`--dry-run` contract, usage
  * error): ANSI-free pretty JSON (2-space indent), so the worker reads and `| jq`s one canonical format.
  */
 const proveDocument = (doc: object): string => JSON.stringify(doc, null, 2)
@@ -686,5 +655,4 @@ export const KOVO_SDK_DOCS: Readonly<Record<string, () => string>> = Object.free
   [KOVO_SDK_DTS_FILE]: renderKovoSdkDts,
   ...KOVO_SDK_ORACLE_DOCS,
   ...KOVO_SDK_EXAMPLE_DOCS,
-  ...KOVO_SDK_ERROR_DOCS,
 })

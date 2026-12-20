@@ -735,11 +735,6 @@ export interface ProveScriptGlobals {
   readonly afterEach: (fn: unknown) => void
 }
 
-/** Inert script globals for a names-only realm (the scope lint): present by name, never called. */
-export const INERT_PROVE_SCRIPT_GLOBALS: ProveScriptGlobals = Object.freeze({
-  afterEach: () => undefined,
-})
-
 /** Proof-script sandbox: a contextified global (`openProveRealm`: strict options, own microtask queue drained under `clock`;
  *  a later `createContext` returns it unchanged) with a membrane-wrapped `kovo`, buffered `console`, realm shims (`URL`, `URLSearchParams`,
  *  `TextEncoder` / `TextDecoder`, `btoa` / `atob`), `Buffer` / `Blob` / `File`, read-only `DOMParser` + form-aware `FormData`
