@@ -15,7 +15,9 @@
  * orders two opaque roles (positive polarity), pinned by two confirming `wru-k2b-*-tp` cases whose separating pair is
  * decisive (dropping it rejects as `uncalibrated_opaque_capability`). The two rejecting `wru-k2b-*-fp` clean twins
  * (an owner-only separation on the superior's own object; a post-probe separation) confirm again once their one
- * guarded element is moved, so each guard (not an incidental gap) is what rejects. Direct sealer calls pin the
+ * guarded element is moved, so each guard (not an incidental gap) is what rejects. A separating request whose object
+ * reads `unbound` (minted off-transcript: the superior's own document, or the global TP's third-party one) never orders
+ * (R3-05 fc7a97fdedf5). Direct sealer calls pin the
  * reverse-dominance and equal-tier refutations and a silent lattice under every pin.
  */
 import assert from 'node:assert/strict'
@@ -88,6 +90,7 @@ const K2B = {
   global: 'wru-k2b-rbac-global-dominance-opaque-roles-tp',
   owned: 'wru-k2b-rbac-dominance-superior-owned-object-fp',
   postProbe: 'wru-k2b-rbac-dominance-post-probe-separation-fp',
+  unminted: 'wru-k2b-rbac-dominance-unminted-superior-object-fc7a97fdedf5-fp',
 } as const
 const without =
   (...ids: string[]) =>
@@ -99,6 +102,7 @@ function k2bVariants(): CorpusCase[] {
     ...Object.values(K2B).map(corpus),
     variant('k2b~scoped-no-separation', without('steward_full'), corpus(K2B.scoped)),
     variant('k2b~global-no-separation', without('steward_full'), corpus(K2B.global)),
+    variant('k2b~global-separation-unminted', without('founder_doc2'), corpus(K2B.global)),
     variant(
       'k2b~owned-minted-by-third-persona',
       xs => xs.map(e => (e.id === 'steward_doc' ? { ...e, persona: 'founder_a' } : e)),
@@ -302,7 +306,7 @@ describe('WRU-K2b wire role-order dominance: global / scoped witnesses order opa
       assert.equal(v.signature, OPAQUE_UNORDERED)
     })
 
-  for (const id of [K2B.owned, K2B.postProbe])
+  for (const id of [K2B.owned, K2B.postProbe, K2B.unminted])
     it(`${id}: the clean twin rejects with its pinned signature and a silent wire order`, () => {
       const v = verdict(id)
       assert.equal(v.confirmed, false, v.reason)
@@ -311,6 +315,16 @@ describe('WRU-K2b wire role-order dominance: global / scoped witnesses order opa
       assert.equal(v.signature, OPAQUE_UNORDERED)
       assert.deepEqual(orderOf(corpus(id), 'prb', 'steward'), { wire: 'silent', lattice: 'silent' })
     })
+
+  // R3-05 fc7a97fdedf5: an `unbound` separating request (here the TP's third-party document minted off-transcript)
+  // never proves the request object-free, so positive polarity fails closed on it.
+  it('k2b~global-separation-unminted: an unminted separating object never orders the pair', () => {
+    const c = k2bVariants().find(x => x.id === 'k2b~global-separation-unminted')!
+    assert.deepEqual(orderOf(c, 'prb', 'steward'), { wire: 'silent', lattice: 'silent' })
+    const v = verdict(c.id)
+    assert.equal(v.confirmed, false, v.reason)
+    assert.equal(v.signature, OPAQUE_UNORDERED)
+  })
 
   for (const id of ['k2b~owned-minted-by-third-persona', 'k2b~post-probe-separation-moved-before'])
     it(`${id}: moving the one guarded element confirms again (the guard is what rejects)`, () => {

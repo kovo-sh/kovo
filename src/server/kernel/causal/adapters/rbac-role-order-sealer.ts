@@ -15,8 +15,9 @@
  * (both served their own minted objects through it, both forbidden the same exact request on a third persona's object)
  * or a capability dominance of the actor over a holder is wire proof the actor is not below that holder (veto polarity:
  * it removes a confirmation, never adds one). A global or scoped capability dominance of a holder over the actor, with
- * the probe as its probe and a pre-probe separating pair, is wire proof the actor IS below (positive polarity), and only
- * ever counts when no holder refutes. Every unreadable reading leaves its witness undischarged.
+ * the probe as its probe and a pre-probe separating pair bound to an object a third persona minted, is wire proof the
+ * actor IS below (positive polarity), and only ever counts when no holder refutes. Every unreadable reading leaves its
+ * witness undischarged.
  */
 import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
@@ -273,8 +274,9 @@ function capabilityDominance(
  *     or a global / scoped capability dominance of the actor over that holder (any order: veto polarity);
  *   - `dominated`: some holder discharges a global or scoped capability dominance over the actor, with the probe as
  *     the witness probe and the separating pair surely BEFORE the probe in host order (the probe's own state change
- *     never orders its sender) on a request addressing no object that holder minted (an owner-only action separates
- *     by ownership, never by role), and no holder refutes;
+ *     never orders its sender) on a request bound to one object a third attested persona minted inside the transcript
+ *     (an owner-only action on either persona's object separates by ownership, never by role, and an `unbound` reading
+ *     may be an object minted off-transcript: both fail closed), and no holder refutes;
  *   - `silent`: no witness either way, an anonymous probe, or a transcript the seal refuses.
  * Refutation always wins (two holders the wire orders both ways are ambiguous: fail closed, never `dominated`).
  */
@@ -294,13 +296,18 @@ export function sealWireRoleOrderDominance(
     if (capabilityDominance(t, t.actor, holder, served, any) !== null) return 'refuted'
   }
   const before = (a: CustodyArm): boolean => t.view.order(a.ref, t.probe.ref) === 'before'
-  // An object the superior minted may separate by ownership, never by role: only a foreign or object-free request orders.
-  const foreign = (s: CustodyArm, persona: string): boolean => {
-    const o = t.port.objectId(s)
-    return o.kind === 'unbound' || o.minter.fact.canonicalActor !== persona
+  // An object either persona of the pair minted may separate by ownership, never by role, and an `unbound` reading
+  // never proves the request object-free (an object minted outside the transcript reads `no_minted_subject`): only a
+  // request bound to an object a third attested persona minted inside the transcript orders (fail closed).
+  const thirdParty = (a: CustodyArm, superior: string): boolean => {
+    const o = t.port.objectId(a)
+    if (o.kind !== 'bound') return false
+    const minter = o.minter.fact.canonicalActor
+    return minter !== null && minter !== superior && minter !== t.actor
   }
   const dominated = others.some(h => {
-    const separating = (s: CustodyArm, d: CustodyArm) => before(s) && before(d) && foreign(s, h)
+    const separating = (s: CustodyArm, d: CustodyArm) =>
+      before(s) && before(d) && thirdParty(s, h) && thirdParty(d, h)
     return capabilityDominance(t, h, t.actor, [t.probe], separating) !== null
   })
   return dominated ? 'dominated' : 'silent'
