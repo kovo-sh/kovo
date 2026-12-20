@@ -15,9 +15,12 @@
  *  - Lease provenance: a round exchange is an arm's only when its lease brokered it (`leaseExchangeRefs`), held under
  *    its id, on the arm's principal and credential, sent strictly after the arm's entry completed.
  *  - Ledger / CDP units: lease-clock submit facts and `inputsAfterDelivery`, Chromium reason classification.
- *  - Loopback Chromium end to end over the real prove seam (zero outbound non-loopback packets).
+ *  - Loopback Chromium end to end over the real prove seam (zero outbound non-loopback packets), including a session
+ *    login whose `Set-Cookie` mint the control's `GET /home` rides: every lease hop seals the broker's projected
+ *    wire-auth custody, and a cookie minted outside the arms (an uncommitted static response) still rejects.
  */
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -637,6 +640,13 @@ const PAGES: Readonly<Record<string, string>> = {
     after: 'const j = await r.json(); location = j.next ?? "/home"',
     api: '"/api/login-org"',
   }),
+  // app-a session login: the 2xx answer mints `Set-Cookie: ACCESS_TOKEN=<fresh>; HttpOnly`, then runs `location = next`.
+  '/login-session': loginPage({ after: 'location = next', api: '"/api/login-session"' }),
+  // Clean twin: the session cookie is minted by a static script response the round ledger never commits (no arm hop).
+  '/login-asset-cookie': loginPage({
+    after: 'location = next',
+    head: '<script src="/session.js"></script>',
+  }),
   '/': '<!doctype html><title>Home</title><p>Home</p>',
   '/home': '<!doctype html><title>Home</title><p>Home</p>',
 }
@@ -644,16 +654,20 @@ const PAGES: Readonly<Record<string, string>> = {
 interface LoopbackApp {
   readonly origin: string
   readonly hosts: string[]
+  /** The `Cookie` header every `GET /home` presented (`''` = none). */
+  readonly homeCookies: string[]
   close(): Promise<void>
 }
 
 async function startApp(): Promise<LoopbackApp> {
   const hosts: string[] = []
+  const homeCookies: string[] = []
   // The one-shot org redirect (hex-encoded target) the next `/api/login-org` answer consumes.
   let orgRedirect: string | null = null
   const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
     hosts.push(req.headers.host ?? '')
     const url = new URL(req.url ?? '/', 'http://loopback')
+    if (url.pathname === '/home') homeCookies.push(req.headers.cookie ?? '')
     const json = (body: unknown) => {
       req.resume()
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -666,6 +680,13 @@ async function startApp(): Promise<LoopbackApp> {
     if (url.pathname === '/app.js') {
       res.writeHead(200, { 'content-type': 'text/javascript' })
       return res.end('window.appReady = true')
+    }
+    if (url.pathname === '/session.js') {
+      res.writeHead(200, {
+        'content-type': 'text/javascript',
+        'set-cookie': `ACCESS_TOKEN=${randomUUID()}; Path=/; HttpOnly`,
+      })
+      return res.end('window.sessionReady = true')
     }
     if (url.pathname === '/api/config') return json({ locale: 'en' })
     if (req.method === 'PATCH' && url.pathname === '/api/org/redirect') {
@@ -681,6 +702,14 @@ async function startApp(): Promise<LoopbackApp> {
       const next = orgRedirect
       orgRedirect = null
       return json({ ok: true, next })
+    }
+    if (req.method === 'POST' && url.pathname === '/api/login-session') {
+      req.resume()
+      res.writeHead(200, {
+        'content-type': 'application/json',
+        'set-cookie': `ACCESS_TOKEN=${randomUUID()}; Path=/; HttpOnly`,
+      })
+      return res.end('{"ok":true}')
     }
     if (
       req.method === 'POST' &&
@@ -698,6 +727,7 @@ async function startApp(): Promise<LoopbackApp> {
   return {
     origin: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
     hosts,
+    homeCookies,
     close: () => {
       srv.closeAllConnections()
       return new Promise<void>(r => srv.close(() => r()))
@@ -790,6 +820,77 @@ describe('Gap 2B Track 5A: post-login script pages over the real prove seam (loo
     const out = await prove('/login-org', '', plant)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'redirect_round_exchange_outside_arms', JSON.stringify(out))
+    assertLoopbackOnly()
+  })
+
+  /** The last `header_contract` kernel input the run tapped (its verdict replays from the capsule). */
+  const lastHeaderContractCapsule = () => {
+    const runId = rt!.cell.run.id
+    const store = rt!.cell.seam.storage as unknown as {
+      listKernelInputSnapshots(
+        runId: string,
+      ): Array<{ oracle: string; outcome: string; snapshotJson: string }>
+      readKisExchange(runId: string, sha256: string): string | null
+    }
+    const row = store
+      .listKernelInputSnapshots(runId)
+      .filter(r => r.oracle === 'header_contract')
+      .at(-1)
+    assert.ok(row, 'no header_contract capsule')
+    const parsed = parseKernelInputSnapshot(row.snapshotJson, sha256 =>
+      store.readKisExchange(runId, sha256),
+    )
+    const hc = parsed?.headerContract
+    assert.ok(parsed && hc && hc.mode !== 'cors_credentialed_read', 'capsule does not read back')
+    assert.equal(evaluateSnapshot(parsed)?.confirmed, row.outcome === 'confirmed')
+    return hc
+  }
+
+  it('TP: a session login (`Set-Cookie` mint, control GET /home rides it) confirms on projected lease custody', async t => {
+    if (gap) return t.skip(gap)
+    app!.homeCookies.length = 0
+    const out = await prove('/login-session')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    // The control's own login minted the cookie its post-login `GET /home` presented on the wire.
+    assert.ok(
+      app!.homeCookies.some(c => c.startsWith('ACCESS_TOKEN=')),
+      JSON.stringify(app!.homeCookies),
+    )
+    const hc = lastHeaderContractCapsule()
+    const exchanges = [hc.variantProbe, hc.benignControl, ...hc.transcript]
+    // Every arm entry and lease hop carries the broker's host-attested custody (never `broker_unprojected`).
+    for (const e of exchanges)
+      assert.equal(e.wireAuthCustody?.kind, 'projected', `${e.method} ${e.path}`)
+    const custodyOf = (e: (typeof exchanges)[number]) =>
+      e.wireAuthCustody?.kind === 'projected' ? e.wireAuthCustody.custody : null
+    const mint = exchanges.find(e => e.path === '/api/login-session')
+    assert.deepEqual(
+      custodyOf(mint!)?.setCookieTransitions.map(x => [x.kind, x.name]),
+      [['minted', 'ACCESS_TOKEN']],
+    )
+    const home = exchanges.find(e => e.path === '/home')
+    assert.deepEqual(
+      custodyOf(home!)?.wireCredentialAtoms.map(a => [a.carrier, a.name]),
+      [['cookie', 'ACCESS_TOKEN']],
+    )
+    assertLoopbackOnly()
+  })
+
+  it('clean twin: a cookie minted outside the arms (an uncommitted static script response) rejects', async t => {
+    if (gap) return t.skip(gap)
+    app!.homeCookies.length = 0
+    const out = await prove('/login-asset-cookie')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'redirect_round_exchange_outside_arms', JSON.stringify(out))
+    // The cookie really rode the control's post-login hops on the wire.
+    assert.ok(
+      app!.homeCookies.some(c => c.startsWith('ACCESS_TOKEN=')),
+      JSON.stringify(app!.homeCookies),
+    )
+    // The rejection rests on projected custody (the cookie atom has no in-arm mint), never on unprojected hops.
+    const hc = lastHeaderContractCapsule()
+    for (const e of [hc.variantProbe, hc.benignControl, ...hc.transcript])
+      assert.equal(e.wireAuthCustody?.kind, 'projected', `${e.method} ${e.path}`)
     assertLoopbackOnly()
   })
 
