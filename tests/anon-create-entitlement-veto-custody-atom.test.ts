@@ -67,7 +67,8 @@ const GUEST_ATOM: HostWireAuthCustody = {
     {
       carrier: 'cookie',
       name: 'guest_id',
-      valueHmac: '3b9e1f7c5a2d84061e9c7b3f5d2a8e40c6b1f9d7e3a5c2084f6d1b9e7c3a5f20' as WireBindingHmac,
+      valueHmac:
+        '3b9e1f7c5a2d84061e9c7b3f5d2a8e40c6b1f9d7e3a5c2084f6d1b9e7c3a5f20' as WireBindingHmac,
     },
   ],
   setCookieTransitions: [],
