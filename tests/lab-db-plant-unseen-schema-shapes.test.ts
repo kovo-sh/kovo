@@ -29,10 +29,8 @@ import {
   type LabPlantPersona,
   runLabDbPlantStartup,
 } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
-import {
-  type LabSeedAdoptionRow,
-  runLabSeedAdoption,
-} from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
+import type { LabSeedAdoptionRow } from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
+import { runLabSeedAdoption } from '../src/server/runtime/lab/lab-db-seed-adoption-run.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
