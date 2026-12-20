@@ -281,11 +281,7 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     )
     const deps = Object.assign({}, ...Object.values(cold.value.entries).map(e => e.deps))
     assert.ok(Object.keys(deps).includes('src:tests/b.test.ts'), cold.stderr)
-    assert.equal(
-      deps['src:src/b.ts'],
-      undefined,
-      'the scan never reads src/b.ts bytes',
-    )
+    assert.equal(deps['src:src/b.ts'], undefined, 'the scan never reads src/b.ts bytes')
     const key = /key=(\w+)/.exec(cold.stderr)![1]
 
     commit('src/b.ts', "import { a } from './a.ts'\nexport const b = a + 1\n")

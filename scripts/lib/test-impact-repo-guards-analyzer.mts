@@ -49,7 +49,8 @@ export function guardAnalyzerId(root: string): GuardAnalyzerId {
   }
   for (const name of ENTRY_FILES) {
     const rel = posix.join(LIB, name)
-    if (read(rel) === null) return { kind: 'bypass', reason: `analyser module ${rel} is not a file` }
+    if (read(rel) === null)
+      return { kind: 'bypass', reason: `analyser module ${rel} is not a file` }
   }
   const closure = new Set<string>(LEAF_ROOTS.map(name => posix.join(LIB, name)))
   for (const rel of closure) {

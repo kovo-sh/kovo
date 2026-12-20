@@ -215,7 +215,10 @@ describe('failed sharded pre-enqueue phase receipt', () => {
       assert.ok(line.includes(` ${field}`), line)
     // The pre-fix receipt (the failing test-only shard's own: plan = tsc = static = 0) dumped it all into setup.
     const shardOwn = { plan: 0, setup: 0, tsc: 0, static: 0, tests: 8_000 }
-    assert.equal(withSetupMs(shardOwn, 52_000, { merge: 500, guards: 300 }).setupSplit.other, 43_200)
+    assert.equal(
+      withSetupMs(shardOwn, 52_000, { merge: 500, guards: 300 }).setupSplit.other,
+      43_200,
+    )
   })
 
   test('a test shard failing before shard 1 checks settle charges the plan whole and the rest to tests', () => {
