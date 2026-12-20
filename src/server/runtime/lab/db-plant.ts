@@ -30,6 +30,7 @@
  */
 import { dialectOf } from './db-plant-dialects.ts'
 import {
+  canaryCellSql,
   canaryFormatOf,
   columnRefusal,
   insertOwnedBatch,
@@ -592,7 +593,7 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     const pk = singlePk(graph, cell.table)!
     await write(
       [
-        `UPDATE ${d.ident(cell.table)} SET ${d.ident(cell.column)} = ${d.text(plaintext)} ` +
+        `UPDATE ${d.ident(cell.table)} SET ${d.ident(cell.column)} = ${canaryCellSql(d, format, plaintext)} ` +
           `WHERE ${d.equals(d.ident(pk), cell.pk)}`,
       ],
       signal,
@@ -666,7 +667,12 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     insertOwned: async (reqs, signal) => {
       const graph = schema ?? (await introspect(signal))
       const keyBounds: KeyBoundsRead = (specs, s) => readKeyBounds(d, specs, query, s)
-      return insertOwnedBatch({ d, graph, read, keyBounds, write, record }, reqs, signal)
+      const ledger = () => [...planted.values()].map(c => c.plaintext)
+      return insertOwnedBatch(
+        { d, graph, read, keyBounds, write, record, planted: ledger },
+        reqs,
+        signal,
+      )
     },
     readback,
     lookupKeys: (reqs, signal) => keyLookups(reqs, 'exact', signal),

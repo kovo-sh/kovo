@@ -36,6 +36,7 @@ import {
   singlePkOf,
   walkClosures,
 } from './db-plant-reads.ts'
+import { defaultAttachedKeys, holdsKey } from './db-plant-default-keys.ts'
 import { keyLength, mintTextKey, type TextKeyShape, textKeyShapesOf } from './db-plant-text-key.ts'
 import type {
   DbCellRef,
@@ -46,43 +47,112 @@ import type {
   DbPlantRefusal,
   DbPlantScope,
   DbSchemaGraph,
-  DbValueClass,
 } from './db-plant.ts'
 
 type Dialect = ReturnType<typeof dialectOf>
 
 const CANARY_PREFIX = 'kovo_tc_'
+/** Reserved never-deliverable domain of an `email` canary: the kernel mint grammar's own (`formatted-canary-custody`). */
+const MINT_DOMAIN = 'kovo-mint.invalid'
 
 /**
- * A marker column's canary layout, both one 128-bit CSPRNG draw under the `kovo_tc_` seed prefix (so the kernel seed
- * grammar, the host marker grammar and the sibling-copy guard all still read it): `raw_token` is the 32-hex body
- * (40 chars), `bounded_text` the same 16 bytes as a 22-char base64url body (30 chars) for a bounded varchar too short
- * for the hex body. A column shorter than that holds no 128-bit prefixed canary and refuses (`column_too_short`).
+ * A marker column's canary layout. Each is ONE fresh CSPRNG draw, laid out in the host mint grammar:
+ *   - `raw_token`    `kovo_tc_<32hex>` (40 chars), `bounded_text` the same 16 bytes as 22-char base64url (30 chars);
+ *   - `slug`         the bare 32-hex draw (`[0-9a-f]`, a slug / token validator's alphabet);
+ *   - `email`        `<32hex>@kovo-mint.invalid` (RFC 6761 `.invalid`: never deliverable);
+ *   - `uuid_v4`      an RFC 9562 v4 UUID (122 random bits) for an engine-typed `uuid` column;
+ *   - `json_string`  the JSON string literal `"kovo_tc_<32hex>"` for an engine-typed `json` column (the cell's own text
+ *                    form, so locate / readback / rollback compare it exactly like any other canary).
+ * A text column tries its formats in {@link canaryFormatsOf} order and moves on ONLY when the engine itself rejects the
+ * row (a CHECK / domain constraint): the engine judges the format, never a column name or sampled value.
  */
-export type ColumnCanaryFormat = 'raw_token' | 'bounded_text'
+export type ColumnCanaryFormat =
+  | 'raw_token'
+  | 'bounded_text'
+  | 'slug'
+  | 'email'
+  | 'uuid_v4'
+  | 'json_string'
 
 const CANARY_LENGTH: Readonly<Record<ColumnCanaryFormat, number>> = {
   raw_token: CANARY_PREFIX.length + 32,
   bounded_text: CANARY_PREFIX.length + 22,
+  slug: 32,
+  email: 33 + MINT_DOMAIN.length,
+  uuid_v4: 36,
+  json_string: CANARY_PREFIX.length + 34,
 }
 
-/** A fresh host-minted `kovo_tc_` canary in `format` (the prove-host seed grammar). */
+/** A fresh host-minted canary in `format` (the prove-host mint grammar). */
 export function mintFormattedCanary(format: ColumnCanaryFormat): string {
   switch (format) {
     case 'raw_token':
       return `${CANARY_PREFIX}${randomBytes(16).toString('hex')}`
     case 'bounded_text':
       return `${CANARY_PREFIX}${randomBytes(16).toString('base64url')}`
+    case 'slug':
+      return randomBytes(16).toString('hex')
+    case 'email':
+      return `${randomBytes(16).toString('hex')}@${MINT_DOMAIN}`
+    case 'uuid_v4':
+      return randomUUID()
+    case 'json_string':
+      return JSON.stringify(`${CANARY_PREFIX}${randomBytes(16).toString('hex')}`)
     default:
       return assertNever(format)
   }
 }
 
-/** The widest canary layout a text column's declared length holds, else null (too short for 128 bits). */
-export function canaryFormatOf(column: DbColumnSchema): ColumnCanaryFormat | null {
+/**
+ * Every canary layout `column` holds, in try order: a text column the widest `kovo_tc_` layout that fits, then the
+ * bare `slug` and the `email` layout (each only when it fits); a `uuid` column `uuid_v4`; a `json` column
+ * `json_string`. Empty: no 128-bit (122 for a typed uuid) canary fits.
+ */
+export function canaryFormatsOf(column: DbColumnSchema): readonly ColumnCanaryFormat[] {
   const fits = (format: ColumnCanaryFormat): boolean =>
     column.maxLength === null || column.maxLength >= CANARY_LENGTH[format]
-  return fits('raw_token') ? 'raw_token' : fits('bounded_text') ? 'bounded_text' : null
+  switch (column.valueClass) {
+    case 'text': {
+      const prefixed = (['raw_token', 'bounded_text'] as const).find(fits)
+      const tried: ColumnCanaryFormat[] = prefixed === undefined ? [] : [prefixed]
+      return [...tried, ...(['slug', 'email'] as const).filter(fits)]
+    }
+    case 'uuid':
+      return ['uuid_v4']
+    case 'json':
+      return ['json_string']
+    case 'temporal':
+    case 'signed_int':
+    case 'unsigned_int':
+    case 'boolean':
+    case 'enum':
+    case 'other':
+      return []
+    default:
+      return assertNever(column.valueClass)
+  }
+}
+
+/** The first canary layout `column` holds, else null (too short for 128 bits, or not a text / uuid / json column). */
+export function canaryFormatOf(column: DbColumnSchema): ColumnCanaryFormat | null {
+  return canaryFormatsOf(column)[0] ?? null
+}
+
+/** The SQL literal writing `plaintext` (minted in `format`) into its column: engine-typed for a uuid / json column. */
+export function canaryCellSql(d: Dialect, format: ColumnCanaryFormat, plaintext: string): string {
+  switch (format) {
+    case 'raw_token':
+    case 'bounded_text':
+    case 'slug':
+    case 'email':
+      return d.text(plaintext)
+    case 'uuid_v4':
+      return d.typed('UUID', plaintext)
+    case 'json_string':
+      return d.typed('JSON', plaintext)
+    default:
+      return assertNever(format)
+  }
 }
 
 /**
@@ -92,7 +162,7 @@ export function canaryFormatOf(column: DbColumnSchema): ColumnCanaryFormat | nul
 const SMALLINT_MAGNITUDE = 2 ** 15
 const negativeInt = (): string => `-${randomInt(1, SMALLINT_MAGNITUDE)}`
 
-/** Why `name` of `tableName` cannot hold a canary (a text, non-key column of a single-PK table), else null. */
+/** Why `name` of `tableName` cannot hold a canary (a text / uuid / json non-key column of a single-PK table), else null. */
 export function columnRefusal(
   graph: DbSchemaGraph,
   tableName: string,
@@ -105,8 +175,8 @@ export function columnRefusal(
   if (singlePkOf(graph, tableName) === null) return 'no_single_primary_key'
   if (table.primaryKey.includes(name) || table.foreignKeys.some(f => f.column === name))
     return 'column_is_key'
-  if (column.valueClass !== 'text') return 'column_not_text'
-  return canaryFormatOf(column) === null ? 'column_too_short' : null
+  if (canaryFormatsOf(column).length > 0) return null
+  return column.valueClass === 'text' ? 'column_too_short' : 'column_not_text'
 }
 
 /**
@@ -123,10 +193,10 @@ const template = (orphan: string | null): ColumnFill => ({ kind: 'template', orp
 const UNSATISFIABLE: ColumnFill = { kind: 'unsatisfiable' }
 
 /**
- * A non-key column's role in the INSERT: the marker column, a UNIQUE one (a sibling copy collides), or any other.
- * Only the marker column holds the canary by design; every other text cell keeps the app's own format.
+ * A non-marker, non-key column's role in the INSERT: a UNIQUE one (a sibling copy collides), or any other. The marker
+ * column itself takes the canary in its own layout (`canaryCellSql`); every other text cell keeps the app's own format.
  */
-type NonKeyRole = 'marker' | 'unique' | 'plain'
+type NonKeyRole = 'unique' | 'plain'
 
 /**
  * A required non-FK column's fill: a key column takes a fresh engine-typed key (negative integer, uuid, short text key);
@@ -164,7 +234,6 @@ function fillOf(
     case 'text': {
       const canary = fits(plaintext.length) ? d.text(plaintext) : null
       switch (key.role) {
-        case 'marker':
         case 'unique':
           return canary === null ? template(null) : value(canary)
         case 'plain':
@@ -191,25 +260,6 @@ function fillOf(
   }
 }
 
-/** Integer / uuid columns: an engine default of these can silently reference an existing row. */
-function holdsKey(c: DbValueClass): boolean {
-  switch (c) {
-    case 'signed_int':
-    case 'unsigned_int':
-    case 'uuid':
-      return true
-    case 'text':
-    case 'temporal':
-    case 'json':
-    case 'boolean':
-    case 'enum':
-    case 'other':
-      return false
-    default:
-      return assertNever(c)
-  }
-}
-
 /** What the batched insert needs from the port: its dialect, batched reads, one write exec, and the ledger. */
 export interface InsertOwnedHost {
   readonly d: Dialect
@@ -221,6 +271,8 @@ export interface InsertOwnedHost {
   readonly write: (statements: readonly string[], signal: AbortSignal) => Promise<void>
   /** Records the read-back canary in the port's planted-cell ledger. */
   readonly record: (cell: DbCellRef, plaintext: string, scope: DbPlantScope) => DbPlantOutcome
+  /** Every canary plaintext the port's ledger holds (a sibling copy of one takes a fresh value instead). */
+  readonly planted: () => readonly string[]
 }
 
 interface Planned {
@@ -230,6 +282,8 @@ interface Planned {
   readonly statement: string
   /** The columns the INSERT names (every other one is engine-filled). */
   readonly named: ReadonlySet<string>
+  /** The row re-planned under each untried marker layout, in try order (the engine rejected this one: try the next). */
+  readonly next: readonly (() => Planned | DbPlantRefusal)[]
 }
 
 const refuse = (reason: DbPlantRefusal): DbPlantOutcome => ({ kind: 'refused', reason })
@@ -288,31 +342,52 @@ export async function insertOwnedBatch(
     host.read,
     signal,
   )
-  const plans: { i: number; req: DbInsertRequest; ownerPk: string; plan: InsertPlan }[] = []
+  const plans: {
+    i: number
+    req: DbInsertRequest
+    ownerPk: string
+    plan: InsertPlan
+    formats: readonly ColumnCanaryFormat[]
+  }[] = []
   for (const { i, req, ownerPk } of staged) {
-    const plan = planOf(d, graph, req, owners, keyShapes)
+    const formats = canaryFormatsOf(graph.tables.get(req.table)!.columns.get(req.column)!)
+    const plan = planOf(d, graph, req, owners, keyShapes, formats[0]!)
     if (typeof plan === 'string') {
       out.set(i, refuse(plan))
       continue
     }
     const scoped = scopeVerdict(graph, req.scope, roots, owners, req.owner)
     if (scoped !== null) out.set(i, refuse(scoped))
-    else plans.push({ i, req, ownerPk, plan })
+    else plans.push({ i, req, ownerPk, plan, formats })
   }
   const templated = plans.filter(p => p.plan.templated.size > 0)
   const siblings = await siblingRows(host, templated, roots, signal)
   const planned: Planned[] = []
-  for (const { i, req, ownerPk, plan } of plans) {
+  const ledger = host.planted()
+  for (const { i, req, ownerPk, plan, formats } of plans) {
     const at = templated.findIndex(t => t.i === i)
-    const cells = cellsOf(d, graph, req, plan, at === -1 ? null : siblings[at]!)
-    if (cells === null) {
-      out.set(i, refuse('insert_unsatisfiable'))
-      continue
+    const sibling = at === -1 ? null : siblings[at]!
+    const statementOf = (
+      plan: InsertPlan,
+      next: Planned['next'],
+    ): Planned | DbPlantRefusal => {
+      const cells = cellsOf(d, graph, req, plan, sibling, ledger)
+      if (cells === null) return 'insert_unsatisfiable'
+      const into = `${d.ident(req.table)} (${[...cells.keys()].map(d.ident).join(', ')})`
+      const from = `${d.ident(req.owner.table)} WHERE ${d.equals(d.ident(ownerPk), req.owner.pk)}`
+      const statement = `INSERT INTO ${into} SELECT ${[...cells.values()].join(', ')} FROM ${from}`
+      return { i, req, plaintext: plan.plaintext, statement, named: new Set(cells.keys()), next }
     }
-    const into = `${d.ident(req.table)} (${[...cells.keys()].map(d.ident).join(', ')})`
-    const from = `${d.ident(req.owner.table)} WHERE ${d.equals(d.ident(ownerPk), req.owner.pk)}`
-    const statement = `INSERT INTO ${into} SELECT ${[...cells.values()].join(', ')} FROM ${from}`
-    planned.push({ i, req, plaintext: plan.plaintext, statement, named: new Set(cells.keys()) })
+    // A later layout re-plans the whole row with a fresh draw (it also fills the UNIQUE text cells) over the SAME
+    // sibling row; a cell a re-plan cannot fill refuses that layout (`insert_unsatisfiable`), never a guess.
+    const later = (rest: readonly ColumnCanaryFormat[]): Planned['next'] =>
+      rest.map((format, k) => () => {
+        const again = planOf(d, graph, req, owners, keyShapes, format)
+        return typeof again === 'string' ? again : statementOf(again, later(rest.slice(k + 1)))
+      })
+    const first = statementOf(plan, later(formats.slice(1)))
+    if (typeof first === 'string') out.set(i, refuse(first))
+    else planned.push(first)
   }
   const located = await writeAndLocate(host, planned, out, signal)
   await verifyInserted(host, located, out, signal)
@@ -383,13 +458,13 @@ function planOf(
   req: DbInsertRequest,
   owners: ReadonlyMap<string, Closure>,
   keyShapes: ReadonlyMap<string, TextKeyShape>,
+  format: ColumnCanaryFormat,
 ): InsertPlan | DbPlantRefusal {
   const table = graph.tables.get(req.table)!
-  const format = canaryFormatOf(table.columns.get(req.column)!)
-  if (format === null) return 'column_too_short'
   const plaintext = mintFormattedCanary(format)
   const fks = table.foreignKeys.filter(f => f.refTable === req.owner.table)
   const cells = new Map(fks.map(f => [f.column, d.ident(f.refColumn)]))
+  cells.set(req.column, canaryCellSql(d, format, plaintext))
   const templated = new Map<string, TemplateFill>()
   const others = otherForeignKeys(graph, req)
   if (others.length > 0) {
@@ -406,9 +481,9 @@ function planOf(
   }
   const unique = new Set(table.uniqueKeys.flat())
   for (const [name, c] of table.columns) {
-    if (cells.has(name) || !(c.required || name === req.column)) continue
+    if (cells.has(name) || !c.required) continue
     if (table.foreignKeys.some(f => f.column === name)) return 'insert_unsatisfiable'
-    const role: NonKeyRole = name === req.column ? 'marker' : unique.has(name) ? 'unique' : 'plain'
+    const role: NonKeyRole = unique.has(name) ? 'unique' : 'plain'
     const key = table.primaryKey.includes(name)
       ? ({ kind: 'key', textShape: keyShapes.get(req.table) ?? null } as const)
       : ({ kind: 'non_key', role } as const)
@@ -442,13 +517,14 @@ function cellsOf(
   req: DbInsertRequest,
   plan: InsertPlan,
   sibling: string | null,
+  ledger: readonly string[],
 ): Map<string, string> | null {
   const cells = new Map(plan.cells)
   const pk = d.ident(singlePkOf(graph, req.table)!)
   const columns = graph.tables.get(req.table)!.columns
   for (const [name, fill] of plan.templated) {
     if (sibling !== null) {
-      const copied = siblingCopy(d, name, columns.get(name)!, plan.plaintext)
+      const copied = siblingCopy(d, name, columns.get(name)!, plan.plaintext, ledger)
       cells.set(
         name,
         `(SELECT ${copied} FROM ${d.ident(req.table)} WHERE ${d.equals(pk, sibling)})`,
@@ -462,15 +538,25 @@ function cellsOf(
 }
 
 /**
- * The sibling's own cell, except a text cell holding an earlier plant's canary (`kovo_tc_`, `_` matching any char, so
- * the guard only over-matches): that copy takes this row's canary (a short column: NULL), so no canary ever lands in
- * two rows.
+ * The sibling's own cell, except a cell holding an earlier plant's canary: a text / json cell carrying the `kovo_tc_`
+ * prefix or the reserved `@kovo-mint.invalid` email domain (`_` matching any char, so the guard only over-matches), or
+ * a text / uuid / json cell equal to one of the port ledger's canaries (a bare `slug` / `uuid_v4` layout has no marker).
+ * Such a copy takes this row's canary (a text column it fits; else NULL), so no canary ever lands in two rows.
  */
-function siblingCopy(d: Dialect, name: string, c: DbColumnSchema, plaintext: string): string {
+function siblingCopy(
+  d: Dialect,
+  name: string,
+  c: DbColumnSchema,
+  plaintext: string,
+  ledger: readonly string[],
+): string {
   const cell = d.ident(name)
-  if (c.valueClass !== 'text') return cell
-  const fresh = c.maxLength === null || c.maxLength >= plaintext.length ? d.text(plaintext) : 'NULL'
-  return `CASE WHEN ${d.asText(cell)} LIKE ${d.text(`%${CANARY_PREFIX}%`)} THEN ${fresh} ELSE ${cell} END`
+  if (c.valueClass !== 'text' && c.valueClass !== 'uuid' && c.valueClass !== 'json') return cell
+  const text = d.asText(cell)
+  const hits = [`${CANARY_PREFIX}%`, `@${MINT_DOMAIN}%`].map(t => `${text} LIKE ${d.text(`%${t}`)}`)
+  if (ledger.length > 0) hits.push(`${text} IN (${ledger.map(v => d.text(v)).join(', ')})`)
+  const fits = c.valueClass === 'text' && (c.maxLength === null || c.maxLength >= plaintext.length)
+  return `CASE WHEN ${hits.join(' OR ')} THEN ${fits ? d.text(plaintext) : 'NULL'} ELSE ${cell} END`
 }
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
@@ -576,10 +662,16 @@ async function writeAndLocate(
   if (batchFailed) {
     // The fail-stop batch stopped at (or rolled back around) a rejected statement: re-run each row that did not land
     // alone, so only a statement the engine itself rejects is refused.
+    // A row the engine rejects alone is re-planned under its next marker layout (a CHECK / domain constraint judges
+    // the format); one every layout fails is refused.
     const retry: Planned[] = []
     for (const s of settled.filter(s => s.keys.length === 0)) {
-      if (await tryWrite(host, [s.p], signal)) retry.push(s.p)
-      else out.set(s.p.i, refuse('insert_rejected'))
+      const landed = await writeFirstAccepted(host, s.p, signal)
+      if (typeof landed === 'string') out.set(s.p.i, refuse(landed))
+      else {
+        s.p = landed
+        retry.push(landed)
+      }
     }
     const again = await locate(host, retry, signal)
     for (const [at, p] of retry.entries()) settled.find(s => s.p === p)!.keys = again[at]!
@@ -591,6 +683,23 @@ async function writeAndLocate(
     else located.push({ p, cell: { table: p.req.table, pk: found[0]!, column: p.req.column } })
   }
   return located
+}
+
+/** `p` written alone, else its next layouts in order: the first the engine accepts, else the last refusal. */
+async function writeFirstAccepted(
+  host: InsertOwnedHost,
+  p: Planned,
+  signal: AbortSignal,
+): Promise<Planned | DbPlantRefusal> {
+  if (await tryWrite(host, [p], signal)) return p
+  let refusal: DbPlantRefusal = 'insert_rejected'
+  for (const next of p.next) {
+    const again = next()
+    if (typeof again === 'string') refusal = again
+    else if (await tryWrite(host, [again], signal)) return again
+    else refusal = 'insert_rejected'
+  }
+  return refusal
 }
 
 async function tryWrite(
@@ -701,62 +810,6 @@ async function verifyInserted(
         : refuse('readback_mismatch'),
     )
   }
-}
-
-/**
- * Per inserted row, whether any integer / uuid column the INSERT omitted (other than its own primary key) carries the
- * primary-key value of an existing row of ANY single-key table of the graph (the row itself excepted): an engine
- * `DEFAULT 1` would silently attach the fresh row to a shared parent, declared FK or not. Two batched reads.
- */
-async function defaultAttachedKeys(
-  host: InsertOwnedHost,
-  located: readonly { p: Planned; cell: DbCellRef }[],
-  signal: AbortSignal,
-): Promise<boolean[]> {
-  const { graph } = host
-  const probed: { at: number; spec: SelectSpec }[] = []
-  for (const [at, { p, cell }] of located.entries()) {
-    const pk = singlePkOf(graph, cell.table)!
-    const columns = [...graph.tables.get(cell.table)!.columns]
-      .filter(([name, c]) => name !== pk && !p.named.has(name) && holdsKey(c.valueClass))
-      .map(([name]) => name)
-    if (columns.length > 0)
-      probed.push({
-        at,
-        spec: { table: cell.table, keyColumns: [pk], keys: [cell.pk], columns, match: 'exact' },
-      })
-  }
-  const backs = await host.read(
-    probed.map(p => p.spec),
-    signal,
-  )
-  const keyed = [...graph.tables.keys()].flatMap(table => {
-    const pk = singlePkOf(graph, table)
-    return pk === null ? [] : [{ table, pk }]
-  })
-  const hits: { at: number; spec: SelectSpec }[] = []
-  for (const [k, { at }] of probed.entries()) {
-    const back = backs[k]!
-    if (back.length !== 1) continue
-    for (const key of new Set(back[0]!))
-      if (key !== null)
-        for (const { table, pk } of keyed)
-          hits.push({
-            at,
-            spec: { table, keyColumns: [pk], keys: [key], columns: [pk], match: 'exact' },
-          })
-  }
-  const found = await host.read(
-    hits.map(h => h.spec),
-    signal,
-  )
-  const attached = located.map(() => false)
-  for (const [k, { at, spec }] of hits.entries()) {
-    const own = located[at]!.cell
-    if (found[k]!.some(([key]) => !(spec.table === own.table && key === own.pk)))
-      attached[at] = true
-  }
-  return attached
 }
 
 function assertNever(value: never): never {
