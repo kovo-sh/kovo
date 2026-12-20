@@ -30,7 +30,7 @@ import {
   createFailoverRegistry,
   failoverRegistryKey,
 } from '../scripts/lib/run-batch-failover-registry.mts'
-import { upsertWorkerRegistry } from '../scripts/lib/worker-registry.mjs'
+import { registerWorkerStart, upsertWorkerRegistry } from '../scripts/lib/worker-registry.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
 
 // kovo-dispatch-dag-lease ships no typings.
@@ -258,4 +258,57 @@ test('activeRegistryHolds: a failover row running on a pool node holds no local 
     targetRef: 'HEAD',
   })
   assert.deepEqual(holds, new Map())
+})
+
+test('activeRegistryHolds: a local restart of a stream with a finished failover row still holds its files', t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-failover-local-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'repo')
+  const git = (cwd: string, ...args: string[]) =>
+    assert.equal(spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).status, 0, args.join(' '))
+  mkdirSync(repo)
+  git(repo, 'init', '-q', '-b', 'main')
+  git(repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base')
+  const wt = join(dir, STREAM) // local worktree basename == stream == failoverRegistryKey
+  git(repo, 'worktree', 'add', '-q', '-b', `agents/${STREAM}`, wt)
+  writeFileSync(join(wt, 'held.ts'), 'x\n')
+  const env = { KOVO_STATE_DIR: dir, NODE_TEST_CONTEXT: 'child' }
+  const path = join(dir, 'worker-registry.json')
+  // A failover relaunch of the same stream that already finished (kept for the prune window).
+  upsertWorkerRegistry(
+    path,
+    STREAM,
+    { stream: STREAM, node: 'node-b', nodeHost: 'node-b', failoverFrom: 'node-a', relaunchCount: 1, status: 'failed' },
+    { replace: true },
+  )
+  const handle = registerWorkerStart(
+    { worktree: wt, opts: { mode: 'implement', tier: 'x' }, model: 'm' },
+    { env, stderr: { write: () => true } as never },
+  )
+  assert.ok(handle)
+  const row = readRows(dir)[STREAM]
+  assert.equal(row?.status, 'running')
+  assert.equal(row?.node, undefined, 'a local start never inherits the failover row node')
+  assert.equal(row?.failoverFrom, undefined)
+  const holds = activeRegistryHolds({ repoRoot: repo, env, self: { stream: 'other' }, targetRef: 'main' })
+  assert.deepEqual(holds, new Map([['held.ts', [STREAM]]]))
+})
+
+test('activeRegistryHolds: a running row naming both a node and a local worktree is read, never skipped', t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-failover-mixed-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  assert.equal(spawnSync('git', ['init', '-q', dir]).status, 0)
+  upsertWorkerRegistry(join(dir, 'worker-registry.json'), STREAM, {
+    status: 'running',
+    node: 'node-b',
+    pid: process.pid,
+    worktree: join(dir, 'gone'),
+  })
+  const holds = activeRegistryHolds({
+    repoRoot: dir,
+    env: { KOVO_STATE_DIR: dir },
+    self: { stream: 'other' },
+    targetRef: 'HEAD',
+  })
+  assert.equal(holds, null, 'an unreadable local worktree fails closed')
 })

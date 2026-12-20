@@ -251,7 +251,7 @@ export function registerWorkerStart(
       exitCode: null,
       finishedAt: null,
       headSha: null,
-    })
+    }, { replace: true }) // a fresh start under a reused key never inherits a prior run's (e.g. failover `node`) fields
     const syncArgs = syncPrioritiesArgs(path, env)
     if (syncArgs) {
       const child = spawnImpl(process.execPath, syncArgs, {
