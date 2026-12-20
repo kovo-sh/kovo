@@ -152,7 +152,8 @@ function readbacklessCeilingClass(
   c: string,
   witness: RejectCodeWitnessContext,
 ): LeadRejectClass | null {
-  if (witness.oracle !== 'intra_tenant_rbac' && witness.oracle !== 'intra_tenant_rbac_bfla') return null
+  if (witness.oracle !== 'intra_tenant_rbac' && witness.oracle !== 'intra_tenant_rbac_bfla')
+    return null
   if (witness.policyPremiseVerified !== true || witness.anonDeniedOnSameObject !== true) return null
   const readbackGap = c === 'missing_state_readback' || c === 'missing_readback_field'
   if (readbackGap && witness.bodyless204WriteNoReadback === true) return 'structural_block'
