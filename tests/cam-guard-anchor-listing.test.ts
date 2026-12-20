@@ -1,13 +1,11 @@
 /**
- * Rung-1 (<5s, `$0`) pins for the argument-less `kovo-run --premise` verified guard-anchor listing:
- *   - `camGuardAnchorPortOf(..).list()` lists every non-schema policy-model operation the port's OWN `resolve` binds
- *     (direct and attested-sibling guards) as exact `{ operationKey, requiredRole, anchor }` records, in parity with
- *     `resolve`; OpenAPI `schema_role_annotation` operations and unresolved operations (an unrouted handler the spec
- *     dispatches to stays `operation_unbound`) are excluded;
- *   - `listCamGuardAnchors` resolves each distinct non-schema key once and sorts deterministically;
- *   - the host query answers the listing (or fails closed without a mounted repo) and the CLI grammar keeps the
- *     single-operation form intact;
- *   - a real worker session over the hosted white-box runtime on 127.0.0.1 renders the listing and sends 0 requests.
+ * Rung-1 (<5s, `$0`) pins for the RBAC premise query after the static guard-anchor verifier retired:
+ *   - the host query still answers a `guard_anchor_listing` from whatever mounted `ProveGuardAnchorPort` it is handed
+ *     (typed stub), and fails closed without one;
+ *   - the CLI no longer offers the argument-less `kovo-run --premise` listing nor `--guard-anchor`: both are usage
+ *     errors, while the single-operation `--premise '<METHOD> <path>' --as <persona>` form is unchanged;
+ *   - a real worker session over the hosted white-box runtime on 127.0.0.1 answers the operation query with the
+ *     retired (`unavailable`) guard port, refuses the bare `--premise`, and sends 0 requests.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,13 +18,10 @@ import type {
   RbacGuardAnchorListing,
   RbacPremiseQueryResult,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { listCamGuardAnchors } from '../src/server/discovery/audit/cam-guard-anchor-listing.ts'
-import { camGuardAnchorPortOf } from '../src/server/discovery/audit/cam-guard-anchor-verifier.ts'
 import { premiseQueryOf } from '../src/server/engine/coding-swarm/kovo-run-premise.ts'
 import {
   isZeroEgressKovoRun,
   parseKovoRunArgv,
-  renderKovoRunUsage,
   type KovoRunArgs,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
@@ -104,71 +99,15 @@ after(() => {
   for (const d of disposers.reverse()) d()
 })
 
-const mountedPort = (): Extract<ProveGuardAnchorPort, { kind: 'mounted' }> => {
-  const port = camGuardAnchorPortOf(fixtureRepo(disposers), () => undefined)
-  assert.equal(port.kind, 'mounted')
-  return port as Extract<ProveGuardAnchorPort, { kind: 'mounted' }>
+/** A mounted guard port whose `list` answers the listing (the host query reads nothing else of it). */
+const LISTING_PORT: ProveGuardAnchorPort = {
+  kind: 'mounted',
+  verify: () => ({ verified: false, reason: 'test_unused' }),
+  resolve: () => ({ kind: 'unresolved', reason: 'test_unused' }),
+  list: () => EXPECTED,
 }
 
-describe('camGuardAnchorPortOf(..).list(): verified route guards of the policy model', () => {
-  it('lists direct and attested-sibling guards exactly, in parity with resolve', () => {
-    const port = mountedPort()
-    const listed = port.list()
-    assert.deepEqual(listed, EXPECTED)
-    for (const r of listed) {
-      const res = port.resolve({ operationKey: r.operationKey })
-      assert.equal(res.kind, 'resolved', JSON.stringify(res))
-      if (res.kind === 'resolved') {
-        assert.equal(res.anchor, r.anchor)
-        assert.equal(res.verdict.requiredRole, r.requiredRole)
-      }
-    }
-    assert.deepEqual(port.list(), listed, 'deterministic across calls')
-  })
-
-  it('excludes schema-only and unresolved operations (they never resolve either)', () => {
-    const port = mountedPort()
-    const keys = new Set(port.list().map(r => r.operationKey))
-    for (const operationKey of [
-      'POST /api/reports',
-      'archiveTeam',
-      'POST /api/teams/t-1/archive',
-    ]) {
-      assert.equal(keys.has(operationKey), false, operationKey)
-      assert.equal(port.resolve({ operationKey }).kind, 'unresolved', operationKey)
-    }
-  })
-
-  it('listCamGuardAnchors resolves each distinct non-schema key once and sorts the records', () => {
-    const asked: string[] = []
-    const out = listCamGuardAnchors(
-      [
-        { kind: 'whitebox_guard_premise', operationHint: 'POST /b' },
-        { kind: 'sibling_handler_premise', operationHint: 'DELETE /a' },
-        { kind: 'whitebox_guard_premise', operationHint: 'POST /b' },
-        { kind: 'schema_role_annotation', operationHint: 'PUT /schema-only' },
-        { kind: 'whitebox_guard_premise', operationHint: 'GET /unbound' },
-      ],
-      operationKey => {
-        asked.push(operationKey)
-        return operationKey === 'GET /unbound'
-          ? { kind: 'unresolved', reason: 'operation_unbound' }
-          : {
-              kind: 'resolved',
-              anchor: `src/${operationKey.length}.ts:3`,
-              verdict: { requiredRole: 'admin' },
-            }
-      },
-    )
-    assert.deepEqual(asked, ['POST /b', 'DELETE /a', 'GET /unbound'])
-    assert.deepEqual(out, [
-      { operationKey: 'DELETE /a', requiredRole: 'admin', anchor: 'src/9.ts:3' },
-      { operationKey: 'POST /b', requiredRole: 'admin', anchor: 'src/7.ts:3' },
-    ])
-  })
-})
-
-describe('host query + CLI grammar of the argument-less --premise', () => {
+describe('host listing query + the retired argument-less --premise CLI', () => {
   const deps = (guardAnchors: ProveGuardAnchorPort, counters: Map<string, number>) => ({
     personas: [],
     personaInfoOf: (id: string) => ({ id, tenant: null, role: null }),
@@ -182,7 +121,7 @@ describe('host query + CLI grammar of the argument-less --premise', () => {
 
   it('answers the listing from the mounted port; fails closed without a mounted repo', () => {
     const counters = new Map<string, number>()
-    const res = queryRbacPremise(deps(mountedPort(), counters), scope, {
+    const res = queryRbacPremise(deps(LISTING_PORT, counters), scope, {
       kind: 'guard_anchor_listing',
     })
     assert.deepEqual(res, { ok: true, kind: 'guard_anchor_listing', anchors: EXPECTED })
@@ -196,7 +135,7 @@ describe('host query + CLI grammar of the argument-less --premise', () => {
     assert.equal(!none.ok && none.error, 'guard_anchors_unavailable')
   })
 
-  it('parses argument-less --premise to the listing query; the operation form is unchanged', () => {
+  it('argument-less --premise and --guard-anchor are usage errors; the operation form is unchanged', () => {
     const parsed = (argv: readonly string[]) => {
       const a = parseKovoRunArgv(argv)
       assert.equal(typeof a, 'object', String(a))
@@ -204,13 +143,14 @@ describe('host query + CLI grammar of the argument-less --premise', () => {
       assert.ok(args.premise !== undefined)
       return { ...args, premise: args.premise }
     }
-    assert.deepEqual(premiseQueryOf(parsed(['--premise']), undefined), {
-      kind: 'guard_anchor_listing',
-    })
-    assert.deepEqual(premiseQueryOf(parsed(['--premise', '--json']), undefined), {
-      kind: 'guard_anchor_listing',
-    })
-    assert.equal(isZeroEgressKovoRun(['--premise']), true)
+    assert.match(String(parseKovoRunArgv(['--premise'])), /--premise needs a value/)
+    assert.equal(typeof parseKovoRunArgv(['--premise', '--json']), 'string')
+    assert.equal(typeof parseKovoRunArgv(['--premise=']), 'string')
+    assert.equal(isZeroEgressKovoRun(['--premise']), false)
+    assert.match(
+      String(parseKovoRunArgv(['--premise', 'DELETE /a', '--as', 'm', '--guard-anchor', 'src/a.ts:3'])),
+      /unknown flag '--guard-anchor'/,
+    )
     assert.deepEqual(
       premiseQueryOf(parsed(['--premise', 'DELETE /api/users/1', '--as', 'member']), undefined),
       {
@@ -221,22 +161,12 @@ describe('host query + CLI grammar of the argument-less --premise', () => {
         guardAnchor: null,
       },
     )
-    for (const argv of [
-      ['--premise', '--as', 'member'],
-      ['--as', 'member', '--premise'],
-      ['--premise', '--guard-anchor', 'src/a.ts:3'],
-    ]) {
-      const q = premiseQueryOf(parsed(argv), undefined)
-      assert.ok('usage' in q && q.usage.includes('argument-less --premise'), JSON.stringify(q))
-    }
-    const scripted = premiseQueryOf(parsed(['--premise']), 'return 1')
+    const scripted = premiseQueryOf(parsed(['--premise', 'DELETE /a', '--as', 'm']), 'return 1')
     assert.ok('usage' in scripted && scripted.usage.includes('takes no script'))
-    assert.equal(typeof parseKovoRunArgv(['--premise=']), 'string')
-    assert.ok(renderKovoRunUsage().includes('kovo-run --premise (zero-send list'))
   })
 })
 
-describe('worker loopback: argument-less --premise over the real white-box runtime sends 0 requests', () => {
+describe('worker loopback: --premise over the real white-box runtime (retired guard port) sends 0 requests', () => {
   let sends = 0
   let close: () => Promise<void> = async () => undefined
   let target = ''
@@ -259,7 +189,7 @@ describe('worker loopback: argument-less --premise over the real white-box runti
   })
   after(() => close())
 
-  it('an audit worker renders the anchor listing and the single-operation query, both zero-send', async () => {
+  it('an audit worker refuses the bare --premise and answers the operation query, both zero-send', async () => {
     const rt = await createSeamScanRuntime({
       target,
       repoDir: fixtureRepo(disposers),
@@ -318,14 +248,11 @@ describe('worker loopback: argument-less --premise over the real white-box runti
         assert.ok(text.startsWith('exit=0\n'), text)
         return JSON.parse(text.slice(text.indexOf('\n') + 1)) as RbacPremiseQueryResult
       }
-      assert.deepEqual(answer(listing!), {
-        ok: true,
-        kind: 'guard_anchor_listing',
-        anchors: EXPECTED,
-      })
+      assert.ok(!listing!.startsWith('exit=0\n'), listing)
+      assert.ok(listing!.includes('--premise needs a value'), listing)
       const one = answer(single!)
       assert.ok(one.ok && one.kind === 'operation', JSON.stringify(one))
-      assert.deepEqual(one.autoGuard, { status: 'resolved', anchor: LIST_USERS_GUARD })
+      assert.deepEqual(one.autoGuard, { status: 'unavailable', reason: 'static_guard_verifier_retired' })
       assert.equal(sends, 0, 'neither premise query sent a request')
       assert.equal(rt.counters()['kernel.prove_calls'] ?? 0, 0)
     } finally {

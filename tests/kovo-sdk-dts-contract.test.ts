@@ -214,7 +214,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         kovo.mint('redirectCanary', { format: 'email' })
         // @ts-expect-error: unknown canary format
         kovo.mint('mutationCanary', { format: 'phone' })
-        kovo.bind({ probe, victimSetup: setup.exchangeId, guardScope: 'target' })
+        kovo.bind({ probe, victimSetup: setup.exchangeId })
         // @ts-expect-error: kovo.matrix is retired (the host auto-matrix sweeps planted owner rows itself)
         await kovo.matrix({ template: '/n/1', owner: victim })
         // @ts-expect-error: the v1 helpers are gone (plain kovo.http stored order / kovo.diff / user.loginAs)
