@@ -68,7 +68,7 @@ export function digestStandInSegments(text: string): readonly StandInSegment[] {
   const leaves = leavesOf(decodeRecordedBody(copy))
   const out: StandInSegment[] = []
   let at = 0
-  for (let i = 0; i < leaves.length; ) {
+  for (let i = 0; i < leaves.length;) {
     const leaf = leaves[i]!
     if (leaf.kind === 'text') {
       out.push({ standIn: false, text: text.slice(at, at + leaf.text.length) })
@@ -84,7 +84,8 @@ export function digestStandInSegments(text: string): readonly StandInSegment[] {
     out.push({ standIn: true, text: text.slice(at, end) })
     at = end
   }
-  if (at !== text.length) throw new TypeError('KIS stand-in segments do not cover the recorded text')
+  if (at !== text.length)
+    throw new TypeError('KIS stand-in segments do not cover the recorded text')
   return out
 }
 
