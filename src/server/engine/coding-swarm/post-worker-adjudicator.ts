@@ -61,8 +61,8 @@ export function createPostWorkerAdjudicator(
   // Phase 1's latched `timed_out`. Before any explore no hop is admitted.
   let passDeadlineMs = Number.NEGATIVE_INFINITY
   const transport = seam.v9AdjudicatorTransportOf(() => passDeadlineMs)
-  const personaIds = new Set(personas.map(p => p.id))
-  const { proveSend } = createSeamSend(st, personaIds, () => undefined, transport)
+  const personaTenants = new Map(personas.map(p => [p.id, p.tenant] as const))
+  const { proveSend } = createSeamSend(st, personaTenants, () => undefined, transport)
   // Every hop also aborts with the handle: a disposed broker never receives a late wire write.
   const send: SeamProveSend = Object.assign(
     (...[persona, req, signal, custody, hold]: Parameters<SeamProveSend>) => {

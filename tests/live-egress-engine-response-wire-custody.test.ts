@@ -132,7 +132,7 @@ test("the seam's prove send keeps the header custody on the runtime response", a
     visited: new Set(),
     bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
   }
-  const { proveSend } = createSeamSend(st, new Set(), () => {}, st.seam.v9Transport!)
+  const { proveSend } = createSeamSend(st, new Map(), () => {}, st.seam.v9Transport!)
   const res = await proveSend(
     'anonymous',
     { method: 'GET', url: `${origin}/asset.png` },

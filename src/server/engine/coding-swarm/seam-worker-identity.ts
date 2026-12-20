@@ -11,11 +11,15 @@
  *     for a swarm worker, the session assignment itself for the run session (Root, floor, non-swarm callers).
  *   - `createRoundLeaseAttribution` opens each proof round's quiesce lease under its caller's assignment and resolves
  *     every hop that re-enters the lease (HTTP, `kovo.ws`, `kovo.browser`) to that same barrier worker.
+ *   - Host-isolation M3: `createTenantLanePool` pairs the roster's configured tenants into disjoint lanes; each running
+ *     worker's caller holds one (`WorkerTenantLane`) on every Round 0 explore / auto-matrix hop and Round 1-2 proof
+ *     round it starts, its brief names it (`workerLaneBriefLine`), and the seam send counts each hop's `laneHopOf`.
  */
 import type {
   KernelExploreInput,
   ProofScriptInput,
   RuntimeRoundCaller,
+  WorkerTenantLane,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { ProveHopQuiesce } from '../../verify/coding-prove/prove-round-quiesce.ts'
@@ -86,8 +90,9 @@ export function withWorkerIdentity(
   rt: MinimalSwarmRuntime,
   workerId: string,
   signal: AbortSignal,
+  lane: WorkerTenantLane,
 ): MinimalSwarmRuntime {
-  const caller: RuntimeRoundCaller = Object.freeze({ kind: 'swarm_worker', workerId, signal })
+  const caller: RuntimeRoundCaller = Object.freeze({ kind: 'swarm_worker', workerId, signal, lane })
   const { broker, kernel } = rt
   return {
     ...rt,
@@ -98,6 +103,106 @@ export function withWorkerIdentity(
       runExploreScript: (input: KernelExploreInput) =>
         kernel.runExploreScript({ ...input, caller }),
     },
+  }
+}
+
+/** The run's disjoint tenant lanes: a running worker holds at most one; a settled worker's lane is free again. */
+export interface TenantLanePool {
+  /** The lowest-index free pair, else `shared_fallback` (never refused, never queued). */
+  acquire(): WorkerTenantLane
+  /** Return a settled worker's lane (a `shared_fallback` holds nothing). */
+  release(lane: WorkerTenantLane): void
+}
+
+/**
+ * Pair the roster's distinct authenticated tenants (sorted) into `floor(n / 2)` disjoint lanes: (t0, t1), (t2, t3), ...
+ * An odd last tenant stays in no lane. The lane count is the operator's configured roster, never a worker-count cap.
+ */
+export function createTenantLanePool(
+  personas: readonly { readonly authenticated: boolean; readonly tenant: string | null }[],
+): TenantLanePool {
+  const tenants = [
+    ...new Set(personas.flatMap(p => (p.authenticated && p.tenant !== null ? [p.tenant] : []))),
+  ].sort()
+  const laneCount = Math.floor(tenants.length / 2)
+  const held = new Set<number>()
+  return {
+    acquire() {
+      if (laneCount === 0) return { kind: 'shared_fallback', reason: 'no_tenant_pair' }
+      for (let laneIndex = 0; laneIndex < laneCount; laneIndex++) {
+        if (held.has(laneIndex)) continue
+        held.add(laneIndex)
+        const pair: readonly [string, string] = [
+          tenants[2 * laneIndex]!,
+          tenants[2 * laneIndex + 1]!,
+        ]
+        return Object.freeze({ kind: 'tenant_pair', laneIndex, laneCount, tenants: pair })
+      }
+      return { kind: 'shared_fallback', reason: 'lanes_exhausted' }
+    },
+    release(lane) {
+      switch (lane.kind) {
+        case 'tenant_pair':
+          held.delete(lane.laneIndex)
+          return
+        case 'shared_fallback':
+          return
+        default:
+          return assertNever(lane, 'WorkerTenantLane')
+      }
+    },
+  }
+}
+
+/**
+ * The ONE lane line a worker's spawn brief carries (the brief re-opens every checkpoint reset, so it survives them);
+ * `null` when the roster has no tenant pair at all (the brief stays exactly as before). The system prompt never names
+ * a lane: every worker keeps the byte-identical static head + `Run facts` roster.
+ */
+export function workerLaneBriefLine(lane: WorkerTenantLane): string | null {
+  switch (lane.kind) {
+    case 'tenant_pair':
+      return `Your lane: ${lane.tenants[0]}/${lane.tenants[1]}`
+    case 'shared_fallback':
+      return lane.reason === 'lanes_exhausted'
+        ? 'Your lane: shared_fallback (every tenant pair is held by a running sibling)'
+        : null
+    default:
+      return assertNever(lane, 'WorkerTenantLane')
+  }
+}
+
+/** How one hop's persona tenant relates to its caller's lane (the seam send counts it as `lane.hop.<kind>`). */
+export type LaneHopKind =
+  | 'in_lane'
+  | 'foreign_tenant'
+  | 'untenanted'
+  | 'shared_fallback'
+  | 'unlaned'
+
+export function laneHopOf(
+  caller: RuntimeRoundCaller | undefined,
+  personaTenant: string | null,
+): LaneHopKind {
+  if (caller === undefined) return 'unlaned'
+  switch (caller.kind) {
+    case 'run_session':
+    case 'post_worker_adjudicator':
+      return 'unlaned'
+    case 'swarm_worker':
+      break
+    default:
+      return assertNever(caller, 'RuntimeRoundCaller')
+  }
+  const { lane } = caller
+  switch (lane.kind) {
+    case 'shared_fallback':
+      return 'shared_fallback'
+    case 'tenant_pair':
+      if (personaTenant === null) return 'untenanted'
+      return lane.tenants.includes(personaTenant) ? 'in_lane' : 'foreign_tenant'
+    default:
+      return assertNever(lane, 'WorkerTenantLane')
   }
 }
 
