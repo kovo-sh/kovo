@@ -332,9 +332,10 @@ export function nonAuthzKernelTap(
 /**
  * True when `oracle` settles via the route table, a registered v8 family, or a kernel single-hop spec whose terminal
  * rule its receipt can satisfy; a near miss no single live route owns is refused (never the terminal fallback).
+ * Reads only the bound kernel, so an offline grader (`flash-dx-eval`) makes the exact preflight decision a host does.
  */
 export function isRoutableOracle(
-  core: ProveHostCore,
+  core: Pick<ProveHostCore, 'kernel'>,
   oracle: string,
   route: ProveOracleRoute | null,
 ): boolean {
@@ -344,7 +345,7 @@ export function isRoutableOracle(
   return kernelVulnClassOf(core, oracle) !== null
 }
 
-export function kernelVulnClassOf(core: ProveHostCore, oracle: string): string | null {
+export function kernelVulnClassOf(core: Pick<ProveHostCore, 'kernel'>, oracle: string): string | null {
   const specs = core.kernel.terminalOracles
   return resolveKernelVulnClass(oracle, vc => specs.resolveOracleSpec({ vulnClass: vc }) !== null)
 }

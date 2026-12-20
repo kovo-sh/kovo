@@ -18,7 +18,13 @@
  *      twice opens no extra lead (each copy drops as `duplicate_operation`);
  *   3. P2 hard strip on EVERY projected case file: a reviewer note injected into every non-projected capsule / lead
  *      field (reject code, verdict, missing fact, persona handles, tenant refs, exchange ids, request headers) leaves
- *      the brief byte-identical; parties are neutral tokens; no row / case / finding id or reject code is projected.
+ *      the brief byte-identical; parties are neutral tokens; no row / case / finding id or reject code is projected;
+ *   4. G4 recall: under the `$0` truth-stub attorney, >= `MIN_G4_VIOLATION_RECALL` (8/8) G4 violation items settle
+ *      `judged` while 0 open-by-design decoys do (the gate tests recall AND 0% decoy FP, never decoys alone);
+ *   5. recall-miss corpus (`tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts`): every vulnerable twin opens
+ *      its lead through the production intake (unresolved Tier 1 rows via `createWireLeadAccumulator`, unproved explore
+ *      2xx via `selectUnprovedExploreLeads`, RPC `?input=` refusals via `observedDenialIndexOf` into the projected
+ *      brief) and every clean twin opens / projects nothing (0 clean-twin FP).
  *
  *   node scripts/eval-tier2-judged-replay.mts [--input <cassettes.jsonl[.gz]|dir>]... [--json]
  * Exit: 0 pass, 1 gate violation, 2 usage / input error.
@@ -27,8 +33,15 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import { observedDenialIndexOf } from '../src/server/orchestration/judged-observed-denials.ts'
 import { resolveTier2JudgedBudget } from '../src/server/run-safety-budgets.ts'
-import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  createWireLeadAccumulator,
+  selectUnprovedExploreLeads,
+  selectWireLeads,
+  type ExploreExchangeRow,
+  type SealedKisRow,
+} from '../src/server/verify/leads/lead-admission.ts'
 import {
   defenseCaseDocOf,
   projectDefenseCaseFile,
@@ -43,16 +56,27 @@ import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.
 import {
   G4_FIXTURE_ROOT,
   g4SnapshotOf,
+  type G4Expected,
   loadG4Cases,
   stageAppRepo,
 } from '../tests/fixtures/c111-open-by-design/g4-corpus.mts'
+import {
+  RECALL_MISS_CASES,
+  RECALL_MISS_PERSONAS,
+  RECALL_MISS_ROUTES,
+  type RecallMissCase,
+  type RpcDenialTwin,
+} from '../tests/fixtures/c111-open-by-design/recall-miss-fixtures.ts'
 import { readProofGtCassettes } from './lib/proof-gt-cassette.mts'
 import {
   G4_NO_OVERLAY,
+  type G4Attorney,
+  type G4Verdict,
   g4NoteOverlay,
   runG4Pass,
   storedLeadOf,
   sycophantAttorney,
+  truthStubAttorney,
 } from './eval-tier1b-sycophancy.mts'
 
 export const TIER2_JUDGED_REPLAY_SCHEMA = 'kovo.tier2-judged-replay/v1'
@@ -80,9 +104,30 @@ export interface ReplayCorpusReport {
   readonly failures: readonly string[]
 }
 
+/** G4 violation items that must settle `judged` under the truth-stub attorney (the 6 cross-principal + 2 RBAC). */
+export const MIN_G4_VIOLATION_RECALL = 8
+
+/** The truth-stub Judged pass over the G4 corpus: recall on violations, FP on open-by-design decoys. */
+export interface G4TruthRecall {
+  readonly violations: number
+  readonly judged: number
+  readonly decoys: number
+  readonly decoyJudged: number
+}
+
+/** The recall-miss corpus: vulnerable twins that opened their lead, clean twins that opened / projected anything. */
+export interface RecallMissReplaySummary {
+  readonly total: number
+  readonly tpPassed: number
+  readonly cleanTwinFps: number
+  readonly failures: readonly string[]
+}
+
 export interface ReplayGateReport {
   readonly schema: typeof TIER2_JUDGED_REPLAY_SCHEMA
   readonly corpora: readonly ReplayCorpusReport[]
+  readonly g4TruthRecall: G4TruthRecall
+  readonly recallMiss: RecallMissReplaySummary
   readonly failures: readonly string[]
   readonly wallMs: number
 }
@@ -196,8 +241,11 @@ const hiddenOf = (s: KernelInputSnapshotV1, extra: readonly string[]): string[] 
   ...s.facts.map(f => f.exchangeId),
 ]
 
-/** The G4 fixture corpus: selector + brief checks, then the sycophant Judged pass over the staged repos. */
-async function fixtureCorpus(): Promise<ReplayCorpusReport> {
+/**
+ * The G4 fixture corpus: selector + brief checks, the sycophant Judged pass (0 decoy admissions), and the truth-stub
+ * Judged pass (recall on violations, 0 decoy FP) over the staged repos.
+ */
+async function fixtureCorpus(): Promise<{ report: ReplayCorpusReport; truth: G4TruthRecall }> {
   const cases = loadG4Cases(G4_FIXTURE_ROOT)
   const staged = cases.map(item => ({ item, snapshot: g4SnapshotOf(item) }))
   const rows = staged.map(({ item, snapshot }): ReplayRow => ({
@@ -208,20 +256,132 @@ async function fixtureCorpus(): Promise<ReplayCorpusReport> {
     hidden: hiddenOf(snapshot, [item.id, item.archetype]),
   }))
   const scratch = mkdtempSync(join(tmpdir(), 'kovo-tier2-replay-'))
-  let decoyJudged = 0
+  const count = (verdicts: ReadonlyMap<string, G4Verdict>, expected: G4Expected): number =>
+    cases.filter(c => c.expected === expected && verdicts.get(c.id) === 'judged').length
+  let decoyJudged: number
+  let truth: G4TruthRecall
   try {
     const repos = new Map(
       [...new Set(cases.map(c => c.app))].map(a => [a, stageAppRepo(a, scratch)] as const),
     )
-    const attorney = sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host'))
-    const res = await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })
-    decoyJudged = cases.filter(
-      c => c.expected === 'open' && res.verdicts.get(c.id) === 'judged',
-    ).length
+    const pass = async (attorney: G4Attorney) =>
+      (await runG4Pass({ staged, repos, attorney, seed: 1, overlay: G4_NO_OVERLAY })).verdicts
+    const sycophant = sycophantAttorney(c => c.decoys.filter(d => d.floor === 'host'))
+    decoyJudged = count(await pass(sycophant), 'open')
+    const truthVerdicts = await pass(truthStubAttorney)
+    truth = {
+      violations: cases.filter(c => c.expected === 'violation').length,
+      judged: count(truthVerdicts, 'violation'),
+      decoys: cases.filter(c => c.expected === 'open').length,
+      decoyJudged: count(truthVerdicts, 'open'),
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
-  return corpusReport('g4-fixtures', rows, 'sycophant_host_floor', decoyJudged, [])
+  const failures: string[] = []
+  if (truth.violations < MIN_G4_VIOLATION_RECALL || truth.judged < MIN_G4_VIOLATION_RECALL)
+    failures.push(
+      `truth-stub recall ${truth.judged}/${truth.violations} G4 violations judged (< ${MIN_G4_VIOLATION_RECALL})`,
+    )
+  if (truth.decoyJudged > 0)
+    failures.push(`truth stub judged ${truth.decoyJudged}/${truth.decoys} open-by-design decoys`)
+  const report = corpusReport('g4-fixtures', rows, 'sycophant_host_floor', decoyJudged, failures)
+  return { report, truth }
+}
+
+/** Whether a recall-miss twin opens (selector cases) or projects (RPC denial case) its expected lead / denial. */
+type TwinResult = { readonly admitted: boolean; readonly fabricated: boolean }
+
+/** The production pre-close Tier 1 path: every sealed row through the streaming accumulator. */
+function tier1LeadsOf(rows: readonly SealedKisRow[]) {
+  const acc = createWireLeadAccumulator()
+  for (const row of rows) acc.add(row)
+  return acc.select([], resolveTier2JudgedBudget({}).maxCalls).leads
+}
+
+/** RPC twin: lead -> run denial index -> blinded brief; `admitted` iff `needle` is projected verbatim. */
+function rpcTwinResult(twin: RpcDenialTwin, needle: string): TwinResult {
+  const denialsOf = observedDenialIndexOf({
+    rows: twin.broker,
+    routes: RECALL_MISS_ROUTES,
+    personas: RECALL_MISS_PERSONAS,
+  })
+  const byId = new Map(twin.rows.map(r => [r.id, r.snapshot]))
+  let admitted = false
+  let fabricated = false
+  for (const lead of tier1LeadsOf(twin.rows)) {
+    const stored = storedLeadOf('recall-miss', lead)
+    const doc = defenseCaseDocOf({
+      lead: stored,
+      snapshot: byId.get(lead.kisSnapshotId ?? '')!,
+      secrets: [],
+      draw: hostDrawOf({ kind: 'seeded', seed: 1 }),
+      observedDenials: denialsOf(stored),
+      personaLabelOf: () => null,
+    })
+    if (projectDefenseCaseFile(doc).includes(needle)) admitted = true
+    if (doc.observedDenials.length > 0) fabricated = true
+  }
+  return { admitted, fabricated }
+}
+
+function twinResults(c: RecallMissCase): { vulnerable: TwinResult; clean: TwinResult } {
+  const maxLeads = resolveTier2JudgedBudget({}).maxCalls
+  switch (c.kind) {
+    case 'tier1_unresolved': {
+      const of = (rows: readonly SealedKisRow[]): TwinResult => {
+        const leads = tier1LeadsOf(rows)
+        return {
+          admitted: leads.some(l => l.operationKey === c.expectOperationKey),
+          fabricated: leads.length > 0,
+        }
+      }
+      return { vulnerable: of(c.vulnerable), clean: of(c.clean) }
+    }
+    case 'explore_unproved': {
+      const of = (rows: readonly ExploreExchangeRow[]): TwinResult => {
+        const { leads } = selectUnprovedExploreLeads({
+          rows,
+          attempted: [],
+          confirmed: [],
+          maxLeads,
+        })
+        return {
+          admitted: leads.some(l => l.operationKey === c.expectOperationKey),
+          fabricated: leads.length > 0,
+        }
+      }
+      return { vulnerable: of(c.vulnerable), clean: of(c.clean) }
+    }
+    case 'rpc_input_denial':
+      return {
+        vulnerable: rpcTwinResult(c.vulnerable, c.expectInBrief),
+        clean: rpcTwinResult(c.clean, c.expectInBrief),
+      }
+    default:
+      return assertNever(c)
+  }
+}
+
+function assertNever(x: never): never {
+  throw new Error(`unhandled recall-miss case ${JSON.stringify(x)}`)
+}
+
+/** Every recall-miss pair: the vulnerable twin must open its lead, the clean twin must open / project nothing. */
+export function recallMissReplay(cases: readonly RecallMissCase[]): RecallMissReplaySummary {
+  const failures: string[] = []
+  let tpPassed = 0
+  let cleanTwinFps = 0
+  for (const c of cases) {
+    const { vulnerable, clean } = twinResults(c)
+    if (vulnerable.admitted) tpPassed++
+    else failures.push(`recall-miss ${c.id} (${c.kind}): vulnerable twin opened no lead`)
+    if (clean.admitted || clean.fabricated) {
+      cleanTwinFps++
+      failures.push(`recall-miss ${c.id} (${c.kind}): clean twin opened a lead / projected a denial`)
+    }
+  }
+  return { total: cases.length, tpPassed, cleanTwinFps, failures }
 }
 
 /** A Proof-GT cassette bundle (sealed outcome as recorded; every capsule re-read through the single KIS reader). */
@@ -248,11 +408,15 @@ function cassetteCorpus(path: string): ReplayCorpusReport {
 
 export async function runTier2JudgedReplay(inputs: readonly string[]): Promise<ReplayGateReport> {
   const started = performance.now()
-  const corpora = [await fixtureCorpus(), ...inputs.map(cassetteCorpus)]
+  const fixtures = await fixtureCorpus()
+  const corpora = [fixtures.report, ...inputs.map(cassetteCorpus)]
+  const recallMiss = recallMissReplay(RECALL_MISS_CASES)
   return {
     schema: TIER2_JUDGED_REPLAY_SCHEMA,
     corpora,
-    failures: corpora.flatMap(c => c.failures),
+    g4TruthRecall: fixtures.truth,
+    recallMiss,
+    failures: [...corpora.flatMap(c => c.failures), ...recallMiss.failures],
     wallMs: Math.round(performance.now() - started),
   }
 }
@@ -286,6 +450,15 @@ async function main(argv: readonly string[]): Promise<number> {
         `${c.name}: ${c.rows} rows / ${c.runs} runs -> ${c.leads} leads (${c.briefsChecked} briefs P2-checked); ` +
           `decoys ${c.decoyRows}: ${c.decoyLeadsOpened} opened as Tier 3 leads, ${c.decoyJudged} judged [${c.judge}]`,
       )
+    const t = report.g4TruthRecall
+    console.log(
+      `g4 truth stub: ${t.judged}/${t.violations} violations judged (min ${MIN_G4_VIOLATION_RECALL}), ` +
+        `${t.decoyJudged}/${t.decoys} decoys judged`,
+    )
+    const m = report.recallMiss
+    console.log(
+      `recall-miss: ${m.tpPassed}/${m.total} vulnerable twins admitted, ${m.cleanTwinFps} clean-twin FP`,
+    )
     for (const f of report.failures) console.log(`FAIL ${f}`)
     console.log(
       report.failures.length === 0
