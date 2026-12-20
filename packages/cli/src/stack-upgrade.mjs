@@ -5,10 +5,11 @@ import {
   checkHealth, DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, listWorkspace, normalizeServerUrl, resolveConnection,
   resolveHome,
 } from './rpc.mjs'
+import { ServerMismatchError, describePin, serverMismatchEnvelope } from './server-pin.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullStackImages, readContainerSessionToken,
-  renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, waitForHealth, writeAtomic, writeState,
+  recordServerPin, renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, waitForHealth, writeAtomic, writeState,
 } from './stack.mjs'
 import { CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
 import { DEFAULT_IMAGE_TAG } from './version.mjs'
@@ -57,7 +58,8 @@ export async function detectActiveScans(ctx, config, flags = {}) {
  * `kovo upgrade`: refuse while scans are active (unless --force), refresh the CLI-managed stack files
  * (compose + seccomp; `.env`, compose.override.yml, and Docker volumes are never touched), always pull
  * the pinned kovo + kovo-worker images, recreate the containers with `docker compose up -d`, and wait
- * for /health. Kovo never updates itself from inside the container.
+ * for /health. Kovo never updates itself from inside the container. A git install (install.json pins a `sha-` image) is
+ * refused: its CLI and server move together, so upgrading means re-running the installer.
  */
 export async function cmdUpgrade(ctx, flags) {
   if (!flags.json) return upgradeStack(ctx, flags)
@@ -76,6 +78,9 @@ export async function cmdUpgrade(ctx, flags) {
   try {
     summary = await upgradeStack(ctx, flags)
   } catch (error) {
+    if (error instanceof ServerMismatchError) {
+      return emitAgentEnvelope(serverMismatchEnvelope('upgrade', error, Math.max(0, Math.floor(ctx.now() - started))), { write: ctx.write })
+    }
     if (!(error instanceof CliError)) throw error
     const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
     const message = redactText(error.message)
@@ -92,6 +97,13 @@ async function upgradeStack(ctx, flags) {
   const config = resolveStackConfig(ctx, home, flags, { forUp: true })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
   const log = flags.json ? () => {} : ctx.err
+  if (config.pin.kind !== 'release') {
+    const pinned = describePin(config.pin)
+    const message = `This Kovo was installed from git and pins the server ${pinned}; \`kovo upgrade\` never pulls a different server alone.`
+    throw new CliError(message, {
+      hint: 'To upgrade, re-run the installer from https://kovo.sh/llms-install.md: the CLI and its server image move together.',
+    })
+  }
   requireStack(config)
   const previousTag = readState(home).tag ?? null
 
@@ -129,6 +141,7 @@ async function upgradeStack(ctx, flags) {
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
   if (up.code !== 0) throw await composeUpFailure(up)
+  const server = await recordServerPin(ctx, config, flags)
 
   let healthy = null
   if (flags.wait !== false) {
@@ -142,7 +155,7 @@ async function upgradeStack(ctx, flags) {
         })
       }
       throw new CliError(`Kovo did not become healthy within ${timeoutSec}s after upgrading to ${config.tag} (last: ${last}).`, {
-        hint: 'Inspect `kovo logs --service kovo`; roll back with `kovo upgrade --tag <previous tag>`.',
+        hint: 'Inspect `kovo logs --service kovo`; to roll back, reinstall the previous Kovo CLI (the CLI and its server move together).',
       })
     }
     healthy = true
@@ -157,6 +170,7 @@ async function upgradeStack(ctx, flags) {
     workerImage: config.workerImage,
     pulled,
     files,
+    server,
     healthy,
     activeScans: { checked: scans.checked, count: scans.active.length },
     forced: Boolean(flags.force && (scans.active.length || unchecked)),

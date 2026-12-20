@@ -70,6 +70,14 @@ CLI into `~/.kovo/cli` and a `kovo` command on PATH:
   the `latest` release, with npm's integrity check, install scripts off, and `npm audit signatures`.
 - With `KOVO_INSTALL_REF` set (as above), it downloads that git ref's source from GitHub instead.
 
+Which server image runs: an npm install runs the server image released with its CLI version
+(`ghcr.io/kovo-sh/kovo:v<version>`). A `KOVO_INSTALL_REF` install runs the image built from the same commit as its
+CLI (`ghcr.io/kovo-sh/kovo:sha-<7 hex>`); on a branch whose commit has no image yet, it runs the nearest published
+one and warns. The CLI checks the running server after every start and stops with an `error` envelope naming both
+versions if they differ; run its `remediation[].command` (`kovo up --pull --json`). `kovo status --json`
+(`data.server`) and `kovo doctor` report the pair. The CLI and its server move together: on a git install,
+`kovo upgrade` refuses, and upgrading means running the installer from step 1 again.
+
 If the install fails, the installer stops with an error and changes nothing; it never switches to the other source.
 If the error names an npm setting such as `min-release-age` or `before`, tell the user: that setting in their own npm
 config hides a release this new, and Kovo does not override it.
