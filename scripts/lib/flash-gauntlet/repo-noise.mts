@@ -523,11 +523,12 @@ export function generateNoisyRepo(input: {
   return { files: sorted, decoys, decoyRouteCount: routeCount }
 }
 
-/** Write the repo under `dir` (0700 dirs, 0600 files). */
+/** Write the repo under `dir` (0700 dirs, 0600 files): each parent directory is created once, then every file concurrently. */
 export async function writeNoisyRepo(repo: NoisyRepo, dir: string): Promise<void> {
-  for (const [rel, content] of Object.entries(repo.files)) {
-    const file = join(dir, rel)
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-    await writeFile(file, content, { mode: 0o600 })
-  }
+  const entries = Object.entries(repo.files).map(
+    ([rel, content]) => [join(dir, rel), content] as const,
+  )
+  const parents = [...new Set(entries.map(([file]) => dirname(file)))]
+  await Promise.all(parents.map(d => mkdir(d, { recursive: true, mode: 0o700 })))
+  await Promise.all(entries.map(([file, content]) => writeFile(file, content, { mode: 0o600 })))
 }

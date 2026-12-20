@@ -32,6 +32,8 @@ export function openDb(principals, schema) {
   const file = fileURLToPath(new URL('app.sqlite', dir))
   const db = new DatabaseSync(file)
   db.exec('PRAGMA foreign_keys = ON')
+  // Scratch fixture database: skip per-commit fsync (it blocks the one event loop every smoke cell shares).
+  db.exec('PRAGMA synchronous = OFF')
   db.exec('CREATE TABLE principals (id TEXT PRIMARY KEY, tenant TEXT NOT NULL, handle TEXT NOT NULL)')
   const seed = db.prepare('INSERT INTO principals (id, tenant, handle) VALUES (?, ?, ?)')
   for (const p of principals) seed.run(p.id, p.tenant, p.handle)
