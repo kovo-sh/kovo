@@ -623,20 +623,6 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     return stored
   }
 
-  /**
-   * Look up a CSRF token for a hop: `(origin, pathPrefix)` first, then most-recent origin fallback — a token paired with
-   * the jar's current session cookies first, then in the handle's own map, then (run-scoped jar) the freshest
-   * sibling-worker token, so a Phase-0 harvest still serves later workers.
-   */
-  protected lookupCsrfToken(jar: SessionJar, url: URL): StoredCsrfToken | undefined {
-    return lookupCsrfCustody(jar, url, 'header')
-  }
-
-  /** The hidden `<input>` form-field token for a hop (same lookup order as `lookupCsrfToken`, form-field custody). */
-  protected lookupCsrfFormField(jar: SessionJar, url: URL): StoredCsrfToken | undefined {
-    return lookupCsrfCustody(jar, url, 'form_field')
-  }
-
   /** Internal helper for ScopedBrowser: non-HttpOnly jar cookies applicable to `origin` (never logged/serialized). */
   sessionCookiesForBrowser(
     scope: JarKeyScope,

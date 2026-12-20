@@ -58,8 +58,6 @@ export { affordanceFingerprint, routerTrailInitScript } from './wire-tap-navigat
 const maxXhrBodyCharsPerVisit = 262_144
 /** Per-response ceiling; route maps and config tables are small, listings can be large. */
 const maxXhrBodyCharsPerRecord = 65_536
-/** Read-only-gate denials a bundle-verified APQ hash may clear (never scope / origin / protocol denials). */
-const APQ_PASS_OVERRIDABLE_REASONS = new Set(['tier_too_low', 'readonly_environment'])
 /** Captured-frame ceilings (structural sink): per-frame request / response body chars and per-visit total. */
 const frameRequestBodyChars = 16_384
 const frameResponseBodyChars = 65_536
@@ -240,8 +238,6 @@ export interface WireTapSite {
   readonly xhrBodyBudget: { chars: number }
   /** `readOnlyPrivileged` guard for persona-backed read-only exploration; the explicitly requested navigation is exempt. */
   readonly readOnlyPrivileged?: { readonly primaryHref: string } | null
-  /** Host bundle-verified read-only APQ hashes (`classifyApqTier1Negotiation` `pass`). */
-  readonly apqVerifiedReadOnlyHashes?: ReadonlySet<string>
   /** Harvest mode; `safe_interactive` admits benign writes (Tier >= 2) and hard-aborts destructive ones. */
   readonly harvestMode?: BrowserHarvestMode
   /** Structural capture sink for operation-bearing frames (request + response bodies). */
@@ -723,7 +719,6 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
 
   const apq = classifyApqTier1Negotiation({
     method: req.method, pathAndQuery: url.pathname + url.search, body: req.body, tier: site.tier,
-    ...(site.apqVerifiedReadOnlyHashes ? { verifiedReadOnlyHashes: site.apqVerifiedReadOnlyHashes } : {}),
   })
   if (apq.kind === 'negotiate' && grant.canRead(url.origin)) {
     tap?.('negotiated', site.persona, 'apq_persisted_query_not_found')
@@ -737,7 +732,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
     allowLocalLab: site.allowLocalLab, assetScope: site.assetScope, scopePolicy: grant.scopePolicy,
     headers: req.headers, ...(site.harvestMode ? { harvestMode: site.harvestMode } : {}),
   })
-  const allowed = decision.allowed || (apq.kind === 'pass' && APQ_PASS_OVERRIDABLE_REASONS.has(decision.reason ?? ''))
+  const { allowed } = decision
   const assetHydration = allowed && decision.assetHydration
   const persona = allowed ? deps.resolvePersona({
     persona: site.persona, pageOrigin: site.pageOrigin, targetOrigin: url.origin, grant, assetHydration,

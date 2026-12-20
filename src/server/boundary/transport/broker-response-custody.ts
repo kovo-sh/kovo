@@ -19,6 +19,7 @@ import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.t
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
+import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 
 /** Single reader-and-broker header-value ceiling (`normalizeHeaders` clips longer values; exchanges surface it). */
 export { HEADER_VALUE_CEILING_CHARS }
@@ -152,6 +153,7 @@ export function responseWireRequestAttestationOf(
   res: {
     readonly reqHeaders: HeaderBag
     readonly csrfWireCarriers?: CsrfWireCarriers | undefined
+    readonly csrfWireBinding?: WireCsrfBinding | null | undefined
     readonly wireCredentialProvenance?: { readonly vaultHeaderNames: readonly string[] } | undefined
   },
 ): { readonly wireRequest: RuntimeWireRequestAttestation } {
@@ -163,10 +165,12 @@ export function responseWireRequestAttestationOf(
   const added = [...wire].filter(k => !caller.has(k))
   const named = added.filter(k => !vault.has(k))
   const masked = named.length < added.length ? [PERSONA_VAULT_HEADER_LABEL] : []
+  const literal = res.csrfWireBinding?.literalPlaceholderCarriers ?? []
   return {
     wireRequest: {
       hostAddedHeaders: [...named, ...masked].sort(),
       csrf: wireRequestCsrfOf(Boolean(brokerReq.csrfBind), res.csrfWireCarriers),
+      ...(literal.length > 0 ? { literalPlaceholderCarriers: [...literal] } : {}),
     },
   }
 }

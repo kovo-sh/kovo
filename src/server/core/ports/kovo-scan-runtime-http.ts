@@ -120,6 +120,12 @@ export type RuntimeCsrfMode = 'auto' | 'omit'
 export interface RuntimeWireRequestAttestation {
   readonly hostAddedHeaders: readonly string[]
   readonly csrf: 'host_bound' | 'bind_no_token' | 'not_bound' | 'bind_unattested'
+  /**
+   * DJ-BL3: carrier names where the binder's same-jar echo gate left an attested custody placeholder LITERAL on the
+   * wire (`WireCsrfBinding.literalPlaceholderCarriers`): the target saw the placeholder, never a live token, there.
+   * Absent = the broker recorded none.
+   */
+  readonly literalPlaceholderCarriers?: readonly string[]
 }
 
 /** Broker-attested raw response-header custody: `Location` wire lines before parser dedupe + the header-ceiling clip. */

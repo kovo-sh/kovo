@@ -143,6 +143,21 @@ export function encodeMultipartParts(parts: readonly BrokerMultipartPart[]): {
   }
 }
 
+/**
+ * Re-encode `parts` (deterministic boundary) as a hop's multipart body and swap its content type into the hop's
+ * outbound wire bag (mutated in place). Shared by the CSRF echo gate and the binder's field / companion parts.
+ */
+export function reencodeMultipartBody(
+  { outboundHeaders }: { readonly outboundHeaders: Record<string, string> },
+  parts: readonly BrokerMultipartPart[],
+): string | Buffer {
+  const encoded = encodeMultipartParts(parts)
+  for (const key of Object.keys(outboundHeaders))
+    if (key.toLowerCase() === 'content-type') delete outboundHeaders[key]
+  outboundHeaders['content-type'] = encoded.contentType
+  return encoded.body
+}
+
 /** Admit the caller's script headers; the admitted bag is minted as the frozen {@link RawCallerHeaders} plane. */
 export function canonicalizeCallerHeaders(
   headers: HeaderBag,

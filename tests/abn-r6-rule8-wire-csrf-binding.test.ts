@@ -121,6 +121,7 @@ describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
       outgoingCookies: new Map([['csrftoken', ANON_TOK]]),
       vaultCookies: new Map<string, string>(),
       carrierField: 'csrfmiddlewaretoken',
+      literalPlaceholderCarriers: [],
       before: {
         body: 'title=Ada',
         multipartParts: undefined,
@@ -172,6 +173,7 @@ describe('ABN R6 host binder: sealed pre-redaction WireCsrfBinding', () => {
       outgoingCookies: new Map(),
       vaultCookies: new Map(),
       carrierField: 'csrfmiddlewaretoken',
+      literalPlaceholderCarriers: [],
       before: {
         body: `${part('title', 'Ada')}--kovoR6--\r\n`,
         multipartParts: undefined,

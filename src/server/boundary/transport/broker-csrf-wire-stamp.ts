@@ -6,7 +6,8 @@
  *   - `mirroredCookie`: `N` only when that header's raw value equals the raw value of exactly one outgoing cookie, `N`,
  *     the token was read from a session-jar cookie (`sourceKind === 'cookie'`), `N` is no vault cookie, and every jar
  *     entry named `N` is readable by app script (not `HttpOnly`);
- *   - `bodyFields`: the field names the binder attached to the body (its carrier field and same-`<form>` companions).
+ *   - `bodyFields`: the field names the binder attached to the body (its carrier field and same-`<form>` companions);
+ *   - `literalPlaceholderCarriers`: carriers whose echoed custody placeholder stayed literal on the wire.
  * No header, cookie or field vocabulary is consulted: the stamp records what the binder did, not what names mean.
  */
 import type { WireCsrfBinding, WireCsrfBodyField } from '../../core/ports/kernel-host-ports.ts'
@@ -31,10 +32,12 @@ export interface CsrfWireStampInput {
   readonly headerValue: string
   readonly outgoingCookies: ReadonlyMap<string, string>
   readonly vaultCookies: ReadonlyMap<string, string>
-  /** The binder's own form carrier field name (every other attached form field is a companion). */
-  readonly carrierField: string
+  /** The binder's own form carrier field name (every other attached form field is a companion; `null` = none). */
+  readonly carrierField: string | null
   readonly before: CsrfStampBody
   readonly after: CsrfStampBody
+  /** Carriers whose echoed custody placeholder the echo gate left literal on the wire (`broker-csrf-echo-gate.ts`). */
+  readonly literalPlaceholderCarriers: readonly string[]
 }
 
 /** Field names of one body (urlencoded keys, multipart part names, or top-level JSON keys); empty when unreadable. */
@@ -69,15 +72,22 @@ function mirroredJarCookie(i: CsrfWireStampInput): string | null {
   return entries.length > 0 && entries.every(c => !c.httpOnly) ? name : null
 }
 
-/** The hop's CSRF wire binding; `null` when the binder injected no header and attached no body field. */
+/**
+ * The hop's CSRF wire binding; `null` when the binder injected no header, attached no body field and left no echoed
+ * placeholder literal.
+ */
 export function stampWireCsrfBinding(i: CsrfWireStampInput): WireCsrfBinding | null {
   const before = bodyFieldNames(i.before)
   const json = i.after.contentType.toLowerCase().includes('json')
   const bodyFields: WireCsrfBodyField[] = [...bodyFieldNames(i.after)]
     .filter(n => !before.has(n))
     .map(name => ({ name, kind: json || name === i.carrierField ? 'carrier' : 'companion' }))
-  if (i.injectedHeaderName === null && bodyFields.length === 0) return null
-  return { headerName: i.injectedHeaderName, mirroredCookie: mirroredJarCookie(i), bodyFields }
+  const literal = i.literalPlaceholderCarriers
+  if (i.injectedHeaderName === null && bodyFields.length === 0 && literal.length === 0) return null
+  return {
+    ...{ headerName: i.injectedHeaderName, mirroredCookie: mirroredJarCookie(i), bodyFields },
+    ...(literal.length > 0 ? { literalPlaceholderCarriers: literal } : {}),
+  }
 }
 
 /**

@@ -14,7 +14,7 @@ import { mirrorOutgoingCsrfCookie, stampWireCsrfBinding } from './broker-csrf-wi
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import { CSRF_HTML_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { csrfCookieNameRegex } from '../../core/http/csrf-extract.ts'
+import { csrfCookieNameRegex, csrfRequestHeaderOf } from '../../core/http/csrf-extract.ts'
 import {
   type HtmlToken,
   decodeHtmlWireCharRefs,
@@ -23,11 +23,8 @@ import {
 } from '../../core/http/html-wire-codec.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
-import {
-  reencodeMultipartBody,
-  rehydrateCsrfPlaceholders,
-  stripCsrfPlaceholders,
-} from './broker-csrf-placeholder-rehydrate.ts'
+import { reencodeMultipartBody } from './broker-helpers.ts'
+import { type CsrfCarrierSlots, NO_CARRIER_SLOTS, gateCsrfEchoes } from './broker-csrf-echo-gate.ts'
 import { jarCookieRidesToOrigin } from '../../broker-session-isolation.ts'
 import { cookiePathMatches, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
 import {
@@ -282,8 +279,6 @@ const formCompanionsByToken = new WeakMap<
   ReadonlyMap<string, FormCompanionRecord>
 >()
 
-/** Formset scaffolding inputs (an empty-form template's `-__prefix__-` slot, `initial-` shadow values): never sent. */
-const FORMSET_SCAFFOLD_FIELD_RE = /-__prefix__-|^initial-/
 let formCompanionScanTruncationWarned = false
 
 /** Form action key of a request / resolved action URL: query-free, so a submit's query string never splits custody. */
@@ -297,7 +292,7 @@ function decodedAttribute(token: HtmlToken, name: string): string | undefined {
 
 /**
  * Every rendered POST `<form>` in the registered HTML scan window (WHATWG form scoping via `htmlFormScopes`): resolved
- * action key + its enabled, non-scaffold hidden inputs.
+ * action key + its enabled hidden inputs.
  */
 function renderedPostForms(
   html: string,
@@ -323,7 +318,6 @@ function renderedPostForms(
       const name = decodedAttribute(input, 'name')
       if (!name || decodedAttribute(input, 'type')?.toLowerCase() !== 'hidden') continue
       if (htmlAttributeOf(input, 'disabled') !== undefined) continue
-      if (FORMSET_SCAFFOLD_FIELD_RE.test(name)) continue
       hidden.push({ name, value: decodedAttribute(input, 'value') ?? '' })
     }
     forms.push({ actionKey: formActionKey(resolved), hidden })
@@ -425,7 +419,7 @@ export type CsrfCarrierEvent =
   | 'broker.csrf.raw_multipart_bound'
   | 'broker.csrf.multipart_undecodable'
 
-type FormCarrier = ReturnType<typeof resolveFormCarrier>
+type FormCarrier = NonNullable<ReturnType<typeof resolveFormCarrier>>
 type BodyBinding = { body: string | Buffer | undefined; formConsumed: FormTokenConsumedFact | null }
 
 /** A part name that cannot break out of its quoted `Content-Disposition` parameter. */
@@ -588,22 +582,6 @@ function resolveHopCsrfToken(
 }
 
 /**
- * Request header a token rides on when the caller named none: a token DISCOVERED on a response header echoes under
- * that exact header name (whatever the app called it); a double-submit cookie follows its convention's reader
- * (`XSRF-TOKEN` -> `X-XSRF-TOKEN`, `csrftoken` -> `X-CSRFToken`); everything else -> `X-CSRF-Token`.
- */
-function csrfHeaderNameOf(token: StoredCsrfToken): string {
-  const detected = token.detectedName?.toLowerCase()
-  if (token.sourceKind === 'header' && detected) return detected
-  if (token.sourceKind !== 'cookie' && token.sourceKind !== 'vault_cookie') return 'X-CSRF-Token'
-  return detected === 'xsrf-token'
-    ? 'X-XSRF-TOKEN'
-    : detected === 'csrftoken'
-      ? 'X-CSRFToken'
-      : 'X-CSRF-Token'
-}
-
-/**
  * Write the anti-forgery header. Precedence: an explicit per-request caller header (a proof script's deliberate
  * tamper/echo) > the live jar token paired with the session cookies riding the hop > a static vault header snapshot
  * captured at seed/login time. A header the vault no longer supplies drops out of vault custody.
@@ -643,19 +621,25 @@ function bindCsrfHeader(
 /**
  * Form-field carrier of a urlencoded / multipart submit: the rendered POST `<form>` whose action is this hop's path
  * supplies its own CSRF field + sibling tokens; else the hidden-input custody token; the header token only fills a
- * field name no hidden input claims (a `<meta>` header token never renames or re-values the form field).
+ * field name no hidden input claims (a `<meta>` header token never renames or re-values the form field). `null` = no
+ * attested name is known: the binder never invents one.
  */
 function resolveFormCarrier(
   jar: SessionJar,
   url: URL,
   configuredField: string | undefined,
   headerToken: StoredCsrfToken,
-): { name: string; token: StoredCsrfToken; form: ReturnType<typeof lookupFormCompanions> } {
+): { name: string; token: StoredCsrfToken; form: ReturnType<typeof lookupFormCompanions> } | null {
   const form = lookupFormCompanions(jar, url)
   const field = form?.token ?? lookupCsrfCustody(jar, url, 'form_field')
-  const name = configuredField ?? field?.detectedName ?? headerToken.detectedName ?? '_csrf'
+  const name = configuredField ?? field?.detectedName ?? headerToken.detectedName
+  if (name === undefined) return null
   return { name, token: field?.detectedName === name ? field : headerToken, form }
 }
+
+/** JSON carrier key of a JSON submit: the configured field, else a JSON-discovered token's own key (`null` = none). */
+const jsonCarrierKeyOf = (cfg: Exclude<CsrfBind, boolean>, token: StoredCsrfToken): string | null =>
+  cfg.fieldName ?? (token.sourceKind === 'json' ? (token.detectedName ?? null) : null)
 
 /** The jar holds a server-rendered form-field token for `url` (its `<form>` render, else any hidden-input custody). */
 const serverNamedFormField = (jar: SessionJar, url: URL): boolean =>
@@ -667,7 +651,7 @@ function bindCsrfBody(
   hop: CsrfCarrierHop & { readonly jar: SessionJar },
   cfg: Exclude<CsrfBind, boolean>,
   headerToken: StoredCsrfToken,
-  field: FormCarrier,
+  field: FormCarrier | null,
   presented: CsrfCarrierPresentation[],
   ports: CsrfCarrierPorts,
 ): BodyBinding {
@@ -675,9 +659,11 @@ function bindCsrfBody(
   const ct = headerEntry(outboundHeaders, 'content-type')?.[1]?.toLowerCase() ?? ''
   const multipartForm = ct.includes('multipart/form-data')
   const multipart = multipartForm && Boolean(multipartParts?.length)
-  if (multipartForm && !multipart && hop.body !== undefined && hop.body.length > 0)
+  if (field === null && (ct.includes('application/x-www-form-urlencoded') || multipartForm))
+    return { body: hop.body, formConsumed: null }
+  if (field !== null && multipartForm && !multipart && hop.body !== undefined && hop.body.length > 0)
     return bindRawMultipart(hop, field, ports, presented)
-  if (ct.includes('application/x-www-form-urlencoded') || multipart) {
+  if (field !== null && (ct.includes('application/x-www-form-urlencoded') || multipart)) {
     presented.push({ name: field.name, value: field.token.value })
     const parts: BrokerMultipartPart[] = [...(multipartParts ?? [])]
     const params = new URLSearchParams(!multipart && typeof hop.body === 'string' ? hop.body : '')
@@ -696,8 +682,8 @@ function bindCsrfBody(
     const encoded = multipart ? reencodeMultipartBody(hop, parts) : params.toString()
     return { body: encoded, formConsumed }
   }
-  if (ct.includes('application/json') && (cfg.fieldName || headerToken.sourceKind === 'json')) {
-    const name = cfg.fieldName ?? headerToken.detectedName ?? 'csrfToken'
+  const name = jsonCarrierKeyOf(cfg, headerToken)
+  if (ct.includes('application/json') && name !== null) {
     // An empty body becomes `{}`; a malformed or non-object JSON body is left untouched.
     const parsed =
       typeof hop.body === 'string' && hop.body ? safeJsonParse<unknown>(hop.body, null) : {}
@@ -717,18 +703,23 @@ function bindCsrfBody(
  */
 export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): CsrfCarrierBinding {
   const { jar, bind } = hop
-  const unbound: CsrfCarrierBinding = {
-    ...{ body: hop.body, injectedHeaderName: undefined },
-    ...{ vaultHeaderNames: [...hop.vaultHeaderNames], formConsumed: null, carriers: [] },
-    wireBinding: null,
+  const unbound = (): CsrfCarrierBinding => {
+    // An unbound hop's echoed placeholders all stay literal on the wire (recorded, never stripped).
+    const { literalPlaceholderCarriers } = gateCsrfEchoes(hop, NO_CARRIER_SLOTS)
+    return {
+      ...{ body: hop.body, injectedHeaderName: undefined },
+      ...{ vaultHeaderNames: [...hop.vaultHeaderNames], formConsumed: null, carriers: [] },
+      wireBinding:
+        literalPlaceholderCarriers.length === 0
+          ? null
+          : { headerName: null, mirroredCookie: null, bodyFields: [], literalPlaceholderCarriers },
+    }
   }
-  if (!bind || hop.crossOrigin) return unbound
+  if (!bind || hop.crossOrigin) return unbound()
   const cfg = bind === true ? {} : bind
   const decode = ports.decodeToken
   const stored = jar && resolveHopCsrfToken(jar, hop.url, cfg.cookieName, hop.vaultCookies, decode)
-  // An anonymous (token-less) principal's unsafe hop strips every echoed custody placeholder off the wire.
-  const anonymous = () => (UNSAFE_METHODS.has(hop.method) ? stripCsrfPlaceholders(hop) : hop.body)
-  if (!jar || !stored) return { ...unbound, body: anonymous() }
+  if (!jar || !stored) return unbound()
   // A cookie-carried token presents the value of the cookie the hop actually sends (double-submit custody).
   const token = mirrorOutgoingCsrfCookie(stored, hop.outgoingCookies, ports.decodeToken)
   const presented: CsrfCarrierPresentation[] = [
@@ -743,18 +734,23 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
     !(hop.outgoingCookies.size > 0 && serverNamedFormField(jar, hop.url))
   const bindsBody = UNSAFE_METHODS.has(hop.method) && !headerOnlyHop
   const field = resolveFormCarrier(jar, hop.url, cfg.fieldName, token)
-  // A custody placeholder the script echoed (body field / header) carries this jar's live token on the wire; a foreign
-  // one in the form carrier field of a body the binder binds carries this jar's own carrier token.
-  const ownField = bindsBody ? { name: field.name, value: field.token.value } : null
-  const echoed = rehydrateCsrfPlaceholders({ ...hop, jar }, ownField)
-  presented.push(...echoed.presented)
+  const headerName = (cfg.headerName ?? csrfRequestHeaderOf(token)).toLowerCase()
+  const validHeader = !/[\r\n\0]/.test(headerName)
+  const jsonKey = jsonCarrierKeyOf(cfg, token)
+  // Same-jar echo gate: an echoed placeholder in the binder's own carrier slot carries THIS jar's carrier token;
+  // every other placeholder stays literal on the wire and is recorded.
+  const slots: CsrfCarrierSlots = {
+    header: validHeader ? headerName : null,
+    formField: bindsBody && field !== null ? { name: field.name, value: field.token.value } : null,
+    jsonKey: bindsBody && jsonKey !== null ? { name: jsonKey, value: token.value } : null,
+  }
+  const echoed = gateCsrfEchoes(hop, slots)
   const { body: echoedBody, multipartParts, callerHeaders } = echoed
   const scriptHop = { ...hop, jar, body: echoedBody, multipartParts, callerHeaders }
-  const headerName = cfg.headerName ?? csrfHeaderNameOf(token)
-  const header = /[\r\n\0]/.test(headerName)
-    ? { injected: false, vaultHeaderNames: unbound.vaultHeaderNames }
-    : bindCsrfHeader(scriptHop, headerName, token, unbound.vaultHeaderNames)
-  const injectedHeaderName = header.injected ? headerName.toLowerCase() : echoed.headerNames[0]
+  const header = validHeader
+    ? bindCsrfHeader(scriptHop, headerName, token, [...hop.vaultHeaderNames])
+    : { injected: false, vaultHeaderNames: [...hop.vaultHeaderNames] }
+  const injectedHeaderName = header.injected ? headerName : undefined
   const contentTypeBefore = headerEntry(hop.outboundHeaders, 'content-type')?.[1] ?? ''
   const body = bindsBody
     ? bindCsrfBody(scriptHop, cfg, token, field, presented, ports)
@@ -774,8 +770,8 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
     vaultHeaderNames: header.vaultHeaderNames,
     wireBinding: stampWireCsrfBinding({
       ...{ jar, token, outgoingCookies: hop.outgoingCookies, vaultCookies: hop.vaultCookies },
-      ...{ injectedHeaderName: header.injected ? headerName.toLowerCase() : null },
-      ...{ headerValue: token.value, carrierField: field.name },
+      ...{ injectedHeaderName: injectedHeaderName ?? null },
+      ...{ headerValue: token.value, carrierField: field?.name ?? null },
       before: { body: echoedBody, multipartParts, contentType: contentTypeBefore },
       after: {
         ...{
@@ -784,6 +780,7 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
         },
         contentType: headerEntry(hop.outboundHeaders, 'content-type')?.[1] ?? '',
       },
+      literalPlaceholderCarriers: echoed.literalPlaceholderCarriers,
     }),
     carriers: [
       ...(injectedHeaderName !== undefined ? ['header' as const] : []),

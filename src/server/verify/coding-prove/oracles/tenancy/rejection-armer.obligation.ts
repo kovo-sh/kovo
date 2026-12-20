@@ -87,6 +87,7 @@ type AudienceControlIneligible =
   | 'no_foreign_tenant_persona'
   | 'control_first_peer_missing'
   | 'replay_failed'
+  | 'peer_placeholder_unfilled'
 
 type AudienceControlOutcome =
   | { readonly kind: 'resettled'; readonly result: RoundExecutionResult }
@@ -174,6 +175,7 @@ async function audienceControlOutcome(
     case 'no_foreign_tenant_persona':
     case 'control_first_peer_missing':
     case 'replay_failed':
+    case 'peer_placeholder_unfilled':
       return ineligible(control.reason)
     default:
       return assertNever(control)

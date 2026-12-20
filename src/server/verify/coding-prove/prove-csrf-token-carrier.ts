@@ -147,6 +147,16 @@ function bodyLeaves(view: RequestBodyView): string[] {
 const tokenIdOf = (v: string): string => attestedCsrfDigestOf(v) ?? csrfTokenDigest(v)
 
 /**
+ * DJ-BL3: the header / body carrier keys where the broker's same-jar echo gate left the control's attested placeholder
+ * LITERAL on the wire (`wireRequest.literalPlaceholderCarriers`): the target saw the placeholder there, never the live
+ * token its digest names, so such a carrier never attests issuance.
+ */
+function literalPlaceholderKeysOf(ex: RecordedRoundExchange): ReadonlySet<string> {
+  const names = ex.wireRequest?.literalPlaceholderCarriers ?? []
+  return new Set(names.flatMap(n => [`h:${n.toLowerCase()}`, `b:${n}`]))
+}
+
+/**
  * Issued token identity -> its issuance slots: the structural position the target issued it in (`j:` JSON key path with array
  * indices elided, `c:` `Set-Cookie` name, `m:` markup tag + attribute + the tag's other quoted attributes). A rotated
  * token is re-issued in the same slot; an unrelated value (a submit-button value, a form method) never shares it.
@@ -533,9 +543,11 @@ export function csrfTokenStateOf(input: {
   const carriesCanary = (k: string): boolean =>
     canary.length > 0 &&
     [...(want.get(k) ?? []), ...(got.get(k) ?? [])].some(c => c.value.includes(canary))
+  const literal = literalPlaceholderKeysOf(control)
   const issuedAttests = (k: string, c: Carrier): boolean => {
     const id = tokenIdOf(c.value)
     return (
+      !literal.has(k) &&
       !credential.has(k) &&
       issued.has(id) &&
       !headerSlotOnlyMismatch(issued.get(id)!, k) &&

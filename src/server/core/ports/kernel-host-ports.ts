@@ -255,6 +255,12 @@ export interface WireCsrfBinding {
   readonly headerName: string | null
   readonly mirroredCookie: string | null
   readonly bodyFields: readonly WireCsrfBodyField[]
+  /**
+   * DJ-BL3: carrier names (header name, body field name, top-level JSON key, else the placeholder's own label name)
+   * where an attested custody placeholder stayed LITERAL on the wire: the binder fills a placeholder only in its own
+   * carrier slot from this hop's jar, never by digest lookup elsewhere. Ignored by the kernel; absent = none recorded.
+   */
+  readonly literalPlaceholderCarriers?: readonly string[]
 }
 
 /** Deep-frozen copy of one hop's CSRF wire binding (the host fact never aliases the broker's arrays). */
@@ -266,5 +272,8 @@ export function freezeWireCsrfBinding(
     headerName: binding.headerName,
     mirroredCookie: binding.mirroredCookie,
     bodyFields: Object.freeze(binding.bodyFields.map(f => Object.freeze({ ...f }))),
+    ...(binding.literalPlaceholderCarriers?.length
+      ? { literalPlaceholderCarriers: Object.freeze([...binding.literalPlaceholderCarriers]) }
+      : {}),
   })
 }
