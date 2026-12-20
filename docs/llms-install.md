@@ -645,8 +645,9 @@ throwaway copy of the app (its hard safety limits still refuse, never ask). A la
 cap or a pause. Approval stops happen only on a live app, as set by the user's review all or auto answer. So never
 tell the user, before a lab scan, that you will pass on approval questions or that Kovo may ask about risky requests.
 
-When a scan stops, relay `message` to the user word for word and wait for their own answer; never approve a step or
-raise a budget on your own. Then run the matching `remediation[].command` (also in `data.nextCommands`):
+When a scan stops, relay `message` to the user word for word and wait for their own answer;
+never approve a step or raise a budget on your own. Then run the matching `remediation[].command` (also in
+`data.nextCommands`):
 `kovo runs approve <run-id> <approval-id> --json` (that one request, once),
 `kovo runs approve <run-id> <approval-id> --scope route --json` (only when the user also allows similar requests to
 the same route for a while), or `kovo runs deny <run-id> <approval-id> --json`,
