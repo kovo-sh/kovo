@@ -480,24 +480,30 @@ export class SwarmRouteLedger {
       appendLineShared(join(fold.plane, ROUTE_LEDGER_FILE), lines.join('\n'))
     }
     const facts: RouteLedgerFact[] = []
-    for (const key of touched) {
-      const entry = this.routes.get(key)
-      if (entry !== undefined) facts.push(...this.factsOf(key, entry, fold.personaCount))
-    }
-    if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
     const origin = { kind: 'round', workerId: fold.workerId, roundId: fold.roundId } as const
-    for (const f of facts) {
+    const openFact = (f: RouteLedgerFact): void => {
       const { kind, method, pathTemplate, sightings } = f
-      const entry = this.routes.get(`${method} ${pathTemplate}`)
-      if (kind === 'status_split' && entry !== undefined && this.rolePartitioned(entry)) {
-        // Designed role gating (each attested role one consistent answer, denials 401/403): a raw delta fact, no lead.
-        this.counter('route_ledger.status_split_role_partitioned')
-        continue
-      }
       const exchangeIds = sightings.map(s => s.exchangeId)
       const detail = `sightings: ${sightings.map(renderSighting).join(', ')}`
       this.open({ kind, method, pathTemplate, exchangeIds, origin, detail })
     }
+    for (const key of touched) {
+      const entry = this.routes.get(key)
+      if (entry === undefined) continue
+      const routeFacts = this.factsOf(key, entry, fold.personaCount)
+      facts.push(...routeFacts)
+      // The status_split lead is decided on the route's FULL sightings at every new sighting, never on the deduped
+      // delta fact: a sighting that breaks an earlier role partition (a same-role split) can render the identical
+      // bucket pair, so a delta-gated decision would drop the lead depending on arrival order.
+      const split = this.statusSplitOf(entry)
+      if (split.length < 2) continue
+      if (!this.rolePartitioned(entry)) openFact(this.fact('status_split', entry, split))
+      else if (routeFacts.some(f => f.kind === 'status_split'))
+        // Designed role gating (each attested role one consistent answer, denials 401/403): a raw delta fact, no lead.
+        this.counter('route_ledger.status_split_role_partitioned')
+    }
+    if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
+    for (const f of facts) if (f.kind !== 'status_split') openFact(f)
     return { roundId: fold.roundId, facts }
   }
 
@@ -527,10 +533,7 @@ export class SwarmRouteLedger {
   private factsOf(key: string, entry: RouteEntry, personaCount: number): RouteLedgerFact[] {
     const all = [...entry.sightings.values()]
     const out: RouteLedgerFact[] = []
-    const byBucket = new Map<string, RouteSighting>()
-    for (const s of all)
-      if (!byBucket.has(statusBucketOf(s.status))) byBucket.set(statusBucketOf(s.status), s)
-    const split = [...byBucket.values()]
+    const split = this.statusSplitOf(entry)
     if (split.length >= 2) out.push(this.fact('status_split', entry, split))
     const writes = all.filter(s => statusBucketOf(s.status) === '2xx')
     if (
@@ -546,6 +549,14 @@ export class SwarmRouteLedger {
       this.surfaced.set(slot, rendered)
       return true
     })
+  }
+
+  /** The first sighting per status bucket (`2xx`, `4xx`, ...), in sighting order: a split when two or more. */
+  private statusSplitOf(entry: RouteEntry): RouteSighting[] {
+    const byBucket = new Map<string, RouteSighting>()
+    for (const s of entry.sightings.values())
+      if (!byBucket.has(statusBucketOf(s.status))) byBucket.set(statusBucketOf(s.status), s)
+    return [...byBucket.values()]
   }
 
   /**
