@@ -12,12 +12,17 @@
  *     vulnerable twin). A bare `confirmed === false` passes just as well when the harness never builds.
  *   - `PARKED-CONTROL` — `.skip` / `.todo` (or a `{ skip }` / `{ todo }` option) on a clean-twin case or describe: a
  *     parked negative control hides a live false positive behind a green suite.
+ *   - `PARKED-LOOPBACK-TP` — the same parking on ANY `test` / `it` / `describe` in a top-level `tests/dj-*.test.ts`
+ *     or `tests/*loopback*.test.ts` suite: a parked loopback TP hides a recall gap behind a green suite. A reason
+ *     bound to a file-level `const` (`todo: TP_BLOCKER`) parks just as unconditionally as an inline literal.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const TEST_FILE = /\.test\.ts$/
+/** Design-Jam and loopback suites (top level of `tests/`): every parked case there is flagged, not only twins. */
+const LOOPBACK_TP_FILE = /^tests\/(dj-[^/]*|[^/]*loopback[^/]*)\.test\.ts$/
 /** Raw-text prefilter (a superset of the title seed, never a verdict): a file that cannot hit is never parsed. */
 const CLEAN_TWIN_TEXT = /clean[\s_-]?twin|negative[\s_-]?control/i
 const CASE_CALLEES: ReadonlySet<string> = new Set(['test', 'it'])
@@ -72,22 +77,34 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
   'parked:awaiting-host-or-kernel-fix': 5,
   'vacuous:pre-rule-reject-pin': 6,
 }
+/**
+ * Shrink-only `PARKED-LOOPBACK-TP` ledger for parked cases that predate the rule, keyed by suite stem
+ * (`tests/<stem>.test.ts`) -> exact parked-case count. Zero new stems; un-parking a case means shrinking its count.
+ */
+const LEGACY_DEBT: Readonly<Record<string, number>> = {
+  'choreography-loopback-twin': 1,
+  'dj-rcp-s4-rolling-cookie-loopback': 1,
+  'tenancy-b10a-third-tenant-control-loopback-twin': 1,
+}
 const DEBT_ANNOTATION = /kovo-twin-debt:\s*([a-z-]+:[a-z][\w-]*)/
 
 interface Hit {
+  readonly rule: Rule
   readonly message: string
   /** The `kovo-twin-debt: <id>` annotation on the case (`null` = none). */
   readonly debtId: string | null
 }
 
 type Bool = 'true' | 'false' | 'dynamic'
-type Rule = 'VACUOUS-REJECT' | 'PARKED-CONTROL'
+type Rule = 'VACUOUS-REJECT' | 'PARKED-CONTROL' | 'PARKED-LOOPBACK-TP'
 
 const REMEDY: Readonly<Record<Rule, string>> = {
   'VACUOUS-REJECT':
     'asserts `confirmed` false with no specific reasonCode/failedStage/reason and no paired `confirmed` true in the file',
   'PARKED-CONTROL':
     'parks a clean-twin / negative-control case; un-skip it and fix the false positive',
+  'PARKED-LOOPBACK-TP':
+    'parks a case in a Design-Jam / loopback suite; un-park it and land the fix (or hand the gap back as a stream)',
 }
 
 const literalText = (e: ts.Expression): string | null => {
@@ -140,17 +157,35 @@ const titleOf = (call: ts.CallExpression): string | null => {
   return ts.isTemplateExpression(u) ? u.getText() : null
 }
 
-/** `{ todo: '...' }` / `{ skip: true }` park a case for good; `{ skip: !existsSync(KIT) }` gates on the env. */
-function isUnconditional(e: ts.Expression): boolean {
+/**
+ * `{ todo: '...' }` / `{ skip: true }` / `{ todo: REASON }` (a file-level `const` of such a value) park a case for
+ * good; `{ skip: !existsSync(KIT) }` gates on the env.
+ */
+function isUnconditional(e: ts.Expression, consts: ReadonlySet<string>): boolean {
   const u = unwrapExpression(e)
   if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.PlusToken)
-    return isUnconditional(u.left) && isUnconditional(u.right)
+    return isUnconditional(u.left, consts) && isUnconditional(u.right, consts)
   return (
-    u.kind === ts.SyntaxKind.TrueKeyword || ts.isStringLiteralLike(u) || ts.isTemplateExpression(u)
+    u.kind === ts.SyntaxKind.TrueKeyword ||
+    ts.isStringLiteralLike(u) ||
+    ts.isTemplateExpression(u) ||
+    (ts.isIdentifier(u) && consts.has(u.text))
   )
 }
 
-const hasParkedOption = (call: ts.CallExpression): boolean =>
+/** File-level `const NAME = <unconditional>` bindings, in declaration order (a later one may reference an earlier). */
+function unconditionalConsts(sf: ts.SourceFile): Set<string> {
+  const out = new Set<string>()
+  for (const st of sf.statements) {
+    if (!ts.isVariableStatement(st) || !(st.declarationList.flags & ts.NodeFlags.Const)) continue
+    for (const d of st.declarationList.declarations)
+      if (ts.isIdentifier(d.name) && d.initializer && isUnconditional(d.initializer, out))
+        out.add(d.name.text)
+  }
+  return out
+}
+
+const hasParkedOption = (call: ts.CallExpression, consts: ReadonlySet<string>): boolean =>
   call.arguments.some(
     a =>
       ts.isObjectLiteralExpression(a) &&
@@ -158,7 +193,7 @@ const hasParkedOption = (call: ts.CallExpression): boolean =>
         p =>
           ts.isPropertyAssignment(p) &&
           PARKED_MODIFIERS.has(keyOf(p.name as ts.Expression) ?? '') &&
-          isUnconditional(p.initializer),
+          isUnconditional(p.initializer, consts),
       ),
   )
 
@@ -298,6 +333,8 @@ function caseFacts(body: ts.Node): CaseFacts {
 
 function scanFile(rel: string, sf: ts.SourceFile): Hit[] {
   const out: Hit[] = []
+  const consts = unconditionalConsts(sf)
+  const scoped = LOOPBACK_TP_FILE.test(rel)
   let pairedPositive = false
   const vacuous: ts.CallExpression[] = []
   const starts = sf.getLineStarts()
@@ -314,6 +351,7 @@ function scanFile(rel: string, sf: ts.SourceFile): Hit[] {
   const flag = (n: ts.Node, rule: Rule, title: string): void => {
     const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line
     out.push({
+      rule,
       message: `${rel}:${line + 1}: ${rule} \`${title}\` ${REMEDY[rule]}`,
       debtId: debtIdAt(line),
     })
@@ -331,8 +369,9 @@ function scanFile(rel: string, sf: ts.SourceFile): Hit[] {
     const isSuite = head !== null && SUITE_CALLEES.has(head.base)
     if ((isCase || isSuite) && title !== null) {
       const clean = inCleanSuite || CLEAN_TWIN_TEXT.test(title)
-      if (clean && (PARKED_MODIFIERS.has(head.mod ?? '') || hasParkedOption(n)))
-        flag(n, 'PARKED-CONTROL', title)
+      const parked = PARKED_MODIFIERS.has(head.mod ?? '') || hasParkedOption(n, consts)
+      if (parked && clean) flag(n, 'PARKED-CONTROL', title)
+      else if (parked && scoped) flag(n, 'PARKED-LOOPBACK-TP', title)
       else if (clean && isCase) {
         const facts = caseFacts(n)
         if (facts.assertsFalse && !facts.specificReason) vacuous.push(n)
@@ -351,10 +390,15 @@ function check(ctx: RepoInvariantContext): string[] {
   if (!ctx.exists('tests')) return []
   const out: string[] = []
   const debt = new Map<string, string[]>()
+  const legacy = new Map<string, string[]>()
   for (const rel of ctx.files('tests')) {
-    if (!TEST_FILE.test(rel) || !CLEAN_TWIN_TEXT.test(ctx.read(rel))) continue
+    if (!TEST_FILE.test(rel)) continue
+    if (!LOOPBACK_TP_FILE.test(rel) && !CLEAN_TWIN_TEXT.test(ctx.read(rel))) continue
+    const stem = rel.slice('tests/'.length, -'.test.ts'.length)
     for (const h of scanFile(rel, ctx.sourceFile(rel))) {
-      if (h.debtId !== null && Object.hasOwn(SHRINK_ONLY_DEBT, h.debtId))
+      if (h.rule === 'PARKED-LOOPBACK-TP' && Object.hasOwn(LEGACY_DEBT, stem))
+        legacy.set(stem, [...(legacy.get(stem) ?? []), h.message])
+      else if (h.debtId !== null && Object.hasOwn(SHRINK_ONLY_DEBT, h.debtId))
         debt.set(h.debtId, [...(debt.get(h.debtId) ?? []), h.message])
       else out.push(h.message)
     }
@@ -369,6 +413,15 @@ function check(ctx: RepoInvariantContext): string[] {
       out.push(
         `stale SHRINK_ONLY_DEBT['${id}'] = ${allowed}; ${used.length} annotated hit(s) remain, shrink it`,
       )
+  }
+  for (const [stem, allowed] of Object.entries(LEGACY_DEBT)) {
+    // A suite absent from the tree (a deleted suite, or a synthetic fixture tree) holds no parked case to pin.
+    if (!ctx.exists(`tests/${stem}.test.ts`)) continue
+    const used = legacy.get(stem) ?? []
+    if (used.length > allowed)
+      out.push(...used.map(m => `${m} (LEGACY_DEBT['${stem}'] = ${allowed} is full; un-park it instead)`))
+    else if (used.length < allowed)
+      out.push(`stale LEGACY_DEBT['${stem}'] = ${allowed}; ${used.length} parked case(s) remain, shrink it`)
   }
   return out
 }
@@ -412,6 +465,12 @@ export const invariant: RepoInvariant = {
         '',
       ].join('\n'),
       [fixtureSuite('twin-debt')]: debtFixture(),
+      [fixtureSuite('dj-example-loopback')]: [
+        "test('TP confirm', async () => { assert.equal(run(vuln).confirmed, true) })",
+        "test('env-gated TP', { skip: !hasKit() }, async () => { assert.ok(run(vuln).confirmed) })",
+        '',
+      ].join('\n'),
+      [fixtureSuite('nested/dj-not-top-level')]: "test.todo('a nested suite is out of scope')\n",
     },
     violating: {
       [fixtureSuite('twin-vacuous')]: [
@@ -427,6 +486,12 @@ export const invariant: RepoInvariant = {
         "describe.skip('clean twin suite', () => {})",
         '// kovo-twin-debt: vacuous:unlisted-id',
         "test('clean twin with an unlisted debt id', () => { assert.ok(!run().confirmed) })",
+        '',
+      ].join('\n'),
+      [fixtureSuite('dj-example-loopback')]: [
+        "const BLOCKER = 'awaiting ' + 'a kernel fix'",
+        "test('TP confirm', { todo: BLOCKER }, async () => { assert.ok(run(vuln).confirmed) })",
+        "it.skip('TP confirms over loopback', () => {})",
         '',
       ].join('\n'),
     },
