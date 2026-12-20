@@ -634,7 +634,9 @@ describe('handle-flow: PGI W1.5 ruling (b2)', () => {
     assert.equal(vetoKind(flow([iss, viaAuth])), 'clear')
     // Twin: the same value on a query plane splits into runs and matches.
     assert.equal(
-      vetoKind(flow([iss, bare('probe', 2, { pathAndQuery: `/api/docs/1307?pref=abc.def:${TOK}` })])),
+      vetoKind(
+        flow([iss, bare('probe', 2, { pathAndQuery: `/api/docs/1307?pref=abc.def:${TOK}` })]),
+      ),
       'issued_handle',
     )
   })
@@ -821,7 +823,11 @@ describe('handle-flow: PGI W1.6 ruling (R8 framing, B1 delimited tables, R2 b′
       },
     )
     const subject = { anchorId: 'anchor', probedObjectIds: ['1307'] }
-    for (const path of ['/s/qwertyzx', '/invites/inv_8k2p9q/accept', '/api/v2/docs/1307/setpublic']) {
+    for (const path of [
+      '/s/qwertyzx',
+      '/invites/inv_8k2p9q/accept',
+      '/api/v2/docs/1307/setpublic',
+    ]) {
       const act = bare('act', 2, { pathAndQuery: path })
       const v = flow(
         [anchor, act, bare('probe', 3, { pathAndQuery: '/api/v2/docs/1307' })],
