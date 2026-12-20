@@ -217,7 +217,10 @@ export type ScopedSkipVerdict =
   | { kind: 'run'; reason: string }
 
 /** This planner's repo-relative path (`scripts/lib/...`): stopped at inside whichever tree a scope is walked in. */
-const PLANNER_MODULE = relative(resolve(fileURLToPath(import.meta.url), '../../..'), fileURLToPath(import.meta.url))
+const PLANNER_MODULE = relative(
+  resolve(fileURLToPath(import.meta.url), '../../..'),
+  fileURLToPath(import.meta.url),
+)
 const PACKAGE_PINS = ['package.json', 'package-lock.json'] as const
 
 /**
@@ -231,7 +234,8 @@ export function scopedSkipVerdict(
 ): ScopedSkipVerdict {
   const listed = listChangedFiles(rootDir, baseRef)
   if (!listed.ok) return { kind: 'run', reason: `changed set unavailable: ${listed.error}` }
-  if (listed.files.length === 0) return { kind: 'run', reason: `no change since the merge-base of ${baseRef}` }
+  if (listed.files.length === 0)
+    return { kind: 'run', reason: `no change since the merge-base of ${baseRef}` }
   let closure: Set<string>
   try {
     const roots = scope.roots.map(r => resolve(rootDir, r))

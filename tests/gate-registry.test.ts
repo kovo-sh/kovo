@@ -12,12 +12,27 @@
  * strict-scope job) is mirrored in CI command-for-command.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { describe, test } from 'node:test'
+import { execFileSync, spawnSync } from 'node:child_process'
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { after, before, describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { TEST_SIGNAL_INPUT_SCOPE } from '../scripts/check-test-signal.ts'
+import { scopedSkipVerdict } from '../scripts/lib/changed-file-static-scope.mts'
+import { moduleClosure } from '../scripts/lib/static-check-file-cache.mts'
 import { missingRequiredChecks, parseStaticCheckSpecs } from '../scripts/lib/static-check-specs.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -254,5 +269,123 @@ describe('CI <-> worker-gate.sh static-check parity (single-source registry)', (
       if (registryScripts.has(script) || script === 'scripts/check-kernel-review.ts') continue
       assert.ok(CI_OUTSIDE_REGISTRY.has(script), `worker-gate.sh runs ${script} outside the registry but CI does not`)
     }
+  })
+})
+
+/**
+ * check-test-signal scoped skip: the canary declares its input scope (import closure of its own module, both ledger
+ * child entry points and every exhibit target, plus `tests/scenarios/`) and skips only when a non-empty changed set
+ * since the base's merge-base lies outside it. Fixture: a scratch git repo holding exactly that closure plus the
+ * planner the script imports, so the real script runs end to end against a real git history.
+ */
+describe('check-test-signal scoped skip (declared input scope)', () => {
+  /** The planner the script imports on its skip path, and that planner's own imports. */
+  const PLANNER_FILES = [
+    'scripts/lib/changed-file-static-scope.mts',
+    'scripts/lib/static-check-file-cache.mts',
+    'scripts/lib/atomic-json.mts',
+    'scripts/lib/merge-infra-verdict.mts',
+    'scripts/lib/merge-infra-spawn-sync.mts',
+  ]
+  const EXHIBIT_TARGET = 'src/server/protocol/operation-ir.ts'
+  let root = ''
+  let base = ''
+  const git = (...args: string[]): string =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: root, encoding: 'utf8' }).trim()
+  const write = (rel: string, text: string): void => {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), text)
+  }
+  const copyIn = (rel: string): void => {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    cpSync(join(REPO_ROOT, rel), join(root, rel), { recursive: true })
+  }
+  /** Reset the fixture to `base`, apply `edit`, commit it on top. */
+  const onBranch = (edit: () => void): void => {
+    git('reset', '--hard', '--quiet', base)
+    git('clean', '-fdq')
+    edit()
+    git('add', '-A')
+    git('commit', '-qm', 'change', '--allow-empty')
+  }
+  const verdict = (ref = base) => scopedSkipVerdict(root, ref, TEST_SIGNAL_INPUT_SCOPE)
+
+  before(() => {
+    root = mkdtempSync(join(tmpdir(), 'kovo-test-signal-scope-'))
+    const roots = TEST_SIGNAL_INPUT_SCOPE.roots.map(r => join(REPO_ROOT, r))
+    for (const abs of moduleClosure(roots, new Set([join(REPO_ROOT, PLANNER_FILES[0]!)]), () => {}).keys()) {
+      copyIn(relative(REPO_ROOT, abs))
+    }
+    for (const rel of [...PLANNER_FILES, 'tests/scenarios']) copyIn(rel)
+    symlinkSync(join(REPO_ROOT, 'node_modules'), join(root, 'node_modules'))
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(root, '.git/info/exclude'), 'node_modules\n')
+    write('docs/notes.md', '# notes\n')
+    git('add', '-A')
+    git('commit', '-qm', 'base')
+    base = git('rev-parse', 'HEAD')
+  })
+  after(() => rmSync(root, { recursive: true, force: true }))
+
+  test('roots: the module itself, both ledger-child entry points and every exhibit target', () => {
+    const roots = ['scripts/check-test-signal.ts', 'tests/scenarios/run-ledger.ts', 'tests/scenarios/fault-injection-hook.ts']
+    for (const r of [...roots, EXHIBIT_TARGET]) assert.ok(TEST_SIGNAL_INPUT_SCOPE.roots.includes(r), r)
+  })
+
+  test('a docs-only, an out-of-closure scripts-only, or a planner-only diff skips', () => {
+    onBranch(() => appendFileSync(join(root, 'docs/notes.md'), 'more\n'))
+    assert.equal(verdict().kind, 'skip')
+    onBranch(() => write('scripts/other-tool.ts', 'export const x = 1\n'))
+    assert.equal(verdict().kind, 'skip')
+    // The planner only decides whether the check runs: editing it never puts the canary in scope.
+    onBranch(() => appendFileSync(join(root, PLANNER_FILES[0]!), '// planner edit\n'))
+    assert.equal(verdict().kind, 'skip')
+  })
+
+  test('a src/ change in the closure, a tests/scenarios/ change or an uncommitted closure edit runs it', () => {
+    onBranch(() => appendFileSync(join(root, EXHIBIT_TARGET), '// edit\n'))
+    assert.deepEqual(verdict(), { kind: 'run', reason: `in-scope change: ${EXHIBIT_TARGET}` })
+    onBranch(() => write('tests/scenarios/fixtures/new-row.ts', 'export {}\n'))
+    assert.equal(verdict().kind, 'run')
+    onBranch(() => {})
+    appendFileSync(join(root, 'tests/scenarios/ledger.ts'), '// dirty\n')
+    assert.equal(verdict().kind, 'run')
+    // A package import in the closure (the engine's domain types import zod) puts the lockfile in scope.
+    onBranch(() => write('package-lock.json', '{}\n'))
+    assert.deepEqual(verdict(), { kind: 'run', reason: 'in-scope change: package-lock.json' })
+  })
+
+  test('fails closed: unknown base, empty changed set, unresolvable closure', () => {
+    onBranch(() => appendFileSync(join(root, 'docs/notes.md'), 'x\n'))
+    const unknown = verdict('no-such-ref')
+    assert.equal(unknown.kind, 'run')
+    assert.match(unknown.kind === 'run' ? unknown.reason : '', /^changed set unavailable/)
+    assert.equal(verdict('HEAD').kind, 'run')
+    assert.equal(scopedSkipVerdict(root, base, { roots: ['docs/missing.ts'], prefixes: [] }).kind, 'run')
+  })
+
+  test('the real script exits 0 with SKIP on a docs-only diff, without running the canary', () => {
+    onBranch(() => appendFileSync(join(root, 'docs/notes.md'), 'skip me\n'))
+    const r = spawnSync(process.execPath, ['scripts/check-test-signal.ts', '--skip-unchanged-since', base], {
+      cwd: root,
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /^check-test-signal: SKIP — none of 1 changed path\(s\)/)
+    assert.doesNotMatch(r.stdout, /killRate/)
+  })
+
+  test('the gate registry passes the base unless the gate is forced full', () => {
+    const argv = (env: NodeJS.ProcessEnv): string | undefined => {
+      const tsv = execFileSync('bash', [WORKER_GATE_PATH, '--print-static-checks'], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, KOVO_GATE_BASE_REF: 'main', KOVO_GATE_FORCE_FULL: '0', ...env },
+      })
+      const spec = parseStaticCheckSpecs(tsv).find(s => s.script === 'scripts/check-test-signal.ts')
+      return spec && [spec.script, ...spec.args].join(' ')
+    }
+    assert.equal(argv({ KOVO_GATE_FULL: '0' }), 'scripts/check-test-signal.ts --skip-unchanged-since main')
+    assert.equal(argv({ KOVO_GATE_FULL: '1' }), 'scripts/check-test-signal.ts')
   })
 })
