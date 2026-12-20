@@ -304,7 +304,11 @@ function servedLeafAt(
 /** `a` and `b` decode as one observed operation, bound through {@link bindEvidence} (undecoded: `false`). */
 function sameOperation(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
   const [x, y] = [p.view.decodedOperation(a.ref), p.view.decodedOperation(b.ref)]
-  return x.ok && y.ok && bindEvidence([{ dimension: 'operation', claim: x.value, citation: y.value }]).bound
+  return (
+    x.ok &&
+    y.ok &&
+    bindEvidence([{ dimension: 'operation', claim: x.value, citation: y.value }]).bound
+  )
 }
 
 /** Two decoded requests are observed, distinct operations: {@link bindEvidence} refuses them and their keys differ. */
