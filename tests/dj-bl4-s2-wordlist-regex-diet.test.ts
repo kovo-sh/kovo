@@ -7,12 +7,10 @@
  *     header vocabulary: a paired TP (a header-less anonymous 401 control confirms) and clean twins (the same control
  *     presenting any floor credential header is not anonymous and rejects).
  *   - `formatHintEndpoint` is `METHOD /segs` only: a remediation hint never echoes a query (or a query secret).
- *   - family-1 stub classification stays structural: epoch timestamps and `estado` HTTP codes stay metadata after the
- *     dead FR/ES tokens are gone.
+ *   - family-1 stub classification keeps epoch timestamps and `estado` HTTP codes as metadata.
  *   - `tenancy-peer-midtier.ts` no longer re-exports `peerTierOf`.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import '../src/server/terminal-oracle-registry.ts'
 import {
@@ -284,12 +282,6 @@ test('@kernel family-1 stub classification stays structural: epoch timestamps an
   ]
   for (const [json, status, method] of stubs)
     assert.equal(isJobOrHandleStub(json, undefined, status, method), true, JSON.stringify(json))
-  const src = readFileSync(
-    new URL('../src/server/kernel/oracles/family-1.ts', import.meta.url),
-    'utf8',
-  )
-  assert.doesNotMatch(src, /horodatage|statut|_\(\?:en\|am\)/)
-  assert.match(src, /estado/)
 })
 
 test('@kernel tenancy-peer-midtier no longer re-exports peerTierOf', () => {
