@@ -69,6 +69,7 @@ const anonReadProbe = exchange({
 type Sent = { readonly kind: string; readonly persona: string; readonly detail: string }
 
 const OWN_UNARMED = { kind: 'unarmed', reason: 'no_after_read' } as const
+const NO_PATH_INT = { kind: 'none' } as const
 
 /** Recording ports: each send resolves only after a macrotask, so an unawaited next arm would interleave. */
 function recordingPorts(): { readonly ports: NegControlPorts; readonly log: string[] } {
@@ -86,6 +87,8 @@ function recordingPorts(): { readonly ports: NegControlPorts; readonly log: stri
       slow({ kind: 'int', persona: probe.actorPersona, detail: premise.kind })(),
     ownFk: (probe, premise) =>
       slow({ kind: 'own', persona: probe.actorPersona, detail: premise.kind })(),
+    smallIntPath: (probe, premise) =>
+      slow({ kind: 'path', persona: probe.actorPersona, detail: premise.kind })(),
     redirectTwin: (variant, canaryOrigin) =>
       slow({ kind: 'twin', persona: variant.actorPersona, detail: canaryOrigin })(),
     hostRoleLeg: (role, send) => slow({ kind: 'role', persona: role, detail: send.kind })(),
@@ -101,6 +104,7 @@ describe('planNegControls', () => {
       probe: anonReadProbe,
       victimMinted: true,
       keepSecrets: ['victim'],
+      pathIntControl: NO_PATH_INT,
     })
     assert.deepEqual(arms, [])
   })
@@ -112,6 +116,7 @@ describe('planNegControls', () => {
       probe: anonReadProbe,
       victimMinted: false,
       keepSecrets: ['baseline'],
+      pathIntControl: NO_PATH_INT,
     })
     assert.equal(arms.length, 1)
     assert.equal(arms[0]!.kind, 'anon_replay')
@@ -125,6 +130,7 @@ describe('planNegControls', () => {
         probe: exchange(),
         victimMinted: true,
         keepSecrets: ['victim', 'mutation'],
+        pathIntControl: NO_PATH_INT,
       })
     const [del] = plan('delete')
     const [write] = plan('write')
@@ -266,6 +272,9 @@ describe('armNegControls', () => {
       },
       ownFk: async () => {
         sent.push('own')
+      },
+      smallIntPath: async () => {
+        sent.push('path')
       },
       redirectTwin: async () => {
         sent.push('twin')

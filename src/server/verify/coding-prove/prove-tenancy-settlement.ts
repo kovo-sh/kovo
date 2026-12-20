@@ -57,6 +57,7 @@ import {
   type GrantSeedBinding,
 } from './prove-grant-seed-binding.ts'
 import { armPlannedNegControls } from './prove-neg-control-planner.ts'
+import { smallIntPathControlPremiseOf } from './prove-tenancy-path-int-control.ts'
 import { isSeedVictimMint } from './prove-mint-formats.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -241,6 +242,7 @@ export async function settleTenancy(
     probe,
     victimMinted: ownerMint !== undefined,
     keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
+    pathIntControl: smallIntPathControlPremiseOf(mode, victimSetup, probe),
   })
   // The bound resource owner's own readbacks only: a same-tenant peer's read never stands in for the owner's.
   const readbacks = selectOwnerReadbacks(
