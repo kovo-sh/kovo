@@ -131,7 +131,10 @@ export async function settleHandleSquat(
   const victimCanary = ownerMint.plaintext
   const mutationMint =
     witness === 'pre_registration'
-      ? bindMutationCanary(state.canaries, hop('attackerWrite'), victimSetup.actorTenant)
+      ? bindMutationCanary(state.canaries, hop('attackerWrite'), {
+          kind: 'seed_owner',
+          tenant: victimSetup.actorTenant,
+        })
       : undefined
   // pre_registration's caller write must carry a host-bound mutation mint: absent, the kernel never judged the claim
   // (a registered `inconclusive` host gap), so settle here instead of handing the kernel a fabricated empty canary.
