@@ -493,6 +493,11 @@ Loop until it returns `ok` without `data.job`:
 The lab always runs inside Kovo's sandbox, never directly on the host. Do not run the app's code on the host
 yourself. `kovo lab down --json` stops the lab and removes its containers, network and volumes.
 
+`kovo lab boot` and `kovo lab down` act on `--repo <path>` when given; else on the git repo holding the current
+directory when it has a `.kovo/` lab; else on the app `kovo setup` selected. `data.labRepo` names the repo used
+(`source` is `flag`, `cwd` or `setup_app`), and every `kovo lab …` `remediation[].command` already carries
+`--repo` when that repo is not the setup app, so run it as given.
+
 When `kovo lab boot --json` returns `ok` (with `data.health` and no `data.job`), run `kovo setup --json` again.
 
 Then suggest that the user commit the lab setup. Ask, and never commit for them: "Kovo's lab setup is in `.kovo/`.

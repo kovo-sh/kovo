@@ -311,6 +311,6 @@ test('kovo lab boot --json: the hint is data.message of a strict kovo.agent/v1 e
   assert.equal(human.data.message, asks.reason)
   assert.equal(
     human.envelope!.remediation[0].command,
-    'kovo lab boot --json --service web --port 3000',
+    `kovo lab boot --repo ${h.repo} --json --service web --port 3000`,
   )
 })
