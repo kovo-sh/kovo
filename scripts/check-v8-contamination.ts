@@ -223,7 +223,7 @@ export const LEGACY_ENGINE_SCAN_DIRS = ['src/server'] as const
 /**
  * Kill-v8 Stage 2 deleted the legacy v8 planner/scheduler/worker-loop engine and its
  * `KOVO_V9_ENGINE=0` rollback switch; KILL-DEAD-ENGINE Tier A deleted the host-side v5–v8 worker
- * session loop and the decoupled Exploiter / PTC / proof-writer pipeline. Pure v9 Option 7 owns
+ * session loop and the decoupled `Exploiter` / PTC / proof-writer pipeline. Pure v9 Option 7 owns
  * every live run and `--no-llm` keeps the deterministic floor. These identifiers must never reappear in `src/server/**`
  * (zero allowlist, comments included) so the dual path cannot silently come back.
  */

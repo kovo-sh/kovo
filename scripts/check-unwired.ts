@@ -25,7 +25,7 @@
  *        entries unless `--allow-add-with-ticket` supplies per-entry `{ owner, ticket, expires }`.
  *      - Base-relative (`KOVO_GATE_BASE_REF`, `scripts/lib/ratchet-base-compare.ts`): the committed baseline may not
  *        add a runtime cycle, nor a `baselinedExports` key without a `ticketedAdditions` entry, relative to the base
- *        ref's baseline, so hand-appending keys in the same diff cannot bypass the removal-only writer.
+ *        ref's baseline, so hand-appending keys in the same diff cannot circumvent the removal-only writer.
  *   2c. Move-ledger alias resolution (W0-A, `scripts/path-moves.json` via `scripts/lib/path-aliases.ts`):
  *      - `baselinedExports` / `keepUnwired` / `ticketedAdditions` keys, runtime-cycle baselines, the
  *        proof-kernel cycle pin, and hard-coded entrypoint roots resolve through ledger aliases, so a

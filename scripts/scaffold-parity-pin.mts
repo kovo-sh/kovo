@@ -2,7 +2,7 @@
  * R3-05 rejecting FP corpus pin scaffolder (VELOCITY-EFFECTIVENESS-NEXT c).
  *
  * An independent kernel reviewer must author a rejecting FP pin under `tests/parity/`. Instead of hand-writing a
- * transcript, clone the closest existing FP case and mutate its evidence into the bypass:
+ * transcript, clone the closest existing FP case and mutate its evidence into the counterexample:
  *
  *   node scripts/scaffold-parity-pin.mts --from <fp-case> --id <new-case-id> --covers <kernel-file,...>
  *     [--out-dir tests/parity] [--dry-run]

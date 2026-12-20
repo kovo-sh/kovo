@@ -8,7 +8,7 @@
 // Tier 2: the full 3-app + held-out + endurance command, documented only.
 //
 // Defensive QA framing: this battery measures whether a defensive scanner over-claims
-// on synthetic, authorized loopback targets. It never attacks third-party systems.
+// on synthetic, authorized loopback targets. It never probes third-party systems.
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'

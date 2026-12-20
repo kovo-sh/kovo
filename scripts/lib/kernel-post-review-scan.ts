@@ -4,7 +4,7 @@
  *
  * An obligation is a `Post-review: pending <review-id>` trailer (or the implicit `expedited-<sha12>` of every
  * `Expedited-kernel-fix:` commit). It closes ONLY via a commit (not a strict ancestor of the pending commit) carrying
- * BOTH `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <bypass-case-id>` whose case is a
+ * BOTH `Closes-post-review: <review-id>` AND a concrete `Reviewed-by: <model-id> <case-id>` whose case is a
  * rejecting FP corpus case (`"side": "fp"`, `"expected": { "confirmed": false }`) in the scanned corpus.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -466,7 +466,7 @@ export interface ReopenedPostReviewClosure {
   reviewId: string
   pendingCommit: string
   closingCommit: string
-  /** `Reviewed-by:` bypass cases that are rejecting FP corpus cases at base but deleted / renamed / flipped at HEAD. */
+  /** `Reviewed-by:` negative-control cases that are rejecting FP corpus cases at base but deleted / renamed / flipped at HEAD. */
   removedCaseIds: string[]
 }
 

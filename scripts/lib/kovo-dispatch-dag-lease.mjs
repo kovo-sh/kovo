@@ -354,7 +354,7 @@ export function fencedBranchVerdict(policy, where, touchedFiles = branchTouchedF
 
 /**
  * Post-run lease audit of one finished implement node (lease declared). Defense in depth behind
- * `preLandingLeaseVerdict`: also covers held nodes and repair landings that bypass the pre-landing gate.
+ * `preLandingLeaseVerdict`: also covers held nodes and repair landings that skip the pre-landing gate.
  * `gate`: `{ overrun, say, env }` (the landing gate's `overrun` context). Every file a landing gate of this run
  * admitted for the node (ledger `accept`) is judged by that landing verdict; the rest gets the same optimistic
  * landing class (`landingClass`: only the kernel boundary / train-owned generated files fail).

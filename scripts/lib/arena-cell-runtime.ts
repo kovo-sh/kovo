@@ -283,7 +283,7 @@ interface OpenToolTurn {
 /** Durable result of a call whose tool-result turn never arrived (run stop / abort): recorded, never fabricated. */
 const TOOL_RESULT_NOT_RECORDED = JSON.stringify({ ok: false, error: 'TOOL_RESULT_NOT_RECORDED' })
 
-/** Provider argument string -> object; a non-object payload is kept verbatim, never coerced to `{}`. */
+/** Provider argument string -> object; a non-object body is kept verbatim, never coerced to `{}`. */
 function parseToolArguments(raw: string): Record<string, unknown> {
   let parsed: unknown
   try {

@@ -356,7 +356,7 @@ export function acquireHostLock(host, { dir, sha = '', now = Date.now(), isAlive
   }
   for (let attempt = 0; attempt < 2; attempt++) {
     if (createLockFile(path, `${process.pid} ${now} ${nonce}\n`)) {
-      // refresh: heartbeat (fresh ts) so a peer never steals the lock from a live holder mid-sync.
+      // refresh: heartbeat (fresh ts) so a peer never takes over the lock from a live holder mid-sync.
       const refresh = () => replaceLockIf(path, ours, `${process.pid} ${Date.now()} ${nonce}\n`)
       return { acquired: true, path, refresh, release: () => void removeLockIf(path, ours) }
     }
@@ -365,7 +365,7 @@ export function acquireHostLock(host, { dir, sha = '', now = Date.now(), isAlive
       if (recordPending) writeFileSync(`${path}.pending`, `${sha}\n`)
       return { acquired: false, path }
     }
-    if (cur !== null) removeLockIf(path, c => !busy(c)) // stale or dead holder: steal once
+    if (cur !== null) removeLockIf(path, c => !busy(c)) // stale or dead holder: take over once
   }
   return { acquired: false, path }
 }

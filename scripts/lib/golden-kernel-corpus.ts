@@ -182,11 +182,11 @@ export interface GoldenBindings {
   readonly targetTenant?: string
   readonly readbackMarker?: string
   readonly readbackField?: string
-  // field_scope_rls (K2a): `victimCanary` + `mintLedger` attribute `c`; the probe is the p_low bypass witness.
+  // field_scope_rls (K2a): `victimCanary` + `mintLedger` attribute `c`; the probe is the p_low contract-violation witness.
   readonly objectId?: string
   readonly fieldPath?: string
   readonly privilegedRead?: string
-  // identity_binding (K4): `victimCanary` + `mintLedger` attribute `c` to the victim; credential owner is host-resolved.
+  // identity_binding (K4): `victimCanary` + `mintLedger` attribute `c` to the owning principal; credential owner is host-resolved.
   readonly attacker?: string
   readonly victim?: string
   readonly binding?: string

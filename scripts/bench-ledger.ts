@@ -299,7 +299,7 @@ export class EffectiveConfigMismatchError extends Error {
   }
 }
 
-/** Extract the latest engine-emitted `run.effective_config` payload from a run's event list. */
+/** Extract the latest engine-emitted `run.effective_config` wire body from a run's event list. */
 export function extractObservedEffectiveConfig(
   events: readonly { kind?: unknown; detail?: unknown }[],
 ): ObservedEffectiveConfig | null {
@@ -355,7 +355,7 @@ export function extractObservedEffectiveConfig(
 
 export interface EffectiveConfigInput {
   env?: NodeJS.ProcessEnv
-  /** Engine-emitted `run.effective_config` payload (preferred source of truth; mismatches throw). */
+  /** Engine-emitted `run.effective_config` wire body (preferred source of truth; mismatches throw). */
   observed?: ObservedEffectiveConfig | null
   /** Run event stream from which `run.effective_config` is extracted when `observed` is omitted. */
   observedEvents?: readonly { kind?: unknown; detail?: unknown }[]

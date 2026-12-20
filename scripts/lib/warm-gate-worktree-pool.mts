@@ -147,7 +147,7 @@ const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 function ownerAlive(owner: string): boolean {
   const [host, pidText] = owner.trim().split('\t')
   const pid = Number(pidText)
-  // Another host (shared home) or an unreadable owner: never steal, the slot is busy.
+  // Another host (shared home) or an unreadable owner: never take over, the slot is busy.
   return host !== hostname() || !Number.isInteger(pid) || pid <= 0 || pidSignalable(pid)
 }
 

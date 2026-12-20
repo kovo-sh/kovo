@@ -10,7 +10,7 @@
  *   - its sibling tests `tests/**\/<stem>*.test.*` (regression tests for the fix),
  *   - for a confirmation-kernel file, the R3-05 lane set: reject lattice, refuted reject codes, parity FP signatures
  *     and the P0's OWN corpus pin pattern `tests/parity/corpus/*-<token>-fp.json` (`p0CorpusPinPattern`, the
- *     reviewer's rejecting bypass case). Never the whole corpus directory: the lease queue would park the P0 behind
+ *     reviewer's rejecting negative-control case). Never the whole corpus directory: the lease queue would park the P0 behind
  *     any job holding any corpus file; equal-length distinct suffixes are disjoint under `leaseGlobsOverlap`.
  *
  * Fail closed: a finding whose file is empty, absolute, escapes the repo, or carries glob metacharacters (which

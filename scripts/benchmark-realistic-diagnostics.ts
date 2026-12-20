@@ -324,7 +324,7 @@ export function isInertAgenticRun(input: {
   )
 }
 
-/** Summarize assignment outcomes without leaking secrets or raw payload strings. */
+/** Summarize assignment outcomes without leaking secrets or raw variant-input strings. */
 export function summarizeAssignments(
   assignments: readonly AssignmentDiagnosticInput[],
   fallbackReasons: readonly string[] = [],

@@ -9,7 +9,7 @@
  * of scraping rendered hint prose, and projects them into `proveTransitions`: every consecutive pair of proves of one worker on the
  * same `(oracle, mode, opKey)` (no fixed attempt number), with the outcome class each step landed in. A record that
  * does not parse as v1 is `unparsed` (the digest tallies it as `prove_result_unparsed`, never a guessed verdict).
- * Only sanitized codes leave this module: the `opKey` (a path) and the facts payload are grouping input only.
+ * Only sanitized codes leave this module: the `opKey` (a path) and the facts body are grouping input only.
  */
 import { lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'

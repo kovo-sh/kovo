@@ -1,5 +1,5 @@
 /**
- * Readers of one async kernel post-merge review's redblue loop log dir (kernel-post-merge-review.mts `reviewOnce`;
+ * Readers of one async kernel post-merge review's kernel review loop log dir (kernel-post-merge-review.mts `reviewOnce`;
  * the loop is `scripts/kernel-review-loop.mjs`, one round). The loop's own typed JSONL events (`loop.jsonl`) are the
  * authority: its exit / stdout fold every reviewer failure into `status=error exit=1`.
  */

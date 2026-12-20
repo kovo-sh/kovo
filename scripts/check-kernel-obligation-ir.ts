@@ -5,7 +5,7 @@
  * Every `src/server/kernel/{oracles,invariants}/*.ts` file NOT listed in the shrink-only membership list
  * `scripts/obligation-ir-pending.json` is guarded, so a NEW kernel oracle / invariant file is guarded by default.
  * A guarded file must state its causal / binding / completeness obligations through the `kernel/primitives/`
- * obligation IR (`need` / `quiet` / `all` + `evaluateObligationTree`) and may not hold any of six bypass sites:
+ * obligation IR (`need` / `quiet` / `all` + `evaluateObligationTree`) and may not hold any of six circumvention sites:
  *   1. `brandCast`: an `as` / `<T>` cast whose target names an obligation-IR proof token (`ObligationProof`,
  *      `Before`, `Same`, `Whole`, `Quiet`, `ReadbackPair`, ...). The token vocabulary is read at run time from the
  *      AST of `kernel/primitives/obligation-types.ts` (every exported alias that reaches `ObligationProof`), never
@@ -277,7 +277,7 @@ function responseTextCall(e: ts.Expression): ts.CallExpression | null {
   return ts.isCallExpression(x) && calleeName(x) === 'responseText' ? x : null
 }
 
-/** Every syntax-level obligation-IR bypass site in one source file. */
+/** Every syntax-level obligation-IR circumvention site in one source file. */
 export function findObligationSites(
   file: string,
   text: string,

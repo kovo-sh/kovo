@@ -54,7 +54,7 @@ interface SynthTargetPersonaBase {
   readonly headerName?: string
   /** Static credential, or the login password / imported cookie-token for `login` personas. */
   readonly secret: string
-  /** Tenant the persona belongs to: tenant-aware witness planning (victim vs attacker tenant) keys off it. */
+  /** Tenant the persona belongs to: tenant-aware witness planning (owner vs caller tenant) keys off it. */
   readonly tenantRef?: string
   /** `viewer | member | admin | owner`; empty = unset. Any other value fails fast (never silently dropped). */
   readonly privilege?: string

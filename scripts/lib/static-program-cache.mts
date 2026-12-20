@@ -4,7 +4,7 @@
  * - Content-addressed `ts.SourceFile` cache: key = (git blob oid of the text, path, script kind, checker tree oid,
  *   lockfile sha, compiler version) plus the parse options that change the tree (`languageVersion`,
  *   `impliedNodeFormat`, `jsDocParsingMode`). Numeric `ScriptTarget` and object `CreateSourceFileOptions` (what TS 6
- *   compiler hosts pass) key identically, so neither form bypasses the cache. The path is the absolute file name:
+ *   compiler hosts pass) key identically, so neither form circumvents the cache. The path is the absolute file name:
  *   a program writes `fileName` / `path` onto every SourceFile it includes, so two checkouts never share one node.
  *   `checkerTreeOid` names the tsconfig/checker inputs, which also decide binding (`setExternalModuleIndicator`).
  * - One `ts.Program` (hence one `TypeChecker`) per tree: trees share immutable parsed files, never a checker.

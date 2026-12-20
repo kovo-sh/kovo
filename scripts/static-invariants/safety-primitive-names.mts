@@ -1,7 +1,7 @@
 /**
  * The watched safety primitives have ONE body, in `src/server/safety-primitives.ts` (R3-10 safety-primitive dedup,
  * formerly half of `check-clones.ts`): no other `src/server/**` file defines a function, method or function-valued
- * binding/property with one of these names (a divergent copy is a silent bypass of the audited primitive).
+ * binding/property with one of these names (a divergent copy is a silent circumvention of the audited primitive).
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'

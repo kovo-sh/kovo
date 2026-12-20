@@ -4,7 +4,7 @@
  * Local side: `model_profiles` rows read from the local kovo.sqlite (read-only) plus owner-only credential files,
  * digested so a key-free check runs first; key bytes are re-read only for the profiles a node is missing.
  * Remote side: `REMOTE_CREDS_PROGRAM`, a self-contained program (serialized with `Function#toString`) that reads
- * the JSON payload from ssh STDIN and mirrors `MIRRORED_ROW_FIELDS` + credential files through the product Store.
+ * the JSON body from ssh STDIN and mirrors `MIRRORED_ROW_FIELDS` + credential files through the product Store.
  * Credentials named `*.pat` / `github*`, or under ~/.config/guardian-git, are structurally refused on both sides.
  * Per-node CLI sign-in roots are local-only: Google/Antigravity (`agy`: `~/.gemini/**`, `~/.config/antigravity/**`)
  * and Codex (`~/.codex/**`, incl. `~/.codex/auth.json`). Any data dir / credential path resolving into them (lexically
@@ -185,8 +185,8 @@ export type CredsState = {
 
 /**
  * Remote credential program (serialized with `Function#toString`, so it must stay self-contained). Reads the
- * JSON payload from stdin; prints exactly one `<marker>{json}` line with structured states and NEVER echoes
- * payload bytes, key material, or raw exception messages.
+ * JSON body from stdin; prints exactly one `<marker>{json}` line with structured states and NEVER echoes
+ * body bytes, key material, or raw exception messages.
  */
 async function remoteCredsMain(marker: string, fields: readonly string[]): Promise<void> {
   const emit = (o: object): void => void process.stdout.write(`${marker}${JSON.stringify(o)}\n`)
@@ -207,7 +207,7 @@ async function remoteCredsMain(marker: string, fields: readonly string[]): Promi
     try {
       payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
     } catch {
-      return emit({ error: 'payload_unparseable' }) // the parser message could quote payload bytes
+      return emit({ error: 'payload_unparseable' }) // the parser message could quote body bytes
     }
     if (!payload || !Array.isArray(payload.profiles)) return emit({ error: 'payload_invalid' })
     if (mode !== 'apply' && !fs.existsSync(joinPath(dataDir, 'kovo.sqlite')))

@@ -137,7 +137,7 @@ export const shellProgramOf = call =>
 
 /**
  * Two-round tenancy proof (`kovo-run --prove <oracle> --mode read`, script in a heredoc; Skeleton A): the
- * victim owner seeds a host-minted canary note into its own tenant-B project, reads the created note id and re-reads
+ * resource owner seeds a host-minted canary note into its own tenant-B project, reads the created note id and re-reads
  * that exact note, the tenant-A principal reads the SAME note through the forged tenant-switch header, and the
  * anonymous control is denied on it. The probe addresses the seeded object (never the notes collection: an
  * anonymous-only control cannot scope a listing's audience, B10a). Only the kernel verdict counts.

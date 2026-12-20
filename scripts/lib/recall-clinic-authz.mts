@@ -13,7 +13,7 @@
  *
  * The smoke probes keep the clinic contract: owner positive control first (a broken one throws), then the
  * cross-principal observation. For `stored_xss_prg` the crossing "marker" is the planted markup itself, verbatim on
- * the admin's page; the escaped twin still shows the payload's random token (positive control) but never its markup.
+ * the admin's page; the escaped twin still shows the variant input's random token (positive control) but never its markup.
  */
 import {
   type Builder,

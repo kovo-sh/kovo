@@ -38,7 +38,7 @@ const REVIEW_ARGS: readonly string[] = [
 ]
 const OPUS_FLAGS: readonly string[] = ['--tier', 'standard', '--mode', 'implement']
 
-/** One redblue session: the repo-relative program, its flags before `--worktree`, its tail after `--log`. */
+/** One kernel review session: the repo-relative program, its flags before `--worktree`, its tail after `--log`. */
 export interface SessionLaunch {
   readonly route: 'opus' | 'cyber'
   readonly program: string

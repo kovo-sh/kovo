@@ -15,8 +15,8 @@
  *     way with `--untracked-files=no`);
  *   - every git-ignored entry is a `node_modules` path or below an `IGNORED_TOP_DIRS` entry (the graph never resolves
  *     into those); their names join the key (a literal may still name the directory itself). Any other ignored
- *     content (a local `.env`, a stray build output) could change a path edge without changing the tree: bypass.
- * A dirty checkout (a worker mid-edit, a fixture tree outside git) therefore always recomputes; a dirty-tree bypass
+ *     content (a local `.env`, a stray build output) could change a path edge without changing the tree: `bypass`.
+ * A dirty checkout (a worker mid-edit, a fixture tree outside git) therefore always recomputes; a dirty-tree `bypass`
  * names its first `DIRTY_PATHS_SHOWN` offending paths. The machinery slot keys
  * on the selector checkout's `scripts/` subtree only (`MACHINERY_SUBTREE`), still behind the same whole-checkout checks.
  *
@@ -89,9 +89,9 @@ const GUARD_ANALYZER = {
  * lets a fresh merge tree that only changed `src/`, `tests/` or docs reuse it.
  */
 const MACHINERY_SUBTREE = 'scripts'
-/** The code roots the import graph scans (test-impact.ts `TRACED_TOPS`): an untracked file there bypasses. */
+/** The code roots the import graph scans (test-impact.ts `TRACED_TOPS`): an untracked file there forces a `bypass`. */
 const UNTRACKED_GRAPH_ROOTS = ['src', 'worker', 'tests', 'scripts'] as const
-/** How many offending paths a dirty-tree bypass reason names (telemetry only; the count is always given). */
+/** How many offending paths a dirty-tree `bypass` reason names (telemetry only; the count is always given). */
 const DIRTY_PATHS_SHOWN = 5
 
 /** `<what> (<n>): a, b, ...` naming the first DIRTY_PATHS_SHOWN of `paths`. */
@@ -307,7 +307,7 @@ const MACHINERY_CODEC: Codec<ReadonlySet<string>> = {
 
 /**
  * Content identity of `entry` and its relative-import closure under `root` (TypeScript's import pre-scan: static,
- * dynamic-literal and `require` specifiers); a bypass when a reached module is not a file (fail closed).
+ * dynamic-literal and `require` specifiers); a `bypass` when a reached module is not a file (fail closed).
  */
 function codeClosureId(
   root: string,

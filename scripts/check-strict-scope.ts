@@ -4,7 +4,7 @@
  * Runs the native TypeScript 7 compiler (`node_modules/typescript/bin/tsc`, from this checker's checkout) per lane:
  *   - `tsconfig.strict.json` (`noUncheckedIndexedAccess` + `exactOptionalPropertyTypes` over the protocol / kernel /
  *     proof-kernel / verify / boundary / storage trees): `--noEmit --listFiles` exits 0 AND no `worker/analyzers.ts` /
- *     `worker/analyzers/**` file enters the program (the analyzers are an isolated image payload);
+ *     `worker/analyzers/**` file enters the program (the analyzers are an isolated image body);
  *   - `tsconfig.scripts.json` (checkJs over clean leaf `.mjs` + `.mts` harness contracts): `--noEmit` exits 0.
  * Each config's own `incremental` / `tsBuildInfoFile` (`.kovo/`, git-ignored) keeps reruns warm. A signal, spawn
  * error, or non-zero exit fails closed with tsc's verbatim output.

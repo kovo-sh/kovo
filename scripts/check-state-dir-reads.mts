@@ -2,7 +2,7 @@
  * check-state-dir-reads — per-file monotone ratchet on direct host state-root joins (GATE-HOST-ISOLATION).
  *
  * Host merge/review/gate state lives under one root resolved by `scripts/lib/kovo-state-dir.mts`
- * (`KOVO_STATE_DIR`, else `$HOME/.config/kovo`). A script that joins that root itself bypasses the per-location
+ * (`KOVO_STATE_DIR`, else `$HOME/.config/kovo`). A script that joins that root itself circumvents the per-location
  * override envs AND the gate suite sandbox, so a gate test can read the host's live ledger/locks. This check counts,
  * per file under `scripts/`, `src/`, and `worker/`:
  *   - TS/JS (parsed, comments ignored): a call with adjacent string-literal args `'.config', 'kovo'`, or a

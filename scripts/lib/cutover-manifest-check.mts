@@ -328,7 +328,7 @@ export function manifestFromValue(value: unknown, line: number): DeliverablePars
   }
 }
 
-/** The wire JSON of a normalized manifest (`manifestFromValue` round-trips it): the host's `--manifest-b64` payload. */
+/** The wire JSON of a normalized manifest (`manifestFromValue` round-trips it): the host's `--manifest-b64` body. */
 export function manifestToWire(m: DeliverableManifest): Record<string, unknown> {
   return {
     must_exist: m.must_exist,

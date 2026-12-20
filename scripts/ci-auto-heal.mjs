@@ -794,7 +794,7 @@ export function runCiAutoHeal(opts, deps = {}) {
     const dispatch = (r, label) => DISPATCH_INFRA_EXIT_CODES.has(r.code)
       ? inconclusive('setup', `${label}: exit ${r.code} (dispatch unavailable)`)
       : execVerdict(r, label)
-    // KOVO_DEFER_RED_LOCK_CLEAR: merge-stream bypasses the waived main-red.lock but leaves it in place: a
+    // KOVO_DEFER_RED_LOCK_CLEAR: merge-stream skips the waived main-red.lock but leaves it in place: a
     // merge_batch_main_red lock is retired by our own gates, never by a GitHub-run heal.
     const mergeEnv = { ...process.env, ...env, KOVO_DEFER_RED_LOCK_CLEAR: '1' }
     // One heal job (a bounded attempt or the owned fix): dispatch -> R3-05 kernel review -> land -> push. Returns the

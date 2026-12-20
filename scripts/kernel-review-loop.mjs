@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Autonomous Red-Blue Kernel Review Loop (independent kernel review lane, AGENTS.md "Independent kernel review lane").
+ * Autonomous Independent Kernel Review Loop (independent kernel review lane, AGENTS.md "Independent kernel review lane").
  *
  * Drives a confirmation-kernel branch from "author done" to "independently approved" without coordinator turns:
  *
@@ -10,8 +10,8 @@
  *   1. Round N: a FRESH independent Reviewer Opus session (`dispatch-worker.mjs --tier standard --mode implement`;
  *      every dispatch is a new `claude -p` session that never saw the author's context) audits `git diff <base>..HEAD`
  *      against the touched oracles' fail-closed invariants and writes a structured verdict file (outside the repo):
- *        - APPROVED: it scaffolded `tests/parity/{corpus,pin-signatures}/<bypass-id>.json` (a `side: "fp"` case with
- *          `expected.confirmed: false` + its signature pin) and committed both with `Reviewed-by: <reviewer-model> <bypass-id>`
+ *        - APPROVED: it scaffolded `tests/parity/{corpus,pin-signatures}/<case-id>.json` (a `side: "fp"` case with
+ *          `expected.confirmed: false` + its signature pin) and committed both with `Reviewed-by: <reviewer-model> <case-id>`
  *          (plus `Closes-post-review: <review-id>` on the SAME commit for `--review-id`). The loop then independently
  *          verifies: the corpus case, its pin (fail fast), the git trailer(s), that the reviewer's commits touch ONLY
  *          parity-corpus files, a clean tree, `node scripts/check-kernel-review.ts --base <base>`, with `--review-id`
@@ -20,7 +20,7 @@
  *          lib/kernel-review-closer-preflight.mts; no pool node = inconclusive, never a local run). All green -> exit 0.
  *        - REJECTED: typed findings (classification -> P0/P1, lib/kernel-review-verdict.mts). The host runs each P0's inline
  *          repro against HEAD and base (lib/kernel-review-repro-gate.mts) and rewrites the verdict file host-gated; P0s left
- *          are SANITIZED (code refs kept; payload-shaped spans, URLs, credentials redacted) and feed an Author Opus
+ *          are SANITIZED (code refs kept; variant-input-shaped spans, URLs, credentials redacted) and feed an Author Opus
  *          dispatch, then Round N+1. P1-only (ADVISORY) never dispatches the author. An APPROVED that fails ONLY the
  *          format gates (corpus / pin / trailers) gets FORMAT_RETRY_BUDGET in-round reviewer retries.
  *   2. `dispatch-worker.mjs` exit 42 (`safety_stops` / model-downgrade handoff) stops the loop cleanly with exit 42 and
@@ -71,7 +71,7 @@ export const DEFAULT_FUZZ_TEST = 'tests/kernel-property-fn-fp-fuzzer.test.ts'
 export const DEFAULT_REVIEWER_MODEL = 'claude-opus-5-5'
 export const CORPUS_DIR = 'tests/parity/corpus'
 const PIN_SIGNATURES_DIR = 'tests/parity/pin-signatures'
-/** Files an independent reviewer may commit (bypass corpus + the parity ratchet it may have to prune). */
+/** Files an independent reviewer may commit (negative-control corpus + the parity ratchet it may have to prune). */
 export const REVIEWER_WRITABLE_RE = /^tests\/(?:parity\/|path-parity\.test\.ts$)/
 export const BYPASS_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,95}$/
 /** In-loop reviewer retries for an APPROVED verdict that failed ONLY the format gates (corpus / pin / trailer). */

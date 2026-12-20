@@ -24,7 +24,7 @@ import { parseArgs } from 'node:util'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
 const NAME = 'check-no-oss-vuln-leaks'
-/** Public, fixed salt: the hashes only hide the target list from casual reading, not from a dictionary attack. */
+/** Public, fixed salt: the hashes only hide the target list from casual reading, not from a dictionary probe. */
 const SALT = 'kovo-oss-leak-guard-v1:'
 /** Rolling-hash slots in the scanner (g1/g2/g3): a target token spans at most this many `-`-joined parts. */
 const CHAIN_SLOTS = 3

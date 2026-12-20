@@ -23,7 +23,7 @@
  * in-sample ids and fails closed on a broken seal, a salt mismatch, a re-ranked selection, or any held-out case whose
  * gt-case.json bytes changed or vanished; later additions are reported, never silently admitted.
  *
- * The 16-row adversarial clean-twin checklist (C95 §5.3: rows 1-6 + CT1-CT10; CT5 / CT9 fold into rows 5 / 6) is
+ * The 16-row counterexample clean-twin checklist (C95 §5.3: rows 1-6 + CT1-CT10; CT5 / CT9 fold into rows 5 / 6) is
  * frozen by digest in the manifest; its coverage (rejecting `side: fp`, `expected.confirmed: false` pins under
  * `--corpus-dir`, default `tests/parity/corpus`) is recomputed on every run and enforced by `--require-checklist`.
  *

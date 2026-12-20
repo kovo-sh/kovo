@@ -9,7 +9,7 @@
  *    renew forever.
  *  - Pause: while a demand is fresh, pool-admission-order `priorityHold` answers every `worker`-class,
  *    non-lightweight job with the `gate_priority` capacity wait (no `bestNode`, so no progress floor or lightweight
- *    force bypasses it), so remote headroom drains back and the next gate places remotely. Static checks are not
+ *    force skips it), so remote headroom drains back and the next gate places remotely. Static checks are not
  *    held; they only yield the merge-gate reservation (`admitByPriorityReservation`).
  *  - Clear: any merge-gate placement on a remote node (pick, headless rescue, sharded gate) clears the demand; an
  *    unrefreshed demand expires after GATE_DEMAND_TTL_MS, the merge-gate placement lease TTL (the same bound on how

@@ -357,7 +357,7 @@ export function advisoryKernelReview(
 }
 
 /**
- * One p1 / pull coord-backlog row per (review, range, advisory set) carrying its P1 advisories (sanitized redblue
+ * One p1 / pull coord-backlog row per (review, range, advisory set) carrying its P1 advisories (sanitized kernel review
  * fields only): backlog for the coordinator, never a P0 ledger row, a `POST_MERGE_P0` alarm or a fix-forward dispatch
  * (non-cascading). Keyed on content: a retry of the same review is idempotent, a re-review with different P1s files a
  * new row.

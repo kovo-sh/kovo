@@ -11,7 +11,7 @@
  * Two modes, chosen automatically:
  *   1. Native KIS mode: `kernel_input_snapshots` has rows -> each rejected Kernel-Input Snapshot is re-evaluated
  *      against the UNCHANGED kernel under single/pair counterfactual edits (`analyzeCounterfactuals`), yielding ranked,
- *      kernel-verified unlock explanations plus rejecting bypass-pin candidates. `$0`, no network, no LLM.
+ *      kernel-verified unlock explanations plus rejecting negative-control pin candidates. `$0`, no network, no LLM.
  *   2. Legacy fallback: no snapshots -> reads findings and exchange counts alongside the events projection.
  *
  * Both modes project event rejections (including `submit_verify_script`) into counts and ranked reject tuples.

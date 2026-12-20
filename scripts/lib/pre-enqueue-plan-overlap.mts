@@ -27,7 +27,7 @@ export interface ShardPlan {
   readonly tests: string[]
   readonly selection: string
 }
-/** The `PRE_ENQUEUE_PLAN` payload: the selection (null = do not shard) and the plan's own wall on the node. */
+/** The `PRE_ENQUEUE_PLAN` body: the selection (null = do not shard) and the plan's own wall on the node. */
 export interface PlanLine {
   readonly plan: ShardPlan | null
   readonly planMs: number
@@ -35,7 +35,7 @@ export interface PlanLine {
 
 export const formatPlanLine = (line: PlanLine): string => `${PLAN_MARKER}${JSON.stringify(line)}`
 
-/** A plan line's payload back into a PlanLine; a reason string when off-contract. */
+/** A plan line's body back into a PlanLine; a reason string when off-contract. */
 export function parsePlanLine(text: string): PlanLine | string {
   let v: unknown
   try {

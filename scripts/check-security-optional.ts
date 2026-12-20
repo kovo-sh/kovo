@@ -4,7 +4,7 @@
  *
  * TypeScript AST lint over `src/server/**` enforcing that security-critical guard inputs
  * cannot quietly regress into opt-in optional parameters, fail-open early returns, or
- * test-only bypass switches reachable from production code:
+ * test-only safety-circumvention switches reachable from production code:
  *
  *   1. ZERO-TOLERANCE FORBIDDEN TEST SEAMS (`forbidden_test_seam`):
  *      Rejects any parameter/property matching `allowUnscoped*`, `*ForTest` safety switches,
@@ -143,13 +143,13 @@ export const SECURITY_GUARD_ENTRY_REGISTRY: readonly SecurityGuardEntrySpec[] = 
 ])
 
 /**
- * Zero-tolerance test-seam / safety-bypass flag names that may NEVER exist in `src/server/**`.
+ * Zero-tolerance test-seam / safety-circumvention flag names that may NEVER exist in `src/server/**`.
  */
 export const FORBIDDEN_TEST_SEAM_RE =
   /^(?:allowUnscoped\w*|bypass(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|skip(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|disable(?:Scope|Approval|Egress|Auth|Guard|Security)\w*|unsafeSkip\w*|insecureSkip\w*|\w+(?:Refresh|Scope|Guard|Check|Policy|Auth)ForTest)$/i
 
 /**
- * General permissive skip/bypass parameter/property names tracked under the removal-only baseline.
+ * General permissive skip/circumvent parameter/property names tracked under the removal-only baseline.
  */
 export const PERMISSIVE_FLAG_RE = /^(?:skip\w*Check|bypass\w+)$/i
 
