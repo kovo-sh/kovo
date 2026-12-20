@@ -158,7 +158,7 @@ describe('seam A: nested REST create resourceId (non-regression on the C-ANCHOR-
     const g = buildOracleFactGraph([setup, i.probeExchange])
     const mf = g.exchangesById.get(oracleFactId(setup))!
     const pf = g.exchangesById.get(oracleFactId(i.probeExchange))!
-    assert.equal(createdObjectIdForProbe(mf, i.probeExchange, pf, CANARY, g.exchanges, true), '8')
+    assert.equal(createdObjectIdForProbe(mf, i.probeExchange, pf, CANARY, g.exchanges), '8')
     // Parent foreign keys are never candidates; the generic key needs the owner readback witness.
     assert.equal(createdObjectIdForProbe(mf, i.probeExchange, pf, CANARY, g.exchanges), null)
   })

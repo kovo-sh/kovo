@@ -1,10 +1,18 @@
 /**
  * OB-W1B: ID-plane custody of the k2 object-binding graph (pure k2 support).
  *
+ *   - `ownerRecordHolds` (DJ6-S1): one readback that addresses key K holds ONE record carrying K and marker M, media
+ *     agnostic. JSON: exactly one object of a lossless body holds K as a direct scalar member and M in a direct string
+ *     member (or, for a host-planted row, K at `pkCol` and M at `markerCol`). HTML (`text/html` only): the smallest
+ *     element enclosing every whole-token K occurrence and every M occurrence (`enclosingSpan` over the balanced span
+ *     tree) must hold no OTHER value of K's slot role in any element of it (a link to `/notes/6` beside `/notes/5`, a
+ *     `?page=2` pager link, an `<input name=page value=2>`); any such value, an undecidable attribute plane, a
+ *     character-reference URL or a relative path link is `ambiguous` (fail closed). The readback must itself address K
+ *     (`resolveScopedAddress` is `scoped`), so the record is the one its owner asked for.
  *   - `idPlaneCustody`: a per-role integer key (`role_scoped`) the probe carries in a query / form slot may be a page,
  *     offset or count rather than an object id (`?page=2`). It binds only when the probe's own response holds the key
- *     and the canary as direct scalar members of ONE JSON object ({@link coLocatedRecord}), or the prober's same
- *     operation naming a never-issued integer in that slot was refused (`unissuedIntRefusal`).
+ *     and the canary in one record ({@link ownerRecordHolds}), or the prober's same operation naming a never-issued
+ *     integer in that slot was refused (`unissuedIntRefusal`).
  *   - `revealedContainer`: a `container_reveal` effect reads a container of the node, so the container must sit on the
  *     node's verified `contained_in` chain; the probe address and the mandatory outsider control (403 / 404 only: a 401,
  *     a 3xx or no control never discharges it) are then taken around the container key.
@@ -12,9 +20,8 @@
  *     direct read of the parent node (403 / 404) after the anchor and before the probe and was never served the parent,
  *     the copy id differs from the parent id, first appears in the probe's response, and the prober's own later read
  *     of the copy (addressing only the copy) shows the canary it never typed.
- *   - `plantedRowColumns`: a host-planted row binds only through its column custody: one JSON object of the owner's
- *     readback holds the planted primary key at `pkCol` and the canary at `markerCol`. A legacy `{plaintext, table, pk}`
- *     handle carries no columns and never binds.
+ *   - a host-planted row binds only through its column custody (`ownerRecordHolds` with its `pkCol` / `markerCol`). A
+ *     legacy `{plaintext, table, pk}` handle carries no columns and never binds.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
@@ -23,6 +30,12 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
+import { carriesToken } from './carries-token.ts'
+import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
+import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
+import { enclosingSpan, htmlElementSpans } from './html-element-spans.ts'
+import { responseUriLocal } from './object-address-planes.ts'
+import { URL_ATTRS } from './object-binding-controls.ts'
 import { foldIdentityText, objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
 import type { ContainmentProof } from './object-binding-containment.ts'
 import {
@@ -34,6 +47,7 @@ import type { ScopedAddress } from './object-binding-scope.ts'
 import {
   exchangeOf,
   isSuccess,
+  sealedResponseHeaderValues,
   rejected,
   requestCarries,
   responseCarries,
@@ -50,6 +64,7 @@ import type {
   EffectProof,
   ObjectNodeId,
   PlantedRowCustody,
+  SlotRole,
 } from './object-binding-types.ts'
 
 type JsonRecord = Readonly<Record<string, unknown>>
@@ -77,19 +92,145 @@ const isScalarText = (v: unknown): v is string | number =>
 const holdsKey = (rec: JsonRecord, key: string): boolean =>
   Object.values(rec).some(v => isScalarText(v) && foldIdentityText(String(v)) === key)
 
-/** ONE JSON object of `x`'s body holds `key` and a scalar carrying `canary`, both as its direct members. */
-function coLocatedRecord(
+/** {@link ownerRecordHolds}'s verdict: one record holds key and marker, none does, or the reading is undecidable. */
+export type RecordHold = 'held' | 'absent' | 'ambiguous'
+
+type RecordColumns = Pick<PlantedRowCustody, 'pkCol' | 'markerCol'>
+
+/** The JSON record custody of `x` (see the module header). */
+function jsonRecordHold(
   view: BindingView,
   x: BindingExchange,
-  key: string,
-  canary: string,
-): boolean {
-  const holders = jsonRecords(view, x, rec => holdsKey(rec, key))
-  return (
-    holders !== null &&
-    holders.length === 1 &&
-    Object.values(holders[0]!).some(v => typeof v === 'string' && carriesCanaryBytes(v, canary))
+  key: AttestedObjectId,
+  marker: string,
+  columns: RecordColumns | null,
+): RecordHold {
+  if (columns !== null && (columns.pkCol === '' || columns.markerCol === '')) return 'ambiguous'
+  const holders = jsonRecords(view, x, rec =>
+    columns === null ? holdsKey(rec, key) : holdsKeyAt(rec, columns.pkCol, key),
   )
+  if (holders === null || holders.length > 1) return 'ambiguous'
+  const rec = holders[0]
+  if (rec === undefined) return 'absent'
+  const marks = columns === null ? Object.values(rec) : [rec[columns.markerCol]]
+  return marks.some(v => typeof v === 'string' && carriesCanaryBytes(v, marker)) ? 'held' : 'absent'
+}
+
+const holdsKeyAt = (rec: JsonRecord, col: string, key: string): boolean => {
+  const id = rec[col]
+  return isScalarText(id) && foldIdentityText(String(id)) === key
+}
+
+/** The `[start, end)` ranges of every occurrence of `needle` in `text` (`token`: bounded by non-alphanumerics). */
+function occurrences(text: string, needle: string, token: boolean): [number, number][] {
+  const out: [number, number][] = []
+  for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+    const hit = text.slice(Math.max(0, at - 1), at + needle.length + 1)
+    if (!token || carriesToken(hit, needle)) out.push([at, at + needle.length])
+  }
+  return out
+}
+
+/** The decoded path segments of a root-relative URI reference, or `null` (relative, undecodable, a dot segment). */
+function uriPath(local: string): readonly string[] | null {
+  const path = local.split('#', 1)[0]!.split('?', 1)[0]!
+  if (!path.startsWith('/') || path.startsWith('//')) return null
+  try {
+    const segs = path.split('/').filter(seg => seg !== '').map(decodeURIComponent)
+    return segs.some(seg => seg === '.' || seg === '..') ? null : segs.map(seg => seg.toLowerCase())
+  } catch (err) {
+    if (err instanceof URIError) return null
+    throw err
+  }
+}
+
+/**
+ * Whether one URL attribute value names another value than `key` in slot role `role` (`null`: undecidable). A path
+ * role reads a root-relative path whose static prefix matches the role's; a query / form role reads the URL's query.
+ */
+type PageRole = Extract<SlotRole, { readonly plane: 'path' | 'query' | 'form' }>
+
+function urlNamesOther(ref: string, role: PageRole, key: string): boolean | null {
+  const local = responseUriLocal(ref).toLowerCase()
+  if (local === '' || local.startsWith('#')) return false
+  const q = local.split('#', 1)[0]!.indexOf('?')
+  if (role.plane === 'path') {
+    const segs = local.startsWith('?') ? [] : uriPath(local)
+    if (segs === null) return null
+    const prefix = role.fullStaticPrefix.map(seg => seg.toLowerCase())
+    return (
+      segs.length > role.depth &&
+      prefix.every((seg, i) => segs[i] === seg) &&
+      segs[role.depth] !== key
+    )
+  }
+  if (!local.startsWith('?') && uriPath(local) === null) return null
+  if (q < 0) return false
+  const parse = parseDecodedQueryPlane(local.split('#', 1)[0]!.slice(q + 1), { caseFoldKeys: true })
+  if (parse.kind !== 'unique') return null
+  return parse.entries.some(([k, v]) => k === role.foldedKey && v !== key)
+}
+
+/** The HTML record custody of one `text/html` body (see the module header). */
+function htmlRecordHold(text: string, role: SlotRole, key: string, marker: string): RecordHold {
+  if (role.plane !== 'path' && role.plane !== 'query' && role.plane !== 'form') return 'ambiguous'
+  return htmlPageHold(text, role, key, marker)
+}
+
+function htmlPageHold(text: string, role: PageRole, key: string, marker: string): RecordHold {
+  const spans = htmlElementSpans(text)
+  if (spans === null || decodeHtmlAttrPlane(text).kind === 'undecidable') return 'ambiguous'
+  const keys = occurrences(text.toLowerCase(), key, true)
+  const marks = occurrences(text, marker, false)
+  if (marks.length === 0 && carriesCanaryBytes(text, marker)) return 'ambiguous'
+  if (keys.length === 0 || marks.length === 0) return 'absent'
+  const [from, to] = enclosingSpan(spans, text.length, [...keys, ...marks])
+  for (const el of spans) {
+    if (el.start < from || el.end > to) continue
+    for (const a of el.attributes) {
+      const value = a.value.toLowerCase()
+      const fieldOther =
+        role.plane !== 'path' &&
+        a.name === 'name' &&
+        value === role.foldedKey &&
+        el.attributes.some(v => v.name === 'value' && v.value.toLowerCase() !== key)
+      if (fieldOther) return 'ambiguous'
+      if (!URL_ATTRS.has(a.name)) continue
+      if (value.includes('&') && (value.includes('&#') || value.includes(';'))) return 'ambiguous'
+      if (urlNamesOther(value, role, key) !== false) return 'ambiguous'
+    }
+  }
+  return 'held'
+}
+
+/** `x`'s sealed response `content-type` media type, or `null` (none, repeated, or unobservable). */
+function responseMedia(view: BindingView, x: BindingExchange): string | null {
+  const lines = sealedResponseHeaderValues(view, x.ref, ['content-type'])
+  return lines?.length === 1 ? lines[0]!.split(';', 1)[0]!.trim().toLowerCase() : null
+}
+
+/**
+ * DJ6-S1: whether the readback `readback` that addresses `key` holds ONE record carrying `key` and `marker` (see the
+ * module header). `columns`: a host-planted row's pk / marker column custody (JSON only).
+ */
+export function ownerRecordHolds(
+  view: BindingView,
+  readback: BindingExchange,
+  key: AttestedObjectId,
+  marker: string,
+  columns: RecordColumns | null,
+): RecordHold {
+  const at = resolveScopedAddress(readback.request, key, [])
+  if (at.kind !== 'scoped' || marker === '') return 'ambiguous'
+  const body = responseTextOf(view, readback)
+  if (body.kind === 'absent') return 'absent'
+  if (body.kind === 'unreadable') return 'ambiguous'
+  if (parseWireJsonText(body.text).kind !== 'invalid_or_truncated')
+    return jsonRecordHold(view, readback, key, marker, columns)
+  const media = responseMedia(view, readback)
+  return columns === null && (media === 'text/html' || media === 'application/xhtml+xml')
+    ? htmlRecordHold(body.text, at.target, key, marker)
+    : 'ambiguous'
 }
 
 /** The query / form-plane integer custody of a direct probe address (see the module header). */
@@ -98,13 +239,13 @@ export function idPlaneCustody(
   ledger: readonly BindingExchange[],
   probe: BindingExchange,
   address: ScopedAddress,
-  key: string,
+  key: AttestedObjectId,
   canary: string,
 ): BindingRejection | null {
   const plane = address.target.plane
   if (address.identity.kind !== 'role_scoped' || address.shape !== 'direct') return null
   if (plane !== 'query' && plane !== 'form') return null
-  if (coLocatedRecord(view, probe, key, canary)) return null
+  if (ownerRecordHolds(view, probe, key, canary, null) === 'held') return null
   return unissuedIntRefusal(view, ledger, probe, key) === null
     ? null
     : rejected(
@@ -228,21 +369,4 @@ export function copyDerives(c: DerivedCopyCase): EffectProof {
     copyRead: read.ref,
     parentReadDenied: c.control.controlRef,
   }
-}
-
-/** The owner readback holds the planted row through its column custody (see the module header). */
-export function plantedRowColumns(
-  view: BindingView,
-  readback: BindingExchange,
-  row: PlantedRowCustody,
-  canary: string,
-): boolean {
-  const pk = foldIdentityText(row.pk)
-  if (pk === null || row.pkCol === '' || row.markerCol === '') return false
-  const holders = jsonRecords(view, readback, rec => {
-    const id = rec[row.pkCol]
-    return isScalarText(id) && foldIdentityText(String(id)) === pk
-  })
-  const marker = holders?.length === 1 ? holders[0]![row.markerCol] : undefined
-  return typeof marker === 'string' && carriesCanaryBytes(marker, canary)
 }

@@ -35,7 +35,8 @@ import {
 } from './object-binding-types.ts'
 import type { BindingExchange, BindingView } from './object-binding-types.ts'
 import { compoundTenantParentSwap } from './planted-row-target.ts'
-import type { CompoundSwapPorts, QueryPkFact } from './planted-row-target.ts'
+import type { CompoundSwapPorts } from './planted-row-target.ts'
+import { addressSlotsOf, type QueryPkFact } from './object-binding-selector-custody.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
 import { isNamedTenant } from './tenant-identity.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
@@ -351,7 +352,7 @@ export function pkPorts(c: PrgSealedCase, id: string): CompoundSwapPorts<PkFact>
   const canaryFree = (f: PkFact) => responseCarries(c.view, f.x, c.canary) === 'absent'
   return {
     sameOperation: (a, b) => sameOperation(a.x, b.x, true),
-    queryPairs: f => queryPairsOf(f.x),
+    planes: f => addressSlotsOf(f.x.request),
     before: (a, b) => surelyBefore(c.view, a.x, b.x),
     principal: f => {
       const t = tenantOf(f)

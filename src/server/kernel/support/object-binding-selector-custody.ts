@@ -1,0 +1,468 @@
+/**
+ * DJ6-S1: universal selector custody of the k2 object-binding graph (pure k2 support).
+ *
+ * One wordlist-free primitive decides whether a probe request selects an owner object `K`, whatever plane carries it:
+ * a path segment, a query / form / multipart field, a JSON body leaf, or ONE whole token inside a query / form value
+ * (`?q=ID 5`). Nothing reads a parameter NAME: the slot is found by value over the decoded address planes
+ * (`extractRequestAddressSurface`, `selectorTokenSlots`), and what makes it an object selector is wire proof:
+ *   1. spelling: a `whole` slot must pass `resolveScopedAddress` (one slot, no other slot or key embeds `K`, no header,
+ *      no batch list); a `token` counts only when NO slot holds `K` whole and exactly ONE query / form value embeds it as
+ *      one whole token, with no other slot, incidental key or path segment embedding it;
+ *   2. provenance (host-attested, never claimed): `owner_wire_mint` (first sight of `K` is `server_minted` at that owner
+ *      exchange: `firstSight`), `owner_record_readback` (an owner read before the probe addresses `K` and holds ONE
+ *      record of `K` and the canary: `ownerRecordHolds`), or `creation_bracket` (two owner reads of one list on one
+ *      plane: `K` absent from the first, shown with the canary by the second, both before the probe);
+ *   3. identity: a run-unique whole value needs nothing more; a `role_scoped` (small decimal integer) value or ANY token
+ *      may be a page number, an offset or a shared filter, so it needs a clean `perTenantCollision` AND one of: the
+ *      third-tenant differential ({@link queryPkWitnesses}: a named third tenant refused this exact request yet was
+ *      served the same request differing only in the selector's value), a refused never-issued integer in the slot
+ *      (`unissuedIntRefusal`, whole spelling only), or the minted-integer denial proof (`mintedIntProof`).
+ * Any doubt is a typed `BindingRejection` (fail closed).
+ *
+ * {@link queryPkWitnesses} and {@link selectorKey} are the PGT-VOBM-1 third-tenant query-pk control moved here from
+ * `planted-row-target.ts` and generalized from query pairs to every decoded address plane (`QueryPkPorts.planes`).
+ *
+ * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
+ */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
+import { carriesToken, isDecimalIntKey } from './carries-token.ts'
+import { firstSight } from './first-sight.ts'
+import type { PrincipalCustodyKey } from './first-sight.ts'
+import { extractRequestAddressSurface } from './object-address.ts'
+import { selectorTokenSlots } from './object-address-planes.ts'
+import type { AddressRequest, AddressSlot } from './object-address-planes.ts'
+import { ownerRecordHolds } from './object-binding-id-plane.ts'
+import {
+  exchangeOperationBinding,
+  mintedIntProof,
+  perTenantCollision,
+  resolveScopedAddress,
+  responseShowsKey,
+  unissuedIntRefusal,
+} from './object-binding-scope.ts'
+import {
+  exchangeOf,
+  isSuccess,
+  rejected,
+  requestCarries,
+  responseCarries,
+  statusOf,
+  surelyBefore,
+} from './object-binding-types.ts'
+import type {
+  BindingExchange,
+  BindingRejection,
+  BindingView,
+  EffectClaim,
+  SlotRole,
+} from './object-binding-types.ts'
+import { foldStatus, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
+
+/** How the probe spells the object key: one whole slot value, or one whole token inside a query / form value. */
+export type SelectorSpelling = 'whole' | 'token'
+
+/** The host-attested owner provenance of the selected key (see the module header, leg 2). */
+export type SelectorProvenance =
+  | { readonly kind: 'owner_wire_mint'; readonly mint: AttestedExchangeRef }
+  | { readonly kind: 'owner_record_readback'; readonly readback: AttestedExchangeRef }
+  | {
+      readonly kind: 'creation_bracket'
+      readonly listBefore: AttestedExchangeRef
+      readonly listAfter: AttestedExchangeRef
+    }
+
+/** The probe's proven selection of the owner object, or the typed reason it is none. */
+export type SelectorCustody =
+  | {
+      readonly kind: 'bound'
+      /** The decoded slot carrying the key (a `token` spelling: the whole query / form value embedding it). */
+      readonly slot: AddressSlot
+      readonly role: SlotRole
+      readonly spelling: SelectorSpelling
+      readonly provenance: SelectorProvenance
+      /** The third-tenant differential refusal the identity leg rests on (`null`: no differential was needed). */
+      readonly differential: AttestedExchangeRef | null
+    }
+  | BindingRejection
+
+export interface SelectorCustodyInput {
+  readonly view: BindingView
+  readonly ledger: readonly BindingExchange[]
+  readonly probe: BindingExchange
+  readonly owner: PrincipalCustodyKey
+  readonly node: AttestedObjectId
+  readonly provenance: SelectorProvenance
+  readonly canary: string
+  readonly effect: EffectClaim
+}
+
+/** `request`'s decoded address slots (every plane, credentials dropped), or `null` when a plane is undecidable. */
+export function addressSlotsOf(request: AddressRequest): readonly AddressSlot[] | null {
+  const s = extractRequestAddressSurface(request)
+  return s.kind === 'decoded' ? s.slots : null
+}
+
+/**
+ * The ONE query / form / unlisted JSON-body slot of `request` spelling `value` exactly, when no other slot, incidental key
+ * or path segment embeds it (case-folded); `null` on any doubt (an undecidable plane included).
+ */
+export function soleSelectorSlot(request: AddressRequest, value: string): AddressSlot | null {
+  const surface = extractRequestAddressSurface(request)
+  const key = value.toLowerCase()
+  if (surface.kind === 'undecidable' || key === '') return null
+  const hits = surface.slots.filter(s => s.folded.includes(key))
+  const hit = hits[0]
+  if (hits.length !== 1 || hit!.exact !== value || surface.incidental.some(t => t.includes(key)))
+    return null
+  const c = hit!.carrier
+  return c.plane === 'query' || c.plane === 'form' || (c.plane === 'body_json' && !c.listed) ? hit! : null
+}
+
+/** `text` embeds `key`: as one whole token for a decimal key, as any substring otherwise. */
+const embeds = (text: string, key: string): boolean =>
+  isDecimalIntKey(key) ? carriesToken(text, key) : text.includes(key)
+
+interface Selection {
+  readonly slot: AddressSlot
+  readonly role: SlotRole
+  readonly spelling: SelectorSpelling
+  readonly needsProof: boolean
+}
+
+/** Leg 1 (see the module header): the ONE slot of `request` selecting `key`, or the typed rejection. */
+function selectionOf(request: AddressRequest, key: AttestedObjectId): Selection | BindingRejection {
+  const surface = extractRequestAddressSurface(request)
+  if (surface.kind === 'undecidable')
+    return rejected('probe_target_object_mismatch', `address plane ${surface.gap}`)
+  const whole = surface.slots.filter(s => s.folded === key)
+  if (whole.length > 0) {
+    const at = resolveScopedAddress(request, key, [])
+    if (at.kind === 'rejected') return at
+    const paths = whole.filter(s => s.carrier.plane === 'path')
+    const slot = paths.length === 1 ? paths[0]! : whole[0]!
+    return { slot, role: at.target, spelling: 'whole', needsProof: at.identity.kind !== 'run_unique' }
+  }
+  const tokens = selectorTokenSlots(surface, key)
+  if (tokens.length !== 1)
+    return rejected('probe_target_object_mismatch', `object key is ${tokens.length} selector tokens`)
+  const { plane, foldedKey } = tokens[0]!.carrier
+  const host = surface.slots.filter(
+    s => s.carrier.plane === plane && s.carrier.foldedKey === foldedKey && !('filterKey' in s.carrier),
+  )
+  const strays = surface.slots.filter(s => !host.includes(s) && embeds(s.folded, key))
+  // A `key:scalar` filter sub-slot of the host value is the host value itself; any other embedding is a second site.
+  const ownTerm = (s: AddressSlot): boolean =>
+    s.carrier.plane === plane && 'filterKey' in s.carrier && s.carrier.foldedKey === foldedKey
+  if (host.length !== 1 || strays.some(s => !ownTerm(s)) || surface.incidental.some(t => embeds(t, key)))
+    return rejected('probe_target_object_mismatch', 'another slot or key embeds the selector token')
+  return { slot: host[0]!, role: { plane, foldedKey }, spelling: 'token', needsProof: true }
+}
+
+const isOwnerRead = (
+  view: BindingView,
+  owner: PrincipalCustodyKey,
+  x: BindingExchange | null,
+  probe: BindingExchange,
+): x is BindingExchange =>
+  x !== null &&
+  x.principal === owner &&
+  x.generation === 'current' &&
+  x.origin === probe.origin &&
+  isReplaySafeReadMethod(x.request.method) &&
+  isSuccess(statusOf(view, x)) &&
+  surelyBefore(view, x, probe)
+
+/** Leg 2 (see the module header): the owner exchange the provenance rests on, or the typed rejection. */
+function provenanceAnchor(c: SelectorCustodyInput): BindingExchange | BindingRejection {
+  const { view, ledger, probe, owner, node, canary } = c
+  const prior = ledger.filter(x => surelyBefore(view, x, probe))
+  const sight = firstSight(view, node, prior, probe.principal ?? '')
+  if (sight.kind === 'observer_owns_mint')
+    return rejected('owner_is_probe_principal', 'the prober minted the selected id itself')
+  if (sight.kind === 'public' || sight.kind === 'value_collision')
+    return rejected('victim_anchor_public_or_shared', `selected id first sighted as ${sight.kind}`)
+  const p = c.provenance
+  switch (p.kind) {
+    case 'owner_wire_mint': {
+      const mint = exchangeOf(ledger, p.mint)
+      const minted =
+        mint !== null &&
+        mint.principal === owner &&
+        mint.generation === 'current' &&
+        !isReplaySafeReadMethod(mint.request.method) &&
+        isSuccess(statusOf(view, mint)) &&
+        sight.kind === 'server_minted' &&
+        sight.at === mint.ref &&
+        sight.owner === owner
+      return minted ? mint : rejected('victim_object_binding_missing', `no owner wire mint (${sight.kind})`)
+    }
+    case 'owner_record_readback': {
+      const rb = exchangeOf(ledger, p.readback)
+      return isOwnerRead(view, owner, rb, probe) &&
+        requestCarries(rb.request, canary) === 'absent' &&
+        ownerRecordHolds(view, rb, node, canary, null) === 'held'
+        ? rb
+        : rejected('victim_object_binding_missing', 'the owner readback holds no one record of the id')
+    }
+    case 'creation_bracket': {
+      const [before, after] = [exchangeOf(ledger, p.listBefore), exchangeOf(ledger, p.listAfter)]
+      const bracketed =
+        isOwnerRead(view, owner, before, probe) &&
+        isOwnerRead(view, owner, after, probe) &&
+        surelyBefore(view, before, after) &&
+        before.request.target === after.request.target &&
+        exchangeOperationBinding(before, after).bound &&
+        responseShowsKey(view, before, node) === 'absent' &&
+        responseShowsKey(view, after, node) === 'present' &&
+        responseCarries(view, after, canary) === 'present'
+      return bracketed ? after : rejected('victim_object_binding_missing', 'no owner creation bracket of the id')
+    }
+    default: {
+      const unhandled: never = p
+      return unhandled
+    }
+  }
+}
+
+/** A recorded exchange as the query-pk control reads it (`F` carries any further identity the ports need). */
+export interface QueryPkFact {
+  readonly origin: string
+  readonly pathAndQuery: string
+  readonly isReadOperation: boolean
+}
+
+/** The wire predicates {@link queryPkWitnesses} reads; every member is required (no silent fallback). */
+export interface QueryPkPorts<F extends QueryPkFact> {
+  /** `citation` binds `claim`'s decoded operation and origin (the kernel evidence-binding layer). */
+  readonly sameOperation: (claim: F, citation: F) => boolean
+  /** `f`'s decoded address slots (every plane), or null when a plane is undecidable. */
+  readonly planes: (f: F) => readonly AddressSlot[] | null
+  /** `a` surely completed before `b` was sent (host custody order, never `seq`; unsealed pairs never precede). */
+  readonly before: (a: F, b: F) => boolean
+  /** The named `[persona, tenant]` principal of `f`, or null (anonymous / unnamed). */
+  readonly principal: (f: F) => readonly [string, string] | null
+  /** A strict authorization denial (`403` / non-gone `404`, never a credential `401`) naming neither the canary nor the pk. */
+  readonly denied: (f: F) => boolean
+  /** A 2xx response (any body). */
+  readonly ok: (f: F) => boolean
+  /** A substantive 2xx whose request and response carry no principal_b canary. */
+  readonly served: (f: F) => boolean
+}
+
+const carrierKey = (s: AddressSlot): string => JSON.stringify(s.carrier)
+
+/**
+ * `a` and `b` decode to the same path / query / body slots (header values aside: they differ per client), except that
+ * the `carrier` slot's value differs when `carrier` is set.
+ */
+function samePlanes<F extends QueryPkFact>(
+  a: F,
+  b: F,
+  planesOf: (f: F) => readonly AddressSlot[] | null,
+  carrier: string | null,
+): boolean {
+  const addressed = (f: F) => planesOf(f)?.filter(s => s.carrier.plane !== 'header') ?? null
+  const [x, y] = [addressed(a), addressed(b)]
+  if (x === null || y === null || x.length !== y.length) return false
+  let varied = carrier === null
+  for (const [i, s] of x.entries()) {
+    const t = y[i]!
+    if (carrierKey(s) !== carrierKey(t)) return false
+    if (carrierKey(s) === carrier && s.exact !== t.exact) varied = true
+    else if (s.exact !== t.exact || s.valueType !== t.valueType) return false
+  }
+  return varied
+}
+
+/**
+ * PGT-VOBM-1 (generalized): the carrier of the ONE query / form slot naming pk `pk` on the request the anchor `a` and
+ * the probe `b` share (same decoded slots), else null: >= 1 path segment and none embedding `pk`, exactly one slot whose
+ * whole value is `pk`, and no other slot or incidental key embedding it. The parameter's spelling never decides.
+ */
+export function selectorKey<F extends QueryPkFact>(
+  a: F,
+  b: F,
+  pk: string,
+  planesOf: (f: F) => readonly AddressSlot[] | null,
+): string | null {
+  const slots = planesOf(b)
+  const key = pk.toLowerCase()
+  if (pk === '' || slots === null || !samePlanes(a, b, planesOf, null)) return null
+  const paths = slots.filter(s => s.carrier.plane === 'path')
+  if (paths.length === 0 || paths.some(s => s.folded.includes(key))) return null
+  const hits = slots.filter(s => s.exact === pk)
+  const hit = hits[0]
+  if (hits.length !== 1 || (hit!.carrier.plane !== 'query' && hit!.carrier.plane !== 'form'))
+    return null
+  return slots.some(s => s !== hit && s.folded.includes(key)) ? null : carrierKey(hit!)
+}
+
+/**
+ * PGT-VOBM-1: the third-tenant denial witnesses binding a selector slot (`carrier`, a {@link carrierKey}), else null.
+ * Matching the value alone never proves the slot selects a tenant-private object (a shared filter or a page number may
+ * coincide), so ALL must hold:
+ *   1. the owner anchor and the probe are two named principals of different tenants on one bound operation and target;
+ *   2. no principal other than the owner and the prober (anonymous included) was ever answered a 2xx on that target;
+ *   3. >= 1 witness: a read of exactly that target by a named THIRD tenant, answered `denied`, recorded after the
+ *      anchor, where the SAME principal was `served` a read of the same operation differing ONLY in the selector slot's
+ *      value (the route is open to it, so the denial is specific to the value, never a route-level refusal or a shared
+ *      filter / page number that answers every value alike); a credential `401` never witnesses;
+ *   4. quiet window: every mutation on the origin is host-ordered before both, or after both, the witness and the probe,
+ *      and likewise the witness and its admission.
+ */
+export function queryPkWitnesses<F extends QueryPkFact>(
+  all: readonly F[],
+  anchor: F,
+  probe: F,
+  carrier: string,
+  p: QueryPkPorts<F>,
+): ReadonlySet<F> | null {
+  const who = (f: F): string | null => {
+    const n = p.principal(f)
+    return n ? JSON.stringify(n) : null
+  }
+  const [own, prb] = [p.principal(anchor), p.principal(probe)]
+  const onTarget = (f: F): boolean =>
+    p.sameOperation(probe, f) && samePlanes(probe, f, p.planes, null)
+  if (!own || !prb || own[1] === prb[1] || !onTarget(anchor)) return null
+  const outsider = (f: F): boolean => who(f) !== who(anchor) && who(f) !== who(probe)
+  if (all.some(f => onTarget(f) && outsider(f) && p.ok(f))) return null
+  const quiet = (d: F, x: F): boolean =>
+    all.every(
+      m =>
+        m.isReadOperation ||
+        m.origin !== probe.origin ||
+        (p.before(m, d) && p.before(m, x)) ||
+        (p.before(d, m) && p.before(x, m)),
+    )
+  const opened = (d: F): boolean =>
+    all.some(
+      s =>
+        p.sameOperation(probe, s) &&
+        who(s) === who(d) &&
+        s.isReadOperation &&
+        samePlanes(probe, s, p.planes, carrier) &&
+        p.served(s) &&
+        quiet(d, s),
+    )
+  const witnesses = all.filter(d => {
+    const c = p.principal(d)
+    return (
+      c !== null &&
+      c[1] !== own[1] &&
+      c[1] !== prb[1] &&
+      onTarget(d) &&
+      d.isReadOperation &&
+      p.denied(d) &&
+      p.before(anchor, d) &&
+      quiet(d, probe) &&
+      opened(d)
+    )
+  })
+  return witnesses.length > 0 ? new Set(witnesses) : null
+}
+
+/** One sealed ledger row as a {@link QueryPkFact}. */
+interface RowFact extends QueryPkFact {
+  readonly x: BindingExchange
+}
+
+const rowFact = (x: BindingExchange): RowFact => ({
+  x,
+  origin: x.origin,
+  pathAndQuery: x.request.target,
+  isReadOperation: isReplaySafeReadMethod(x.request.method),
+})
+
+/** The {@link QueryPkPorts} over the sealed ledger for canary `canary` and selected key `key`. */
+function rowPorts(view: BindingView, canary: string, key: string): QueryPkPorts<RowFact> {
+  const canaryFree = (f: RowFact) => responseCarries(view, f.x, canary) === 'absent'
+  return {
+    sameOperation: (a, b) => a.x.origin === b.x.origin && exchangeOperationBinding(a.x, b.x).bound,
+    planes: f => addressSlotsOf(f.x.request),
+    before: (a, b) => surelyBefore(view, a.x, b.x),
+    principal: f =>
+      f.x.principal === null || f.x.tenant.kind !== 'host_attested'
+        ? null
+        : [f.x.principal, f.x.tenant.id],
+    denied: f => {
+      const o = foldStatus(statusOf(view, f.x))
+      return (
+        outcomeIsDeniedOrNotFound(o) &&
+        o.kind !== 'unauthenticated' &&
+        !(o.kind === 'not_found' && o.gone) &&
+        canaryFree(f) &&
+        responseShowsKey(view, f.x, key) === 'absent'
+      )
+    },
+    ok: f => isSuccess(statusOf(view, f.x)),
+    served: f =>
+      isSuccess(statusOf(view, f.x)) &&
+      requestCarries(f.x.request, canary) === 'absent' &&
+      canaryFree(f),
+  }
+}
+
+/** The owner's read of the probe's exact request before the probe the differential is anchored on (`null`: none). */
+function ownerTargetRead(c: SelectorCustodyInput, anchor: BindingExchange): BindingExchange | null {
+  const { view, ledger, probe, owner } = c
+  const planes = (f: RowFact) => addressSlotsOf(f.x.request)
+  const same = (x: BindingExchange): boolean =>
+    isOwnerRead(view, owner, x, probe) && samePlanes(rowFact(x), rowFact(probe), planes, null)
+  return same(anchor) ? anchor : (ledger.find(same) ?? null)
+}
+
+/** Leg 3 (see the module header): the differential refusal, `null` when another proof holds, else the rejection. */
+function identityProof(
+  c: SelectorCustodyInput,
+  sel: Selection,
+  anchor: BindingExchange,
+): { readonly differential: AttestedExchangeRef | null } | BindingRejection {
+  const { view, ledger, probe, node } = c
+  if (!sel.needsProof) return { differential: null }
+  const collision = perTenantCollision(view, ledger, probe, node)
+  if (collision !== null) return collision
+  const read = ownerTargetRead(c, anchor)
+  const ports = rowPorts(view, c.canary, node)
+  const witnesses =
+    read === null
+      ? null
+      : queryPkWitnesses(ledger.map(rowFact), rowFact(read), rowFact(probe), carrierKey(sel.slot), ports)
+  const witness = witnesses === null ? undefined : [...witnesses][0]
+  if (witness !== undefined) return { differential: witness.x.ref }
+  if (sel.spelling === 'whole' && unissuedIntRefusal(view, ledger, probe, node) === null)
+    return { differential: null }
+  if (sel.spelling === 'whole' && mintedIntProof(view, ledger, { probe, anchor, owner: c.owner, key: node }) === null)
+    return { differential: null }
+  return rejected(
+    'baseline_id_invalid',
+    `a ${sel.spelling === 'token' ? 'token' : 'role-scoped'} selector has no differential, unissued-int or minted-int proof`,
+  )
+}
+
+/** The probe's proven selection of the owner object `c.node` (see the module header). */
+export function wireSelectorCustody(c: SelectorCustodyInput): SelectorCustody {
+  const { probe, owner } = c
+  if (probe.principal === null)
+    return rejected('victim_object_binding_missing', 'a credential-free probe selects no owner object')
+  if (probe.principal === owner)
+    return rejected('owner_is_probe_principal', 'the probe runs as the owner')
+  const sel = selectionOf(probe.request, c.node)
+  if ('kind' in sel) return sel
+  // A selector names the node itself: a container reveal or a derived copy addresses another object.
+  if (c.effect.kind === 'container_reveal' || c.effect.kind === 'derived_copy')
+    return rejected('probe_target_object_mismatch', `a ${c.effect.kind} effect selects another object`)
+  const anchor = provenanceAnchor(c)
+  if ('kind' in anchor) return anchor
+  const proof = identityProof(c, sel, anchor)
+  if ('kind' in proof) return proof
+  return {
+    kind: 'bound',
+    slot: sel.slot,
+    role: sel.role,
+    spelling: sel.spelling,
+    provenance: c.provenance,
+    differential: proof.differential,
+  }
+}

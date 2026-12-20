@@ -48,6 +48,20 @@ export type PrgRunInput = Pick<
   | 'transcript'
 >
 
+/** Every canary exchange a sealed run pools for host custody (setup, probe, readbacks, controls, anonymous replays). */
+export function runPool(input: PrgRunInput): readonly TenancyCanaryExchange[] {
+  const opt = (x: TenancyCanaryExchange | undefined) => (x === undefined ? [] : [x])
+  return [
+    ...opt(input.victimSetupExchange),
+    input.probeExchange,
+    ...opt(input.attackerBaselineExchange),
+    ...opt(input.beforeReadExchange),
+    ...opt(input.afterReadExchange),
+    ...(input.controlExchanges ?? []),
+    ...(input.anonExchanges ?? []),
+  ]
+}
+
 /** `f` as one sealed graph ledger row of view `v` (`null` = the seal refused it: unobservable). */
 function bindingExchange(
   v: EvidenceView,

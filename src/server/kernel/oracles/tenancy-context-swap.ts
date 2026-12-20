@@ -19,12 +19,8 @@ import {
   leafVisitor,
   walkJsonBounded,
 } from '../support/bounded-json-walk.ts'
-import {
-  type DecodedPair,
-  type UrlencodedPlusReading,
-  decodeUrlencodedPlane,
-} from '../support/decoded-request-plane.ts'
-import { hasAmbiguousQuerySyntax, wireJsonHasCaseCollision } from '../support/capability-lattice.ts'
+import { soleSelectorSlot } from '../support/object-binding-selector-custody.ts'
+import { sealedAddressRequest } from '../support/tenancy-wire-primitives.ts'
 import { observedBodyText, requestBodyObservation } from '../support/body-presence.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
 import {
@@ -354,102 +350,6 @@ function requestSends(
 }
 /** Percent-decoded segment without throwing (`URLSearchParams` keeps a malformed escape raw). */
 const pctDecoded = (s: string): string => new URLSearchParams(`x=${s}`).get('x') ?? s
-/** Decoded `&` pairs of `raw` under `plus`; null = unreadable (malformed escape, invalid UTF-8), `;` delimiter, bare/empty key, or PHP/bracket/dot ambiguity. */
-function planePairs(raw: string, plus: UrlencodedPlusReading): readonly DecodedPair[] | null {
-  if (raw.includes(';') || raw.split('&').some(part => part.indexOf('=') <= 0)) return null
-  const r = decodeUrlencodedPlane(raw, plus)
-  return r.kind === 'pairs' && !hasAmbiguousQuerySyntax(raw, r.pairs) ? r.pairs : null
-}
-/** Top-level decoded request fields of REST `pf` (query pairs, then body fields); null = any doubt (fail closed). */
-function decodedRequestFields(pf: FactExchange): (readonly [string, unknown])[] | null {
-  const pq = pf.pathAndQuery.split('#', 1)[0] ?? '',
-    qi = pq.indexOf('?'),
-    q = qi < 0 ? '' : pq.slice(qi + 1)
-  const out: (readonly [string, unknown])[] = []
-  if (q) {
-    const form = planePairs(q, 'form'),
-      lit = q.includes('+') ? planePairs(q, 'literal') : form
-    if (!form || JSON.stringify(form) !== JSON.stringify(lit)) return null
-    out.push(...form)
-  }
-  const view = sealFacts([pf]),
-    body = view && sealedRequestBody(view, pf)
-  if (!body) return null
-  if (body.text.trim()) {
-    const cts = Object.entries(pf.requestHeaders)
-      .filter(([k]) => k.trim().toLowerCase() === 'content-type')
-      .map(([, v]) => v.toLowerCase())
-    if (cts.length > 1) return null
-    const ct = cts[0] ?? ''
-    const wj = parseWireJsonText(body.text),
-      rec =
-        !ct.includes('x-www-form-urlencoded') &&
-        wj.kind === 'unique' &&
-        wj.exactNumerals.size === 0 &&
-        !wireJsonHasCaseCollision(body.text)
-          ? plainRec(wj.value)
-          : null
-    const c = body.text.trimStart().charAt(0)
-    const form =
-      (!ct || ct.includes('x-www-form-urlencoded')) &&
-      wj.kind === 'invalid_or_truncated' &&
-      wj.reason !== 'budget_exceeded' &&
-      c !== '{' &&
-      c !== '[' &&
-      c !== '"' &&
-      planePairs(body.text, 'form')
-    if (rec) out.push(...Object.entries(rec))
-    else if (form) out.push(...form)
-    else return null
-  }
-  const folded = out.map(([k]) => k.toLowerCase())
-  if (new Set(folded).size !== folded.length) return null
-  return hasAmbiguousQuerySyntax(
-    '',
-    out.map(([k]) => [k, ''] as const),
-  )
-    ? null
-    : out
-}
-/**
- * ORACLE-SHAPE-14: the key of the ONE decoded query pair or top-level REST JSON / form body field of the probe whose key
- * `idKey` admits and whose value spells `id` exactly, else null. Fail closed: a non-REST transport; a query conflict
- * ({@link hasQueryConflict}); an unreadable, `;`-delimited, bare/empty-key, PHP/bracket-ambiguous or `+`-ambiguous query;
- * an unobservable, duplicate-key, case-colliding, lossy-numeral, media-type-contradicting or cut body, or one that is neither
- * a JSON object nor urlencoded pairs; a case-folded / PHP / bracket key collision in or across planes; `id` spelled (veto
- * polarity) in any path segment, key or other leaf; a second `idKey` or generic object-id key at any depth.
- */
-export function planeCarriedIdKey(
-  probe: OracleExchangeLike,
-  pf: FactExchange,
-  id: string,
-  idKey: (k: string) => boolean,
-): string | null {
-  if (pf.transport !== 'rest' || !id || hasQueryConflict(probe)) return null
-  if (pathSegs(pf.pathAndQuery).some(s => vetoSpells(s, id) || vetoSpells(pctDecoded(s), id)))
-    return null
-  const fields = decodedRequestFields(pf)
-  const foreign = (v: unknown): boolean => {
-    let hit = false
-    const walk = walkJsonBounded(v, {
-      onLeaf: x => void (hit ||= typeof x !== 'boolean' && vetoSpells(x, id)),
-      onEntry: k => (
-        (hit ||= idKey(k) || isRecordIdKey(k) || vetoSpells(k, id)),
-        hit ? 'halt' : 'descend'
-      ),
-      skipObject: () => false,
-      onObjectEnd: () => undefined,
-    })
-    return hit || walk.kind === 'budget_exhausted'
-  }
-  const exact = (v: unknown): boolean =>
-    typeof v === 'string' ? v === id : Number.isSafeInteger(v) && String(v) === id
-  const hits =
-    fields?.filter(([k, v]) => idKey(k) || isRecordIdKey(k) || vetoSpells(k, id) || foreign(v)) ??
-    []
-  const [hit] = hits
-  return fields && hits.length === 1 && idKey(hit![0]) && exact(hit![1]) ? hit![0] : null
-}
 const plainRec = (n: unknown): Record<string, unknown> | null =>
   n && typeof n === 'object' && !Array.isArray(n) ? (n as Record<string, unknown>) : null
 /** Root-scalar object binding of a canary-ECHOING victim create `mint` (any server-minted key name, e.g. `{pk: 42, name: <canary>}`).
@@ -487,7 +387,7 @@ function structuralAnchorId(
     onRoute &&
     !(last !== '' && Object.values(root).some(x => spells(x, last))) &&
     segs.slice(n).every(s => PRG_STATIC_SEGMENT_RE.test(s))
-  const v = (byPlane && planeRootId(root, probe, probeFact)) || last
+  const v = (byPlane && planeRootId(view, root, probe, probeFact)) || last
   if (
     !root ||
     rpcEnvelope ||
@@ -514,7 +414,7 @@ function structuralAnchorId(
     !ownCanary(rb, v, canary, 0) ||
     (readback !== probeFact &&
       (!readback.isReadOperation ||
-        (v !== last && (!readbackEx || planeRootId(root, readbackEx, readback) !== v)) ||
+        (v !== last && (!readbackEx || planeRootId(view, root, readbackEx, readback) !== v)) ||
         !placedBefore(view, mint, readback) ||
         normStr(mint.actorPersona) !== normStr(readback.actorPersona) ||
         normStr(mint.tenant) !== normStr(readback.tenant) ||
@@ -523,16 +423,32 @@ function structuralAnchorId(
     return null
   return mintedOnFirstSight(view, mint, v, prior) ? v : null
 }
-/** The ONE root id scalar of `root` the probe carries under that same key in one decoded plane field ({@link planeCarriedIdKey}). */
+/**
+ * ORACLE-SHAPE-14 / DJ6-S1: the ONE root id scalar of `root` the probe carries as the whole value of its ONE selector slot
+ * ({@link soleSelectorSlot}: no other slot, key or path segment embeds it) under that same key: a query / form field or a
+ * top-level JSON body field. Fail closed (`''`): a non-REST transport, a query conflict ({@link hasQueryConflict}), an
+ * unsealed view, an undecidable plane.
+ */
 function planeRootId(
+  view: EvidenceView | null,
   root: Record<string, unknown>,
   probe: OracleExchangeLike,
   pf: FactExchange,
 ): string {
+  if (view === null || pf.transport !== 'rest' || hasQueryConflict(probe)) return ''
+  const request = sealedAddressRequest(view, pf)
   const ids = Object.entries(root).flatMap(([k, x]) => {
     const v = typeof x === 'string' || Number.isSafeInteger(x) ? String(x) : ''
-    const key = v && isRecordIdKey(k) ? planeCarriedIdKey(probe, pf, v, isRecordIdKey) : null
-    return key !== null && key.toLowerCase() === k.toLowerCase() ? [v] : []
+    const c = v && isRecordIdKey(k) ? soleSelectorSlot(request, v)?.carrier : undefined
+    const name =
+      c === undefined
+        ? null
+        : c.plane === 'body_json'
+          ? c.slotPath.toLowerCase()
+          : (c.plane === 'query' || c.plane === 'form') && !('filterKey' in c)
+            ? c.foldedKey
+            : null
+    return name === k.toLowerCase() ? [v] : []
   })
   return ids.length === 1 ? ids[0]! : ''
 }

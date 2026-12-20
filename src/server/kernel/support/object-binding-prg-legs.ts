@@ -48,7 +48,7 @@ import {
   requestNamesHandle,
   responseNamesHandle,
 } from './object-binding-controls.ts'
-import { queryPkKey, queryPkWitnesses } from './planted-row-target.ts'
+import { queryPkWitnesses, selectorKey } from './object-binding-selector-custody.ts'
 import {
   aliasAction,
   aliasRoute,
@@ -220,7 +220,7 @@ function thirdTenantQueryPk(c: PrgSealedCase, o: PrgCreated): BindingExchange | 
   const hit = o.reads.find(r => {
     const anchor = pkFact(r)
     const key = surelyBefore(c.view, r, c.probe)
-      ? queryPkKey(anchor, probe, o.id, ports.queryPairs)
+      ? selectorKey(anchor, probe, o.id, ports.planes)
       : null
     const witnesses = key === null ? null : queryPkWitnesses(ledger, anchor, probe, key, ports)
     return witnesses !== null && !foreignSighted(c, o.id, new Set([...witnesses].map(w => w.x)))

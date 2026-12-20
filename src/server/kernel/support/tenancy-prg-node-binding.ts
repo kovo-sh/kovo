@@ -10,9 +10,8 @@ import { objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
 import { prgObjectLeg, prgStartIds } from './object-binding-prg-legs.ts'
 import type { PrgArm } from './object-binding-prg-legs.ts'
 import type { BindingExchange } from './object-binding-types.ts'
-import { prgClaimOf, sealedRun } from './tenancy-sealed-run.ts'
+import { prgClaimOf, runPool, sealedRun } from './tenancy-sealed-run.ts'
 import type { PrgRunInput, TranscriptSealPort } from './tenancy-sealed-run.ts'
-import type { TenancyCanaryExchange } from './tenancy-types.ts'
 
 export type { PrgRunInput } from './tenancy-sealed-run.ts'
 
@@ -45,17 +44,7 @@ export function prgNodeBinding(
   mintKey: string,
   seal: TranscriptSealPort,
 ): PrgNodeBinding {
-  const opt = (x: TenancyCanaryExchange | undefined) => (x === undefined ? [] : [x])
-  const pending = [
-    ...opt(input.victimSetupExchange),
-    input.probeExchange,
-    ...opt(input.attackerBaselineExchange),
-    ...opt(input.beforeReadExchange),
-    ...opt(input.afterReadExchange),
-    ...(input.controlExchanges ?? []),
-    ...(input.anonExchanges ?? []),
-  ]
-  const run = sealedRun(graph, input, mintKey, pending, seal)
+  const run = sealedRun(graph, input, mintKey, runPool(input), seal)
   if (run === null) return { kind: 'unsealed' }
   const sealed = {
     view: run.view,
