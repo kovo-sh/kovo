@@ -7,6 +7,8 @@
  *      `ACTIVE_WAVE_TICKET_PREFIXES` waves are kept) is `git mv`-renamed to the prefix-free name and folded into HEAD
  *      when that is safe (target free, no other tracked file references the old name, HEAD amendable); otherwise the
  *      exact rename is reported.
+ *      A file the job brief's `## Deliverable Check` pins (a `must_exist` file / anchor, or an `exit_commands` argv
+ *      argument) is never moved: the brief lives outside the repo, so `git grep` cannot see that reference.
  *   2. Summaries of the worktree's own `check-unwired.ts --json` and `check-contract-change.ts --json` (exact unwired
  *      export keys / missing `Contract-change:` IDs) plus a focused micro-repair brief for the caller.
  *
@@ -16,6 +18,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { basename, join, posix } from 'node:path'
+import { parseDeliverableCheck } from './cutover-manifest-check.mts'
 import { childVerdict, closeExit, type ChildExit } from './merge-infra-verdict.mts'
 
 export const PRE_EXIT_MECH_FIX_TAG = 'PRE_EXIT_MECH_FIX'
@@ -159,13 +162,39 @@ function ticketTestRename(file: string): string | null {
   return posix.join(posix.dirname(file), `${kernel}${rest.slice(prefix.length + 1)}`)
 }
 
-function renameTicketTests(wt: string, base: string): PreExitMechAction[] {
+/**
+ * Repo-relative paths a brief's `## Deliverable Check` pins (parsed by check-cutover-manifest's own parser):
+ * `must_exist` rule files and every `exit_commands` argv argument resolved against the rule's `cwd`. An absent or
+ * invalid manifest pins nothing (the host deliverable gate reports the invalid one).
+ */
+export function deliverablePinnedPaths(brief: string): ReadonlySet<string> {
+  const parsed = parseDeliverableCheck(brief)
+  if (parsed.kind !== 'present') return new Set()
+  const pinned = new Set<string>()
+  for (const rule of parsed.manifest.must_exist) pinned.add(rule.kind === 'file' ? rule.path : rule.file)
+  for (const rule of parsed.manifest.exit_commands) {
+    for (const arg of rule.cmd) pinned.add(posix.normalize(posix.join(rule.cwd, arg)))
+  }
+  return pinned
+}
+
+const PINNED_REASON = "pinned by the brief's Deliverable Check"
+
+function renameTicketTests(
+  wt: string,
+  base: string,
+  pinned: ReadonlySet<string>,
+): PreExitMechAction[] {
   const actions: PreExitMechAction[] = []
   for (const from of addedFiles(wt, base, 'tests/').filter(f => TEST_FILE_RE.test(f))) {
     const to = ticketTestRename(from)
     if (!to) continue
     const needed = (reason: string) =>
       actions.push({ kind: 'test_rename_needed', from, to, reason })
+    if (pinned.has(from)) {
+      needed(PINNED_REASON)
+      continue
+    }
     if (ticketPrefixOf(basename(to))) {
       needed(
         `renamed basename ${basename(to)} still carries a ticket prefix; pick a contract/domain name`,
@@ -317,13 +346,16 @@ function repairLine(a: PreExitMechAction): string | null {
 export function runPreExitMechanicalFixer({
   worktree,
   base,
+  pinned,
 }: {
   worktree: string
   base: string
+  /** Paths the brief's `## Deliverable Check` pins (`deliverablePinnedPaths`): never renamed. */
+  pinned: ReadonlySet<string>
 }): PreExitMechanicalResult {
   const t0 = Date.now()
   const headBefore = headSha(worktree)
-  const actions: PreExitMechAction[] = [...renameTicketTests(worktree, base)]
+  const actions: PreExitMechAction[] = [...renameTicketTests(worktree, base, pinned)]
   for (const step of [
     () => unwiredSummary(worktree),
     () => contractChangeSummary(worktree, base),
@@ -377,9 +409,13 @@ export function formatPreExitMechanicalFix(r: PreExitMechanicalResult): string[]
 }
 
 /** Run the fixer and format its telemetry; a fixer fault becomes one `action=error` line, never a crash of the caller. */
-export function preExitMechanicalLines(worktree: string, base: string): string[] {
+export function preExitMechanicalLines(
+  worktree: string,
+  base: string,
+  pinned: ReadonlySet<string>,
+): string[] {
   try {
-    return formatPreExitMechanicalFix(runPreExitMechanicalFixer({ worktree, base }))
+    return formatPreExitMechanicalFix(runPreExitMechanicalFixer({ worktree, base, pinned }))
   } catch (err) {
     return [
       `${PRE_EXIT_MECH_FIX_TAG} action=error detail=${JSON.stringify(err instanceof Error ? err.message : String(err))}`,
