@@ -490,7 +490,6 @@ interface ExploreOperation extends LeadOperation {
   readonly op: string
   readonly served: Map<string, string>
   readonly refused: Map<string, string>
-  readonly anonRefused: string[]
   anonServed: boolean
 }
 
@@ -518,15 +517,14 @@ function exploreOperationsOf(rows: readonly ExploreExchangeRow[]): ExploreOperat
         operationKey,
         served: new Map(),
         refused: new Map(),
-        anonRefused: [],
         anonServed: false,
       }
       ops.set(op, o)
     }
     const persona = row.personaHandle
     if (persona === null) {
+      // An anonymous 401/403 proves authentication only, never per-principal authorization: no witness.
       if (served) o.anonServed = true
-      else o.anonRefused.push(row.id)
       continue
     }
     const side = served ? o.served : o.refused
@@ -555,8 +553,11 @@ function siblingDenialsOf(
 /**
  * Phase-1-close intake of live authenticated 2xx explore hits no prove round sealed (a worker that skipped `--prove`).
  * An operation admits iff a host-credentialed persona was served 2xx on it, no anonymous exchange was served on it
- * (public), and that persona carries a denial witness: an anonymous 401/403 on the same operation, or its own observed
- * 401/403 on a sibling operation another persona was served. Operations a sealed attempt or a Tier 1 confirmation
+ * (public), and both principal-differentiating witnesses hold: ANOTHER authenticated persona was refused 401/403 on
+ * the same operation (the app enforces per-principal authorization there), and the served persona itself was refused
+ * on a sibling operation another persona was served (it is a restricted principal). An anonymous refusal alone proves
+ * authentication, never authorization (an auth-gated self route served to every persona is no lead). Operations a
+ * sealed attempt or a Tier 1 confirmation
  * already covers drop (template-aware). First qualifying persona per operation; at most `maxLeads`, overflow counted.
  * Pure, zero I/O; never a finding (the lead carries no snapshot, so it stays Tier 3 Suspected).
  */
@@ -575,8 +576,9 @@ export function selectUnprovedExploreLeads(
       continue
     }
     const witnessed = [...o.served].flatMap(([persona, probe]) => {
-      const denials = [...o.anonRefused, ...siblingDenialsOf(all, o, persona)]
-      return denials.length > 0 ? [{ probe, denials }] : []
+      const sameOp = [...o.refused].flatMap(([other, id]) => (other !== persona ? [id] : []))
+      const sibling = siblingDenialsOf(all, o, persona)
+      return sameOp.length > 0 && sibling.length > 0 ? [{ probe, denials: [...sameOp, ...sibling] }] : []
     })[0]
     if (witnessed === undefined) count('no_denial_witness')
     else if (input.confirmed.some(c => sameLeadOperation(c, o)))

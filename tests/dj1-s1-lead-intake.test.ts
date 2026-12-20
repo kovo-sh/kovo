@@ -3,9 +3,10 @@
  *   TP   a live authenticated 2xx probe blocked by a structural host block (`causal_write_unarmed`,
  *        `intervening_share_or_grant`, `missing_protocol_state_custody`, `collection_audience_unscoped`) admits as a
  *        `structural_block` lead; an explore-only low-privilege 2xx no prove round sealed admits as an
- *        `explore_unproved` lead when anonymous is refused there or the actor was refused on a sibling route;
+ *        `explore_unproved` lead when another persona is refused there and the actor was refused on a sibling route;
  *   TRAP `refuted`, `integrity`, and anonymous-public rows stay hard-dropped with an explicit drop reason, and an explore
- *        hit with no denial witness, a public route, or an already-sealed attempt never admits (0 FP).
+ *        hit with no denial witness (an auth-gated self route only anonymous is refused on), a public route, or an
+ *        already-sealed attempt never admits (0 FP).
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -169,16 +170,18 @@ const ex = (
   ...extra,
 })
 
-test('TP: explore-only low-priv 2xx with a sibling denial or a refused anonymous call admits as explore_unproved', () => {
+/** The member is refused where the admin is served: a restricted principal (its sibling denial). */
+const restricted = (persona: string): ExploreExchangeRow[] => [
+  ex('admin_a', 200, '/api/admin/users'),
+  ex(persona, 403, '/api/admin/users'),
+]
+
+test('TP: explore-only low-priv 2xx where another persona is refused admits as explore_unproved', () => {
   const rows = [
-    // Sibling route: the low-priv member is refused where the admin is served.
-    ex('admin_a', 200, '/api/admin/users'),
-    ex('member_a', 403, '/api/admin/users'),
-    // Unproved hit: the member is served an org's billing record (no prove round sealed it).
+    ...restricted('member_a'),
+    // Unproved hit: the restricted member is served an org's billing record another member is refused.
     ex('member_a', 200, '/api/orgs/7/billing?tab=1'),
-    // Unproved hit 2: anonymous refused on the same operation.
-    ex('member_a', 200, '/api/orgs/9/audit'),
-    ex(null, 401, '/api/orgs/9/audit'),
+    ex('member_b', 403, '/api/orgs/7/billing'),
   ]
   const { leads, drops } = selectUnprovedExploreLeads({
     rows,
@@ -186,33 +189,52 @@ test('TP: explore-only low-priv 2xx with a sibling denial or a refused anonymous
     confirmed: [],
     maxLeads: 16,
   })
-  const byOp = new Map(leads.map(l => [l.operationKey, l]))
-  const billing = byOp.get('GET /api/orgs/:id/billing')
-  const audit = byOp.get('GET /api/orgs/:id/audit')
-  assert.ok(billing, [...byOp.keys()].join(','))
-  assert.ok(audit)
-  assert.equal(billing.admitClass, 'explore_unproved')
-  assert.equal(billing.kisSnapshotId, null)
-  assert.equal(billing.reasonCode, null)
-  assert.equal(billing.witnesses[0]!.kind, 'explore_served_2xx')
-  assert.equal(billing.witnesses[0]!.exchangeIds.length, 2)
-  // Anonymous 401 on the same operation plus the member's own sibling refusal.
-  assert.equal(audit.witnesses[0]!.exchangeIds.length, 3)
-  // The admin route itself: the admin carries no denial witness of its own.
+  assert.deepEqual(
+    leads.map(l => l.operationKey),
+    ['GET /api/orgs/:id/billing'],
+  )
+  const [billing] = leads
+  assert.equal(billing!.admitClass, 'explore_unproved')
+  assert.equal(billing!.kisSnapshotId, null)
+  assert.equal(billing!.reasonCode, null)
+  // The probe, the other persona's same-operation refusal, and the member's own sibling refusal.
+  assert.deepEqual(billing!.witnesses[0]!.kind, 'explore_served_2xx')
+  assert.equal(billing!.witnesses[0]!.exchangeIds.length, 3)
+  // The admin route itself: the admin was never refused anywhere (no restricted-principal witness).
   assert.equal(drops.get('no_denial_witness'), 1)
 })
 
-test('TRAP: explore hits that are public, unwitnessed, cross-origin, attempted, or confirmed never admit', () => {
+test('TRAP (clean twin): an auth-gated self route and an owner-only tenant read never admit', () => {
   const rows = [
+    // Every member is served its own profile; anonymous is refused (authentication, never authorization).
+    ex('member_a', 200, '/api/me'),
+    ex('member_b', 200, '/api/me'),
+    ex(null, 401, '/api/me'),
+    // Tenant A's owner reads its records; tenant B's member is refused (correct tenancy).
+    ex('member_a', 200, '/api/tenants/a/records'),
+    ex('member_b', 403, '/api/tenants/a/records'),
+  ]
+  const { leads, drops } = selectUnprovedExploreLeads({
+    rows,
+    attempted: [],
+    confirmed: [],
+    maxLeads: 16,
+  })
+  assert.deepEqual(leads, [])
+  assert.deepEqual(Object.fromEntries(drops), { no_denial_witness: 2 })
+})
+
+test('TRAP: explore hits that are public, cross-origin, attempted, or confirmed never admit', () => {
+  const rows = [
+    ...restricted('member_a'),
     ex('member_a', 200, '/api/public/news'),
     ex(null, 200, '/api/public/news'),
-    ex('member_a', 200, '/api/me'),
     ex('member_a', 200, '/api/redirected', { finalOrigin: 'http://127.0.0.1:9999' }),
-    ex(null, 401, '/api/redirected'),
+    ex('member_b', 403, '/api/redirected'),
     ex('member_a', 200, '/api/orgs/3/members'),
-    ex(null, 401, '/api/orgs/3/members'),
+    ex('member_b', 403, '/api/orgs/3/members'),
     ex('member_a', 200, '/api/orgs/4/keys'),
-    ex(null, 403, '/api/orgs/4/keys'),
+    ex('member_b', 403, '/api/orgs/4/keys'),
   ]
   const acc = createWireLeadAccumulator()
   acc.add(liveRow('att', 'causal_write_unarmed', '/api/orgs/5/members'))
@@ -238,10 +260,10 @@ test('TRAP: explore hits that are public, unwitnessed, cross-origin, attempted, 
 })
 
 test('explore intake is bounded by maxLeads; the overflow is counted, never silent', () => {
-  const rows = [1, 2, 3].flatMap(n => [
-    ex('member_a', 200, `/api/r${n}`),
-    ex(null, 401, `/api/r${n}`),
-  ])
+  const rows = [
+    ...restricted('member_a'),
+    ...[1, 2, 3].flatMap(n => [ex('member_a', 200, `/api/r${n}`), ex('member_b', 403, `/api/r${n}`)]),
+  ]
   const { leads, drops } = selectUnprovedExploreLeads({
     rows,
     attempted: [],
