@@ -213,9 +213,8 @@ async function defaultLandingRecords(): Promise<readonly LandingRecord[]> {
  * Loaded lazily for the same module-evaluation reason as the run descriptors (see header).
  */
 async function streamClaimOwner(stream: string, env: Env): Promise<string | null> {
-  const { flockHeld, repairClaimOwner, repairClaimPath } = await import(
-    './kovo-dispatch-repair-claim.mts'
-  )
+  const { flockHeld, repairClaimOwner, repairClaimPath } =
+    await import('./kovo-dispatch-repair-claim.mts')
   const path = repairClaimPath(stream, { ...env })
   return foldInfraVerdict(flockHeld(path), {
     conclusive: (busy: boolean): string | null => (busy ? repairClaimOwner(path) : null),
