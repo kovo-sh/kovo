@@ -15,14 +15,21 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 const PROSE = new Set(['.md', '.markdown', '.mdx', '.txt', '.rst', '.adoc', '.asciidoc'])
 const opensAnyGrammarComment = (body: string): boolean => {
   const [a, b] = [body[0], body[1]]
-  return a === '#' || (a === '-' && b === '-') || (a === '/' && (b === '/' || b === '*')) || body.startsWith('<!--')
+  return (
+    a === '#' ||
+    (a === '-' && b === '-') ||
+    (a === '/' && (b === '/' || b === '*')) ||
+    body.startsWith('<!--')
+  )
 }
 const DEAD_CODE_LIVENESS = {
   liveLines: (path: string, text: string): readonly boolean[] => {
     const lines = text.split('\n')
     if (PROSE.has(extname(path).toLowerCase())) return lines.map(() => false)
     const masked = maskDeadCode(text, 'lexical').split('\n')
-    return lines.map((line, i) => (masked[i] ?? '').trim() !== '' && !opensAnyGrammarComment(line.trimStart()))
+    return lines.map(
+      (line, i) => (masked[i] ?? '').trim() !== '' && !opensAnyGrammarComment(line.trimStart()),
+    )
   },
 }
 
