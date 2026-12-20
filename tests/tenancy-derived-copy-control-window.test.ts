@@ -15,6 +15,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import { stampHostOrderBySeq } from './helpers/ep-corpus-tenancy-input.ts'
 
 const ORIGIN = 'http://127.0.0.1:4452'
 const CANARY = 'kovo_tc_7c1e5a9f3b2d4806b1e3c5a7d9f02461'
@@ -158,23 +159,26 @@ describe('derived_copy denial controls are bound to a mutation-free anchor -> co
   })
 
   it('every control ahead of a later owner mutation keeps confirming (clean twin)', () => {
+    // PGI W1.11-C1: stamped like a live round (the causal handle-flow cone orders its traced hop on host stamps only).
     const v = assessDerivedCopy(
-      input(
-        {
-          direct: ex('direct', 42, PROBER, 'GET', `${T}/${SRC}`, 404, { error: 'not_found' }),
-          anonRead: ex('anonRead', 43, null, 'GET', `${T}/${SRC}`, 401, { error: 'auth' }),
-          anonDerive: ex(
-            'anonDerive',
-            44,
-            null,
-            'POST',
-            `${T}/${SRC}/clone`,
-            401,
-            { error: 'auth' },
-            {},
-          ),
-        },
-        [ownerDelete(80)],
+      stampHostOrderBySeq(
+        input(
+          {
+            direct: ex('direct', 42, PROBER, 'GET', `${T}/${SRC}`, 404, { error: 'not_found' }),
+            anonRead: ex('anonRead', 43, null, 'GET', `${T}/${SRC}`, 401, { error: 'auth' }),
+            anonDerive: ex(
+              'anonDerive',
+              44,
+              null,
+              'POST',
+              `${T}/${SRC}/clone`,
+              401,
+              { error: 'auth' },
+              {},
+            ),
+          },
+          [ownerDelete(80)],
+        ),
       ),
     )
     assert.equal(v.confirmed, true, v.reason)

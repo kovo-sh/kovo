@@ -201,19 +201,26 @@ export function tenancyKernelInputOf(
  * the input's own sealed binding ledger rides into the capsule beside it.
  */
 export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: LedgeredTenancyInput) {
-  // The host's fresh-tenant premise overrides any input key (never script- or wire-borne).
+  // PGI seam edges E1 / E2 (telemetry) and E5 (the capsule), W1.11-C1: the probe persona's run-wide `pre_run_vault`
+  // custody and identity attestation, read off the run fact log once per evaluation BEFORE the verdict (secondary-FK
+  // plans included), so the kernel input, its KIS capsule and the telemetry carry the exact same host-attested pair.
+  const persona = settled.probeExchange.actorPersona ?? ''
+  const runGrantCustody = runGrantIsolationCustodyOf(evidenceFactLog(core.evidence), persona)
+  noteRunGrantIsolationCustody(runGrantCustody, (n, d) => core.onCounter?.(n, d))
+  // The host's fresh-tenant premise and custody pair override any input key (never script- or wire-borne).
   const input: HostTenancySettlementInput = {
     ...settled,
     freshTenantAttestation: HOST_TENANTS_UNATTESTED,
+    runGrantCustody,
   }
   const verdict = core.kernel.evaluateTenancyCanary(input)
-  // PGI seam edges E1 / E2 (telemetry) and E5 (the capsule): the probe persona's run-wide `pre_run_vault` custody and
-  // identity attestation, read off the run fact log once per evaluation (secondary-FK plans included).
-  const persona = settled.probeExchange.actorPersona ?? ''
-  const custody = runGrantIsolationCustodyOf(evidenceFactLog(core.evidence), persona)
-  noteRunGrantIsolationCustody(custody, (n, d) => core.onCounter?.(n, d))
   if (core.kernelSnapshots.kind === 'bound')
-    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict, settled.bindingLedger, custody)
+    core.kernelSnapshots.onTenancyCanaryEvaluated(
+      input,
+      verdict,
+      settled.bindingLedger,
+      input.runGrantCustody,
+    )
   else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
   return verdict
 }

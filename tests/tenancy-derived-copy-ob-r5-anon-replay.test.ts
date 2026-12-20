@@ -154,10 +154,12 @@ const verdict = (i: TenancyCanaryInput): string => {
 }
 
 describe('OB R5 R3-05: a ledger never narrows a direct derivation anonymous veto @kernel', () => {
-  it('the direct O_b copy round confirms with refused controls (ledger or not)', () => {
+  it('the direct O_b copy round naming P_b in its body vetoes on the owner-issued P_b id (ledger or not)', () => {
+    // PGI W1.11-C1 (causal handle flow): `sourceFolder` presents P_b's id, first served by principal_b's folder create;
+    // the subject is O_b and only the anchor's wire path exempts route values, so it stays presented (fail closed, 0 FP).
     for (const ledger of [LEDGER, null]) {
       const v = assessDerivedCopy(input([], ledger))
-      assert.equal(v.confirmed, true, v.reason)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', v.reason)
     }
   })
 

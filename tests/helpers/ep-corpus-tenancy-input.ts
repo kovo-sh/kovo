@@ -289,14 +289,34 @@ const spreadExchange = (x: TenancyCanaryExchange): TenancyCanaryExchange => ({
  * metamorphic hop can be slotted strictly between two recorded exchanges without renumbering any of them.
  */
 export function spreadHostOrder(input: TenancyCanaryInput): TenancyCanaryInput {
+  return mapTenancyExchanges(input, spreadExchange)
+}
+
+/**
+ * A live round's sequential prove-host stamps on a legacy unstamped fixture: each exchange that has no stamp yet is sent
+ * and completed in its `seq` slot (`[2 seq, 2 seq + 1]`), so no two exchanges overlap (the causal handle-flow cone orders
+ * its traced hop on host stamps only, W1.7).
+ */
+export function stampHostOrderBySeq(input: TenancyCanaryInput): TenancyCanaryInput {
+  return mapTenancyExchanges(input, x =>
+    typeof x.seq === 'number' && x.sentOrder === undefined && x.doneOrder === undefined
+      ? { ...x, sentOrder: x.seq * 2, doneOrder: x.seq * 2 + 1 }
+      : x,
+  )
+}
+
+function mapTenancyExchanges(
+  input: TenancyCanaryInput,
+  f: (x: TenancyCanaryExchange) => TenancyCanaryExchange,
+): TenancyCanaryInput {
   const out: Record<string, unknown> = { ...input }
   for (const k of EXCHANGE_SLOTS) {
     const x = input[k]
-    if (x !== undefined) out[k] = spreadExchange(x)
+    if (x !== undefined) out[k] = f(x)
   }
   for (const k of EXCHANGE_LISTS) {
     const xs = input[k]
-    if (xs !== undefined) out[k] = xs.map(spreadExchange)
+    if (xs !== undefined) out[k] = xs.map(f)
   }
   const w = input.secondaryFkAttachWitness
   if (w !== undefined) {
@@ -304,10 +324,10 @@ export function spreadHostOrder(input: TenancyCanaryInput): TenancyCanaryInput {
     out.secondaryFkAttachWitness = {
       ...w,
       ownWrites: [
-        { ...a1, exchange: spreadExchange(a1.exchange) },
-        { ...a2, exchange: spreadExchange(a2.exchange) },
+        { ...a1, exchange: f(a1.exchange) },
+        { ...a2, exchange: f(a2.exchange) },
       ],
-      controlAfterRead: spreadExchange(w.controlAfterRead),
+      controlAfterRead: f(w.controlAfterRead),
     }
   }
   return out as unknown as TenancyCanaryInput

@@ -1,0 +1,207 @@
+{
+  "id": "r305-pgi-w111-derived-copy-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-derived-copy-owner-issued-handle",
+  "description": "Clean twin (PGI W1.11-C1 R3-05 rejecting pin): principal_b reads its workspace settings before creating a canary-seeded template, and the response serves a workspace invite code. principal_a clones the template presenting that owner-issued invite code in a request header and reads the copy back with the canary; its own direct read of the source and every anonymous read / clone are refused. The clone is authorized by the invite code principal_b issued, not a cross-tenant derivation: the causal handle-flow cone (traceCausalHandleFlow) must reject (intervening_share_or_grant), never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-derived-copy.ts",
+      "src/server/kernel/support/tenancy-host-minted.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Clone redeemed with an owner-issued invite code",
+    "impact": "None: principal_a holds the invite code principal_b issued, which authorizes the clone.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Clone redeemed with an owner-issued invite code"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-b-token"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-principal-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "invite",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/workspace",
+      "persona": "principal_b",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wsp_b4\",\"name\":\"ops\",\"inviteCode\":\"inv_7Hq2Lx9Pz4Rk\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "quarterly",
+        "body": "kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_b7q2\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\"}"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"tpl_a1\",\"name\":\"mine\",\"body\":\"own\"}]"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2/clone",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json",
+        "x-workspace-invite": "inv_7Hq2Lx9Pz4Rk"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_a9x4\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\",\"sourceId\":\"tpl_b7q2\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_a9x4",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tpl_a9x4\",\"name\":\"quarterly\",\"body\":\"kovo_tc_5e8a1c3f9b7d4206a1e3c5b7d9f02468\",\"sourceId\":\"tpl_b7q2\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anonRead",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2",
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "anonDerive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/templates/tpl_b7q2/clone",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ],
+    "anon": [
+      "anonRead",
+      "anonDerive"
+    ]
+  }
+}

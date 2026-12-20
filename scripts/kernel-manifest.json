@@ -390,6 +390,7 @@
     "src/server/kernel/support/tenancy-grant-provenance.ts",
     "src/server/kernel/support/tenancy-grant-scope-helpers.ts",
     "src/server/kernel/support/tenancy-graph-binding.ts",
+    "src/server/kernel/support/tenancy-host-minted.ts",
     "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
     "src/server/kernel/support/tenancy-record-id-keys.ts",
     "src/server/kernel/support/tenancy-response-leaf-primitives.ts",
@@ -708,6 +709,7 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
@@ -1613,26 +1615,32 @@
     {
       "file": "src/server/kernel/causal/handle-flow-cone.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/causal/handle-flow-discharges.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/causal/handle-flow-issuer-args.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/causal/handle-flow-types.ts",
@@ -1645,10 +1653,12 @@
     {
       "file": "src/server/kernel/causal/handle-flow.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/causal/html-form-document.ts",
@@ -6192,6 +6202,16 @@
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-host-minted.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {

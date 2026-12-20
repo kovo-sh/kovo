@@ -25,6 +25,7 @@ import { credKey } from '../../kernel/support/request-credentials.ts'
 import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
 import { decodeCustodyPlane, encodeCustodyPlane, type KisRunGrantCustody } from './kernel-input-custody-codec.ts'
 import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
+import type { WithRunGrantCustody } from '../../kernel/causal/run-grant-custody-input.ts'
 import {
   decodeKisPlantedRow, encodeKisPlantedRow, KIS_PLANTED_ROW_CUSTODY_TAG, kernelPlantedRowOf, liveMintPlantedRowSlot,
   type KisPlantedRowFields,
@@ -598,7 +599,19 @@ export function hydrateFlowCanaryInput(s: KernelInputSnapshotV1): FlowCanaryInpu
   }
 }
 
-export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCanaryInput {
+/**
+ * PGI W1.11-C1: the capsule's recorded run-grant custody pair (`decodeCustodyPlane`); a legacy capsule hydrates the explicit
+ * fail-closed unattested pair, and so does a malformed plane (the capsule reader already refuses one at rest).
+ */
+function hydrateRunGrantCustody(s: KernelInputSnapshotV1): RunGrantIsolationCustody {
+  const read = decodeCustodyPlane({ runGrantCustody: s.runGrantCustody, claims: s.claims, facts: s.facts })
+  if (read.kind !== 'malformed') return Object.freeze({ vault: read.vault, identity: read.identity })
+  const persona = s.facts.find(f => f.exchangeId === s.claims.probe)?.actorPersona ?? ''
+  const unattested = 'unattested' as const
+  return Object.freeze({ vault: { kind: unattested, reason: read.reason }, identity: { kind: unattested, persona } })
+}
+
+export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): WithRunGrantCustody<TenancyCanaryInput> {
   const c = s.claims, mode = (c.mode ?? 'read') as TenancyCanaryMode, { ex, probe, lists } = exchangeResolver(s)
   const anchor = ex(c.anchor), readLike = anchorsVictimSetup(mode)
   return {
@@ -612,6 +625,7 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCana
     ...(ex(c.after) ? { afterReadExchange: ex(c.after)! } : {}),
     ...hydrateOwnFkWitness(c.secondaryFkAttachWitness, ex),
     ...lists, ...windowPremises(c), ...(s.bindingLedger ? { bindingLedger: s.bindingLedger } : {}), // OB-W1D: re-sealed ledger
+    runGrantCustody: hydrateRunGrantCustody(s),
   }
 }
 

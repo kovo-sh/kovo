@@ -1,5 +1,5 @@
-// C111-W1 freeze-preserving extraction (`scripts/legacy-oracle-freeze.json`) of frozen `oracles/tenancy-canary.ts`
-// k2-safe types (re-exported there until the c111 cutover). Shrink-only: new behavior goes on the causal replacement.
+// C111-W1 freeze-preserving k2-safe type extraction of frozen `oracles/tenancy-canary.ts` (shrink-only, see freeze json).
+import type { WithRunGrantCustody } from '../causal/run-grant-custody-input.ts'
 import type { SealedHostBindingLedger } from './binding-ledger-types.ts'
 import type { HostCanaryDraw, HostCanaryPurpose } from './formatted-canary-custody.ts'
 import type { HostTenantProvisioning } from './tenancy-grant-provenance.ts'
@@ -48,8 +48,8 @@ export interface TenancyCanaryInput {
   /** OB-W1D: the sealed host binding ledger (live seal / KIS replay re-seal; absent on pre-OB-W1C corpus inputs). */
   readonly bindingLedger?: SealedHostBindingLedger
 }
-/** C10V14-P0-2: every host settlement passes the provisioning boundary's attestation (unattested stays explicit). */
-export type HostTenancySettlementInput = TenancyCanaryInput & {
+/** C10V14-P0-2: every host settlement passes the provisioning attestation; PGI W1.11 + its run-grant custody pair. */
+export type HostTenancySettlementInput = WithRunGrantCustody<TenancyCanaryInput> & {
   readonly freshTenantAttestation: HostTenantProvisioning
 }
 /** C47 W1-S3: every live (multi-worker) settlement must carry the broker origin quiescence proof. */

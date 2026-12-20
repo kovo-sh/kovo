@@ -149,8 +149,10 @@ const verdict = (i: TenancyCanaryInput): string => {
 }
 
 describe('OB R6-1: an undecidable parent touch never weakens a veto @kernel', () => {
-  it('both parents refused to principal_a: the strictly credited W_b clone confirms (recall kept)', () => {
-    assert.equal(verdict(input()), 'confirmed')
+  it('both parents refused to principal_a: the embedded owner-issued P_b id still vetoes the W_b clone', () => {
+    // PGI W1.11-C1 (causal handle flow): the derivation body presents P_b's id, first served by principal_b's folder
+    // create and never the credited subject (W_b), so it stays a presented owner-issued value (fail closed, 0 FP).
+    assert.equal(verdict(input()), 'intervening_share_or_grant')
   })
 
   it('a served principal_a read of the embedded-mention parent P_b still vetoes', () => {
