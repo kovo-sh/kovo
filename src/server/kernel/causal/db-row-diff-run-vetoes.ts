@@ -19,7 +19,7 @@
  * Also the stage's shared wire primitives: host order over arms and snapshots (`support/host-order.ts` only: the
  * bracket's order, its quiescence window cover and window intrusion) and the probe's decoded request values.
  */
-import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
+import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type {
   DbRowDiffBracket,
   DbRowDiffCalibration,
@@ -44,6 +44,7 @@ import {
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
+import { extractMailboxes } from '../support/wire-identity-floor.ts'
 import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import {
   bodyText,
@@ -278,8 +279,9 @@ export const ridesAs = (arm: CustodyArm, who: Owner): boolean =>
  *    not after the causal horizon (`afterHorizon`), cited as a control or not, a safe-method one too (a mutating `GET`
  *    between `s0` and `peerOwn` may open the row or the peer's capability the snapshots cannot see);
  *  - is not cleanly refused, not after the causal horizon (before `s0`, or on a prior run's counter) and its wire names
- *    the actor's or a discharging peer's high-entropy id (a share link `GET` addressed to principal_a or the peer).
- * An owner read strictly before `s0` naming no such id, and any round exchange after the causal horizon, stay exempt.
+ *    the actor's or a discharging peer's high-entropy id or `s0` row key (a share link `GET` addressed to principal_a or
+ *    the peer), or (S8e, `wireNamesParty`) their exact name or mailbox, or carries any request mailbox.
+ * An owner read strictly before `s0` naming none of these, and any round exchange after the causal horizon, stay exempt.
  */
 export function victimWrote(
   input: DbRowDiffStageInput,
@@ -289,14 +291,17 @@ export function victimWrote(
   roundIds: ReadonlySet<string>,
 ): boolean {
   const { p, probe } = input
-  const ids = [actor.principal, actor.tenant].filter(v => isValidBaselineObjectId(v))
-  const targeted = [...ids, ...peerIds(discharges)]
+  const party = partyCustody(input, actor, discharges)
   return input.run.some(arm => {
     if (!ridesAs(arm, owner)) return false
     if (poisons(p, arm)) return true
     if (isCleanClientRejection(p, arm) || afterHorizon(arm, probe, discharges, roundIds))
       return false
-    return inHorizon(input, arm, roundIds) || (targeted.length > 0 && wireMentions(arm, targeted))
+    return (
+      inHorizon(input, arm, roundIds) ||
+      (party.ids.length > 0 && wireMentions(arm, party.ids)) ||
+      wireNamesParty(arm, party.names, party.mailboxes)
+    )
   })
 }
 
@@ -397,6 +402,78 @@ export function wireMentions(arm: CustodyArm, ids: readonly string[]): boolean {
     side =>
       side.kind !== 'complete' ||
       side.values.some(v => needles.some(n => foldedId(v.value).includes(n))),
+  )
+}
+
+// ---- S8e: exact party handles, tenant names and mailboxes ----
+
+/** The actor's and every discharging peer's custody no high-entropy id spells. */
+interface PartyCustody {
+  /** Their attested principal and tenant names (normalized, non-empty). */
+  readonly names: ReadonlySet<string>
+  /** Their high-entropy principal / tenant ids, peer own-row keys and keys of the `s0` rows one of `names` owns. */
+  readonly ids: readonly string[]
+  /** Every mailbox a leaf of their sealed wire (`tenantless` too) or a text cell of such a row carries (`null`: any). */
+  readonly mailboxes: ReadonlySet<string> | null
+}
+
+function partyCustody(
+  input: DbRowDiffStageInput,
+  actor: Owner,
+  discharges: readonly HorizonDischarge[],
+): PartyCustody {
+  const peers = discharges.flatMap(d => [
+    d.ctrl.fact.canonicalActor ?? '',
+    d.ctrl.fact.tenant ?? '',
+  ])
+  const names = new Set([actor.principal, actor.tenant, ...peers.map(norm)].filter(v => v !== ''))
+  const named = (...vs: readonly (string | null)[]): boolean =>
+    vs.some(v => v !== null && names.has(norm(v)))
+  const s0 = input.bracket.s0PreControl.capture
+  // An `owned` row's principal or tenant column: a cross-namespace match only widens the vetoes (fail closed).
+  const rows =
+    s0.kind === 'complete'
+      ? s0.rows.filter(({ owner: o }) => o.kind === 'owned' && named(o.principal, o.tenant))
+      : []
+  const keys = [...discharges.map(d => d.peerOwnPk), ...rows.map(r => r.pk)]
+  const ids = [...names, ...keys].filter(v => isValidBaselineObjectId(v))
+  const mailboxes = new Set<string>()
+  const add = (s: string): void => {
+    for (const m of extractMailboxes(s)) mailboxes.add(m)
+  }
+  for (const r of rows) for (const c of r.cells) if (c.value.kind === 'text') add(c.value.spelling)
+  for (const arm of input.run) {
+    if (!tenantless(arm) && !named(arm.fact.canonicalActor, arm.fact.tenant)) continue
+    const view = sealFactCustodyView([arm.fact])
+    const planes = view === null ? null : exchangeValuePlanes(view, arm.fact)
+    // A party wire that is not whole may carry any mailbox (fail closed).
+    if (planes?.request.kind !== 'complete' || planes.response.kind !== 'complete')
+      return { names, ids, mailboxes: null }
+    for (const v of [...planes.request.values, ...planes.response.values]) add(v.value)
+  }
+  return { names, ids, mailboxes }
+}
+
+/**
+ * S8e: `arm`'s sealed wire names a party no high-entropy id spells (a share `GET` to a short handle or a mailbox):
+ * some request or response leaf is exactly one of `names` (normalized: `alice`, `tenant-a`, never a substring), or
+ * carries a mailbox in `mailboxes` (`null`: any) or whose local part is one of `names`; or a request leaf carries any
+ * mailbox (an invite to an address the run never showed); or a side is not whole (fail closed).
+ */
+function wireNamesParty(
+  arm: CustodyArm,
+  names: ReadonlySet<string>,
+  mailboxes: ReadonlySet<string> | null,
+): boolean {
+  const view = sealFactCustodyView([arm.fact])
+  if (view === null) return true
+  const { request, response } = exchangeValuePlanes(view, arm.fact)
+  if (request.kind !== 'complete' || response.kind !== 'complete') return true
+  const party = (m: string): boolean =>
+    mailboxes === null || mailboxes.has(m) || names.has(m.slice(0, m.indexOf('@')))
+  return (
+    request.values.some(v => names.has(norm(v.value)) || extractMailboxes(v.value).length > 0) ||
+    response.values.some(v => names.has(norm(v.value)) || extractMailboxes(v.value).some(party))
   )
 }
 
@@ -569,7 +646,8 @@ export function actorReadsRow(input: DbRowDiffStageInput): boolean {
  * admin, an anonymous link-holder) that the application did not cleanly refuse, outside the bracket's own exchanges,
  * may have granted the actor the row: its wire names the judged row's key, the owner's / actor's high-entropy principal
  * or tenant id, or a discharging peer's own-row key or high-entropy principal / tenant id (an invite / grant link, even a
- * mutating GET: no `poisons` gate), or it is a credentialed write by a sender ranked above, incomparable to or unranked
+ * mutating GET: no `poisons` gate; S8e: or a party's exact handle / tenant name or mailbox, or any request mailbox,
+ * `wireNamesParty`), or it is a credentialed write by a sender ranked above, incomparable to or unranked
  * against the actor (a global role or grant flag the snapshots cannot see). S8b: a poisoning round exchange not strictly
  * before `s0` and not after the causal horizon (`afterHorizon`: inside `[s0, peerOwn]`, e.g. a grant of the peer's
  * capability between `s3` and `peerOwn`) vetoes whatever its sender's rank, anonymous too. Exempt: the probe, the
@@ -592,14 +670,13 @@ export function foreignPriorWrite(
     ...discharges.map(d => d.peerOwn.fact.exchangeId),
     ...(calibrated === null ? [] : [calibrated.actorExchangeId]),
   ])
-  const partyIds = [
-    input.bracket.targetPk,
-    owner.principal,
-    owner.tenant,
-    actor.principal,
-    actor.tenant,
-  ].filter(v => isValidBaselineObjectId(v))
+  // S8e: the parties' exact handles / tenant names and every mailbox the actor's or a peer's custody shows.
+  const partyNames = new Set([owner.principal, owner.tenant, actor.principal, actor.tenant])
+  partyNames.delete('')
+  const partyIds = [input.bracket.targetPk, ...partyNames].filter(v => isValidBaselineObjectId(v))
   const ids = [...partyIds, ...peerIds(discharges)]
+  const party = partyCustody(input, actor, discharges)
+  const allNames = new Set([...partyNames, ...party.names])
   // A discharging peer's own exchange naming its own row or id is judged by `peerTainted`, never as a fourth party's.
   const peerOwnArm = (arm: CustodyArm): boolean => discharges.some(d => sameParty(arm, d.ctrl))
   const s0 = snapPlace(input.bracket.s0PreControl)
@@ -613,6 +690,7 @@ export function foreignPriorWrite(
     if (ridesAs(arm, owner) || ridesAs(arm, actor) || isCleanClientRejection(p, arm)) return false
     const named = peerOwnArm(arm) ? partyIds : ids
     if (named.length > 0 && wireMentions(arm, named)) return true
+    if (wireNamesParty(arm, peerOwnArm(arm) ? partyNames : allNames, party.mailboxes)) return true
     // S8b: inside `[s0, peerOwn]` on the round's counter any uncited poisoning exchange vetoes, whatever its rank.
     if (roundIds.has(id) && !before(armPlace(arm), s0) && poisons(p, arm)) return true
     return poisons(p, arm) && !arm.fact.isAnonymous && rankedAboveOrUnranked(arm)

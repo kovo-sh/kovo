@@ -1938,6 +1938,97 @@ describe('DJ-DBDIFF P0 fix-forward (p0-9ffa719bd6 / p0-ddcbfa2e6f): citation nev
   })
 })
 
+describe('DJ-DBDIFF S8e: a pre-round grant naming a party handle, tenant name or mailbox vetoes', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const reason = (o: Scenario): string => miss(settle(o)).reason
+  const ALICE: Who = { persona: 'alice', tenant: 'tenant-a' }
+  const FOURTH: Who = { persona: 'fourth', tenant: 'tenant-d' }
+  const probe = wire(ALICE, 'PATCH', TARGET, 200, { exported: true })
+  /** `extra` lands strictly before `s0` on the round's counter. */
+  const preS0 = (extra: Raw): Scenario => ({
+    ...flipped,
+    probe,
+    timeline: p => [ex('extra', extra), ...DEFAULT_TIMELINE(p)],
+  })
+  /** A served `GET` answered with `body` (JSON). */
+  const served = (who: Who, path: string, body: unknown): Raw => ({
+    ...wire(who, 'GET', path, 200),
+    responseBody: JSON.stringify(body),
+  })
+  const shares = [
+    `${TARGET}/share?to=alice`,
+    `${TARGET}/share?to=ALICE`,
+    `${TARGET}/share?to=tenant-a`,
+    `${TARGET}/share?email=alice@example.com`,
+    `${TARGET}/share?email=partner@corp.test`,
+  ]
+
+  test('clean twin: a pre-s0 or prior-run owner GET naming the actor handle, tenant or a mailbox vetoes', () => {
+    for (const path of shares) {
+      const share = wire(OWNER, 'GET', path, 200)
+      assert.equal(reason(preS0(share)), 'db_row_diff_victim_wire_write', path)
+      assert.equal(
+        reason({ ...flipped, probe, prior: [share] }),
+        'db_row_diff_victim_wire_write',
+        path,
+      )
+    }
+    // A pre-s0 owner GET naming the discharging peer's short handle (a grant of the peer's capability) vetoes too.
+    const peerGrant = wire(OWNER, 'GET', `/api/grants?to=${PEER.persona}`, 200)
+    assert.equal(reason(preS0(peerGrant)), 'db_row_diff_victim_wire_write')
+  })
+
+  test('clean twin: an owner GET answering a party mailbox (known from the actor wire, or local part a handle) vetoes', () => {
+    const me = served(ALICE, '/api/me', { email: 'a.smith@corp.test' })
+    const known = served(OWNER, `${TARGET}/collaborators`, { members: ['a.smith@corp.test'] })
+    assert.equal(reason({ ...preS0(known), prior: [me] }), 'db_row_diff_victim_wire_write')
+    const local = served(OWNER, `${TARGET}/collaborators`, { members: ['alice@other.test'] })
+    assert.equal(reason(preS0(local)), 'db_row_diff_victim_wire_write')
+  })
+
+  test('clean twin: a prior-run fourth-party GET naming a party handle, tenant name or any request mailbox vetoes', () => {
+    const paths = [
+      ...shares,
+      `${TARGET}/share?to=owner`,
+      `/api/grants?to=${PEER.persona}`,
+      '/api/grants?to=tenant-c',
+    ]
+    for (const path of paths) {
+      const grant = wire(FOURTH, 'GET', path, 200)
+      assert.equal(
+        reason({ ...flipped, probe, prior: [grant] }),
+        'db_row_diff_foreign_prior_write',
+        path,
+      )
+    }
+  })
+
+  test('paired TP: plain pre-s0 / prior-run owner reads and post-peerOwn owner grants still confirm', () => {
+    const reads = [
+      served(OWNER, '/api/me', { handle: 'owner', email: 'owner@corp.test' }),
+      served(OWNER, TARGET, { id: PK, owner: 'owner', exported: false }),
+      wire(OWNER, 'GET', '/api/me', 200),
+      wire(OWNER, 'GET', TARGET, 200),
+    ]
+    for (const read of reads) {
+      const label = String(read.pathAndQuery)
+      assert.equal(settle(preS0(read)).confirmed, true, label)
+      assert.equal(settle({ ...flipped, probe, prior: [read] }).confirmed, true, label)
+    }
+    // A fourth party's id-free read naming nobody stays tolerated before the round.
+    const open = served(FOURTH, '/api/me', { handle: 'fourth' })
+    assert.equal(settle({ ...flipped, probe, prior: [open] }).confirmed, true)
+    for (const path of shares) {
+      const timeline = (p: Raw): readonly Entry[] => [
+        ...DEFAULT_TIMELINE(p),
+        ex('peerOwn', peerOwnRun(p)),
+        ex('extra', wire(OWNER, 'GET', path, 200)),
+      ]
+      assert.equal(settle({ ...flipped, probe, peerOwn: null, timeline }).confirmed, true, path)
+    }
+  })
+})
+
 describe('DJ-DBDIFF S1 integrity primitives and registry', () => {
   test('host snapshot signatures verify under the key and fail closed when forged or malformed', () => {
     const rows = [row('records', PK, owned(OWNER), BASE)]
