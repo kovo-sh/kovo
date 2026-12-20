@@ -222,18 +222,29 @@ describe('S1 clean twins (negative controls): every non-guest or non-login bounc
   it('NC1d: persona custody differing from the guest bounce ONLY in `hostPersonaBinding.kind` vetoes', () => {
     confirms('paired guest bounce', verdict(withNavs(bounce())))
     const persona = custody({ guest: [H_SID, H_XSRF], persona: true })
-    vetoes('persona binding, same guest atoms', verdict(withNavs(bounce({ wireAuthCustody: persona }))))
+    vetoes(
+      'persona binding, same guest atoms',
+      verdict(withNavs(bounce({ wireAuthCustody: persona }))),
+    )
   })
   it('NC1e: a broker-attested empty plane bounced anywhere but a deferred login challenge vetoes', () => {
     const empty = (location: string) =>
-      bounce({ requestHeaders: {}, wireAuthCustody: custody({ atoms: [] }), responseHeaders: { location } })
+      bounce({
+        requestHeaders: {},
+        wireAuthCustody: custody({ atoms: [] }),
+        responseHeaders: { location },
+      })
     confirms('paired empty-plane login bounce', verdict(withNavs(empty(NEXT))))
     vetoes('empty plane -> non-login page', verdict(withNavs(empty('/journal/'))))
     vetoes('empty plane -> ancestor', verdict(withNavs(empty('/acme/manager/'))))
   })
   it('NC2b: a broker-empty or guest-jar GET role action vetoes, even when bounced to a deferred login of itself', () => {
     const emptyPlane = { requestHeaders: {}, wireAuthCustody: custody({ atoms: [] }) }
-    const ancestor = bounce({ ...emptyPlane, path: ACTION_PATH, responseHeaders: { location: ROLE_PATH } })
+    const ancestor = bounce({
+      ...emptyPlane,
+      path: ACTION_PATH,
+      responseHeaders: { location: ROLE_PATH },
+    })
     vetoes('broker-empty GET role action -> ancestor', verdict(withNavs(ancestor)))
     const selfLogin = { location: `/acme/login/?next=${encodeURIComponent(ACTION_PATH)}` }
     const emptyLogin = bounce({ ...emptyPlane, path: ACTION_PATH, responseHeaders: selfLogin })
@@ -373,7 +384,10 @@ describe('S1 corpus pin', () => {
     const fp = read('corpus', id),
       sig = read('pin-signatures', id),
       tp = read('corpus', 'r305-dj-rg-s1-guest-jar-deferred-login-tp')
-    assert.deepEqual([fp.side, fp.expected?.confirmed, tp.side, tp.expected?.confirmed], ['fp', false, 'tp', true])
+    assert.deepEqual(
+      [fp.side, fp.expected?.confirmed, tp.side, tp.expected?.confirmed],
+      ['fp', false, 'tp', true],
+    )
     assert.deepEqual([sig.id, sig.signature], [id, 'tenancy_canary/intervening_share_or_grant'])
   })
   it('pins the rejecting non-guest redirect / GET role action FP with its signature', () => {
