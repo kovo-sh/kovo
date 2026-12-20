@@ -34,6 +34,13 @@
  *                                                     retry timer's backoff (post-merge-p0-retry-schedule.mts); a
  *                                                     same-pid `p0_dispatched` (fast exit: logged after it) neither
  *                                                     re-owns the P0 nor resets the failure streak)
+ *   p0_attempt_failed { id, stream, pid, exit, signature, reason } (the supervisor `pid`'s attempt wrote a worker RESULT
+ *                                                     but its dispatcher exited non-zero (gate / merge failed):
+ *                                                     one spent attempt in the retry streak; `signature` = its last
+ *                                                     PRE_ENQUEUE_FAIL `failed=` + `first_error=` (null: none);
+ *                                                     two consecutive equal signatures stop automatic retry
+ *                                                     (post-merge-p0-retry-schedule.mts). Same late-start rule as
+ *                                                     p0_attempt_fault)
  *   p0_needs_owner    { id, stream, reason, files }  (terminal: the attempt supervisor saw its last attempt write a RESULT
  *                                                     but end without commits and no widened retry left (ineligible /
  *                                                     refused / spent);
@@ -216,6 +223,18 @@ export type P0OwnerRecord =
       ts: string
     }
   | {
+      kind: 'p0_attempt_failed'
+      id: string
+      stream: string
+      /** The attempt supervisor's pid: the same pid its `p0_dispatched` row names. */
+      pid: number
+      exit: number
+      /** Failing files + first assertion line of the attempt's last PRE_ENQUEUE_FAIL; null: no such line. */
+      signature: string | null
+      reason: string
+      ts: string
+    }
+  | {
       kind: 'p0_needs_owner'
       id: string
       stream: string
@@ -323,6 +342,7 @@ const isOwnerRecord = (r: LedgerRecord): r is P0OwnerRecord =>
   r.kind === 'p0_dispatch_error' ||
   r.kind === 'p0_stalled' ||
   r.kind === 'p0_attempt_fault' ||
+  r.kind === 'p0_attempt_failed' ||
   r.kind === 'p0_needs_owner'
 
 /**
@@ -517,6 +537,10 @@ function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
   } else if (r.kind === 'p0_attempt_fault') {
     // Unowned and retryable; `pid` = the faulted supervisor (see the late-start guard above).
     const lastError = { reason: `infra fault (${r.fault}): ${r.reason}`, ts: r.ts }
+    Object.assign(cur, { stream: r.stream, state: 'error', pid: r.pid, lastError })
+  } else if (r.kind === 'p0_attempt_failed') {
+    // A spent attempt: unowned and retried under the backoff; `pid` keeps the late-start guard above.
+    const lastError = { reason: `attempt failed (exit ${r.exit}): ${r.reason}`, ts: r.ts }
     Object.assign(cur, { stream: r.stream, state: 'error', pid: r.pid, lastError })
   } else
     Object.assign(cur, { state: 'error', pid: null, lastError: { reason: r.reason, ts: r.ts } })
