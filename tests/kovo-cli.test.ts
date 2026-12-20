@@ -850,7 +850,7 @@ const SCAN_ARGS = ['--origin', 'https://target.test/some/path', '--tier', '2', '
 /** `https://target.test` is a live app (no lab record): record the user's staging permission first. */
 async function confirmedHome(dir: string) {
   const home = join(dir, 'home')
-  const r = await cli(['target', 'confirm', 'https://target.test', '--environment', 'staging', '--owner-confirmed', '--dir', home])
+  const r = await cli(['target', 'confirm', 'https://target.test', '--environment', 'staging', '--owner-confirmed', '--approvals', 'review', '--dir', home])
   assert.equal(r.code, 0, r.stderr)
   return home
 }

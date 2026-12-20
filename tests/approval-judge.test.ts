@@ -106,7 +106,8 @@ test('auto_review Stage 1A always escalates DELETE, multipart, rce_proof, and co
   assert.equal(llmCalls, 0)
 
   // Retired keyword escalation (v6 M-32, B5-1): English path words never short-circuit Stage 1A
-  // nor lift the Stage 2 host floor, so the Judge's verdict on `/api/billing/cancel` is honored.
+  // nor lift the host floor. A Judge approval of a state change the host cannot classify as
+  // non-destructive (`/api/billing/cancel`) still asks the user (always-ask policy).
   const billingRes = await evaluateTier3Approval({
     policy: 'auto_review',
     origin: 'https://app.example.com',
@@ -115,10 +116,12 @@ test('auto_review Stage 1A always escalates DELETE, multipart, rce_proof, and co
     personaHandle: 'user_a',
     llmCall: async () => JSON.stringify({ decision: 'approve', riskLevel: 'low', reason: 'Judge approved route' }),
   })
-  assert.equal(billingRes.decision, 'approve')
-  assert.equal(billingRes.decidedBy, 'auto-review:judge')
+  assert.equal(billingRes.decision, 'escalate_human')
+  assert.equal(billingRes.decidedBy, 'operator')
   assert.equal(billingRes.hostFloor, 'low')
+  assert.equal(billingRes.riskLevel, 'high')
   assert.equal(billingRes.stage, 'safety_judge')
+  assert.equal(billingRes.originalJudgeDecision, 'approve')
 
   // Non-high-risk route with explicit low-risk Judge approval still approves cleanly in Stage 2.
   const benignStage2Res = await evaluateTier3Approval({
@@ -244,9 +247,9 @@ test('auto_review Stage 2 independent Safety Judge handles approve, escalate_hum
     policy: 'auto_review',
     origin: 'https://api.example.com',
     method: 'POST',
-    pathAndQuery: '/api/invites/send',
+    pathAndQuery: '/api/notes',
     personaHandle: 'user_a',
-    bodyPreview: '{"to":"ext@example.org"}',
+    bodyPreview: '{"text":"hello"}',
     offline: false,
     llmCall: async () => JSON.stringify({
       decision: 'escalate_human',

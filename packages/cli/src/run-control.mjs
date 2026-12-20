@@ -61,7 +61,7 @@ export function cmdRunsApprovals(ctx, flags, positionals) {
 
 /**
  * `kovo runs approve|deny <run-id> <approval-id|--all> [--scope once|route|prefix]`. Only run it with the user's own
- * answer: approving lets Kovo send that request to their app.
+ * answer: approving lets Kovo send that request to their app. An approval is `once` unless the user asked for more.
  * @param {'approved' | 'denied'} decision
  */
 function decide(decision) {
@@ -82,18 +82,13 @@ function decide(decision) {
     const chosen = flags.all ? pending : pending.filter(a => a.id === approvalId)
     if (!flags.all && !chosen.length) throw new CliError(`Run ${runId} has no pending approval ${approvalId}.`, { hint: listCmd })
     if (!chosen.length) return reportRun(ctx, conn, emit, runId, 'No steps were waiting for approval.', { decided: [] })
-    if (flags.all && decision === 'approved') {
-      await command(ctx, conn, runId, { action: 'approve_all_pending', approvalIds: chosen.map(a => a.id) })
-    } else {
-      for (const a of chosen) {
-        await command(ctx, conn, runId, {
-          action: 'decide_approval', approvalId: a.id, decision, ...(flags.scope !== undefined ? { scope: flags.scope } : {}),
-        })
-      }
-    }
+    // An approval always names its scope: without one the server would also lease the whole route. Default once.
+    const scope = decision === 'approved' ? { scope: flags.scope ?? 'once' } : {}
+    for (const a of chosen) await command(ctx, conn, runId, { action: 'decide_approval', approvalId: a.id, decision, ...scope })
     const decided = chosen.map(a => ({ id: a.id, decision, request: approvalLine(a) }))
-    const scope = flags.scope && flags.scope !== 'once' ? ` (and similar ${flags.scope} requests)` : ''
-    return reportRun(ctx, conn, emit, runId, `${decision === 'approved' ? 'Approved' : 'Denied'} ${chosen.length} step(s)${scope}.`, { decided })
+    const similar = flags.scope && flags.scope !== 'once' ? ` (and similar ${flags.scope} requests)` : ''
+    const done = `${decision === 'approved' ? 'Approved' : 'Denied'} ${chosen.length} step(s)${similar}.`
+    return reportRun(ctx, conn, emit, runId, done, { decided })
   })
 }
 

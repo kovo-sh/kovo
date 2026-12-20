@@ -195,28 +195,7 @@ export function matchOperatorLease(input: {
 }): { pattern: ApprovedEndpointPattern | null } | null {
   const { facts, origin, pathAndQuery } = input
   const method = facts.effectiveMethod
-  const matchContext: LeaseMatchContext = {
-    origin,
-    body: facts.bodyPreview ?? null,
-    ...(facts.headers !== undefined ? { headers: facts.headers } : {}),
-    hasMultipart: facts.hasMultipart,
-    multipartKind: facts.multipartKind,
-    isRceProof: facts.isRceProof,
-    isRaceBurst: facts.isRaceBurst,
-    hasCompressedBody: facts.hasCompressedBody,
-    hasMethodOverride: facts.hasMethodOverride,
-    effectiveMethod: method,
-    ...(facts.isStructuralMutation !== undefined
-      ? { isStructuralMutation: facts.isStructuralMutation }
-      : {}),
-    ...(facts.mutationKind !== undefined ? { mutationKind: facts.mutationKind } : {}),
-    hostFloor: facts.hostFloor,
-    ...(input.environmentMode !== undefined ? { environmentMode: input.environmentMode } : {}),
-    ...(facts.confirmedGraphqlEndpoints !== undefined
-      ? { confirmedGraphqlEndpoints: facts.confirmedGraphqlEndpoints }
-      : {}),
-    allowExplicitRouteStructural: true,
-  }
+  const matchContext = leaseMatchContext(origin, facts, input.environmentMode)
   const leaseOk = () =>
     input.leaseAuthorizes(origin, method, pathAndQuery, input.personaHandle, matchContext)
   if (input.approvedPatterns === undefined) return leaseOk() ? { pattern: null } : null
@@ -234,6 +213,36 @@ export function matchOperatorLease(input: {
     routePattern: pattern.pathPattern,
   })
   return elig.eligible && leaseOk() ? { pattern } : null
+}
+
+/** The lease-eligibility view of the canonical host-assembled request facts. */
+function leaseMatchContext(
+  origin: string,
+  facts: ApprovalRequestFacts,
+  environmentMode: EnvironmentMode | null | undefined,
+): LeaseMatchContext {
+  return {
+    origin,
+    body: facts.bodyPreview ?? null,
+    ...(facts.headers !== undefined ? { headers: facts.headers } : {}),
+    hasMultipart: facts.hasMultipart,
+    multipartKind: facts.multipartKind,
+    isRceProof: facts.isRceProof,
+    isRaceBurst: facts.isRaceBurst,
+    hasCompressedBody: facts.hasCompressedBody,
+    hasMethodOverride: facts.hasMethodOverride,
+    effectiveMethod: facts.effectiveMethod,
+    ...(facts.isStructuralMutation !== undefined
+      ? { isStructuralMutation: facts.isStructuralMutation }
+      : {}),
+    ...(facts.mutationKind !== undefined ? { mutationKind: facts.mutationKind } : {}),
+    hostFloor: facts.hostFloor,
+    ...(environmentMode !== undefined ? { environmentMode } : {}),
+    ...(facts.confirmedGraphqlEndpoints !== undefined
+      ? { confirmedGraphqlEndpoints: facts.confirmedGraphqlEndpoints }
+      : {}),
+    allowExplicitRouteStructural: true,
+  }
 }
 
 /**
@@ -379,4 +388,38 @@ export function evaluateRouteAndFastPathStage(
     }
   }
   return null
+}
+
+/**
+ * Always-ask policy over the Stage 2 verdict (auto_review): a Judge `approve` of a state change the host cannot
+ * classify as non-destructive becomes a human escalation. The host decides from the request itself (method, route,
+ * query and body shape) through the one authoritative non-destructive predicate,
+ * `evaluateLeaseEligibility({ scope: 'host_nondestructive' })`, which refuses deletes, payments, outbound
+ * email/SMS/webhooks, and account, role, permission or credential changes. Monotone: `deny` and `escalate_human`
+ * pass through unchanged, and nothing is ever approved here.
+ */
+export function applyAlwaysAskPolicy(
+  verdict: Tier3ApprovalEvaluation,
+  input: Tier3ApprovalInput,
+  facts: ApprovalRequestFacts,
+  pathAndQuery: string,
+): Tier3ApprovalEvaluation {
+  if (verdict.decision !== 'approve') return verdict
+  const eligibility = evaluateLeaseEligibility({
+    ...leaseMatchContext(input.origin, facts, facts.environmentMode ?? input.mode ?? null),
+    scope: 'host_nondestructive',
+    method: facts.effectiveMethod,
+    pathAndQuery,
+  })
+  if (eligibility.eligible) return verdict
+  return {
+    ...verdict,
+    decision: 'escalate_human',
+    decidedBy: 'operator',
+    riskLevel: 'high',
+    reason:
+      `${verdict.reason} (Auto mode always asks the user before a request that may delete data, send email or text ` +
+      'messages, move money, or change an account, role or permission: ' +
+      `${eligibility.code ?? 'not_non_destructive'}${eligibility.reason ? `, ${eligibility.reason}` : ''}.)`,
+  }
 }

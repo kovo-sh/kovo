@@ -129,6 +129,14 @@ const scan = (dir: string, url: string, origin: string, ...extra: string[]) =>
   ])
 const confirm = (dir: string, origin: string, ...extra: string[]) =>
   cli(['target', 'confirm', origin, '--dir', dir, '--json', ...extra])
+/** A confirm with the user's approvals answer (`review` unless the test passes `--approvals`). */
+const confirmWith = (dir: string, origin: string, ...extra: string[]) =>
+  confirm(
+    dir,
+    origin,
+    ...(extra.includes('--approvals') ? [] : ['--approvals', 'review']),
+    ...extra,
+  )
 
 test('first scan of a live app returns needs_human with the full question and starts nothing', async t => {
   const dir = home(t)
@@ -152,21 +160,27 @@ test('first scan of a live app returns needs_human with the full question and st
     'spend at most $10',
     'may create and change test data',
     'why staging is not available',
+    'Should Kovo ask you about every risky request (review all), or approve the low-risk ones itself and ask you ' +
+      'only about the rest (auto)?',
+    'delete data, send email or text messages, make a payment, or change an account, role or permission',
   ])
     assert.ok(env.data.question.includes(part), `question includes ${part}`)
-  assert.equal(
-    env.remediation[0].command,
-    `kovo target confirm ${STAGING} --environment staging --owner-confirmed --json`,
+  assert.deepEqual(
+    env.remediation.map((fix: { command: string }) => fix.command),
+    [
+      `kovo target confirm ${STAGING} --environment staging --owner-confirmed --approvals review --json`,
+      `kovo target confirm ${STAGING} --environment production --owner-confirmed --approvals review ` +
+        `--staging-unavailable "<the user's reason>" --json`,
+      `kovo target confirm ${STAGING} --environment staging --owner-confirmed --approvals auto --json`,
+      `kovo target confirm ${STAGING} --environment production --owner-confirmed --approvals auto ` +
+        `--staging-unavailable "<the user's reason>" --json`,
+    ],
   )
   assert.equal(
     env.remediation[0].message.startsWith('Only after the user says it is staging'),
     true,
   )
-  assert.equal(
-    env.remediation[1].command,
-    `kovo target confirm ${STAGING} --environment production --owner-confirmed ` +
-      `--staging-unavailable "<the user's reason>" --json`,
-  )
+  assert.match(env.remediation[2].message, /chose auto/)
   assert.ok(env.remediation.every((fix: object) => !('text' in fix)))
   assert.deepEqual(
     fake.calls.map(c => c.name),
@@ -178,7 +192,7 @@ test('first scan of a live app returns needs_human with the full question and st
 test('a staging confirmation lets the scan start with the live defaults; explicit flags still win', async t => {
   const dir = home(t)
   const fake = await fakeKovo(t)
-  const ok = await confirm(dir, STAGING, '--environment', 'staging', '--owner-confirmed')
+  const ok = await confirmWith(dir, STAGING, '--environment', 'staging', '--owner-confirmed')
   assert.equal(ok.code, 0, ok.stdout)
   const recorded = JSON.parse(ok.stdout).data.target
   assert.equal(recorded.kind, 'staging')
@@ -189,12 +203,17 @@ test('a staging confirmation lets the scan start with the live defaults; explici
   const r = await scan(dir, fake.url, STAGING)
   assert.equal(r.code, 0, r.stderr)
   const out = JSON.parse(r.stdout).data
-  assert.deepEqual(out.target, { kind: 'live', environment: 'staging', origin: STAGING })
+  assert.deepEqual(out.target, {
+    kind: 'live',
+    environment: 'staging',
+    origin: STAGING,
+    approvals: 'review',
+  })
   assert.deepEqual(out.budget, { kind: 'preset', preset: 'quick', usd: 10 })
   const run = fake.calls.find(c => c.name === 'createRun')?.data
   assert.equal(run.maxRpsPerOrigin, 10)
   assert.equal(run.budgetUsd, 10)
-  assert.equal(run.approvalPolicy, undefined, 'staging keeps the server default policy')
+  assert.equal(run.approvalPolicy, 'strict', 'review all maps to the strict policy')
 
   const flagged = await fakeKovo(t)
   assert.equal(
@@ -210,7 +229,7 @@ test('changing the URL clears the confirmation', async t => {
   const dir = home(t)
   const fake = await fakeKovo(t)
   assert.equal(
-    (await confirm(dir, STAGING, '--environment', 'staging', '--owner-confirmed')).code,
+    (await confirmWith(dir, STAGING, '--environment', 'staging', '--owner-confirmed')).code,
     0,
   )
   const other = 'https://staging-2.app-a.test'
@@ -218,7 +237,7 @@ test('changing the URL clears the confirmation', async t => {
   assert.equal(asked.code, 3)
   assert.equal(JSON.parse(asked.stdout).data.target.previousOrigin, STAGING)
 
-  const replaced = await confirm(dir, other, '--environment', 'staging', '--owner-confirmed')
+  const replaced = await confirmWith(dir, other, '--environment', 'staging', '--owner-confirmed')
   assert.match(
     JSON.parse(replaced.stdout).data.message,
     new RegExp(`replaces the confirmation for ${STAGING}`),
@@ -239,11 +258,11 @@ test('changing the URL clears the confirmation', async t => {
 
 test('production needs the reason staging is unavailable and runs read-only', async t => {
   const dir = home(t)
-  const noReason = await confirm(dir, PROD, '--environment', 'production', '--owner-confirmed')
+  const noReason = await confirmWith(dir, PROD, '--environment', 'production', '--owner-confirmed')
   assert.equal(noReason.code, 8)
   assert.equal(JSON.parse(noReason.stdout).status, 'usage')
   assert.match(JSON.parse(noReason.stdout).data.message, /why staging is not available/)
-  const blank = await confirm(
+  const blank = await confirmWith(
     dir,
     PROD,
     '--environment',
@@ -255,7 +274,7 @@ test('production needs the reason staging is unavailable and runs read-only', as
   assert.equal(blank.code, 8)
 
   const reason = 'We have no staging environment yet.'
-  const ok = await confirm(
+  const ok = await confirmWith(
     dir,
     PROD,
     '--environment',
@@ -319,11 +338,14 @@ test('production needs the reason staging is unavailable and runs read-only', as
 
 test('confirmation is never inferred: --owner-confirmed and a known environment are required', async t => {
   const dir = home(t)
-  const missing = await confirm(dir, STAGING, '--environment', 'staging')
+  const missing = await confirmWith(dir, STAGING, '--environment', 'staging')
   assert.equal(missing.code, 8)
   assert.match(JSON.parse(missing.stdout).data.message, /never assume it/)
-  assert.equal((await confirm(dir, STAGING, '--environment', 'prod', '--owner-confirmed')).code, 8)
-  const stagingReason = await confirm(
+  assert.equal(
+    (await confirmWith(dir, STAGING, '--environment', 'prod', '--owner-confirmed')).code,
+    8,
+  )
+  const stagingReason = await confirmWith(
     dir,
     STAGING,
     '--environment',
@@ -376,7 +398,7 @@ test('a live origin the server refuses is a usage envelope before the permission
     'http://staging.app-a.test',
     'https://staging.app-a.test:8443',
   ]) {
-    const refused = await confirm(dir, origin, '--environment', 'staging', '--owner-confirmed')
+    const refused = await confirmWith(dir, origin, '--environment', 'staging', '--owner-confirmed')
     assert.equal(refused.code, 8, origin)
     assert.match(JSON.parse(refused.stdout).data.message, /public HTTPS name without a port/)
     const r = await scan(dir, fake.url, origin)
@@ -407,7 +429,7 @@ test('the CLI live-origin rule matches the server public seed rule', async t => 
     'https://a_b.test',
   ]
   for (const origin of origins) {
-    const r = await confirm(dir, origin, '--environment', 'staging', '--owner-confirmed')
+    const r = await confirmWith(dir, origin, '--environment', 'staging', '--owner-confirmed')
     const server = parseSeedOrigin(new URL(origin).origin, 'public', false) !== null
     assert.equal(r.code === 0, server, `${origin}: CLI ${r.code === 0}, server ${server}`)
   }
@@ -415,7 +437,7 @@ test('the CLI live-origin rule matches the server public seed rule', async t => 
 
 test("the production placeholder reason is refused; it must be the user's own words", async t => {
   const dir = home(t)
-  const r = await confirm(
+  const r = await confirmWith(
     dir,
     PROD,
     '--environment',
@@ -451,7 +473,7 @@ test('every scan failure with --json is exactly one kovo.agent/v1 envelope', asy
   }
 
   assert.equal(
-    (await confirm(dir, STAGING, '--environment', 'staging', '--owner-confirmed')).code,
+    (await confirmWith(dir, STAGING, '--environment', 'staging', '--owner-confirmed')).code,
     0,
   )
   const failing = await fakeKovo(t)
@@ -482,8 +504,110 @@ test('live defaults mirror the registered server budget and the guide teaches th
     '### Testing a live app (last resort)',
     'Propose step 3 only after you tried steps 1 and 2 and they failed',
     'Write that question to the user word for word',
-    'kovo target confirm <url> --environment staging --owner-confirmed --json',
+    'kovo target confirm <url> --environment staging --owner-confirmed --approvals review|auto --json',
     '--staging-unavailable',
+    'Should Kovo ask you about every risky request (review all), or approve the low-risk ones itself and ask you only\n' +
+      '> about the rest (auto)?',
+    'Never pick review or auto yourself',
+    'never approve a step or raise a budget on your own',
+    '--scope route --json',
+    'data.autoApproved',
   ])
     assert.ok(guide.includes(pin), `guide pins ${pin}`)
+})
+
+test('confirm records the approvals answer; a missing or unknown answer is refused, never defaulted', async t => {
+  const dir = home(t)
+  for (const approvals of [[], ['--approvals', 'yolo'], ['--approvals', '']]) {
+    const r = await confirm(
+      dir,
+      STAGING,
+      '--environment',
+      'staging',
+      '--owner-confirmed',
+      ...approvals,
+    )
+    assert.equal(r.code, 8, approvals.join(' '))
+    const env = JSON.parse(r.stdout)
+    assert.equal(env.status, 'usage')
+    assert.match(env.data.message, /--approvals must be review or auto/)
+    assert.match(env.data.message, /never pick it yourself/)
+  }
+  assert.equal(
+    JSON.parse((await cli(['target', 'show', '--dir', dir, '--json'])).stdout).data.target,
+    null,
+  )
+
+  const ok = await confirm(
+    dir,
+    STAGING,
+    '--environment',
+    'staging',
+    '--owner-confirmed',
+    '--approvals',
+    'auto',
+  )
+  assert.equal(ok.code, 0, ok.stdout)
+  const data = JSON.parse(ok.stdout).data
+  assert.equal(data.target.approvals, 'auto')
+  assert.equal(data.approvalPolicy, 'auto_review')
+  assert.match(data.message, /kovo runs inspect <run-id> --json/)
+  assert.equal(JSON.parse(readFileSync(join(dir, 'live-target.json'), 'utf8')).approvals, 'auto')
+})
+
+test('a confirmation recorded without the approvals answer asks the user again', async t => {
+  const dir = home(t)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, 'live-target.json'),
+    JSON.stringify({
+      kind: 'staging',
+      origin: STAGING,
+      confirmedAt: '2026-11-01T00:00:00.000Z',
+      ownerConfirmed: true,
+    }),
+  )
+  const fake = await fakeKovo(t)
+  const r = await scan(dir, fake.url, STAGING)
+  assert.equal(r.code, 3, r.stderr)
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.status, 'needs_human')
+  assert.deepEqual(env.data.target, {
+    kind: 'needs_confirmation',
+    origin: STAGING,
+    previousOrigin: STAGING,
+  })
+  assert.match(env.data.question, /\(review all\), or approve the low-risk ones itself/)
+  assert.deepEqual(fake.calls, [], 'nothing reaches the server')
+  const shown = JSON.parse((await cli(['target', 'show', '--dir', dir, '--json'])).stdout).data
+  assert.equal(shown.target, null)
+  assert.match(shown.message, /before Kovo asked about approvals/)
+})
+
+test('review runs the strict policy and auto runs auto_review, never yolo, on staging and production', async t => {
+  const cases: Array<[string, string[], string]> = [
+    [STAGING, ['--environment', 'staging', '--approvals', 'review'], 'strict'],
+    [STAGING, ['--environment', 'staging', '--approvals', 'auto'], 'auto_review'],
+    [
+      PROD,
+      ['--environment', 'production', '--approvals', 'review', '--staging-unavailable', 'none'],
+      'strict',
+    ],
+    [
+      PROD,
+      ['--environment', 'production', '--approvals', 'auto', '--staging-unavailable', 'none'],
+      'auto_review',
+    ],
+  ]
+  for (const [origin, flags, policy] of cases) {
+    const dir = home(t)
+    const ok = await confirm(dir, origin, '--owner-confirmed', ...flags)
+    assert.equal(ok.code, 0, ok.stdout)
+    const fake = await fakeKovo(t)
+    const r = await scan(dir, fake.url, origin)
+    assert.equal(r.code, 0, r.stderr)
+    assert.equal(JSON.parse(r.stdout).data.target.approvals, flags[3])
+    const run = fake.calls.find(c => c.name === 'createRun')?.data
+    assert.equal(run.approvalPolicy, policy, flags.join(' '))
+  }
 })

@@ -1,7 +1,8 @@
 /**
  * The host approval risk floor is structural only: English path words (`/roles`, `/invites`,
- * `/permissions`, `/admin`, billing) never lift it, so `auto_review` honors the Safety Judge on
- * SaaS admin surfaces. Lease eligibility reads JSON-RPC through the one canonical admission
+ * `/permissions`, `/admin`, billing) never lift it. Under `auto_review` a state change on those
+ * routes still asks the user (always-ask: not host-classified non-destructive), while a benign
+ * route honors the Safety Judge. Lease eligibility reads JSON-RPC through the one canonical admission
  * inspector, so a `get*` method name never proves a read for broad leases.
  */
 import assert from 'node:assert/strict'
@@ -44,8 +45,28 @@ test('path vocabulary never lifts the host approval floor', () => {
   }
 })
 
-test('auto_review approves a Judge-approved probe on SaaS admin routes', async () => {
+test('auto_review asks the user on SaaS admin routes even when the Judge approves', async () => {
   for (const pathAndQuery of SAAS_ADMIN_PATHS) {
+    const res = await evaluateTier3Approval({
+      policy: 'auto_review',
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery,
+      headers: JSON_HEADERS,
+      bodyPreview: '{"name":"probe"}',
+      personaHandle: 'user_a',
+      offline: false,
+      llmCall: async () =>
+        JSON.stringify({ decision: 'approve', riskLevel: 'low', reason: 'test-account probe' }),
+    })
+    assert.equal(res.decision, 'escalate_human', `${pathAndQuery} must ask the user`)
+    assert.equal(res.hostFloor, 'low')
+    assert.equal(res.originalJudgeDecision, 'approve')
+  }
+})
+
+test('auto_review approves a Judge-approved probe on a non-destructive route', async () => {
+  for (const pathAndQuery of ['/api/projects', '/api/notes/42']) {
     const res = await evaluateTier3Approval({
       policy: 'auto_review',
       origin: ORIGIN,

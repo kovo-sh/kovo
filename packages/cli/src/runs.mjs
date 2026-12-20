@@ -7,13 +7,13 @@ import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { assertModelCredit } from './model-credit.mjs'
 import {
-  LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget, normalizeOrigin,
-  unscannableLiveMessage,
+  LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget, liveApprovalPolicy,
+  normalizeOrigin, unscannableLiveMessage,
 } from './live-target.mjs'
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { planScanPersonas } from './persona-scan.mjs'
 import { exportRunToRepo } from './run-export.mjs'
-import { holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
+import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { onboardingCommand } from './setup.mjs'
 import { readState } from './stack.mjs'
@@ -249,9 +249,21 @@ export function cmdRunsInspect(ctx, flags, positionals) {
     const hold = runHold(data)
     const next = nextCommands(runId, summary.status, hold)
     const question = holdQuestion(runId, hold)
-    const message = `Run ${runId} is ${summary.status} (phase ${summary.phase}).${question ? ` ${question}` : ''}`
-    if (emit) return emit('ok', message, { runId, run: summary, hold, pendingApprovals: pendingApprovals(data), nextCommands: next }, next)
+    const autoApproved = autoApprovedRequests(data)
+    const auto = autoApproved.length
+      ? ` Kovo approved ${autoApproved.length} request(s) itself (data.autoApproved, with decidedBy and risk); ` +
+        'list them for the user so they can review them.'
+      : ''
+    const message = `Run ${runId} is ${summary.status} (phase ${summary.phase}).${question ? ` ${question}` : ''}${auto}`
+    if (emit) {
+      const payload = { runId, run: summary, hold, pendingApprovals: pendingApprovals(data), autoApproved, nextCommands: next }
+      return emit('ok', message, payload, next)
+    }
     printSummary(ctx, summary)
+    if (autoApproved.length) {
+      ctx.out('\nApproved by Kovo itself:')
+      ctx.out(table(autoApproved.map(a => [a.id, a.riskLevel ?? '', a.decidedBy, `${a.method} ${a.url}`]), ['APPROVAL', 'RISK', 'DECIDED BY', 'REQUEST']))
+    }
     if (question) ctx.out(`\n${question}`)
     for (const fix of next) ctx.out(`Next      : ${fix.command}  (${fix.text})`)
     return 0
@@ -374,9 +386,10 @@ function needsConfirmation(ctx, emit, target, limits) {
   const remediation = confirmationRemediation(target.origin)
   const message =
     `${target.origin} is a live app, not Kovo's local lab. ` +
-    `Ask the user this question word for word and wait for their own answer: ${question}`
+    'Ask the user this question word for word and wait for their own answer to every part (never pick review or auto ' +
+    `yourself): ${question}`
   if (emit) {
-    const gate = { kind: 'needs_confirmation', origin: target.origin, previousOrigin: target.previous?.origin ?? null }
+    const gate = { kind: 'needs_confirmation', origin: target.origin, previousOrigin: target.previousOrigin }
     const data = { target: gate, question, limits }
     return emit('needs_human', message, data, remediation)
   }
@@ -453,10 +466,11 @@ async function scan(ctx, flags, emit) {
   const tier = personaPlan.tier
   const personas = personaPlan.summary
   const approvedPersonas = personaPlan.approvedIds.length ? { approvedPersonaIds: personaPlan.approvedIds } : {}
-  // The server derives its read-only `prod_readonly` mode for a public project below tier 3 without `yolo`.
-  const policy = production ? { approvalPolicy: 'strict' } : {}
+  // A live app runs the approval policy the user picked at `kovo target confirm` (review -> strict, auto -> auto_review;
+  // never yolo). The server derives its read-only `prod_readonly` mode for a public project below tier 3 without `yolo`.
+  const policy = target.kind === 'live' ? { approvalPolicy: liveApprovalPolicy(target.confirmation) } : {}
   const targetSummary = target.kind === 'live'
-    ? { kind: 'live', environment: target.confirmation.kind, origin: target.confirmation.origin }
+    ? { kind: 'live', environment: target.confirmation.kind, origin: target.confirmation.origin, approvals: target.confirmation.approvals }
     : { kind: 'local_lab' }
   if (target.kind === 'live') log(`[kovo] Live target ${target.confirmation.origin} (${target.confirmation.kind}); ${maxRps} req/s max.`)
   await assertModelCredit(ctx, home, conn)
