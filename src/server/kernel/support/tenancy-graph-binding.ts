@@ -475,7 +475,7 @@ function effectClaim(
 }
 
 /** The fact id of each host exchange id the binding ledger may cite (`null`: two facts share it, ambiguous). */
-function factIdsByHostId(
+export function factIdsByHostId(
   exchanges: readonly TenancyCanaryExchange[],
 ): ReadonlyMap<string, string | null> {
   const out = new Map<string, string | null>()
@@ -566,7 +566,7 @@ interface SealedRun {
   readonly row: (x: TenancyCanaryExchange | undefined) => BindingExchange | null
 }
 
-function sealedRun(
+export function sealedRun(
   graph: EvidenceFactGraph,
   input: PrgRunInput,
   mintKey: string,

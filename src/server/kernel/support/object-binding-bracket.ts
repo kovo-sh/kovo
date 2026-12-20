@@ -176,6 +176,29 @@ function pageOf(view: BindingView, x: BindingExchange): Page | null {
   return { text: body.text, links, spans }
 }
 
+/**
+ * OB R7-3: the ONE id `L1` newly shows over `L0`, the credit candidate of `object-binding-bracket-credit.ts` (`null` on
+ * any doubt): both are complete, balanced pages ({@link pageOf}) and, over every slot role, the values `L1` shows and
+ * `L0` did not are exactly one value (slot-role agreement), spelled as its own object key. Candidate only:
+ * {@link bindCreationBracket} re-proves every leg of the bracket on it.
+ */
+export function bracketFreshId(
+  view: BindingView,
+  l0: BindingExchange,
+  l1: BindingExchange,
+): AttestedObjectId | null {
+  const before = pageOf(view, l0)
+  const after = pageOf(view, l1)
+  if (before === null || after === null) return null
+  const old = new Set(before.links.map(l => JSON.stringify([l.role, l.value])))
+  const fresh = new Set(
+    after.links.flatMap(l => (old.has(JSON.stringify([l.role, l.value])) ? [] : [l.value])),
+  )
+  const [id] = fresh
+  const key = fresh.size === 1 ? objectBindingKey(victimPrivateObjectHandle(id!)) : null
+  return key !== null && key === id ? key : null
+}
+
 /** Every raw occurrence range of `needle` in `text`. */
 function occurrences(text: string, needle: string): (readonly [number, number])[] {
   const out: (readonly [number, number])[] = []
@@ -375,12 +398,13 @@ export interface LedgerBracketCase {
  * on `mint` whose `L0`, mint and `L1` cross into the kernel as the owner's ({@link ledgerOwnerRow}) and whose `L0` /
  * `L1` sent one broker-attested credential ({@link sameWireCredential}); `null`: no ledger, no such bracket, or two
  * (ambiguous: fail closed). Veto polarity: the ledger only names the bracket, the graph re-proves every wire leg
- * ({@link bindCreationBracket}: host order, intruding writes, freshness, one new id, record bleed).
+ * ({@link bindCreationBracket}: host order, intruding writes, freshness, one new id, record bleed). `node === null`
+ * (OB R7-3 credit): the span alone, before its id is read off `L0` / `L1` ({@link bracketFreshId}).
  */
 export function ledgerBracketOrigin(
   c: LedgerBracketCase,
   mint: BindingExchange,
-  node: AttestedObjectId,
+  node: AttestedObjectId | null,
 ): BracketOrigin | null {
   if (c.bindingLedger.kind === 'absent') return null
   const k: LedgerCustodyCase = { ...c, sealed: c.bindingLedger.ledger }

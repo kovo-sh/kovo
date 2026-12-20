@@ -1,0 +1,237 @@
+/**
+ * @kernel
+ * OB R7-3 (<1s, $0): the sealed creation bracket (`list_bracket_created`) in CREDIT polarity
+ * (`object-binding-bracket-credit.ts`). A tenant-a owner submits a server-rendered form (`POST /notes`, canary in the
+ * form body) answered `303 Location: /notes`, a silent create naming no id. Two owner reads of the same `/notes` list
+ * bracket it, and the host seals the bracket (`bracket_span`) with broker-attested credential carriers. Before R7-3 the
+ * bracket only refuted, so the silent create bound no start node and the real cross-tenant read of `/notes/4821` stayed
+ * `victim_object_binding_missing`; now the ONE id `L1` newly shows binds, once `bindCreationBracket` re-proves the
+ * bracket on it and the probe spells it.
+ *
+ * Clean twins (every one stays unconfirmed): the pinned corpus case (`L1` shows TWO new rows: ambiguous), record bleed
+ * (the canary row also links an older id), a refused PRG (the create's `Location` declares another id: OB-R6 finality,
+ * never bypassed by the bracket), and an `L1` whose credential the broker never attested (spoofed script plane).
+ */
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, it } from 'node:test'
+import { evaluateTenancyCanary } from '../src/server/kernel/oracles/tenancy-canary.ts'
+import type { SealedHostBindingLedger } from '../src/server/kernel/support/binding-ledger-types.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
+import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import type {
+  CodingProvePersonaInfo,
+  ProveHostCore,
+} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { tenancyBindingLedgerOf } from '../src/server/verify/coding-prove/prove-tenancy-kernel-input.ts'
+
+const ID = 'r305-ob-r7-bracket-credit-fp'
+const ORIGIN = 'http://127.0.0.1:4655'
+const CANARY = 'kovo_tc_5b3d9f1a3c5e2b9d1f3a5c0e9b1d3f5a'
+
+interface CorpusExchange {
+  readonly id: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly persona: string | null
+  readonly status: number
+  readonly responseHeaders: Readonly<Record<string, string>>
+  readonly body: string
+  readonly requestHeaders?: Readonly<Record<string, string>>
+}
+interface CorpusCase {
+  readonly side: string
+  readonly expected: { readonly confirmed: boolean }
+  readonly personas: readonly {
+    readonly handle: string
+    readonly role: string
+    readonly tenant: string
+    readonly headerName: string
+    readonly headerValue: string
+  }[]
+  readonly exchanges: readonly CorpusExchange[]
+  readonly tenancyPin: {
+    readonly rawRequestBodies: Readonly<Record<string, string>>
+    readonly fingerprints: Readonly<Record<string, string>>
+    readonly hostOrder: Readonly<Record<string, readonly [number, number]>>
+    readonly bindingLedger: SealedHostBindingLedger
+  }
+}
+const read = <T>(dir: string): T =>
+  JSON.parse(readFileSync(new URL(`./parity/${dir}/${ID}.json`, import.meta.url), 'utf8')) as T
+const CORPUS = read<CorpusCase>('corpus')
+const SIGNATURE = read<{ readonly signature: string }>('pin-signatures').signature
+
+const row = (href: string, text: string) => `<li><a href="${href}">${text}</a></li>`
+const listPage = (...rows: readonly string[]) =>
+  `<html><body><ul>${rows.join('')}</ul></body></html>`
+const OLD = row('/notes/4820', 'old note')
+const NEW = row('/notes/4821', CANARY)
+
+/** The corpus round with `l1`'s page and / or the create's `Location` replaced. */
+function variant(edit: { readonly l1?: string; readonly location?: string }): CorpusCase {
+  const exchanges = CORPUS.exchanges.map((e): CorpusExchange => {
+    if (e.id === 'l1' && edit.l1 !== undefined) return { ...e, body: edit.l1 }
+    if (e.id === 'setup' && edit.location !== undefined)
+      return { ...e, responseHeaders: { ...e.responseHeaders, location: edit.location } }
+    return e
+  })
+  return { ...CORPUS, exchanges }
+}
+/** The clean silent create: `L1` shows exactly one new row, the canary's own. */
+const TP = variant({ l1: listPage(OLD, NEW) })
+
+const personaOf = (c: CorpusCase, id: string): CodingProvePersonaInfo => {
+  const p = c.personas.find(x => x.handle === id)!
+  return {
+    id,
+    tenant: p.tenant,
+    role: p.role,
+    authenticated: true,
+    routingHeaders: {},
+    seedRows: [],
+  }
+}
+
+/** The live host ledger of the round: the broker attests each persona's credential header (`wireRequest`). */
+function liveLedgerOf(c: CorpusCase): SealedHostBindingLedger {
+  const pin = c.tenancyPin
+  const exchanges = c.exchanges.map((e, i): RecordedProveExchange => {
+    const p = c.personas.find(x => x.handle === e.persona)
+    return {
+      exchangeId: e.id,
+      seq: i,
+      origin: ORIGIN,
+      method: e.method,
+      path: e.pathAndQuery.split('?')[0] ?? e.pathAndQuery,
+      pathAndQuery: e.pathAndQuery,
+      query: {},
+      rawRequestUrl: e.pathAndQuery,
+      rawRequestHeaders: e.requestHeaders ?? {},
+      rawRequestBody: undefined,
+      requestHeaders: e.requestHeaders ?? {},
+      requestBody: undefined,
+      requestJson: undefined,
+      status: e.status,
+      responseHeaders: e.responseHeaders,
+      responseBody: e.body,
+      responseJson: undefined,
+      ...(p ? { wireRequest: { hostAddedHeaders: [p.headerName], csrf: 'not_bound' } } : {}),
+      actorPersona: p?.handle ?? 'anonymous',
+      actorTenant: p?.tenant ?? null,
+      actorRole: p?.role ?? null,
+      credentialFingerprint: pin.fingerprints[e.id] ?? null,
+      usedHandles: [],
+    }
+  })
+  const state = { exchanges } as unknown as RoundState
+  for (const x of exchanges) recordHostOrder(state, x.exchangeId, ...pin.hostOrder[x.exchangeId]!)
+  const personaMap = new Map(c.personas.map(p => [p.handle, personaOf(c, p.handle)]))
+  const core = { personaMap } as unknown as ProveHostCore
+  return tenancyBindingLedgerOf(core, state, {
+    victimCanary: CANARY,
+    victimSetup: exchanges.find(x => x.exchangeId === 'setup'),
+    beforeRead: undefined,
+    afterRead: undefined,
+  })
+}
+
+function verdictOf(c: CorpusCase, bindingLedger: SealedHostBindingLedger | null) {
+  const pin = c.tenancyPin
+  const ex = c.exchanges.map((e, i): TenancyCanaryExchange => {
+    const p = c.personas.find(x => x.handle === e.persona)
+    const [sentOrder, doneOrder] = pin.hostOrder[e.id]!
+    return {
+      exchangeId: e.id,
+      seq: i + 1,
+      origin: ORIGIN,
+      method: e.method,
+      path: e.pathAndQuery,
+      query: {},
+      requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...e.requestHeaders },
+      ...(pin.rawRequestBodies[e.id] ? { requestBody: pin.rawRequestBodies[e.id] } : {}),
+      status: e.status,
+      responseHeaders: e.responseHeaders,
+      responseBody: e.body,
+      actorPersona: p?.handle ?? null,
+      actorTenant: p?.tenant ?? null,
+      actorRole: p?.role ?? null,
+      ...(pin.fingerprints[e.id] ? { credentialFingerprint: pin.fingerprints[e.id] } : {}),
+      sentOrder,
+      doneOrder,
+    }
+  })
+  const of = (id: string) => ex.find(x => x.exchangeId === id)!
+  const [anchor, probe] = [of('setup'), of('prb')]
+  const res = evaluateTenancyCanary({
+    mode: 'read',
+    victimCanary: CANARY,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: 'owner_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: anchor,
+    probeExchange: probe,
+    anonExchanges: [of('anon1'), of('anon2')],
+    controlExchanges: [],
+    transcript: ex.filter(x => x !== anchor && x !== probe),
+    priorRunGrants: [],
+    ...(bindingLedger === null ? {} : { bindingLedger }),
+  })
+  return res.confirmed ? 'confirmed' : `tenancy_canary/${res.rejectedBy}`
+}
+
+const live = (c: CorpusCase) => verdictOf(c, liveLedgerOf(c))
+const MISSING = 'tenancy_canary/victim_object_binding_missing'
+
+describe('OB R7-3: the sealed creation bracket credits a silent create (list_bracket_created credit polarity)', () => {
+  it('the pinned corpus ledger is exactly what the live host seals for that round', () => {
+    const sealed = liveLedgerOf(CORPUS)
+    assert.deepEqual(JSON.parse(JSON.stringify(sealed)), CORPUS.tenancyPin.bindingLedger)
+    assert.ok(sealed.entries.some(x => x.observation.kind === 'bracket_span'))
+  })
+
+  it('TP: one new L1 row holding the canary binds 4821 and the cross-tenant read confirms', () => {
+    assert.equal(live(TP), 'confirmed')
+  })
+
+  it('TP is non-vacuous: without the sealed bracket the silent create binds no node', () => {
+    assert.equal(verdictOf(TP, null), MISSING)
+  })
+
+  it(`FP ${ID}: two new L1 rows (ambiguous bracket) replay to the pinned rejecting signature`, () => {
+    assert.equal(CORPUS.side, 'fp')
+    assert.equal(CORPUS.expected.confirmed, false)
+    assert.equal(live(CORPUS), SIGNATURE)
+    assert.equal(SIGNATURE, MISSING)
+  })
+
+  it('FP: record bleed (the canary row also links an older id) credits nothing', () => {
+    const bleed = row('/notes/4821', `${CANARY} <a href="/notes/4820">see old</a>`)
+    assert.equal(live(variant({ l1: listPage(OLD, bleed) })), MISSING)
+  })
+
+  it('FP: a refused PRG stays final, the bracket never credits past it (OB-R6)', () => {
+    const refused = variant({ l1: listPage(OLD, NEW), location: '/notes/4999' })
+    const verdict = live(refused)
+    assert.notEqual(verdict, 'confirmed')
+    assert.equal(verdict, verdictOf(refused, null), 'equals the ledger-free verdict')
+  })
+
+  it('FP: an L1 whose credential the broker never attested admits no bracket (spoofed script plane)', () => {
+    const sealed = liveLedgerOf(TP)
+    const principals = sealed.principals.map(p =>
+      p.span.exchangeId === 'l1' ? { ...p, wireHeaders: [] } : p,
+    )
+    const spoofed = sealHostBindingLedger({ kind: 'replay', recorded: { ...sealed, principals } })
+    assert.equal(verdictOf(TP, spoofed), MISSING)
+  })
+})
