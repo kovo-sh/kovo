@@ -628,7 +628,8 @@ function counting(run: GitRun) {
     calls.push(args)
     return run(args)
   }
-  const historyReads = () => calls.filter(a => a[0] === 'log' && a.some(x => x.startsWith('--grep='))).length
+  const historyReads = () =>
+    calls.filter(a => a[0] === 'log' && a.some(x => x.startsWith('--grep='))).length
   return { counted, calls, historyReads }
 }
 
