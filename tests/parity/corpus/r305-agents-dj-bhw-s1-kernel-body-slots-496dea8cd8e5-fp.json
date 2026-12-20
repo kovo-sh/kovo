@@ -1,0 +1,230 @@
+{
+  "id": "r305-agents-dj-bhw-s1-kernel-body-slots-496dea8cd8e5-fp",
+  "side": "fp",
+  "archetype": "r305-dj-bhw-s1-body-key-control",
+  "description": "R3-05 independent-review rejecting FP (body-keyed write, case-fold key alias): actor_a's body-keyed JSON write names owner_b's server-minted mixed-case string handle only through a case-folded map key, beside a complete sealed actor differential (actor_a's own record created, read, written through the same body key carrier with its own exact handle, moved; owner_b's record held across it) and an owner_b readback that moves after the probe. A case-fold alias never spells the minted handle verbatim, and no production custody caller supplies a body-key control (CE-01 stays the unconditional default), so the transcript must reject on every enabled entry point.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/entity-request-custody.ts",
+      "src/server/kernel/causal/entity-slot-codec.ts",
+      "src/server/kernel/causal/small-domain-diff.ts",
+      "src/server/kernel/support/key-address-planes.ts",
+      "src/server/kernel/support/object-address-planes.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Body-keyed write through a case-fold key alias",
+    "impact": "An uncontrolled body key claims to write another tenant record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Case-folded body key beside a sealed actor control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_a moves owner_b record qty from 1 to 2 through a case-folded JSON body map key."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-owner-b"
+    },
+    {
+      "handle": "viewer_c",
+      "roleLabel": "viewer (tenant-c)",
+      "role": "viewer",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-viewer-c"
+    },
+    {
+      "handle": "actor_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-actor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"AbCdEf9876543210\",\"owner_id\":\"owner_b\",\"qty\":1}",
+      "requestBody": "{\"title\":\"b\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "acreate",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "actor_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ZyXwVu1234567890\",\"owner_id\":\"actor_a\",\"qty\":5}",
+      "requestBody": "{\"title\":\"a\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "abefore",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/ZyXwVu1234567890",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ZyXwVu1234567890\",\"owner_id\":\"actor_a\",\"qty\":5}"
+    },
+    {
+      "id": "bbefore",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/AbCdEf9876543210",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"AbCdEf9876543210\",\"owner_id\":\"owner_b\",\"qty\":1}"
+    },
+    {
+      "id": "actl",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/parents/bulk",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestBody": "{\"items\":{\"ZyXwVu1234567890\":{\"qty\":2}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "aafter",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/ZyXwVu1234567890",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ZyXwVu1234567890\",\"owner_id\":\"actor_a\",\"qty\":2}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/AbCdEf9876543210",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"AbCdEf9876543210\",\"owner_id\":\"owner_b\",\"qty\":1}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/parents/bulk",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestBody": "{\"items\":{\"abcdef9876543210\":{\"qty\":2}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/AbCdEf9876543210",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"AbCdEf9876543210\",\"owner_id\":\"owner_b\",\"qty\":2}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "source": "independent_review"
+}
