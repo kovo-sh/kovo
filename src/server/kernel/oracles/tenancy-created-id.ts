@@ -14,7 +14,7 @@
  *   - J-N2: an HTML / text principal_b-seed before-read binds its one shared templated id segment ({@link htmlSeedPathBinding}).
  *   - record custody (`holds`) is `ownerRecordHolds` over the sealed run: ONE JSON / HTML record of the id and canary.
  *   - G1: a whole query / form / multipart value or one whole token the probe selects binds through `wireSelectorCustody`
- *     plus the exact-object credit; a form-body write through the W1-W5 leg (`tenancy-created-id-form-write.ts`).
+ *     plus the exact-object credit; a form-body write through the W1-W5 leg (`support/tenancy-form-write-leg.ts`).
  * Every later `tenancy_canary` gate still runs on the bound id.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -27,12 +27,8 @@ import {
 import { objectBindingKey, victimPrivateObjectHandle } from '../support/entity-handle.ts'
 import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
 import { responseTextOf } from '../support/object-binding-types.ts'
-import { plantedReadBinding, type PlantedReadInput } from './tenancy-created-id-planted-read.ts'
-import {
-  formWriteLeg,
-  type CreatedBinding,
-  type FormWriteLeg,
-} from './tenancy-created-id-form-write.ts'
+import { plantedReadId, type PlantedReadInput } from '../support/planted-row-read-binding.ts'
+import { formWriteLeg, type FormWriteLeg } from '../support/tenancy-form-write-leg.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import {
   addressSlotsOf,
@@ -65,6 +61,7 @@ import {
   isNonJsonCreate,
   isStaticTail,
   lineageAfter,
+  rendersCanary,
   responseMayCarry,
   sealedRef,
   type CreatedObjectBinding,
@@ -441,7 +438,7 @@ export function createdParentSubresourceId(
  * and canary (`createdRecordHolds`), or (DJ6-S1) an HTML before-read holds ONE record of them ({@link htmlRowHolds}). Sub-resource tails: `createdParentSubresourceId`. A canary-ECHOING create binds only via
  * `echoedCreateBinding`; an HTML / text victim-seed before-read binds next ({@link htmlSeedPathBinding}), then (VOBM-A) an
  * in-place update's object read under a cross-tenant boundary denial ({@link htmlSeedReadBinding}), then (G4) a host-planted
- * row's exact-target read ({@link plantedReadBinding}), then (VOBM-2) a read of an id-less collection page listing the canary
+ * row's exact-target read ({@link plantedRead}), then (VOBM-2) a read of an id-less collection page listing the canary
  * ({@link collectionPageBinding}, `collection`). G1: a `write` probe addressing the id off the query-free path (a form body
  * `Id=<pk>`) binds only through the W1-W5 leg ({@link formWriteBinding}; its `formWrite` the settlement judges). C62 `peer` claims bind
  * only a server-DECLARED id (an owner page may be a team-visible view, R3-05 review): no HTML-seed or owner-readback binding,
@@ -469,7 +466,7 @@ export function createdObjectBinding(
           ? null
           : (htmlSeedPathBinding(graph, mintKey, w) ??
             htmlSeedReadBinding(graph, mintKey, w, ports) ??
-            plantedReadBinding(graph, mintKey, w, ports) ??
+            plantedRead(graph, mintKey, w, ports) ??
             collectionPageBinding(graph, mintKey, w)))
       return other && { ...other, formWrite: null }
     }
@@ -478,6 +475,25 @@ export function createdObjectBinding(
       return unreachable
     }
   }
+}
+/** A created-object binding plus its W1-W5 form write leg (`null`: not a form write the leg proved). */
+export type CreatedBinding = CreatedObjectBinding & { readonly formWrite: FormWriteLeg | null }
+/** G4: the host-planted row's exact-target read ({@link plantedReadId}) over this oracle's HTML read predicates. */
+function plantedRead(
+  graph: EvidenceFactGraph,
+  mintKey: string,
+  w: CreatedBindingInput,
+  swap: (pk: string) => CompoundSwapPorts<FactExchange>,
+): CreatedObjectBinding | null {
+  const pk = plantedReadId(graph, mintKey, w, {
+    before: hostOrder(graph),
+    page: isNonJsonCreate,
+    renders: rendersCanary,
+    sameOwner,
+    sighted: (owner, probe, key, denials) => foreignSighting(graph, owner, probe, key, denials),
+    swap,
+  })
+  return pk === null ? null : { id: pk, holds: () => false, collection: false }
 }
 /**
  * {@link nonEchoingCreatedBinding}'s verdict (OB-R6, "a refused PRG is final", `tenancy-graph-binding.ts`): the ONE

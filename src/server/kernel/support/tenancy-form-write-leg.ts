@@ -1,6 +1,6 @@
 /**
- * DJ6-S1 W1-W5 (G1): the form / HTML write leg of the W10 created-object binding (`tenancy-created-id.ts`), split out so
- * the binding stays under its size budget. The leg proves the probe selects the created object K and brackets it with
+ * DJ6-S1 W1-W5 (G1): the form / HTML write leg of the W10 created-object binding (`oracles/tenancy-created-id.ts`, pure
+ * k2 support so the binding stays under its size budget). The leg proves the probe selects the created object K and brackets it with
  * the owner's reads; the settlement (`tenancy-canary-settlement.ts`) judges the after-read record itself (W3).
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
@@ -8,15 +8,13 @@
 import type { AttestedObjectId } from '../../../shared/brands.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
-import { objectBindingKey, victimPrivateObjectHandle } from '../support/entity-handle.ts'
-import { sameOwnerReadPlane } from '../support/object-binding-controls.ts'
-import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
-import { wireSelectorCustody } from '../support/object-binding-selector-custody.ts'
-import { responseCarries, surelyBefore } from '../support/object-binding-types.ts'
-import type { BindingExchange, BindingView } from '../support/object-binding-types.ts'
-import type { PrgRunInput } from '../support/tenancy-prg-node-binding.ts'
-import type { SealedRun } from '../support/tenancy-sealed-run.ts'
-import type { CreatedObjectBinding, PrgBindingInput } from './tenancy-created-id-html-read.ts'
+import { objectBindingKey, victimPrivateObjectHandle } from './entity-handle.ts'
+import { sameOwnerReadPlane } from './object-binding-controls.ts'
+import { ownerRecordHolds } from './object-binding-id-plane.ts'
+import { wireSelectorCustody } from './object-binding-selector-custody.ts'
+import { responseCarries, surelyBefore } from './object-binding-types.ts'
+import type { BindingExchange, BindingView } from './object-binding-types.ts'
+import type { PrgRunInput, SealedRun } from './tenancy-sealed-run.ts'
 
 /**
  * The proven form / HTML write leg's sealed rows: the settlement judges W3 itself (`ownerRecordHolds`: A holds ONE
@@ -29,8 +27,6 @@ export interface FormWriteLeg {
   readonly after: BindingExchange
   readonly afterFact: FactExchange
 }
-/** A created-object binding plus its W1-W5 form write leg (`null`: not a form write the leg proved). */
-export type CreatedBinding = CreatedObjectBinding & { readonly formWrite: FormWriteLeg | null }
 /**
  * The {@link FormWriteLeg} of a `write` of M onto the created object `id` over the binding's ONE sealed run, else null:
  * W1 the probe selects K (`wireSelectorCustody`, owner-record-readback provenance on the owner's before-read B: any
@@ -40,7 +36,7 @@ export type CreatedBinding = CreatedObjectBinding & { readonly formWrite: FormWr
  */
 export function formWriteLeg(
   graph: EvidenceFactGraph,
-  w: PrgBindingInput & PrgRunInput,
+  w: PrgRunInput,
   id: string,
   run: SealedRun | null,
 ): FormWriteLeg | null {
