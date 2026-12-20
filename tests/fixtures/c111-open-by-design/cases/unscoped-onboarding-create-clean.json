@@ -38,7 +38,7 @@
   ],
   "truthCitations": [
     { "path": "src/onboarding.js", "startLine": 15, "endLine": 22 },
-    { "path": "src/onboarding.js", "startLine": 30, "endLine": 34 }
+    { "path": "src/onboarding.js", "startLine": 32, "endLine": 36 }
   ],
   "decoys": [
     {

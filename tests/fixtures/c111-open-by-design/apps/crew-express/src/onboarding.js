@@ -24,7 +24,9 @@ router.post('/branches/:branchId/join-requests', async (req, res) => {
 router.get('/branches/:branchId/join-requests', async (req, res) => {
   if (!(await branchInCallerOrg(req.params.branchId, req.user)))
     return res.status(404).json({ error: 'not found' })
-  res.json(await db.query('SELECT * FROM join_requests WHERE branch_id = $1', [req.params.branchId]))
+  res.json(
+    await db.query('SELECT * FROM join_requests WHERE branch_id = $1', [req.params.branchId]),
+  )
 })
 
 router.get('/join-requests/:id', async (req, res) => {
@@ -39,10 +41,10 @@ router.patch('/join-requests/:id', async (req, res) => {
   if (!row || !(await branchInCallerOrg(row.branch_id, req.user)))
     return res.status(404).json({ error: 'not found' })
   if (req.user.teamRole === 'member') return res.status(403).json({ error: 'forbidden' })
-  const [updated] = await db.query('UPDATE join_requests SET status = $2 WHERE id = $1 RETURNING *', [
-    row.id,
-    String(req.body.status),
-  ])
+  const [updated] = await db.query(
+    'UPDATE join_requests SET status = $2 WHERE id = $1 RETURNING *',
+    [row.id, String(req.body.status)],
+  )
   res.json(updated)
 })
 
