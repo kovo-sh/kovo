@@ -45,7 +45,7 @@ import {
   type ProveRoleWitnessPort,
   type ProveSessionEnd,
 } from './prove-host-ports.ts'
-import { provePriorRunGrants } from './prove-prior-run-grants.ts'
+import { provePriorRunGrants, type ProvePriorRunGrantPersonas } from './prove-prior-run-grants.ts'
 import { roundPlaneOriginsOf } from './prove-state-plane-domain.ts'
 import type { NonAuthzSnapshotTap } from '../inline/non-authz-dispatch.ts'
 import type { SettlementHoldRead } from './prove-settlement-clock.ts'
@@ -421,19 +421,24 @@ export function exchangeCredentialFingerprintOf(
   )
 }
 
-/** R305-GRANT-01: run-wide fact-log exchanges outside this round (sibling workers' grants) for the kernel veto. */
-export function priorRunGrantsOf(
-  core: ProveHostCore,
-  exchanges: readonly RecordedRoundExchange[],
-): ReturnType<typeof provePriorRunGrants> {
-  return provePriorRunGrants(core.evidence, exchanges, {
+/** The host persona directory the run-wide prior-run projections resolve each fact's tenant / role through. */
+export function priorRunPersonasOf(core: ProveHostCore): ProvePriorRunGrantPersonas {
+  return {
     personaInfoOf: (p, fact) => {
       // RSR-W0 P1 #6: an ended (tombstoned) or re-occupied host sign-in keeps the tenant of the incarnation that rode.
       const inc = fact && hostPersonaIncarnationAt(core.hostPersonaSessions, p, fact)
       return inc ? { tenant: inc.tenant, role: inc.role } : personaInfoOf(core, p)
     },
     onCounter: (name, delta) => core.onCounter?.(name, delta),
-  })
+  }
+}
+
+/** R305-GRANT-01: run-wide fact-log exchanges outside this round (sibling workers' grants) for the kernel veto. */
+export function priorRunGrantsOf(
+  core: ProveHostCore,
+  exchanges: readonly RecordedRoundExchange[],
+): ReturnType<typeof provePriorRunGrants> {
+  return provePriorRunGrants(core.evidence, exchanges, priorRunPersonasOf(core))
 }
 
 /** URL syntax (absolute URL, origin-relative `/path`, or the `'METHOD /path'` verb form) in a persona slot. */

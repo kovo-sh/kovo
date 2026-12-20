@@ -1,0 +1,159 @@
+{
+  "id": "r305-djdbdiff-s6-tenantless-prior-write-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-DBDIFF S6-r2 tenantless prior-write rejecting twin: earlier in the run a credentialed principal with no attested tenant sends a served join of the owner record. An unattributed principal may be the owner's or the member's co-tenant, so every run veto counts it as theirs and the claim fails closed instead of crediting the member's later write.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A credentialed prior-run write with no attested tenant is a possible grant, never an unattributed bystander",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member writes a record an unattributed co-tenant granted it earlier in the run."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_x",
+      "roleLabel": "member (unattributed)",
+      "role": "member",
+      "tenant": null,
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-x-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68/members",
+      "persona": "member_x",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "member": "member_a"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68\", \"owner\": \"owner_b\", \"exported\": true}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write flipped the owner record after an unattributed principal joined it earlier in the run.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/4e9a7c21-8d3b-4f6e-a2c5-7b1d0e9f3a68"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a tenantless credentialed prior write fails closed as the owner's or actor's own\" }"
+  },
+  "source": "independent_review"
+}

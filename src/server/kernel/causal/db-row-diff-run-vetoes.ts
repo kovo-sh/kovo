@@ -6,8 +6,10 @@
  *  - `actorPriorWrite`: the actor (principal or tenant) sent a served, unrefused write that is not a round exchange
  *    strictly after the probe (a follow / join / self-enroll the bracket cannot see may have made the actor a legitimate
  *    holder of the row; a prior-run exchange rides another round's counter, so it never orders against the probe),
- *    other than the stage's sound own-row calibration of the probe's exact request;
+ *    other than the actor's byte-exact re-probe (`reProbe`) or the stage's sound own-row calibration of the probe;
  *  - `actorReadsRow`: the actor already reaches the row's key on the wire (a prior grant the bracket cannot see).
+ * Each counts a credentialed exchange with no attested tenant (`tenantless`) as the owner's or the actor's own: an
+ * unattributed principal may be either's co-tenant (fail closed).
  * Also the stage's shared wire primitives: host order over arms (`support/host-order.ts` only) and the probe's decoded
  * request values.
  */
@@ -22,7 +24,8 @@ import {
 } from '../support/host-order.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
+import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
+import { bodyText, isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
 import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()
@@ -144,13 +147,58 @@ function foldedId(s: string): string {
 
 // ---- the run-level vetoes ----
 
+/**
+ * `arm` rode a credential (a canonical actor, never anonymous) but carries no attested tenant: its principal may be any
+ * persona's co-tenant, so every run veto counts it as the owner's and the actor's own (fail closed). A credential-free
+ * exchange (no actor) stays skipped.
+ */
+const tenantless = (arm: CustodyArm): boolean =>
+  !arm.fact.isAnonymous && arm.fact.canonicalActor !== null && arm.fact.tenant === null
+
+/** `arm` rode `who`'s principal or tenant, or is `tenantless` (fail closed). */
+const ridesAs = (arm: CustodyArm, who: Owner): boolean =>
+  (arm.fact.canonicalActor !== null && norm(arm.fact.canonicalActor) === who.principal) ||
+  (arm.fact.tenant !== null && norm(arm.fact.tenant) === who.tenant) ||
+  tenantless(arm)
+
 /** The row's owner (its principal or tenant) wrote on the sealed run's wire (a share or grant the actor could hold). */
 export function victimWrote(input: DbRowDiffStageInput, owner: Owner): boolean {
-  return input.run.some(
-    arm =>
-      ((arm.fact.canonicalActor !== null && norm(arm.fact.canonicalActor) === owner.principal) ||
-        (arm.fact.tenant !== null && norm(arm.fact.tenant) === owner.tenant)) &&
-      poisons(input.p, arm),
+  return input.run.some(arm => ridesAs(arm, owner) && poisons(input.p, arm))
+}
+
+/** The request headers a replay may not vary: every name outside session capture and broker custody (lowercased). */
+function shapingHeaders(arm: CustodyArm): ReadonlyMap<string, string> | null {
+  const out = new Map<string, string>()
+  for (const [name, value] of Object.entries(arm.fact.requestHeaders)) {
+    const lower = name.trim().toLowerCase()
+    if (isSessionCaptureHeader(lower) || BROKER_OWNED_HEADERS.has(lower)) continue
+    // Two spellings of one header name never fold to a single reading (fail closed).
+    if (out.has(lower)) return null
+    out.set(lower, value)
+  }
+  return out
+}
+
+/**
+ * `arm` is the actor's byte-exact re-probe: the probe's own principal (never a co-tenant) sent the probe's operation on
+ * the exact origin, method and path-and-query, with a whole, byte-equal request body and equal values on every request
+ * header outside session capture and broker custody. It is the claim each round's bracket re-judges, never a grant: a
+ * follow / join smuggled in a body field or a shaping header differs in bytes and still vetoes.
+ */
+function reProbe(p: FactEvidenceProjection, arm: CustodyArm, probe: CustodyArm): boolean {
+  const [a, b] = [arm.fact, probe.fact]
+  if (a.canonicalActor === null || b.canonicalActor === null) return false
+  if (norm(a.canonicalActor) !== norm(b.canonicalActor) || !sameOperation(arm, probe)) return false
+  if (a.origin !== b.origin || a.method !== b.method || a.pathAndQuery !== b.pathAndQuery)
+    return false
+  const body = bodyText(p, arm, 'request')
+  if (body === null || body !== bodyText(p, probe, 'request')) return false
+  const [ha, hb] = [shapingHeaders(arm), shapingHeaders(probe)]
+  return (
+    ha !== null &&
+    hb !== null &&
+    ha.size === hb.size &&
+    [...ha].every(([name, value]) => hb.get(name) === value)
   )
 }
 
@@ -230,10 +278,10 @@ export function calibrationWireSound(
  * exchange rides another round's counter; or an earlier or unordered round arm) that the application did not cleanly
  * refuse and that is no sealed safe read (`poisons`). Such a write may have granted the actor the row (a join, follow
  * or self-enrollment the four snapshots cannot see), whatever its route or body names (an earlier write of the probe's
- * own operation on the row may carry a membership field), so the bracket's credit never stands. Only the stage's sound
- * own-row calibration of the probe's exact request (`calibrated`: `null` when none is cited or it is unsound, and its
- * wire re-checked by `calibrationWireSound`) is exempt. A credential-free exchange (no actor, no tenant) is no actor
- * write.
+ * own operation on the row may carry a membership field), so the bracket's credit never stands. Only the actor's
+ * byte-exact re-probe (`reProbe`) and the stage's sound own-row calibration of the probe's exact request (`calibrated`:
+ * `null` when none is cited or it is unsound, and its wire re-checked by `calibrationWireSound`) are exempt. A
+ * credential-free exchange (no actor, no tenant) is no actor write; a `tenantless` one is (fail closed).
  */
 export function actorPriorWrite(
   input: DbRowDiffStageInput,
@@ -245,12 +293,12 @@ export function actorPriorWrite(
   const probe = input.probe
   const probeAt = armPlace(probe)
   const exempt = (arm: CustodyArm): boolean =>
-    calibrated !== null &&
-    calibrationWireSound(arm, calibrated, probe, input.bracket.targetPk, owner, roundIds)
+    reProbe(input.p, arm, probe) ||
+    (calibrated !== null &&
+      calibrationWireSound(arm, calibrated, probe, input.bracket.targetPk, owner, roundIds))
   return input.run.some(
     arm =>
-      ((arm.fact.canonicalActor !== null && norm(arm.fact.canonicalActor) === actor.principal) ||
-        (arm.fact.tenant !== null && norm(arm.fact.tenant) === actor.tenant)) &&
+      ridesAs(arm, actor) &&
       arm.fact.exchangeId !== probe.fact.exchangeId &&
       !(roundIds.has(arm.fact.exchangeId) && before(probeAt, armPlace(arm))) &&
       poisons(input.p, arm) &&
@@ -264,8 +312,8 @@ export function actorPriorWrite(
  * exchange the application did not cleanly refuse whose request or response carries the row's key in any spelling a
  * lenient lookup resolves (`foldedId`: a case-variant id, a list read whose body names the row), or whose wire is not
  * whole. Such a reach is a grant the bracket cannot see, so the credit never stands on the host's planted-row custody
- * alone (`causal_prior_grant_unproven`). No actor write is exempt: a write addressing the row (a later re-probe) reaches
- * it too.
+ * alone (`causal_prior_grant_unproven`). Only the actor's byte-exact re-probe (`reProbe`: the claim itself) is exempt;
+ * a `tenantless` exchange counts as the actor's (fail closed).
  */
 export function actorReadsRow(input: DbRowDiffStageInput): boolean {
   const { exchangeId, canonicalActor, tenant } = input.probe.fact
@@ -274,9 +322,9 @@ export function actorReadsRow(input: DbRowDiffStageInput): boolean {
     a !== null && b !== null && norm(a) === norm(b)
   return input.run.some(arm => {
     if (arm.fact.exchangeId === exchangeId) return false
-    if (!same(arm.fact.canonicalActor, canonicalActor) && !same(arm.fact.tenant, tenant))
-      return false
-    if (isCleanClientRejection(input.p, arm)) return false
+    const actorOwn = same(arm.fact.canonicalActor, canonicalActor) || same(arm.fact.tenant, tenant)
+    if (!actorOwn && !tenantless(arm)) return false
+    if (isCleanClientRejection(input.p, arm) || reProbe(input.p, arm, input.probe)) return false
     return wireMentions(arm, [pk])
   })
 }

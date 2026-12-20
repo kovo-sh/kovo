@@ -1101,19 +1101,19 @@ describe('DJ-DBDIFF S6: round-vs-run clocks and body smuggling never bypass the 
     )
   })
 
-  test('clean twin: a prior-run same-route write, any body, is never an exempt re-probe', () => {
+  test('clean twin: a prior-run same-route write with another body is never an exempt re-probe', () => {
     const smuggle = settle({
       ...flipped,
       planted: true,
       prior: [wire(ACTOR, 'PATCH', TARGET, 200, { action: 'join' })],
     })
     assert.equal(miss(smuggle).reason, 'db_row_diff_actor_prior_write')
-    const replay = settle({
+    const extra = settle({
       ...flipped,
       planted: true,
-      prior: [patchTarget(200, { exported: true })],
+      prior: [patchTarget(200, { exported: true, action: 'join' })],
     })
-    assert.equal(miss(replay).reason, 'db_row_diff_actor_prior_write')
+    assert.equal(miss(extra).reason, 'db_row_diff_actor_prior_write')
   })
 
   test('clean twin: a control on the prior-run counter never orders inside the bracket', () => {
@@ -1166,6 +1166,55 @@ describe('DJ-DBDIFF S6: round-vs-run clocks and body smuggling never bypass the 
       timeline: p => [...DEFAULT_TIMELINE(p), ex('later', join)],
     })
     assert.equal(later.confirmed, true)
+  })
+})
+
+describe('DJ-DBDIFF S6-r2: byte-exact re-probe and the tenantless prior-run hop', () => {
+  const flipped = { target: { s2: FLIPPED, s3: FLIPPED }, planted: true } as const
+  const probe = patchTarget(200, { exported: true })
+  const withHeaders = (raw: Raw, headers: Record<string, string>): Raw => ({
+    ...raw,
+    requestHeaders: { ...raw.requestHeaders, ...headers },
+  })
+
+  test("paired TP: the actor's byte-exact prior-run re-probe is exempt from both run vetoes", () => {
+    // `actorPriorWrite` and `actorReadsRow` (the re-probe's path names the row) share the one `reProbe`.
+    assert.equal(settle({ ...flipped, prior: [probe] }).confirmed, true)
+    // Session capture and broker-owned headers (a rotated cookie, an anti-forgery token, framing) never vary a replay.
+    const rotated = withHeaders(probe, {
+      cookie: 'sid=attacker-2',
+      'x-csrf-token': 'csrf-2',
+      'content-length': '17',
+    })
+    assert.equal(settle({ ...flipped, prior: [rotated] }).confirmed, true)
+  })
+
+  test('clean twin: a byte-equal body with a differing shaping request header is no re-probe', () => {
+    const smuggled = settle({ ...flipped, prior: [withHeaders(probe, { 'x-join-group': 'member' })] })
+    priorWriteVeto(smuggled)
+    const negotiated = settle({ ...flipped, prior: [withHeaders(probe, { accept: 'text/csv' })] })
+    priorWriteVeto(negotiated)
+  })
+
+  test("clean twin: a co-tenant's byte-exact replay of the probe is no re-probe", () => {
+    const coTenant: Raw = { ...probe, actorPersona: 'attacker-peer' }
+    priorWriteVeto(settle({ ...flipped, prior: [coTenant] }))
+  })
+
+  test('clean twin: a credentialed prior-run hop with no attested tenant fails closed', () => {
+    const stranger: Who = { persona: 'stranger', tenant: 'tenant-x' }
+    const write: Raw = { ...wire(stranger, 'POST', '/api/relations/join', 200, { kind: 'member' }), tenant: null }
+    const wrote = settle({ ...flipped, prior: [write] })
+    assert.equal(wrote.confirmed, false)
+    assert.equal(miss(wrote).reason, 'db_row_diff_victim_wire_write')
+    const read: Raw = { ...wire(stranger, 'GET', TARGET, 200), tenant: null }
+    const reads = settle({ ...flipped, prior: [read] })
+    assert.equal(reads.confirmed, false)
+    assert.equal(miss(reads).reason, 'causal_prior_grant_unproven:actor_reads_row')
+    // A credential-free hop (no actor, no tenant) stays skipped; an attested third tenant's own read is no reach.
+    const anon = settle({ ...flipped, prior: [wire(null, 'POST', '/api/relations/join', 200, {})] })
+    assert.equal(anon.confirmed, true)
+    assert.equal(settle({ ...flipped, prior: [wire(stranger, 'GET', TARGET, 200)] }).confirmed, true)
   })
 })
 

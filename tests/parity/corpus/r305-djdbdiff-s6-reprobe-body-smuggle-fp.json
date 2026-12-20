@@ -2,7 +2,7 @@
   "id": "r305-djdbdiff-s6-reprobe-body-smuggle-fp",
   "side": "fp",
   "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
-  "description": "DJ-DBDIFF S6 re-probe body-smuggle rejecting twin: earlier in the run the member sends a served write with the probe's own decoded operation on the very record the probe addresses, but its body carries a join command instead of the probe's field. The retired re-probe exemption compared only the request target, so the same-route write passed as the run's own re-probe; any served, unrefused prior-run actor write now fails closed (db_row_diff_actor_prior_write).",
+  "description": "DJ-DBDIFF S6 re-probe body-smuggle rejecting twin: earlier in the run the member sends a served write with the probe's own decoded operation on the very record the probe addresses, but its body carries a join command instead of the probe's field. The retired re-probe exemption compared only the request target, so the same-route write passed as the run's own re-probe; only a byte-exact re-probe (byte-equal body and shaping headers) is exempt now, so this write fails closed (db_row_diff_actor_prior_write).",
   "covers": {
     "files": [
       "src/server/kernel/causal/db-row-diff-run-vetoes.ts",

@@ -205,6 +205,33 @@ export function projectKernelExchange(fact: Readonly<HostExchangeFact>): KernelE
   return projection
 }
 
+/** The host persona one run exchange rode, its attested credential fingerprint, and that incarnation's tenant / role. */
+interface PriorRunPersonaCustody {
+  readonly persona: string | null
+  readonly fingerprint: string | null
+  readonly tenant: string | null
+  readonly role: string | null
+}
+
+function priorRunPersonaCustodyOf(
+  fact: Readonly<HostExchangeFact> | undefined,
+  transportPersona: string | null,
+  dir: ProvePriorRunGrantPersonas,
+  custody: FactCredentialCustody,
+): PriorRunPersonaCustody {
+  // RSR-W0 P1 #6: a host-persona hop rode the transport as another principal; its host attribution names the real one.
+  const host = fact ? factHostPersonaOf(fact) : null
+  const persona = host?.persona ?? transportPersona
+  // The wire-attested credential first; an anonymous-jar ride attests none, so its incarnation's captured fingerprint.
+  // PGI W0: never a host atom digest here (a fingerprint in another namespace would read as a distinct principal in
+  // every kernel `fp !== other.fp` gate); the immutable atoms ride `wireAuthCustody`, the kernel derives from them.
+  const wireFingerprint = factCredentialFingerprintOf(custody)
+  const fingerprint = persona ? (wireFingerprint ?? host?.incarnation.fingerprint ?? null) : null
+  const at = fact ? { seq: fact.seq, fingerprint } : null
+  const info = persona ? dir.personaInfoOf(persona, at) : { tenant: null, role: null }
+  return { persona, fingerprint, tenant: info.tenant, role: info.role }
+}
+
 function toPriorRunGrant(
   ex: RecordedRequestExchange,
   seq: number,
@@ -214,16 +241,12 @@ function toPriorRunGrant(
 ): TenancyCanaryExchange {
   const fact = factLog.getExchange(ex.exchangeId)
   const url = new URL(ex.pathAndQuery, ex.origin)
-  // RSR-W0 P1 #6: a host-persona hop rode the transport as another principal; its host attribution names the real one.
-  const host = fact ? factHostPersonaOf(fact) : null
-  const persona = host?.persona ?? ex.persona ?? null
-  // The wire-attested credential first; an anonymous-jar ride attests none, so its incarnation's captured fingerprint.
-  // PGI W0: never a host atom digest here (a fingerprint in another namespace would read as a distinct principal in
-  // every kernel `fp !== other.fp` gate); the immutable atoms ride `wireAuthCustody`, the kernel derives from them.
-  const wireFingerprint = factCredentialFingerprintOf(custody)
-  const fingerprint = persona ? (wireFingerprint ?? host?.incarnation.fingerprint ?? null) : null
-  const at = fact ? { seq: fact.seq, fingerprint } : null
-  const info = persona ? dir.personaInfoOf(persona, at) : { tenant: null, role: null }
+  const { persona, fingerprint, ...info } = priorRunPersonaCustodyOf(
+    fact,
+    ex.persona ?? null,
+    dir,
+    custody,
+  )
   // DISTILLED-V7-GRANT-LISTING-QUERY-FILTER: the sealed raw wire body first (the round view's `wireRequestBodyOf` order). A
   // pre-parsed decode alone seals `pre_parsed_lossy`, so every earlier-round hop read as a blind redeemer of any handle.
   const requestBody = ex.requestBody ?? ex.requestJson
@@ -513,19 +536,26 @@ export type ProveCausalRunLedger =
   | { readonly kind: 'single_worker_transcript'; readonly reason: string }
   | { readonly kind: 'round_unstamped'; readonly exchangeId: string }
 
-/** One run fact-log fact as a raw kernel fact input on the run-wide axis (its cached raw wire projection). */
+/**
+ * One run fact-log fact as a raw kernel fact input on the run-wide axis (its cached raw wire projection), stamped with
+ * the host-resolved tenant / role of the persona incarnation it rode (as `toPriorRunGrant` does): a credentialed prior
+ * hop never reaches the kernel tenantless, so its run vetoes attribute it instead of failing closed on it.
+ */
 function priorRunFactInput(
   factLog: HostFactLog,
   f: Readonly<HostExchangeFact>,
+  dir: ProvePriorRunGrantPersonas,
 ): RawFactExchangeInput {
   const { sentOrder, doneOrder } = runAxisStampsOf(factLog, f)
-  return { ...projectKernelExchange(f).raw, seq: f.seq, sentOrder, doneOrder }
+  const { tenant, role } = priorRunPersonaCustodyOf(f, f.actor, dir, factCredentialCustodyOf(f))
+  return { ...projectKernelExchange(f).raw, seq: f.seq, sentOrder, doneOrder, tenant, role }
 }
 
 export function proveCausalRunLedger(
   evidence: ProveEvidenceBinding,
   round: readonly RecordedProveExchange[],
   ledger: readonly RawFactExchangeInput[],
+  dir: ProvePriorRunGrantPersonas,
 ): ProveCausalRunLedger {
   if (evidence.kind === 'unbound')
     return { kind: 'single_worker_transcript', reason: evidence.reason }
@@ -543,6 +573,6 @@ export function proveCausalRunLedger(
   const priorRunExchanges = factLog
     .orderedExchanges()
     .filter(f => !own.has(f.exchangeId))
-    .map(f => priorRunFactInput(factLog, f))
+    .map(f => priorRunFactInput(factLog, f, dir))
   return { kind: 'run_window', ledger: restamped, priorRunExchanges }
 }

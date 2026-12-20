@@ -45,7 +45,7 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
-import type { ProveHostCore } from './prove-host-core.ts'
+import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
 import { isObjectNode, losslessJsonOf, type JsonNode } from './prove-lossless-wire-body.ts'
 import { anonDeleteControlArm, type PreProbeHop } from './prove-pre-probe-arms.ts'
@@ -450,12 +450,13 @@ export async function armDbRowDiffRequest(
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
   const roundLedger = roundFactExchanges(core, state)
-  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger)
+  const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger, priorRunPersonasOf(core))
   if (run.kind === 'round_unstamped')
     return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
-  // The run's fact-log sequence (sealed beside the prior run), on the round's own host ticks: the bracket's snapshot
-  // spans and these exchanges share one counter (prior-run arms are never ordered against a snapshot).
-  // Each hop also carries its host persona custody (tenant / role): the kernel credits only an attested actor.
+  // The round's own hops on its host ticks (the one counter the bracket's snapshot spans share), stamped with their
+  // round persona custody (tenant / role). Prior-run hops ride `run.priorRunExchanges` on the run-wide fact-log axis,
+  // each stamped by `proveCausalRunLedger` with the tenant / role of the persona incarnation it rode; the kernel never
+  // orders them against the probe and fails closed on a credentialed hop with no attested tenant.
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const ledger = (run.kind === 'run_window' ? run.ledger : roundLedger).map(raw => {
     const ex = byId.get(raw.exchangeId)
