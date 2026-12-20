@@ -32,7 +32,7 @@ import {
   gateVerdict,
   type InfraVerdict,
   type VerdictExits,
-  verdictExits,
+  NODE_TEST_EXITS,
 } from './merge-infra-verdict.mts'
 import { CONTRACT_CHANGE_EXITS } from '../check-contract-change.ts'
 import { LAYER_BOUNDARIES_EXITS } from '../check-layer-boundaries.ts'
@@ -57,8 +57,6 @@ const PRE_R305_STATIC_CHECKS: ReadonlyMap<string, { reason: PreR305Reason; exits
     ['check-contract-change', { reason: 'contract-change', exits: CONTRACT_CHANGE_EXITS }],
     ['check-verdict-flip', { reason: 'verdict-flip', exits: VERDICT_FLIP_EXITS }],
   ])
-/** `node --test`'s documented exit contract: 0 every test passed, 1 a test failed; anything else names no verdict. */
-const NODE_TEST_EXITS = verdictExits({ 0: 'pass', 1: 'fail' })
 /** Fast suites the gate runs (each < 3s alone): custody body-read guard. */
 export const PRE_R305_STATIC_SUITES: readonly string[] = [
   'tests/kernel-custody-view-body-read-guard.test.ts',

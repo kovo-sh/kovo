@@ -54,6 +54,7 @@ import {
   type FaultOutcome,
   faultOutcome,
   foldInfraVerdict,
+  gateExits,
   gateVerdict,
   INFRA_FAULT_EXIT,
   shellExit,
@@ -693,6 +694,16 @@ export function regenStaleMergeDetached(opts: DetachedMerge): CleanMergeRegen {
     probeFailed,
   )
 }
+
+/**
+ * The CLI's exit vocabulary (merge-stream.sh manifest_conflict_regen reads it through rc_verdict): 0 resolved, 1 the
+ * conflict is a verdict (a non-generated path, a refused merge). A thrown resolver is INFRA_FAULT_EXIT (75, the fixed
+ * fault table): no verdict on the branch.
+ */
+export const MANIFEST_CONFLICT_EXITS = gateExits({
+  verdicts: { 0: 'resolved', 1: 'conflict' },
+  faults: {},
+})
 
 function main(argv: readonly string[]): number {
   const flags = new Map<string, string>()

@@ -12,7 +12,7 @@
  */
 import { constants as osConstants } from 'node:os'
 import { resolve as resolvePath } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { TrainKernelReview } from './merge-train-kernel-review.mts'
 
 /**
@@ -332,6 +332,24 @@ export const WORKER_GATE_EXITS = verdictExits({ 0: 0, 1: 1 })
  */
 export const STATIC_CHECK_EXITS = verdictExits({ 0: 'pass', 1: 'fail' })
 
+/** `node --test`'s documented exit contract: 0 every test passed, 1 a test failed; anything else names no verdict. */
+export const NODE_TEST_EXITS = verdictExits({ 0: 'pass', 1: 'fail' })
+
+/**
+ * `npm run build` (merge-stream.sh prepare_build: `vite build` under npm): 0 built, 1 the build failed on the tree.
+ * Every other exit (npm's own crash, a kill) names no verdict.
+ */
+export const NPM_BUILD_EXITS = verdictExits({ 0: 'pass', 1: 'fail' })
+
+/**
+ * scripts/verify-flip-gates.sh's exit contract (merge-early-layer1.sh, `--layer1` and `--rescore`): 0 every leg
+ * passed, 1 a leg failed; 2 (usage_error) and 3 (a missing prerequisite: node, a Layer-2 runner) name no verdict.
+ */
+export const FLIP_GATES_EXITS = gateExits({
+  verdicts: { 0: 'pass', 1: 'fail' },
+  faults: { usage: 2, prerequisite: 3 },
+})
+
 /** A failure that names nobody to blame is the check faulting, not a verdict on any member. */
 export function blameVerdict<B>(blamed: readonly B[], detail: string): InfraVerdict<readonly B[]> {
   return blamed.length ? conclusive(blamed) : inconclusive('no_verdict', detail)
@@ -538,14 +556,18 @@ export function infraFaultLine(o: {
 }
 
 /**
- * Shell entry for merge tooling that only sees `$?` (merge-stream.sh `rc_verdict`): one child exit -> exitFault (the
- * shell caller reads its own verdict exits after a `conclusive`). Prints `conclusive` or `inconclusive <fault>: <detail>`. A missing / non-integer rc (no rc observed) is
+ * Shell entry for merge tooling that only sees `$?` (merge-rc-verdict.sh `rc_verdict`): one child exit -> gateVerdict
+ * against the calling gate's OWN declared exits, named as `<repo-relative module>#<EXPORT>` (e.g.
+ * `scripts/lib/merge-infra-verdict.mts#WORKER_GATE_EXITS`) and imported from the trusted tree beside this file, never
+ * a shell literal list. Every exit outside the declared verdict set (a setup / usage exit 2, a declared fault) is
+ * inconclusive. Prints `conclusive` or `inconclusive <fault>: <detail>`. A missing / non-integer rc (no rc observed) is
  * `inconclusive no_verdict`: the check named no verdict, so the caller retries it and never blames the branch.
  */
-function rcVerdictLine(rcText: string, label: string): string {
+async function rcVerdictLine(rcText: string, label: string, exitsRef: string): Promise<string> {
+  const exits = await importVerdictExits(exitsRef)
   const rc = /^\d+$/.test(rcText) ? Number(rcText) : Number.NaN
-  const v: InfraVerdict<null> = Number.isInteger(rc)
-    ? (exitFault(rc, label) ?? conclusive(null))
+  const v: InfraVerdict<unknown> = Number.isInteger(rc)
+    ? gateVerdict(rc, label, exits)
     : inconclusive('no_verdict', `${label}: no exit status observed (${JSON.stringify(rcText)})`)
   return foldInfraVerdict(v, {
     conclusive: () => 'conclusive',
@@ -553,11 +575,38 @@ function rcVerdictLine(rcText: string, label: string): string {
   })
 }
 
+/** The repo root of the trusted tree this module lives in (scripts/lib/ -> ../..). */
+const TRUSTED_ROOT = resolvePath(fileURLToPath(new URL('../..', import.meta.url)))
+
+/**
+ * A gate's exit declaration `<repo-relative module>#<EXPORT>` from the trusted tree: the module must sit under
+ * `scripts/` and export a VerdictExits under that name, else this throws (the shell caller fails closed).
+ */
+export async function importVerdictExits(ref: string): Promise<VerdictExits<unknown>> {
+  const hash = ref.lastIndexOf('#')
+  const rel = hash > 0 ? ref.slice(0, hash) : ''
+  const name = hash > 0 ? ref.slice(hash + 1) : ''
+  const path = resolvePath(TRUSTED_ROOT, rel)
+  if (!rel || !name || !path.startsWith(`${resolvePath(TRUSTED_ROOT, 'scripts')}/`))
+    throw new Error(`rc-verdict: exits must be scripts/<module>#<EXPORT>, got ${JSON.stringify(ref)}`)
+  const mod = (await import(pathToFileURL(path).href)) as Record<string, unknown>
+  const exits = mod[name]
+  if (!(exits instanceof VerdictExits))
+    throw new Error(`rc-verdict: ${ref} is not an exported gate exit declaration (VerdictExits)`)
+  return exits
+}
+
 if (process.argv[1] && resolvePath(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [mode, rcText = '', label = 'child'] = process.argv.slice(2)
-  if (mode !== 'rc-verdict') {
-    process.stderr.write('usage: merge-infra-verdict.mts rc-verdict <rc> <label>\n')
+  const [mode, rcText = '', label = 'child', exitsRef = ''] = process.argv.slice(2)
+  if (mode !== 'rc-verdict' || !exitsRef) {
+    process.stderr.write('usage: merge-infra-verdict.mts rc-verdict <rc> <label> <scripts/module#EXPORT>\n')
     process.exit(2)
   }
-  process.stdout.write(`${rcVerdictLine(rcText, label)}\n`)
+  rcVerdictLine(rcText, label, exitsRef).then(
+    line => process.stdout.write(`${line}\n`),
+    (err: unknown) => {
+      process.stderr.write(`merge-infra-verdict: ${(err as Error)?.message ?? err}\n`)
+      process.exitCode = 2
+    },
+  )
 }

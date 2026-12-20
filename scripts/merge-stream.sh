@@ -226,6 +226,13 @@ stop_merge_gate_heartbeat() {
 }
 trap 'release_merge_gate_lease; release_merge_lock' EXIT
 DEFAULT_GATE_CMD="bash scripts/worker-gate.sh"
+# Each check's OWN exit declaration (`scripts/<module>#<EXPORT>`, read by rc_verdict from the trusted tree): an exit
+# outside a check's declared verdict set (worker-gate's setup exit 2, a thrown CLI) is GATE_UNAVAILABLE, never blame.
+WORKER_GATE_EXITS_REF="scripts/lib/merge-infra-verdict.mts#WORKER_GATE_EXITS"
+NPM_BUILD_EXITS_REF="scripts/lib/merge-infra-verdict.mts#NPM_BUILD_EXITS"
+NODE_TEST_EXITS_REF="scripts/lib/merge-infra-verdict.mts#NODE_TEST_EXITS"
+KERNEL_REVIEW_EXITS_REF="scripts/lib/merge-train-kernel-review.mts#TRAIN_KERNEL_REVIEW_EXITS"
+MANIFEST_CONFLICT_EXITS_REF="scripts/lib/merge-train-manifest-conflict.mts#MANIFEST_CONFLICT_EXITS"
 BASE_REF="main"
 STREAM_REF=""
 TRAIN=0
@@ -1711,7 +1718,7 @@ manifest_conflict_regen() {
   node "${SCRIPT_DIR}/lib/merge-train-manifest-conflict.mts" --worktree "$WORKTREE_DIR" --base "$1" \
     --branch "$2" --deps-source "$REPO_ROOT" >/dev/null || rc=$?
   (( rc != 0 )) || return 0
-  v="$(rc_verdict "$rc" "generated-JSON conflict regen")"
+  v="$(rc_verdict "$rc" "$MANIFEST_CONFLICT_EXITS_REF" "generated-JSON conflict regen")"
   [[ "$v" != "conclusive" ]] || return 1
   REGEN_FAULT="${v#inconclusive }"
   return 75
@@ -1794,7 +1801,7 @@ if (( TRAIN == 1 )); then
       rc=$?
       if (( rc == 0 )); then
         echo "ok" >"$CLASSIFY_DIR/$idx.verdict"
-      elif v="$(rc_verdict "$rc" "kernel review lane")" && [[ "$v" == "conclusive" ]]; then
+      elif v="$(rc_verdict "$rc" "$KERNEL_REVIEW_EXITS_REF" "kernel review lane")" && [[ "$v" == "conclusive" ]]; then
         echo "kernel:rc=$rc" >"$CLASSIFY_DIR/$idx.verdict"
       else
         echo "kernel:no-verdict (${v#inconclusive })" >"$CLASSIFY_DIR/$idx.verdict"
@@ -1893,7 +1900,7 @@ if (( TRAIN == 1 )); then
         echo "merge-stream: notice — remote gate on '${gate_target}' unreachable; ${LOCAL_GATE_FALLBACK}" >&2
       else
         release_merge_gate_lease
-        train_check_failed "$rg_rc" "$label" "remote gate on '${gate_target}'" \
+        train_check_failed "$rg_rc" "$WORKER_GATE_EXITS_REF" "$label" "remote gate on '${gate_target}'" \
           " (remote gate on '${gate_target}' exited ${rg_rc})"
         return 1
       fi
@@ -1914,13 +1921,13 @@ if (( TRAIN == 1 )); then
       set -e
       if (( build_rc != 0 )); then
         release_merge_gate_lease
-        train_check_failed "$build_rc" "$label" "pre-gate npm run build" " (pre-gate npm run build exited ${build_rc})"
+        train_check_failed "$build_rc" "$NPM_BUILD_EXITS_REF" "$label" "pre-gate npm run build" " (pre-gate npm run build exited ${build_rc})"
         return 1
       fi
       JSON_OUT=1 run_gate "$CUR_BASE" || check_rc=$?
       if (( check_rc != 0 )); then
         release_merge_gate_lease
-        train_check_failed "$check_rc" "$label" "merged-tree gate" ""
+        train_check_failed "$check_rc" "$WORKER_GATE_EXITS_REF" "$label" "merged-tree gate" ""
         return 1
       fi
       stamp_gate_build "$BUILT_TIP"
@@ -1928,14 +1935,14 @@ if (( TRAIN == 1 )); then
     release_merge_gate_lease
     run_docker_fidelity "$WORKTREE_DIR" "$CUR_BASE" "$BUILT_TIP" || check_rc=$?
     if (( check_rc != 0 )); then
-      train_check_failed "$check_rc" "$label" "docker boundary fidelity on merged range" \
+      train_check_failed "$check_rc" "$NODE_TEST_EXITS_REF" "$label" "docker boundary fidelity on merged range" \
         " (docker boundary fidelity on merged range)"
       return 1
     fi
     if [[ "$SKIP_KERNEL_REVIEW" != "1" ]]; then
       JSON_OUT=1 run_kernel_review "$WORKTREE_DIR" "$CUR_BASE" || check_rc=$?
       if (( check_rc != 0 )); then
-        train_check_failed "$check_rc" "$label" "kernel review lane on merged range" \
+        train_check_failed "$check_rc" "$KERNEL_REVIEW_EXITS_REF" "$label" "kernel review lane on merged range" \
           " (kernel review lane on merged range)"
         return 1
       fi
@@ -2159,7 +2166,7 @@ if [[ "$gate_target" != "local" ]]; then
     echo "merge-stream: notice — remote gate on '${gate_target}' unreachable; ${LOCAL_GATE_FALLBACK}" >&2
     gate_rc=0
   else
-    fail_check "$gate_rc" "GATE_FAILED" "remote merged-tree gate on '${gate_target}'"
+    fail_check "$gate_rc" "$WORKER_GATE_EXITS_REF" "GATE_FAILED" "remote merged-tree gate on '${gate_target}'"
   fi
 fi
 
@@ -2183,7 +2190,7 @@ if (( gate_ran_remote == 0 )); then
   build_rc=$?
   set -e
   if (( build_rc != 0 )); then
-    fail_check "$build_rc" "GATE_FAILED" "pre-gate npm run build"
+    fail_check "$build_rc" "$NPM_BUILD_EXITS_REF" "GATE_FAILED" "pre-gate npm run build"
   fi
 
   # 4. Run the fast gate on the MERGED TREE (never skipped for tests/docs-only branches); an engine/budgets
@@ -2197,7 +2204,7 @@ if (( gate_ran_remote == 0 )); then
   run_gate "$BASE_SHA" || gate_rc=$?
 
   if (( gate_rc != 0 )); then
-    fail_check "$gate_rc" "GATE_FAILED" "merged-tree gate"
+    fail_check "$gate_rc" "$WORKER_GATE_EXITS_REF" "GATE_FAILED" "merged-tree gate"
   fi
   stamp_gate_build "$MERGED_SHA"
 fi
@@ -2220,7 +2227,7 @@ fi
 df_rc=0
 run_docker_fidelity "$WORKTREE_DIR" "$BASE_SHA" "$MERGED_SHA" || df_rc=$?
 if (( df_rc != 0 )); then
-  fail_check "$df_rc" "GATE_FAILED" "docker boundary fidelity (${DOCKER_FIDELITY_TEST})"
+  fail_check "$df_rc" "$NODE_TEST_EXITS_REF" "GATE_FAILED" "docker boundary fidelity (${DOCKER_FIDELITY_TEST})"
 fi
 
 # 4.5 Independent kernel review lane check (R3-05).
@@ -2230,7 +2237,7 @@ if [[ "$SKIP_KERNEL_REVIEW" != "1" && "$MERGED_SHA" != "$BASE_SHA" ]]; then
   kr_rc=0
   run_kernel_review "$WORKTREE_DIR" "$BASE_SHA" || kr_rc=$?
   if (( kr_rc != 0 )); then
-    fail_check "$kr_rc" "KERNEL_REVIEW_FAILED" "independent kernel review lane check"
+    fail_check "$kr_rc" "$KERNEL_REVIEW_EXITS_REF" "KERNEL_REVIEW_FAILED" "independent kernel review lane check"
   fi
 fi
 

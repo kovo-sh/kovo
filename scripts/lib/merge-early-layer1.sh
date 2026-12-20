@@ -29,6 +29,8 @@ EARLY_L1_REASON=""
 EARLY_L1_STATUS=""
 EARLY_L1_WHERE=""
 EARLY_L1_UNAVAILABLE_RC=75
+# verify-flip-gates.sh's own exit declaration (rc_verdict): its usage exit 2 / missing-prerequisite exit 3 name no verdict.
+EARLY_L1_EXITS_REF="scripts/lib/merge-infra-verdict.mts#FLIP_GATES_EXITS"
 # The trusted pool runner beside this file (never the merged tree's copy).
 EARLY_L1_POOL_RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-batch-landing.mts"
 # shellcheck source=merge-rc-verdict.sh
@@ -92,7 +94,7 @@ early_layer1_collect() {
     return "$rc"
   fi
   local verdict
-  verdict="$(rc_verdict "$rc" "early Layer-1 flip gate on ${EARLY_L1_WHERE}")"
+  verdict="$(rc_verdict "$rc" "$EARLY_L1_EXITS_REF" "early Layer-1 flip gate on ${EARLY_L1_WHERE}")"
   if [[ "$verdict" != conclusive ]]; then
     EARLY_L1_STATUS="GATE_UNAVAILABLE"
     EARLY_L1_REASON="GATE_UNAVAILABLE: early Layer-1 flip gate named no verdict (${verdict#inconclusive });"

@@ -8,21 +8,25 @@
 # The trusted classifier beside this file (never the merged tree's copy, and independent of the sourcing script).
 MERGE_RC_VERDICT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# rc_verdict <rc> <label>: THE child-exit classifier of every merge-stream check (scripts/lib/merge-infra-verdict.mts
-# gateVerdict; QA 12c462955). Prints `conclusive` or `inconclusive <fault>: <detail>`: exit 75 (INFRA_FAULT / lease or
-# queue timeout), 124, 126 / 127, > 128 (OOM kill, crash) and a missing rc named no verdict on the branch. A classifier
-# that cannot run is inconclusive too (fail closed: retried, never blamed).
+# rc_verdict <rc> <exits> <label>: THE child-exit classifier of every merge-stream check (scripts/lib/merge-infra-verdict.mts
+# gateVerdict; QA 12c462955). <exits> names the calling gate's OWN exit declaration as `scripts/<module>#<EXPORT>`
+# (e.g. scripts/lib/merge-infra-verdict.mts#WORKER_GATE_EXITS), imported from the trusted tree beside this file —
+# never a shell literal list. Prints `conclusive` (a declared verdict exit) or `inconclusive <fault>: <detail>`: every
+# exit outside the declared verdict set (a setup / usage exit 2, 75, 124, 126 / 127, > 128) and a missing rc named no
+# verdict on the branch. A classifier that cannot run (or a missing / bad <exits>) is inconclusive too (fail closed:
+# retried, never blamed).
 rc_verdict() {
-  node "${MERGE_RC_VERDICT_DIR}/merge-infra-verdict.mts" rc-verdict "$1" "$2" 2>/dev/null \
-    || echo "inconclusive no_verdict: ${2}: exit-status classifier did not run (rc=${1})"
+  node "${MERGE_RC_VERDICT_DIR}/merge-infra-verdict.mts" rc-verdict "$1" "$3" "$2" 2>/dev/null \
+    || echo "inconclusive no_verdict: ${3}: exit-status classifier did not run (rc=${1})"
 }
 
-# fail_check <rc> <fail_status> <what>: emit + exit for a failed single-branch merged-tree check. A conclusive exit is
-# <fail_status> (GATE_FAILED / KERNEL_REVIEW_FAILED) relaying <rc>; an inconclusive one is GATE_UNAVAILABLE exit 75.
+# fail_check <rc> <exits> <fail_status> <what>: emit + exit for a failed single-branch merged-tree check. A conclusive
+# exit (rc_verdict against the gate's <exits>) is <fail_status> (GATE_FAILED / KERNEL_REVIEW_FAILED) relaying <rc>; an
+# inconclusive one is GATE_UNAVAILABLE exit 75.
 fail_check() {
-  local rc="$1" fail_status="$2" what="$3" verdict elapsed
+  local rc="$1" exits="$2" fail_status="$3" what="$4" verdict elapsed
   elapsed=$(( $(date +%s) - t0 ))
-  verdict="$(rc_verdict "$rc" "$what")"
+  verdict="$(rc_verdict "$rc" "$exits" "$what")"
   if [[ "$verdict" != "conclusive" ]]; then
     emit_result "GATE_UNAVAILABLE" "false" "${what} named no verdict (${verdict#inconclusive }); '${BASE_REF}' left untouched at ${BASE_SHA:0:8}" \
       "$BASE_SHA" "$MERGED_SHA" "$elapsed" "false"
@@ -33,11 +37,12 @@ fail_check() {
   exit "$rc"
 }
 
-# train_check_failed <rc> <label> <what> <fail_suffix>: a failed merge-train tip check (always returns 1). Conclusive:
+# train_check_failed <rc> <exits> <label> <what> <fail_suffix>: a failed merge-train tip check (always returns 1);
+# <exits> as rc_verdict. Conclusive:
 # `TRAIN_GATE FAIL [<label>]<fail_suffix>` verbatim (daemon/test parsers pin it; the caller ejects / bisects). Inconclusive: TRAIN_ABORT_STATUS=GATE_UNAVAILABLE (train exit 75, never eject).
 train_check_failed() {
-  local rc="$1" label="$2" what="$3" fail_suffix="$4" verdict
-  verdict="$(rc_verdict "$rc" "$what")"
+  local rc="$1" exits="$2" label="$3" what="$4" fail_suffix="$5" verdict
+  verdict="$(rc_verdict "$rc" "$exits" "$what")"
   if [[ "$verdict" != "conclusive" ]]; then
     TRAIN_ABORT_STATUS="GATE_UNAVAILABLE"
     TRAIN_ABORT_REASON="GATE_UNAVAILABLE: ${what} named no verdict for [${label}] (${verdict#inconclusive })"
