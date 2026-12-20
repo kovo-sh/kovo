@@ -101,20 +101,20 @@ describe('live wire OpenAPI feedback', () => {
     writeFileSync(join(h.plane, OPENAPI_ROUTES_DOC), '')
     h.fold([h.ex('/openapi.json', 200, OPENAPI3)])
     assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, [
-      'GET /app-context/api/v1/items/{id}',
-      'DELETE /app-context/api/v1/items/{id}',
+      'DELETE /app-context/api/v1/items/:id',
+      'GET /app-context/api/v1/items/:id',
       'POST /app-context/api/v1/items',
     ])
     const rows = readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n')
     assert.equal(rows.length, 3)
-    const del = JSON.parse(rows[1]!) as {
+    const del = JSON.parse(rows[0]!) as {
       method: string
       pathTemplate: string
       guardChain: string[]
     }
     assert.deepEqual(
       [del.method, del.pathTemplate, del.guardChain],
-      ['DELETE', '/app-context/api/v1/items/{id}', ['bearer']],
+      ['DELETE', '/app-context/api/v1/items/:id', ['bearer']],
     )
     assert.equal(h.counts.get('route_ledger.served_spec_documents'), 1)
     assert.equal(h.counts.get('route_ledger.served_spec_ops'), 3)
@@ -130,7 +130,7 @@ describe('live wire OpenAPI feedback', () => {
   it('a 2xx Swagger 2.x document seeds its basePath-mounted operations', () => {
     const h = harness()
     h.fold([h.ex('/v2/swagger.json', 201, SWAGGER2)])
-    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, ['PUT /v2/orders/{orderId}'])
+    assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, ['PUT /v2/orders/:orderId'])
   })
 
   it('non-spec JSON, non-2xx, non-JSON and clipped or unarchived bodies are ignored cleanly', () => {
@@ -147,8 +147,8 @@ describe('live wire OpenAPI feedback', () => {
     ])
     assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, [])
     assert.equal(readFileSync(join(h.plane, OPENAPI_ROUTES_DOC), 'utf8'), '')
-    assert.equal(h.counts.get('route_ledger.served_json_truncated'), 1)
-    assert.equal(h.counts.get('route_ledger.served_json_unarchived'), 1)
+    assert.equal(h.counts.get('route_ledger.served_body_truncated'), 1)
+    assert.equal(h.counts.get('route_ledger.served_body_unarchived'), 1)
     assert.equal(h.counts.get('route_ledger.served_spec_documents'), undefined)
   })
 
