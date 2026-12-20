@@ -7,7 +7,8 @@
  *      started satisfies its dependents (DAG_PREREQ_SATISFIED_BY_RETRY): the skipped dependents run;
  *   3. a reverted landing never satisfies them, nor reads as landed to `branchLandedOnMainline`: git's
  *      `This reverts commit <merge-sha>` or the merge train's red-revert `Revert-of: <pre>..<merge>` (landed as
- *      `Merge agents/revert-<M8>`) on any trusted mainline ref; a reapplied landing and an unrelated revert stay landed.
+ *      `Merge agents/revert-<M8>`) on any trusted mainline ref; a reapplied landing and an unrelated revert stay landed;
+ *   4. the one landed-on-main predicate (`landedOnMain`) agrees (QA 558fcd95b proof, agents/bh-proof-558fcd95b-2).
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,6 +22,7 @@ import {
   retryStreamLandedOnMainline,
 } from '../scripts/lib/kovo-dispatch-dag-landed.mts'
 import { revertOfTrailer } from '../scripts/lib/merge-train-red-revert-record.mts'
+import { landedOnMain, spawnGitRun } from '../scripts/lib/landed-on-main.mts'
 import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
 
 type RunDag = (
@@ -403,5 +405,51 @@ describe('branchLandedOnMainline is revert-aware (ancestry alone is not a landin
       kind: 'not_landed',
       reason: 'reverted_on_mainline',
     })
+  })
+})
+
+describe('landedOnMain is revert-aware (agrees with branchLandedOnMainline)', () => {
+  const probes = (dir: string, branch: string, baseSha: string) => {
+    const tip = git(dir, 'rev-parse', `refs/heads/${branch}`)
+    const v = landedOnMain(
+      {
+        branch,
+        tipRefs: [`refs/heads/${branch}`],
+        mainRefs: ['refs/heads/main'],
+        landingRecords: [],
+        witnessedTip: null,
+        freshness: { kind: 'exact-tip', tip },
+      },
+      spawnGitRun(dir),
+    )
+    return { v, tip, dag: branchLandedOnMainline({ repoRoot: dir, branch, baseSha }) }
+  }
+  const reverted = { kind: 'not_landed', reason: 'reverted_on_mainline' }
+
+  it('clean twin: a merged, un-reverted branch is landed via merge on both probes', () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    mergeShaOnMain(dir, 'agents/lom-a')
+    const { v, dag } = probes(dir, 'agents/lom-a', baseSha)
+    assert.equal(v.kind === 'landed' && v.via, 'merge')
+    assert.equal(dag.kind, 'landed')
+  })
+
+  it("git revert of the merge ('This reverts commit') is not a landing", () => {
+    const dir = revertRepo()
+    const baseSha = git(dir, 'rev-parse', 'HEAD')
+    revert(dir, mergeShaOnMain(dir, 'agents/lom-b'))
+    const { v, tip, dag } = probes(dir, 'agents/lom-b', baseSha)
+    assert.deepEqual(v, { kind: 'pending', tip, reason: 'reverted_on_mainline' })
+    assert.deepEqual(dag, reverted)
+  })
+
+  it("merge-train red revert ('Revert-of: <pre>..<post>') is not a landing", () => {
+    const dir = revertRepo()
+    const pre = git(dir, 'rev-parse', 'HEAD')
+    landRedRevert(dir, pre, mergeShaOnMain(dir, 'agents/lom-c'))
+    const { v, tip, dag } = probes(dir, 'agents/lom-c', pre)
+    assert.deepEqual(v, { kind: 'pending', tip, reason: 'reverted_on_mainline' })
+    assert.deepEqual(dag, reverted)
   })
 })

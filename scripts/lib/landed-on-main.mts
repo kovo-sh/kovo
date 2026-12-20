@@ -205,7 +205,9 @@ function gitPorcelain(git: GitRun) {
   const log = (range: string): MainlineCommit[] => {
     const out = must(['log', '--format=%H%x1f%P%x1f%B%x1e', range, '--'])
     return out.split('\x1e').flatMap(rec => {
-      const [sha = '', parents = '', body = ''] = (rec.startsWith('\n') ? rec.slice(1) : rec).split('\x1f')
+      const [sha = '', parents = '', body = ''] = (rec.startsWith('\n') ? rec.slice(1) : rec).split(
+        '\x1f',
+      )
       return sha ? [{ sha, parents: parents.split(' ').filter(Boolean), body }] : []
     })
   }
@@ -224,7 +226,14 @@ function gitPorcelain(git: GitRun) {
     const key = `${from}..${to}`
     const hit = sections.get(key)
     if (hit) return hit
-    const args = ['diff', '--no-ext-diff', '--no-textconv', '--no-color', '--no-renames', '--binary']
+    const args = [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-color',
+      '--no-renames',
+      '--binary',
+    ]
     const out = must([...args, '--full-index', '-U0', from, to, '--'])
     const files = new Map<string, string>()
     let header: string | null = null
@@ -235,7 +244,8 @@ function gitPorcelain(git: GitRun) {
         flush()
         header = line
         body = []
-      } else if (header !== null && !line.startsWith('index ') && !line.startsWith('@@')) body.push(line)
+      } else if (header !== null && !line.startsWith('index ') && !line.startsWith('@@'))
+        body.push(line)
     }
     flush()
     sections.set(key, files)
@@ -305,7 +315,9 @@ export function landedOnMain(q: LandedOnMainQuery, git: GitRun): LandedOnMain {
  * Own commits the caller already proved for the tip (a `witnessedTip` off main, or a `past-base` tip the base lacks),
  * with the main-side base it proved them against when known.
  */
-type OwnCommits = { readonly proven: false } | { readonly proven: true; readonly base: string | null }
+type OwnCommits =
+  | { readonly proven: false }
+  | { readonly proven: true; readonly base: string | null }
 
 const witnessedOwn = (q: LandedOnMainQuery, tip: string): OwnCommits =>
   q.witnessedTip === tip ? { proven: true, base: null } : { proven: false }
@@ -416,7 +428,9 @@ interface RevertCommit {
 function undoes(g: Porcelain, r: RevertCommit, x: Undoable): boolean {
   return r.claims.some(c => {
     if (c.kind === 'range')
-      return g.resolve(c.from) !== null && g.resolve(c.to) !== null && g.inRange(x.sha, c.from, c.to)
+      return (
+        g.resolve(c.from) !== null && g.resolve(c.to) !== null && g.inRange(x.sha, c.from, c.to)
+      )
     if (g.resolve(c.sha) === null) return false
     const parent = g.firstParent(c.sha)
     const names =
@@ -453,7 +467,10 @@ function liveReverts(g: Porcelain, newestFirst: readonly MainlineCommit[]): Reve
 }
 
 /** The change a landing brought: its own commits past `base`, else the main commit that brought it in. */
-function landingChange(g: Porcelain, v: Extract<LandedOnMain, { kind: 'landed' }>): Undoable | null {
+function landingChange(
+  g: Porcelain,
+  v: Extract<LandedOnMain, { kind: 'landed' }>,
+): Undoable | null {
   if (v.base !== null) return { sha: v.tip, base: v.base }
   return v.landedAt === null ? null : { sha: v.landedAt, base: g.firstParent(v.landedAt) }
 }

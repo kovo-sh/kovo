@@ -12,6 +12,9 @@ import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { runKovoDispatchCli } from './helpers/dispatch-cli.ts'
+import { branchLandedOnMainline } from '../scripts/lib/kovo-dispatch-dag-landed.mts'
+import { landedOnMain, spawnGitRun } from '../scripts/lib/landed-on-main.mts'
+import { REVERT_OF_TRAILER_KEY } from '../scripts/lib/merge-train-red-revert-record.mts'
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const LEDGER_CLI = join(REPO, 'scripts', 'pending-signoffs.mts')
@@ -376,5 +379,117 @@ describe('coord-backlog done -> SIGNOFF_DUE', () => {
     )
     const [r] = loadPendingSignoffs(env.KOVO_PENDING_SIGNOFFS_PATH)
     assert.equal(r?.status, 'SIGNOFF_DUE')
+  })
+})
+
+/**
+ * QA 558fcd95b defect 2: gate repairs and P0 fix-forwards write a full-sha `Revert-of: <merge>` trailer on PARTIAL
+ * reverts (a subset of the landing's files). The one landed-on-main predicate counts a landing reverted only when a
+ * live mainline commit undoes its WHOLE change, so a partial revert keeps it landed and its milestone still reaches
+ * SIGNOFF_DUE (dispatch settle in-process, `overdue --check-git` as a real process). Twin: the same trailer on a
+ * revert of every file vetoes the landing on every path.
+ */
+describe('a partial Revert-of: revert keeps the landing landed', () => {
+  const STREAM = 'partial-x'
+  const BRANCH = `agents/${STREAM}`
+
+  /** A two-file landing merged --no-ff onto main; `revertFiles` lands a full-sha fix-forward on main + origin/main. */
+  function landedRepo() {
+    const dir = fresh()
+    const repo = join(dir, 'repo')
+    mkdirSync(repo)
+    const env = baseEnv(dir)
+    const id = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_CONFIG_NOSYSTEM: '1' }
+    const gitEnv = { ...env, ...id, GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid' }
+    const git = (...args: string[]): string => {
+      const r = spawnSync('git', ['-C', repo, ...args], { env: gitEnv, encoding: 'utf8' })
+      assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+      return r.stdout.trim()
+    }
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'a.txt'), 'a\n')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    const base = git('rev-parse', 'HEAD')
+    git('checkout', '-qb', BRANCH)
+    writeFileSync(join(repo, 'one.txt'), 'one\n')
+    writeFileSync(join(repo, 'two.txt'), 'two\n')
+    git('add', '.')
+    git('commit', '-qm', 'work')
+    const tip = git('rev-parse', 'HEAD')
+    git('checkout', '-q', 'main')
+    git('merge', '-q', '--no-ff', '-m', `Merge ${BRANCH} (merge batch)`, BRANCH)
+    const merge = git('rev-parse', 'HEAD')
+    const revertFiles = (...files: string[]) => {
+      git('rm', '-q', ...files)
+      git('commit', '-qm', `fix-forward ${files.join(',')}\n\n${REVERT_OF_TRAILER_KEY} ${merge}`)
+      git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+    }
+    return { env, repo, base, tip, revertFiles }
+  }
+  type Landed = ReturnType<typeof landedRepo>
+
+  const probes = (r: Landed) => ({
+    v: landedOnMain(
+      {
+        branch: BRANCH,
+        tipRefs: [`refs/heads/${BRANCH}`],
+        mainRefs: ['refs/heads/main', 'refs/remotes/origin/main'],
+        landingRecords: [],
+        witnessedTip: null,
+        freshness: { kind: 'exact-tip', tip: r.tip },
+      },
+      spawnGitRun(r.repo),
+    ),
+    dag: branchLandedOnMainline({ repoRoot: r.repo, branch: BRANCH, baseSha: r.base }),
+  })
+
+  /** Dispatch launch + settle of one implement job's milestone; the ledger row status and the say lines. */
+  function settle(r: Landed) {
+    const lines: string[] = []
+    const job = { stream: STREAM, mode: 'implement', originRoom: 'room-p', milestoneId: 'm' }
+    const s = createDispatchSignoffs([job], { env: r.env, say: l => lines.push(l) })
+    s.launch({ runId: 'run-1', baseSha: r.base })
+    s.settle({ repoRoot: r.repo })
+    return { status: loadPendingSignoffs(r.env.KOVO_PENDING_SIGNOFFS_PATH)[0]?.status, lines }
+  }
+
+  /** `overdue --check-git` (real process) over the ledger. */
+  const checkGit = (r: Landed) =>
+    run(LEDGER_CLI, ['overdue', '--check-git', '--repo', r.repo], r.env).stdout
+
+  it('single-file fix-forward: landed on every probe, milestone reaches SIGNOFF_DUE', () => {
+    const r = landedRepo()
+    r.revertFiles('one.txt')
+    const { v, dag } = probes(r)
+    assert.equal(v.kind === 'landed' && v.via, 'merge', JSON.stringify(v))
+    assert.equal(dag.kind, 'landed', JSON.stringify(dag))
+    const s = settle(r)
+    assert.equal(s.status, 'SIGNOFF_DUE', s.lines.join('\n'))
+    assert.ok(s.lines.some(l => l.includes('SIGNOFF_DUE room=room-p milestone=m')))
+  })
+
+  it('twin: the same trailer on a revert of every file vetoes the landing on every probe', () => {
+    const r = landedRepo()
+    r.revertFiles('one.txt', 'two.txt')
+    const { v, dag } = probes(r)
+    assert.deepEqual(v, { kind: 'pending', tip: r.tip, reason: 'reverted_on_mainline' })
+    assert.deepEqual(dag, { kind: 'not_landed', reason: 'reverted_on_mainline' })
+    const s = settle(r)
+    assert.equal(s.status, 'open')
+    assert.ok(s.lines.some(l => l.includes(`SIGNOFF_PENDING room=room-p milestone=m unlanded=${BRANCH}`)))
+    assert.equal(checkGit(r), 'no overdue sign-offs\n')
+  })
+
+  it('overdue --check-git (real process) surfaces the partially reverted milestone as branches_landed', () => {
+    const r = landedRepo()
+    r.revertFiles('two.txt')
+    const reg = run(
+      LEDGER_CLI,
+      ['register', '--room', 'room-p', '--milestone', 'm', '--branches', BRANCH, '--base', r.base],
+      r.env,
+    )
+    assert.equal(reg.code, 0, reg.stderr)
+    assert.match(checkGit(r), /^OVERDUE reason=branches_landed open {2}room=room-p {2}milestone=m/)
   })
 })
