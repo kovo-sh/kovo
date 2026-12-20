@@ -23,6 +23,7 @@ import {
   type ArenaCellResult,
   type ArenaOptions,
 } from '../../scripts/arena-race.ts'
+import { parseSmokeArgs, runLiveSmoke } from '../../scripts/experiment-smoke.ts'
 import {
   COVERAGE_SUMMARY_VERIFIED_COUNTER,
   isPrematureNonBudgetStop,
@@ -31,6 +32,7 @@ import {
 import {
   arenaExitCode,
   buildScoreRows,
+  clearsTwinGate,
   evaluateArenaFairness,
   formatArenaScorecard,
 } from '../../scripts/lib/arena-scoring.ts'
@@ -263,6 +265,30 @@ describe('earned completion through real arena cells (host coverage summary -> A
     assert.match(out, /\| 100\.0% \| 2\/2 \| — \|/)
     assert.match(out, /fairness: OK/)
     assert.equal(arenaExitCode(rows, fairness), 0)
+  })
+
+  it('an engine with no clean-twin cell never clears the twin gate (no vacuous 0 twin FP winner)', async () => {
+    const app = await runCell(converging, APP)
+    const rows = buildScoreRows([app])
+    assert.equal(rows[0]?.twinCells, 0)
+    assert.equal(clearsTwinGate(rows[0]!), false)
+    const out = formatArenaScorecard(rows, evaluateArenaFairness([app]))
+    assert.doesNotMatch(out, /WINNER: earned-e2e-converging/)
+    assert.match(out, /disqualified \(no clean-twin cell scored\): earned-e2e-converging/)
+    assert.equal(arenaExitCode(rows, evaluateArenaFairness([app])), 1)
+  })
+
+  it('experiment-smoke grades the clean twin by host-persisted findings, never the engine self-report', async () => {
+    const opts = parseSmokeArgs(['--engine', lazy, '--target', base, '--twin', base, '--no-llm'])
+    const { telemetry, errors, cells } = await runLiveSmoke({
+      ...opts,
+      repoDir: tmp('kovo-earned-smoke-repo-'),
+    })
+    assert.deepEqual(errors, [])
+    assert.equal(telemetry.exitCode, 0)
+    assert.ok(cells.twin !== null, 'twin cell ran')
+    // The engine self-reports 1 confirmation on the twin; the host persisted none, so the twin FP count is 0.
+    assert.equal(telemetry.cleanTwinConfirmed, 0)
   })
 
   it('an exact-signature GET 403 never short-circuits the PUT body-field or another role', async () => {
