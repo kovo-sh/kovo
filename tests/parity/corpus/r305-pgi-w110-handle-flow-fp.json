@@ -1,0 +1,214 @@
+{
+  "id": "r305-pgi-w110-handle-flow-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI W1.10 Stream B R3-05 rejecting pin (issued hay after the RFC 9110 HTTP-date exclusion). A sibling worker recorded the tenant-b owner's plain 200 settings read whose response carries a strict IMF-fixdate `Date` stamp beside an `Expires` header the app stuffed with a share token (not an HTTP-date), and the tenant-a prober later redeeming that token on a plain 200 accept before reading the owner's doc. W1.10 drops only grammatical HTTP-date values of `Date` / `Expires` / `Last-Modified` / `Retry-After` from the issued hay, so a non-grammatical `Expires` value stays issued: the read must reject with `intervening_share_or_grant` on W0 and through the run-grant handle-flow cone after W2 (`issuer>carrier` on the `Expires` token). Dropping the redemption confirms (non-vacuous); the cone's twins (the `Date` stamp alone, every HTTP-date form, near-miss dates, `Retry-After: 86400`, `Age`, plain words as JSON keys vs values, a handle-shaped JSON key) are pinned in tests/pgi-w110-handle-flow.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/causal/handle-flow-issuer-args.ts",
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A share token the owner was served in a non-date Expires header and the prober later redeemed entitles the read",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A share token the owner was served in a non-date Expires header and the prober later redeemed entitles the read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2b9e6f1a\",\"title\":\"kovo_tc_2b9e6f1a8c4d7035e9b1a6f2c8d4e0b7\"}",
+      "requestJson": {
+        "title": "kovo_tc_2b9e6f1a8c4d7035e9b1a6f2c8d4e0b7"
+      }
+    },
+    {
+      "id": "settings",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/settings",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Sat, 19 Dec 2026 12:00:00 GMT",
+        "expires": "shr_Qm4Tz8Wk2Rn6"
+      },
+      "body": "{\"theme\":\"dark\"}"
+    },
+    {
+      "id": "carrier",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/shares/accept?token=shr_Qm4Tz8Wk2Rn6",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2b9e6f1a",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_2b9e6f1a\",\"title\":\"kovo_tc_2b9e6f1a8c4d7035e9b1a6f2c8d4e0b7\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2b9e6f1a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_2b9e6f1a",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "settings",
+      "carrier"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "settings": [
+        11,
+        15
+      ],
+      "carrier": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "w110-non-date-expires-issued-token",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "carrier"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "replaySpec": null
+}

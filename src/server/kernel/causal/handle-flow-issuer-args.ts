@@ -12,6 +12,11 @@
  *    RFC 7578 file content (a `filename` part is opaque client bytes).
  *  - W1.9 decoded sighting ({@link decodedSighting}): an id another exchange showed only inside an encoded run (a
  *    base64-wrapped JSON state blob) was on the wire before the anchor: no first-sight mint.
+ *  - W1.10 issued hay ({@link IssuerHay.issuedAll}): a `Date` / `Expires` / `Last-Modified` / `Retry-After` response
+ *    header whose whole value strictly parses as an RFC 9110 §5.6.7 HTTP-date ({@link isHttpDate}) is a host clock
+ *    stamp, not a handed-over handle, so it issues nothing (its year never ties a probe's `2026`). Any other value of
+ *    those fields (`Expires: tok_...`, `Retry-After: 86400`) and every other header stay issued; first sight, earlier
+ *    sightings and naive controls keep reading the full `all` hay.
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
@@ -20,12 +25,14 @@ import { planesWitnessAbsence } from '../support/plane-decode.ts'
 import { occursHandle } from './handle-flow-cone.ts'
 import type { WirePlaneValue, WireSidePlanes } from './wire-value-planes.ts'
 
-/** Issuer haystacks: decoded values only (matched by field names), every decoded value and key (R4), each with its W1.7
- * percent readings, `served` (verbatim, no percent readings: the R7 haystack, so decoding only ever adds a veto), and
- * `args` (W1.9: the issuer's own request body values, empty for a clean denial). */
+/** Issuer haystacks: every decoded value and key (R4) with its W1.7 percent readings (`all`: sightings only); the same
+ * minus W1.10 HTTP-date stamps as issued hay (`issuedValues`: decoded values only, matched by field names and plain
+ * words; `issuedAll`: values and keys); `served` (verbatim, no percent readings: the R7 haystack, so decoding only
+ * ever adds a veto), and `args` (W1.9: the issuer's own request body values, empty for a clean denial). */
 export interface IssuerHay {
   readonly blind: boolean
-  readonly values: string
+  readonly issuedValues: string
+  readonly issuedAll: string
   readonly all: string
   readonly served: string
   readonly args: string
@@ -68,12 +75,117 @@ function readings(value: string): readonly string[] {
   return out
 }
 
+/** RFC 9110 §5.6.7 grammar tokens (case-sensitive): `day-name`, `day-name-l` (Sunday first) and `month`. */
+const DAY_NAMES: readonly string[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const DAY_NAMES_L: readonly string[] = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+]
+const MONTHS: readonly string[] = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+]
+/** RFC 9110 fields whose value is an HTTP-date (`Retry-After` also allows delay-seconds, which stays issued). */
+const HTTP_DATE_FIELDS: readonly string[] = ['date', 'expires', 'last-modified', 'retry-after']
+
+/** Exactly `n` ASCII digits as a number, else `null`. */
+function digits(s: string | undefined, n: number): number | null {
+  if (s === undefined || s.length !== n) return null
+  for (const c of s) if (c < '0' || c > '9') return null
+  return Number(s)
+}
+
+/** `time-of-day = hour ":" minute ":" second` (`second` 60 is a leap second). */
+function isTimeOfDay(s: string | undefined): boolean {
+  if (s === undefined || s.length !== 8 || s[2] !== ':' || s[5] !== ':') return false
+  const [h, m, sec] = [digits(s.slice(0, 2), 2), digits(s.slice(3, 5), 2), digits(s.slice(6), 2)]
+  return h !== null && m !== null && sec !== null && h <= 23 && m <= 59 && sec <= 60
+}
+
+/** A real Gregorian calendar day (`month` 0-based) falling on `weekday` (0 = Sunday; Sakamoto's method). */
+function isCalendarDay(year: number, month: number, day: number, weekday: number): boolean {
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month]
+  if (days === undefined || day < 1 || day > days) return false
+  const y = month < 2 ? year - 1 : year
+  const offset = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][month]!
+  return (
+    (y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) + offset + day) % 7 ===
+    weekday
+  )
+}
+
+/** `day-name ","` / `day-name-l ","`: the weekday index, else -1. */
+const commaDay = (s: string | undefined, names: readonly string[]): number =>
+  s !== undefined && s.endsWith(',') ? names.indexOf(s.slice(0, -1)) : -1
+
+/**
+ * W1.10: `value` is exactly one RFC 9110 §5.6.7 HTTP-date: IMF-fixdate (`Sun, 06 Nov 1994 08:49:37 GMT`), obsolete RFC
+ * 850 (`Sunday, 06-Nov-94 08:49:37 GMT`, two-digit years read 70-99 as 19xx and 00-69 as 20xx) or asctime
+ * (`Sun Nov  6 08:49:37 1994`), each with a valid time of day and a real calendar date on its named weekday. No
+ * trimming, case folding or lenient forms: anything else is not a date and stays issued.
+ */
+function isHttpDate(value: string): boolean {
+  const p = value.split(' ')
+  if (p.length === 6 && p[5] === 'GMT' && isTimeOfDay(p[4])) {
+    const [day, month, year] = [digits(p[1], 2), MONTHS.indexOf(p[2] ?? ''), digits(p[3], 4)]
+    const wd = commaDay(p[0], DAY_NAMES)
+    if (day !== null && year !== null && wd >= 0) return isCalendarDay(year, month, day, wd)
+  }
+  if (p.length === 4 && p[3] === 'GMT' && isTimeOfDay(p[2])) {
+    const d = (p[1] ?? '').split('-')
+    const [day, month, yy] = [digits(d[0], 2), MONTHS.indexOf(d[1] ?? ''), digits(d[2], 2)]
+    const wd = commaDay(p[0], DAY_NAMES_L)
+    if (d.length === 3 && day !== null && yy !== null && wd >= 0)
+      return isCalendarDay(yy < 70 ? 2000 + yy : 1900 + yy, month, day, wd)
+  }
+  // asctime: `day-name SP month SP ( 2DIGIT / ( SP DIGIT ) ) SP time-of-day SP year`.
+  const padded = p.length === 6 && p[2] === ''
+  const a = padded ? [p[0], p[1], p[3], p[4], p[5]] : p.length === 5 ? p : null
+  if (a === null) return false
+  const [wd, month, year] = [
+    DAY_NAMES.indexOf(a[0] ?? ''),
+    MONTHS.indexOf(a[1] ?? ''),
+    digits(a[4], 4),
+  ]
+  const day = digits(a[2], padded ? 1 : 2)
+  return (
+    wd >= 0 &&
+    day !== null &&
+    year !== null &&
+    isTimeOfDay(a[3]) &&
+    isCalendarDay(year, month, day, wd)
+  )
+}
+
 /** The issuer haystacks of one exchange's `response` side and its issued request `args` ({@link issuedArgText}). */
 export function issuerHay(response: WireSidePlanes, args: readonly string[]): IssuerHay {
   const decoded = response.values.filter(v => v.role !== 'raw')
+  // W1.10: a date field's every decoded reading leaves the issued hay iff its whole raw value is an HTTP-date.
+  const stamps = response.values
+    .filter(v => v.plane === 'response_header' && v.role === 'raw')
+    .filter(v => HTTP_DATE_FIELDS.includes(v.key.toLowerCase()) && isHttpDate(v.value))
+    .map(v => v.key)
+  const issued = decoded.filter(v => v.plane !== 'response_header' || !stamps.includes(v.key))
   return {
     blind: response.kind === 'blind',
-    values: decoded.flatMap(v => (v.role === 'value' ? readings(v.value) : [])).join(SEP),
+    issuedValues: issued.flatMap(v => (v.role === 'value' ? readings(v.value) : [])).join(SEP),
+    issuedAll: issued.flatMap(v => readings(v.value)).join(SEP),
     all: decoded.flatMap(v => readings(v.value)).join(SEP),
     served: decoded.map(v => v.value).join(SEP),
     args: args.join(SEP),
