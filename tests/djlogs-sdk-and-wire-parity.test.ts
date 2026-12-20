@@ -12,7 +12,7 @@
  * unbound port answers the typed `no_lab_target` and renders no hint.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -21,8 +21,12 @@ import { after, before, describe, test } from 'node:test'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { TargetLogReaderPort } from '../src/server/core/ports/kovo-scan-runtime-logs.ts'
 import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
-import { seamLogsPort } from '../src/server/engine/coding-swarm/seam-logs-port.ts'
+import {
+  seamLogsPort,
+  sessionTargetLogs,
+} from '../src/server/engine/coding-swarm/seam-logs-port.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { getSharedLabRunner, peekSharedLabRunner } from '../src/server/lab-runner.ts'
 import { createTargetLogSanitizer } from '../src/server/runtime/lab/log-sanitizer.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { ProveLogsPort } from '../src/server/verify/coding-prove/prove-logs.ts'
@@ -408,4 +412,224 @@ test('seamLogsPort: the required seam binding passes through counted by kind; a 
     'kernel.target_logs_unavailable',
     'kernel.target_logs_undeclared',
   ])
+})
+
+// ------------------------------------------------------------------------------------------------ live wiring
+
+const LIVE = {
+  dbPassword: 'pgSuperPw-Live-6610qz',
+  envSecret: 'S3ss10n-Secret-Live-88a1Zq',
+  mysqlRoot: 'myRootPw-Live-3391Xk',
+  mysqlApp: 'appPw-Live-2219Mn',
+  planted: 'kovo_pr_5c1e9a7d3b',
+  canary: 'kovo_tc_live_4e8a1f',
+  email: 'principal_b@example.test',
+} as const
+
+/**
+ * A real `docker` CLI shim (spawned through `runEngineArgvTail`) over a compose project `app-a`: `web-1` publishes the
+ * loopback port and logs every live secret raw; `db-pg` / `db-my` declare their official-image logins. Every argv is
+ * appended to `calls.jsonl`; `@T@` stamps a line 5 s after the read (past the query-log arm).
+ */
+function writeDockerShim(dir: string, port: number): void {
+  const containers = {
+    'web-1': {
+      env: [`SESSION_SECRET=${LIVE.envSecret}`, 'NODE_ENV=production'],
+      ports: { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: String(port) }] },
+      logs: [
+        '@T0@ boot ok mode=production',
+        `@T0@ db password ${LIVE.dbPassword} accepted`,
+        `@T0@ session secret ${LIVE.envSecret} loaded`,
+        `@T0@ served planted row ${LIVE.planted} with marker ${LIVE.canary}`,
+        `@T0@ mysql root ${LIVE.mysqlRoot} app ${LIVE.mysqlApp}`,
+      ],
+    },
+    'db-pg': {
+      env: [`POSTGRES_PASSWORD=${LIVE.dbPassword}`, 'POSTGRES_USER=app', 'POSTGRES_DB=app'],
+      ports: {},
+      logs: [
+        `@T@ LOG:  statement: INSERT INTO users (email) VALUES ('${LIVE.email}')`,
+        '@T@ ERROR:  duplicate key value violates unique constraint "users_email_key"',
+        `@T@ DETAIL:  Key (email)=(${LIVE.email}) already exists.`,
+        `@T@ DETAIL:  Failing row contains (7, ${LIVE.email}, null).`,
+      ],
+    },
+    'db-my': {
+      env: [
+        `MYSQL_ROOT_PASSWORD=${LIVE.mysqlRoot}`,
+        'MYSQL_DATABASE=app',
+        'MYSQL_USER=app',
+        `MYSQL_PASSWORD=${LIVE.mysqlApp}`,
+      ],
+      ports: {},
+      logs: [],
+    },
+  }
+  writeFileSync(join(dir, 'scenario.json'), JSON.stringify({ containers, project: 'app-a' }))
+  const shim = `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path')
+const dir = path.dirname(process.argv[1])
+const sc = JSON.parse(fs.readFileSync(path.join(dir, 'scenario.json'), 'utf8'))
+const a = process.argv.slice(2)
+fs.appendFileSync(path.join(dir, 'calls.jsonl'), JSON.stringify(a) + '\\n')
+const out = text => { process.stdout.write(text); process.exit(0) }
+const ctr = id => sc.containers[id.replace(/-lab$/, '')]
+const stamp = ms => new Date(Date.now() + ms).toISOString()
+if (a[0] === 'ps') {
+  const f = a.indexOf('--filter')
+  const ids = Object.keys(sc.containers)
+  if (f === -1) out(ids.join('\\n') + '\\n')
+  out(a[f + 1] === 'label=com.docker.compose.project=' + sc.project ? ids.join('\\n') + '\\n' : '')
+}
+if (a[0] === 'inspect') {
+  const fmt = a[a.indexOf('--format') + 1]
+  const ids = a.slice(a.indexOf('--format') + 2)
+  if (fmt.includes('LogConfig')) out('json-file\\n')
+  if (fmt === '{{json .Config.Env}}') out(JSON.stringify(ctr(ids[0]).env) + '\\n')
+  if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
+    out(ids.map(id => JSON.stringify([id, ctr(id).ports, { 'com.docker.compose.project': sc.project }])).join('\\n') + '\\n')
+  if (fmt.startsWith('[{{json .Name}}')) out(JSON.stringify(['/' + ids[0], ctr(ids[0]).env, '/', [], null]) + '\\n')
+}
+if (a[0] === 'logs')
+  out(ctr(a.at(-1)).logs.map(l => l.replace('@T0@', stamp(-1000)).replace('@T@', stamp(5000))).join('\\n') + '\\n')
+if (a[0] === 'exec') {
+  const cmd = a.find(x => x.startsWith('--command=') && !x.includes("log_statement = 'none'"))
+  if (cmd === '--command=SHOW logging_collector') out('off\\n')
+  const sql = a.find(x => x.startsWith('--execute=')) || ''
+  if (sql.includes('@@GLOBAL.general_log')) out('0\\tFILE\\n')
+  if (sql.includes('FROM mysql.general_log')) {
+    const stmt = "SELECT * FROM notes WHERE owner = '${LIVE.email}'"
+    out((BigInt(Date.now() + 5000) * 1000n) + '\\t' + Buffer.from(stmt).toString('hex').toUpperCase() + '\\n')
+  }
+  out('')
+}
+process.stderr.write('unhandled ' + JSON.stringify(a)); process.exit(1)
+`
+  writeFileSync(join(dir, 'docker'), shim)
+  chmodSync(join(dir, 'docker'), 0o755)
+}
+
+/** A minimal live session: persona canary + planted row, one broker secret, the scope's deferred disposers. */
+function liveSession(runId: string, primaryOrigin: string) {
+  const deferred: (() => Promise<void>)[] = []
+  const session = {
+    graph: {
+      broker: { getRegisteredSecrets: () => [] },
+      scope: { defer: (_name: string, fn: () => Promise<void>) => void deferred.push(fn) },
+    },
+    run: { id: runId },
+    secrets: [],
+    personas: new Map([
+      [
+        'principal_b',
+        {
+          canaryMarkers: [LIVE.canary],
+          plantedRows: [{ plaintext: LIVE.planted, table: 'notes', pk: '7' }],
+        },
+      ],
+    ]),
+    primaryOrigin,
+  } as unknown as Parameters<typeof sessionTargetLogs>[0]
+  return { session, dispose: async () => void (await Promise.all(deferred.map(fn => fn()))) }
+}
+
+const callsOf = (dir: string): string[][] =>
+  existsSync(join(dir, 'calls.jsonl'))
+    ? readFileSync(join(dir, 'calls.jsonl'), 'utf8')
+        .split('\n')
+        .filter(l => l.length > 0)
+        .map(l => JSON.parse(l) as string[])
+    : []
+
+const LIVE_SECRETS = Object.values(LIVE)
+
+describe('(g) sessionTargetLogs live wiring over a real docker CLI shim', () => {
+  const port = 18_000 + (process.pid % 1_000)
+  let dir = ''
+  const saved = { PATH: process.env.PATH, DOCKER_HOST: process.env.DOCKER_HOST }
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), 'kovo-djlogs-live-'))
+    writeDockerShim(dir, port)
+    process.env.PATH = `${dir}:${saved.PATH ?? ''}`
+    process.env.DOCKER_HOST = 'unix:///run/kovo-test/docker.sock'
+  })
+  after(() => {
+    process.env.PATH = saved.PATH
+    if (saved.DOCKER_HOST === undefined) delete process.env.DOCKER_HOST
+    else process.env.DOCKER_HOST = saved.DOCKER_HOST
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test('warm-farm attach (no LabRunner): discovers + arms Postgres / MySQL, 0 raw secret bytes, restores on dispose', async () => {
+    assert.equal(peekSharedLabRunner(), undefined, 'no LabRunner in this process yet')
+    const { session, dispose } = liveSession('run-attach', `http://127.0.0.1:${port}`)
+    const port_ = sessionTargetLogs(session)
+    assert.equal(port_.kind, 'bound')
+    if (port_.kind !== 'bound') return
+    const sql = await port_.reader.read({ source: 'sql' })
+    assert.ok(sql.available, JSON.stringify(sql))
+    assert.equal(sql.sqlStatus, 'armed_now')
+    const sqlText = sql.lines.join('\n')
+    assert.match(sqlText, /INSERT INTO users \(email\) VALUES \(\?\)/)
+    assert.match(sqlText, /DETAIL: {2}Key \(email\)=\? already exists\./)
+    assert.match(sqlText, /DETAIL: {2}Failing row contains \?\./)
+    assert.match(
+      sqlText,
+      /SELECT \* FROM notes WHERE owner = \?/,
+      'the MySQL general log is read too',
+    )
+    const all = await port_.reader.read({ source: 'all' })
+    assert.ok(all.available, JSON.stringify(all))
+    const allText = [...all.lines, all.spillBytes ?? ''].join('\n')
+    assert.match(
+      allText,
+      /boot ok mode=production/,
+      'positive control: benign server text survives',
+    )
+    for (const value of LIVE_SECRETS)
+      assert.ok(!allText.includes(value) && !sqlText.includes(value), `leaked ${value}: ${allText}`)
+    const armed = callsOf(dir).map(c => c.at(-1) ?? '')
+    assert.ok(armed.includes("--command=ALTER SYSTEM SET log_statement = 'all'"))
+    assert.ok(
+      armed.some(c => c.includes("SET GLOBAL log_output = 'TABLE'; SET GLOBAL general_log = 'ON'")),
+    )
+    await dispose()
+    const restored = callsOf(dir).map(c => c.at(-1) ?? '')
+    assert.ok(restored.includes('--command=ALTER SYSTEM RESET log_statement'))
+    assert.ok(restored.some(c => c.includes('TRUNCATE TABLE mysql.general_log')))
+  })
+
+  test('LabRunner mode: the CLI boot lab adopted by the scan run is read directly (its own server container)', async t => {
+    const runner = getSharedLabRunner()
+    const containerNames = ['web-1-lab', 'db-pg', 'db-my']
+    const state = {
+      handle: { containerName: 'web-1-lab', containerNames },
+      containerIds: containerNames,
+    }
+    t.mock.method(runner.supervisor, 'getActiveRun', (id: string) =>
+      id === 'boot-1' ? state : undefined,
+    )
+    runner.adoptLabTarget('run-lab', 'boot-1')
+    // A public primary origin: the adopted lab target still binds (never the attach resolver).
+    const { session, dispose } = liveSession('run-lab', 'https://app-a.example.test')
+    const port_ = sessionTargetLogs(session)
+    assert.equal(port_.kind, 'bound')
+    if (port_.kind !== 'bound') return
+    const before = callsOf(dir).length
+    const all = await port_.reader.read({ source: 'all' })
+    assert.ok(all.available, JSON.stringify(all))
+    const calls = callsOf(dir).slice(before)
+    assert.ok(calls.some(c => c.join(' ') === 'logs --timestamps --tail 40 web-1-lab'))
+    assert.ok(!calls.some(c => c[0] === 'ps'), 'a lab target never runs the attach resolver')
+    const text = [...all.lines, all.spillBytes ?? ''].join('\n')
+    assert.match(text, /Key \(email\)=\? already exists\./)
+    for (const value of LIVE_SECRETS) assert.ok(!text.includes(value), `leaked ${value}: ${text}`)
+    await dispose()
+  })
+
+  test('negative control: a public non-loopback origin with a LabRunner present binds no_lab_target', () => {
+    assert.ok(peekSharedLabRunner() !== undefined)
+    const { session } = liveSession('run-public', 'https://app-a.example.test')
+    assert.deepEqual(sessionTargetLogs(session), { kind: 'unavailable', reason: 'no_lab_target' })
+  })
 })
