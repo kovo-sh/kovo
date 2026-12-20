@@ -122,7 +122,7 @@ describe('browser wire index: append-only shared JSONL of observed request templ
     }
     const visit = openBrowserScratchVisit(target, { scrub, onCounter: n => counters.push(n) })
     for (const f of [nextAction(ACTION_A), graphql, rest]) visit.onFrame(f)
-    const summary = visit.close()
+    const summary = visit.close([])
     assert.equal(summary.wireIndex, '/kovo-shared/wire-index.jsonl')
     assert.equal(counters.filter(c => c === WIRETAP_OPS_INDEXED_COUNTER).length, 3)
     assert.equal(statSync(join(root, 'shared', 'wire-index.jsonl')).mode & 0o777, 0o644)
@@ -161,7 +161,7 @@ describe('browser wire index: append-only shared JSONL of observed request templ
     // A second visit on the same scratch root appends (never truncates) the shared index.
     const again = openBrowserScratchVisit(target, { scrub })
     again.onFrame(rest)
-    again.close()
+    again.close([])
     assert.equal(readIndex(root).lines.length, 4)
   })
 })
@@ -190,6 +190,7 @@ describe('kovo.browser exchanges carry the scrubbed request template', () => {
                 status: 200,
               })),
               consoleMessages: [],
+              exchangeIds: [],
             } as unknown as BrowserVisitResult
           },
         },

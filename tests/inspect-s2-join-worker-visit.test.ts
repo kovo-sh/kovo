@@ -68,7 +68,10 @@ function egressCtx(rows: RecordedRow[]): V9EgressCtx {
     audit: () => {},
     personas: new Map(),
   }
-  const broker = new RequestBroker({ rejectUnauthorized: false, storage: { event: () => {} } as never })
+  const broker = new RequestBroker({
+    rejectUnauthorized: false,
+    storage: { event: () => {} } as never,
+  })
   return {
     host: {
       signal: new AbortController().signal,
@@ -117,10 +120,10 @@ describe('live egress: per-worker worker_id attribution', () => {
     const rows: RecordedRow[] = []
     const send = createV9BrokerTransport(egressCtx(rows))
     const results = await Promise.all([
-      send({ origin, method: 'GET', path: '/w1/a', caller: worker('w-1') }),
-      send({ origin, method: 'GET', path: '/w2/a', caller: worker('w-2') }),
-      send({ origin, method: 'GET', path: '/w1/b', caller: worker('w-1') }),
-      send({ origin, method: 'GET', path: '/session' }),
+      send({ origin, method: 'GET', path: '/w1/a', headers: {}, caller: worker('w-1') }),
+      send({ origin, method: 'GET', path: '/w2/a', headers: {}, caller: worker('w-2') }),
+      send({ origin, method: 'GET', path: '/w1/b', headers: {}, caller: worker('w-1') }),
+      send({ origin, method: 'GET', path: '/session', headers: {} }),
     ])
     assert.equal(rows.length, 4)
     const byPath = new Map(rows.map(r => [r.path, r]))
@@ -147,6 +150,7 @@ describe('live egress: per-worker worker_id attribution', () => {
         origin,
         method: 'GET',
         path: '/held',
+        headers: {},
         quiesce: { workerId: holder, leaseToken },
       })
     } finally {
@@ -204,10 +208,17 @@ describe('har scratch: <visitId>.meta.json join sidecar', () => {
     const files = readdirSync(dir).sort()
     assert.deepEqual(
       files,
-      [`${a.visitId}.jsonl`, `${a.visitId}.meta.json`, `${b.visitId}.jsonl`, `${b.visitId}.meta.json`].sort(),
+      [
+        `${a.visitId}.jsonl`,
+        `${a.visitId}.meta.json`,
+        `${b.visitId}.jsonl`,
+        `${b.visitId}.meta.json`,
+      ].sort(),
       'no temp file left behind',
     )
-    const lines = readFileSync(join(dir, `${a.visitId}.jsonl`), 'utf8').trimEnd().split('\n')
+    const lines = readFileSync(join(dir, `${a.visitId}.jsonl`), 'utf8')
+      .trimEnd()
+      .split('\n')
     assert.equal(lines.length, 2, 'JSONL stays strictly one frame per line')
     for (const line of lines) {
       const record = JSON.parse(line) as HarScratchRecord

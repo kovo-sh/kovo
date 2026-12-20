@@ -164,6 +164,7 @@ function wireTapPort(
             domSnippet: 'd',
             xhrRequests: [],
             consoleMessages: [],
+            exchangeIds: [],
           } as unknown as BrowserVisitResult
         },
       },

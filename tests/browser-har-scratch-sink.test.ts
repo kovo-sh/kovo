@@ -431,6 +431,7 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
               domSnippet: 'd',
               xhrRequests: [],
               consoleMessages: [],
+              exchangeIds: [],
               actionResults,
             } as unknown as BrowserVisitResult
           },
@@ -483,7 +484,11 @@ describe('kovo.browser -> grant binder -> WireTap -> scratch', () => {
     assert.equal(session.har?.frames, WIRE.length)
     assert.equal(counters.filter(c => c === HAR_SCRATCH_FRAMES_COUNTER).length, 2 * WIRE.length)
     const onDisk = readdirSync(join(root, 'browser')).join('\n')
-    assert.equal(onDisk.split('\n').length, 3, 'two visit JSONL files + one DOM snapshot')
+    assert.equal(
+      onDisk.split('\n').length,
+      5,
+      'two visit JSONL files + their two meta.json sidecars + one DOM snapshot',
+    )
     for (const name of onDisk.split('\n')) {
       assert.equal(readFileSync(join(root, 'browser', name), 'utf8').includes(NEEDLE), false, name)
     }
