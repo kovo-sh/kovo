@@ -192,7 +192,15 @@
     },
     "anon": [
       "anon"
-    ]
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
   },
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: a client-chosen scope id never mints a minted_scope slot\" }"
