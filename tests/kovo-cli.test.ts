@@ -64,7 +64,10 @@ async function cli(argv: string[], overrides: Record<string, unknown> = {}) {
 }
 
 /** Mock Docker runner: routes on the docker subcommand (after `compose <global flags>`). */
-function mockDocker(handler: (sub: string[], call: RunnerCall) => RunnerResult | undefined) {
+/** The OCI labels docker-publish.yml stamps on the release image this CLI pins. */
+const RELEASE_LABELS = { 'org.opencontainers.image.version': `v${pkg.version}`, 'org.opencontainers.image.revision': 'f'.repeat(40) }
+
+function mockDocker(handler: (sub: string[], call: RunnerCall) => RunnerResult | undefined, labels: object = RELEASE_LABELS) {
   const calls: RunnerCall[] = []
   const runner = async (command: string, args: string[], options: any = {}) => {
     const call = { command, args, options }
@@ -76,6 +79,9 @@ function mockDocker(handler: (sub: string[], call: RunnerCall) => RunnerResult |
       sub = args.slice(i + 2)
     }
     if (sub[0] === 'version') return { code: 0, stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }), stderr: '' }
+    // The running server's image labels (the server-image guard after `compose up`, and doctor).
+    if (sub[0] === 'ps' && sub[1] === '-q') return { code: 0, stdout: sub[2] === 'kovo' ? 'kovoid\n' : 'proxyid\n', stderr: '' }
+    if (sub[0] === 'inspect' && sub[2] === '{{json .Config.Labels}}') return { code: 0, stdout: JSON.stringify(labels), stderr: '' }
     return { stdout: '', stderr: '', ...(handler(sub, call) ?? { code: 0 }) }
   }
   return { runner, calls }
@@ -381,22 +387,29 @@ test('kovo up: pulls pinned kovo + kovo-worker, starts compose with pinned env, 
   assert.ok(!r.stdout.includes(TOKEN) && !r.stderr.includes(TOKEN), 'session secret never printed')
 })
 
-test('kovo up --tag pins both images to the tag; images already present are not re-pulled unless --pull', async t => {
+test('kovo up --tag pins both images to the tag (and the guard names it); present images are not re-pulled unless --pull', async t => {
   const home = join(tempDir(t), 'stack')
-  const { runner, calls } = mockDocker(sub => (sub[0] === 'compose' && sub[1] === 'version' ? { code: 0, stdout: '2.30.0' } : { code: 0 }))
+  const rcLabels = { 'org.opencontainers.image.version': 'v9.9.9-rc.1' }
+  const versionOnly = (sub: string[]) => (sub[0] === 'compose' && sub[1] === 'version' ? { code: 0, stdout: '2.30.0' } : { code: 0 })
+  const { runner, calls } = mockDocker(versionOnly, rcLabels)
   const r = await cli(['up', '--dir', home, '--tag', 'v9.9.9-rc.1', '--no-wait', '--json'], { runner })
-  assert.equal(r.code, 0, r.stderr)
-  const out = JSON.parse(r.stdout)
-  assert.equal(out.kovoImage, 'ghcr.io/kovo-sh/kovo:v9.9.9-rc.1')
-  assert.equal(out.workerImage, 'ghcr.io/kovo-sh/kovo-worker:v9.9.9-rc.1')
-  assert.deepEqual(out.pulled, [])
-  assert.equal(out.healthy, null)
+  // The CLI and its server move together: a server other than the pin is refused, naming the --tag override.
+  assert.equal(r.code, 1, r.stderr)
+  const refused = JSON.parse(r.stdout)
+  assert.equal(refused.schemaVersion, 'kovo.agent/v1')
+  assert.equal(refused.status, 'error')
+  assert.match(refused.data.message, /--tag v9\.9\.9-rc\.1 overrides the pin/)
+  assert.equal(refused.remediation[0].command, `kovo up --dir ${home} --pull --json`)
+  const pinFile = readFileSync(join(home, 'compose.kovo-cli.yml'), 'utf8')
+  assert.ok(pinFile.includes('image: "ghcr.io/kovo-sh/kovo:v9.9.9-rc.1"'))
+  assert.ok(pinFile.includes('KOVO_WORKER_IMAGE: "ghcr.io/kovo-sh/kovo-worker:v9.9.9-rc.1"'))
   assert.ok(!calls.some(c => c.args[0] === 'pull'))
   const inspected = calls.filter(c => c.args[0] === 'image').map(c => c.args.at(-1))
   assert.deepEqual(inspected, ['ghcr.io/kovo-sh/kovo:v9.9.9-rc.1', 'ghcr.io/kovo-sh/kovo-worker:v9.9.9-rc.1'])
 
-  const again = mockDocker(sub => (sub[0] === 'compose' && sub[1] === 'version' ? { code: 0, stdout: '2.30.0' } : { code: 0 }))
-  assert.equal((await cli(['up', '--dir', home, '--tag', 'v9.9.9-rc.1', '--no-wait', '--pull', '--json'], { runner: again.runner })).code, 0)
+  const again = mockDocker(versionOnly, rcLabels)
+  const pulledAgain = await cli(['up', '--dir', home, '--tag', 'v9.9.9-rc.1', '--no-wait', '--pull', '--json'], { runner: again.runner })
+  assert.equal(pulledAgain.code, 1)
   assert.deepEqual(again.calls.filter(c => c.args[0] === 'pull').map(c => c.args[1]), ['ghcr.io/kovo-sh/kovo:v9.9.9-rc.1', 'ghcr.io/kovo-sh/kovo-worker:v9.9.9-rc.1'])
 
   assert.equal((await cli(['up', '--dir', home, '--tag', 'bad;tag'], { runner })).code, 1)
@@ -472,7 +485,7 @@ function doctorDocker({ sockMount = false, proxyEnv = ['EXEC=0', 'CONTAINERS=1']
         { Source: '/var/lib/docker/volumes/kovo_data/_data', Destination: '/data' },
         ...(sockMount ? [{ Source: '/var/run/docker.sock', Destination: '/var/run/docker.sock' }] : []),
       ]
-      return { code: 0, stdout: JSON.stringify([{ Mounts, HostConfig }]) }
+      return { code: 0, stdout: JSON.stringify([{ Mounts, HostConfig, Config: { Labels: RELEASE_LABELS } }]) }
     }
     if (sub[0] === 'inspect' && sub[1] === 'proxyid') return { code: 0, stdout: JSON.stringify([{ Config: { Env: proxyEnv } }]) }
     if (sub[0] === 'image') return { code: 0, stdout: 'sha256:abc\n' }
@@ -492,6 +505,7 @@ test('kovo doctor: all checks PASS on the bundled topology (table + --json)', as
   assert.equal(report.ok, true)
   assert.deepEqual(report.checks.map((c: { id: string }) => c.id), [
     'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'stack-files', 'health', 'isolation', 'worker-image', 'local-lab',
+    'server-image',
   ])
   assert.ok(report.checks.every((c: { status: string }) => c.status === 'PASS'), JSON.stringify(report.checks))
   const text = await cli(['doctor', '--dir', home], { runner, request: healthy, nodeVersion: '24.1.0' })
@@ -705,6 +719,8 @@ test('kovo upgrade fails closed when a running server cannot be checked for acti
     if (args[0] === 'version') return { code: 0, stdout: JSON.stringify({ Server: { Version: '27.3.1', ApiVersion: '1.47' } }), stderr: '' }
     if (args[0] === 'compose' && args[1] === 'version') return { code: 0, stdout: 'v2.29.1\n', stderr: '' }
     if (args.includes('exec')) return { code: 1, stdout: '', stderr: 'no such container' }
+    if (args.includes('ps') && args.includes('-q')) return { code: 0, stdout: 'kovoid\n', stderr: '' }
+    if (args[0] === 'inspect') return { code: 0, stdout: JSON.stringify(RELEASE_LABELS), stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
   }
   const refused = await cli(['upgrade', '--dir', home, '--port', String(fake.port), '--json'], { runner })

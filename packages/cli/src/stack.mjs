@@ -27,7 +27,8 @@ import { maybePrintUpdateHint } from './stack-release.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { CliError, STATE_FILE, parseIntOption, readState, stackConnection } from './util.mjs'
-import { CLI_VERSION, DEFAULT_IMAGE_TAG, IMAGE_TAG_RE, compareVersions, imagesForTag } from './version.mjs'
+import { CLI_VERSION, IMAGE_TAG_RE, compareVersions, imagesForTag, installSource, serverPin } from './version.mjs'
+import { ServerMismatchError, assertServerPin, nearestImageWarning, serverMismatchEnvelope } from './server-pin.mjs'
 import {
   DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, mintPairingLink, normalizeServerUrl, resolveHome,
   writeSession, TOKEN_RE,
@@ -216,16 +217,18 @@ export function resolveStackConfig(ctx, home, flags = {}, { forUp = false } = {}
   const portRaw = pick(flags.port, ctx.env.KOVO_PORT, dotenv.KOVO_PORT, state.port, DEFAULT_PORT)
   const port = parseIntOption('port', String(portRaw), { min: 1, max: 65535 })
   const bind = normalizeBindHost(pick(flags.bind, ctx.env.KOVO_BIND_HOST, ctx.env.KOVO_BIND, dotenv.KOVO_BIND_HOST, state.bind, DEFAULT_BIND))
-  // `kovo up` always pins the images released with this CLI unless --tag is explicit.
-  const tag = String(forUp ? pick(flags.tag, DEFAULT_IMAGE_TAG) : pick(flags.tag, state.tag, DEFAULT_IMAGE_TAG))
-  if (!IMAGE_TAG_RE.test(tag)) throw new CliError(`--tag must be a Docker image tag such as ${DEFAULT_IMAGE_TAG} (got "${tag}").`)
+  // `kovo up` always runs the server image this install pins (install.json, else this CLI's release) unless --tag is
+  // explicit; `ctx.installSource` is a test seam (production contexts read the CLI's own install.json).
+  const pin = serverPin((ctx.installSource ?? installSource)())
+  const tag = String(forUp ? pick(flags.tag, pin.tag) : pick(flags.tag, state.tag, pin.tag))
+  if (!IMAGE_TAG_RE.test(tag)) throw new CliError(`--tag must be a Docker image tag such as ${pin.tag} (got "${tag}").`)
   const images = imagesForTag(tag)
   const kovoImage = pick(ctx.env.KOVO_IMAGE, images.kovoImage)
   const workerImage = pick(ctx.env.KOVO_WORKER_IMAGE, images.workerImage)
   const project = String(pick(ctx.env.KOVO_COMPOSE_PROJECT, state.project, DEFAULT_PROJECT))
   if (!/^[a-z0-9][a-z0-9_-]*$/.test(project)) throw new CliError('KOVO_COMPOSE_PROJECT must be a lowercase compose project name.')
   // Kovo only answers on loopback origins (or KOVO_PUBLIC_ORIGIN): `origin` is the Host/Origin we present.
-  return { home, port, bind, tag, kovoImage, workerImage, project, ...stackConnection({ bind, port }) }
+  return { home, port, bind, tag, pin, kovoImage, workerImage, project, ...stackConnection({ bind, port }) }
 }
 
 /**
@@ -542,6 +545,16 @@ export async function loginLocal(ctx, config, { save = true, token, bootstrapFal
   return { pairing, sessionFile }
 }
 
+/**
+ * Refuse a running server that is not the pinned image (`assertServerPin`), and record the verified pair for
+ * `kovo status`. @returns {Promise<{ pinned: import('./version.mjs').ServerPin, running: object }>}
+ */
+export async function recordServerPin(ctx, config, flags) {
+  const { pin, running } = await assertServerPin(ctx, config, flags)
+  writeState(config.home, { server: { pinned: pin, running } })
+  return { pinned: pin, running }
+}
+
 export async function startStack(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags, { forUp: true })
@@ -562,8 +575,14 @@ export async function startStack(ctx, flags) {
   log(`[kovo] Starting stack in ${home} (${config.kovoImage}; docker-proxy socket ${dockerSock.path} via ${dockerSock.source}) ...`)
   const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
   if (up.code !== 0) throw await composeUpFailure(up)
+  const server = await recordServerPin(ctx, config, flags)
+  const warning = nearestImageWarning(config.pin)
+  if (warning) log(`[kovo] ${warning}`)
 
-  const summary = { dir: home, url: config.origin, tag: config.tag, kovoImage: config.kovoImage, workerImage: config.workerImage, pulled, files }
+  const summary = {
+    dir: home, url: config.origin, tag: config.tag, kovoImage: config.kovoImage, workerImage: config.workerImage, pulled, files, server,
+    warnings: warning ? [warning] : [],
+  }
   if (flags.wait === false) return { config, summary: { ...summary, healthy: null } }
   log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
   const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec)
@@ -582,7 +601,15 @@ export async function startStack(ctx, flags) {
 }
 
 export async function cmdUp(ctx, flags) {
-  const { config, summary } = await startStack(ctx, flags)
+  const started = ctx.now()
+  let config, summary
+  try {
+    ({ config, summary } = await startStack(ctx, flags))
+  } catch (error) {
+    if (!(flags.json && error instanceof ServerMismatchError)) throw error
+    const envelope = serverMismatchEnvelope('up', error, Math.max(0, Math.floor(ctx.now() - started)))
+    return emitAgentEnvelope(envelope, { write: ctx.write })
+  }
   let pairing = null
   if (summary.healthy) {
     try {

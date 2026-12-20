@@ -89,6 +89,7 @@ import {
   stepJobStatus,
 } from './setup-jobs.mjs'
 import { pullStackImages } from './stack.mjs'
+import { serverStatus } from './server-pin.mjs'
 import { CliError } from './util.mjs'
 
 const STEP_COMMAND_RESUME = 'kovo setup --json'
@@ -630,7 +631,8 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     const onDisk = loadSetupState(home, ctx.now())
     const loaded = run ? onDisk : (await recheckModelCredit(ctx, home, onDisk, deps.testModel)).state
     const state = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
-    const data = statusData(state)
+    // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
+    const data = { ...statusData(state), server: serverStatus(ctx, home) }
     if (run) {
       // Records of the parked steps describe the previous run, not this one.
       const steps = data.steps.map(rec =>

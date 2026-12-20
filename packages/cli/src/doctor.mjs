@@ -9,6 +9,7 @@ import {
   BUNDLED_COMPOSE, BUNDLED_SECCOMP, MIN_DOCKER_API_VERSION, checkSandboxUserns, checkDockerApiVersion, compose, localLabConsent,
   maybePrintUpdateHint, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackPaths,
 } from './stack.mjs'
+import { checkServer, describePin, describeRunning, nearestImageWarning, runningFromLabels, serverFixCommand } from './server-pin.mjs'
 import { CliError, table } from './util.mjs'
 import { MIN_NODE_VERSION, compareVersions, nodeRuntimeLabel } from './version.mjs'
 
@@ -301,6 +302,30 @@ export function localLabCheck(home) {
     : 'not enabled (`kovo lab boot` enables it when you test an app in a local lab)')
 }
 
+/**
+ * The pinned vs running server pair: a running server must be the pinned image (required); no running server is a
+ * WARN. `pinned` / `running` carry the pair for `--json`.
+ */
+function serverImageCheck(config, { kovoId }, kovoInspected, dir) {
+  const title = 'Kovo server image matches this CLI'
+  const pinned = describePin(config.pin)
+  if (!kovoId) {
+    const row = check('server-image', title, false, WARN, `pins ${pinned}; server not running`, 'Start it with `kovo up`.')
+    return { ...row, pinned: config.pin, running: null }
+  }
+  const running = kovoInspected
+    ? runningFromLabels(kovoInspected.Config?.Labels)
+    : { kind: 'unreadable', reason: 'docker inspect failed' }
+  const result = checkServer(config.pin, running)
+  const fix = serverFixCommand(dir)
+  const warning = nearestImageWarning(config.pin)
+  const detail = `pins ${pinned}; running ${describeRunning(result.running)}`
+  const row = result.kind === 'match'
+    ? check('server-image', title, true, warning ? WARN : PASS, detail, warning)
+    : check('server-image', title, true, FAIL, detail, `Unset any KOVO_IMAGE override and drop --tag, then run \`${fix}\`.`)
+  return { ...row, pinned: config.pin, running: result.running }
+}
+
 /** Host source path the running docker-proxy container actually mounted at PROXY_SOCK_TARGET, or null. */
 function mountedProxySocket(inspected) {
   const mount = (Array.isArray(inspected?.Mounts) ? inspected.Mounts : []).find(m => m?.Destination === PROXY_SOCK_TARGET)
@@ -405,6 +430,7 @@ export async function runDoctor(ctx, flags) {
     return { kovoId, proxyId }
   })
   const proxyInspectedP = idsP.then(({ proxyId }) => inspectContainer(probes, proxyId))
+  const kovoInspectedP = idsP.then(({ kovoId }) => inspectContainer(probes, kovoId))
   const conn = flags.url ? { url: flags.url, origin: flags.url } : { url: config.url, origin: config.origin }
 
   const runtimeProfileP = timed(ctx, () => doctorRuntimeProfile(ctx, config, probes))
@@ -482,7 +508,7 @@ export async function runDoctor(ctx, flags) {
       const { kovoId, proxyId } = await idsP
       const [cfg, kovoInspected, proxyInspected] = await Promise.all([
         compose(ctx, config, ['config', '--format', 'json']),
-        inspectContainer(probes, kovoId),
+        kovoInspectedP,
         proxyInspectedP,
       ])
       const problems = []
@@ -511,6 +537,9 @@ export async function runDoctor(ctx, flags) {
 
     // 8. Local-lab consent (informational: the server refuses lab origins until the user chooses an app in a lab)
     timed(ctx, async () => localLabCheck(home)),
+
+    // 9. The running server is the image this CLI pins (the CLI and its server move together)
+    timed(ctx, async () => serverImageCheck(config, await idsP, await kovoInspectedP, flags.dir)),
   ])
 
   const runtimeProfile = await runtimeProfileP

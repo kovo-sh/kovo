@@ -1,13 +1,14 @@
 // Single source of truth for the CLI version and the container image tags it pins.
 import { readFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
+import { CliError } from './util.mjs'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
 /** Published `@kovo-sh/cli` version (stamped by release.yml at publish time). */
 export const CLI_VERSION = String(pkg.version)
 
-/** Every published CLI pins the container images released under the same tag. */
+/** A published CLI (npm / release) pins the container images released under the same tag; git installs pin `serverPin`. */
 export const DEFAULT_IMAGE_TAG = `v${CLI_VERSION}`
 
 export const KOVO_IMAGE_REPOSITORY = 'ghcr.io/kovo-sh/kovo'
@@ -46,35 +47,100 @@ export function compareVersions(a, b) {
 }
 
 /**
+ * @typedef {{ kind: 'exact', imageTag: string }
+ *   | { kind: 'nearest_image', imageTag: string, imageCommit: string }} ServerRecord the installer's image pin:
+ *   `exact` = the image built from the CLI's own commit; `nearest_image` = a non-main branch whose tip has no image
+ *   runs the image of its nearest published ancestor
  * @typedef {{ kind: 'package' }
- *   | { kind: 'installed', ref: string, commit: string | null }} InstallSource
- *   `installed`: the CLI came from install/install.sh or install.ps1 at a git ref (`install.json` beside package.json);
- *   `package`: npm / a source checkout, where the package version is the whole story.
+ *   | { kind: 'installed', ref: string, commit: string | null, server: ServerRecord | null }} InstallSource
+ *   `installed`: the CLI came from install/install.sh or install.ps1 at a git ref (`install.json` beside package.json;
+ *   `server: null` for installers older than the image pin); `package`: npm / a source checkout, where the package
+ *   version is the whole story.
+ * @typedef {{ kind: 'release', tag: string }
+ *   | { kind: 'exact', tag: string, commit: string }
+ *   | { kind: 'nearest_image', tag: string, imageCommit: string, cliCommit: string | null }} ServerPin
+ *   the server image this CLI runs, and what its `org.opencontainers.image.*` labels must say
  */
 
 const INSTALL_REF_RE = /^[A-Za-z0-9._/-]{1,200}$/
 const COMMIT_RE = /^[0-9a-f]{40}$/
+const REINSTALL_HINT = 'Re-run the installer from https://kovo.sh/llms-install.md to rewrite it.'
+
+const shaTag = commit => `sha-${commit.slice(0, 7)}`
+
+function malformed(detail) {
+  return new CliError(`The Kovo install record (install.json beside the CLI) is malformed: ${detail}.`, { hint: REINSTALL_HINT })
+}
 
 /**
- * Parse the installer's metadata: install.sh and install.ps1 write `install.json` (`{"ref", "commit"}`); installs by an
- * older install.ps1 carry only the plain `.install-ref`. Anything malformed is not trusted and falls back to the
- * package version.
+ * @param {unknown} server `install.json` `server` member
+ * @param {string | null} commit the CLI commit
+ * @returns {ServerRecord}
+ */
+function parseServerRecord(server, commit) {
+  const record = /** @type {Record<string, unknown>} */ (server)
+  if (typeof server !== 'object' || server === null || Array.isArray(server)) throw malformed('"server" must be an object')
+  switch (record.kind) {
+    case 'exact':
+      if (commit === null) throw malformed('an "exact" server pin needs the 40-hex CLI "commit"')
+      if (record.imageTag !== shaTag(commit)) throw malformed(`"server.imageTag" must be "${shaTag(commit)}" for commit ${commit}`)
+      return { kind: 'exact', imageTag: record.imageTag }
+    case 'nearest_image': {
+      const imageCommit = record.imageCommit
+      if (typeof imageCommit !== 'string' || !COMMIT_RE.test(imageCommit)) throw malformed('"server.imageCommit" must be a 40-hex commit')
+      if (record.imageTag !== shaTag(imageCommit)) throw malformed(`"server.imageTag" must be "${shaTag(imageCommit)}"`)
+      return { kind: 'nearest_image', imageTag: record.imageTag, imageCommit }
+    }
+    default:
+      throw malformed(`unknown "server.kind" ${JSON.stringify(record.kind ?? null)}`)
+  }
+}
+
+/**
+ * Parse the installer's metadata: install.sh and install.ps1 write `install.json` (`{"ref", "commit", "server"}`;
+ * installers older than the image pin write no `server`); installs by an older install.ps1 carry only the plain
+ * `.install-ref`. A malformed `install.json` is refused (never silently treated as a release install).
  * @param {{ json: string | null, ref: string | null }} files
  * @returns {InstallSource}
  */
 export function parseInstallMetadata(files) {
-  let parsed = null
-  if (files.json !== null) {
-    try {
-      parsed = JSON.parse(files.json)
-    } catch {
-      parsed = null
-    }
+  if (files.json === null) {
+    const ref = files.ref?.trim() ?? ''
+    return INSTALL_REF_RE.test(ref) ? { kind: 'installed', ref, commit: null, server: null } : { kind: 'package' }
   }
-  const candidate = typeof parsed?.ref === 'string' ? parsed.ref : (files.ref?.trim() ?? '')
-  if (!INSTALL_REF_RE.test(candidate)) return { kind: 'package' }
-  const commit = typeof parsed?.commit === 'string' && COMMIT_RE.test(parsed.commit) ? parsed.commit : null
-  return { kind: 'installed', ref: candidate, commit }
+  let parsed
+  try {
+    parsed = JSON.parse(files.json)
+  } catch {
+    throw malformed('not valid JSON')
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw malformed('not a JSON object')
+  if (typeof parsed.ref !== 'string' || !INSTALL_REF_RE.test(parsed.ref)) throw malformed('"ref" is not a git ref')
+  // The installer writes an empty commit when it could not resolve one.
+  if (parsed.commit !== undefined && parsed.commit !== '' && !(typeof parsed.commit === 'string' && COMMIT_RE.test(parsed.commit))) {
+    throw malformed('"commit" must be a 40-hex commit')
+  }
+  const commit = typeof parsed.commit === 'string' && parsed.commit !== '' ? parsed.commit : null
+  const server = parsed.server === undefined ? null : parseServerRecord(parsed.server, commit)
+  return { kind: 'installed', ref: parsed.ref, commit, server }
+}
+
+/**
+ * The server image this CLI pins: the installer's `server` record for a git install, else the release image of the
+ * package version (npm, release and pre-pin git installs).
+ * @param {InstallSource} source
+ * @returns {ServerPin}
+ */
+export function serverPin(source) {
+  if (source.kind === 'package' || source.server === null) return { kind: 'release', tag: DEFAULT_IMAGE_TAG }
+  switch (source.server.kind) {
+    case 'exact':
+      return { kind: 'exact', tag: source.server.imageTag, commit: /** @type {string} */ (source.commit) }
+    case 'nearest_image':
+      return { kind: 'nearest_image', tag: source.server.imageTag, imageCommit: source.server.imageCommit, cliCommit: source.commit }
+    default:
+      throw new Error(`unhandled server record: ${JSON.stringify(source.server)}`)
+  }
 }
 
 function readBeside(name) {
