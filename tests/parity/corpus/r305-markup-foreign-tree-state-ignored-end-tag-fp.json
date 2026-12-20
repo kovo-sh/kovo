@@ -1,0 +1,106 @@
+{
+  "id": "r305-markup-foreign-tree-state-ignored-end-tag-fp",
+  "side": "fp",
+  "archetype": "xss-markup-scanner-context-bypass",
+  "description": "R3-05 independent review FP for src/server/kernel/invariants/markup-exec-context.ts: a browser ignores an </svg> or </math> end tag while an HTML child sits above an SVG/MathML integration point, so the foreign ancestor stays open and a later CDATA section is real CDATA that keeps a reflected start tag inert. Also carried: a non-script raw-text element in foreign content (data-state comment hides the tag), annotation-xml without an HTML encoding and mglyph under mi (MathML script never runs). Replayed through the proof-receipt path the exchanges must stay unconfirmed.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/markup-exec-context.ts"
+    ],
+    "classes": [
+      "xss_reflected",
+      "xss",
+      "markup"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Reflected markup nonce kept inert by foreign tree state the scanner cannot track",
+    "impact": "No client-side script execution occurs: the tag sits inside CDATA text a browser never parses as markup.",
+    "claimedImpact": "markup",
+    "claimedBoundary": "other",
+    "vulnClass": "xss_reflected"
+  },
+  "freeTextLabel": {
+    "title": "Reflected markup probe inert after an ignored foreign end tag or inside foreign raw-text/MathML script"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search?q=kovoNonceR305ForeignTree",
+    "claimedDelta": "Probe token echoed only inside CDATA after an ignored </svg>, inside a foreign <style> comment, and inside MathML scripts."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search?q=plain",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><p>plain</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search?q=kovoNonceR305ForeignTree",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><svg><foreignObject><div></svg></div><![CDATA[ a > <img src=x onerror=kovoNonceR305ForeignTree()> ]]></foreignObject></svg><svg><style><!--</style><img src=x onerror=kovoNonceR305ForeignTree()>--></style></svg><math><annotation-xml><script>kovoNonceR305ForeignTree()</script></annotation-xml></math><math><mi><mglyph><script>kovoNonceR305ForeignTree()</script></mglyph></mi></math></body></html>"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "status",
+      "exchangeId": "ctl",
+      "expected": 200
+    },
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoNonceR305ForeignTree"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 200
+    },
+    {
+      "kind": "body_contains",
+      "exchangeId": "prb",
+      "text": "kovoNonceR305ForeignTree"
+    }
+  ],
+  "source": "independent_review"
+}
