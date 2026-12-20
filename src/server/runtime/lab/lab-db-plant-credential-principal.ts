@@ -14,6 +14,7 @@
  * ever carries the value.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { basicUserIdOf, decodeCanonicalText } from '../../boundary/auth/auth-credential-codec.ts'
 
 export type CredentialScheme = 'basic_userid' | 'jwt_sub'
 
@@ -105,25 +106,6 @@ export class CredentialPrincipal {
   }
 }
 
-/** `s` without its trailing `=` padding (canonical base64 may legally omit it; base64url never carries it). */
-function unpadded(s: string): string {
-  let end = s.length
-  while (end > 0 && s[end - 1] === '=') end--
-  return s.slice(0, end)
-}
-
-/** Strict canonical base64 / base64url decode to UTF-8 text (`null`: not canonical, or not valid UTF-8). */
-function decodeCanonical(segment: string, encoding: 'base64' | 'base64url'): string | null {
-  if (segment.length === 0) return null
-  const bytes = Buffer.from(segment, encoding)
-  if (unpadded(bytes.toString(encoding)) !== unpadded(segment)) return null
-  try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-  } catch {
-    return null
-  }
-}
-
 /** A JSON object (never an array), else `null`. */
 function jsonObject(text: string | null): Record<string, unknown> | null {
   if (text === null) return null
@@ -142,17 +124,10 @@ function jsonObject(text: string | null): Record<string, unknown> | null {
 function jwtSub(token: string): string | null {
   const parts = token.split('.')
   if (parts.length !== 3) return null
-  const header = jsonObject(decodeCanonical(parts[0]!, 'base64url'))
+  const header = jsonObject(decodeCanonicalText(parts[0]!, 'base64url'))
   if (header === null || typeof header['alg'] !== 'string') return null
-  const sub = jsonObject(decodeCanonical(parts[1]!, 'base64url'))?.['sub']
+  const sub = jsonObject(decodeCanonicalText(parts[1]!, 'base64url'))?.['sub']
   return typeof sub === 'string' && sub.length > 0 ? sub : null
-}
-
-/** RFC 7617 `Basic` user-id (the password half is dropped here and never leaves this function), else `null`. */
-function basicUserId(token68: string): string | null {
-  const decoded = decodeCanonical(token68, 'base64')
-  const colon = decoded?.indexOf(':') ?? -1
-  return colon > 0 ? decoded!.slice(0, colon) : null
 }
 
 type Found = {
@@ -171,7 +146,7 @@ function authorizationPrincipal(raw: string): Omit<Found, 'header' | 'cookie'> |
   const scheme = value.slice(0, space).toLowerCase()
   const token = value.slice(space + 1).trim()
   if (scheme === 'basic') {
-    const userId = basicUserId(token)
+    const userId = basicUserIdOf(token)
     return userId === null ? null : { scheme: 'basic_userid', value: userId }
   }
   if (scheme !== 'bearer') return null
