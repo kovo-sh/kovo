@@ -45,10 +45,16 @@ function bootRosterIdsOf(
  * in input order. A persona without a declared `custody` is `shared_any` (the vault's v1 / sidecar-less default).
  */
 export function bootPersonasOf<
-  P extends { readonly id: string; readonly authenticated: boolean; readonly custody?: PersonaCustodyPolicy },
+  P extends {
+    readonly id: string
+    readonly authenticated: boolean
+    readonly custody?: PersonaCustodyPolicy
+  },
 >(personas: readonly P[]): readonly P[] {
   const admitted = bootRosterIdsOf(
-    personas.filter(p => p.authenticated).map(p => ({ id: p.id, custody: p.custody ?? 'shared_any' })),
+    personas
+      .filter(p => p.authenticated)
+      .map(p => ({ id: p.id, custody: p.custody ?? 'shared_any' })),
   )
   return personas.filter(p => !p.authenticated || admitted.has(p.id))
 }

@@ -77,10 +77,7 @@ describe('kovo.personas roster view', () => {
   })
 
   it('keeps a run-configured anonymous entry as its own, never doubled', () => {
-    const views = sandboxPersonaViews([
-      info('anonymous', { authenticated: false }),
-      info('bob'),
-    ])
+    const views = sandboxPersonaViews([info('anonymous', { authenticated: false }), info('bob')])
     assert.deepEqual(
       views.map(v => v.id),
       ['bob', 'anonymous'],
@@ -125,15 +122,16 @@ describe('boot roster custody', () => {
     // No prove lane at all: the pool tops the floor up (an implied-pool lifecycle without a declared policy too).
     const pool: ResolvedPersona = { ...grantPersona('q1', 'shared_any', 'round_owned_disposable') }
     delete (pool as { custody?: PersonaCustodyPolicy }).custody
-    assert.deepEqual(bootIdsOf([grantPersona('r1', 'recon_only'), pool]), [
-      'anonymous',
-      'q1',
-      'r1',
-    ])
+    assert.deepEqual(bootIdsOf([grantPersona('r1', 'recon_only'), pool]), ['anonymous', 'q1', 'r1'])
   })
 
   it('a summary without declared custody is shared_any and always boots', () => {
-    const anon: SwarmFloorPersona = { id: 'anonymous', authenticated: false, tenant: null, role: null }
+    const anon: SwarmFloorPersona = {
+      id: 'anonymous',
+      authenticated: false,
+      tenant: null,
+      role: null,
+    }
     const plain: SwarmFloorPersona = { id: 'plain', authenticated: true, tenant: null, role: null }
     const recon: SwarmFloorPersona = { ...plain, id: 'recon', custody: 'recon_only' }
     const prover: SwarmFloorPersona = { ...plain, id: 'prover', custody: 'prove_lane' }
