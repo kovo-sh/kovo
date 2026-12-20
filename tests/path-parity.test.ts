@@ -39,6 +39,7 @@ import {
 import { resolveCompositeTerminalExchange } from '../src/server/composite-terminal.ts'
 import type { HostRecordedExchangeView } from '../src/server/kernel/receipts/composite-host.ts'
 import { HostFactLog, type WireCredentialProvenance } from '../src/server/host-fact-log.ts'
+import type { HostWireAuthCustody, WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildCompositeVerifyOptionsFromGrant } from '../src/server/verify/replay/composite-grant-helpers.ts'
 import { serverBoundGrantTenant } from '../src/server/v8-oracle-families.ts'
 import { classifyImpactDescriptor, type BoundaryClass, type ImpactClass, type ImpactStep, type InjectionFamily, type RoleName } from '../src/server/oracle-invariants.ts'
@@ -98,6 +99,10 @@ interface ParityExchange {
   raceBatchId?: string
   /** Broker-observed wire credential provenance (H-14) the host would sign onto this exchange. */
   wireCredentialProvenance?: WireCredentialProvenance
+  /** ABN R7 live seam: broker custody the prove host seals on this exchange (its persona credential header is then stripped). */
+  wireAuthCustody?: HostWireAuthCustody
+  /** ABN R6/R7: the broker CSRF binder's sealed pre-redaction wire binding (names only), as the host fact log projects it. */
+  csrfWireBinding?: WireCsrfBinding
   durationMs?: number
   timestampMs?: number
   startedAtOffsetMs?: number
@@ -1329,8 +1334,10 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
         ? oracle.stampTimingChallengeArm(hostTimingChallenge, ex.arm, { exchangeId: ex.id })
         : hostTimingChallenge
       const responseHeaders = substituteHeaders(ex.responseHeaders, templateVars)
+      // ABN R7 live seam: a custody-bearing hop records the caller's own headers (the broker-injected persona credential
+      // is stripped, as `live-egress.ts` records it), mirroring kernel-parity-pin.
       const reqHeaders: Record<string, string> = {
-        ...(p ? { [p.headerName]: p.headerValue } : {}),
+        ...(p && !ex.wireAuthCustody ? { [p.headerName]: p.headerValue } : {}),
         ...substituteHeaders(ex.requestHeaders ?? {}, templateVars),
       }
       const body = substituteTemplate(ex.body, templateVars)
@@ -1354,6 +1361,8 @@ test('path parity [verifyReceipt]: verifies all manifest receipt classes offline
         ...(ex.evidenceRole ? { evidenceRole: ex.evidenceRole } : {}),
         ...(ex.raceBatchId ? { raceBatchId: ex.raceBatchId } : {}),
         ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
+        ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
+        ...(ex.csrfWireBinding ? { csrfWireBinding: ex.csrfWireBinding } : {}),
         ...(entryTimingChallenge ? { hostTimingChallenge: entryTimingChallenge } : {}),
         ...(hostBooleanPair ? { hostBooleanPair } : {}),
         ...(hostRedirectCanaryHost && ex.arm === 'probe' ? { hostRedirectCanaryHost, ...(hostRedirectCanary ? { hostRedirectCanary } : {}) } : {}),

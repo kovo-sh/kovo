@@ -10,6 +10,7 @@
  * `HostFactLog` projection (fact -> receipt transcript entry). Placeholder digests in part 2 are synthetic fills.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { SessionJar } from '../src/server/boundary/transport/broker-jar.ts'
 import {
@@ -362,11 +363,58 @@ function factLogOf(exchanges: readonly Ex[]): HostFactLog {
   return log
 }
 
+/** Synthetic run-scoped broker HMAC (`WireBindingHmac`): equal values bind to equal atoms within the run. */
+const atomHmac = (v: string): WireBindingHmac =>
+  createHash('sha256').update(`run-r7\0${v}`).digest('hex') as WireBindingHmac
+const firstPair = (raw: string): readonly [string, string] => {
+  const eq = raw.indexOf('=')
+  return [raw.slice(0, eq).trim(), raw.slice(eq + 1).trim()]
+}
+/** Broker custody of one hop: one cookie atom per pre-redaction `Cookie` pair, one transition per `Set-Cookie`. */
+function custodyOf(x: Ex): HostWireAuthCustody {
+  const cookies = Object.entries(x.requestHeaders ?? {})
+    .filter(([k]) => k.toLowerCase() === 'cookie')
+    .flatMap(([, v]) => v.split(';'))
+    .filter(p => p.trim())
+  const lines = String(x.responseHeaders?.['set-cookie'] ?? '')
+    .split('\n')
+    .filter(l => l.trim())
+  return {
+    wireCredentialAtoms: cookies.map(raw => {
+      const [name, v] = firstPair(raw)
+      return { carrier: 'cookie', name, valueHmac: atomHmac(v) }
+    }),
+    setCookieTransitions: lines.map(l => {
+      const [name, v] = firstPair(l.split(';', 1)[0]!)
+      return { kind: 'minted', name, valueHmac: atomHmac(v) }
+    }),
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding: { kind: 'unbound' },
+  }
+}
+/**
+ * ABN R7 live seam (`live-egress.ts` records only the caller's own headers): the broker-injected `Cookie` and binder
+ * `x-csrftoken` are absent from `requestHeaders`; the hop's cookies ride on its broker custody atoms instead (an explicit
+ * `wireAuthCustody` override wins), while persona hops keep their wire provenance and every bound hop its binding.
+ */
+function liveSeam(x: Ex): Ex {
+  const headers = Object.fromEntries(
+    Object.entries(x.requestHeaders ?? {}).filter(
+      ([k]) => !['cookie', 'x-csrftoken'].includes(k.toLowerCase()),
+    ),
+  )
+  return { ...x, requestHeaders: headers, wireAuthCustody: x.wireAuthCustody ?? custodyOf(x) }
+}
+
 interface Flow {
   readonly prb?: Ex
   readonly w?: Ex
   readonly a?: Ex
   readonly form?: Ex | null
+  /** The anonymous form render (the rule-2 issuer). */
+  readonly issuer?: Ex
+  /** ABN R7: project every exchange onto the live-egress seam (`liveSeam`). */
+  readonly live?: boolean
 }
 function verdict(f: Flow = {}) {
   const exchanges = [
@@ -374,7 +422,7 @@ function verdict(f: Flow = {}) {
     anon('ex-guard', 401, { pathAndQuery: SIBLING, body: 'Unauthorized', requestBody: IMPORT }),
     f.a ?? sibling(),
     read('ex-before', '<ul><li>Grace owner-note</li></ul>'),
-    anonForm,
+    f.issuer ?? anonForm,
     owner('ex-ctl', 302, {
       requestBody: mp([
         ['title', 'Grace'],
@@ -385,7 +433,7 @@ function verdict(f: Flow = {}) {
     f.prb ?? probe(),
     read('ex-after', `<ul><li>Grace owner-note</li><li>Ada ${CANARY}</li></ul>`),
     f.w ?? witness(),
-  ].map((x, i) => ({ ...x, seq: i + 1 }))
+  ].map((x, i) => ({ ...(f.live ? liveSeam(x) : x), seq: i + 1 }))
   const built = buildAgentScriptReceipt({
     origin: HOST,
     title: 'Unauthenticated note create (CWE-306)',
@@ -422,22 +470,17 @@ describe('ABN R6 kernel: Rule 8 over a sealed WireCsrfBinding after outbound CSR
     confirmed(verdict())
   })
 
-  test('positive: a stripped sibling Cookie reads its names from the wire-auth custody atoms -> CONFIRMED', () => {
+  test('mixed planes (Verdict-flip, ABN R7): a stripped sibling Cookie before a plaintext probe -> REJECTED', () => {
+    // The sibling's cookies ride only on custody HMAC atoms while the anonymous session reads in plaintext: no rule-3
+    // freshness or rule-5 taint check can compare the two, so the anonymous session fails closed.
     const headers = { 'content-type': MP, 'x-csrftoken': SCRUB }
-    confirmed(
+    rejected(
       verdict({
         a: sibling({
           requestHeaders: headers,
           wireAuthCustody: custody(['csrftoken', 'sessionid']),
         }),
       }),
-    )
-    // Twin: the custody atoms carry csrftoken twice (multiplicity is read from the atoms too).
-    const dup = custody(['csrftoken', 'csrftoken', 'sessionid'])
-    rejected(verdict({ a: sibling({ requestHeaders: headers, wireAuthCustody: dup }) }))
-    // Twin: the custody atoms name only csrftoken (no cookie beside the mirrored one).
-    rejected(
-      verdict({ a: sibling({ requestHeaders: headers, wireAuthCustody: custody(['csrftoken']) }) }),
     )
   })
 
@@ -569,5 +612,151 @@ describe('ABN R6 kernel: Rule 8 over a sealed WireCsrfBinding after outbound CSR
     const single = { ...OWNER_WIRE, cookieNames: ['csrftoken'], vaultCookieNames: [] }
     const headers = { 'content-type': MP, cookie: `csrftoken=${OWNER_PH}`, 'x-csrftoken': SCRUB }
     rejected(verdict({ a: sibling({ requestHeaders: headers, wireCredentialProvenance: single }) }))
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Part 3 (ABN R7): the probe starts an anonymous session (`Set-Cookie: sessionid`), so Rule 8 judges the post-probe
+// session {anonymous csrftoken, probe-minted sessionid} on the sibling guard, on BOTH host seams: the retest seam
+// (recorded `Cookie` + `x-csrftoken: [redacted]`) and the live seam (`liveSeam`: both stripped, custody HMAC atoms).
+// ---------------------------------------------------------------------------------------------------------------------
+const ANON_SESS = 'anon-sess-7c1e9a3b5d2f4068'
+const SESSION_FLOW = {
+  prb: probe({
+    responseHeaders: {
+      location: LIST,
+      'content-type': 'text/html',
+      'set-cookie': `sessionid=${ANON_SESS}; Path=/; HttpOnly`,
+    },
+  }),
+  w: witness({
+    requestHeaders: {
+      'content-type': MP,
+      cookie: `${ANON_COOKIE}; sessionid=${ANON_SESS}`,
+      'x-csrftoken': SCRUB,
+    },
+  }),
+} satisfies Flow
+const sessionFlow = (over: Flow = {}, live = true) => verdict({ ...SESSION_FLOW, live, ...over })
+/** A live-seam custody whose cookie atoms are exactly `pairs` (name, plaintext the broker HMACs). */
+const atoms = (pairs: ReadonlyArray<readonly [string, string]>): HostWireAuthCustody => ({
+  ...custody([]),
+  wireCredentialAtoms: pairs.map(([name, v]) => ({
+    carrier: 'cookie',
+    name,
+    valueHmac: atomHmac(v),
+  })),
+})
+const OWNER_ATOMS: ReadonlyArray<readonly [string, string]> = [
+  ['csrftoken', OWNER_PH],
+  ['sessionid', SESSION_PH],
+]
+const W_ATOMS: ReadonlyArray<readonly [string, string]> = [
+  ['csrftoken', ANON_PH],
+  ['sessionid', ANON_SESS],
+]
+
+describe('ABN R7 kernel: Rule 8 on the live seam (stripped Cookie, absent x-csrftoken, custody HMAC atoms)', () => {
+  test('positive: live-seam anonymous-session flow -> CONFIRMED', () => {
+    confirmed(sessionFlow())
+  })
+
+  test('positive control: the same flow on the retest seam -> CONFIRMED', () => {
+    confirmed(sessionFlow({}, false))
+  })
+
+  test('clean twin: duplicate mirrored cookie name on the witness (custody atoms) -> REJECTED', () => {
+    const w = witness({ wireAuthCustody: atoms([['csrftoken', ANON_PH], ...W_ATOMS]) })
+    rejected(sessionFlow({ w }))
+  })
+
+  test('clean twin: duplicate NON-mirrored cookie name on the sibling (custody atoms) -> REJECTED', () => {
+    const a = sibling({ wireAuthCustody: atoms([...OWNER_ATOMS, ['sessionid', SESSION_PH]]) })
+    rejected(sessionFlow({ a }))
+  })
+
+  test('clean twin: the witness carries a session value the probe never held -> REJECTED', () => {
+    const w = witness({
+      wireAuthCustody: atoms([
+        ['csrftoken', ANON_PH],
+        ['sessionid', 'anon-sess-other-2b4d6f8a0c1e3579'],
+      ]),
+    })
+    rejected(sessionFlow({ w }))
+  })
+
+  test('clean twin: the probe response clears a cookie (custody `cleared` transition) -> REJECTED', () => {
+    const prb = liveSeam(SESSION_FLOW.prb)
+    const c = prb.wireAuthCustody!
+    rejected(
+      sessionFlow({
+        prb: {
+          ...prb,
+          wireAuthCustody: {
+            ...c,
+            setCookieTransitions: [
+              ...c.setCookieTransitions,
+              { kind: 'cleared', name: 'csrftoken' },
+            ],
+          },
+        },
+      }),
+    )
+  })
+
+  test('clean twin (rule 3): an anonymous cookie no issuer minted on the custody plane -> REJECTED', () => {
+    // The issuer's custody records no mint: its plaintext Set-Cookie never vouches for an HMAC atom.
+    rejected(sessionFlow({ issuer: { ...anonForm, wireAuthCustody: custody([]) } }))
+  })
+
+  test('clean twin (rule 3): an earlier non-issuer hop already sent the anonymous cookie value -> REJECTED', () => {
+    // A sign-in that elevates the anonymous session in place carries its cookie (seen only as an HMAC atom).
+    const a = sibling({
+      wireAuthCustody: atoms([...OWNER_ATOMS, ['anon_csrf', ANON_PH]]),
+    })
+    rejected(sessionFlow({ a }))
+  })
+
+  test('clean twin: the sibling header is a vault header or a custody credential atom -> REJECTED', () => {
+    const vault = { ...OWNER_WIRE, vaultHeaderNames: ['x-csrftoken'] }
+    rejected(sessionFlow({ a: sibling({ wireCredentialProvenance: vault }) }))
+    const c = atoms(OWNER_ATOMS)
+    const headerAtom = {
+      ...c,
+      wireCredentialAtoms: [
+        ...c.wireCredentialAtoms,
+        { carrier: 'header' as const, name: 'x-csrftoken', valueHmac: atomHmac(OWNER_PH) },
+      ],
+    }
+    rejected(sessionFlow({ a: sibling({ wireAuthCustody: headerAtom }) }))
+  })
+
+  test('clean twin: the sibling wire provenance never names the absent header -> REJECTED', () => {
+    // Without the header on the wire names, the binding alone proves no mirror on a persona hop.
+    const wire = { ...OWNER_WIRE, headerNames: ['cookie', 'x-xsrf-token'] }
+    rejected(sessionFlow({ a: sibling({ wireCredentialProvenance: wire }) }))
+  })
+
+  test('clean twin: a provenance-less hop whose binder header is absent beside a recorded Cookie -> REJECTED', () => {
+    // The witness's Cookie is recorded (retest plane) but its binder header is not: no seam explains the absence.
+    const w = witness({
+      requestHeaders: { 'content-type': MP, cookie: `${ANON_COOKIE}; sessionid=${ANON_SESS}` },
+    })
+    rejected(sessionFlow({ w }, false))
+  })
+})
+
+describe('ABN R7 kernel: all-unique cookie names on the retest seam', () => {
+  test('clean twin: duplicate NON-mirrored cookie name on the sibling Cookie -> REJECTED', () => {
+    const dup = `csrftoken=${OWNER_PH}; sessionid=${SESSION_PH}; sessionid=${SESSION_PH}`
+    const headers = { 'content-type': MP, cookie: dup, 'x-csrftoken': SCRUB }
+    rejected(sessionFlow({ a: sibling({ requestHeaders: headers }) }, false))
+    rejected(verdict({ a: sibling({ requestHeaders: headers }) }))
+  })
+
+  test('clean twin: duplicate mirrored cookie name on the witness Cookie -> REJECTED', () => {
+    const cookie = `${ANON_COOKIE}; ${ANON_COOKIE}; sessionid=${ANON_SESS}`
+    const w = witness({ requestHeaders: { 'content-type': MP, cookie, 'x-csrftoken': SCRUB } })
+    rejected(sessionFlow({ w }, false))
   })
 })

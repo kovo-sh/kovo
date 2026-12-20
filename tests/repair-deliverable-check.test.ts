@@ -103,16 +103,13 @@ test("an auto-repair brief of a cutover stream keeps the original brief's sectio
   assert.match(rejected.stdout, /deliverable-check-required/)
 })
 
-test('no original section: the branch-path manifest over main...agents/<stream>', t => {
+test('an original without a section: the branch-path manifest over main...agents/<stream>', t => {
   const f = fixture(t)
-  const missing = join(f.root, 'missing.md')
-  const out = f.brief(STREAM, missing)
+  const plain = join(f.root, 'plain.md')
+  writeFileSync(plain, '# Retire legacy\n\nDo it.\n')
+  const out = f.brief(STREAM, plain)
   assert.equal(out.kind, 'brief')
   if (out.kind !== 'brief') return
-  assert.ok(
-    f.says.some(l => l.startsWith('[kovo-dispatch] AUTO_REPAIR_BRIEF_UNREADABLE')),
-    f.says.join('\n'),
-  )
   const parsed = parseDeliverableCheck(out.text)
   assert.equal(parsed.kind, 'present')
   if (parsed.kind !== 'present') return
@@ -123,6 +120,13 @@ test('no original section: the branch-path manifest over main...agents/<stream>'
   })
   const ok = f.lint(out.text)
   assert.equal(ok.status, 0, ok.stdout + ok.stderr)
+})
+
+test('an unreadable original brief escalates (its rules are unknown), never a fallback manifest', t => {
+  const f = fixture(t)
+  const out = f.brief(STREAM, join(f.root, 'missing.md'))
+  assert.equal(out.kind, 'escalate')
+  if (out.kind === 'escalate') assert.equal(out.reason, 'original_brief_unreadable')
 })
 
 test('an empty branch diff escalates instead of dispatching a brief the lint rejects', t => {

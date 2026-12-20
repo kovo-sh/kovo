@@ -76,6 +76,7 @@ export type EscalationReason =
   | 'pre_gate_block'
   | 'unleased_branch'
   | 'empty_branch_diff'
+  | 'original_brief_unreadable'
 
 export type AutoRegenerateDecision = {
   readonly kind: 'auto_regenerate'

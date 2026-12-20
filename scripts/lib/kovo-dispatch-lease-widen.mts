@@ -24,6 +24,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { isKernelFencedPath } from './dispatch-lease-overrun.mts'
+import { type LeaseOrigin, OWNER_LEASE_ORIGIN } from './merge-train-lease-source.mts'
 import { BLOCKED_LEASE_SLUG, noCommitsKindOfDetail } from './no-commits-outcome.mts'
 import { p0IdOfStream } from './post-merge-p0-superseded.mts'
 import {
@@ -158,6 +159,8 @@ export interface LeaseWidenJob {
 export interface LeaseWidenDagNode<J extends LeaseWidenJob> {
   job?: J
   lease?: string[]
+  /** Present exactly when `lease` is (kovo-dispatch-dag.mjs `parseDagEntry`). */
+  leaseOrigin?: LeaseOrigin
 }
 export interface LeaseWidenOpts<J extends LeaseWidenJob, N extends LeaseWidenDagNode<J>> {
   jobs: J[]
@@ -225,9 +228,18 @@ export async function retryLeaseWiden<
       )
       continue
     }
-    // Only a DAG node carries a lease; a lease-less single job just gets the widened brief.
+    // Only a DAG node carries a lease; a lease-less single job just gets the widened brief. A lease-less node (e.g. an
+    // `--append` entry without "lease") gains its first lease here: the worker's own widen request, so the owner's
+    // origin (the DAG default `parseLeaseOrigin` gives an absent key); a leased node keeps its origin.
     const dag = opts.dag?.map(n =>
-      n === node ? { ...n, job: retryJob, lease: decision.lease } : n,
+      n === node
+        ? {
+            ...n,
+            job: retryJob,
+            lease: decision.lease,
+            leaseOrigin: n.leaseOrigin ?? OWNER_LEASE_ORIGIN,
+          }
+        : n,
     )
     const retryOpts: O = {
       ...opts,

@@ -37,7 +37,8 @@ import {
 import type { SessionVerdict } from './kovo-dispatch-review-commit.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
-import { briefFileOriginal, repairDeliverableCheck } from './repair-deliverable-check.mts'
+import { carryDeliverableCheck } from './deliverable-check-carry.mts'
+import { repairDeliverableCheck } from './repair-deliverable-check.mts'
 
 const require = createRequire(import.meta.url)
 
@@ -125,9 +126,10 @@ export function buildRepairPrompt({
 
 /**
  * The auto-repair brief as dispatched (kovo-dispatch-dag.mjs `repairMergeFailedRow` redispatch): any repair prompt
- * (mechanical, bounded, opus-review, escalated) plus the stream's `## Deliverable Check` (repair-deliverable-check.mts):
- * the job's own brief section verbatim, else the branch-path manifest over `main...agents/<stream>`. A cutover-shaped
- * stream's repair without it is rejected by the dispatch brief lint on every attempt. `escalate`: no section buildable.
+ * (mechanical, bounded, opus-review, escalated) plus the stream's `## Deliverable Check`. The job's own brief section
+ * rides verbatim for every stream (deliverable-check-carry.mts; an unreadable original brief escalates, since the
+ * repair cannot know its rules). A cutover-shaped stream whose original carried none gets the branch-path manifest over
+ * `main...agents/<stream>` (repair-deliverable-check.mts): without a section the brief lint rejects every attempt.
  */
 export function autoRepairBrief(
   prompt: string,
@@ -140,10 +142,17 @@ export function autoRepairBrief(
     readonly say: (line: string) => void
   },
 ): { readonly kind: 'brief'; readonly text: string } | EscalateDecision {
-  const original = o.originalPromptFile
+  const carried = o.originalPromptFile ? carryDeliverableCheck(prompt, o.originalPromptFile) : null
+  if (carried?.kind === 'unreadable')
+    return {
+      kind: 'escalate',
+      reason: 'original_brief_unreadable',
+      detail: `${o.originalPromptFile}: ${carried.error}; its Deliverable Check cannot ride the repair brief`,
+    }
+  if (carried?.kind === 'carried') return { kind: 'brief', text: carried.prompt }
   const check = repairDeliverableCheck({
     stream: o.stream,
-    originals: () => (original ? [briefFileOriginal(original, `stream=${o.stream}`)] : []),
+    originals: () => [],
     diff: { repo: o.repo, base: `refs/heads/${REPAIR_BASE_REF}`, head: `refs/heads/${o.branch}` },
     tag: '[kovo-dispatch] AUTO_REPAIR',
     say: o.say,

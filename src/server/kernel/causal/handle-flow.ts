@@ -44,8 +44,9 @@
  *    body, never for a lossy or unobserved body); `accept-encoding` / `te` / `transfer-encoding` / `content-encoding`
  *    stop presenting registered coding tokens and `q` weights. A quoted value is never split (every reading stays).
  *    `host`, `origin`, `referer`, `user-agent`, `via` and every other header keep every reading.
- *  - R2 b' anchor segments: a cone hop on the anchor's origin stops presenting a `path` reading byte-equal to any raw or
- *    decoded segment of the anchor's own request path, except a probed object id (which leaves only prefix-aligned).
+ *  - R2 b' anchor segments: the probe, on the anchor's origin, stops presenting a `path` reading byte-equal to any raw
+ *    or decoded segment of the anchor's own request path, except a probed object id (which leaves only prefix-aligned).
+ *    Every other cone hop is a relay and keeps every such reading (a keyed parent's code redeemed elsewhere vetoes).
  *
  * Scope: bearer flow only. A grant bound to the prober's identity (an owner write naming the prober) is the causal
  * authority edge's burden; a composed isolation verdict requires both.
@@ -547,8 +548,11 @@ export function traceCausalHandleFlow(input: HandleFlowInput): HandleFlowVerdict
   const dropOf = (hop: FactExchange): SubjectDrop => {
     if (anchor === null) return NO_DROP
     const prefix = anchorPathPrefix(hop, anchor)
-    const segments = hop.origin === anchor.origin ? anchorSegments : new Set<string>()
-    const ids = hop === probe ? anchorIds : new Set<string>()
+    // R2 b' and the bound ids address the claimed object on the probe only: any other cone hop is a relay, so an
+    // anchor-path value it presents (a keyed parent's join code redeemed at `/join/<code>`) stays presented.
+    const onProbe = hop === probe
+    const segments = onProbe && hop.origin === anchor.origin ? anchorSegments : new Set<string>()
+    const ids = onProbe ? anchorIds : new Set<string>()
     return (v, token) =>
       (v.plane === 'path' && (prefix.has(v.key) || segments.has(token))) ||
       (SUBJECT_PLANES.has(v.plane) && ids.has(token))

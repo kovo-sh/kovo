@@ -23,13 +23,12 @@ import {
   isCutoverStream,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
+import { deliverableCheckSection } from './deliverable-check-carry.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { liveDispatchBriefs, type ProcessRow } from './merge-train-dispatch-owners.mts'
 import { git } from './merge-train-orphan-lock.mts'
 
 type Say = (line: string) => void
-const SECTION_END_RE = /^#{1,2}\s/
-
 /** One candidate original brief: its text (labelled by where it came from) or why it could not be read. */
 export type OriginalBrief =
   | { readonly kind: 'brief'; readonly from: string; readonly text: string }
@@ -53,16 +52,11 @@ export interface RepairDeliverableInput {
 
 /** The raw `## Deliverable Check` section of a brief whose block parses `present` (heading .. next h1/h2), or null. */
 function deliverableSection(brief: string): string | null {
-  if (parseDeliverableCheck(brief).kind !== 'present') return null
-  const lines = brief.split(/\r?\n/)
-  const head = lines.findIndex(l => l.trim() === DELIVERABLE_CHECK_HEADING)
-  const rest = lines.slice(head + 1)
-  const end = rest.findIndex(l => SECTION_END_RE.test(l))
-  return [lines[head], ...(end < 0 ? rest : rest.slice(0, end))].join('\n').trimEnd()
+  return parseDeliverableCheck(brief).kind === 'present' ? deliverableCheckSection(brief) : null
 }
 
 /** A brief file as an original candidate (`unreadable` with its errno code when it cannot be read). */
-export function briefFileOriginal(path: string, where: string): OriginalBrief {
+function briefFileOriginal(path: string, where: string): OriginalBrief {
   try {
     return { kind: 'brief', from: basename(path), text: readFileSync(path, 'utf8') }
   } catch (err) {
