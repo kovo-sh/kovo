@@ -46,12 +46,12 @@ import {
 import { rejectedSettlement, relayCustodyOutcome } from '../prove-terminal-evidence.ts'
 import { variant as authorityTwinMassAssign } from './protocol-state/authority-twin-mass-assign.variant.ts'
 import { variant as credentialRedemption } from './protocol-state/credential-redemption.variant.ts'
-import { variant as csrfBypass } from './protocol-state/csrf-bypass.variant.ts'
+import { variant as csrfBypass } from './protocol-state/csrf-contract.variant.ts'
 import { variant as forcedSessionInvalidation } from './protocol-state/forced-session-invalidation.variant.ts'
-import { variant as jwtOauthBypass } from './protocol-state/jwt-oauth-bypass.variant.ts'
+import { variant as jwtOauthBypass } from './protocol-state/jwt-oauth-contract.variant.ts'
 import { variant as mixedOpRace } from './protocol-state/mixed-op-race.variant.ts'
 import { variant as serialTwinRace } from './protocol-state/serial-twin-race.variant.ts'
-import { variant as stepUpBypass } from './protocol-state/step-up-bypass.variant.ts'
+import { variant as stepUpBypass } from './protocol-state/step-up-contract.variant.ts'
 
 /** Every kernel sub-oracle's variant (a sub-oracle without one is a tsc error). */
 const VARIANTS: Readonly<Record<ProtocolSubOracle, ProtocolVariant>> = {

@@ -1,5 +1,5 @@
 /**
- * Prove-host `step_up_bypass` settlement shaping (`layer: verify`) behind `oracles/protocol-state/step-up-bypass.variant.ts`:
+ * Prove-host `step_up_bypass` settlement shaping (`layer: verify`) behind `oracles/protocol-state/step-up-contract.variant.ts`:
  * one exhaustive switch over every kernel step-up effect. In-session effects shape the 5-arm request through the shared
  * custody adapter (`stepUpBypassCustodyRequest`, host-attested factor twin), or, for a `factor_removal` round binding
  * `guardedFactorless` instead of `wrongFactor`, the two-stage `kovo.jar()` consequence (`shapeFactorRemovalJar`,
