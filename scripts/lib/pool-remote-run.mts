@@ -79,7 +79,12 @@ export function execFileExitSettled(
     try {
       child = spawn(cmd, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
     } catch (err) {
-      res({ code: null, stdout: '', stderr: '', error: String((err as NodeJS.ErrnoException)?.code ?? err) })
+      res({
+        code: null,
+        stdout: '',
+        stderr: '',
+        error: String((err as NodeJS.ErrnoException)?.code ?? err),
+      })
       return
     }
     let stdout = ''
@@ -117,8 +122,7 @@ export function execFileExitSettled(
     child.stdout?.on('data', take('out'))
     child.stderr?.on('data', take('err'))
     child.on('error', err => settle(String((err as NodeJS.ErrnoException)?.code ?? err.message)))
-    const drain = (seen: number) =>
-      setImmediate(() => (reads === seen ? settle() : drain(reads)))
+    const drain = (seen: number) => setImmediate(() => (reads === seen ? settle() : drain(reads)))
     child.on('exit', (code, sig) => {
       exit = { code, sig }
       drain(-1)
