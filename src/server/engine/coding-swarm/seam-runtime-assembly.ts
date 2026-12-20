@@ -28,6 +28,7 @@ import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
 import { rosterPersonasOf } from '../../verify/coding-prove/support/host-persona-directory.ts'
+import { personaCustodyOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import {
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
@@ -141,10 +142,12 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
   const summaries = [
     { id: ANONYMOUS_PERSONA, authenticated: false, tenant: null, role: null },
     ...prove.map(({ id, tenant, role }): SeamSwarmPersona => {
-      const raw = grantPersonas?.get(id)?.originAllowlist ?? principals.get(id)?.originAllowlist
-      const originAllowlist = normalizeOriginAllowlist(raw)
-      const canaryMarkers = registeredCanaryMarkers(grantPersonas?.get(id))
-      const signIn = personaSignInSurfaceOf(grantPersonas?.get(id))
+      const grant = grantPersonas?.get(id)
+      const originAllowlist = normalizeOriginAllowlist(
+        grant?.originAllowlist ?? principals.get(id)?.originAllowlist,
+      )
+      const canaryMarkers = registeredCanaryMarkers(grant)
+      const signIn = personaSignInSurfaceOf(grant)
       return {
         id,
         authenticated: true,
@@ -153,6 +156,8 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
         ...(originAllowlist ? { originAllowlist } : {}),
         ...(canaryMarkers.length > 0 ? { canaryMarkers } : {}),
         ...(signIn.kind === 'none' ? {} : { signIn }),
+        // Boot custody (`swarmFloorPersonasOf`): a recon lane keeps prove-lane / pool accounts out of the floor.
+        ...(grant ? { custody: personaCustodyOf(grant) } : {}),
       }
     }),
   ]
