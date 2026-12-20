@@ -86,7 +86,7 @@ const record = (
 ): RejectedRoundRecord => ({
   exchanges: exchanges(round, list),
   mintKinds,
-  browserRoleTags: [],
+  browserRoleTags: [], boundParams: [],
   console: [],
   scrub,
 })

@@ -213,7 +213,7 @@ interface ChronologyInversion {
 /**
  * `contractChecklist`: the rejecting round checked against the resolved registry mode — required roles (with
  * synonyms) matched / missing, required host mints minted / missing (+ steps that sent any host handle), required
- * `kovo.args` params, the anonymous-control premise, and the first arm-chronology inversion. Advisory facts only.
+ * params (`--args` or an in-script `kovo.bind({ params })`), the anonymous-control premise, and the first arm-chronology inversion. Advisory facts only.
  */
 interface ContractChecklist {
   readonly contract: ResolvedContract
@@ -281,7 +281,10 @@ function contractChecklistOf(
       return { kind: hit ?? premise, alts, minted: hit !== undefined }
     }),
     handleSteps,
-    params: mode.requiredParams.map(p => ({ name: p.name, supplied: Object.hasOwn(args, p.name) })),
+    params: mode.requiredParams.map(p => ({
+      name: p.name,
+      supplied: Object.hasOwn(args, p.name) || record.boundParams.includes(p.name),
+    })),
     anonControlRecorded: mode.requiresAnonControl
       ? exchanges.some(e => e.credentialFingerprint === null)
       : null,
@@ -397,6 +400,8 @@ export interface RejectedRoundRecord {
   readonly mintKinds: readonly string[]
   /** Slot tag of each attestation-armed `kovo.browser` navigation, in round order (`null` = untagged). */
   readonly browserRoleTags: readonly (string | null)[]
+  /** Settlement-param names the script bound in-round via `kovo.bind({ params })` (names only, never values). */
+  readonly boundParams: readonly string[]
   /** The round's console buffer snapshot (already mint-scrubbed by that buffer). */
   readonly console: readonly string[]
   /** The round's exact-value mint scrub (`scrubMintedSecretsFromBody` bound to that round's state). */

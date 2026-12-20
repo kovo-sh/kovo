@@ -157,14 +157,14 @@ export function citedArmsOf(exchanges: readonly (RecordedProveExchange | undefin
  * required slots the round's bound arms (synonyms included) already fill, so a mis-named class pivots instead of looping.
  */
 function siblingOraclesOf(oracle: SubOracle, state: RoundState): string {
-  const siblings = [...CONTRACTS.values()].filter(c => c.mode !== oracle)
-  const fits = siblings.filter(c =>
+  const siblings = [...CONTRACTS].filter(([name]) => name !== oracle)
+  const fits = siblings.filter(([, c]) =>
     c.requiredRoles.every(r => firstRoleArm(state.exchanges, [c], r) !== undefined),
   )
   const lead = fits.map(
-    c => `The round's slots satisfy ${c.mode}; name oracle '${c.mode}' if that is the class. `,
+    ([name]) => `The round's slots satisfy ${name}; name oracle '${name}' if that is the class. `,
   )
-  const needs = siblings.map(c => `${c.mode} needs ${c.requiredRoles.join(', ')}`)
+  const needs = siblings.map(([name, c]) => `${name} needs ${c.requiredRoles.join(', ')}`)
   return `${lead.join('')}Sibling protocol_state oracles: ${needs.join('; ')}. `
 }
 

@@ -193,7 +193,7 @@ describe('ProveRejectionDiff v1: witness, contract gaps and no category cage', (
   it('the rejected outcome of a settled round carries its facts (diagnostics wiring)', () => {
     const out = rejectedProofOutcome({
       round: 1,
-      round1: { exchanges, mintKinds: [], browserRoleTags: [], console: [], scrub: t => t },
+      round1: { exchanges, mintKinds: [], browserRoleTags: [], boundParams: [], console: [], scrub: t => t },
       input: { oracle: 'tenancy_canary', script: '' },
       result: unsatResult,
       notes: new Map(),

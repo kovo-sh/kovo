@@ -44,6 +44,7 @@ function rejectBrowserRound(browserRoleTags: readonly (string | null)[]) {
     exchanges: [plant],
     mintKinds: ['browserExecNonce'],
     browserRoleTags,
+    boundParams: [],
     console: [],
     scrub: t => t,
   }
