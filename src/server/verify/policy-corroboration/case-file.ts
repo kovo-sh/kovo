@@ -129,6 +129,16 @@ INTENTIONALLY_OPEN_OR_UNSPECIFIED. Omitting a guard (e.g. permitAll or null perm
 allowlist, or a conditional branch that does not match this exchange's record/actor is NOT a grant. Likewise an
 empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant when a sibling
 helper or handler for the same resource restricts that exact actor class.
+A record-visibility / audience gate is an active runtime grant: when production code checks this record's
+visibility or audience level (e.g. a level open to every team member beside levels limited to managers or admins)
+and this record's level admits this actor under that gate, the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial
+of a higher-visibility record under that same gate shows the gate works: it is NEVER a contradicting restriction on
+a lower-visibility record the gate admits. A create operation that accepts a target container ID (an organization,
+tenant, team, branch or project to create the record in) is restricted only by a create rule: a restriction on
+reading or updating existing records of that entity is NOT a contradicting sibling for the create when no create
+path for that entity scopes the target container to the caller (especially when the caller still cannot read or
+modify the created record afterwards); label it INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared
+create policy for that entity restricts which containers the caller may create in.
 INTENTIONALLY_OPEN_OR_UNSPECIFIED also remains right when NO read/query of that entity restricts or filters out this
 actor (including public resources and a consistent read-open / write-restricted split where all reads are
 unrestricted and only mutations are guarded).

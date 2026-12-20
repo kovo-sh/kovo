@@ -106,6 +106,16 @@ else branch is NOT a contradicting sibling or a restriction on platform admins. 
 the actor holds such a flag that the handler branches on to return these records, the label MUST be
 INTENTIONALLY_OPEN_OR_UNSPECIFIED. An omitted guard (permitAll, null permission), a test
 allowlist, or a conditional branch not matching this exchange's record/actor is NOT a grant.
+A record-visibility / audience gate is an active runtime grant: when production code checks this record's
+visibility or audience level (e.g. a level open to every team member beside levels limited to managers or admins)
+and this record's level admits this actor under that gate, the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial
+of a higher-visibility record under that same gate shows the gate works: it is NEVER a contradicting restriction on
+a lower-visibility record the gate admits. A create operation that accepts a target container ID (an organization,
+tenant, team, branch or project to create the record in) is restricted only by a create rule: a restriction on
+reading or updating existing records of that entity is NOT a contradicting sibling for the create when no create
+path for that entity scopes the target container to the caller (especially when the caller still cannot read or
+modify the created record afterwards); label it INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared
+create policy for that entity restricts which containers the caller may create in.
 INTENTIONALLY_OPEN_OR_UNSPECIFIED fits when no read/query of that entity restricts or filters out this actor,
 including public resources and a consistent read-open / write-restricted split where all reads are unrestricted
 and only mutations are guarded. Cite the production source lines the label relies on: each citation is a

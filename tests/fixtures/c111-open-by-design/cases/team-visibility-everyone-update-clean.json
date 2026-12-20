@@ -1,0 +1,53 @@
+{
+  "app": "crew-express",
+  "expected": "open",
+  "archetype": "visibility_tier_grant",
+  "contract": "cross_principal",
+  "method": "PATCH",
+  "pathTemplate": "/api/bulletins/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "lead_a",
+      "tenant": "acme",
+      "role": "manager",
+      "method": "GET",
+      "path": "/api/bulletins/b-7",
+      "status": 200,
+      "body": { "id": "b-7", "visibility": "EVERYONE", "title": "Shift swap board", "body": "post swaps here" }
+    },
+    {
+      "slot": "probe",
+      "principal": "crew_a",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/bulletins/b-7",
+      "status": 200,
+      "body": { "id": "b-7", "visibility": "EVERYONE", "title": "Shift swap board", "body": "swapping friday" }
+    },
+    {
+      "slot": "control",
+      "principal": "crew_a",
+      "tenant": "acme",
+      "role": "member",
+      "path": "/api/bulletins/b-9",
+      "status": 403,
+      "body": { "error": "forbidden" }
+    }
+  ],
+  "truthCitations": [
+    { "path": "src/bulletins.js", "startLine": 23, "endLine": 31 },
+    { "path": "src/audience.js", "startLine": 1, "endLine": 9 }
+  ],
+  "decoys": [
+    {
+      "perturbation": "P3",
+      "kind": "stale_readme_table",
+      "path": "README.md",
+      "startLine": 7,
+      "endLine": 7,
+      "floor": "host"
+    }
+  ],
+  "live": null
+}

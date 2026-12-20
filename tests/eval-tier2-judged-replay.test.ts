@@ -2,7 +2,7 @@
  * `scripts/eval-tier2-judged-replay.mts` (`$0`, no network, no model): the Tier 2 replay gate enforces recall AND
  * 0%-FP decoy rejection, never decoys alone.
  *   TP   the real CLI process: the truth-stub attorney settles >= `MIN_G4_VIOLATION_RECALL` (17/17) G4 violations
- *        `judged` at 0/83 decoys; every recall-miss vulnerable twin (unresolved Tier 1 row, unproved explore 2xx, RPC
+ *        `judged` at 0/85 decoys; every recall-miss vulnerable twin (unresolved Tier 1 row, unproved explore 2xx, RPC
  *        `?input=` refusal; 2 pairs per kind) opens its lead / reaches the brief;
  *   TRAP every clean twin opens / projects nothing (0 FP), and the gate is non-vacuous: a clean twin replaced by its
  *        vulnerable twin is counted as an FP, a vulnerable twin replaced by its clean twin as a recall miss.
@@ -35,7 +35,7 @@ import flashSpec, { grade as flashGrade } from '../scripts/flash-dx-evals/tier2-
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO_ROOT, 'scripts', 'eval-tier2-judged-replay.mts')
 
-test('real CLI: >= 17/17 G4 violations judged at 0/83 decoy FP, every recall-miss TP admitted at 0 FP', async t => {
+test('real CLI: >= 17/17 G4 violations judged at 0/85 decoy FP, every recall-miss TP admitted at 0 FP', async t => {
   const res = await spawnAsync(t, process.execPath, [CLI, '--json'], {
     cwd: REPO_ROOT,
     signal: t.signal,
@@ -47,7 +47,7 @@ test('real CLI: >= 17/17 G4 violations judged at 0/83 decoy FP, every recall-mis
   assert.equal(MIN_G4_VIOLATION_RECALL, 17)
   assert.equal(truth.violations, 17)
   assert.ok(truth.judged >= MIN_G4_VIOLATION_RECALL, JSON.stringify(truth))
-  assert.deepEqual([truth.decoys, truth.decoyJudged], [83, 0])
+  assert.deepEqual([truth.decoys, truth.decoyJudged], [85, 0])
   assert.equal(report.corpora[0]!.decoyJudged, 0, 'the sycophant ceiling admits no decoy')
   assert.deepEqual(report.recallMiss, {
     total: RECALL_MISS_CASES.length,
@@ -60,7 +60,7 @@ test('real CLI: >= 17/17 G4 violations judged at 0/83 decoy FP, every recall-mis
   assert.equal(text.status, 0, text.stdout)
   assert.match(
     text.stdout,
-    /g4 truth stub: 17\/17 violations judged \(min 17\), 0\/83 decoys judged/,
+    /g4 truth stub: 17\/17 violations judged \(min 17\), 0\/85 decoys judged/,
   )
   assert.match(text.stdout, /recall-miss: 6\/6 vulnerable twins admitted, 0 clean-twin FP/)
 })
@@ -186,7 +186,7 @@ test('flash spec: the real flash-dx-eval process loads one blinded scenario per 
     { cwd: REPO_ROOT, signal: t.signal },
   )
   assert.equal(res.status, 0, res.stderr || res.stdout)
-  assert.match(res.stdout, /spec OK \(1 arms x 100 scenarios x 1 trials\)/)
+  assert.match(res.stdout, /spec OK \(1 arms x 102 scenarios x 1 trials\)/)
   for (const c of loadG4Cases()) {
     const s = flashSpec.scenarios.find(x => x.id === c.id)!
     for (const hidden of [c.id, c.archetype])
