@@ -7,14 +7,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  buildRaceConservationReceipt,
   verifyReceipt,
   type ReceiptTranscriptEntry,
   type ScriptProofExchange,
 } from '../src/server/proof-receipt.ts'
 import { exactReadKey } from '../src/server/kernel/support/resource-identity.ts'
 import { parseBodyFromCarrierText } from '../src/server/host-fact-log.ts'
-import { factLogFromScriptExchanges } from './helpers/agent-script-receipt.ts'
+import {
+  buildRaceConservationReceipt,
+  factLogFromScriptExchanges,
+} from './helpers/agent-script-receipt.ts'
 
 const ORIGIN = 'http://127.0.0.1:4510'
 const BATCH = 'race_batch_bh63_1'

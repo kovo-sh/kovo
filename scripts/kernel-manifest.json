@@ -136,7 +136,6 @@
     "src/server/kernel/invariants/victim-setup-idor-response.ts",
     "src/server/kernel/invariants/victim-setup-idor.ts",
     "src/server/kernel/ir/oracle-invariants-types.ts",
-    "src/server/kernel/ir/oracle-spec.ts",
     "src/server/kernel/ir/transcript-entry.ts",
     "src/server/kernel/ir/types-delta.ts",
     "src/server/kernel/ir/types-verdict.ts",
@@ -200,7 +199,6 @@
     "src/server/kernel/oracles/tenancy-canary.ts",
     "src/server/kernel/oracles/tenancy-context-swap.ts",
     "src/server/kernel/oracles/tenancy-control-audience.ts",
-    "src/server/kernel/oracles/tenancy-count-delta-witness.ts",
     "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
     "src/server/kernel/oracles/tenancy-created-id.ts",
     "src/server/kernel/oracles/tenancy-derived-copy.ts",
@@ -386,7 +384,6 @@
     "src/server/kernel/support/signed-url-parse.ts",
     "src/server/kernel/support/signed-url-traversal.ts",
     "src/server/kernel/support/stale-privilege-guard.ts",
-    "src/server/kernel/support/structural-diff.ts",
     "src/server/kernel/support/structured-text-parse.ts",
     "src/server/kernel/support/temporal-revocation-binding.ts",
     "src/server/kernel/support/tenancy-anchor-volatile-records.ts",
@@ -530,7 +527,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -577,7 +573,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -648,7 +643,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -709,7 +703,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -794,7 +787,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -841,7 +833,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -970,7 +961,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -1017,7 +1007,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -1208,8 +1197,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle",
-        "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential"
+        "src/server/kernel/oracles/query-differential.ts::evaluateQueryDifferentialOracle"
       ]
     },
     {
@@ -1243,7 +1231,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -1876,7 +1863,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -1918,7 +1904,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -1960,7 +1945,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2005,7 +1989,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2049,9 +2032,7 @@
         "src/server/kernel/support/econ-binding.ts::ctlBound",
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
-        "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2093,7 +2074,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2141,7 +2121,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2185,7 +2164,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2292,7 +2270,6 @@
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2441,7 +2418,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2479,7 +2455,6 @@
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2541,7 +2516,6 @@
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2636,7 +2610,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
@@ -2693,7 +2666,6 @@
       ],
       "reachableFrom": [
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/proof-receipt.ts::verifyReceipt"
@@ -2706,11 +2678,9 @@
         "export_signature"
       ],
       "matchedExports": [
-        "assessBoundary",
         "assessMfaBypass"
       ],
       "reachableFrom": [
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessMfaBypass"
       ]
     },
@@ -2734,7 +2704,6 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -2832,14 +2801,6 @@
       "reachableFrom": [
         "src/server/oracle-invariants.ts::re-export"
       ]
-    },
-    {
-      "file": "src/server/kernel/ir/oracle-spec.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/ir/transcript-entry.ts",
@@ -3603,14 +3564,6 @@
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
-    },
-    {
-      "file": "src/server/kernel/oracles/tenancy-count-delta-witness.ts",
-      "reasons": [
-        "kernel_directory"
-      ],
-      "matchedExports": [],
-      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
@@ -4728,7 +4681,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -4927,7 +4879,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -4968,7 +4919,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -5010,7 +4960,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -5247,7 +5196,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -5580,7 +5528,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -5723,7 +5670,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -5929,7 +5875,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -5982,7 +5927,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -6176,18 +6120,6 @@
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
-    },
-    {
-      "file": "src/server/kernel/support/structural-diff.ts",
-      "reasons": [
-        "call_graph_reachable",
-        "confirmation_entrypoint",
-        "export_signature"
-      ],
-      "matchedExports": [
-        "assessStructuralDifferential"
-      ],
-      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/support/structured-text-parse.ts",
@@ -6616,7 +6548,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -6679,7 +6610,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -6853,7 +6783,6 @@
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/kernel/support/observed-baseline.ts::baselineSettlement",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -6952,7 +6881,6 @@
       ],
       "matchedExports": [
         "assessAuthorizationImpact",
-        "assessBoundary",
         "assessBusinessLogicImpact",
         "assessCsrfImpact",
         "assessImpactEvidence",
@@ -6969,12 +6897,9 @@
     {
       "file": "src/server/oracle-spec.ts",
       "reasons": [
-        "call_graph_reachable",
-        "export_signature"
+        "call_graph_reachable"
       ],
-      "matchedExports": [
-        "evaluateRegisteredOracleClaim"
-      ],
+      "matchedExports": [],
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
@@ -7177,7 +7102,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7224,7 +7148,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7271,7 +7194,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7318,7 +7240,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7363,7 +7284,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7410,7 +7330,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7457,7 +7376,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7504,7 +7422,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7551,7 +7468,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7596,7 +7512,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7636,7 +7551,6 @@
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7678,7 +7592,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7725,7 +7638,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
@@ -7772,7 +7684,6 @@
         "src/server/kernel/support/econ-binding.ts::rbPair",
         "src/server/kernel/support/econ-binding.ts::refundOn",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessBoundary",
         "src/server/oracle-invariants.ts::assessBusinessLogicImpact",
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",

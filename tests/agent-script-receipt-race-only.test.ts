@@ -1,16 +1,19 @@
 /**
- * BL-RACE-ONLY-AGENT-SCRIPT-RECEIPT guard: the production agent-script receipt builder is race-only.
- * `proof-receipt.ts` exports no multi-kind `buildAgentScriptReceipt`, `HostFactLog` has no script-exchange
- * constructor, and `buildRaceConservationReceipt` confirms a conservation TP while its clean / aliased /
- * untyped-alias twins never confirm (0 FP).
+ * BL-RACE-ONLY-AGENT-SCRIPT-RECEIPT guard: `proof-receipt.ts` exports no agent-script receipt builder (the race
+ * conservation fixture builder left the kernel with DJ-BL6-S3), `HostFactLog` has no script-exchange constructor,
+ * and `buildRaceConservationReceipt` confirms a conservation TP while its clean / aliased / untyped-alias twins never
+ * confirm (0 FP) under `verifyReceipt`.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as proofReceipt from '../src/server/proof-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { factLogFromScriptExchanges } from './helpers/agent-script-receipt.ts'
+import {
+  buildRaceConservationReceipt,
+  factLogFromScriptExchanges,
+} from './helpers/agent-script-receipt.ts'
 
-const { buildRaceConservationReceipt, verifyReceipt } = proofReceipt
+const { verifyReceipt } = proofReceipt
 const ORIGIN = 'https://app.example.invalid'
 const BATCH = 'race_batch_guard_1'
 const TITLE = 'Credit wallet burst'
@@ -73,9 +76,9 @@ function confirmed(
   return built !== null && verifyReceipt(built.receipt, built.transcript).confirmed
 }
 
-test('proof-receipt exports only the race conservation agent-script builder', () => {
+test('proof-receipt exports no agent-script receipt builder', () => {
   assert.equal('buildAgentScriptReceipt' in proofReceipt, false)
-  assert.equal(typeof buildRaceConservationReceipt, 'function')
+  assert.equal('buildRaceConservationReceipt' in proofReceipt, false)
   assert.equal('fromScriptExchanges' in HostFactLog, false)
 })
 

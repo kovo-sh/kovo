@@ -1,6 +1,6 @@
 // @kernel
 /**
- * Canonical protocol-agnostic `extractWireLeaves()` codec + the three universal impact oracles (header contract,
+ * Canonical protocol-agnostic `leavesOf()` codec + the three universal impact oracles (header contract,
  * temporal revocation, economic conservation). Runs every `tests/parity/corpus/{,r305-,bh6-}c23-*.json` `c23Pins` entry (rejecting FP
  * variants + confirming clean twins) through `evaluateUniversalImpact`, the `evaluateV8OracleFamily` production seam, and
  * the `createKernel()` facade, plus codec parity / adversarial-payload guards.
@@ -35,7 +35,6 @@ import {
   MAX_WIRE_LEAVES,
   extractWireLeafSet,
   exchangeSurface,
-  extractWireLeaves,
   isAnonymousExchange,
   privateWireLeaves,
   sealWitnessedWireExchange,
@@ -47,6 +46,11 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import { evaluateV8OracleFamily, type V8OracleFamily } from '../src/server/v8-oracle-families.ts'
+
+/** Leaves only (presence reads); absence / uniqueness reads go through `extractWireLeafSet`'s `truncated` flag. */
+const leavesOf = (input: Parameters<typeof extractWireLeafSet>[0]) => [
+  ...extractWireLeafSet(input).leaves,
+]
 
 const CORPUS_DIR = join(
   resolve(dirname(fileURLToPath(import.meta.url)), '..'),
@@ -177,11 +181,11 @@ describe('c23 universal impact corpus pins (@kernel)', () => {
   }
 })
 
-describe('extractWireLeaves: canonical paths across wire formats', () => {
+describe('extractWireLeafSet: canonical paths across wire formats', () => {
   it('JSON objects, root arrays, and non-identifier keys', () => {
     assert.deepEqual(
       pairs(
-        extractWireLeaves({
+        leavesOf({
           body: '{"a":[{"b":1}],"odd key":"x","t":true,"n":null}',
           contentType: 'application/json',
         }),
@@ -189,12 +193,10 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
       ['json:$.a[0].b=1', 'json:$["odd key"]=x', 'json:$.t=true'],
     )
     assert.deepEqual(
-      pairs(
-        extractWireLeaves({ body: '[{"id":"u1"},"s",2]', contentType: 'application/problem+json' }),
-      ),
+      pairs(leavesOf({ body: '[{"id":"u1"},"s",2]', contentType: 'application/problem+json' })),
       ['json:$[0].id=u1', 'json:$[1]=s', 'json:$[2]=2'],
     )
-    assert.deepEqual(pairs(extractWireLeaves({ json: { k: 'v' } })), ['json:$.k=v'])
+    assert.deepEqual(pairs(leavesOf({ json: { k: 'v' } })), ['json:$.k=v'])
   })
 
   it('Next.js Flight rows (JSON rows, length-prefixed T rows with multibyte text) and mislabelled Flight', () => {
@@ -232,17 +234,17 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
   it('form-urlencoded and multipart (declared boundary and sniffed boundary)', () => {
     assert.deepEqual(
       pairs(
-        extractWireLeaves({
+        leavesOf({
           body: 'a=1&b=hello+world&c=%E2%9C%93',
           contentType: 'application/x-www-form-urlencoded',
         }),
       ),
       ['form:a=1', 'form:b=hello world', 'form:c=✓'],
     )
-    assert.deepEqual(
-      pairs(extractWireLeaves({ body: 'next=%2Fhome&x=1', contentType: 'text/plain' })),
-      ['form:next=/home', 'form:x=1'],
-    )
+    assert.deepEqual(pairs(leavesOf({ body: 'next=%2Fhome&x=1', contentType: 'text/plain' })), [
+      'form:next=/home',
+      'form:x=1',
+    ])
     const mp =
       '--BND\r\nContent-Disposition: form-data; name="title"\r\n\r\nHello\r\n--BND\r\nContent-Disposition: form-data; name="f"; filename="a.txt"\r\n' +
       'Content-Type: text/plain\r\n\r\nfile body\r\n--BND--\r\n'
@@ -252,7 +254,7 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
     })
     assert.deepEqual(pairs(declared.leaves), ['multipart:title=Hello', 'multipart:f=file body'])
     assert.equal(declared.truncated, false)
-    assert.deepEqual(pairs(extractWireLeaves({ body: mp })), [
+    assert.deepEqual(pairs(leavesOf({ body: mp })), [
       'multipart:title=Hello',
       'multipart:f=file body',
     ])
@@ -261,7 +263,7 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
   it('XML / SVG text + attributes; DOCTYPE internal subsets fail closed (no XXE)', () => {
     const xml =
       '<?xml version="1.0"?><!-- c --><root id="r&amp;1"><item>a &lt;b&gt; &#65;</item><item><![CDATA[x<y]]></item><e/></root>'
-    assert.deepEqual(pairs(extractWireLeaves({ body: xml, contentType: 'application/xml' })), [
+    assert.deepEqual(pairs(leavesOf({ body: xml, contentType: 'application/xml' })), [
       'xml:/root/@id=r&1',
       'xml:/root/item=a <b> A',
       'xml:/root/item=x<y',
@@ -271,7 +273,7 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
     assert.deepEqual([xxeSet.bodyFormat, xxeSet.leaves.length], ['opaque', 0])
     assert.deepEqual(
       pairs(
-        extractWireLeaves({
+        leavesOf({
           body: '<svg xmlns="http://www.w3.org/2000/svg"><title>t</title></svg>',
           contentType: 'image/svg+xml',
         }),
@@ -305,7 +307,7 @@ describe('extractWireLeaves: canonical paths across wire formats', () => {
   })
 })
 
-describe('extractWireLeaves: malformed / adversarial payloads fail closed', () => {
+describe('extractWireLeafSet: malformed / adversarial payloads fail closed', () => {
   it('over-deep JSON, oversized bodies, and leaf floods report truncation', () => {
     const deep = extractWireLeafSet({
       body: `${'['.repeat(500)}"x"${']'.repeat(500)}`,
@@ -344,7 +346,7 @@ describe('extractWireLeaves: malformed / adversarial payloads fail closed', () =
   })
 
   it('prototype-shaped keys stay data (no pollution) and exotic getters fail the walk closed', () => {
-    const leaves = extractWireLeaves({
+    const leaves = leavesOf({
       body: '{"__proto__":{"polluted":"yes"},"constructor":{"prototype":"p"}}',
       contentType: 'application/json',
     })
@@ -362,7 +364,7 @@ describe('extractWireLeaves: malformed / adversarial payloads fail closed', () =
   })
 
   it('wireLeafNumberAt only accepts one strict numeric leaf', () => {
-    const l = extractWireLeaves({ json: { a: 5, b: '12.50', c: '1e3', d: true, e: [1, 2] } })
+    const l = leavesOf({ json: { a: 5, b: '12.50', c: '1e3', d: true, e: [1, 2] } })
     assert.deepEqual(
       ['json:$.a', 'json:$.b', 'json:$.c', 'json:$.d', 'json:$.missing'].map(p =>
         wireLeafNumberAt(l, p),

@@ -90,7 +90,6 @@
         "verifySignedUrlMintPair",
         "buildProofReceipt",
         "ScriptProofExchange",
-        "buildRaceConservationReceipt",
         "buildOobReceipt"
       ],
       "liveShimUntil": "c63-w1z"

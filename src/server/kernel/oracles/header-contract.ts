@@ -2,7 +2,7 @@
  * Pure R3-05 universal impact oracle: HTTP header contract (Council 23 Move 3).
  *
  * Synchronous, deterministic, zero-I/O, fail-closed. Two sub-rules over Plane-1 host-witnessed exchanges, with every
- * header and body value read through the canonical `extractWireLeaves` codec:
+ * header and body value read through the canonical `extractWireLeafSet` codec:
  *   - `cors_credentialed_read`: the host-minted canary `Origin` is echoed byte-exactly in `Access-Control-Allow-Origin`
  *     (never `*` / `null` / another origin) with `Access-Control-Allow-Credentials: true`, AND the authenticated
  *     response carries principal_b-private leaves absent from a decisive (2xx / 401 / 403 / same-site 3xx) anonymous control on the

@@ -1,19 +1,15 @@
 /**
- * @kernel C60-TINY-BATCH-2-WITNESS-DIFF-OWNER: boundary-witness, structural-diff and owner-binding read order and bodies
+ * @kernel C60-TINY-BATCH-2-WITNESS-DIFF-OWNER: boundary-witness and owner-binding read order and bodies
  * only through EvidenceView custody (sealed host order, whole raw-wire bodies, lossless wire request text).
  *
  * Each rejecting case has a clean twin that still credits:
  *   - boundary-witness E1: an anon same-object replay that straddles the probe or the anchor, carries a one-sided stamp
  *     in a stamped run, or has no host seq never places inside its control window; E2: a cut attacker body vetoes;
- *   - structural-diff: a straddling, unstamped or repeated read never orders, and a cut body never compares;
  *   - owner-binding: raw request text wins over the pre-parsed record, and a lossy record or a raw body repeating a key
  *     in a compared exchange binds no written value.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { AttestedExchangeRef } from '../src/shared/brands.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import type { SealInput } from '../src/server/kernel/evidence-view/types.ts'
 import { evaluateBoundaryWitness } from '../src/server/kernel/oracles/boundary-witness.ts'
 import type {
   TenancyCanaryExchange,
@@ -21,10 +17,6 @@ import type {
 } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import {
-  assessStructuralDifferential,
-  type StructuralRead,
-} from '../src/server/kernel/support/structural-diff.ts'
 import type { ActorIdentity, ImpactStep } from '../src/server/oracle-invariants.ts'
 import {
   objectFreeReadBindsVictim,
@@ -242,127 +234,6 @@ describe('boundary witness E2 attacker bodies through seal custody', () => {
     assert.equal(
       witness({ mode: 'read', anchor: null, probe: null, anon: null, extra: [whole] }).ok,
       true,
-    )
-  })
-})
-
-// ---------------------------------------------------------------------------------------------------------------------
-// structural-diff
-// ---------------------------------------------------------------------------------------------------------------------
-
-const CTL = '{"plan":"basic","owner":"alice"}'
-const VRT = '{"plan":"enterprise","owner":"alice"}'
-type ReadSpec = readonly ['control' | 'variant', string, Stamp, boolean?]
-
-/**
- * Live-custody reads (every compared arm needs host stamps; completion seq follows the `done` stamp); the 4th field
- * flags a capture-cut body.
- */
-function liveReads(specs: readonly ReadSpec[], repeatFirst = false) {
-  const epoch = { id: 'tb2-structural' }
-  const inputs: SealInput[] = specs.map(([, text, at, cut], i) => ({
-    exchangeId: `r${i}`,
-    epoch,
-    seq: at?.[1] ?? 100 + i,
-    sent: at?.[0] ?? null,
-    done: at?.[1] ?? null,
-    target: '/api/plan',
-    status: 200,
-    responseBody: {
-      kind: 'raw_wire',
-      text,
-      wireBytes: Buffer.byteLength(text),
-      declaredBytes: null,
-      captureTruncated: cut === true,
-    },
-  }))
-  const view = sealLiveEvidenceView(inputs)
-  const reads: StructuralRead[] = specs.map(([arm], i) => ({
-    arm,
-    ref: view.ref(`r${i}`) as AttestedExchangeRef,
-  }))
-  return assessStructuralDifferential(view, repeatFirst ? [...reads, reads[0]!] : reads)
-}
-
-describe('structural differential reads in sealed host send order', () => {
-  const cvvc = (stamps: readonly Stamp[], cut = false): readonly ReadSpec[] => [
-    ['control', CTL, stamps[0]!],
-    ['variant', VRT, stamps[1]!],
-    ['variant', VRT, stamps[2]!],
-    ['control', CTL, stamps[3]!, cut],
-  ]
-
-  it('strictly ordered c v v c reads compare (clean twin)', () => {
-    const res = liveReads(
-      cvvc([
-        [1, 2],
-        [3, 4],
-        [5, 6],
-        [7, 8],
-      ]),
-    )
-    assert.equal(res.kind, 'compared')
-    assert.equal(res.kind === 'compared' && !res.normalizedEqual && res.delta.length > 0, true)
-  })
-
-  it('send order is the view order, never the array order', () => {
-    const specs = cvvc([
-      [1, 2],
-      [3, 4],
-      [5, 6],
-      [7, 8],
-    ])
-    const shuffled: readonly ReadSpec[] = [specs[3]!, specs[1]!, specs[0]!, specs[2]!]
-    assert.equal(liveReads(shuffled).kind, 'compared')
-  })
-
-  it('a straddling pair never orders (concurrent arms could fake c v v c)', () => {
-    assert.deepEqual(
-      liveReads(
-        cvvc([
-          [1, 2],
-          [3, 6],
-          [5, 7],
-          [8, 9],
-        ]),
-      ),
-      { kind: 'malformed_reads' },
-    )
-  })
-
-  it('an unstamped read under live custody never orders', () => {
-    assert.deepEqual(liveReads(cvvc([[1, 2], [3, 4], null, [7, 8]])), { kind: 'malformed_reads' })
-  })
-
-  it('a repeated read is no second send', () => {
-    assert.deepEqual(
-      liveReads(
-        cvvc([
-          [1, 2],
-          [3, 4],
-          [5, 6],
-          [7, 8],
-        ]),
-        true,
-      ),
-      { kind: 'malformed_reads' },
-    )
-  })
-
-  it('a capture-cut body never compares', () => {
-    assert.deepEqual(
-      liveReads(
-        cvvc(
-          [
-            [1, 2],
-            [3, 4],
-            [5, 6],
-            [7, 8],
-          ],
-          true,
-        ),
-      ),
-      { kind: 'body_unobserved' },
     )
   })
 })

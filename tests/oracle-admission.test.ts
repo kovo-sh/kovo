@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   IMPACT_CLASS_CWES,
-  classifyImpactDescriptor,
   evidenceClassLabel,
 } from '../src/server/oracle-invariants.ts'
 import {
@@ -22,7 +21,6 @@ import {
   isSignedUrlMintLabel,
   labelToOracle,
   registerOracle,
-  resolveDescriptorImpactClass,
   validateOracleSpec,
   type OracleSpec,
 } from '../src/server/oracle-spec.ts'
@@ -225,7 +223,7 @@ test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-h
   assert.equal(defaultTerminalOracleRegistry.listOracleSpecs().length, DEFAULT_ORACLE_SPEC_REGISTRY.list().length)
 
   // 2b. Every registered OracleSpec label agrees across receiptRuleFor, resolveTerminalContract,
-  //     TERMINAL_CLASS_CONTRACT, and classifyImpactDescriptor.
+  //     and TERMINAL_CLASS_CONTRACT.
   const drifts: string[] = []
   for (const spec of DEFAULT_ORACLE_SPEC_REGISTRY.list()) {
     for (const label of spec.labels) {
@@ -251,11 +249,6 @@ test('R3-13 agreement gate: terminal-oracle-registry, proof-receipt, v8-oracle-h
             drifts.push(`receiptRuleFor(${label}).impactClass: got ${String(got.impactClass)}, expected ${String(spec.impactClass)}`)
           }
         }
-      }
-      const expectedDescImpact = resolveDescriptorImpactClass(label) ?? 'other'
-      const actualDescImpact = classifyImpactDescriptor({ vulnClass: label })
-      if (expectedDescImpact !== actualDescImpact) {
-        drifts.push(`classifyImpactDescriptor(${label}): got ${actualDescImpact}, expected ${String(expectedDescImpact)}`)
       }
     }
 
@@ -287,7 +280,6 @@ test('R3-13 labelToOracle(): exact-label-only rejects bare CWE tokens, cross-fam
     assert.equal(resolveTerminalContract(bareCwe), null, `resolveTerminalContract(${bareCwe}) must be null`)
     assert.equal(receiptRuleFor(bareCwe).rule, 'none', `receiptRuleFor(${bareCwe}) must be 'none'`)
     assert.equal(isSignedUrlMintLabel(bareCwe), false, `isSignedUrlMintLabel(${bareCwe}) must be false`)
-    assert.equal(resolveDescriptorImpactClass(bareCwe), null, `resolveDescriptorImpactClass(${bareCwe}) must be null`)
     const bareSpec = DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(bareCwe, { scope: 'all' })
     assert.equal(bareSpec, null, `resolveByExactLabel(${bareCwe}) must be null`)
     assert.equal(labelToOracle({ label: bareCwe, exactLabelOnly: true }), null, `exactLabelOnly must reject ${bareCwe}`)
@@ -380,13 +372,8 @@ test('R3-13 corpus & lateral same-CWE permutation: every single-hop rule has cor
 // ============================================================================
 
 test('Cut C5i: oracle-spec.ts enforces Object.hasOwn on descriptor overrides, deep-freezes control contracts, and validates contract enums fail-closed', () => {
-  // Exact descriptorImpactLabelOverrides behavior + prototype-property rejection.
-  assert.equal(resolveDescriptorImpactClass('path_traversal'), 'other')
-  assert.equal(resolveDescriptorImpactClass('directory_traversal'), 'other')
-  assert.equal(resolveDescriptorImpactClass('lfi'), 'other')
-  assert.equal(resolveDescriptorImpactClass('sqli_error'), 'injection')
+  // Prototype-property rejection.
   for (const protoKey of ['toString', 'constructor', '__proto__', 'valueOf', 'hasOwnProperty']) {
-    assert.equal(resolveDescriptorImpactClass(protoKey), null, `prototype key ${protoKey} must resolve to null`)
     const protoSpec = DEFAULT_ORACLE_SPEC_REGISTRY.resolveByExactLabel(protoKey, { scope: 'all' })
     assert.equal(protoSpec, null, `prototype key ${protoKey} must resolve to null`)
     assert.equal(labelToOracle({ label: protoKey, exactLabelOnly: true }), null)

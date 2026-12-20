@@ -194,7 +194,7 @@
       "kernel/support/request-credentials.ts": 2, "kernel/support/resource-identity.ts": 4,
       "kernel/support/session-boundary.ts": 4, "kernel/support/signed-url-exchange.ts": 8,
       "kernel/support/signed-url-parse.ts": 27, "kernel/support/signed-url-traversal.ts": 1,
-      "kernel/support/stale-privilege-guard.ts": 16, "kernel/support/structural-diff.ts": 4,
+      "kernel/support/stale-privilege-guard.ts": 16,
       "kernel/support/structured-text-parse.ts": 6, "kernel/support/tenancy-grant-provenance.ts": 2,
       "kernel/support/text-export-evidence.ts": 48, "kernel/support/typed-outcome.ts": 2,
       "kernel/support/v8-family-evidence.ts": 12, "kernel/support/value-provenance.ts": 2,

@@ -2,8 +2,8 @@
  * Unicode response tokens, bounded token-sequence alignment and repeat-read drift slots (core layer; C51 W0).
  *
  * The one tokenizer and diff primitive behind discovery similarity (`response-similarity.ts`), the control-vs-variant
- * summary (`response-diff.ts`) and the R3-05 kernel comparisons (`kernel/support/structural-diff.ts`,
- * `kernel/oracles/query-differential.ts`); the kernel call-graph walk pulls it into `scripts/kernel-manifest.json`.
+ * summary (`response-diff.ts`) and the R3-05 kernel comparison (`kernel/oracles/query-differential.ts`); the kernel
+ * call-graph walk pulls it into `scripts/kernel-manifest.json`.
  *
  * - Tokens: NFC + default (locale-free) lower-casing. Unspaced scripts (Han / Hiragana / Katakana / Thai / Lao / Khmer
  *   / Myanmar, by `Script_Extensions`) emit overlapping character bigrams (a lone character emits itself); every other

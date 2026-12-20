@@ -66,14 +66,14 @@ const V8_ORACLE_FAMILIES = [
   'cross_surface_pivot',
 ] as const
 export const V8_ORACLE_FAMILY_SET: ReadonlySet<string> = new Set(V8_ORACLE_FAMILIES)
-export const CAUSAL_EDGE_KINDS = [
+const CAUSAL_EDGE_KINDS = [
   'value_binding',
   'derived_crypto_binding',
   'state_transition_binding',
   'async_pivot_binding',
 ] as const
 export type CausalEdgeKind = (typeof CAUSAL_EDGE_KINDS)[number]
-export const REPLAY_MODES = ['fresh_clean_replay', 'one_shot_transcript'] as const
+const REPLAY_MODES = ['fresh_clean_replay', 'one_shot_transcript'] as const
 export type ReplayMode = (typeof REPLAY_MODES)[number]
 const INPUT_REPLAY_MODES = [
   'fresh_clean_replay',

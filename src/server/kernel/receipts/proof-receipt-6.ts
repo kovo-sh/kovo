@@ -1,11 +1,7 @@
 import { z } from 'zod'
 import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
 import type { HostSanitizedReceipt } from '../../evidence-provenance.ts'
-import {
-  HostFactLog,
-  type HostCredentialPlacement,
-  type WireCredentialProvenance,
-} from '../../host-fact-log.ts'
+import type { HostCredentialPlacement, WireCredentialProvenance } from '../../host-fact-log.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import {
   carrierEchoesSignedUrlNeedles,
@@ -20,7 +16,7 @@ import {
   assessSignedUrlMintDifferential,
   type SignedUrlMintExchange,
 } from '../support/signed-url-mint.ts'
-import { DEFAULT_ORACLE_SPEC_REGISTRY, isConservedBalanceLabel } from '../../oracle-spec.ts'
+import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
 import {
   HostMintedOracle,
   type HostMintedExpressionChallenge,
@@ -481,7 +477,8 @@ export function buildProofReceipt(input: z.input<typeof proofReceiptSchema>): Pr
   return proofReceiptSchema.parse(input)
 }
 
-// Agent-script receipts (v7 M5): host transcript + race claim -> floor `ProofReceipt`, re-checked by `verifyReceipt()`.
+// Agent-script receipts (v7 M5): host-recorded Layer-3 exchanges feed the floor `ProofReceipt`, re-checked by
+// `verifyReceipt()`.
 
 /** One host-recorded Layer-3 exchange, reduced to what a receipt needs. */
 export interface ScriptProofExchange {
@@ -545,112 +542,6 @@ export interface ScriptProofExchange {
   requestBody?: string | null
   requestHeaders?: Record<string, string> | null
   responseHeaders?: Record<string, string> | null
-}
-
-const claimString = (claim: Readonly<Record<string, unknown>>, key: string): string =>
-  typeof claim[key] === 'string' ? (claim[key] as string).trim() : ''
-
-/**
- * Race conservation receipt from a typed `race` claim (BL-RACE-ONLY-AGENT-SCRIPT-RECEIPT). The claim only
- * names exchange IDs; bodies, ordering, and roles come from the immutable host `HostFactLog`. Null when a
- * role is missing, aliased, or absent from the log (fail closed). `verifyReceipt()` re-checks the result.
- */
-export function buildRaceConservationReceipt(
-  claim: {
-    readonly exchangeIds: readonly string[]
-    readonly burstExchangeIds?: readonly string[]
-    readonly baselineExchangeId?: string
-    readonly postExchangeId?: string
-    readonly serialExchangeIds?: readonly string[]
-    readonly serialPreExchangeId?: string
-    readonly serialPostExchangeId?: string
-    readonly vulnClass?: string
-    readonly balanceField?: string
-    readonly capField?: string
-  },
-  factLog: HostFactLog,
-  origin: string,
-  title: string,
-): { receipt: ProofReceipt; transcript: ReceiptTranscript } | null {
-  const fields: Readonly<Record<string, unknown>> = claim
-  const hostId = (key: string): string | null => {
-    const id = fields[key]
-    return typeof id === 'string' && factLog.getExchange(id) ? id : null
-  }
-  const hostIds = (value: unknown): string[] => [
-    ...new Set(
-      (Array.isArray(value) ? value : []).filter(
-        (id): id is string => typeof id === 'string' && id.length > 0 && !!factLog.getExchange(id),
-      ),
-    ),
-  ]
-  const sortByHostOrder = (ids: readonly string[]): string[] =>
-    factLog.orderedExchanges(ids).map(fact => fact.exchangeId)
-  const baselineId = hostId('baselineExchangeId')
-  const postId = hostId('postExchangeId')
-  const burstIds = hostIds(claim.burstExchangeIds ?? claim.exchangeIds)
-  const serialIds = hostIds(claim.serialExchangeIds)
-  const serialPreId = hostId('serialPreExchangeId')
-  const serialPostId = hostId('serialPostExchangeId')
-  if (!baselineId || !postId || burstIds.length < 2 || serialIds.length === 0) return null
-  // C-5: Every role must refer to a disjoint host exchange ID (no role aliasing).
-  const roleIdList = [
-    baselineId,
-    ...burstIds,
-    postId,
-    ...(serialPreId ? [serialPreId] : []),
-    ...serialIds,
-    ...(serialPostId ? [serialPostId] : []),
-  ]
-  if (new Set(roleIdList).size !== roleIdList.length) return null
-  const sortedBurstIds = sortByHostOrder(burstIds)
-  const sortedSerialIds = sortByHostOrder(serialIds)
-  const firstBurst = factLog.getExchange(sortedBurstIds[0]!)
-  if (!firstBurst) return null
-  const armOverrides = new Map<string, ImpactStep['arm']>()
-  const evidenceRoleOverrides = new Map<string, string>()
-  const assign = (id: string, arm: ImpactStep['arm'], role: string) => {
-    armOverrides.set(id, arm)
-    evidenceRoleOverrides.set(id, role)
-  }
-  assign(baselineId, 'setup', 'baseline_read')
-  sortedBurstIds.forEach((id, index) => assign(id, 'probe', `burst_${index + 1}`))
-  assign(postId, 'control', 'post_read')
-  if (serialPreId) assign(serialPreId, 'control', 'serial_pre_read')
-  sortedSerialIds.forEach((id, index) => assign(id, 'control', `serial_control_${index + 1}`))
-  if (serialPostId) assign(serialPostId, 'control', 'serial_post_read')
-  const rawClass = claimString(fields, 'vulnClass')
-  const balanceField = claimString(fields, 'balanceField')
-  const capField = claimString(fields, 'capField')
-  return {
-    receipt: buildProofReceipt({
-      vulnClass: isConservedBalanceLabel(rawClass) ? rawClass : 'race_double_spend',
-      target: {
-        origin: firstBurst.origin || origin,
-        method: firstBurst.method.toUpperCase(),
-        pathAndQuery: firstBurst.pathAndQuery,
-      },
-      // C-5: sort exchangeIds by host transcript order; never trust worker
-      // array order, claim `requestBody`, or uncorroborated `unitDebit`.
-      exchangeIds: sortByHostOrder(roleIdList),
-      oobEventIds: [],
-      browserTraceIds: [],
-      claimedDelta:
-        `${title} — conserved-balance race over ${sortedBurstIds.length} burst + ${sortedSerialIds.length} serial control exchange(s).`.slice(
-          0,
-          1200,
-        ),
-      ...(balanceField || capField
-        ? {
-            conservedBalance: {
-              ...(balanceField ? { balanceField } : {}),
-              ...(capField ? { capField } : {}),
-            },
-          }
-        : {}),
-    }),
-    transcript: factLog.toReceiptTranscript({ armOverrides, evidenceRoleOverrides }),
-  }
 }
 
 /** Convenience for the async promotion path: one durable event, one carrying exchange. */

@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { EvidenceView } from '../src/server/kernel/evidence-view/types.ts'
-import * as oracleSpec from '../src/server/kernel/ir/oracle-spec.ts'
-import type { KernelOracleRegistry, KernelOracleSpec } from '../src/server/kernel/ir/oracle-spec.ts'
 import * as deltaTypes from '../src/server/kernel/ir/types-delta.ts'
 import type {
   DeltaNormalization,
@@ -91,48 +88,8 @@ type VerdictContracts = [
 // @ts-expect-error Arbitrary attestations cannot be opted into the refutation witness slot.
 type UntypedRefutation = VerdictTaxonomy<'sample:mismatch', 'mismatch', Attested<unknown>>
 
-type SampleInput = { readonly resource: AttestedExchangeRef }
-type Spec = KernelOracleSpec<SampleInput, 'sample', 'mismatch' | 'missing', EvidenceView>
-type Claim = Parameters<Spec['hydrate']>[1]
-type Registry = KernelOracleRegistry<{ sample: SampleInput }, EvidenceView>
-type Rejection = NonNullable<ReturnType<Spec['controlContract']>>
-type MismatchRejection = Extract<Rejection, { code: 'mismatch'; outcome: 'refuted' }>
-type OracleContracts = [
-  Accept<Equal<keyof Claim, 'oracleId' | 'refs'>>,
-  Accept<Equal<Claim['oracleId'], 'sample'>>,
-  Accept<Equal<Claim['refs'], readonly AttestedExchangeRef[]>>,
-  Accept<Equal<Parameters<Spec['hydrate']>[0], EvidenceView>>,
-  Accept<Equal<Spec['controlContract'], Spec['publicnessPolicy']>>,
-  Accept<Equal<Spec['controlContract'], Spec['reflectionPolicy']>>,
-  Accept<Equal<Rejection['guard'], 'sample:mismatch' | 'sample:missing'>>,
-  Accept<Equal<Rejection['outcome'], 'refuted' | 'inconclusive'>>,
-  Accept<Equal<keyof Spec['rejectCatalog'], 'mismatch' | 'missing'>>,
-  Reject<Assignable<PluginRefutingWitness<'sample:missing'>, MismatchRejection['witness']>>,
-  Reject<Assignable<Omit<MismatchRejection, 'guard'> & { guard: 'sample:missing' }, Rejection>>,
-  Accept<Assignable<{ sample: Spec }, Registry>>,
-  Reject<
-    Assignable<
-      { sample: KernelOracleSpec<SampleInput, 'other', 'mismatch', EvidenceView> },
-      Registry
-    >
-  >,
-  Reject<Assignable<Promise<Verdict>, ReturnType<Spec['evaluate']>>>,
-  Reject<
-    Assignable<
-      Extract<Verdict, { outcome: 'confirmed' }>,
-      NonNullable<ReturnType<Spec['controlContract']>>
-    >
-  >,
-  Reject<
-    Assignable<
-      Extract<Verdict, { outcome: 'confirmed' }>,
-      Extract<ReturnType<Spec['hydrate']>, { kind: 'rejected' }>['verdict']
-    >
-  >,
-]
-
 test('c63 leaf IR modules expose only type contracts', () => {
-  for (const module of [wireTypes, deltaTypes, verdictTypes, oracleSpec]) {
+  for (const module of [wireTypes, deltaTypes, verdictTypes]) {
     assert.deepEqual(Object.keys(module), [])
   }
 })

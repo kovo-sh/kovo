@@ -178,11 +178,6 @@ export function extractWireLeafSet(input: WireLeafInput): WireLeafExtraction {
   return { leaves: sink.leaves, bodyFormat, truncated: sink.truncated }
 }
 
-/** Leaves only, for presence claims; absence / uniqueness claims MUST read {@link extractWireLeafSet}'s `truncated` flag. */
-export function extractWireLeaves(input: WireLeafInput): WireLeaf[] {
-  return [...extractWireLeafSet(input).leaves]
-}
-
 /** Values of every leaf at an exact canonical path. */
 export const wireLeafValuesAt = (leaves: readonly WireLeaf[], path: string): string[] =>
   leaves.filter(l => l.path === path).map(l => l.value)

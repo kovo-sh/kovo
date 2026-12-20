@@ -7,7 +7,7 @@
  */
 import { createHmac, timingSafeEqual, verify as cryptoVerify } from 'node:crypto'
 import type { KeyLike, KeyObject } from 'node:crypto'
-import { CAUSAL_EDGE_KINDS, REPLAY_MODES } from '../../src/server/composite-receipt.ts'
+import type { CausalEdgeKind, ReplayMode } from '../../src/server/composite-receipt.ts'
 import { canonicalJson } from '../../src/server/core/scope/policy.ts'
 import {
   compositeRecordDigest,
@@ -26,8 +26,19 @@ import type {
 import type { Store } from '../../src/server/store.ts'
 import { isKnownCompositeVerdict } from '../../src/shared/composite-retest-meta.ts'
 
-const VALID_EDGE_KINDS = new Set<string>(CAUSAL_EDGE_KINDS)
-const VALID_REPLAY_MODES = new Set<string>(REPLAY_MODES)
+/** Exhaustive over the production unions: a new edge kind or replay mode is a compile error here until listed. */
+const EDGE_KINDS: Readonly<Record<CausalEdgeKind, true>> = {
+  value_binding: true,
+  derived_crypto_binding: true,
+  state_transition_binding: true,
+  async_pivot_binding: true,
+}
+const REPLAY_MODE_SET: Readonly<Record<ReplayMode, true>> = {
+  fresh_clean_replay: true,
+  one_shot_transcript: true,
+}
+const VALID_EDGE_KINDS = new Set<string>(Object.keys(EDGE_KINDS))
+const VALID_REPLAY_MODES = new Set<string>(Object.keys(REPLAY_MODE_SET))
 
 export interface ReceiptBundleVerifyOptions {
   algorithm?: ReceiptBundleAlgorithm

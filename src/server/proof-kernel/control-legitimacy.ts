@@ -429,21 +429,6 @@ export function transcriptEntryToControlExchange(entry: {
   })
 }
 
-/** `ImpactStep` (+ optional host wire credential provenance) -> `ControlLegitimacyExchange`. */
-export function impactStepToControlExchange(
-  step: ExchangeStepShape & {
-    id: string
-    origin?: string
-    actor: { handle: string | null; role: string | null; auth: string }
-  },
-  wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null,
-): ControlLegitimacyExchange {
-  return buildExchangeFromStep(step.id, step, {
-    ...(step.origin ? { origin: step.origin } : {}),
-    wireCredentialProvenance: wireCredentialProvenance ?? null,
-  })
-}
-
 /** Return the first denied-control contract declared on an `OracleSpec`, if any. */
 export function selectDeniedControlContract(spec: OracleSpec): OracleControlContract | null {
   for (const ctl of spec.controls) {

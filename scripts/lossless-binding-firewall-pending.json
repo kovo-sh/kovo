@@ -83,7 +83,6 @@
       "src/server/kernel/invariants/victim-setup-idor.ts": 2,
       "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
       "src/server/kernel/support/rbac-wire-soft-denial.ts": 1,
-      "src/server/oracle-invariants.ts": 1,
       "src/server/v8-oracle-families.ts": 1
     }
   },
