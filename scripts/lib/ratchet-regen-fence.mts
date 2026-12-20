@@ -26,6 +26,12 @@
  * `merge-queue-daemon.mjs --status` reports as SILENT dispatch_rejections), plus the caller's own skip / reject line.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
+import {
+  BL_HEURISTIC_BASELINE_SCHEMA,
+  decodeBlHeuristicBaseline,
+  formatBlHeuristicBaseline,
+  rederiveBlHeuristicBaseline,
+} from './bl-baseline-format.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
@@ -175,22 +181,60 @@ function project(out: unknown, pre: unknown): unknown {
 type ShrinkOnlySubset =
   /** The projection drops or lowers nothing of `pre`: there is no shrink to keep. */
   | { readonly kind: 'unchanged' }
-  /** `text`: the projection (`JSON.stringify(_, null, 2)` + newline, the generators' own layout). */
+  /** `text`: the projection as committed text (`encodeProjected`). */
   | { readonly kind: 'subset'; readonly text: string }
+
+/**
+ * A projected copy as committed text. A copy with a codec that derives counts from other counts (the bl-heuristic
+ * baseline: subdirs and total sum its per-file tables) is re-derived and written through that codec, since `project`
+ * lowers each key independently; any other copy is `JSON.stringify(_, null, 2)` + newline (the generators' layout).
+ * Throws when the re-derived copy still fails its codec (callers fail closed).
+ */
+function encodeProjected(doc: unknown): { readonly doc: unknown; readonly text: string } {
+  const bl = rederiveBlHeuristicBaseline(doc, 'shrink-only subset')
+  switch (bl.kind) {
+    case 'not_bl':
+      return { doc, text: `${JSON.stringify(doc, null, 2)}\n` }
+    case 'ok': {
+      const text = formatBlHeuristicBaseline(bl.baseline)
+      return { doc: JSON.parse(text) as unknown, text }
+    }
+    case 'invalid_input':
+      throw new Error(`ratchet fence: ${bl.reason}`)
+    default: {
+      const never: never = bl
+      throw new Error(`ratchet fence: unknown codec result ${JSON.stringify(never)}`)
+    }
+  }
+}
+
+/**
+ * Why `text` cannot seed a regen: not JSON, or a copy whose codec rejects it (a bl-heuristic baseline whose subdirs /
+ * total drift from its per-file tables); null when it can.
+ */
+export function ratchetCopyDefect(text: string): string | null {
+  let doc: unknown
+  try {
+    doc = JSON.parse(text) as unknown
+  } catch (err) {
+    return `not JSON (${(err as Error).message})`
+  }
+  if (!isRecord(doc) || doc.schema !== BL_HEURISTIC_BASELINE_SCHEMA) return null
+  const d = decodeBlHeuristicBaseline(text, 'carried copy')
+  return d.kind === 'ok' ? null : d.reason
+}
 
 /** The shrink-only part of a regen whose output `out` grew over `pre` (see `project`). Throws on a non-JSON copy. */
 function shrinkOnlySubset(out: string, pre: string): ShrinkOnlySubset {
   const preDoc = parseCopy(pre, 'pre-regen')
-  const subset = project(parseCopy(out, 'regenerated'), preDoc)
+  const { doc: subset, text } = encodeProjected(project(parseCopy(out, 'regenerated'), preDoc))
   const shrunk = growthAgainst(
     factsOfDoc(preDoc).facts,
     factsOfDoc(subset).facts,
     'shrink',
     () => false,
   )
-  return shrunk.length
-    ? { kind: 'subset', text: `${JSON.stringify(subset, null, 2)}\n` }
-    : { kind: 'unchanged' }
+  return shrunk.length ? { kind: 'subset', text } : { kind: 'unchanged' }
 }
 
 /** A row check's non-passing outcome (merge-train-manifest-conflict.mts `RowToolOutcome`), passed through verbatim. */

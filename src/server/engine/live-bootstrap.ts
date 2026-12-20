@@ -48,6 +48,7 @@ import type { RuntimeServerAction } from './probing-helpers.ts'
 import { armOnlyPrincipalIdsOf } from './prompt-views.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
+import type { ProveDbSnapshotPort } from '../verify/coding-prove/prove-host-ports.ts'
 
 export type V9TerminationReason = 'completed' | 'budget_exhausted' | 'timed_out' | 'aborted'
 
@@ -147,6 +148,8 @@ export interface LiveRunSession {
   readonly oobTarget: OobTargetScope
   /** The run's lab external-service resolver map (`LabRunner.extResolverFor`; empty when none): Mode 2 cross-site upstreams. */
   readonly labExtResolverMap: LabExtResolverMap
+  /** DJ-DBDIFF: the run's lab DB row snapshot port (`seam.v9DbSnapshot`; `unavailable`: no lab DB reachable). */
+  readonly dbSnapshot: ProveDbSnapshotPort
   close(input: LiveRunSessionClose): void
 }
 

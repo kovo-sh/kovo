@@ -72,7 +72,10 @@ import {
   createProveHostKernel,
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
-import type { ProveFsSentinelPort } from '../../verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveDbSnapshotPort,
+  ProveFsSentinelPort,
+} from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveGuardAnchorPort } from '../../verify/coding-prove/prove-host-core.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold } from '../live-egress.ts'
@@ -144,6 +147,31 @@ export function seamFsSentinelPort(
     default:
       return assertNever(binding, 'SeamFsSentinelBinding')
   }
+}
+
+declare module '../index.ts' {
+  interface V9Option7ExecutionSeam {
+    /**
+     * DJ-DBDIFF: the run's lab DB row snapshot port (live sessions: the run's lab DBs; in-process cells and seams
+     * without a lab: `unavailable`, so no probe is ever bracketed).
+     */
+    readonly v9DbSnapshot: ProveDbSnapshotPort
+  }
+}
+
+/** The prove host's DB snapshot port for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
+function seamDbSnapshotPort(
+  seam: Pick<V9Option7ExecutionSeam, 'v9DbSnapshot'>,
+  bump: (name: string) => void,
+): ProveDbSnapshotPort {
+  // A required member: only an untyped (cast) seam omits it, which fails closed like `seamLogsPort`.
+  const port: ProveDbSnapshotPort | undefined = seam.v9DbSnapshot
+  if (port === undefined) {
+    bump('kernel.db_snapshot_undeclared')
+    return { kind: 'unavailable', reason: 'seam_db_snapshot_undeclared' }
+  }
+  bump(`kernel.db_snapshot_${port.kind}`)
+  return port
 }
 
 /** A live read of the bridge's counter sink: `live` while the bridge state carries one, else the named absence. */
@@ -288,6 +316,7 @@ export function createSeamKernelPort(
     fsSentinels: seamFsSentinelPort(st.seam.v9FsSentinel, name => st.bump(name)),
     credentialVault: seamCredentialVaultPort(st.seam, st.runId, allowedOrigins, n => st.bump(n)),
     targetLogs: seamLogsPort(st.seam, name => st.bump(name)),
+    dbSnapshots: seamDbSnapshotPort(st.seam, name => st.bump(name)),
     getRoleDenialWitnesses: createRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),
