@@ -42,7 +42,10 @@ const PACKET = [
   '```',
 ].join('\n')
 writeFileSync(jam, `# Stream: feat-widget (\`DESIGN-JAM-WIDGET: a\`)${BODY}\n${PACKET}\n`)
-writeFileSync(adhoc, `# Stream: feat-widget\n\nmentions \`DESIGN-JAM-WIDGET: a\` in prose only${BODY}`)
+writeFileSync(
+  adhoc,
+  `# Stream: feat-widget\n\nmentions \`DESIGN-JAM-WIDGET: a\` in prose only${BODY}`,
+)
 
 const single = (prompt: string, ...extra: string[]) => [
   '--validate',
@@ -62,15 +65,25 @@ const ORIGIN = ['--origin-room', 'jam-room', '--milestone-id', 'm1']
 
 describe('SIGNOFF_ORIGIN_MISSING (DESIGN-JAM briefs)', () => {
   it('rejects a single DESIGN-JAM job missing either field, pre-spawn (real process)', () => {
-    const r = spawnSync(process.execPath, [DISPATCH, ...single(jam)], { cwd: REPO, env, encoding: 'utf8' })
+    const r = spawnSync(process.execPath, [DISPATCH, ...single(jam)], {
+      cwd: REPO,
+      env,
+      encoding: 'utf8',
+    })
     assert.equal(r.status, 2, r.stderr)
     assert.match(r.stderr, /PREFLIGHT_FAIL code=SIGNOFF_ORIGIN_MISSING field=argv /)
     assert.match(r.stderr, /dj-signoff-single \(`DESIGN-JAM-WIDGET: a`\)/)
-    assert.match(r.stderr, /fixHint: .*--origin-room <room> --milestone-id <milestone>.*"originRoom" \+ "milestoneId"/)
+    assert.match(
+      r.stderr,
+      /fixHint: .*--origin-room <room> --milestone-id <milestone>.*"originRoom" \+ "milestoneId"/,
+    )
   })
 
   it('rejects a DAG DESIGN-JAM job declaring no originRoom/milestoneId', async () => {
-    const r = await runKovoDispatchCli(['--validate', '--dag', dag('none.json', {})], { cwd: REPO, env })
+    const r = await runKovoDispatchCli(['--validate', '--dag', dag('none.json', {})], {
+      cwd: REPO,
+      env,
+    })
     assert.equal(r.code, 2)
     assert.match(r.stderr, /PREFLIGHT_FAIL code=SIGNOFF_ORIGIN_MISSING field=--dag .*dj-signoff-a/)
   })
