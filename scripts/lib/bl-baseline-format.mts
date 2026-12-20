@@ -169,3 +169,33 @@ export function decodeBlHeuristicBaseline(text: string, label: string): BlBaseli
   const mismatch = integrityMismatch(baseline)
   return mismatch === null ? { kind: 'ok', baseline } : invalid(`integrity mismatch: ${mismatch}`)
 }
+
+/**
+ * The ONE re-derivation of a baseline's derived counts: `doc` (e.g. the host shrink-only fence's per-key projection,
+ * whose subdir totals and per-file counts were each lowered independently) with every subdir and the total recomputed
+ * from its own per-file tables, then strictly decoded. Subdirs `doc` lists keep their order (a zero-hit one stays
+ * listed); a subdir only its files name is appended. `not_bl` when `doc` does not declare this schema.
+ */
+export function rederiveBlHeuristicBaseline(
+  doc: unknown,
+  label: string,
+): BlBaselineDecode | { readonly kind: 'not_bl' } {
+  if (!isRecord(doc) || doc.schema !== BL_HEURISTIC_BASELINE_SCHEMA) return { kind: 'not_bl' }
+  const files = isRecord(doc.files) ? doc.files : {}
+  const zero = (): Record<string, number> => ({ regexHits: 0, wordlistSets: 0 })
+  const listed = isRecord(doc.subdirs) ? Object.keys(doc.subdirs) : []
+  const subdirs: Record<string, Record<string, number>> = Object.fromEntries(
+    listed.map(k => [k, zero()]),
+  )
+  const total = zero()
+  for (const metric of METRICS) {
+    const table = files[metric]
+    if (!isRecord(table)) continue // the strict decode below names the malformed table
+    for (const [file, n] of Object.entries(table)) {
+      if (!isCount(n)) continue // ditto
+      ;(subdirs[blSubdirOf(file)] ??= zero())[metric] += n
+      total[metric] += n
+    }
+  }
+  return decodeBlHeuristicBaseline(JSON.stringify({ ...doc, total, subdirs }), label)
+}
