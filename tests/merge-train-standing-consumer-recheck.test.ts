@@ -97,7 +97,8 @@ function fixture(t: { after: (fn: () => void) => void }) {
   commit('main side', 'main moved')
   const file = queuePath()
   enqueueBranch({ branch: 'agents/app-a', sha, nonKernel: true }, { file })
-  const ticket = () => (readQueue(file).entries as readonly Entry[]).find(e => e.branch === 'agents/app-a')!
+  const ticket = () =>
+    (readQueue(file).entries as readonly Entry[]).find(e => e.branch === 'agents/app-a')!
   return { root, repo, state, file, ticket }
 }
 
