@@ -23,6 +23,7 @@ import type { BlobRef, RunId } from '../../../shared/brands.ts'
 import { mintScopedArtifactPath } from '../../core/fs/scoped-path.ts'
 import { parseBlobRef, parseRunId } from '../../core/ids/custody-ids.ts'
 import * as tables from '../schema.ts'
+import { isSqliteBusyError } from '../../core/result/stage-result.ts'
 import {
   artifactBucket,
   boundedArtifactSize,
@@ -430,17 +431,37 @@ export abstract class FindingsRetentionRepository extends FindingsQueriesReposit
       },
       { behavior: 'immediate' },
     )
-    this.session.event(
-      run.id,
-      'fact.recorded',
-      `[${input.kind}] ${fact.origin}: ${fact.summary.slice(0, 120)}`,
-      {
-        factId: fact.id,
-        kind: input.kind,
-        origin: fact.origin,
-        assignmentId: assignment.id,
-      },
-    )
+    // The fact row is already committed: a SQLite lock on the `fact.recorded` notification must not fail the caller
+    // (a close step would report a durable fact as lost and stall on the same locked store). Surface it as a structured
+    // `KOVO_FACT_EVENT` warning; any other event fault still throws.
+    try {
+      this.session.event(
+        run.id,
+        'fact.recorded',
+        `[${input.kind}] ${fact.origin}: ${fact.summary.slice(0, 120)}`,
+        {
+          factId: fact.id,
+          kind: input.kind,
+          origin: fact.origin,
+          assignmentId: assignment.id,
+        },
+      )
+    } catch (err) {
+      if (!isSqliteBusyError(err)) throw err
+      const errorName = err instanceof Error ? err.name : typeof err
+      process.emitWarning(
+        `fact.recorded event for committed fact ${fact.id} skipped: run store locked (${errorName}).`,
+        {
+          code: 'KOVO_FACT_EVENT',
+          detail: JSON.stringify({
+            runId: run.id,
+            factId: fact.id,
+            step: 'fact_recorded_event',
+            errorName,
+          }),
+        },
+      )
+    }
     return fact
   }
 
