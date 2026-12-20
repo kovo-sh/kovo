@@ -28,6 +28,7 @@ import {
   syncWireHeadersLength,
 } from './kis-wire-fidelity.ts'
 import { kisBytesSecretFree, sanitizeKisBinaryCustody } from './kis-binary-custody.ts'
+import { sealKeepingStandIns } from './kis-digest-stand-ins.ts'
 import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
@@ -45,10 +46,12 @@ const KIS_SHORT_CREDENTIAL_KEY_RE = /^(?:pass|pwd|otp)$/i
 const isKisCredentialKey = (k: string): boolean =>
   isSensitiveCredentialKey(k) || KIS_SHORT_CREDENTIAL_KEY_RE.test(k)
 
-const fingerprint = (v: string): string =>
+const fingerprintText = (v: string): string =>
   v.startsWith(FINGERPRINT_PREFIX)
     ? v
     : `${FINGERPRINT_PREFIX}${createHash('sha256').update(v, 'utf8').digest('hex').slice(0, 16)}`
+/** A credential value's fingerprint with its recorded digest stand-ins verbatim (`kis-digest-stand-ins.ts`). */
+const fingerprint = (v: string): string => sealKeepingStandIns(v, fingerprintText)
 
 /** A fact's `responseBinary` custody through the one KIS binary custody sanitizer. */
 function sanitizeFactBinary(
@@ -184,10 +187,11 @@ function sanitizeBrowserExecInput(input: BrowserExecInput): BrowserExecInput {
 
 /** Token68-safe fingerprint spelling: a wire credential keeps its auth scheme and stays one kernel-readable token. */
 const WIRE_FINGERPRINT_PREFIX = 'kis-fp-'
-const wireFingerprint = (v: string): string =>
+const wireFingerprintText = (v: string): string =>
   !v || v.startsWith(WIRE_FINGERPRINT_PREFIX)
     ? v
     : `${WIRE_FINGERPRINT_PREFIX}${createHash('sha256').update(v, 'utf8').digest('hex').slice(0, 16)}`
+const wireFingerprint = (v: string): string => sealKeepingStandIns(v, wireFingerprintText)
 /** `name=value` with the value fingerprinted (cookie pair names and any `Set-Cookie` attributes stay verbatim). */
 const wireCookiePair = (pair: string): string => {
   const eq = pair.indexOf('=')
