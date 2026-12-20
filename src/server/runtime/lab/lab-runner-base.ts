@@ -330,6 +330,21 @@ export abstract class LabRunnerBase {
     return this.supervisor.getActiveRun(runId)?.handle as LabTargetHandle | undefined
   }
 
+  /** Scan run id -> the lab run (a CLI boot id) whose target it adopted; dropped when either run's lab stops. */
+  private readonly adoptedLabTargets = new Map<string, string>()
+
+  /** Bind the lab booted under `bootRunId` to `runId`'s target logs (`labLogRunIdFor`); never its lifecycle. */
+  adoptLabTarget(runId: string, bootRunId: string): void {
+    this.adoptedLabTargets.set(runId, bootRunId)
+  }
+
+  /** The lab run whose target backs `runId`'s logs: its own active lab, else the adopted one, else undefined. */
+  protected labLogRunIdFor(runId: string): string | undefined {
+    if (this.supervisor.getActiveRun(runId)) return runId
+    const adopted = this.adoptedLabTargets.get(runId)
+    return adopted !== undefined && this.supervisor.getActiveRun(adopted) ? adopted : undefined
+  }
+
   listTargets(): LabTargetHandle[] {
     return this.supervisor.listActiveRuns().map(s => s.handle as LabTargetHandle)
   }
@@ -507,12 +522,21 @@ export abstract class LabRunnerBase {
     this.supervisor.reapSyncAll()
   }
 
-  stopLabTarget(runId: string): Promise<void> {
-    return this.supervisor.stopRun(runId)
+  async stopLabTarget(runId: string): Promise<void> {
+    try {
+      await this.supervisor.stopRun(runId)
+    } finally {
+      for (const [adopter, booted] of this.adoptedLabTargets)
+        if (adopter === runId || booted === runId) this.adoptedLabTargets.delete(adopter)
+    }
   }
 
-  stopAll(): Promise<void> {
-    return this.supervisor.stopAll()
+  async stopAll(): Promise<void> {
+    try {
+      await this.supervisor.stopAll()
+    } finally {
+      this.adoptedLabTargets.clear()
+    }
   }
 }
 
@@ -603,7 +627,8 @@ type LabContainerState = z.infer<typeof labContainerStateSchema>
 
 /**
  * Bounded, newline-aligned `docker logs --tail` excerpt of a failed lab container, redacted by the log-only sanitizer
- * (its env values are secrets; a sidecar's SQL literals are masked). `logs` merges stdout AND stderr; a failure is reported.
+ * (its env values are secrets; a sidecar's SQL literals are masked). `logs` merges stdout AND stderr; the live runner
+ * bounds the read (`runEngineArgv` -> `runEngineArgvTail`). A failure is reported through the same sanitizer, never raw.
  */
 async function labContainerExitLogs(
   docker: DockerRunner,
@@ -616,7 +641,9 @@ async function labContainerExitLogs(
     raw = await docker(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), containerName], signal)
     env = await logSanitizer.labContainerEnvValues(docker, containerName, signal)
   } catch (logsErr) {
-    return `logs unavailable: ${logsErr instanceof Error ? logsErr.message : String(logsErr)}`
+    const message = logsErr instanceof Error ? logsErr.message : String(logsErr)
+    const failure = logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources([]))
+    return `logs unavailable: ${failure.sanitizeServerChunk(message)}`
   }
   const sanitizer = logSanitizer.createTargetLogSanitizer(logSanitizer.labEnvSecretSources(env))
   const tail = logSanitizer.redactedLogTail(

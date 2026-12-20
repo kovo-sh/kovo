@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type { LogSanitizerPort } from '../src/server/core/ports/kovo-scan-runtime-logs.ts'
 import {
+  runEngineArgv,
   runEngineArgvTail,
   type EngineArgvTail,
 } from '../src/server/runtime/lab/container-engine-runner.ts'
@@ -30,11 +31,12 @@ import {
   type TargetLogSecretSources,
 } from '../src/server/runtime/lab/log-sanitizer.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { resolveAttachContainersByOrigin } from '../src/server/runtime/lab/target-log-discovery.ts'
 import {
   createLoopbackLogRing,
   createTargetLogReader,
-  resolveAttachContainersByOrigin,
   type TargetLogEngine,
+  type TargetLogScope,
 } from '../src/server/runtime/lab/target-log-reader.ts'
 
 const PASSWORD = "Pa'ss-w0rd-Alpha-9137"
@@ -61,6 +63,11 @@ const mysqlConn: DbConnection = {
   database: 'app',
   auth: { kind: 'password_env', password: MYSQL_APP_PASSWORD },
 }
+
+/** A fixed resolved scope: server container `web` and `dbConnections`. */
+const labScope =
+  (dbConnections: readonly DbConnection[]) =>
+  async (): Promise<TargetLogScope> => ({ kind: 'resolved', serverContainer: 'web', dbConnections })
 
 function sources(overrides: Partial<TargetLogSecretSources> = {}): TargetLogSecretSources {
   return {
@@ -169,6 +176,25 @@ describe('(a) log-only sanitizer: registered secrets never survive in any spelli
 })
 
 describe('(b) SQL literal tokenizer masks values and keeps the statement shape', () => {
+  it('masks the unquoted value lists of Postgres Key (..)=(..) / Failing row contains (..) details', () => {
+    assert.equal(
+      maskSqlLiterals(`DETAIL:  Key (email)=(${PRINCIPAL_B_EMAIL}) already exists.`),
+      'DETAIL:  Key (email)=? already exists.',
+    )
+    assert.equal(
+      maskSqlLiterals(`DETAIL:  Failing row contains (7, ${PRINCIPAL_B_EMAIL}, null).`),
+      'DETAIL:  Failing row contains ?.',
+    )
+    assert.equal(
+      maskSqlLiterals('DETAIL:  Key (tenant_id, slug)=(4, a(b)) is not present in table "orgs".'),
+      'DETAIL:  Key (tenant_id, slug)=? is not present in table "orgs".',
+      'a value holding parens is masked whole (to the last paren)',
+    )
+    assert.equal(maskSqlLiterals(`DETAIL:  Key (email)=(${PRINCIPAL_B_EMAIL}`), 'DETAIL:  Key (email)=?')
+    // Negative control: a statement comparing row constructors is not a constraint detail.
+    assert.equal(maskSqlLiterals('SELECT (a)=(b) FROM t'), 'SELECT (a)=(b) FROM t')
+  })
+
   it('the vulnerable statement and its clean twin stay structurally distinguishable', () => {
     const vuln = maskSqlLiterals("SELECT * FROM acct_ledger WHERE id = '42'")
     const twin = maskSqlLiterals("SELECT * FROM acct_ledger WHERE id = '42' AND office_id = '7'")
@@ -341,6 +367,43 @@ describe('(c) DSN userinfo and lab env secrets are masked', () => {
   })
 })
 
+describe('(c2) a boot-failure docker logs read is bounded and never leaks raw stderr (real PATH shim)', () => {
+  it('a failed logs read withholds the container stderr; an oversized one fails closed', async t => {
+    const secret = 'BootStderr-Secret-6620qz'
+    const shimDir = mkdtempSync(join(tmpdir(), 'kovo-djlogs-boot-'))
+    t.after(() => rmSync(shimDir, { recursive: true, force: true }))
+    writeFileSync(
+      join(shimDir, 'docker'),
+      [
+        '#!/bin/sh',
+        'case "$1" in',
+        '  logs)',
+        '    if [ "$4" = "huge" ]; then head -c 140000 /dev/zero | tr "\\000" a; exit 0; fi',
+        `    echo "FATAL db password ${secret} rejected" >&2; exit 1 ;;`,
+        `  inspect) echo '{"Status":"exited","ExitCode":1,"OOMKilled":false}' ;;`,
+        'esac',
+        '',
+      ].join('\n'),
+    )
+    chmodSync(join(shimDir, 'docker'), 0o755)
+    const env = { PATH: `${shimDir}:/usr/bin:/bin`, DOCKER_HOST: 'unix:///run/kovo-test/docker.sock' }
+    const docker = (args: string[], signal?: AbortSignal) => runEngineArgv(args, signal, 'lab', env)
+    const failed = await withLabContainerExitDiagnostics(docker, 'web', new Error('probe'))
+    assert.ok(!failed.message.includes(secret), failed.message)
+    assert.match(
+      failed.message,
+      /logs unavailable: Docker command failed \(logs\): exit 1 \(container output withheld\)\)$/,
+    )
+    const huge = await withLabContainerExitDiagnostics(docker, 'huge', new Error('probe'))
+    assert.match(huge.message, /logs unavailable: Docker command failed \(logs\): output past 131072 bytes/)
+    // Positive control: a non-logs failure still names the engine's own stderr.
+    await assert.rejects(runEngineArgv(['inspect', '--format', '{{.Id}}', 'x'], undefined, 'lab', {
+      ...env,
+      PATH: `${shimDir}-missing:/usr/bin:/bin`,
+    }))
+  })
+})
+
 describe('(d) a missing or throwing sanitizer fails closed', () => {
   it('a throwing resolver yields only the sanitizer_error placeholder (positive control redacts normally)', () => {
     const broken = createTargetLogSanitizer(
@@ -360,8 +423,7 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
     const { engine, calls } = mockEngine(() => `${stamp(0)} hello`)
     const reader = createTargetLogReader({
       sanitizer: undefined,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
+      scope: labScope([]),
       engine,
     })
     assert.deepEqual(await reader.read({ source: 'all' }), {
@@ -379,8 +441,7 @@ describe('(d) a missing or throwing sanitizer fails closed', () => {
     })
     const twin = createTargetLogReader({
       sanitizer: createTargetLogSanitizer(sources()),
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
+      scope: labScope([]),
       engine,
     })
     const ok = await twin.read({})
@@ -405,8 +466,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     })
     const reader = createTargetLogReader({
       sanitizer,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
+      scope: labScope([]),
       engine,
     })
     const first = await reader.read({ source: 'server' })
@@ -454,8 +514,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     })
     const reader = createTargetLogReader({
       sanitizer,
-      dbConnections: () => [pgConn],
-      target: { kind: 'lab', serverContainer: 'web' },
+      scope: labScope([pgConn]),
       engine,
     })
     const first = await reader.read({ source: 'sql' })
@@ -516,8 +575,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     })
     const reader = createTargetLogReader({
       sanitizer,
-      dbConnections: () => [mysqlConn],
-      target: { kind: 'lab', serverContainer: 'web' },
+      scope: labScope([mysqlConn]),
       engine,
     })
     const first = await reader.read({ source: 'sql' })
@@ -558,8 +616,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     )
     const reader = createTargetLogReader({
       sanitizer,
-      dbConnections: () => [{ engine: 'sqlite', container: 'web', file: '/data/app.db' }],
-      target: { kind: 'lab', serverContainer: 'web' },
+      scope: labScope([{ engine: 'sqlite', container: 'web', file: '/data/app.db' }]),
       engine,
     })
     assert.deepEqual(await reader.read({ source: 'sql' }), {
@@ -580,8 +637,7 @@ describe('(e) target log readers arm, tail, exclude Kovo and restore', () => {
     })
     const reader = createTargetLogReader({
       sanitizer,
-      dbConnections: () => [],
-      target: { kind: 'lab', serverContainer: 'web' },
+      scope: labScope([]),
       engine,
     })
     assert.deepEqual(await reader.read({}), {

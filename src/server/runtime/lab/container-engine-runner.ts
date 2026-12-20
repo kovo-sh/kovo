@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { channel } from 'node:diagnostics_channel'
 import { addAbortListener } from 'node:events'
+import { TARGET_LOG_SPILL_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import { spawnDisposable, type DisposableChild } from '../disposable-handles.ts'
 import {
@@ -99,14 +100,22 @@ class TailBytes {
   }
 }
 
-/** Run an admitted engine argv in a process group that is reaped on completion or cancellation. */
+/**
+ * Run an admitted engine argv in a process group that is reaped on completion or cancellation. A `logs` read replays an
+ * unbounded container stream, so it is kept to `TARGET_LOG_SPILL_MAX_BYTES` and fails closed past it (whole text or
+ * nothing: a cut tail is `runEngineArgvTail`'s typed `truncated`, never a silently clipped string).
+ */
 export async function runEngineArgv(
   argv: readonly string[],
   signal: AbortSignal | undefined,
   role: SandboxRuleRole,
   env: NodeJS.ProcessEnv,
 ): Promise<string> {
-  const out = await runEngineArgvTail(argv, signal, role, env, Number.POSITIVE_INFINITY)
+  const logs = assertSandboxRuleArgv(argv, role) === 'logs'
+  const maxBytes = logs ? TARGET_LOG_SPILL_MAX_BYTES : Number.POSITIVE_INFINITY
+  const out = await runEngineArgvTail(argv, signal, role, env, maxBytes)
+  if (out.truncated)
+    throw new Error(`Docker command failed (logs): output past ${maxBytes} bytes (${out.totalBytes} bytes)`)
   return out.bytes.toString('utf8')
 }
 
@@ -151,9 +160,11 @@ export async function runEngineArgvTail(
           totalBytes: stdout.total,
         })
       }
-      const stderrText = stderr.bytes().toString('utf8').trim()
       const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
-      reject(new Error(`Docker command failed (${verb}): ${stderrText || status}`))
+      // A failed `logs` stderr is the container's own output (secrets, PII): withheld, never an error message.
+      const stderrText = stderrIsPayload ? '' : stderr.bytes().toString('utf8').trim()
+      const detail = stderrIsPayload ? `${status} (container output withheld)` : stderrText || status
+      reject(new Error(`Docker command failed (${verb}): ${detail}`))
     })
   })
 }
