@@ -3,7 +3,7 @@
  *
  *   - structured (record-returning) mint metadata has one source: `SDK_MINT_SPECS` (`oracle-spec-registry.ts`); the
  *     generated `kovo.d.ts` surface (`SDK_SURFACE_SPEC.mints`) covers exactly its kinds with matching shapes, and the
- *     rendered swarm prompts hand-type no mint-kind list;
+ *     rendered swarm prompts list them once, rendered from that surface (never a hand-typed list);
  *   - zero or one attested tenant marks cross-tenant mutation unavailable in the run facts;
  *     two tenants or an unresolved tenant add no topology restrictions;
  *   - the static head stays byte-identical across topologies (KV prefix).
@@ -31,14 +31,17 @@ describe('structured mint specs derive from the one registry', () => {
     }
   })
 
-  test('rendered Root / child prompts hand-type no mint-kind list (kinds live in the generated kovo.d.ts)', () => {
+  test('rendered Root / child prompts list the mint kinds once, rendered from the registry (never hand-typed)', () => {
+    const kinds = Object.keys(SDK_MINT_SPECS).sort()
     for (const kind of ['root', 'child_verify'] as const) {
       const prompt = render([persona('a', 't1')], kind)
-      for (const mint of Object.keys(SDK_MINT_SPECS))
-        assert.ok(
-          !prompt.includes(`'${mint}'`) && !prompt.includes(`"${mint}"`),
-          `${kind} prompt lists ${mint}`,
-        )
+      // The ONE mint-kind list: the Script API `- Mints:` line, rendered from `SDK_SURFACE_SPEC.mints`.
+      const lines = prompt.split('\n').filter(l => l.startsWith('- Mints: kovo.mint('))
+      assert.equal(lines.length, 1, `${kind}: one rendered mint line`)
+      assert.deepEqual([...lines[0]!.matchAll(/'(\w+)'/g)].map(m => m[1]).sort(), kinds, kind)
+      // Every other quoted mint kind the prompt names is a registered one (no stale or invented kind).
+      for (const m of prompt.matchAll(/kovo\.mint\('(\w+)'/g))
+        assert.ok(kinds.includes(m[1]!), `${kind} prompt names unregistered mint ${m[1]}`)
     }
   })
 })
