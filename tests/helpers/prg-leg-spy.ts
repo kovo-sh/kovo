@@ -22,10 +22,8 @@ import {
   prgStartIds,
 } from '../../src/server/kernel/support/object-binding-prg-legs.ts'
 import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
-import {
-  prgNodeBinding,
-  victimLegsInputs,
-} from '../../src/server/kernel/support/tenancy-graph-binding.ts'
+import { prgNodeBinding } from '../../src/server/kernel/support/tenancy-prg-node-binding.ts'
+import { victimLegsInputs } from '../../src/server/kernel/support/tenancy-sealed-run.ts'
 import type { BindingExchange } from '../../src/server/kernel/support/object-binding-types.ts'
 import type {
   TenancyCanaryExchange,

@@ -20,6 +20,11 @@
  * for its scalar (`filterKey` = the term's folded key) beside the whole-value slot, so the scalar is an exact slot that still
  * shares its plane with the value embedding it. The response side ({@link responseUriSlot}, {@link htmlAttrAddressSlots})
  * reads `Location`-style URI references and HTML start-tag attribute values for first sight.
+ * DJ6-S1: a `multipart/form-data` body (RFC 7578) reads as the `form` plane when every part is one plain text field
+ * (`Content-Disposition: form-data; name="x"`, optional `text/plain` type); a `filename`, a non-text or nested part, any
+ * other part header, a duplicate field name, a preamble or a missing close delimiter is `unmodeled_envelope`
+ * ({@link multipartPlane}). A query / form value embedding a key as ONE whole token (`?q=ID 5`) is an isolated
+ * {@link TokenSlot} ({@link selectorTokenSlots}), computed per key and never part of `slots`, so no slot reader sees it.
  * The header plane arrives already folded through {@link foldRequestHeaders} (the same duplicate-aware fold
  * `request-credentials.ts` reads), so a repeated header name is a typed `duplicate_key` before any slot is read.
  *
@@ -46,6 +51,7 @@ import { parseQueryFilterTerm } from '../../protocol/query-filter-term.ts'
 import { sealedBodyText } from './body-presence.ts'
 import { collectJsonLeavesBounded, KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
+import { carriesToken } from './carries-token.ts'
 
 /** A raw request as host custody recorded it (the `SealInputRequest` planes plus the raw request target). */
 export interface AddressRequest {
@@ -492,12 +498,12 @@ function bodyPlane(
   if (declared === undefined) return undeclaredBodyPlane(body, sink)
   const media = declared.split(';')[0]!.trim().toLowerCase()
   if (media === 'application/json' || media.endsWith('+json')) return jsonBodyPlane(body, sink)
-  if (media !== 'application/x-www-form-urlencoded') return gapOf('unmodeled_envelope')
-  const form = paramPlane(
-    parseDecodedFormUrlEncodedPlane(body, { caseFoldKeys: true }),
-    'form',
-    sink,
-  )
+  const form =
+    media === 'multipart/form-data'
+      ? multipartPlane(body, declared, sink)
+      : media === 'application/x-www-form-urlencoded'
+        ? paramPlane(parseDecodedFormUrlEncodedPlane(body, { caseFoldKeys: true }), 'form', sink)
+        : gapOf('unmodeled_envelope')
   if (form.kind === 'gap') return form
   // A form field shadowing a query key is parameter pollution across planes: two readers can disagree.
   const queryKeys = new Set(
@@ -506,6 +512,109 @@ function bodyPlane(
   return sink.slots.some(s => s.carrier.plane === 'form' && queryKeys.has(s.carrier.foldedKey))
     ? gapOf('duplicate_key')
     : OK
+}
+
+/** The `;`-separated parameters of a header value after its first item, names lower-cased, quotes dropped. */
+function headerParams(value: string): readonly (readonly [string, string])[] | null {
+  const out: [string, string][] = []
+  for (const raw of value.split(';').slice(1)) {
+    const eq = raw.indexOf('=')
+    if (eq < 0) return null
+    const name = raw.slice(0, eq).trim().toLowerCase()
+    let v = raw.slice(eq + 1).trim()
+    if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1)
+    // A quoted `;`, `"` or `\` would need a full RFC 9110 quoted-string reader: never guessed (fail closed).
+    if (name === '' || v === '' || v.includes('"') || v.includes('\\')) return null
+    out.push([name, v])
+  }
+  return out
+}
+
+/** One multipart part's field name, or null when the part is not ONE plain text field (see {@link multipartPlane}). */
+function multipartFieldName(head: string): string | null {
+  let name: string | null = null
+  let typed = false
+  for (const line of head.split('\r\n')) {
+    const colon = line.indexOf(':')
+    if (colon <= 0) return null
+    const header = line.slice(0, colon).trim().toLowerCase()
+    const value = line.slice(colon + 1).trim()
+    const item = value.split(';')[0]!.trim().toLowerCase()
+    const params = headerParams(value)
+    if (params === null) return null
+    if (header === 'content-type') {
+      if (typed || item !== 'text/plain' || params.some(([k]) => k !== 'charset')) return null
+      typed = true
+    } else if (header === 'content-disposition') {
+      if (name !== null || item !== 'form-data' || params.length !== 1) return null
+      const [k, v] = params[0]!
+      if (k !== 'name') return null
+      name = v
+    } else return null
+  }
+  return name
+}
+
+/**
+ * DJ6-S1: a `multipart/form-data` body (RFC 7578) as the `form` plane: one slot per part, keyed by its folded field
+ * name, valued by its verbatim text. `unmodeled_envelope` on any part this grammar does not read exactly: a `filename`
+ * (a file upload), a non-`text/plain` or nested multipart part, any other part header or parameter, a repeated field
+ * name, an ambiguous or missing `boundary`, a preamble, transport padding, or a missing close delimiter.
+ */
+function multipartPlane(body: string, declared: string, sink: Sink): PlaneResult {
+  const params = headerParams(declared)
+  const boundaries = params?.filter(([k]) => k === 'boundary') ?? []
+  if (params === null || boundaries.length !== 1) return gapOf('unmodeled_envelope')
+  const parts = `\r\n${body}`.split(`\r\n--${boundaries[0]![1]}`)
+  const close = parts.pop()
+  if (parts.length < 2 || parts[0] !== '' || (close !== '--' && close !== '--\r\n'))
+    return gapOf('unmodeled_envelope')
+  const seen = new Set<string>()
+  for (const part of parts.slice(1)) {
+    const split = part.indexOf('\r\n\r\n')
+    const name =
+      part.startsWith('\r\n') && split > 2 ? multipartFieldName(part.slice(2, split)) : null
+    const foldedKey = name?.toLowerCase()
+    if (foldedKey === undefined || seen.has(foldedKey)) return gapOf('unmodeled_envelope')
+    seen.add(foldedKey)
+    sink.slots.push(slotOf({ plane: 'form', foldedKey }, part.slice(split + 4)))
+    sink.incidental.push(foldedKey)
+  }
+  return OK
+}
+
+/**
+ * DJ6-S1: an isolated selector token carrier: a whole query / form value that embeds a key as exactly ONE whole token
+ * (`carriesToken`: `?q=ID 5`, `?ids=5`, never `?q=ID 55` or `?q=5 and 5`). Never a member of `slots`.
+ */
+export interface TokenSlot {
+  readonly carrier: {
+    readonly plane: 'query' | 'form'
+    readonly foldedKey: string
+    readonly token: true
+  }
+  /** The whole folded value that embeds the token. */
+  readonly folded: string
+}
+
+/** The {@link TokenSlot}s of decoded `planes` embedding the folded `key` once (a value equal to `key` is a whole slot). */
+export function selectorTokenSlots(
+  planes: Extract<DecodedAddressPlanes, { readonly kind: 'decoded' }>,
+  key: string,
+): readonly TokenSlot[] {
+  return planes.slots.flatMap(s => {
+    const c = s.carrier
+    if ((c.plane !== 'query' && c.plane !== 'form') || 'filterKey' in c || s.folded === key)
+      return []
+    return carriesToken(s.folded, key) && !carriesToken(s.folded, key, 2)
+      ? [
+          {
+            carrier: { plane: c.plane, foldedKey: c.foldedKey, token: true as const },
+            folded: s.folded,
+          },
+        ]
+      : []
+  })
 }
 
 /**

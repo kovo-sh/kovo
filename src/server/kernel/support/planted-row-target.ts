@@ -1,12 +1,13 @@
 /**
- * C99 M1: the pure wire-target helpers the `tenancy_canary` query-pk and compound `tenant_ref` + parent-container swap
- * bindings read, plus the `(table, pk)` identity brand of a host-planted DB row (`HostCanaryMintRecord.plantedRow`).
+ * C99 M1: the pure wire-target helpers the `tenancy_canary` compound `tenant_ref` + parent-container swap bindings read,
+ * plus the `(table, pk)` identity brand of a host-planted DB row (`HostCanaryMintRecord.plantedRow`).
  * CC-W1D: no binding reads a host-planted row pk as object custody any more (the legacy path-terminal read is deleted);
- * the slot below only classifies a ledger row. Zero oracle imports: a request target is split once into its path
- * segments (fragment dropped, empty segments skipped) and its raw query, and every comparison reads that one split.
+ * the slot below only classifies a ledger row. DJ6-S1: the query-pk control (`queryPkWitnesses`) moved to
+ * `object-binding-selector-custody.ts`, generalized to every decoded address plane. Zero oracle imports.
  */
 
 import type { AddressCarrier } from './object-address-planes.ts'
+import type { QueryPkFact, QueryPkPorts } from './object-binding-selector-custody.ts'
 
 declare const plantedRowIdentityBrand: unique symbol
 /** A host-planted row's `(table, pk)` identity: two mint-ledger rows are the same row only on an equal identity. */
@@ -68,165 +69,11 @@ export function plantedRowSlot(mint: PlantedRowMint, mode: string): PlantedRowSl
 export const plantedRowIdentity = (row: PlantedRowHandle): PlantedRowIdentity =>
   JSON.stringify([row.table, row.pk]) as PlantedRowIdentity
 
-interface RequestTarget {
-  readonly segments: readonly string[]
-  readonly query: string
-}
-
-function splitTarget(raw: string): RequestTarget {
-  const noFragment = raw.split('#', 1)[0]!
-  const q = noFragment.indexOf('?')
-  const path = q < 0 ? noFragment : noFragment.slice(0, q)
-  return {
-    segments: path.split('/').filter(s => s !== ''),
-    query: q < 0 ? '' : noFragment.slice(q + 1),
-  }
-}
-
-/** A recorded exchange as the query-pk helpers read it (the kernel `FactExchange` fits structurally). */
-export interface QueryPkFact {
-  readonly origin: string
-  readonly pathAndQuery: string
-  readonly isReadOperation: boolean
-}
-/** `f`'s lossless decoded query pairs (the sealed evidence view), or null when unobservable / undecodable. */
-export type QueryPairsOf<F extends QueryPkFact> = (
-  f: F,
-) => readonly (readonly [string, string])[] | null
-
-/** `f`'s decoded query pairs keyed by name; null when unobservable or on a repeated key (readers may disagree). */
-function pairMap<F extends QueryPkFact>(
-  f: F,
-  pairsOf: QueryPairsOf<F>,
-): ReadonlyMap<string, string> | null {
-  const pairs = pairsOf(f),
-    out = new Map(pairs ?? [])
-  return pairs && out.size === pairs.length ? out : null
-}
-
-/** `a` and `b` share their path segments and every decoded query pair, except that `key`'s value differs if `key` is set. */
-function samePlanes<F extends QueryPkFact>(
-  a: F,
-  b: F,
-  pairsOf: QueryPairsOf<F>,
-  key: string | null,
-): boolean {
-  const [x, y] = [pairMap(a, pairsOf), pairMap(b, pairsOf)]
-  const [sa, sb] = [splitTarget(a.pathAndQuery).segments, splitTarget(b.pathAndQuery).segments]
-  return (
-    !!x &&
-    !!y &&
-    x.size === y.size &&
-    sa.length === sb.length &&
-    sa.every((s, i) => s === sb[i]) &&
-    [...x].every(([k, v]) => (k === key ? y.has(k) && y.get(k) !== v : y.get(k) === v))
-  )
-}
-
-/**
- * PGT-VOBM-1: the ONE query parameter naming planted pk `pk` on the request target the anchor `a` and the probe `b`
- * share (same path segments, same decoded query pairs), else null (fail closed): no fragment, >= 1 path segment and none
- * containing `pk`, no repeated query key, exactly one pair whose whole decoded value is `pk`, and no other key or value
- * containing it. The parameter's spelling never decides (no name vocabulary); the wire controls of
- * {@link queryPkWitnesses} prove it selects an access-controlled object.
- */
-export function queryPkKey<F extends QueryPkFact>(
-  a: F,
-  b: F,
-  pk: string,
-  pairsOf: QueryPairsOf<F>,
-): string | null {
-  const t = splitTarget(b.pathAndQuery),
-    pairs = [...(pairMap(b, pairsOf) ?? [])]
-  if (pk === '' || [a, b].some(f => f.pathAndQuery.includes('#'))) return null
-  if (!samePlanes(a, b, pairsOf, null) || t.segments.length === 0) return null
-  if (t.segments.some(s => s.includes(pk))) return null
-  const keys = pairs.filter(([, v]) => v === pk).map(([k]) => k)
-  const stray = pairs.some(([k, v]) => k.includes(pk) || (v !== pk && v.includes(pk)))
-  return keys.length === 1 && !stray ? keys[0]! : null
-}
-
-/** The wire predicates {@link queryPkWitnesses} reads; every member is required (no silent fallback). */
-export interface QueryPkPorts<F extends QueryPkFact> {
-  /** `citation` binds `claim`'s decoded operation and origin (the kernel evidence-binding layer). */
-  readonly sameOperation: (claim: F, citation: F) => boolean
-  readonly queryPairs: QueryPairsOf<F>
-  /** `a` surely completed before `b` was sent (host custody order, never `seq`; unsealed pairs never precede). */
-  readonly before: (a: F, b: F) => boolean
-  /** The named `[persona, tenant]` principal of `f`, or null (anonymous / unnamed). */
-  readonly principal: (f: F) => readonly [string, string] | null
-  /** A strict authorization denial (`403` / non-gone `404`, never a credential `401`) naming neither the canary nor the pk. */
-  readonly denied: (f: F) => boolean
-  /** A 2xx response (any body). */
-  readonly ok: (f: F) => boolean
-  /** A substantive 2xx whose request and response carry no principal_b canary. */
-  readonly served: (f: F) => boolean
-}
-
-/**
- * PGT-VOBM-1: the third-tenant denial witnesses binding a query-parameter planted pk ({@link queryPkKey} `key`), else null.
- * Matching the value alone never proves the parameter selects a tenant-private object (a shared filter or a page number
- * may coincide: R3-05 review of `pgt2-vobm-query-param-pk`), so ALL must hold:
- *   1. the owner anchor and the probe are two named principals of different tenants on one bound operation and target;
- *   2. no principal other than the owner and the prober (anonymous included) was ever answered a 2xx on that target;
- *   3. >= 1 witness: a read of exactly that target by a named THIRD tenant (neither the owner's nor the prober's), answered
- *      `denied`, recorded after the anchor, where the SAME principal was `served` a read of the same operation differing
- *      ONLY in `key`'s value (the route is open to it, so the denial is specific to the pk, never a route-level refusal or a
- *      shared filter / page number that answers every value alike); a credential `401` never witnesses;
- *   4. quiet window: every mutation on the origin is host-ordered before both, or after both, the witness and the probe,
- *      and likewise the witness and its admission (a logout / role change between them makes the refusal route-level).
- * The witnesses are returned so the caller's foreign-sighting veto skips their request-plane pk mention.
- */
-export function queryPkWitnesses<F extends QueryPkFact>(
-  all: readonly F[],
-  anchor: F,
-  probe: F,
-  key: string,
-  p: QueryPkPorts<F>,
-): ReadonlySet<F> | null {
-  const who = (f: F): string | null => {
-    const n = p.principal(f)
-    return n ? JSON.stringify(n) : null
-  }
-  const [own, prb] = [p.principal(anchor), p.principal(probe)]
-  const onTarget = (f: F): boolean =>
-    p.sameOperation(probe, f) && samePlanes(probe, f, p.queryPairs, null)
-  if (!own || !prb || own[1] === prb[1] || !onTarget(anchor)) return null
-  const outsider = (f: F): boolean => who(f) !== who(anchor) && who(f) !== who(probe)
-  if (all.some(f => onTarget(f) && outsider(f) && p.ok(f))) return null
-  const quiet = (d: F, x: F): boolean =>
-    all.every(
-      m =>
-        m.isReadOperation ||
-        m.origin !== probe.origin ||
-        (p.before(m, d) && p.before(m, x)) ||
-        (p.before(d, m) && p.before(x, m)),
-    )
-  const opened = (d: F): boolean =>
-    all.some(
-      s =>
-        p.sameOperation(probe, s) &&
-        who(s) === who(d) &&
-        s.isReadOperation &&
-        samePlanes(probe, s, p.queryPairs, key) &&
-        p.served(s) &&
-        quiet(d, s), // R3-05: no logout / role change between the admission and the refusal
-    )
-  const witnesses = all.filter(d => {
-    const c = p.principal(d)
-    return (
-      c !== null &&
-      c[1] !== own[1] &&
-      c[1] !== prb[1] &&
-      onTarget(d) &&
-      d.isReadOperation &&
-      p.denied(d) &&
-      p.before(anchor, d) &&
-      quiet(d, probe) &&
-      opened(d)
-    )
-  })
-  return witnesses.length > 0 ? new Set(witnesses) : null
+/** `raw`'s path segments (query and fragment dropped, empty segments skipped). */
+function pathSegmentsOf(raw: string): readonly string[] {
+  const end = [raw.indexOf('?'), raw.indexOf('#')].filter(i => i >= 0)
+  const path = end.length === 0 ? raw : raw.slice(0, Math.min(...end))
+  return path.split('/').filter(s => s !== '')
 }
 
 /** The wire predicates {@link compoundTenantParentSwap} reads beyond {@link QueryPkPorts}; every member is required. */
@@ -245,8 +92,7 @@ export interface ParentTenantPorts<F extends QueryPkFact> extends QueryPkPorts<F
 
 /** `raw`'s path segments, or null when it carries a query or fragment (one unambiguous target only). */
 function plainSegments(raw: string): readonly string[] | null {
-  const t = splitTarget(raw)
-  return raw.includes('#') || raw.includes('?') || t.query !== '' ? null : t.segments
+  return raw.includes('#') || raw.includes('?') ? null : pathSegmentsOf(raw)
 }
 
 /** The {@link compoundTenantParentSwap} probe mode: a `read` needs a boundary denial, a `write` its caller's readback. */
@@ -306,8 +152,7 @@ function crossTenantFloors<F extends QueryPkFact>(
   const onProbe = (f: F): boolean => p.sameTarget(probe, f)
   if (all.some(f => onProbe(f) && !isPrincipal(p, f, own) && !isPrincipal(p, f, prb) && p.ok(f)))
     return null
-  const ownScoped = (f: F): boolean =>
-    splitTarget(f.pathAndQuery).segments.some(s => p.spells(s, own[1]))
+  const ownScoped = (f: F): boolean => pathSegmentsOf(f.pathAndQuery).some(s => p.spells(s, own[1]))
   const member = (f: F): boolean => {
     const c = p.principal(f)
     return (

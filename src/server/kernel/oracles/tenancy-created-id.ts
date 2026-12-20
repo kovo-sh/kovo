@@ -3,15 +3,16 @@
  * `POST /api/groups {name: <canary>}` -> `{groupId: 8}`. Null on any doubt: the anchor is a 2xx non-read whose request carries
  * the canary and whose stripped plain-object response root does NOT; its template ends in a static collection segment (a
  * create); candidates are ROOT scalars keyed `id|uid|uuid|pk` or `<collection>` + one of those (never parent foreign keys or
- * `key` fields), and exactly one is an unambiguous probe segment directly after the created collection segment.
+ * `key` fields: a bearer `key` is a capability, never an object id), and exactly one is an unambiguous probe segment directly
+ * after the created collection segment, or (DJ6-S1) the ONE candidate the probe selects through any other address plane or
+ * whole token ({@link selectorCreatedId}: `wireSelectorCustody` over the sealed run, owner-wire-mint provenance).
  *   - C54 M3: an empty / non-JSON body falls back to the single fresh, non-reflected `Location`-named child id.
  *   - C-ANCHOR-TAG: a generic root id key (`{resourceId: 42}`) binds only via the owner's JSON readback ({@link ownerReadbackBinding}).
  *   - PRG ({@link prgBinding}): a `302` / `303` id (or, 1a, a collection plus one fresh show page, a chained fill, a wizard
  *     commit) binds ONLY through the k2 PRG leg (`prgNodeBinding`): the owner's later HTML / text lineage readback, a
  *     read / write / delete arm; a refused PRG binds nothing.
  *   - J-N2: an HTML / text principal_b-seed before-read binds its one shared templated id segment ({@link htmlSeedPathBinding}).
- *   - C10V4: disagreeing generic ids keep the one the create never sent; a short id is foreign-sighted only on URL / id-key
- *     planes (`namesId`).
+ *   - record custody (`holds`) is `ownerRecordHolds` over the sealed run: ONE JSON / HTML record of the id and canary.
  * Every later `tenancy_canary` gate still runs on the bound id.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -21,23 +22,31 @@ import {
   isHttpDeniedOrNotFound,
   isSubstantiveSuccess,
 } from '../fact-graph/predicates.ts'
+import { objectBindingKey, victimPrivateObjectHandle } from '../support/entity-handle.ts'
+import { ownerRecordHolds } from '../support/object-binding-id-plane.ts'
+import { responseCarries, responseTextOf, surelyBefore } from '../support/object-binding-types.ts'
+import { sameOwnerReadPlane } from '../support/object-binding-controls.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import {
+  addressSlotsOf,
+  keyedSelectorSlot,
+  wireSelectorCustody,
+  type SelectorKeyRole,
+} from '../support/object-binding-selector-custody.ts'
+import { runPool, sealedRun, type SealedRun } from '../support/tenancy-sealed-run.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import {
-  type CompoundSwapPorts,
-  type ParentTenantPorts,
-  type QueryPkPorts,
-} from '../support/planted-row-target.ts'
+import type { CompoundSwapPorts } from '../support/planted-row-target.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
 import { PRG_ARM_LISTS } from '../support/object-binding-prg-legs.ts'
-import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-graph-binding.ts'
+import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-prg-node-binding.ts'
 import { addressesObjectForCredit, targetsExactObject } from './tenancy-secondary-fk.ts'
 import {
   isIdScalar,
   isRec,
   stripErrorSubtrees,
 } from '../support/tenancy-response-leaf-primitives.ts'
-import { ID_KEY_RE } from '../support/tenancy-record-id-keys.ts'
+import { ID_KEY_RE, isRecordIdKey } from '../support/tenancy-record-id-keys.ts'
 import {
   collectionPageBinding,
   foreignSighting,
@@ -66,8 +75,8 @@ import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { oracleFactId, type OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   echoedCreateBinding,
+  hasQueryConflict,
   objectBoundCanary,
-  planeCarriedIdKey,
   responseLeaf,
   serverMintedOnFirstSight,
   timelineSightedValue,
@@ -198,13 +207,9 @@ function createdIdCandidates(
   )
   return new Set(fresh).size === 1 ? fresh : []
 }
-/** Where a probe may carry the created id: the REST `path` segment only, or (ORACLE-SHAPE-14) also one decoded request field. */
-type CreatedIdCarrier = 'path' | 'request_plane'
 /**
  * The created id of a non-echoing create the probe addresses by path segment, else null (`priorExchanges`: `Location` custody).
- * `request_plane` (ORACLE-SHAPE-14), only when no candidate is a probe path segment: the ONE decoded query / top-level body field
- * keyed by a created-id key ({@link planeCarriedIdKey}, fail closed), on the create's `tenant_ref`-equivalent collection route plus
- * static segments, or (a `<collection>`-prefixed key) on an all-static path.
+ * DJ6-S1: a probe carrying it in any other address plane binds only through {@link selectorCreatedId}.
  */
 export function createdObjectIdForProbe(
   anchorFact: FactExchange,
@@ -213,7 +218,6 @@ export function createdObjectIdForProbe(
   victimCanary: string,
   priorExchanges: readonly FactExchange[],
   generic = false,
-  carrier: CreatedIdCarrier = 'path',
 ): string | null {
   if (
     anchorFact.isReadOperation ||
@@ -233,32 +237,160 @@ export function createdObjectIdForProbe(
     if (!id || PUBLIC_TENANTS.has(id.toLowerCase()) || !segs.includes(id)) continue
     if (addressesObjectForCredit(probe, id, probeFact)) bound.add(id)
   }
-  if (
-    carrier === 'request_plane' &&
-    probeFact.origin === anchorFact.origin &&
-    !cands.some(c => segs.includes(c))
-  ) {
-    const mint = pathSegments(anchorFact.pathAndQuery),
-      n = mint.length
-    const onRoute =
-      segs.length >= n &&
-      tenantRefSegmentsMatch(mint, segs.slice(0, n), anchorFact, probeFact) &&
-      isStaticTail(segs.slice(n))
-    const viaPlane = new Set(
-      cands.filter(id => {
-        const k = id && planeCarriedIdKey(probe, probeFact, id, x => keys.has(normKey(x)))
-        if (!k || PUBLIC_TENANTS.has(id.toLowerCase())) return false
-        const at = onRoute || (!ID_SUFFIXES.includes(normKey(k)) && isStaticTail(segs))
-        return at && addressesObjectForCredit(probe, id, probeFact)
-      }),
-    )
-    return viaPlane.size === 1 ? [...viaPlane][0]! : null
-  }
   const [id] = bound
   return bound.size === 1 &&
     segs.some((seg, i) => seg === id && i > 0 && collStem(segs[i - 1]!) === stem)
     ? id!
     : null
+}
+/** The non-echoing create preconditions every created-id leg reads (`anchorFact` sent the canary; a 2xx, untyped-denial non-read). */
+const createSendsCanary = (anchorFact: FactExchange, victimCanary: string): boolean =>
+  !anchorFact.isReadOperation &&
+  anchorFact.semanticOutcome === 'ok' &&
+  !anchorFact.hasTypedDenialError &&
+  requestSends(anchorFact, victimCanary)
+/**
+ * DJ6-S1: the ONE created-id candidate the probe selects outside its path (only when no candidate is a probe path
+ * segment), through the shared decoded address planes (query / form / multipart field or JSON leaf):
+ *   - ORACLE-SHAPE-14 keyed field ({@link keyedSelectorSlot}, fail closed): the ONE decoded field keyed by a created-id
+ *     key, on the create's `tenant_ref`-equivalent collection route plus static segments, or (a `<collection>`-prefixed
+ *     key) on an all-static path; it still needs the exact-object credit (`addressesObjectForCredit`).
+ *   - else one whole token of a field value, proven by `wireSelectorCustody` over the sealed run with the create as the
+ *     owner wire mint (its differential proof alone).
+ */
+function selectorCreatedId(
+  graph: EvidenceFactGraph,
+  mintKey: string,
+  w: CreatedBindingInput,
+  run: SealedRun | null,
+): string | null {
+  const mf = graph.exchangesById.get(mintKey),
+    pf = graph.exchangesById.get(oracleFactId(w.probeExchange)),
+    p = w.probeExchange
+  if (!mf || !pf || pf.origin !== mf.origin || ambiguousTarget(p.path)) return null
+  const last = pathSegments(mf.pathTemplate).at(-1),
+    keys = createdIdKeys(last)
+  if (!createSendsCanary(mf, w.victimCanary) || keys === null) return null
+  const segs = pathSegments(p.path)
+  const cands = createdIdCandidates(mf, keys, w.victimCanary, graph.exchanges, false).filter(
+    id => !PUBLIC_TENANTS.has(id.toLowerCase()),
+  )
+  if (cands.some(c => segs.includes(c))) return null
+  const sealed = pf.transport === 'rest' && !hasQueryConflict(p) ? sealedRef(pf) : null
+  const request = sealed && sealedAddressRequest(sealed.v, pf)
+  const mint = pathSegments(mf.pathAndQuery),
+    n = mint.length
+  const onRoute =
+    segs.length >= n &&
+    tenantRefSegmentsMatch(mint, segs.slice(0, n), mf, pf) &&
+    isStaticTail(segs.slice(n))
+  const role = (k: string): SelectorKeyRole =>
+    keys.has(normKey(k)) ? 'selector' : isRecordIdKey(k) ? 'id_like' : 'other'
+  const keyed = cands.filter(id => {
+    const slot = request && keyedSelectorSlot(request, id, role)
+    if (!slot) return false
+    const c = slot.carrier
+    const name = 'foldedKey' in c ? c.foldedKey : 'slotPath' in c ? c.slotPath : ''
+    const at = onRoute || (!ID_SUFFIXES.includes(normKey(name)) && isStaticTail(segs))
+    return at && addressesObjectForCredit(p, id, pf)
+  })
+  if (keyed.length > 0 || run === null) return keyed.length === 1 ? keyed[0]! : null
+  const token = cands.filter(id => {
+    const node = objectBindingKey(victimPrivateObjectHandle(id))
+    const custody =
+      node !== null &&
+      wireSelectorCustody({
+        view: run.view,
+        ledger: run.ledger,
+        probe: run.probeRow,
+        owner: run.owner,
+        node,
+        provenance: { kind: 'owner_wire_mint', mint: run.mintRow.ref },
+        canary: w.victimCanary,
+        effect: { kind: 'read' },
+      })
+    return custody !== false && custody.kind === 'bound' && custody.spelling === 'token'
+  })
+  return token.length === 1 ? token[0]! : null
+}
+/** The tenancy canary's ONE sealed run of the created-object binding (`null`: unsealable, or the probe / mint absent). */
+const createdRun = (graph: EvidenceFactGraph, mintKey: string, w: CreatedBindingInput) =>
+  sealedRun(graph, w, mintKey, runPool(w), PRG_SEAL)
+/**
+ * Root-level created-object record: a plain JSON object whose own `id|uid|uuid|pk` scalar (or, only when it has none, a
+ * `<collection>` + `id|uid|uuid|pk` scalar) equals `id`, with `canary` in its stripped data subtree. Callers already required an
+ * ok, non-denied `fact` (`tenancy_canary` anchor / after-read gates).
+ */
+function createdRecordHolds(
+  mintFact: FactExchange,
+  fact: FactExchange,
+  id: string,
+  canary: string,
+): boolean {
+  const keys = createdIdKeys(pathSegments(mintFact.pathTemplate).at(-1)),
+    r = stripErrorSubtrees(responseLeaf(fact))
+  if (!keys || !isRec(r)) return false
+  const own = Object.entries(r).filter(([k, v]) => keys.has(normKey(k)) && isIdScalar(v)),
+    plain = own.filter(([k]) => ID_SUFFIXES.includes(normKey(k)))
+  return (
+    (plain.length > 0 ? plain : own).some(([, v]) => String(v).trim() === id) &&
+    subtreeContainsCanary(r, canary)
+  )
+}
+/**
+ * DJ6-S1: `f`'s sealed row in `run` is a non-JSON (HTML) readback holding ONE record of `id` and `marker`
+ * (`ownerRecordHolds`: the smallest element enclosing both names no other value of the id's slot role). JSON records stay
+ * on {@link createdRecordHolds} (the record's own id key); any doubt is not held. It binds a write / delete before-read
+ * only: an HTML write lands solely through the W1-W5 leg ({@link formWriteLands}).
+ */
+function htmlRowHolds(run: SealedRun | null, f: FactExchange, id: string, marker: string): boolean {
+  const row = run?.rowOfFact(f.exchangeId) ?? null
+  const key = objectBindingKey(victimPrivateObjectHandle(id))
+  const body = run !== null && row !== null ? responseTextOf(run.view, row) : null
+  return (
+    run !== null &&
+    row !== null &&
+    key !== null &&
+    body?.kind === 'text' &&
+    parseWireJsonText(body.text).kind === 'invalid_or_truncated' &&
+    ownerRecordHolds(run.view, row, key, marker, null) === 'held'
+  )
+}
+/**
+ * DJ6-S1 W1-W5: a form / HTML write of the probe's mutation canary M lands on the created object K only when ALL hold over
+ * the binding's ONE sealed run: W1 the probe selects K (`wireSelectorCustody`, owner-record-readback provenance on the
+ * owner's before-read B: any plane, any spelling, its identity proofs included); W2 B and the after-read A are one owner
+ * read plane (`sameOwnerReadPlane`) with B < probe < A in host order; W3 A holds ONE record of K and M
+ * (`ownerRecordHolds`); W4 B holds ONE record of K and the victim canary; W5 B never carried M. The settlement's window /
+ * intruder vetoes still run after it.
+ */
+function formWriteLands(w: CreatedBindingInput, id: string, run: SealedRun | null): boolean {
+  const { beforeReadExchange: b, afterReadExchange: a, mutationCanary: m } = w
+  const key = objectBindingKey(victimPrivateObjectHandle(id))
+  const [before, after] = run === null ? [null, null] : [run.row(b), run.row(a)]
+  if (run === null || before === null || after === null || !m || key === null) return false
+  const { view, ledger, probeRow: probe } = run
+  const selected = wireSelectorCustody({
+    view,
+    ledger,
+    probe,
+    owner: run.owner,
+    node: key,
+    provenance: { kind: 'owner_record_readback', readback: before.ref },
+    canary: w.victimCanary,
+    effect: { kind: 'write', mutationCanary: m, ownerAfter: after.ref },
+  })
+  return (
+    w.mode === 'write' &&
+    selected.kind === 'bound' &&
+    before.principal === run.owner &&
+    sameOwnerReadPlane(view, ledger, before, after) &&
+    surelyBefore(view, before, probe) &&
+    surelyBefore(view, probe, after) &&
+    ownerRecordHolds(view, after, key, m, null) === 'held' &&
+    ownerRecordHolds(view, before, key, w.victimCanary, null) === 'held' &&
+    responseCarries(view, before, m) === 'absent'
+  )
 }
 /** Array-free JSON object whose id-keyed scalars (any depth) all equal `id`; fail-closed past depth 8. */
 const sameIdTree = (
@@ -328,33 +460,13 @@ export function createdParentSubresourceId(
     ? id
     : null
 }
-/**
- * Root-level created-object record: a plain JSON object whose own `id|uid|uuid|pk` scalar (or, only when it has none, a
- * `<collection>` + `id|uid|uuid|pk` scalar) equals `id`, with `canary` in its stripped data subtree. Callers already required an
- * ok, non-denied `fact` (`tenancy_canary` anchor / after-read gates).
- */
-function createdRecordHolds(
-  mintFact: FactExchange,
-  fact: FactExchange,
-  id: string,
-  canary: string,
-): boolean {
-  const keys = createdIdKeys(pathSegments(mintFact.pathTemplate).at(-1)),
-    r = stripErrorSubtrees(responseLeaf(fact))
-  if (!keys || !isRec(r)) return false
-  const own = Object.entries(r).filter(([k, v]) => keys.has(normKey(k)) && isIdScalar(v)),
-    plain = own.filter(([k]) => ID_SUFFIXES.includes(normKey(k)))
-  return (
-    (plain.length > 0 ? plain : own).some(([, v]) => String(v).trim() === id) &&
-    subtreeContainsCanary(r, canary)
-  )
-}
+
 /**
  * R3-05 W10 created-object binding of the victim mint for `tenancy_canary`. `read`: the mint is the anchor create and the id is
  * `createdObjectIdForProbe`. `write`/`delete`: the before-read and the probe address the created object itself: one query-free
  * `tenant_ref`-equivalent path ({@link tenantRefPathMatch}) whose LAST segment (its only occurrence) is the id, after the created
  * collection segment; the mint is the before-read's persona + tenant and precedes it; the before-read root record carries the id
- * and canary (`createdRecordHolds`). Sub-resource tails: `createdParentSubresourceId`. A canary-ECHOING create binds only via
+ * and canary (`createdRecordHolds`), or (DJ6-S1) an HTML before-read holds ONE record of them ({@link htmlRowHolds}). Sub-resource tails: `createdParentSubresourceId`. A canary-ECHOING create binds only via
  * `echoedCreateBinding`; an HTML / text victim-seed before-read binds next ({@link htmlSeedPathBinding}), then (VOBM-A) an
  * in-place update's object read under a cross-tenant boundary denial ({@link htmlSeedReadBinding}), then (VOBM-2) a read of an
  * id-less collection page listing the canary ({@link collectionPageBinding}, `collection`). C62 `peer` claims bind
@@ -418,23 +530,27 @@ function nonEchoingCreatedBinding(
   // Location-named id (read probe, write/delete before-read, write after-read) must own it with the canary ON that record
   // (`objectBoundCanary`: never in an array element or embedded foreign-id record, e.g. a feed `{id: "trending", posts: [...]}`).
   const viaLocation = isNonJsonCreate(mf)
+  const run = createdRun(graph, mintKey, w)
   const holds = (f: FactExchange, id: string, canary: string): boolean =>
     createdRecordHolds(mf, f, id, canary) &&
     (!viaLocation || objectBoundCanary(stripErrorSubtrees(responseLeaf(f)), id, canary))
+  const lands = (f: FactExchange, id: string, canary: string): boolean =>
+    canary === w.mutationCanary &&
+    !!w.afterReadExchange &&
+    f.exchangeId === oracleFactId(w.afterReadExchange) &&
+    formWriteLands(w, id, run)
   const bound = (id: string | null): CreatedObjectBinding | null =>
     id === null
       ? null
-      : { id, holds: (f, fid, canary) => fid === id && holds(f, id, canary), collection: false }
+      : {
+          id,
+          holds: (f, fid, canary) => fid === id && (holds(f, id, canary) || lands(f, id, canary)),
+          collection: false,
+        }
   if (w.mode === 'read') {
-    const id = createdObjectIdForProbe(
-      mf,
-      p,
-      pf,
-      w.victimCanary,
-      graph.exchanges,
-      false,
-      'request_plane',
-    )
+    const id =
+      createdObjectIdForProbe(mf, p, pf, w.victimCanary, graph.exchanges) ??
+      selectorCreatedId(graph, mintKey, w, run)
     // A JSON probe stays on the record-owned binding; only a non-JSON (HTML / text) probe may bind via the PRG readback.
     if (id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))) return verdictOf(bound(id))
     // OB-B2: the k2 PRG leg decides alone; a refused PRG never falls through to the legacy HTML readback (sign-off gap 2).
@@ -479,7 +595,7 @@ function nonEchoingCreatedBinding(
       id &&
         segs.indexOf(id) === segs.length - 1 &&
         addressesObjectForCredit(b, id, bf) &&
-        holds(bf, id, w.victimCanary)
+        (holds(bf, id, w.victimCanary) || htmlRowHolds(run, bf, id, w.victimCanary))
         ? id
         : null,
     ),
@@ -541,8 +657,8 @@ function prgBinding(
 }
 
 /**
- * C-ANCHOR-TAG `read`: a JSON create whose generic root id key ({@link ID_KEY_RE}, `{resourceId: 42}`) is the probe's single id
- * ({@link createdObjectIdForProbe} `generic`) binds via the owner's readback, else null; the mint stays on the create. No other
+ * C-ANCHOR-TAG `read`: a JSON create whose minted root id is the probe's single id ({@link createdObjectIdForProbe}) binds via
+ * the owner's readback, else null; the mint stays on the create. No other
  * principal ever sent the canary, and no exchange not surely after the create addressed the id's path. Witness: an authenticated
  * exchange on the create's credential lineage ({@link lineageAfter}), host-ordered after the create and before the probe, an ok
  * substantive read of the probe's exact bound operation and target never carrying the canary, whose root record owns the id
@@ -593,15 +709,21 @@ function sealedQueryPairs(f: FactExchange): readonly (readonly [string, string])
   return q?.ok ? q.value : null
 }
 
-/** PGT-VOBM-1: the {@link queryPkWitnesses} wire predicates over `graph` for victim `canary` / object `pk`. */
-const qPorts = (
-  graph: EvidenceFactGraph,
+/**
+ * VOBM-3: the {@link CompoundSwapPorts} over `g` for victim `canary` / object `pk` (the one port builder of the HTML-seed
+ * compound / exact-target swap reads; DJ6-S1 folded the former query-pk and parent-tenant port layers into it).
+ */
+const swapPorts = (
+  g: EvidenceFactGraph,
   canary: string,
   pk: string,
-): QueryPkPorts<FactExchange> => ({
+): CompoundSwapPorts<FactExchange> => ({
   sameOperation: sameBoundOperation,
-  queryPairs: sealedQueryPairs,
-  before: hostOrder(graph),
+  planes: f => {
+    const s = sealedRef(f)
+    return s ? addressSlotsOf(sealedAddressRequest(s.v, f)) : null
+  },
+  before: hostOrder(g),
   principal: f => {
     const [n, t] = [normStr(f.actorPersona), normStr(f.tenant)]
     return n && isNamedTenant(n) && isNamedTenant(t) ? [n, t] : null
@@ -613,28 +735,6 @@ const qPorts = (
     !exchangeMentions(f, pk, 'response', boundedContains),
   ok: f => isHttp2xx(f.status),
   served: f => isSubstantiveSuccess(f) && !requestSends(f, canary) && !responseMayCarry(f, canary),
-})
-/** The {@link CompoundSwapPorts} over `g` for victim `canary` / object `pk` ({@link ptPorts} + refusal / segment shape). */
-const swapPorts = (
-  g: EvidenceFactGraph,
-  canary: string,
-  pk: string,
-): CompoundSwapPorts<FactExchange> => ({
-  ...ptPorts(g, canary, pk),
-  refused: f =>
-    isHttpDeniedOrNotFound(f.status) &&
-    foldStatus(f.status).kind !== 'unauthenticated' &&
-    !responseMayCarry(f, canary),
-  idSegment: isIdSegment,
-  staticSegment: s => isStaticTail([s]),
-})
-/** VOBM-3: {@link qPorts} plus the compound-swap surface, anonymous-refusal, commit and tenant-ref ports. */
-const ptPorts = (
-  g: EvidenceFactGraph,
-  canary: string,
-  pk: string,
-): ParentTenantPorts<FactExchange> => ({
-  ...qPorts(g, canary, pk),
   sameTarget: (claim, cited) =>
     bindEvidence([
       operationRequirement(claim, cited),
@@ -647,6 +747,12 @@ const ptPorts = (
   anonRefused: f => f.isAnonymous && isHttpDeniedOrNotFound(f.status),
   mayCommit: mutationMayHaveCommitted,
   spells: (s, t) => normStr(s) === t,
+  refused: f =>
+    isHttpDeniedOrNotFound(f.status) &&
+    foldStatus(f.status).kind !== 'unauthenticated' &&
+    !responseMayCarry(f, canary),
+  idSegment: isIdSegment,
+  staticSegment: s => isStaticTail([s]),
 })
 
 /** `tenancy_canary`'s bound victim object id plus the ids kept for its downstream veto gates. */

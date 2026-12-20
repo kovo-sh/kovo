@@ -39,11 +39,12 @@ import {
   responseUriSlot,
   type AddressRequest,
 } from '../src/server/kernel/support/object-address-planes.ts'
+import { plantedRowSlot } from '../src/server/kernel/support/planted-row-target.ts'
 import {
-  plantedRowSlot,
-  queryPkKey,
+  addressSlotsOf,
+  selectorKey,
   type QueryPkFact,
-} from '../src/server/kernel/support/planted-row-target.ts'
+} from '../src/server/kernel/support/object-binding-selector-custody.ts'
 import { parseQueryFilterTerm } from '../src/server/protocol/query-filter-term.ts'
 
 const getReq = (target: string, method = 'GET'): AddressRequest => ({
@@ -131,13 +132,21 @@ test('PGT-VOBM-1 query pk never binds a pk inside a filter term; the whole-value
     pathAndQuery,
     isReadOperation: true,
   })
-  const pairs = (f: QueryPkFact) => [
-    ...new URLSearchParams(f.pathAndQuery.split('?')[1] ?? '').entries(),
-  ]
+  const planes = (f: QueryPkFact) =>
+    addressSlotsOf({
+      method: 'GET',
+      target: f.pathAndQuery,
+      headers: foldRequestHeaders({}),
+      attestedAuthHeaders: [],
+      body: null,
+    })
   const term = fact('/items/search?filter=record:7319')
-  assert.equal(queryPkKey(term, term, '7319', pairs), null)
+  assert.equal(selectorKey(term, term, '7319', planes), null)
   const whole = fact('/items/search?record=7319')
-  assert.equal(queryPkKey(whole, whole, '7319', pairs), 'record')
+  assert.equal(
+    selectorKey(whole, whole, '7319', planes),
+    JSON.stringify({ plane: 'query', foldedKey: 'record' }),
+  )
 })
 
 test('HTML attribute plane: quoted, unquoted and valueless attributes in order; ambiguous shapes are undecidable', () => {

@@ -57,7 +57,7 @@ import {
   copyDerives,
   idPlaneCustody,
   parentReadDenied,
-  plantedRowColumns,
+  ownerRecordHolds,
   revealedContainer,
 } from './object-binding-id-plane.ts'
 import {
@@ -134,7 +134,7 @@ function nodeOf(
       return rejected('victim_object_binding_missing', 'planted row has no owner-read primary key')
     if (c.effect.kind !== 'read')
       return rejected('victim_object_binding_missing', 'a planted row binds read effects only')
-    if (!plantedRowColumns(c.view, readback, origin.row, c.canary))
+    if (ownerRecordHolds(c.view, readback, key, c.canary, origin.row) !== 'held')
       return rejected(
         'victim_object_binding_missing',
         'the owner readback does not hold the planted row through its pk / marker column custody',
