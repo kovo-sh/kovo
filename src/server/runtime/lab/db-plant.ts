@@ -29,7 +29,12 @@
  *     returned, quoted per engine, so no caller string is ever spliced into SQL text.
  */
 import { dialectOf } from './db-plant-dialects.ts'
-import { columnRefusal, insertOwnedBatch, mintCanary } from './db-plant-insert.ts'
+import {
+  canaryFormatOf,
+  columnRefusal,
+  insertOwnedBatch,
+  mintFormattedCanary,
+} from './db-plant-insert.ts'
 import {
   DbPlantProtocolError,
   existingRoots,
@@ -581,7 +586,9 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     if ((await readback(cell, signal)).kind !== 'value') return refuse('row_absent')
     const scoped = await scopeRefusal(graph, cell, scope, signal)
     if (scoped !== null) return refuse(scoped)
-    const plaintext = mintCanary()
+    const format = canaryFormatOf(graph.tables.get(cell.table)!.columns.get(cell.column)!)
+    if (format === null) return refuse('column_too_short')
+    const plaintext = mintFormattedCanary(format)
     const pk = singlePk(graph, cell.table)!
     await write(
       [
