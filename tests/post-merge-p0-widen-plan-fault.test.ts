@@ -78,7 +78,11 @@ function run(opts: {
   git(repo, 'commit', '-q', '-m', 'base')
   for (const s of opts.branches) git(repo, 'branch', `agents/${s.replace('<id>', id)}`)
   const promptFile = join(dir, `${id}.prompt.md`)
-  if (opts.fault !== 'prompt-file') writeFileSync(promptFile, '# Fix synthetic post-merge finding\n\nKeep the change in the lease.\n')
+  if (opts.fault !== 'prompt-file')
+    writeFileSync(
+      promptFile,
+      '# Fix synthetic post-merge finding\n\nKeep the change in the lease.\n',
+    )
   const dagFile = join(dir, `${id}.dag.json`)
   const node = {
     stream,

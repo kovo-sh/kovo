@@ -329,7 +329,8 @@ async function widenPlanFor(
     // The widened retry closes the same parent post-reviews as the first attempt (writeP0DagManifest).
     if (node.closesPostReviews !== undefined) {
       const problem = parentPostReviewsProblem(node.closesPostReviews)
-      if (problem) return { kind: 'ineligible', reason: `widen plan: ${dagPath}: ${problem}`, requested }
+      if (problem)
+        return { kind: 'ineligible', reason: `widen plan: ${dagPath}: ${problem}`, requested }
       closesPostReviews = node.closesPostReviews as string[]
     }
     plan = p0WidenLease(node.lease, request.paths, {
