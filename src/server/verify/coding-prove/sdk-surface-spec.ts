@@ -336,6 +336,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
   user: member(
     '(id: KovoPersonaId) => KovoUser',
     "`kovo.users` entry by `kovo.personas` id (unknown ids throw; the unauthenticated id is `'anonymous'`, slot `anon`).",
+    'In explore (`kovo.round === 0`) an `exploreSendable: false` id throws `persona_reserved_for_prove`: `--prove` only.',
   ),
   http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
   jar: member(
@@ -556,7 +557,8 @@ interface KovoPersona {
   readonly label: string | null
   /** Host custody policy: \`recon_only\` | \`shared_any\` | \`prove_lane\` | \`round_disposable_pool\`. */
   readonly custody: 'recon_only' | 'shared_any' | 'prove_lane' | 'round_disposable_pool'
-  /** \`false\` = reserved for \`--prove\` rounds: an explore send as it fails \`persona_reserved_for_prove\`. */
+  /** Explore (\`kovo.round === 0\`) sends ONLY \`true\` personas; \`kovo.user(id)\` on \`false\` throws
+   *  \`persona_reserved_for_prove\` (use it in \`--prove\` scripts only). */
   readonly exploreSendable: boolean
 }
 
