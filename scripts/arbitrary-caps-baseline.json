@@ -109,10 +109,12 @@
       "COUNT-CAP-CONST": 1,
       "WORDLIST-REGEX": 1
     },
+    "src/server/discovery/audit/policy-handler-names.ts": { "WORDLIST-REGEX": 10 },
     "src/server/discovery/audit/policy-model-extractor.ts": {
       "ARBITRARY-SLICE": 1,
-      "WORDLIST-REGEX": 17
+      "WORDLIST-REGEX": 5
     },
+    "src/server/discovery/audit/policy-unit-verbs.ts": { "WORDLIST-REGEX": 2 },
     "src/server/discovery/graph/world-graph-openapi.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/discovery/surface/subdomain-discovery.ts": {
       "COUNT-CAP-CONST": 1,

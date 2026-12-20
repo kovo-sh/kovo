@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/discovery/audit/policy-model-extractor.ts",
+      "to": "src/server/discovery/audit/policy-bool-operands.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    },
+    {
+      "from": "src/server/discovery/audit/policy-model-extractor.ts",
+      "to": "src/server/discovery/audit/policy-handler-names.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    },
+    {
+      "from": "src/server/discovery/audit/policy-model-extractor.ts",
+      "to": "src/server/discovery/audit/policy-ir-guard-sites.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    },
+    {
+      "from": "src/server/discovery/audit/policy-model-extractor.ts",
+      "to": "src/server/discovery/audit/policy-role-vocabulary.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    },
+    {
+      "from": "src/server/discovery/audit/policy-model-extractor.ts",
+      "to": "src/server/discovery/audit/policy-unit-verbs.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}
