@@ -248,6 +248,6 @@ export function submitVerdictRejectionText(
         `the check does not run on this branch or is bypassed or misapplied for this actor. ${tail}`
       )
     default:
-      return assertNever(parse.reason, 'SubmitVerdictRejection')
+      return assertNever(parse, 'SubmitVerdictRejection')
   }
 }

@@ -93,7 +93,10 @@ test('platformGlobalAuthority: required enum; a conviction through a held platfo
   for (const authority of PLATFORM_GLOBAL_AUTHORITIES)
     for (const label of OFFERED) {
       if (label === 'EXPLICIT_RESTRICTION_VIOLATED' && authority === 'checked_and_held') continue
-      const r = decodeSubmitVerdict({ ...valid, platformGlobalAuthority: authority, label }, OFFERED)
+      const r = decodeSubmitVerdict(
+        { ...valid, platformGlobalAuthority: authority, label },
+        OFFERED,
+      )
       assert.equal(r.kind, 'parsed', `${label} + ${authority}`)
     }
 })

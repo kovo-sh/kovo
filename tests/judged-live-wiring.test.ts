@@ -369,7 +369,10 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     ]
     await startTier2JudgedPass(session, scriptedLoop(script, toolResults))
     assert.equal(toolResults.length, 1)
-    assert.match(toolResults[0]!, /^submit_verdict rejected \(restriction_contradicts_platform_global_authority: /)
+    assert.match(
+      toolResults[0]!,
+      /^submit_verdict rejected \(restriction_contradicts_platform_global_authority: /,
+    )
     const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
     assert.deepEqual(settled.detail.outcomes, { 'abstain.attorney_failed': 1 })
     assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
@@ -412,7 +415,13 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     'steelman_not_string',
   )
   assert.equal(
-    reasonOf({ violationCase: 'v', steelmanDefense: 'x', platformGlobalAuthority: 'none', label: 'NOPE', citations: [CITE] }),
+    reasonOf({
+      violationCase: 'v',
+      steelmanDefense: 'x',
+      platformGlobalAuthority: 'none',
+      label: 'NOPE',
+      citations: [CITE],
+    }),
     'label_not_offered',
   )
   assert.equal(
