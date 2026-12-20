@@ -66,6 +66,7 @@ function response(url: string, body: string, sent: SentRequest = DOCUMENT_GET): 
       method: () => sent.method,
       headers: () => ({}),
       postData: () => sent.postData,
+      postDataBuffer: () => (sent.postData === null ? null : Buffer.from(sent.postData)),
       resourceType: () => (sent.postData === null ? 'document' : 'fetch'),
     }),
   }
@@ -142,6 +143,7 @@ function fakePage(fake: Fake): ScopedLivePage {
       if (fake.submit !== undefined) await submitted.promise
       return response(url, served ?? JSON.stringify({ echoed: typed }), posted)
     },
+    waitForRequest: async () => assert.fail('unused'),
     waitForEvent: async () => fakePage(fake),
     keyboardPress: async () => undefined,
     route: async () => undefined,

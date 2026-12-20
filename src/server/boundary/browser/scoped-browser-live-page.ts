@@ -39,6 +39,7 @@ import {
   LiveFailureLatch,
   livePageLocators,
   liveResponse,
+  liveWaitForRequest,
   runScriptRoute,
   type LivePageGuards,
 } from './scoped-browser-live-locator.ts'
@@ -488,6 +489,11 @@ export async function openIsolatedLivePage(
         return screenedInputFilePayloads(files, hasDestructiveInput)
       },
       intervene: kind => navLedger.recordIntervention(kind),
+      // A captured request's replay strips the values this lease's persona custody holds (read at capture time).
+      requestCustody: {
+        kind: 'custodied',
+        secrets: () => [...secrets, ...host.broker.getRegisteredSecrets(jarRunId)],
+      },
       latch,
     }
 
@@ -557,6 +563,7 @@ export async function openIsolatedLivePage(
               : matcher
           return attributed(await latch.run(() => page.waitForResponse(native, options)))
         },
+        waitForRequest: (matcher, options) => liveWaitForRequest(page, matcher, options, g),
         waitForEvent: async (event, options) => {
           if (event === 'close') {
             if (!page.isClosed()) await latch.run(() => page.waitForEvent('close', options))

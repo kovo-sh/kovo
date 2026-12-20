@@ -236,9 +236,10 @@ const browserPlaywright = (): string =>
     'Browser (Playwright pages)',
     "`user.newPage()` opens a real live page bound to that user's host-custodied session (cookies never reach the",
     'script). It speaks Playwright: `goto`, `locator` / `getByRole` / `getByText` / `getByLabel` / `getByTestId`,',
-    "`fill`, `click`, `textContent`, `waitForResponse`, `waitForURL`, `frameLocator`, `keyboard.press`, `on('dialog')`",
-    'and `route(glob, handler)`. A response reads `status()`, `headers()`, `text()`, `json()` and `request()`',
-    '(`url()`, `method()`, `postData()`). Every page closes on round exit; `user.pages()` lists the open ones.',
+    '`fill`, `click`, `textContent`, `waitForResponse`, `waitForRequest`, `waitForURL`, `frameLocator`,',
+    "`keyboard.press`, `on('dialog')` and `route(glob, handler)`. A response reads `status()`, `headers()`, `text()`,",
+    '`json()` and `request()` (`url()`, `method()`, `postData()`, `postDataBuffer()`). Every page closes on round exit;',
+    '`user.pages()` lists the open ones.',
     '',
     ...fence(
       'const page = await owner.newPage()',
@@ -281,6 +282,25 @@ const browserPlaywright = (): string =>
       '  probe: view(outsider),',
       '})',
       'console.log(control.status, probe.status)',
+    ),
+    '',
+    '## Replay a captured request as another user',
+    '',
+    'Fetch-style `user.fetch(request)` re-sends a request the page issued (`page.waitForRequest`, `route.request()`,',
+    "`response.request()`) as that user: exact method, url, framework headers and body bytes; the host strips the page's",
+    "cookies, credential headers and anti-forgery token and binds the user's own (`csrf: 'omit'` sends none).",
+    'Abort the original so it never mutates:',
+    '',
+    ...fence(
+      'const page = await owner.newPage()',
+      "await page.goto('/items/' + id)",
+      "await page.route('**/items/**', r => (r.request().method() === 'POST' ? r.abort() : r.continue()))",
+      'const [req] = await Promise.all([',
+      "  page.waitForRequest(r => r.method() === 'POST'),",
+      "  page.getByRole('button', { name: 'Delete' }).click({ noWaitAfter: true }),",
+      '])',
+      'await page.close()',
+      'await kovo.diff({ probe: () => outsider.fetch(req) })',
     ),
     '',
     'Mint handles resolve to plaintext only inside the host (`goto` urls, `fill`, `setInputFiles`, `route.continue`)',
@@ -393,8 +413,10 @@ interface KovoPageResponse {
   status(): number; ok(): boolean; url(): string; headers(): Record<string, string>
   text(): Promise<string>; json(): Promise<unknown>; request(): KovoPageRequest
 }
+/** A request the page issued; \`user.fetch(request)\` replays it as that user (host-sanitized). */
 interface KovoPageRequest {
   url(): string; method(): string; headers(): Record<string, string>; postData(): string | null; resourceType(): string
+  postDataBuffer(): Uint8Array | null
 }
 interface KovoLocatorFactory {
   locator(selector: string): KovoLocator
@@ -408,7 +430,7 @@ interface KovoLocatorFactory {
 }
 interface KovoLocator extends KovoLocatorFactory {
   first(): KovoLocator; last(): KovoLocator; nth(index: number): KovoLocator
-  click(options?: KovoPageTimeout): Promise<void>; hover(options?: KovoPageTimeout): Promise<void>
+  click(options?: KovoPageTimeout & { noWaitAfter?: boolean }): Promise<void>; hover(options?: KovoPageTimeout): Promise<void>
   check(options?: KovoPageTimeout): Promise<void>; press(key: string, options?: KovoPageTimeout): Promise<void>
   /** Mint handles in \`value\` resolve to plaintext on the host only. */
   fill(value: string, options?: KovoPageTimeout): Promise<void>
@@ -445,6 +467,10 @@ interface KovoPage extends KovoLocatorFactory {
     matcher: string | RegExp | ((response: KovoPageResponse) => boolean | Promise<boolean>),
     options?: KovoPageTimeout,
   ): Promise<KovoPageResponse>
+  waitForRequest(
+    matcher: string | RegExp | ((request: KovoPageRequest) => boolean | Promise<boolean>),
+    options?: KovoPageTimeout,
+  ): Promise<KovoPageRequest>
   waitForEvent(event: 'popup' | 'close', options?: KovoPageTimeout): Promise<KovoPage>
   readonly keyboard: { press(key: string): Promise<void> }
   on(event: 'dialog', listener: (dialog: KovoPageDialog) => unknown): void

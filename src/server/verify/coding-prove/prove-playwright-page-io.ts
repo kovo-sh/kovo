@@ -12,6 +12,7 @@
  * records the label, never the value; a substituted value is masked from every later page read, response, header,
  * url and from the fill's own error, and the round's `dispose` releases it (R7).
  */
+import { randomUUID } from 'node:crypto'
 import { isRegExp } from 'node:util/types'
 import type { LiveNavCustody } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
@@ -93,6 +94,8 @@ export interface PageIo {
   readonly liveEntry: PageIoDeps['liveEntry']
   /** Round teardown: release every substituted secret value (R7). */
   readonly dispose: () => void
+  /** This io's own round id: a request its pages captured replays (`user.fetch(req)`) only under it. */
+  readonly roundId: string
 }
 
 const originOf = (url: string): string => URL.parse(url)?.origin ?? 'null'
@@ -163,5 +166,6 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
     callScript: deps.callScript,
     liveEntry: deps.liveEntry,
     dispose: () => revealed.clear(),
+    roundId: randomUUID(),
   }
 }

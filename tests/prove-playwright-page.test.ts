@@ -51,6 +51,7 @@ function fakeResponse(url: string, body: string, method = 'GET'): ScopedLiveResp
       method: () => method,
       headers: () => ({ 'x-req': url }),
       postData: () => (method === 'GET' ? null : `posted ${url}`),
+      postDataBuffer: () => (method === 'GET' ? null : Buffer.from(`posted ${url}`)),
       resourceType: () => 'fetch',
     }),
   }
@@ -122,6 +123,7 @@ function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
             method: () => 'GET',
             headers: () => ({}),
             postData: () => null,
+            postDataBuffer: () => null,
             resourceType: () => 'document',
           }),
           continue: async () => void fake.log.push(`continue ${target}`),
@@ -162,6 +164,7 @@ function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
         }
         waiters.push(r => void check(r))
       }),
+    waitForRequest: async () => assert.fail('unused'),
     waitForEvent: async event => {
       if (event === 'popup') return fakePage(persona, fake, false)
       if (!closed) await new Promise<void>(r => closeWaiters.push(r))

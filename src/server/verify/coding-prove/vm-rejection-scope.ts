@@ -24,6 +24,7 @@ import { types } from 'node:util'
 import { type Context, Script } from 'node:vm'
 import { callInRealm, runOnHostQueue, scheduleRealmDrain } from './prove-realm-microtasks.ts'
 import { hostIntrinsicCopyOf, scriptFreeDataOf } from './prove-realm-snapshot.ts'
+import { noteArgumentCopyOfRealmCopy } from './prove-realm-copy-identity.ts'
 
 interface RealmSink {
   /** VM-realm promises currently rejected without a handler -> rejection reason. */
@@ -510,6 +511,7 @@ export function materializeRealmArgument(
     })
   }
   if (Array.isArray(copy)) return copy
+  noteArgumentCopyOfRealmCopy(copy, source)
   for (const key of [...Object.getOwnPropertyNames(source), Symbol.toPrimitive]) {
     const desc = Reflect.getOwnPropertyDescriptor(source, key)
     if (desc && !desc.enumerable && identity.isHostMethod(desc.value) && !(key in copy))

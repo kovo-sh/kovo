@@ -31,7 +31,8 @@ import {
   type KovoPage,
   type PageRegistry,
 } from './prove-playwright-page-wrap.ts'
-import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
+import { resolvePageRequestReplay } from './prove-page-request-replay.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
 
 export type { KovoPage }
@@ -44,6 +45,8 @@ export interface UserPagesPort {
   readonly newPage: (persona: string, options: unknown) => Promise<KovoPage>
   readonly pages: (persona: string) => readonly KovoPage[]
   readonly waitForPage: (persona: string, options: unknown) => Promise<KovoPage>
+  /** `user.fetch(req, init)` over a request this round's pages captured (fails closed on anything else). */
+  readonly replayRequest: (input: unknown, init: unknown) => ProveHttpRequest
 }
 
 /** The round's owner view of {@link UserPagesPort}: `closeAll` runs once on round teardown (`state.deferred`). */
@@ -118,6 +121,11 @@ function boundUserPages(
         return registry.track(persona, live, true, live.navCustody)
       }),
     pages: (persona: string) => Object.freeze(openOf(persona).map(e => e.page)),
+    replayRequest: (input: unknown, init: unknown) =>
+      resolvePageRequestReplay(input, init, {
+        roundId: io.roundId,
+        allowedOrigins: [deps.origin, ...deps.origins],
+      }),
     waitForPage: (persona: string, options: unknown) =>
       deps.gate(() => {
         const timeout =
@@ -179,6 +187,12 @@ function unavailableUserPages(reason: string, deps: RoundUserPagesDeps): RoundUs
     newPage: unavailable,
     pages: () => Object.freeze([]),
     waitForPage: unavailable,
+    // No page of this round ever captured a request: every replay input fails closed as foreign.
+    replayRequest: (input: unknown, init: unknown) =>
+      resolvePageRequestReplay(input, init, {
+        roundId: `unbound:${reason}`,
+        allowedOrigins: [deps.origin, ...deps.origins],
+      }),
     closeAll: async () => undefined,
   })
 }
