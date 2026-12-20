@@ -34,8 +34,12 @@ function json(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value))
 }
 
-/** A digit-free task id: the kernel's id collision scan matches a team id inside any digit run (`a43b`). */
-const digitFree = (): string => randomUUID().replace(/[0-9]/g, d => 'ghijklmnop'[Number(d)]!)
+/**
+ * A task id whose only digit run is a lone `7`: the kernel's id collision scan matches a team id (>= 42) inside any
+ * digit run (`a43b`), and its own-FK differential credits a per-row id only when it is digit-bearing (an all-letter
+ * token is indistinguishable from a server enum word).
+ */
+const taskIdTail = (): string => `${randomUUID().replace(/[0-9]/g, d => 'ghijklmnop'[Number(d)]!)}7`
 
 async function startApp(mode: Mode) {
   let nextTeam = 42
@@ -92,7 +96,7 @@ async function startApp(mode: Mode) {
       if (status === 403) return json(res, 403, { error: 'forbidden' })
       if (status === 500) return json(res, 500, { error: 'internal_error' })
       const task = {
-        id: `task_${digitFree()}`,
+        id: `task_${taskIdTail()}`,
         title: String(parsed.title ?? ''),
         team_id: parsed.team_id as number,
         organization_id: tenant,
