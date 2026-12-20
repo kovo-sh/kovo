@@ -32,7 +32,7 @@ import { reviewMemoPreservedLine } from './kovo-dispatch-pre-r305-static-gate.mt
 import { jobDoneHeavyRunner, withPreGateOxfmtLock } from './job-done-offload.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { withoutMergeLockLease } from './kovo-dispatch-merge-lock.mjs'
-import { closeExit, exitFault, exitStatus } from './merge-infra-verdict.mts'
+import { closeExit, exitFault, exitStatus, INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { isNoVerdictRecord } from './merge-train-terminal-state.mts'
 import {
   extractOpusFindings,
@@ -58,7 +58,10 @@ import {
   HANDOFF_OVERRIDE_DETAIL,
   settleGateOverride,
 } from './gate-override.mts'
-import { runHostDeliverableGate } from './host-deliverable-gate.mts'
+import {
+  DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
+  runHostDeliverableGate,
+} from './host-deliverable-gate.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
@@ -703,14 +706,17 @@ export async function runJobDone(argv, deps = {}) {
   }
   // The brief's `## Deliverable Check` (static rules + exit_commands) on the branch tip, fail closed before any gate.
   // Its detail is typed: `deliverable-check-failed` (the checker's exit-1 verdict) or `deliverable-check-infra-fault`
-  // (the run named no verdict: not landed, not blamed, re-run on the next dispatch).
+  // (the run named no verdict: exit INFRA_FAULT_EXIT, not landed, not blamed; a DAG node retries it, dag-runner.mts).
   if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {
     const gateDeps = { repoRoot: ctx.repoRoot, env, git: deps.git ?? defaultGit, say }
     const verdict = (deps.hostDeliverableGate ?? runHostDeliverableGate)(job, {
       ...gateDeps,
       runHeavy: jobDoneHeavyRunner(),
     })
-    if (!verdict.ok) Object.assign(result, { exit: 1, detail: verdict.detail })
+    if (!verdict.ok) {
+      const fault = verdict.detail === DELIVERABLE_CHECK_INFRA_FAULT_DETAIL
+      Object.assign(result, { exit: fault ? INFRA_FAULT_EXIT : 1, detail: verdict.detail })
+    }
   }
 
   // Warm-farm sniper check (sniperVerify): the branch head must confirm live BEFORE R3-05 / pre-enqueue / merge.

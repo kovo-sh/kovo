@@ -551,6 +551,7 @@ function preflightFixture(t: TestContext, ownCommits: number) {
       landings.push(detail)
       return { exit: 0, detail: null }
     },
+    recheckDeliverable: null,
   })
   const nodes = [
     { id: 's1', dependsOn: [] },

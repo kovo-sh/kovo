@@ -39,7 +39,7 @@ type Git = (cwd: string, args: string[]) => { code: number; stdout: string; stde
 
 export const DELIVERABLE_CHECK_FAILED_DETAIL = 'deliverable-check-failed'
 /** The checker run named no verdict (host fault, timeout, usage, unplaced): retried, never a branch FAIL or a pass. */
-const DELIVERABLE_CHECK_INFRA_FAULT_DETAIL = 'deliverable-check-infra-fault'
+export const DELIVERABLE_CHECK_INFRA_FAULT_DETAIL = 'deliverable-check-infra-fault'
 /** The checker, always read from the base commit (local and placed runs alike), never the branch's copy. */
 const CHECK_SCRIPT = 'scripts/check-cutover-manifest.mts'
 const MAIN_REF = 'refs/heads/main'
