@@ -195,6 +195,7 @@ describe('kovo-run --prove argv (shared builtin table, no --compact dual path)',
       ['--prove', 'a', '--compact'],
       undefined,
       handlers(reply, seen),
+      { kind: 'relayed' },
     )
     assert.deepEqual(relayed, { exitCode: 1, text: reply })
     assert.deepEqual(seen, [

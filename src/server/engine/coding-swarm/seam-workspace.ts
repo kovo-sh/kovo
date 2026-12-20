@@ -101,7 +101,9 @@ export interface SeamSandbox {
  */
 function relayBuiltinDispatch(h: CodingSwarmToolHandlers): RelayDispatch {
   return async call => {
-    const r = await dispatchCodingSwarmBuiltin(call.builtin, [...call.argv], call.stdin, h)
+    const r = await dispatchCodingSwarmBuiltin(call.builtin, [...call.argv], call.stdin, h, {
+      kind: 'relayed',
+    })
     return { outcome: 'relay_builtin', exitCode: r.exitCode, text: r.text }
   }
 }

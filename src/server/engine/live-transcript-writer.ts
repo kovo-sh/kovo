@@ -50,6 +50,62 @@ export interface Option7TurnRecord {
   thinking?: string
   text?: string
   entries: Option7TurnEntry[]
+  /** The served LLM turn's billed usage (absent for orphan tool-result rows and pre-usage producers). */
+  usage?: Option7TurnUsage
+}
+
+/** One served LLM turn's billed usage + latency, persisted on its durable row (`data.usage`). */
+export type Option7TurnUsage = {
+  readonly model: string
+  readonly durationMs: number
+  readonly inputTokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  readonly costUsd: number
+}
+
+/** The provider response fields a turn's usage is read from (`SwarmLlmResponse` structurally). */
+interface ServedTurn {
+  readonly model: string
+  readonly usage: Omit<Option7TurnUsage, 'model' | 'durationMs'>
+}
+
+/**
+ * Assistant-turn transcript metadata for one served LLM turn: the flat `model` / `cachedInputTokens` keys existing
+ * readers consume, plus the full `usage` record `readTurnUsage` lifts onto the durable turn row.
+ */
+export function turnUsageMetadata(res: ServedTurn, durationMs: number) {
+  const { inputTokens, cachedInputTokens, outputTokens, costUsd } = res.usage
+  const usage: Option7TurnUsage = {
+    model: res.model,
+    durationMs,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    costUsd,
+  }
+  return { model: res.model, cachedInputTokens, usage }
+}
+
+const isFiniteNonNegative = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+
+/** `metadata.usage` as a well-formed `Option7TurnUsage`; `undefined` when absent or malformed (never a partial record). */
+export function readTurnUsage(metadata: Readonly<Record<string, unknown>> | undefined): Option7TurnUsage | undefined {
+  const u = metadata?.['usage']
+  if (u === null || typeof u !== 'object' || Array.isArray(u)) return undefined
+  const r = u as Record<string, unknown>
+  const model = r['model']
+  if (typeof model !== 'string') return undefined
+  const nums = ['durationMs', 'inputTokens', 'cachedInputTokens', 'outputTokens', 'costUsd'] as const
+  if (!nums.every(k => isFiniteNonNegative(r[k]))) return undefined
+  return {
+    model,
+    durationMs: r['durationMs'] as number,
+    inputTokens: r['inputTokens'] as number,
+    cachedInputTokens: r['cachedInputTokens'] as number,
+    outputTokens: r['outputTokens'] as number,
+    costUsd: r['costUsd'] as number,
+  }
 }
 
 /**
@@ -252,7 +308,7 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     ]
   }
 
-  type TurnData = { assetId: string; branchId: string; turn: number; turnsExecuted: number }
+  type TurnData = { assetId: string; branchId: string; turn: number; turnsExecuted: number; usage?: Option7TurnUsage }
   type PendingTurn = { model: Array<Record<string, unknown>>; data: TurnData; turnsExecuted: number }
   let pending: PendingTurn[] = []
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -304,7 +360,10 @@ export function createV9DurableTranscriptWriter(options: V9DurableTranscriptWrit
     }
     if (!model) return
     recorded += 1
-    const data = { assetId: record.assetId, branchId: record.branchId, turn: record.turn, turnsExecuted: record.turnsExecuted }
+    const data: TurnData = {
+      assetId: record.assetId, branchId: record.branchId, turn: record.turn, turnsExecuted: record.turnsExecuted,
+      ...(record.usage ? { usage: { ...record.usage, model: clean(record.usage.model) } } : {}),
+    }
     pending.push({ model, data, turnsExecuted: record.turnsExecuted })
     // Referenced timer: a process with queued turns stays alive until the window commits them.
     if (pending.length >= TRANSCRIPT_BATCH_MAX_ROWS) drain()
