@@ -58,7 +58,7 @@ const RESIDUE: Readonly<Record<string, number>> = {
   // Provenance `refused` port (already GraphQL-partial guarded); migration tracked separately.
   'src/server/kernel/oracles/tenancy-prior-grant-scope.ts': 1,
   'src/server/kernel/oracles/tenancy-visibility-wire-control.ts': 2,
-  'src/server/kernel/oracles/tenancy-visibility.ts': 2,
+  'src/server/kernel/oracles/tenancy-visibility.ts': 1,
   // Hydration demotion of wire-denied steps (no credit), not an oracle refusal decision.
   'src/server/kernel/support/hydrate-6.ts': 1,
   'src/server/kernel/support/hydrate-7.ts': 1,

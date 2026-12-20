@@ -227,7 +227,11 @@ describe('R3-05 review: tenancy_canary + tenancy-visibility query identity and E
     const gBase = buildOracleFactGraph(basePool)
     const pf = gBase.exchangesById.get(oracleFactId(probe))!
     const outFact = gBase.exchangesById.get(oracleFactId(outDeny))!
-    assert.equal(sameQueryReading(outFact.pathAndQuery, pf.pathAndQuery), true, 'exact control binds')
+    assert.equal(
+      sameQueryReading(outFact.pathAndQuery, pf.pathAndQuery),
+      true,
+      'exact control binds',
+    )
 
     const plusPool = [...basePool, anonPlusOk, anonPct2b]
     const gPlus = buildOracleFactGraph(plusPool)

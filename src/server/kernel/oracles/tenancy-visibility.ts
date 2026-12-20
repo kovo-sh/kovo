@@ -26,12 +26,7 @@ import {
   PUBLIC_TENANTS,
 } from '../support/tenant-identity.ts'
 import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
-import {
-  isEnumShaped,
-  nk,
-  pk,
-  stripWhere,
-} from './tenancy-server-defaults.ts'
+import { isEnumShaped, nk, pk, stripWhere } from './tenancy-server-defaults.ts'
 import { isGrantRouteWord } from '../support/tenancy-third-party-reach.ts'
 import {
   ACTION_SEG_RE,
