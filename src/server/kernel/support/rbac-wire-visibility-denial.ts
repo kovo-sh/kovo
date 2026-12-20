@@ -67,7 +67,7 @@ export interface VisibilityItemCollectionPremise {
   readonly attestedAuthHeaders?: readonly string[]
   /** An outranking owner's substantive 2xx on `GET P/R`, before every member exchange that may address `P/R`. */
   readonly ownerItemId: string
-  /** The probe principal's wire `404` / `403` on that exact request. */
+  /** The probe principal's wire `404` / `403` on that exact request, strictly before the probe. */
   readonly memberDeniedItemId: string
   /** The probe principal's 2xx on `GET P/R_own` (another record of the same handler), inside the denial sandwich. */
   readonly specificityControlId: string
@@ -421,6 +421,10 @@ export function validateVisibilityItemCollectionParity(
       'visibility_existence_unproven',
       'item 404 not bracketed by first-touch owner reads',
     )
+  // Causal order: the probe follows the member's first item refusal inside the owner bracket, never a read served while
+  // R was still visible to the member (a later write not naming R may have revoked that visibility).
+  if (!v.before(mem.fact, pf))
+    return fail('visibility_existence_unproven', 'probe must follow the member item refusal')
   const specSegs = segsOf(spec.fact.pathAndQuery)
   if (
     !specSegs ||

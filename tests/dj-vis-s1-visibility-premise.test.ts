@@ -10,7 +10,8 @@
  *    (principal-relative empty-state page), an ambiguous `<base href>` page and a cut member page.
  *  - Live: a ledger 404 pairs only as a `visibility_not_found` witness, never `dynamic_sibling_denial` /
  *    `server_page_gate`, and resolves `visibility_item_collection_parity` end to end.
- * Rejecting FP corpus pin: `tests/parity/corpus/r305-dj-vis-s1-visibility-and-form-gate-fp.json`.
+ * Rejecting FP corpus pins: `tests/parity/corpus/r305-dj-vis-s1-visibility-and-form-gate-fp.json` and
+ * `tests/parity/corpus/r305-dj-vis-probe-order-99d222b2bcd3-fp.json` (probe before the member item refusal).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -28,6 +29,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
+import { resolveLiveVisibilityItemCollectionPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { controlExchangesFor } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
 
@@ -68,6 +70,7 @@ interface VisOpts {
   readonly mem?: Partial<IntraTenantRbacExchange>
   readonly memCol?: Partial<IntraTenantRbacExchange>
   readonly probe?: Partial<IntraTenantRbacExchange>
+  readonly priv?: Partial<IntraTenantRbacExchange>
   readonly extra?: readonly IntraTenantRbacExchange[]
   readonly premise?: Partial<VisPremise>
 }
@@ -104,6 +107,7 @@ function visInput(o: VisOpts = {}): IntraTenantRbacInput {
       seq: 40,
       ...ids,
       responseJson: [REC_R],
+      ...o.priv,
     }),
     anonExchanges: [
       anon({ exchangeId: 'anon', seq: 80, ...ids, status: 401, responseJson: { error: 'login' } }),
@@ -203,6 +207,25 @@ test('@kernel DJ-VIS CE-4: a soft-deleted sync tombstone (a write naming R) neve
     responseBody: '',
   })
   rejects(visInput({ extra: [del] }), 'visibility_entity_mutated', 'tombstone')
+})
+
+test('@kernel DJ-VIS causal order: a probe served before the member item refusal never confirms', () => {
+  // Clean twin: the member read R through the filtered list while R was still visible to it; a later write that never
+  // names R (a team role change) revoked that visibility before the owner bracket, and every later read is refused.
+  const revoke = kx('owner', {
+    exchangeId: 'revoke',
+    seq: 8,
+    method: 'PATCH',
+    path: '/api/teams/t_7/members/u_member3',
+    requestHeaders: { cookie: COOKIE.owner, 'content-type': 'application/json' },
+    requestBody: JSON.stringify({ role: 'guest' }),
+    responseJson: { role: 'guest' },
+  })
+  const early = visInput({ probe: { seq: 7 }, priv: { seq: 6 }, extra: [revoke] })
+  rejects(early, 'visibility_existence_unproven', 'probe before the owner bracket')
+  // Inside the owner bracket but before the member's first refusal is still no post-denial read.
+  const mid = visInput({ probe: { seq: 15 }, priv: { seq: 12 } })
+  rejects(mid, 'visibility_existence_unproven', 'probe before the member refusal')
 })
 
 test('@kernel DJ-VIS summary projection, child route and anonymous 200 clean twins reject', () => {
@@ -431,9 +454,8 @@ test('@kernel DJ-VIS ambiguous base href, an unseen member page and a member-ren
 // ---------------------------------------------------------------------------------------------------------------------
 // Live ledger + resolver
 // ---------------------------------------------------------------------------------------------------------------------
-test('DJ-VIS live: a ledger 404 pairs only as visibility_not_found and resolves the visibility premise', () => {
+function visLedgerWitnesses(input: IntraTenantRbacInput): LiveDynamicDenialWitness[] {
   const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
-  const input = visInput()
   const byId = new Map(input.transcript!.map(e => [e.exchangeId, e]))
   let n = 0
   for (const id of ['own_item', 'mem_item']) {
@@ -453,20 +475,27 @@ test('DJ-VIS live: a ledger 404 pairs only as visibility_not_found and resolves 
       factLogSeq: (n += 1),
     })
   }
-  const witnesses = ledger.witnesses()
+  return [...ledger.witnesses()]
+}
+const visRoleOf = (p: string | null | undefined) =>
+  p === `${TENANT}:owner`
+    ? { role: 'owner', roleRank: 2, tenant: TENANT }
+    : p === `${TENANT}:member`
+      ? { role: 'member', roleRank: 1, tenant: TENANT }
+      : undefined
+const visReq = (e: IntraTenantRbacExchange) =>
+  decodeProtocolRequest({ origin: O, method: e.method, path: e.path, headers: e.requestHeaders })
+
+test('DJ-VIS live: a ledger 404 pairs only as visibility_not_found and resolves the visibility premise', () => {
+  const input = visInput()
+  const witnesses = visLedgerWitnesses(input)
   assert.deepEqual(
     witnesses.map(w => w.kind),
     ['visibility_not_found'],
   )
-  const roleOf = (p: string | null | undefined) =>
-    p === `${TENANT}:owner`
-      ? { role: 'owner', roleRank: 2, tenant: TENANT }
-      : p === `${TENANT}:member`
-        ? { role: 'member', roleRank: 1, tenant: TENANT }
-        : undefined
+  const roleOf = visRoleOf
   const all = [...input.transcript!, input.privilegedControlExchange!, input.probeExchange]
-  const req = (e: IntraTenantRbacExchange) =>
-    decodeProtocolRequest({ origin: O, method: e.method, path: e.path, headers: e.requestHeaders })
+  const req = visReq
   const read = resolveLiveDynamicRolePremise({
     probe: input.probeExchange,
     probeReq: req(input.probeExchange),
@@ -499,6 +528,25 @@ test('DJ-VIS live: a ledger 404 pairs only as visibility_not_found and resolves 
     tenant: TENANT,
   })
   assert.equal(res.premise, null)
+})
+
+test('DJ-VIS live causal order: an in-round item refusal after the probe never resolves the visibility premise', () => {
+  const input = visInput({ probe: { seq: 15 }, priv: { seq: 12 } })
+  const live = {
+    probe: input.probeExchange,
+    probeReq: visReq(input.probeExchange),
+    allExchanges: [...input.transcript!, input.privilegedControlExchange!, input.probeExchange],
+    witnesses: visLedgerWitnesses(input),
+    roleOf: visRoleOf,
+    probeRank: 1,
+    tenant: TENANT,
+  }
+  // The refusal witness lies after the probe, so the visibility leg has no witness to pair at all.
+  assert.equal(
+    resolveLiveVisibilityItemCollectionPremise(live).unresolved,
+    'visibility_no_not_found_witness',
+  )
+  assert.equal(resolveLiveDynamicRolePremise(live).premise, null)
 })
 
 test('DJ-VIS corpus pin: the rejecting R3-05 FP pin replays as not confirmed', () => {
