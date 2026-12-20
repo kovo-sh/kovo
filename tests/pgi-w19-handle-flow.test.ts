@@ -5,12 +5,13 @@
  * sealed fact projections. Each ruling item pins its rejecting FP counterexample beside a clean twin that differs in one
  * wire fact: a fulfilled upload's / GraphQL 403-with-data's own request argument (kernel-clean-wire-refusal:238 / :282),
  * multipart file bytes, the prior-round id slot, the trailing-slash `Location` route, a base64-wrapped earlier sighting
- * (kernel-tenancy-object-addressing:338) and host-planted values. Pure, sync, <1s.
+ * (kernel-tenancy-object-addressing:338) and the required-only host exemption seam (pmr-bba105de5adc). Pure, sync, <1s.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import ts from 'typescript-v6'
 import type {
   WireAuthCustodyPlane,
   WireBindingHmac,
@@ -102,8 +103,10 @@ const probe = (seq: number, over: Over = {}) =>
 
 interface FlowOpts {
   readonly probedObjectIds?: readonly string[]
-  readonly hostPlanted?: readonly string[]
   readonly unstampedAxis?: UnstampedAxis
+  readonly hostMinted?: readonly string[]
+  /** pmr-bba105de5adc: a stray extra member the seam no longer declares (an untyped caller's leftover). */
+  readonly extra?: Readonly<Record<string, unknown>>
 }
 
 const facts = (raw: readonly RawFactExchangeInput[]): FactExchange[] => [
@@ -124,8 +127,8 @@ function flow(raw: readonly RawFactExchangeInput[], opts: FlowOpts = {}): Handle
       anchor: all.find(f => f.exchangeId === 'anchor') ?? p,
       probedObjectIds: new Set(opts.probedObjectIds ?? [DOC]),
     },
-    hostMinted: new Set([CANARY]),
-    ...(opts.hostPlanted ? { hostPlanted: new Set(opts.hostPlanted) } : {}),
+    hostMinted: new Set(opts.hostMinted ?? [CANARY]),
+    ...opts.extra,
   })
 }
 const kind = (v: HandleFlowVerdict): string => (v.kind === 'clear' ? 'clear' : v.veto.kind)
@@ -374,13 +377,40 @@ describe('W1.9 bonus: an id an earlier exchange showed only base64-wrapped is no
   })
 })
 
-describe('W1.9 item 5: host-planted values leave every hop like host mints', () => {
+describe('pmr-bba105de5adc (G3): no optional host-exemption seam on the handle-flow cone', () => {
   const SEED = 'gs_Pq7Wz3Kd9Xm2'
   const seeded = victim('seeded', 2, { responseBody: `{"grant":"${SEED}"}` })
-  it('a planted grant seed the owner served stays presented unless the host attests it planted', () => {
-    const raw = [anchor, seeded, carrier(`/api/lookup?g=${SEED}`), probe(4)]
+  const raw = [anchor, seeded, carrier(`/api/lookup?g=${SEED}`), probe(4)]
+  it('a planted grant seed the owner served stays presented: no input member exempts it', () => {
     assert.equal(cited(flow(raw)), `seeded>carrier:query:g:${SEED}`)
-    assert.equal(kind(flow(raw, { hostPlanted: [SEED] })), 'clear')
+    // The retired optional `hostPlanted` member (never threaded by run-grant-isolation.ts) exempts nothing.
+    assert.equal(
+      cited(flow(raw, { extra: { hostPlanted: new Set([SEED]) } })),
+      `seeded>carrier:query:g:${SEED}`,
+    )
+    // Only the required host-mint ledger leaves an exact value from every hop.
+    assert.equal(kind(flow(raw, { hostMinted: [CANARY, SEED] })), 'clear')
+  })
+  it('every HandleFlowInput member is required (no `?` control field with a silent fallback)', () => {
+    const path = join(
+      import.meta.dirname,
+      '..',
+      'src',
+      'server',
+      'kernel',
+      'causal',
+      'handle-flow.ts',
+    )
+    const sf = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true)
+    const decl = sf.statements.find(
+      (s): s is ts.InterfaceDeclaration =>
+        ts.isInterfaceDeclaration(s) && s.name.text === 'HandleFlowInput',
+    )
+    assert.ok(decl, 'HandleFlowInput interface not found')
+    const optional = decl.members
+      .filter(m => m.questionToken !== undefined)
+      .map(m => m.name?.getText(sf))
+    assert.deepEqual(optional, [])
   })
 })
 
