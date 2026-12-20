@@ -264,7 +264,8 @@ export function createDispatchSignoffs(
     admit(added) {
       const fresh = groupSignoffJobs(added)
       if (fresh.size === 0) return
-      if (!launched) throw new Error('DispatchSignoffs.admit before launch: no base sha to register against')
+      if (!launched)
+        throw new Error('DispatchSignoffs.admit before launch: no base sha to register against')
       for (const g of fresh.values()) register(g, launched) // the ledger first: a failure admits nothing
       for (const [key, g] of fresh) {
         const cur = groups.get(key)

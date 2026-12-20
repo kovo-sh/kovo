@@ -60,11 +60,19 @@ const PACKET = [
   JSON.stringify({ must_exist: [{ kind: 'file', path: 'src/widget-new.ts' }] }),
   '```',
 ].join('\n')
-writeFileSync(join(dir, 'jam.md'), `# Stream: feat-widget (\`DESIGN-JAM-WIDGET: a\`)${BODY}\n${PACKET}\n`)
+writeFileSync(
+  join(dir, 'jam.md'),
+  `# Stream: feat-widget (\`DESIGN-JAM-WIDGET: a\`)${BODY}\n${PACKET}\n`,
+)
 writeFileSync(join(dir, 'adhoc.md'), `# Task adhoc${BODY}`)
 
 function manifest(name: string, jobs: { stream: string; brief: string }[]): string {
-  const list = jobs.map(j => ({ id: j.stream, stream: j.stream, promptFile: j.brief, mode: 'implement' }))
+  const list = jobs.map(j => ({
+    id: j.stream,
+    stream: j.stream,
+    promptFile: j.brief,
+    mode: 'implement',
+  }))
   const path = join(dir, name)
   writeFileSync(path, JSON.stringify(list))
   return path
@@ -115,7 +123,13 @@ describe('--append enforces the design-jam sign-off origin', () => {
     assert.equal(r.status, 2, r.stderr)
     assert.match(r.stderr, /SIGNOFF_ORIGIN_MISSING: .*dj-append-none \(`DESIGN-JAM-WIDGET: a`\)/)
     assert.match(r.stderr, /run declares: none/)
-    const single = await append('run-no-origin', '--stream', 'dj-append-one', '--prompt-file', join(dir, 'jam.md'))
+    const single = await append(
+      'run-no-origin',
+      '--stream',
+      'dj-append-one',
+      '--prompt-file',
+      join(dir, 'jam.md'),
+    )
     assert.equal(single.code, 2, single.stderr)
     assert.match(single.stderr, /SIGNOFF_ORIGIN_MISSING: .*dj-append-one/)
     const adhoc = manifest('adhoc-none.json', [{ stream: 'adhoc-append-none', brief: 'adhoc.md' }])
