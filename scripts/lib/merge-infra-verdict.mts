@@ -582,13 +582,15 @@ const TRUSTED_ROOT = resolvePath(fileURLToPath(new URL('../..', import.meta.url)
  * A gate's exit declaration `<repo-relative module>#<EXPORT>` from the trusted tree: the module must sit under
  * `scripts/` and export a VerdictExits under that name, else this throws (the shell caller fails closed).
  */
-export async function importVerdictExits(ref: string): Promise<VerdictExits<unknown>> {
+async function importVerdictExits(ref: string): Promise<VerdictExits<unknown>> {
   const hash = ref.lastIndexOf('#')
   const rel = hash > 0 ? ref.slice(0, hash) : ''
   const name = hash > 0 ? ref.slice(hash + 1) : ''
   const path = resolvePath(TRUSTED_ROOT, rel)
   if (!rel || !name || !path.startsWith(`${resolvePath(TRUSTED_ROOT, 'scripts')}/`))
-    throw new Error(`rc-verdict: exits must be scripts/<module>#<EXPORT>, got ${JSON.stringify(ref)}`)
+    throw new Error(
+      `rc-verdict: exits must be scripts/<module>#<EXPORT>, got ${JSON.stringify(ref)}`,
+    )
   const mod = (await import(pathToFileURL(path).href)) as Record<string, unknown>
   const exits = mod[name]
   if (!(exits instanceof VerdictExits))
@@ -599,7 +601,9 @@ export async function importVerdictExits(ref: string): Promise<VerdictExits<unkn
 if (process.argv[1] && resolvePath(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [mode, rcText = '', label = 'child', exitsRef = ''] = process.argv.slice(2)
   if (mode !== 'rc-verdict' || !exitsRef) {
-    process.stderr.write('usage: merge-infra-verdict.mts rc-verdict <rc> <label> <scripts/module#EXPORT>\n')
+    process.stderr.write(
+      'usage: merge-infra-verdict.mts rc-verdict <rc> <label> <scripts/module#EXPORT>\n',
+    )
     process.exit(2)
   }
   rcVerdictLine(rcText, label, exitsRef).then(

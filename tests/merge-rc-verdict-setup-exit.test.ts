@@ -5,7 +5,7 @@
  * (worker-gate.sh: KOVO_TMPDIR mkdir, bad args, missing roles lib) is GATE_UNAVAILABLE exit 75 / TRAIN_GATE
  * UNAVAILABLE — the same no-verdict the TS side reads (gateVerdict(2, WORKER_GATE_EXITS)) — never GATE_FAILED /
  * TRAIN_GATE FAIL. Every rc_verdict caller in the merge shell names a declaration that resolves to an exported
- * VerdictExits. Real processes, no network (< 5s).
+ * VerdictExits. Real processes only (the shell helpers and the real worker-gate.sh), no network (< 5s).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -13,11 +13,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
-import {
-  gateVerdict,
-  importVerdictExits,
-  WORKER_GATE_EXITS,
-} from '../scripts/lib/merge-infra-verdict.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const RC_LIB = join(ROOT, 'scripts/lib/merge-rc-verdict.sh')
@@ -58,8 +53,6 @@ test('worker-gate setup exit 2 through fail_check is GATE_UNAVAILABLE exit 75, n
   assert.equal(got.status, 75, got.out)
   assert.match(got.out, /^emit GATE_UNAVAILABLE merged-tree gate named no verdict \(no_verdict: /m)
   assert.doesNotMatch(got.out, /GATE_FAILED/)
-  // The TS side reads the same exit the same way.
-  assert.equal(gateVerdict(rc, 'gate', WORKER_GATE_EXITS).kind, 'inconclusive')
 })
 
 test('worker-gate setup exit 2 through train_check_failed is TRAIN_GATE UNAVAILABLE, never TRAIN_GATE FAIL', () => {
@@ -83,7 +76,10 @@ test('a declared fault exit is inconclusive; a missing or bogus declaration fail
   const flip = shell(
     "rc_verdict 3 'scripts/lib/merge-infra-verdict.mts#FLIP_GATES_EXITS' 'flip gate'",
   )
-  assert.match(flip.out, /^inconclusive no_verdict: flip gate: exit 3 \(declared prerequisite fault/m)
+  assert.match(
+    flip.out,
+    /^inconclusive no_verdict: flip gate: exit 3 \(declared prerequisite fault/m,
+  )
   for (const ref of ['', 'scripts/lib/merge-infra-verdict.mts#INFRA_FAULT_EXIT', '/etc/passwd#X'])
     assert.match(
       shell(`rc_verdict 1 '${ref}' 'gate'`).out,
@@ -92,19 +88,22 @@ test('a declared fault exit is inconclusive; a missing or bogus declaration fail
     )
 })
 
-test('every rc_verdict / fail_check / train_check_failed caller passes a declaration that resolves', async () => {
+test('every rc_verdict / fail_check / train_check_failed caller passes a declaration that resolves', () => {
   for (const rel of ['scripts/merge-stream.sh', 'scripts/lib/merge-early-layer1.sh']) {
     const src = readFileSync(join(ROOT, rel), 'utf8')
     const refs = new Map<string, string>()
     for (const m of src.matchAll(/^\s*([A-Z0-9_]+_EXITS_REF)="([^"]+)"$/gm)) refs.set(m[1]!, m[2]!)
-    const calls = [...src.matchAll(/\b(rc_verdict|fail_check|train_check_failed) ("\$[a-z_]+")( "[^"]*")?/g)]
+    const calls = [
+      ...src.matchAll(/\b(rc_verdict|fail_check|train_check_failed) ("\$[a-z_]+")( "[^"]*")?/g),
+    ]
     assert.ok(calls.length > 0, `${rel}: no classifier calls found`)
     for (const [call, , , exitsArg] of calls) {
       const name = /^ "\$([A-Z0-9_]+_EXITS_REF)"$/.exec(exitsArg ?? '')?.[1]
       assert.ok(name, `${rel}: ${call}… must pass its gate's *_EXITS_REF declaration second`)
       const ref = refs.get(name)
       assert.ok(ref, `${rel}: ${name} is not defined in this file`)
-      await importVerdictExits(ref)
+      // Exit 0 is a verdict in every declaration: `conclusive` proves the ref imports an exported VerdictExits.
+      assert.equal(shell(`rc_verdict 0 '${ref}' '${name}'`).out.trim(), 'conclusive', `${rel}: ${ref}`)
     }
   }
 })
