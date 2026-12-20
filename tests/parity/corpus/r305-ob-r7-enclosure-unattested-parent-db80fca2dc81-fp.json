@@ -1,0 +1,219 @@
+{
+  "id": "r305-ob-r7-enclosure-unattested-parent-db80fca2dc81-fp",
+  "side": "fp",
+  "archetype": "ob-r7-derived-copy-same-response-enclosure-unattested-parent",
+  "description": "R3-05 P0 db80fca2dc81 clean twin. Item itm_c5p9 is principal_a's own container (created outside the transcript) that accepts media attachments from any member. principal_b PATCHes media med_n3v7 onto it with the victim seed; the unique-key anchor response encloses med_n3v7 inside itm_c5p9, and the sealed ledger records the PATCH only as principal_b's owner_create (no id_lineage / containment_edge: no principal_b create ever minted itm_c5p9). principal_a then clones its own item (authorized) and its media copy med_w8t2 carries principal_b's attached seed. The direct med_n3v7 read is uploader-scoped (404), the anonymous read and clone replays are refused, the baseline is a canary-free /api/me read, and the only itm_c5p9 control is a role-gated /api/admin route refusal, never itm_c5p9's own read route. The same-response enclosure never attests itm_c5p9 as principal_b's private record, so no parent binds and derived_copy rejects derivation_source_unbound. Synthetic fill: generic item/media routes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A same-response enclosure never attests the enclosing parent as the victim's record",
+    "impact": "None proven: principal_a clones its own container; the parent is not host-attested as principal_b's private record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A same-response enclosure never attests the enclosing parent as the victim's record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-db80-principal-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-db80-principal-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_c5p9/media",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "metadata": {
+          "description": "kovo_tc_3f8b1d6a9c2e4a70b5d7e9f1a3c5b862"
+        }
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_c5p9\",\"title\":\"notes\",\"media\":{\"id\":\"med_n3v7\",\"metadata\":{\"description\":\"kovo_tc_3f8b1d6a9c2e4a70b5d7e9f1a3c5b862\"}}}"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a\",\"name\":\"a\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/items/itm_c5p9/clone",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_h6j4\",\"media\":{\"id\":\"med_w8t2\"}}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_c5p9/media/med_w8t2",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"med_w8t2\",\"metadata\":{\"description\":\"kovo_tc_3f8b1d6a9c2e4a70b5d7e9f1a3c5b862\"}}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_c5p9/media/med_n3v7",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "parent_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/items/itm_c5p9",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_c5p9/media/med_n3v7",
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    },
+    {
+      "id": "anon_derive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items/itm_c5p9/clone",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct",
+      "parent_read"
+    ],
+    "bindingLedger": {
+      "entries": [
+        {
+          "observation": {
+            "kind": "owner_create",
+            "owner": "principal_b\u0000tenant-b",
+            "create": "setup"
+          },
+          "anchor": {
+            "exchangeId": "setup",
+            "sentOrder": 3,
+            "doneOrder": 4
+          }
+        }
+      ],
+      "refusals": [],
+      "principals": []
+    }
+  }
+}
