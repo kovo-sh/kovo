@@ -74,11 +74,11 @@ export interface AuthOriginPolicy {
   isInScope(origin: string): boolean
   /** Exact operator-granted / allowlisted origin (local-lab grants, refresh header scope, form exact set). */
   isExactAllowlisted(origin: string): boolean
-  cookieDomainAllowed(domain: string): boolean
   evaluateEgress(req: AuthEgressRequest): EgressVerdict
   connectAllowed(hostname: string, port: number): boolean
   /** `interactive_capture` only: the policy with `origin` added to the operator grants (other profiles throw). */
   withOperatorGrant(origin: string): AuthOriginPolicy
+  /** The single cookie-scope surface: cookies outside the profile's scope (incl. public suffixes) are dropped. */
   filterStorageState(
     s: PlaywrightStorageState,
     o?: { readonly allowThirdPartyCookies?: boolean | undefined },
@@ -419,7 +419,6 @@ function interactiveCapturePolicy(
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, allowLocalLab, label),
     isInScope,
     isExactAllowlisted,
-    cookieDomainAllowed: (domain: string) => cookieMatchesAllowedOrigins(domain, normalizedGrants),
     evaluateEgress,
     connectAllowed,
     // An operator-typed address-bar navigation is itself an operator grant (only the authenticated operator drives
@@ -597,7 +596,6 @@ function headlessRefreshPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
       const normalized = normalizeScopeOrigin(origin)
       return Boolean(normalized && personaOrigins.has(normalized))
     },
-    cookieDomainAllowed: (domain: string) => cookieMatchesAllowedOrigins(domain, allowed),
     evaluateEgress,
     connectAllowed: (hostname: string, port: number) => {
       const host = normalizeHostname(hostname)
@@ -674,7 +672,6 @@ function formLoginPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPolicy {
     // Wire-bearer capture scope is the persona allowlist itself (never the login-origin-widened subresource list).
     isInScope: (origin: string) => isOriginInScope(origin, allowlist),
     isExactAllowlisted: (origin: string) => exact.has(origin),
-    cookieDomainAllowed: (domain: string) => cookieDomainInAllowlist(domain, allowlist),
     evaluateEgress,
     connectAllowed: (_hostname: string, port: number) => ports.has(port),
     withOperatorGrant: noOperatorGrant('form_login'),
@@ -740,7 +737,6 @@ function credentialFetchPolicy(p: ResolveAuthOriginPolicyParams): AuthOriginPoli
     admitUrl: (raw: string, label: string) => admitBrowserHttpUrl(raw, false, label),
     isInScope: (origin: string) => isOriginInScope(origin, allowlist),
     isExactAllowlisted: exactAllowlisted,
-    cookieDomainAllowed: (domain: string) => cookieDomainInAllowlist(domain, allowlist),
     evaluateEgress,
     connectAllowed: (hostname: string, port: number) =>
       [...origins].some(origin => {
