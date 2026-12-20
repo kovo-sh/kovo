@@ -37,7 +37,6 @@ import {
 } from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { firstRoleArm } from './prove-oracle-routing.ts'
 import {
   CROSS_OP_FACTOR_GUARD_GAP,
   CROSS_OP_GUARD_ROLE,
@@ -62,6 +61,11 @@ export interface StepUpSettlementParams {
   readonly identityPath: () => readonly string[]
   /** The `step_up_bypass` registry contract (role synonyms, arm order). */
   readonly contract: OracleModeSpec
+  /**
+   * The causal receipt of every {@link STEP_UP_ROLES} role (`causalRoleReceipts`, resolved by the caller before
+   * shaping; `undefined` = unbound). The shaper never re-picks a role's exchange by tag.
+   */
+  readonly receiptOf: (role: string) => RecordedRoundExchange | undefined
   /** Throws the caller's malformed-param error for `effect`. */
   readonly malformed: (subGap: ProtocolParamSubGap, message: string) => never
 }
@@ -118,6 +122,51 @@ const ROTATION_LOGIN_CUSTODY_GAP =
 
 /** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
 const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
+
+/** The `session_elevation` login-stage roles outside {@link STEP_UP_ARMS}. */
+const SESSION_ELEVATION_ROLES = ['enrollmentWitness', 'wrongFactorReadback'] as const
+
+/** The `factor_removal` two-stage `kovo.jar()` consequence roles of a round without a same-op `wrongFactor`. */
+const FACTOR_JAR_ROLES = [
+  CROSS_OP_GUARD_ROLE,
+  'loginCheckBefore',
+  'blockedReadBefore',
+  'loginCheckAfter',
+  'elevatedReadAfter',
+] as const
+
+/** Every role any step-up shape cites: each resolves to its ONE causal receipt before shaping. */
+export const STEP_UP_ROLES: readonly string[] = [
+  ...STEP_UP_ARMS,
+  ...SESSION_ELEVATION_ROLES,
+  ...FACTOR_JAR_ROLES,
+]
+
+/**
+ * The round's complete kernel transcript, or the first round exchange the host fact log holds no sealed row for: a
+ * transcript silently missing a recorded hop could hide the intervening write the kernel's order checks look for, so
+ * an unsealed hop fails the shape closed instead of being dropped.
+ */
+function sealedTranscript<F>(
+  exchanges: readonly RecordedRoundExchange[],
+  factOf: (ex: RecordedRoundExchange) => F | null | undefined,
+): { readonly kind: 'sealed'; readonly facts: F[] } | { readonly kind: 'unsealed'; readonly exchangeId: string } {
+  const facts: F[] = []
+  for (const ex of exchanges) {
+    const fact = factOf(ex)
+    if (fact === null || fact === undefined) return { kind: 'unsealed', exchangeId: ex.exchangeId }
+    facts.push(fact)
+  }
+  return { kind: 'sealed', facts }
+}
+
+const unsealedTranscriptGap = (exchangeId: string): StepUpShape => ({
+  reasonCode: 'missing_protocol_state_custody',
+  gap:
+    `round exchange ${exchangeId} has no sealed host fact-log row, so the step_up_bypass transcript is incomplete; ` +
+    'send every round request through user.fetch / kovo.http (never an unrecorded side channel)',
+  subGap: null,
+})
 
 /** Step-up factor contract violation: an exhaustive switch over the kernel's effects. */
 export function shapeStepUp(
@@ -177,10 +226,10 @@ function shapeInSessionStepUp(
     return { ...fact, actor: authed ? ex.actorPersona : null }
   }
   const contract = [params.contract]
-  const arms = STEP_UP_ARMS.map(role => firstRoleArm(state.exchanges, contract, role))
+  const arms = STEP_UP_ARMS.map(params.receiptOf)
   const facts = arms.map(ex => (ex ? factOf(ex) : null))
   const [wrong, unauth, before, probe, after] = facts
-  const tagged = (role: string) => state.exchanges.some(ex => ex.roleTag === role)
+  const tagged = (role: string) => params.receiptOf(role) !== undefined
   const jar =
     param.kind === 'known' && param.effect === 'factor_removal' && FACTOR_JAR_ROLES.some(tagged)
   if (!arms[0] && jar) return shapeFactorRemovalJar(core, state, params, arms.slice(1), factOf)
@@ -190,6 +239,8 @@ function shapeInSessionStepUp(
   }
   if (!wrong || !unauth || !before || !probe || !after) return null
   if (param.kind === 'absent') return malformedStepUpEffect(params, '')
+  const transcript = sealedTranscript(state.exchanges, factOf)
+  if (transcript.kind === 'unsealed') return unsealedTranscriptGap(transcript.exchangeId)
   const request = stepUpContractCustodyRequest({
     effect: param.effect,
     statePath: params.statePath(),
@@ -198,7 +249,7 @@ function shapeInSessionStepUp(
     beforeStateReadback: before,
     factorlessProbe: probe,
     afterStateReadback: after,
-    transcript: state.exchanges.flatMap(ex => factOf(ex) ?? []),
+    transcript: transcript.facts,
     credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
   })
   if (request === null) {
@@ -207,15 +258,6 @@ function shapeInSessionStepUp(
   }
   return { request, cited: arms, vulnClass: 'auth_bypass' }
 }
-
-/** The two-stage `kovo.jar()` consequence roles of a `factor_removal` round without a same-op `wrongFactor`. */
-const FACTOR_JAR_ROLES = [
-  CROSS_OP_GUARD_ROLE,
-  'loginCheckBefore',
-  'blockedReadBefore',
-  'loginCheckAfter',
-  'elevatedReadAfter',
-] as const
 
 const FACTOR_JAR_GAP_PREFIX = "effect 'factor_removal' jar consequence is unattested"
 
@@ -233,7 +275,7 @@ function shapeFactorRemovalJar(
   [unauthEx, beforeEx, probeEx, afterEx]: readonly (RecordedRoundExchange | undefined)[],
   factOf: (ex: RecordedRoundExchange) => ReturnType<HostFactLog['getExchange']> | null,
 ): StepUpShape {
-  const roleOf = (role: string) => state.exchanges.find(ex => ex.roleTag === role)
+  const roleOf = params.receiptOf
   const [guardEx, loginBeforeEx, blockedEx, loginAfterEx, elevatedEx] = FACTOR_JAR_ROLES.map(roleOf)
   if (!loginBeforeEx || !blockedEx || !loginAfterEx || !elevatedEx || !guardEx) {
     const role = FACTOR_JAR_ROLES.find(r => !roleOf(r))!
@@ -266,6 +308,8 @@ function shapeFactorRemovalJar(
   const [unauth, before, guard, probe, after, loginBefore, blocked, loginAfter, elevated] = facts
   if (!unauth || !before || !guard || !probe || !after) return null
   if (!loginBefore || !blocked || !loginAfter || !elevated) return null
+  const transcript = sealedTranscript(state.exchanges, factOf)
+  if (transcript.kind === 'unsealed') return unsealedTranscriptGap(transcript.exchangeId)
   const identityPath = params.identityPath()
   const mine = readJsonLeaf(beforeEx.responseJson, identityPath)
   const jars = readJsonLeaf(elevatedEx.responseJson, identityPath)
@@ -297,7 +341,7 @@ function shapeFactorRemovalJar(
         credentialFingerprint: sealed.fact.elevatedCredentialFingerprint,
       },
     },
-    transcript: state.exchanges.flatMap(ex => factOf(ex) ?? []),
+    transcript: transcript.facts,
     credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
   })
   if (request === null) return custodyGap('factor_omission_unattested', STEP_UP_FACTOR_OMISSION_GAP)
@@ -455,13 +499,15 @@ function shapeSessionElevation(
     }
   }
   const contract = [params.contract]
-  const enroll = state.exchanges.find(ex => ex.roleTag === 'enrollmentWitness')
-  const wrong = firstRoleArm(state.exchanges, contract, 'wrongFactor')
-  const wrongRb = state.exchanges.find(ex => ex.roleTag === 'wrongFactorReadback')
-  const unauth = firstRoleArm(state.exchanges, contract, 'unauthControl')
-  const before = firstRoleArm(state.exchanges, contract, 'beforeRead')
-  const probe = firstRoleArm(state.exchanges, contract, 'probe')
-  const after = firstRoleArm(state.exchanges, contract, 'afterRead')
+  const [enroll, wrong, wrongRb, unauth, before, probe, after] = [
+    'enrollmentWitness',
+    'wrongFactor',
+    'wrongFactorReadback',
+    'unauthControl',
+    'beforeRead',
+    'probe',
+    'afterRead',
+  ].map(params.receiptOf)
   if (!before || !probe || !after) {
     return {
       reasonCode: 'missing_protocol_state_custody',

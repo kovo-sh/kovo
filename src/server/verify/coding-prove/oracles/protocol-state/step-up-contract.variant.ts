@@ -1,30 +1,33 @@
 /**
  * `protocol_state` variant `step_up_bypass` (`layer: verify`): the step-up shapes of
  * `prove-protocol-step-up-settlement.ts` over the round's `effect` / `statePath` params; a malformed param fails
- * closed as a `ProtocolParamError` before the kernel runs. Every contract role first resolves to its causal receipt
- * (`causalRoleReceipts`): an ambiguous role binding, or a role whose earliest binding is not its receipt (the step-up
- * shaper cites a role's earliest binding), is a named gap, never a guess.
+ * closed as a `ProtocolParamError` before the kernel runs. Every step-up role (`STEP_UP_ROLES`: the contract arms, the
+ * `session_elevation` login-stage roles and the `factor_removal` jar-consequence roles) first resolves to its causal
+ * receipt (`causalRoleReceipts`), and the shaper cites only those receipts: an ambiguous role binding, or a role whose
+ * earliest binding in host order (`seq`) is not its receipt (a preparation request bound before it), is a named gap,
+ * never a guess.
  */
 import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
+import { firstRoleArm } from '../../prove-oracle-routing.ts'
 import {
   contractOf,
-  firstRoleOf,
   NO_CONFIRMED_VETO,
   pathArg,
   ProtocolParamError,
   type ProtocolVariant,
   stringParam,
 } from '../../prove-protocol-state-contracts.ts'
-import { shapeStepUp } from '../../prove-protocol-step-up-settlement.ts'
+import { shapeStepUp, STEP_UP_ROLES } from '../../prove-protocol-step-up-settlement.ts'
 
 export const variant: ProtocolVariant = {
   shape: (core, state) => {
     const contract = contractOf('step_up_bypass')
-    const roles = contract.chronologyGroups.flat()
+    const roles = [...new Set([...contract.chronologyGroups.flat(), ...STEP_UP_ROLES])]
     const receipts = causalRoleReceipts(state.exchanges, [contract], roles)
     if (receipts.kind === 'refused') return causalRoleReceiptGap(receipts)
-    const earliest = firstRoleOf(state, 'step_up_bypass')
-    const stale = roles.find(r => receipts.receiptOf(r) !== earliest(r))
+    // A role's earliest binding in sealed host order (`seq`), never the array position: permutation invariant.
+    const hostOrder = [...state.exchanges].sort((a, b) => a.seq - b.seq)
+    const stale = roles.find(r => receipts.receiptOf(r) !== firstRoleArm(hostOrder, [contract], r))
     if (stale !== undefined) {
       const gap =
         `slot ${stale} binds a preparation request before its receipt; bind only the arm's one request ` +
@@ -36,6 +39,7 @@ export const variant: ProtocolVariant = {
       statePath: () => pathArg(state, 'statePath'),
       identityPath: () => pathArg(state, 'identityPath'),
       contract,
+      receiptOf: receipts.receiptOf,
       malformed: (subGap, message) => {
         throw new ProtocolParamError(subGap, message)
       },
