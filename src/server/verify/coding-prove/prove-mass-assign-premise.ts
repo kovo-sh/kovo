@@ -5,6 +5,11 @@
  * document the target served on the probe's origin (`schema_read_only`, `runtime_exchange` custody). The verifier
  * decides whether the document positively restricts the probe operation's field; the kernel stays the only verdict
  * authority (no premise = its fail-closed `restricted_premise_missing`).
+ * Without a restricting schema document, `sourceAuthorityTwinPremise` falls to the round's white-box citation
+ * (`kovo.bind({ restrictionAnchor: 'relPath:line', restriction })`, the one parser `self_role_grant` shares): the
+ * verifier re-reads the anchored line from the mounted repo and requires the field's leaf token there, and the kernel
+ * keeps that role-dependent premise to a low-privilege writer. `whitebox_server_managed` needs a host data-access
+ * obligation id no round produces, so it is never sourced from a script citation (fail closed).
  */
 import type { RestrictedFieldPremise } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'
@@ -14,7 +19,11 @@ import {
   type HostOrderArm,
 } from '../../kernel/support/host-order.ts'
 import { redact } from '../../redact.ts'
-import { resolveFieldRestrictionPremise } from './prove-field-restriction-premises.ts'
+import { effectiveProveArgs, type ProveRoundBindings } from './prove-explicit-bindings.ts'
+import {
+  resolveFieldRestrictionPremise,
+  type FieldRestrictionEvidence,
+} from './prove-field-restriction-premises.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -134,7 +143,7 @@ const NO_SCHEMA_GAP =
  * Resolve the probe's restricted-field premise from the round's host-recorded schema documents: the first document
  * that positively restricts `fieldPath` on the probe operation wins; every rejection is reported, never erased.
  */
-export function sourceMassAssignPremise(input: {
+interface MassAssignPremiseInput {
   readonly core: ProveHostCore
   readonly exchanges: readonly RecordedProveExchange[]
   readonly probe: RecordedProveExchange
@@ -143,7 +152,9 @@ export function sourceMassAssignPremise(input: {
   readonly opId: string
   /** The round's host send / done stamps per exchange id (`roundHostOrder(state, id)`). */
   readonly hostOrder: RoundHostOrderOf
-}): MassAssignPremiseSourcing {
+}
+
+export function sourceMassAssignPremise(input: MassAssignPremiseInput): MassAssignPremiseSourcing {
   const { core, probe, fieldPath } = input
   const target = { method: probe.method, path: probe.path, opId: input.opId || null, fieldPath }
   const rejections: string[] = []
@@ -179,5 +190,96 @@ export function sourceMassAssignPremise(input: {
       rejections.length > 0
         ? `${NO_SCHEMA_GAP}; recorded schema documents: ${rejections.join('; ')}`
         : NO_SCHEMA_GAP,
+  }
+}
+
+/** A round's cited white-box restriction (the in-repo line that names the field's leaf and restricts its write). */
+export type DeclaredRestrictionEvidence = Extract<
+  FieldRestrictionEvidence,
+  { readonly kind: 'whitebox_declared_restriction' }
+>
+
+/** The round's white-box restriction citation: none, malformed, or one the verifier still re-reads. */
+export type WhiteboxRestrictionCitation =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'malformed'; readonly detail: string }
+  | { readonly kind: 'cited'; readonly evidence: DeclaredRestrictionEvidence }
+
+export const WHITEBOX_CITATION_HINT =
+  "or, with a mounted source repo, kovo.bind({ restrictionAnchor: 'relPath:line', restriction: '<declared " +
+  "restriction>' }) citing the source line that names the field's leaf and restricts its write"
+
+/** A 1-based decimal line number spelled canonically (no sign, exponent, padding or fraction). */
+const lineNumberOf = (text: string): number | null => {
+  const n = Number(text)
+  return Number.isSafeInteger(n) && n >= 1 && String(n) === text ? n : null
+}
+
+/**
+ * White-box restriction evidence the round's settlement params cite (`restrictionAnchor` + `restriction`). The host
+ * only parses the citation; `resolveFieldRestrictionPremise` re-reads the anchored line from the mounted repo and
+ * requires the field's leaf there (`absent` = the round cites none; one key without the other is malformed).
+ */
+export function whiteboxRestrictionCitationOf(
+  bindings: ProveRoundBindings,
+): WhiteboxRestrictionCitation {
+  const args = effectiveProveArgs(bindings)
+  const [anchor, restriction] = [args['restrictionAnchor'], args['restriction']]
+  if (anchor === undefined && restriction === undefined) return { kind: 'absent' }
+  const sep = typeof anchor === 'string' ? anchor.lastIndexOf(':') : -1
+  const line = typeof anchor === 'string' ? lineNumberOf(anchor.slice(sep + 1).trim()) : null
+  const file = typeof anchor === 'string' ? anchor.slice(0, Math.max(sep, 0)).trim() : ''
+  if (sep < 1 || file.length === 0 || line === null)
+    return { kind: 'malformed', detail: "params.restrictionAnchor must be a 'relPath:line' string" }
+  if (typeof restriction !== 'string' || restriction.trim().length === 0)
+    return { kind: 'malformed', detail: 'params.restriction must name the declared restriction' }
+  const site = { file, line }
+  return { kind: 'cited', evidence: { kind: 'whitebox_declared_restriction', site, restriction } }
+}
+
+/** The `authority_twin_mass_assign` premise: a recorded schema document, else a host-verified white-box citation. */
+export type AuthorityTwinPremiseSourcing =
+  | MassAssignPremiseSourcing
+  | { readonly kind: 'whitebox_resolved'; readonly premise: RestrictedFieldPremise }
+
+/**
+ * Resolve the probe's restricted-field premise: the round's host-recorded schema documents first
+ * (`sourceMassAssignPremise`); with none restricting the field, the round's white-box citation, re-read and bound to
+ * the probe operation by the shared verifier. Every miss is reported in the gap, never erased; no premise = the
+ * kernel's fail-closed `restricted_premise_missing`.
+ */
+export function sourceAuthorityTwinPremise(
+  input: MassAssignPremiseInput & { readonly bindings: ProveRoundBindings },
+): AuthorityTwinPremiseSourcing {
+  const schema = sourceMassAssignPremise(input)
+  if (schema.kind === 'resolved') return schema
+  const citation = whiteboxRestrictionCitationOf(input.bindings)
+  const unresolved = (detail: string): AuthorityTwinPremiseSourcing => ({
+    kind: 'unresolved',
+    gap: `${schema.gap}; ${detail}`,
+  })
+  switch (citation.kind) {
+    case 'absent':
+      return unresolved(WHITEBOX_CITATION_HINT)
+    case 'malformed':
+      return unresolved(`white-box citation: ${citation.detail}`)
+    case 'cited': {
+      const { core, probe, fieldPath, opId } = input
+      const r = resolveFieldRestrictionPremise({
+        target: { method: probe.method, path: probe.path, opId: opId || null, fieldPath },
+        evidence: citation.evidence,
+        source: core.sourceRepo,
+      })
+      if (r.kind === 'resolved') {
+        core.onCounter?.('coding_prove.mass_assign.whitebox_premise_resolved')
+        return { kind: 'whitebox_resolved', premise: r.premise }
+      }
+      const { file, line } = citation.evidence.site
+      return unresolved(`white-box citation ${redact(file)}:${line}: ${r.reason} (${r.detail})`)
+    }
+    default: {
+      const unreachable: never = citation
+      throw new TypeError(`unknown white-box citation ${JSON.stringify(unreachable)}`)
+    }
   }
 }

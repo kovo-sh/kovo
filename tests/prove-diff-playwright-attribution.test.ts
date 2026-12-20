@@ -622,3 +622,73 @@ describe('kovo.diff Tier-1 explicit user.fetch response return', () => {
     )
   })
 })
+
+/** The owner's tagged pre-probe baseline read (the CONTROL_FIRST owner anchor), as the round ledger records it. */
+function ownerBaselineRead(state: RoundState): void {
+  const read = {
+    exchangeId: 'owner-baseline',
+    seq: 1,
+    origin: APP,
+    method: 'GET',
+    path: '/api/notes/9',
+    pathAndQuery: '/api/notes/9',
+    query: {},
+    rawRequestUrl: `${APP}/api/notes/9`,
+    rawRequestHeaders: {},
+    requestHeaders: {},
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"id":9,"status":"open"}',
+    responseJson: { id: 9, status: 'open' },
+    actorPersona: 'owner',
+    actorTenant: 'tenant-a',
+    actorRole: 'member',
+    credentialFingerprint: 'fp-owner',
+    roleTag: 'beforeRead',
+    usedHandles: [],
+  } as unknown as RecordedProveExchange
+  state.exchanges.push(read)
+}
+
+describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page probe', () => {
+  /** A probe-phase PATCH by the outsider; the anon CONTROL_FIRST send attempts counted before the probe's send tick. */
+  async function pageWriteProbe(victimCanary: boolean) {
+    const { state, tap, counters } = roundOf(victimCanary)
+    Object.assign(state, { settlementIntent: { kind: 'tenancy', mode: 'write' } })
+    ownerBaselineRead(state)
+    const anonAttempts = () =>
+      counters.filter(c => c.startsWith('coding_prove.anon_control_failed.')).length
+    let atHook = -1
+    const watched: LiveRoundTap = {
+      ...tap,
+      beforeSend: async hop => {
+        await tap.beforeSend(hop)
+        atHook = anonAttempts()
+      },
+    }
+    await diffOf(state).diff({
+      probe: async () =>
+        openLease(watched, 'outsider').hop({
+          method: 'PATCH',
+          path: '/api/notes/9',
+          resourceType: 'fetch',
+        }),
+    })
+    return { counters, atHook }
+  }
+
+  test('a canary-less write page probe arms the anonymous control before its send tick', async () => {
+    const { counters, atHook } = await pageWriteProbe(false)
+    assert.ok(counters.includes('coding_prove.live_round.pre_probe_hook'))
+    assert.ok(counters.includes('coding_prove.control_first.armed'), counters.join('\n'))
+    // The structural core has no transport: the pre-probe anonymous send is attempted (and fails, counted) in the hook.
+    assert.ok(atHook >= 1, 'the CONTROL_FIRST anonymous control was sent before the probe')
+  })
+
+  test('clean twin: an owner-canary round keeps its post-probe controls (no CONTROL_FIRST arm)', async () => {
+    const { counters, atHook } = await pageWriteProbe(true)
+    assert.ok(counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
+    assert.ok(!counters.includes('coding_prove.control_first.armed'))
+    assert.equal(atHook, 0)
+  })
+})

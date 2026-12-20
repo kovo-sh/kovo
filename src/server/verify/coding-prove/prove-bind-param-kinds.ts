@@ -12,7 +12,7 @@ import { ORACLE_SPEC_REGISTRY, type OracleParamSpec } from './oracle-spec-regist
 export type ConfigureParamKind = 'path' | 'string' | 'object' | 'json'
 /**
  * Host-read params no registry mode declares (`mode`, `vulnClass`, the white-box `handler` object, ...), including
- * `self_role_grant`'s white-box restriction citation (`restrictionAnchor: 'relPath:line'` + the declared
+ * the white-box restriction citation `self_role_grant` / `authority_twin_mass_assign` share (`restrictionAnchor: 'relPath:line'` + the declared
  * `restriction`, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`).
  */
 const HOST_PARAM_KINDS: ReadonlyArray<readonly [string, ConfigureParamKind]> = [
