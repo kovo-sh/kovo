@@ -123,6 +123,8 @@ interface Twin {
   readonly anonStatus?: number
   /** The round's host mints (`kovo.mint`): the owner `victimCanary` alone, or beside a `mutationCanary`. */
   readonly mints: readonly ('victimCanary' | 'mutationCanary')[]
+  /** The owner create's status (default `201`; a refused setup never landed the canary). */
+  readonly setupStatus?: number
 }
 
 /**
@@ -137,7 +139,7 @@ async function settle(t: Twin) {
       who: 'owner',
       method: 'POST',
       path: '/api/requests',
-      status: 201,
+      status: t.setupStatus ?? 201,
       body: { note: CANARY },
       response: BASE,
       role: 'victimSetup',
@@ -214,6 +216,16 @@ describe('PULSE4: an owner victimCanary beside an HTTP victimSetup settles canar
     const { settled, captured } = await settle({
       probeStatus: 200,
       mints: ['victimCanary', 'mutationCanary'],
+    })
+    assert.equal(settled.kind, 'not_applicable')
+    assert.equal(captured.length, 0)
+  })
+
+  test('a refused victimSetup (non-2xx) keeps the legacy setup diagnostics (not_applicable)', async () => {
+    const { settled, captured } = await settle({
+      probeStatus: 200,
+      setupStatus: 422,
+      mints: ['victimCanary'],
     })
     assert.equal(settled.kind, 'not_applicable')
     assert.equal(captured.length, 0)

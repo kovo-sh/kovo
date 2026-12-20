@@ -5,8 +5,8 @@
  * through `armCausalTenancyDelta` -> `evaluateCausalProofWithKis` (the untouched pure causal kernel), BEFORE the
  * settlement's `missing_host_victim_canary` exit. A round with an HTTP `victimSetup` that minted a `mutationCanary` which
  * never bound keeps the legacy canary diagnostics (that round is the canary-write lane: its own binding gap is the
- * actionable fault); an owner `victimCanary` minted into the setup alone (PULSE4: a state-transition probe carries no
- * attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
+ * actionable fault), as does an owner `victimCanary` whose setup the app refused (non-2xx); one minted into a served
+ * setup alone (PULSE4: a state-transition probe carries no attacker mint) still settles here on that setup anchor. The host only cites recorded exchanges:
  *  - the probe is the script's ONE `role: 'probe'` exchange; the owner's create is the UNIQUE pre-probe non-read the
  *    script tagged `role: 'victimSetup'` (several: `unarmed`). With none, a pre-seeded entity anchors on the owner's
  *    earliest tagged pre-probe `beforeRead` (one owner persona, else `unarmed`) ONLY when the bound run log holds the
@@ -54,6 +54,7 @@ import { armDbRowDiffRequest, buildDbRowDiffBracket } from './prove-db-row-brack
 import { anonControlOf } from './prove-cross-tenant-control-planner.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
@@ -84,9 +85,6 @@ export async function settleCanarylessCausalWrite(
   mode: CanarylessWriteMode,
 ): Promise<CanarylessWriteSettlement> {
   const minted = state.canaries.some(c => c.kind === 'victimCanary')
-  // PULSE4: an unbound `mutationCanary` is the canary-write lane's own claim (its binding gap is the actionable fault);
-  // an owner `victimCanary` minted into an HTTP `victimSetup` alone is still a canary-less causal claim on that anchor.
-  const canaryWrite = state.canaries.some(c => c.kind === 'mutationCanary')
   const setups = state.exchanges.filter(
     e =>
       e.roleTag === 'victimSetup' &&
@@ -101,7 +99,12 @@ export async function settleCanarylessCausalWrite(
     const facts = causalTransitionGapOf(state.exchanges, probe, reason)
     return { kind: 'settled', result: withRejectFacts(rejected, facts) }
   }
-  if (canaryWrite && setups.length > 0) return NOT_APPLICABLE
+  // PULSE4: an unbound `mutationCanary` is the canary-write lane's own claim (its binding gap is the actionable fault),
+  // and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`); an
+  // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
+  const canaryWrite = state.canaries.some(c => c.kind === 'mutationCanary')
+  const refusedSetup = minted && setups.some(e => !isHttp2xx(e.status))
+  if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
   if (setups.length > 1) return unarmed('victim_setup_ambiguous')
   const [setup] = setups
   const seeded =
