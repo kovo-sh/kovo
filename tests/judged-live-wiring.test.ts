@@ -41,6 +41,11 @@ import { ORIGIN, strippedSnapshotRow } from './helpers/review-lead-premise-fixtu
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const pinnedRepoOf = (session: Tier2JudgedSession) => {
+  assert.equal(session.repoIntake.kind, 'pinned')
+  return session.repoIntake.repo
+}
+
 /** A scan that never completed: no live broker, so the attorney runs offline. */
 const OFFLINE_ADJUDICATOR = { kind: 'unavailable', reason: 'engine_failed' } as const
 
@@ -404,6 +409,7 @@ test('skips are recorded synchronously; the live binder never binds without LLM,
   )
   const bindInput = {
     session,
+    repo: pinnedRepoOf(session),
     leadCount: 1,
     signal: new AbortController().signal,
     deadlineMs: 0,
@@ -434,6 +440,7 @@ test('a stale pinned attorney profile skips fail-closed with self-diagnosing det
     {
       session: withBackend,
       config: { kind: 'profile', profileId: 'stale-uuid' },
+      repo: pinnedRepoOf(session),
       leadCount: 1,
       signal: new AbortController().signal,
       deadlineMs: 0,
