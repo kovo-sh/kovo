@@ -208,7 +208,10 @@ const SEED_ROWS: Record<PersonaId, PersonaPlantedRow[]> = {
 
 const VICTIM = `/api/records/${ROWS.victim}`
 const RESET_ROWS = [ROWS.victim, ROWS.carol]
-  .map(pk => `INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES ('${pk}', ${pk === ROWS.carol ? 3 : 2}, '${marker(pk)}');`)
+  .map(
+    pk =>
+      `INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES ('${pk}', ${pk === ROWS.carol ? 3 : 2}, '${marker(pk)}');`,
+  )
   .join(' ')
 
 interface Scenario {
@@ -305,7 +308,11 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       })),
     ),
   })
-  const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: s.mode, script: s.script })
+  const out = await host.runProofScript({
+    oracle: 'tenancy_canary',
+    mode: s.mode,
+    script: s.script,
+  })
   return { out, counters }
 }
 
@@ -378,7 +385,12 @@ describe('PULSE8 clean twins never confirm (0 FP)', () => {
 describe("PULSE8 strictFieldAdvice('delete') never asks a bodiless DELETE for a mutationCanary", () => {
   it('a formatted below-bar victimCanary in delete mode is directed to the canary-less claim', () => {
     const mints: ProveCanaryMint[] = [
-      { handle: 'h-v', kind: 'victimCanary', plaintext: 'kovo-x', format: 'slug' } as ProveCanaryMint,
+      {
+        handle: 'h-v',
+        kind: 'victimCanary',
+        plaintext: 'kovo-x',
+        format: 'slug',
+      } as ProveCanaryMint,
     ]
     const exchanges: RecordedProveExchange[] = []
     const out = missingOwnerCanaryDiagnostic(mints, exchanges, 'delete')
