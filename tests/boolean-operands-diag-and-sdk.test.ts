@@ -12,7 +12,6 @@ import { after, before, describe, test } from 'node:test'
 
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { verifyByteEnvelopeArmParity } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
-import { proofContractChecklist } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { premiseMintAlternatives } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -102,32 +101,8 @@ describe('booleanOperands slot diagnostics + premise + SDK contract', () => {
     assert.doesNotMatch(text, /kovo\.mint\('booleanPair'\)/)
   })
 
-  test('dry-run preflight: booleanOperands discharges the query_differential premise', () => {
+  test('booleanOperands is a premise alternative of the booleanPair mint', () => {
     assert.deepEqual(premiseMintAlternatives('booleanPair'), ['booleanPair', 'booleanOperands'])
-    for (const mode of ['sqli_error', 'sqli_boolean']) {
-      const ok = proofContractChecklist(
-        {
-          oracle: 'query_differential',
-          mode,
-          script: OPERANDS_SCRIPT(`'x' + ops.a + ops.bEqual`, `'x' + ops.a + ops.bUnequal`),
-        },
-        () => {},
-      )
-      assert.ok(
-        ok.lines.every(l => !/mints [^;]*missing/.test(l)),
-        ok.lines.join('\n'),
-      )
-      assert.equal(ok.ready, true, ok.lines.join('\n'))
-    }
-    const none = proofContractChecklist(
-      {
-        oracle: 'query_differential',
-        mode: 'sqli_error',
-        script: `kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/x' }) })`,
-      },
-      () => {},
-    )
-    assert.equal(none.ready, false)
   })
 
   test('kovo.d.ts documents the 2-handles-per-arm invariant on booleanOperands', () => {

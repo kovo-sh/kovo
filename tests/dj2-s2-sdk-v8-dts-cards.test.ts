@@ -1,11 +1,10 @@
 /**
  * DJ-2 Stream 2: the four target-model SDK friction walls, pinned (<5s, `$0`, loopback only; zero kernel edits).
  *   1. v8 oracle families are visible: the prompt menu lists their `--mode`s, `oracles/<family>.md` carries the
- *      family's negative-control summary and a one-line slot contract, and `same_principal_not_replay` routes to the
- *      `signed_scope_replay_gap` card (a script-binding fix, `flash_suppliable`).
+ *      family's negative-control summary and a one-line slot contract, and `same_principal_not_replay` is a
+ *      script-binding gap (`flash_suppliable`).
  *   2. `kovo.d.ts` type-checks beside the standard `lib.dom.d.ts` WITHOUT `skipLibCheck` (no second `FormData` value),
- *      the DOM form-extraction idiom passes `tsc --strict` and the host preflight, and the realm lib still types
- *      `FormData`.
+ *      and the DOM form-extraction idiom passes `tsc --strict`.
  *   3. An unauthenticated hop carries the target-wide routing selector every configured persona declares (never a
  *      per-tenant one), and `kovo.personas[i].fetch` fails fast with the exact fix.
  *   4. A standing `collection_audience_unscoped` names the leaked child item's exact identifier leaves.
@@ -21,18 +20,12 @@ import {
   type CodingProveHostOptions,
   createCodingProveHost,
 } from '../src/server/verify/coding-prove/index.ts'
-import {
-  KOVO_SDK_ERROR_DOCS,
-  rejectCodeCardOf,
-} from '../src/server/verify/coding-prove/kovo-sdk-error-cards/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { KOVO_SDK_ORACLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { listingChildIdNote } from '../src/server/verify/coding-prove/oracles/tenancy/child-id-chain.obligation.ts'
 import { anonTargetRoutingHeaders } from '../src/server/verify/coding-prove/prove-anon-replay-headers.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { KOVO_REALM_LIB_DECLARATIONS } from '../src/server/verify/coding-prove/prove-realm-lib-dts.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { lintExploreScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -61,18 +54,9 @@ describe('1. v8 oracle families in the --help catalog, oracle docs and rejection
     )
   })
 
-  it('same_principal_not_replay routes to the signed_scope_replay_gap card (a script fix, never a refutation)', () => {
-    for (const code of ['same_principal_not_replay', 'same_tenant_and_scope_not_replay']) {
-      assert.equal(rejectCodeCardOf(code), 'signed_scope_replay_gap')
+  it('same_principal_not_replay is a script-binding gap (flash_suppliable), never a refutation', () => {
+    for (const code of ['same_principal_not_replay', 'same_tenant_and_scope_not_replay'])
       assert.equal(classifyKernelRejectCode(code), 'flash_suppliable')
-    }
-    const card = KOVO_SDK_ERROR_DOCS['errors/signed_scope_replay_gap.md']!()
-    assert.match(card, /the minting `POST` is never `sourceValidIssuance`/)
-    assert.match(card, /Bind as `sourceValidIssuance` the in-scope read/)
-    assert.match(
-      card,
-      /`kovo-run --prove cryptographic_scope_replay --mode signed_scope_replay \| /,
-    )
   })
 })
 
@@ -130,11 +114,6 @@ describe('2. DOMParser / FormData types under tsc --strict with the standard DOM
     assert.match(body, /if \(!form\) throw/)
     const script = `const owner = kovo.users.owner\nif (!owner) throw new Error('x')\n${body}`
     assert.deepEqual(strictDomDiagnostics(script), [])
-  })
-
-  it('the host preflight admits the DOM form idiom; the realm lib still types FormData', () => {
-    assert.equal(lintExploreScriptBeforeRun(FORM_SCRIPT), null)
-    assert.match(KOVO_REALM_LIB_DECLARATIONS, /declare var FormData: \{ new \(form\?: object/)
   })
 })
 

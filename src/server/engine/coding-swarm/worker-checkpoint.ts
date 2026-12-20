@@ -149,7 +149,7 @@ export class WorkerSession {
   seenSeq = 0
   /** Run-wide identical-rejection counts (the verdict's `repeat:` line): they survive a conversation reset. */
   private readonly rejectRepeats = new ProveRejectRepeatCounter()
-  /** Recipe + error cards of the CURRENT conversation: a reset starts fresh sets (the old cards left context). */
+  /** Recipe cards of the CURRENT conversation: a reset starts a fresh set (the old recipes left context). */
   private cards = new KovoRunRecipeCards(this.rejectRepeats)
 
   constructor(d: WorkerSessionDeps) {
@@ -164,7 +164,7 @@ export class WorkerSession {
   get sessionTurns(): number {
     return this.turnsInSession
   }
-  /** The current conversation's first-miss recipe cards + seen error cards (`renderProveRun`). */
+  /** The current conversation's first-miss recipe cards (`renderProveRun`). */
   get recipeCards(): KovoRunRecipeCards {
     return this.cards
   }

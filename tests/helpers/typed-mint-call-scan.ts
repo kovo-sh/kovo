@@ -1,11 +1,47 @@
 /**
- * Preflight scan of one typed `kovo.mint.<method>(...)` call (`layer: verify`): the keyed mint kind it plants, read
- * through `typedMintKindOf` (the one method -> kind table), so a script on the typed spelling keeps exact mint
- * premise facts instead of degrading to "dynamic".
+ * Test-only scan of one typed `kovo.mint.<method>(...)` call: the keyed mint kind it plants, so a registry worked
+ * example on the typed spelling keeps exact mint premise facts (`example-contract-check.ts`). Both tables are pinned
+ * complete at compile time against the production `TypedMintMethod` / `TYPED_CANARY_KINDS` unions.
  */
 import ts from 'typescript-v6'
-import type { ProveMintKind } from './prove-round-state.ts'
-import { typedMintKindOf } from './prove-mint-namespace.ts'
+import {
+  TYPED_CANARY_KINDS,
+  type TypedMintMethod,
+} from '../../src/server/verify/coding-prove/prove-mint-namespace.ts'
+import type { ProveMintKind } from '../../src/server/verify/coding-prove/prove-round-state.ts'
+
+const TYPED_MINT_METHOD_KINDS = {
+  canary: 'canary',
+  origin: 'corsCanaryOrigin',
+  redirect: 'redirectCanary',
+  password: 'passwordCanary',
+  callback: 'oobCanary',
+  file: 'fsSentinel',
+  expr: 'mathChallenge',
+  boolean: 'booleanPair',
+  membershipDecoy: 'membershipDecoy',
+} as const satisfies Record<TypedMintMethod, ProveMintKind | 'canary'>
+
+const CANARY_KIND_MINTS = {
+  owner: 'victimCanary',
+  victimCanary: 'victimCanary',
+  mutation: 'mutationCanary',
+  mutationCanary: 'mutationCanary',
+} as const satisfies Record<(typeof TYPED_CANARY_KINDS)[number], ProveMintKind>
+
+/** The keyed kind a typed method plants given its literal canary `kind` (default `mutation`); `null`: unknown. */
+function typedMintKindOf(
+  method: string,
+  canaryKind: { readonly kind: 'absent' } | { readonly kind: 'literal'; readonly value: string },
+): ProveMintKind | null {
+  if (!Object.hasOwn(TYPED_MINT_METHOD_KINDS, method)) return null
+  const mapped = TYPED_MINT_METHOD_KINDS[method as TypedMintMethod]
+  if (mapped !== 'canary') return mapped
+  const k = canaryKind.kind === 'absent' ? 'mutation' : canaryKind.value
+  return Object.hasOwn(CANARY_KIND_MINTS, k)
+    ? CANARY_KIND_MINTS[k as keyof typeof CANARY_KIND_MINTS]
+    : null
+}
 
 /**
  * `{ kind: 'typed', mint }` when `mintMember` (`kovo.mint`) is the receiver of a called typed method whose kind is

@@ -10,7 +10,6 @@ import { isRoutableOracle } from '../../src/server/verify/coding-prove/prove-hos
 import { createProveHostKernel } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import { resolveOracleRoute } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
-  lintExploreScriptBeforeRun,
   lintProofScriptBeforeRun,
   type ProvePreflightOracles,
 } from '../../src/server/verify/coding-prove/prove-script-preflight.ts'
@@ -166,14 +165,6 @@ function tsTypecheckFailures(
       if (!(err instanceof SyntaxError)) throw err
       return [{ failureClass: 'ts-typecheck:syntax', detail: err.message }]
     }
-    const refused = lintExploreScriptBeforeRun(code)
-    if (refused !== null)
-      return [
-        {
-          failureClass: `ts-typecheck:${refused.error?.reasonCode ?? 'preflight'}`,
-          detail: refused.error?.message ?? 'explore preflight refused the script',
-        },
-      ]
   }
   const diags = strictTypeDiagnostics(code)
   return diags.length === 0

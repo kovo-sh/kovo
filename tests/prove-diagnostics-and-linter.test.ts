@@ -1,9 +1,9 @@
 /**
  * `--prove` pre-flight linter + structured `ProveDiagnostic` (Rung 1, loopback-free stubs):
- *   1. unambiguous static typos (unknown `kovo.<member>` call, literal `kovo.mint('<kind>')`, unknown oracle,
- *      syntax error) are rejected BEFORE Round 1 with a closest-match fix, and the target is never touched;
+ *   1. call-shape and compile facts (unknown oracle, non-object args, syntax error) are rejected BEFORE Round 1 with a
+ *      closest-match fix, and the target is never touched;
  *   2. valid dynamic scripts (real verbs, computed members, optional chains, shadowed `kovo`, non-literal kinds)
- *      pass the lint untouched;
+ *      pass the preflight untouched;
  *   3. drift guards: every member of a live round's `kovo` object and every mint kind the host accepts lint clean;
  *   4. a settled rejection carries `diagnostic <code>` with host-count `observed` and fact-derived `fix` lines.
  */
@@ -47,46 +47,7 @@ function countingHost(runId: string) {
   return { host, sent }
 }
 
-describe('pre-flight typo catches', () => {
-  it('unknown kovo.<member> calls fail with the HTTP signature or the closest member', () => {
-    const fetchLike = lint(
-      `const r = await kovo.fetch('alice', '/api/a')\nawait kovo.request('bob', '/b')`,
-    )
-    assert.equal(fetchLike?.diagnostic.code, 'sandbox_api_misuse')
-    assert.equal(fetchLike?.scriptError, true)
-    assert.equal(fetchLike?.diagnostic.errorLine, 1)
-    assert.match(
-      fetchLike?.diagnostic.observed ?? '',
-      /kovo\.fetch is not a kovo member \(line 1:22\)/,
-    )
-    assert.match(
-      fetchLike?.diagnostic.observed ?? '',
-      /kovo\.request is not a kovo member \(line 2:12\)/,
-    )
-    assert.match(
-      fetchLike?.diagnostic.fix[0] ?? '',
-      /kovo\.http\(persona, 'METHOD \/path', opts\?\)/,
-    )
-    assert.match(fetchLike?.diagnostic.fix[0] ?? '', /user\.fetch\(url, \{ method, \.\.\. \}\)/)
-
-    // No typo-distance guess: the fix lists the real SDK_SURFACE_SPEC members for the agent to reason over.
-    const typo = lint(`kovo.mnit('victimCanary')`)
-    assert.match(typo?.diagnostic.fix[0] ?? '', /members: .*\bmint\b/)
-    const deref = lint(`const x = kovo.stat.get('k')`)
-    assert.match(deref?.diagnostic.fix[0] ?? '', /members: .*\bstate\b/)
-  })
-
-  it('a literal unknown mint kind fails listing every SDK_MINT_SPECS kind', () => {
-    const out = lint(`const c = kovo.mint('mutCanary')`)
-    assert.equal(out?.diagnostic.code, 'sandbox_api_misuse')
-    assert.match(
-      out?.diagnostic.fix[0] ?? '',
-      /kind one of: \[.*mutationCanary.*booleanOperands.*\]/,
-    )
-    const tpl = lint('const c = kovo.mint(`victimcanary`)')
-    assert.match(tpl?.diagnostic.fix[0] ?? '', /kind one of: \[.*victimCanary.*\]/)
-  })
-
+describe('pre-flight call-shape and compile catches', () => {
   it('syntax errors report line:column and the offending source', () => {
     const out = lint(`const a = 1\nconst b = kovo.http('alice', '/x'\n`)
     assert.equal(out?.diagnostic.code, 'script_error')
@@ -118,14 +79,6 @@ describe('pre-flight typo catches', () => {
       /^diagnostic oracle_not_routable\n {2}recorded: preflight: --prove "tenancy_canray"/,
     )
     assert.match(oracle.hint ?? '', /Closest match for "tenancy_canray"/)
-
-    const member = await host.runProofScript({
-      oracle: 'tenancy_canary',
-      script: `const c = kovo.mint('victimCanary')\nawait kovo.fetch('alice', '/api/a')`,
-    })
-    assert.equal(member.reasonCode, 'sandbox_api_misuse')
-    assert.equal(member.errorClass, 'script_error')
-    assert.equal(member.errorLine, 2)
     assert.deepEqual(sent, [], 'the target is never touched by a pre-flight rejection')
   })
 })

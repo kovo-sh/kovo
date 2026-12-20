@@ -121,7 +121,7 @@ export interface ProofScriptInput {
   readonly timeoutMs?: number
   /** Optional read-only arguments injected into `kovo.args`. */
   readonly args?: Readonly<Record<string, unknown>>
-  /** `--dry-run`: static preflight + registry contract checklist only (no round, request, verdict or tap). */
+  /** `--dry-run`: static preflight + registry contract listing only (no round, request, verdict or tap). */
   readonly dryRun?: boolean
   /** Host-supplied frozen explore `kovo.state` snapshot both rounds read (`set` / `del` stay round-local). */
   readonly stateSnapshot?: Readonly<Record<string, unknown>>
@@ -135,13 +135,13 @@ export interface ProofScriptInput {
 export const PROVE_DRY_RUN_STAGE = 'dry_run'
 
 /**
- * The unified `--dry-run` contract checklist: the verdict IS the discriminant (`dry_run_ready` exits 0,
+ * The unified `--dry-run` registry contract: the verdict IS the discriminant (`dry_run_ready` exits 0,
  * `dry_run_contract_gaps` exits 2), never a separate always-set `ready` / `dryRun` flag beside it.
  */
 export interface DryRunResult {
   readonly reasonCode: 'dry_run_ready' | 'dry_run_contract_gaps'
   readonly oracle: string
-  /** One line per registry mode contract / settlement gap / host capability (`ProofContractChecklist.lines`). */
+  /** One line per registry mode contract / settlement gap / host capability (`ProofRegistryContract.lines`). */
   readonly checklist: readonly string[]
   readonly expectedRoles: ProofScriptExpectedRoles | null
 }

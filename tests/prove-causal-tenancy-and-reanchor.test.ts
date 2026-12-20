@@ -22,7 +22,6 @@ import {
 } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { proofContractChecklist } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import {
@@ -307,39 +306,6 @@ test('afterRead arm: a create-anchored write claim gets no stand-in read (kernel
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.equal(h.counter('coding_prove.after_read_replay.replayed'), 0)
   assert.ok(h.counter('coding_prove.after_read_replay.skipped.unreplayable_before_read') >= 1)
-})
-
-test('--dry-run lists the host auto-brokered arms of the declared tenancy mode only', () => {
-  const lines = (mode: string, oracle = 'tenancy_canary') =>
-    proofContractChecklist({ oracle, mode, script: WRITE_NO_AFTER_READ }, () => {}).lines.filter(
-      l => l.startsWith('host auto-brokered arm'),
-    )
-  assert.ok(lines('write').some(l => l.includes('after_read_replay (post_probe, role afterRead)')))
-  assert.ok(lines('delete').some(l => l.includes('delete_anon_control (pre_probe, role anon)')))
-  assert.ok(lines('read').some(l => l.includes('owner_probe_readback (post_probe, role control)')))
-  assert.ok(lines('write').some(l => l.includes('after_read_reread (post_probe, role untagged)')))
-  assert.ok(!lines('read').some(l => l.includes('after_read_replay')))
-  assert.deepEqual(lines('secondary_fk_write'), [])
-})
-
-test('--dry-run states the resolved auto-armer plan through the live plan resolver (counted)', () => {
-  const counters: string[] = []
-  const planLines = (oracle: string, mode?: string) =>
-    proofContractChecklist({ oracle, ...(mode ? { mode } : {}), script: WRITE_NO_AFTER_READ }, n =>
-      counters.push(n),
-    ).lines.filter(l => l.startsWith('host auto-armer plan:'))
-  assert.deepEqual(planLines('tenancy_canary', 'write'), [
-    'host auto-armer plan: tenancy_canary settles on arm tenancy (canonical route cross_tenant_read); ' +
-      'host anonymous control armed (mode write)',
-  ])
-  assert.ok(counters.includes('coding_prove.auto_armer.plan_resolved'))
-  // A kernel whose mode contracts read no `+anon` control is declined, never brokered one.
-  const xss = planLines('xss_stored')
-  assert.equal(xss.length, 1)
-  assert.match(
-    xss[0]!,
-    /settles on arm browser_exec .*no host anonymous control \(kernel_consumes_no_anon_control\)$/,
-  )
 })
 
 for (const twin of ['vulnerable', 'clean'] as const) {

@@ -8,7 +8,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { rejectGuidanceOf } from '../src/server/verify/coding-prove/prove-reject-guidance.ts'
 import {
   seedCustodyFactsOf,
   tenancyRejectFactsOf,
@@ -83,9 +82,6 @@ describe('public_veto typed witness', () => {
       anonOkSteps: [2],
       canaryEchoSteps: [2],
     })
-    const guidance = rejectGuidanceOf(facts!)
-    assert.deepEqual(guidance.why, ['public veto anonControls=[#2,#3] anonOk=[#2] canaryEcho=[#2]'])
-    assert.ok(guidance.fix[0]!.includes('#2'), guidance.fix[0])
     assert.ok(!JSON.stringify(facts).includes(CANARY), 'the witness never carries the canary')
   })
 
@@ -127,9 +123,6 @@ describe('seed_custody_fact typed witness', () => {
       remedy: 'create_fresh_object_in_round',
       tier2JudgedEligible: true,
     })
-    assert.deepEqual(rejectGuidanceOf(facts!).why, [
-      'seed custody unattested_read_seed blocked=2 missing=db_plant_custody',
-    ])
   })
 
   it('every other grant seed binding carries no seed custody witness', () => {

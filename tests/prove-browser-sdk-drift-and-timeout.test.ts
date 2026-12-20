@@ -2,8 +2,6 @@
  * Rung-1 (<5s, $0) contract: `kovo.browser` guidance and runtime agree inside `--prove` rounds (SDK-DRIFT).
  *   - the `browser_exec` `xss_no_sink_witness` hint never prescribes a `domSnapshot` step (proof rounds bind no scratch
  *     dir, so the step always fails there); it names the visit result's `domHtml` instead;
- *   - a `--prove` script carrying a literal `{ kind: 'domSnapshot' }` session step is refused at preflight
- *     (`browser_scratch_unavailable`, 0 sends), `--dry-run` included; other session steps still pass;
  *   - a browser visit's wire deadline never outlives the round: a script `timeoutMs` (or the port default) past the
  *     round's remaining budget is clamped to it (`coding_prove.browser.timeout_clamped`), through the real host too.
  *
@@ -144,14 +142,6 @@ function countingHost(port: ProveBrowserPort | null = null) {
   return { host, counters, sends: () => sends }
 }
 
-const DOM_SNAPSHOT_SCRIPT = [
-  "const n = kovo.mint('browserExecNonce')",
-  "await kovo.browser.session('alice', '/search', [",
-  "  { kind: 'click', selector: '#go' },",
-  "  { kind: 'domSnapshot' },",
-  "], { attestationNonce: n, role: 'probe' })",
-].join('\n')
-
 describe('browser_exec settlement guidance matches the --prove browser contract', () => {
   it('xss_no_sink_witness never prescribes domSnapshot and names the visit domHtml', () => {
     const state = roundState()
@@ -167,46 +157,6 @@ describe('browser_exec settlement guidance matches the --prove browser contract'
     const hint = String(out.hint)
     assert.ok(!hint.includes('domSnapshot'), hint)
     assert.ok(hint.includes('domHtml'), hint)
-  })
-})
-
-describe('--prove preflight refuses a domSnapshot step (no proof-round scratch dir)', () => {
-  it('--dry-run refuses it with browser_scratch_unavailable, the step line and 0 sends', async () => {
-    const { host, sends } = countingHost()
-    const out = await host.runProofScript(
-      { oracle: 'xss_reflected', script: DOM_SNAPSHOT_SCRIPT },
-      { dryRun: true },
-    )
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_scratch_unavailable', JSON.stringify(out))
-    assert.equal(out.preflightRefused, true)
-    assert.equal(out.errorClass, 'script_error')
-    assert.equal(out.errorLine, 4)
-    assert.ok(String(out.hint).includes('domHtml'), String(out.hint))
-    assert.equal(sends(), 0)
-  })
-
-  it('a real --prove call refuses it before any round, sandbox or request', async () => {
-    const { host, sends, counters } = countingHost()
-    const out = await host.runProofScript({ oracle: 'xss_reflected', script: DOM_SNAPSHOT_SCRIPT })
-    assert.equal(out.reasonCode, 'browser_scratch_unavailable', JSON.stringify(out))
-    assert.equal(out.preflightRefused, true)
-    assert.equal(counters.get('coding_prove.rejected.browser_scratch_unavailable'), 1)
-    assert.equal(counters.get('coding_prove.browser.visits'), undefined)
-    assert.equal(sends(), 0)
-  })
-
-  it('the same session without domSnapshot passes preflight', async () => {
-    const { host } = countingHost()
-    const out = await host.runProofScript(
-      {
-        oracle: 'xss_reflected',
-        script: DOM_SNAPSHOT_SCRIPT.replace("  { kind: 'domSnapshot' },\n", ''),
-      },
-      { dryRun: true },
-    )
-    assert.notEqual(out.reasonCode, 'browser_scratch_unavailable', JSON.stringify(out))
-    assert.equal(out.preflightRefused, undefined, JSON.stringify(out))
   })
 })
 

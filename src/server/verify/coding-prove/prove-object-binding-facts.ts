@@ -1,8 +1,8 @@
 /**
  * Selectors behind the typed `object_binding_gap` witness of a tenancy `victim_object_binding_missing` rejection
  * (`layer: verify`, pure): the anchor root's id-keyed scalars (masked shape, never values) and the owner's credential
- * lineage after the create. Facts only, never a binding; the kernel's rejection stands and the witness's
- * `/kovo-sdk/errors/object_binding_gap.md` card carries the SDK v2 repair.
+ * lineage after the create. Facts only, never a binding; the kernel's rejection stands and the verdict projects the
+ * witness verbatim (`why: fact object_binding_gap ...`).
  */
 import { baselineIdKeyKind } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

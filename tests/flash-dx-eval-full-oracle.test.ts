@@ -187,7 +187,7 @@ describe('flash-dx-eval full-oracle matrix (real CLI over a loopback provider)',
     const failed = below.records().filter(r => !r.pass)
     assert.deepEqual(
       failed.map(r => [r.scenarioId, r.failures.map(f => f.failureClass)]),
-      [['revoked-session-reuse', ['ts-typecheck:sandbox_api_misuse']]],
+      [['revoked-session-reuse', ['ts-typecheck:tsc']]],
     )
     const above = await runCli(t, pick, ['--min-pass-rate', '0.8'])
     assert.equal(above.res.status, 0, above.res.stderr)
@@ -199,7 +199,7 @@ describe('flash-dx-eval full-oracle matrix (real CLI over a loopback provider)',
     for (const r of records())
       assert.deepEqual(
         r.failures.map(f => f.failureClass),
-        ['ts-typecheck:sandbox_api_misuse'],
+        ['ts-typecheck:tsc'],
         r.scenarioId,
       )
     const usage = await spawnAsync(

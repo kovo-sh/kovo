@@ -17,7 +17,7 @@ import {
   premiseMintAlternatives,
 } from '../../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { roleTagsWithSynonyms } from '../../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { typedMintCallOf } from '../../src/server/verify/coding-prove/prove-mint-namespace-scan.ts'
+import { typedMintCallOf } from './typed-mint-call-scan.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 
 /** Literal role tags / mint kinds an example provably carries, and whether any of them is computed. */
