@@ -1,5 +1,5 @@
 /**
- * `$0 / <5s` counterfactual host-isolation KIS falsifier (Host-Isolation Core Wave 0): would giving every swarm worker
+ * `$0`, zero-LLM counterfactual host-isolation KIS falsifier (Host-Isolation Core Wave 0): would giving every swarm worker
  * its own disjoint tenant lane (owner lane vs sibling worker lanes) lift the run-wide `victimIssuedHandle` veto without
  * buying a single false positive? Replays the retained `kernel_input_snapshots` corpus (`--sqlite` / `--runs-dir`) and
  * the Proof-GT cassettes (`--cassettes`) TWICE against THIS worktree's untouched kernel (`evaluateSnapshot`):
