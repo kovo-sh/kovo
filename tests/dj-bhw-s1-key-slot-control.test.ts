@@ -6,6 +6,9 @@
  * small-domain-diff (`judgeJsonCommandCalibration` body-key command parity). Paired TPs (a bracketed form key and a
  * JSON map key, each with a sealed wire control) beside the six pre-code FP red-team clean twins, each pinned to its
  * exact reject code. Parity corpus pins: `tests/parity/corpus/r305-dj-bhw-s1-body-key-control-{tp,fp}.json`.
+ * DJ-BHW F1: actor control window quiescence, the key-grammar hardening (dotted top-level names, a query name
+ * colliding with a root JSON key) and the `bodyKeyControl` threading through `originEntityCustody`
+ * (`tests/parity/corpus/r305-dj-bhw-f1-control-window-quiescence-fp.json`).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,8 +20,13 @@ import type {
 } from '../src/server/kernel/causal/entity-binding.ts'
 import { assessEntityRequestCustody } from '../src/server/kernel/causal/entity-request-custody.ts'
 import {
+  addressedProbe,
+  originEntityCustody,
+} from '../src/server/kernel/causal/evaluator-helpers.ts'
+import {
   bindsBodyKeyedHandleAtSlot,
   bindsServerMintedHandleAtSlot,
+  hasInterveningActorWriteInControlWindow,
   type SealedBodyKeyAddressControl,
   type SlotBinding,
 } from '../src/server/kernel/causal/entity-slot-codec.ts'
@@ -96,6 +104,11 @@ interface Round {
   readonly controlLast?: boolean
   /** principal_b's control reads name another record than principal_b's (a held-still bystander). */
   readonly ownerReadsOther?: boolean
+  /**
+   * F1 quiescence: one more state-changing write sealed inside the actor's control window (between its baseline and
+   * readback) or strictly before it, sent by `by` (default the actor) to its own record.
+   */
+  readonly extraWrite?: { readonly at: 'inside' | 'before_window'; readonly by?: 'a' | 'b' }
 }
 
 const PROBE = 7
@@ -120,8 +133,22 @@ function sealRound(r: Round): Sealed {
     send('a', 'POST', r.target, r.probeBody, r.contentType, 200, { ok: true }),
     read('b', r.bHandle, 1),
   ]
+  const extra = r.extraWrite
+  if (extra !== undefined) {
+    const own = (extra.by ?? 'a') === 'a' ? r.aHandle : r.bHandle
+    raws.push(
+      send(extra.by ?? 'a', 'PATCH', `/api/records/${own}`, '{"note":"x"}', JSON_TYPE, 200, {}),
+    )
+  }
   // Host order (`seq`) per role index: the control write may be sealed after the probe; arms stay role-indexed.
-  const sequence = r.controlLast === true ? [0, 1, 2, 3, 5, 6, 7, 4, 8] : raws.map((_, i) => i)
+  const sequence =
+    extra?.at === 'inside'
+      ? [0, 1, 2, 3, 4, 9, 5, 6, 7, 8]
+      : extra?.at === 'before_window'
+        ? [0, 1, 9, 2, 3, 4, 5, 6, 7, 8]
+        : r.controlLast === true
+          ? [0, 1, 2, 3, 5, 6, 7, 4, 8]
+          : raws.map((_, i) => i)
   const exchanges = sequence.map((role, seq) => ({
     origin: ORIGIN,
     ...raws[role]!,
@@ -352,15 +379,16 @@ describe('bindsBodyKeyedHandleAtSlot: sealed differential key control', () => {
     rejects(bind(round, { plane: 'form_key', containerKey: 'notes', keyIndex: 1 }), 'slot_unbound')
   })
 
-  test('clean twin 3: a dotted parent-path alias in the control is body_address_carrier_mismatch', () => {
+  test('clean twin 3: a dotted parent-path alias in the control keeps its own refusal, or is a carrier mismatch', () => {
     const round: Round = {
       ...JSON_ROUND,
       probeBody: JSON.stringify({ a: { b: { [B]: { price: 1 } } } }),
       controlBody: JSON.stringify({ 'a.b': { [A]: { price: 1 } } }),
     }
+    // F1: the actor write's own key-plane refusal (a dotted alias never decodes) is no longer folded into a mismatch.
     rejects(
       bind(round, { plane: 'body_json_key', parentPointer: '/a/b' }),
-      'body_address_carrier_mismatch',
+      'slot_request_undecoded',
     )
     rejects(
       bind(round, { plane: 'body_json_key', parentPointer: '/a.b' }),
@@ -440,6 +468,121 @@ describe('bindsBodyKeyedHandleAtSlot: sealed differential key control', () => {
   })
 })
 
+describe('DJ-BHW F1: actor control window quiescence (hasInterveningActorWriteInControlWindow)', () => {
+  const quiet = (r: Round, carrier: KeyAddressCarrier): boolean => {
+    const s = sealRound(r)
+    return hasInterveningActorWriteInControlWindow(s.p, s.control(carrier))
+  }
+
+  test('FP: an actor write inside (actorBaseline, actorReadback) besides actorWrite is body_address_control_unwitnessed', () => {
+    for (const [round, carrier] of [
+      [JSON_ROUND, JSON_ITEMS],
+      [FORM_ROUND, FORM_ITEMS],
+    ] as const) {
+      const inside: Round = { ...round, extraWrite: { at: 'inside' } }
+      assert.equal(quiet(inside, carrier), true)
+      rejects(bind(inside, carrier), 'body_address_control_unwitnessed')
+    }
+  })
+
+  test('TP twin: the same actor write strictly before actorBaseline leaves the window quiescent and confirms', () => {
+    for (const [round, carrier] of [
+      [JSON_ROUND, JSON_ITEMS],
+      [FORM_ROUND, FORM_ITEMS],
+    ] as const) {
+      const before: Round = { ...round, extraWrite: { at: 'before_window' } }
+      assert.equal(quiet(before, carrier), false)
+      assert.deepEqual(bind(before, carrier), {
+        ok: true,
+        carrier,
+        custody: 'differential_key_control',
+      })
+      assert.equal(quiet(round, carrier), false)
+    }
+  })
+
+  test('scope: another principal write inside the window is no actor write (principal_b held still is judged apart)', () => {
+    const other: Round = { ...JSON_ROUND, extraWrite: { at: 'inside', by: 'b' } }
+    assert.equal(quiet(other, JSON_ITEMS), false)
+  })
+})
+
+describe('DJ-BHW F1: key grammar hardening (dotted top-level names, query / root JSON key collision)', () => {
+  test('a dotted top-level form key, bracketed or not, never decodes (unmodeled_envelope)', () => {
+    for (const body of [`items.${B}[price]=1`, `items.${B}.price=1`, `items.${B}=1`, 'a b=1'])
+      assert.equal(keyPlane(body, FORM).gap, 'unmodeled_envelope', body)
+    assert.equal(
+      keyPlane('note=x', FORM, `/api/parents/bulk?items.${B}=1`).gap,
+      'unmodeled_envelope',
+    )
+    // The binder never slots a probe whose key plane spells a dotted top-level alias beside the bracketed key.
+    const dotted: Round = { ...FORM_ROUND, probeBody: `items[${B}][price]=1&items.x.qty=2` }
+    rejects(bind(dotted, FORM_ITEMS), 'slot_request_undecoded')
+    // Clean twin: the same bracketed body without the dotted alias still decodes and slots.
+    assert.equal(keyPlane(`items[${B}][price]=1&items_x=2`, FORM).gap, null)
+  })
+
+  test('a query name colliding with a root JSON map key is duplicate_key', () => {
+    const body = JSON.stringify({ items: { [B]: { price: 1 } } })
+    assert.equal(keyPlane(body, JSON_TYPE, '/api/parents/bulk?items=1').gap, 'duplicate_key')
+    assert.equal(keyPlane(body, JSON_TYPE, '/api/parents/bulk?ITEMS[x]=1').gap, 'duplicate_key')
+    rejects(
+      bind({ ...JSON_ROUND, target: '/api/parents/bulk?items=1' }, JSON_ITEMS),
+      'slot_ambiguous_or_duplicate_key',
+    )
+    // Clean twin: a query name naming no root key leaves the JSON key plane whole.
+    assert.equal(keyPlane(body, JSON_TYPE, '/api/parents/bulk?page=1').gap, null)
+    assert.deepEqual(bind({ ...JSON_ROUND, target: '/api/parents/bulk?page=1' }, JSON_ITEMS), {
+      ok: true,
+      carrier: JSON_ITEMS,
+      custody: 'differential_key_control',
+    })
+  })
+})
+
+describe('DJ-BHW F1 P0-1: the sealed body-key control threads through originEntityCustody', () => {
+  test('TP: the probe wrapped beside its sealed control slots; the bare probe never does', () => {
+    for (const [round, carrier] of [
+      [JSON_ROUND, JSON_ITEMS],
+      [FORM_ROUND, FORM_ITEMS],
+    ] as const) {
+      const s = sealRound(round)
+      const [create, probe, readback] = [s.arms[0]!, s.arms[PROBE]!, s.arms[8]!]
+      const served = { kind: 'served_create' } as const
+      const controlled = [addressedProbe(probe, s.control(carrier)), readback]
+      const custody = originEntityCustody(s.p, create, served, ID, controlled, null)
+      assert.ok(typeof custody !== 'string')
+      assert.equal(custody.slotted, true)
+      const bare = originEntityCustody(
+        s.p,
+        create,
+        served,
+        ID,
+        [addressedProbe(probe, undefined), readback],
+        null,
+      )
+      assert.ok(typeof bare !== 'string')
+      assert.equal(bare.slotted, false)
+    }
+  })
+
+  test('FP: a controlled probe whose control window saw another actor write never slots', () => {
+    const s = sealRound({ ...JSON_ROUND, extraWrite: { at: 'inside' } })
+    const [create, probe, readback] = [s.arms[0]!, s.arms[PROBE]!, s.arms[8]!]
+    const controlled = [addressedProbe(probe, s.control(JSON_ITEMS)), readback]
+    const custody = originEntityCustody(
+      s.p,
+      create,
+      { kind: 'served_create' },
+      ID,
+      controlled,
+      null,
+    )
+    assert.ok(typeof custody !== 'string')
+    assert.equal(custody.slotted, false)
+  })
+})
+
 describe('sameCommand body-key parity (judgeJsonCommandCalibration)', () => {
   const doc = (status: string): CodecDocument => ({ kind: 'json', root: { status } })
   const line = (handle: string, body: string) => ({
@@ -481,12 +624,13 @@ describe('sameCommand body-key parity (judgeJsonCommandCalibration)', () => {
 })
 
 describe('parity corpus pins', () => {
-  for (const side of ['tp', 'fp'] as const)
-    test(`r305-dj-bhw-s1-body-key-control-${side} replays its kernel key-slot pins`, () => {
-      const url = new URL(
-        `./parity/corpus/r305-dj-bhw-s1-body-key-control-${side}.json`,
-        import.meta.url,
-      )
+  for (const id of [
+    'r305-dj-bhw-s1-body-key-control-tp',
+    'r305-dj-bhw-s1-body-key-control-fp',
+    'r305-dj-bhw-f1-control-window-quiescence-fp',
+  ])
+    test(`${id} replays its kernel key-slot pins`, () => {
+      const url = new URL(`./parity/corpus/${id}.json`, import.meta.url)
       const corpus = JSON.parse(readFileSync(url, 'utf8')) as {
         readonly keySlotControlPins: readonly {
           readonly id: string

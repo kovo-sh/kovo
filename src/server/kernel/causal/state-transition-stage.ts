@@ -33,6 +33,7 @@ import { jsonDocument, uniqueProbeValueLeaf } from './small-domain-diff.ts'
 import { exactResourceKey } from '../support/resource-identity.ts'
 import {
   controlWitnessArms,
+  addressedProbe,
   originEntityCustody,
   probeIntent,
   ROUND_REQUEST,
@@ -148,7 +149,11 @@ export function smallDomainStage(
       : null)
   if (form !== null) return miss(form)
   const ownerReads = [e.ownerBefore, e.ownerAfter, ...reads]
-  const addressed = linked ? [] : birth ? ownerReads : [probe, ...ownerReads]
+  const addressed = linked
+    ? []
+    : birth
+      ? ownerReads
+      : [addressedProbe(probe, e.bodyKeyControl), ...ownerReads]
   const { create, entityOrigin, entityPath, ownerBefore } = e
   const entity = originEntityCustody(p, create, entityOrigin, entityPath, addressed, ownerBefore)
   if (typeof entity === 'string') return miss(entity)

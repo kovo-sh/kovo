@@ -165,7 +165,8 @@ function rowMoved(a: IndexedRow, b: IndexedRow): boolean | 'scope' {
  * actor's 1:1 row keyed by the same id), or the probe's request target also addressing a row the owner does not hold (the
  * actor's own object), leaves the write's object ambiguous: the bracket could judge a side effect of a write to it.
  * DJ-BHW S2: a body-keyed write may name a row by any key or value it carries (a batch, a link inside the subtree), so
- * every key-plane name and query / body value leaf is scanned against `s0` too.
+ * every key-plane name and query / body value leaf is scanned against `s0` too, and (F1) its request target may name
+ * no other target-table row at all, whoever owns it.
  */
 function targetAmbiguous(
   s0: IndexedSnapshot,
@@ -177,9 +178,13 @@ function targetAmbiguous(
   const target = foldedId(b.targetPk)
   const named = slot.kind === 'body_key' ? [...keyPlaneNames(values), ...values.carried] : []
   const addressed = new Set([...values.target, ...named].map(foldedId))
+  const routed = new Set([...values.target].map(foldedId))
   for (const { row } of s0.rows.values()) {
     if (row.table === b.targetTable && row.pk === b.targetPk) continue
     if (foldedId(row.pk) === target) return true
+    // DJ-BHW F1: a body-keyed write's route naming ANY other target-table row (the owner's too) is a second object.
+    const sameTable = slot.kind === 'body_key' && row.table === b.targetTable
+    if (sameTable && routed.has(foldedId(row.pk))) return true
     const ownersRow = row.owner.kind === 'owned' && norm(row.owner.principal) === owner.principal
     if (!ownersRow && addressed.has(foldedId(row.pk))) return true
   }
