@@ -30,7 +30,8 @@ const lastName = (n: ts.Node): string => {
   return ''
 }
 
-const mentionsLock = (text: string): boolean => text.includes(`${PATH_FN}(`) || text.includes(LOCK_NAME)
+const mentionsLock = (text: string): boolean =>
+  text.includes(`${PATH_FN}(`) || text.includes(LOCK_NAME)
 
 /** `[name, initializer]` of every variable / property / assignment binding in `sf`. */
 function bindings(sf: ts.SourceFile): [string, ts.Expression][] {
@@ -52,7 +53,7 @@ function bindings(sf: ts.SourceFile): [string, ts.Expression][] {
 function consumerLockNames(files: readonly ts.SourceFile[]): Set<string> {
   const all = files.flatMap(sf => bindings(sf).map(([name, init]) => ({ sf, name, init })))
   const names = new Set<string>()
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false
     for (const b of all) {
       if (names.has(b.name)) continue
@@ -85,7 +86,10 @@ export function rawConsumerFlockAcquires(files: ReadonlyMap<string, ts.SourceFil
   const out: string[] = []
   for (const [rel, sf] of files) {
     const visit = (n: ts.Node): void => {
-      if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n)) && n.text.includes(LOCK_NAME))
+      if (
+        (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n)) &&
+        n.text.includes(LOCK_NAME)
+      )
         out.push(`${rel}:${at(sf, n)} (spell the consumer lock via ${PATH_FN} in ${HELPER})`)
       if (ts.isIdentifier(n) && n.text === ACQUIRE) {
         const call = n.parent

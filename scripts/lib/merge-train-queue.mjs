@@ -965,7 +965,8 @@ async function consumeCycle(base, push, remoteGate) {
  * its repair never waits for the next interval); the standing daemon sweeps on its own timer, so it skips cycle_start.
  */
 export async function drainRollingTrain(opts, deps) {
-  const { acquireConsumerFlock, yieldFastLaneLine } = await import('./merge-train-consumer-flock.mts') // it imports us
+  const { acquireConsumerFlock, yieldFastLaneLine } =
+    await import('./merge-train-consumer-flock.mts') // it imports us
   const cycles = []
   let sweptAfterFailure = false
   for (;;) {
