@@ -342,8 +342,9 @@ function planAppend(
       : stub
   })
   dag.validateDag([...stubs, ...nodes], UsageError)
-  const { readFile, companion } = o // the launch's one per-job validator (sync review, sign-off origin, agent docs)
-  validateDispatchJobs(nodes, { origin: { kind: 'append', live }, readFile, UsageError, notice: companion.say })
+  // The launch's one per-job validator (agent-docs leases, sync-review reason + audit, sign-off origin).
+  const io = { readFile: o.readFile, UsageError, notice: o.companion.say }
+  validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live } })
   const ancestors = dag.orderingAncestors(new Map([...stubs, ...nodes].map(n => [n.id, n])))
   const busy = live.filter(n => n.lease && BUSY.has(n.status))
   const autoLeaseWait: Record<string, string[]> = {}

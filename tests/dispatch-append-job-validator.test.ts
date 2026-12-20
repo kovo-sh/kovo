@@ -18,17 +18,16 @@ import { runKovoDispatchCli } from './helpers/dispatch-cli.ts'
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const DISPATCH = join(REPO, 'scripts', 'kovo-dispatch.mjs')
 type Job = { stream: string; promptFile: string; model: string; mode: string; [k: string]: unknown }
-const { resolveRepoContext, normalizeJob, parseDispatchArgs, KovoDispatchUsageError } = (await import(
-  pathToFileURL(DISPATCH).href
-)) as {
-  resolveRepoContext(cwd: string): { mainRepo: string }
-  normalizeJob(raw: Record<string, unknown>, at: { baseDir: string; where: string }): Job
-  parseDispatchArgs(
-    argv: string[],
-    o: { env: Record<string, string>; cwd: string; notice: (line: string) => void },
-  ): unknown
-  KovoDispatchUsageError: new (message: string) => Error
-}
+const { resolveRepoContext, normalizeJob, parseDispatchArgs, KovoDispatchUsageError } =
+  (await import(pathToFileURL(DISPATCH).href)) as {
+    resolveRepoContext(cwd: string): { mainRepo: string }
+    normalizeJob(raw: Record<string, unknown>, at: { baseDir: string; where: string }): Job
+    parseDispatchArgs(
+      argv: string[],
+      o: { env: Record<string, string>; cwd: string; notice: (line: string) => void },
+    ): unknown
+    KovoDispatchUsageError: new (message: string) => Error
+  }
 const { openDagRun } = await import('../scripts/lib/kovo-dispatch-dag-inbox.mts')
 
 const dir = mkdtempSync(join(tmpdir(), 'dag-append-validator-'))
@@ -49,7 +48,10 @@ const REASON = 'human approval for the release-cut gate'
 
 function manifest(name: string, job: Record<string, unknown>): string {
   const path = join(dir, name)
-  writeFileSync(path, JSON.stringify([{ id: job.stream, promptFile: BRIEF, mode: 'implement', ...job }]))
+  writeFileSync(
+    path,
+    JSON.stringify([{ id: job.stream, promptFile: BRIEF, mode: 'implement', ...job }]),
+  )
   return path
 }
 
@@ -90,18 +92,34 @@ const append = (...args: string[]) => runKovoDispatchCli(['--append', ...args], 
 describe('--append runs the launch job validator', () => {
   it('an appended --sync-kernel-review job without a reason is rejected exactly as at launch', async () => {
     descriptor('run-sync')
-    const launched = launch(manifest('launch-none.json', { stream: 'sync-none', syncKernelReview: true }))
+    const launched = launch(
+      manifest('launch-none.json', { stream: 'sync-none', syncKernelReview: true }),
+    )
     assert.equal(launched.error?.code, 'SYNC_KERNEL_REVIEW_REQUIRES_REASON')
     const message = launched.error.message
-    assert.match(message, /^SYNC_KERNEL_REVIEW_REQUIRES_REASON: job sync-none sets "syncKernelReview": true/)
+    assert.match(
+      message,
+      /^SYNC_KERNEL_REVIEW_REQUIRES_REASON: job sync-none sets "syncKernelReview": true/,
+    )
 
-    const single = ['--stream', 'sync-none', '--prompt-file', BRIEF, '--sync-kernel-review', '--dry-run']
+    const single = [
+      '--stream',
+      'sync-none',
+      '--prompt-file',
+      BRIEF,
+      '--sync-kernel-review',
+      '--dry-run',
+    ]
     const argv = [DISPATCH, '--append', 'run-sync', ...single]
     const r = spawnSync(process.execPath, argv, { cwd: REPO, env, encoding: 'utf8' }) // the real process
     assert.equal(r.status, 2, r.stderr)
     assert.equal(r.stderr, `[kovo-dispatch] error: ${message}\n`)
 
-    const viaDag = await append('run-sync', '--dag', manifest('append-none.json', { stream: 'sync-none', syncKernelReview: true }))
+    const viaDag = await append(
+      'run-sync',
+      '--dag',
+      manifest('append-none.json', { stream: 'sync-none', syncKernelReview: true }),
+    )
     assert.equal(viaDag.code, 2, viaDag.stderr)
     assert.equal(viaDag.stderr, `[kovo-dispatch] error: ${message}\n`)
   })
@@ -112,10 +130,20 @@ describe('--append runs the launch job validator', () => {
     const launched = launch(manifest('launch-ok.json', job))
     assert.equal(launched.error, null)
     const optIn = launched.notices.filter(l => l.includes('SYNC_KERNEL_REVIEW_OPT_IN'))
-    assert.deepEqual(optIn, [`[kovo-dispatch] SYNC_KERNEL_REVIEW_OPT_IN stream=sync-ok reason=${JSON.stringify(REASON)}`])
+    assert.deepEqual(optIn, [
+      `[kovo-dispatch] SYNC_KERNEL_REVIEW_OPT_IN stream=sync-ok reason=${JSON.stringify(REASON)}`,
+    ])
 
     const flags = ['--sync-kernel-review', '--sync-kernel-review-reason', REASON]
-    const r = await append('run-sync-ok', '--stream', 'sync-ok', '--prompt-file', BRIEF, ...flags, '--dry-run')
+    const r = await append(
+      'run-sync-ok',
+      '--stream',
+      'sync-ok',
+      '--prompt-file',
+      BRIEF,
+      ...flags,
+      '--dry-run',
+    )
     assert.equal(r.code, 0, r.stderr)
     assert.deepEqual(
       r.stderr.split('\n').filter(l => l.includes('SYNC_KERNEL_REVIEW_OPT_IN')),
@@ -140,9 +168,31 @@ describe('--append runs the launch job validator', () => {
     })
     try {
       const nodes: unknown[] = []
-      run.start({ nodes, started: new Set(), results: new Map(), pump: () => {}, isAborted: () => false } as never)
-      const entries = [{ id: 'sync-raw', stream: 'sync-raw', promptFile: BRIEF, mode: 'implement', syncKernelReview: true }]
-      const record = { version: 1, runId: run.runId, appendedTs: Date.now(), baseDir: dir, autoChain: true, allowDeepDagReason: null, entries }
+      run.start({
+        nodes,
+        started: new Set(),
+        results: new Map(),
+        pump: () => {},
+        isAborted: () => false,
+      } as never)
+      const entries = [
+        {
+          id: 'sync-raw',
+          stream: 'sync-raw',
+          promptFile: BRIEF,
+          mode: 'implement',
+          syncKernelReview: true,
+        },
+      ]
+      const record = {
+        version: 1,
+        runId: run.runId,
+        appendedTs: Date.now(),
+        baseDir: dir,
+        autoChain: true,
+        allowDeepDagReason: null,
+        entries,
+      }
       writeFileSync(join(run.dir, 'inbox', 'raw.json'), JSON.stringify(record))
       assert.equal(run.settle(), false) // nothing admitted
       assert.equal(nodes.length, 0)
