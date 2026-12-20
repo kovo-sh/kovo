@@ -299,7 +299,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "archive_uploaded_echo"
+        "rejectedBy": "request_unrecorded"
       }
     },
     {
@@ -431,7 +431,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "archive_uploaded_echo"
+        "rejectedBy": "request_unrecorded"
       }
     },
     {
