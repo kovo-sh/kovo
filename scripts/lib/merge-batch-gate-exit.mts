@@ -84,13 +84,10 @@ export function logTailSince(logPath: string, from: number, lines = 3): string {
 
 /** A gate's status on `host` -> pass / fail, or `unavailable` with the fault when the gate named no verdict. */
 export function gateOutcome(rc: number, host: string): GateOutcome {
-  return foldInfraVerdict(
-    gateVerdict(rc, `${host} gate`, WORKER_GATE_EXITS),
-    {
-      conclusive: code => ({ ok: code === 0, host, rc }),
-      inconclusive: (_fault, detail) => ({ ok: false, unavailable: true, host, rc, fault: detail }),
-    },
-  )
+  return foldInfraVerdict(gateVerdict(rc, `${host} gate`, WORKER_GATE_EXITS), {
+    conclusive: code => ({ ok: code === 0, host, rc }),
+    inconclusive: (_fault, detail) => ({ ok: false, unavailable: true, host, rc, fault: detail }),
+  })
 }
 
 /** Queue status + note of one branch whose preflight review (`<baseSha>..<tip>`) failed with `note`. */

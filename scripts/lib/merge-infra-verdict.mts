@@ -184,38 +184,34 @@ export function childVerdict<T>(
  * never a branch verdict). Built only by `verdictExits` / `verdictExitsReading`, so a free `code => code` catch-all
  * cannot reach gateVerdict (guarded by scripts/static-invariants/gate-exit-verdict-allowlist.mts).
  */
-declare const VERDICT_EXITS: unique symbol
-/** Runtime brand: untyped `.mjs` callers cannot hand gateVerdict a bare function or table either. */
-const MADE_EXITS = new WeakSet<object>()
-export interface VerdictExits<T> {
-  readonly [VERDICT_EXITS]: true
+export class VerdictExits<T> {
   readonly codes: readonly number[]
   /** The verdict of a listed exit (null: the run named no verdict, e.g. its result line is missing). */
   readonly read: (code: number) => T | null
-}
 
-/** A fault exit (gateVerdict's fixed table) can never be listed as a verdict: it throws at construction. */
-function assertVerdictCodes(codes: readonly number[]): void {
-  for (const c of codes)
-    if (!Number.isInteger(c) || c < 0 || exitFault(c, 'verdict exit') !== null)
-      throw new Error(`verdictExits: exit ${c} is an infra fault, never a verdict`)
+  /** Only the module's factories construct one (nominal: a bare `{ codes, read }` or function is never accepted). */
+  private constructor(codes: readonly number[], read: (code: number) => T | null) {
+    this.codes = codes
+    this.read = read
+    for (const c of codes)
+      if (!Number.isInteger(c) || c < 0 || exitFault(c, 'verdict exit') !== null)
+        throw new Error(`verdictExits: exit ${c} is an infra fault, never a verdict`)
+    Object.freeze(this)
+  }
+
+  /** @internal the factories below; a fault exit (gateVerdict's fixed table) throws at construction. */
+  static of<T>(codes: readonly number[], read: (code: number) => T | null): VerdictExits<T> {
+    return new VerdictExits(Object.freeze([...codes]), read)
+  }
 }
 
 /** `verdictExits({ 0: 'pass', 1: 'fail' })`: each listed exit IS the verdict; any other exit names none. */
 export function verdictExits<const M extends Readonly<Record<number, NonNullable<unknown>>>>(
   table: M,
 ): VerdictExits<M[keyof M]> {
-  const codes = Object.keys(table).map(Number)
-  assertVerdictCodes(codes)
-  const read = (code: number): M[keyof M] | null =>
-    Object.hasOwn(table, code) ? (table[code as keyof M] ?? null) : null
-  return brand({ codes, read })
-}
-
-function brand<T>(exits: { codes: readonly number[]; read: (code: number) => T | null }): VerdictExits<T> {
-  Object.freeze(exits)
-  MADE_EXITS.add(exits)
-  return exits as unknown as VerdictExits<T>
+  const verdicts = new Map<number, M[keyof M]>()
+  for (const key of Object.keys(table)) verdicts.set(Number(key), table[key as keyof M])
+  return VerdictExits.of([...verdicts.keys()], code => verdicts.get(code) ?? null)
 }
 
 /**
@@ -226,8 +222,7 @@ export function verdictExitsReading<T>(
   codes: readonly number[],
   read: (code: number) => T | null,
 ): VerdictExits<T> {
-  assertVerdictCodes(codes)
-  return brand({ codes: Object.freeze([...codes]), read })
+  return VerdictExits.of(codes, read)
 }
 
 /**
@@ -256,8 +251,11 @@ export function exitFault(rc: number, label: string): InfraVerdict<never> | null
  * `inconclusive('no_verdict')`: an exit the gate does not name as a verdict says nothing about the code under test.
  */
 export function gateVerdict<T>(rc: number, label: string, exits: VerdictExits<T>): InfraVerdict<T> {
-  if (!MADE_EXITS.has(exits))
-    throw new TypeError(`${label}: gateVerdict needs verdictExits(...) / verdictExitsReading(...), not a free parse`)
+  // Runtime brand too: an untyped `.mjs` caller cannot hand gateVerdict a bare function or table either.
+  if (!(exits instanceof VerdictExits))
+    throw new TypeError(
+      `${label}: gateVerdict needs verdictExits(...) / verdictExitsReading(...), not a free parse`,
+    )
   const fault = exitFault(rc, label)
   if (fault) return fault
   if (!exits.codes.includes(rc))

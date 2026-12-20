@@ -69,7 +69,10 @@ function probe(name: string, replayExit: number): MainAloneVerdict {
 test('a replay exit 2 (its top-level catch: no verdict) probes a never-cached fault, not a cached red', async () => {
   const v = probe('replay-exit-2', 2)
   assert.equal(v.kind, 'fault', JSON.stringify(v))
-  assert.match(v.kind === 'fault' ? v.why : '', /^inconclusive no_verdict: proof-gt-replay: exited 2/)
+  assert.match(
+    v.kind === 'fault' ? v.why : '',
+    /^inconclusive no_verdict: proof-gt-replay: exited 2/,
+  )
   // main-health-verdict re-probes a fault on the next ask: the host fault clears without main moving.
   const verdicts: MainAloneVerdict[] = [v, { kind: 'green', main: v.main }]
   let calls = 0

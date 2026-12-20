@@ -14,7 +14,12 @@ import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { conclusive, inconclusive, type InfraVerdict, verdictExits } from './merge-infra-verdict.mts'
+import {
+  conclusive,
+  inconclusive,
+  type InfraVerdict,
+  verdictExits,
+} from './merge-infra-verdict.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 /** worker-gate.sh's commit-message guards, in gate order, with its phase labels (`static: <label>`). */

@@ -246,7 +246,11 @@ function checkReviewRange(
     return syncGateVerdict(
       r,
       label,
-      verdictExitsReading(RANGE_CHECK_EXITS, code => ({ passed: code === 0, code, output: tail(r) })),
+      verdictExitsReading(RANGE_CHECK_EXITS, code => ({
+        passed: code === 0,
+        code,
+        output: tail(r),
+      })),
     )
   }
   // The range check is read-only, so a transient fault can be retried even after the host commit.

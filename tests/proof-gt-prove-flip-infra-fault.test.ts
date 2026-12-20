@@ -16,20 +16,21 @@ import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { runJobDone } from '../scripts/lib/kovo-dispatch-results.mjs'
 import {
   PROVE_FLIP_INFRA_FAULT,
   type ProofGtGateOutcome,
   runProofGtEnqueueGates,
 } from '../scripts/lib/proof-gt-enqueue-gates.mts'
-import { formatProveFlipLine, proveFlipVerdictOf } from '../scripts/lib/prove-flip-gate.mts'
+import { proveFlipVerdictOf, type ProveFlipVerdict } from '../scripts/lib/prove-flip-gate.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const dir = mkdtempSync(join(tmpdir(), 'prove-flip-infra-fault-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 const plainEnv = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !/^_?KOVO_/.test(k) && k !== 'CI'),
+  Object.entries(process.env).filter(
+    ([k]) => !k.startsWith('GIT_') && !/^_?KOVO_/.test(k) && k !== 'CI',
+  ),
 )
 const gitIn = (cwd: string, args: string[], env: Record<string, string | undefined> = plainEnv) =>
   spawnSync('git', args, { cwd, encoding: 'utf8', env })
@@ -52,10 +53,25 @@ const blob = must(
   spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: repo, encoding: 'utf8', input: 'x\n' }),
   'blob',
 )
-must(gitIn(repo, ['update-index', '--add', '--cacheinfo', `100644,${blob},docs/prove-flip-fixture.md`], idx), 'idx')
+must(
+  gitIn(
+    repo,
+    ['update-index', '--add', '--cacheinfo', `100644,${blob},docs/prove-flip-fixture.md`],
+    idx,
+  ),
+  'idx',
+)
 const tree = must(gitIn(repo, ['write-tree'], idx), 'write-tree')
-const author = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
-const tip = must(gitIn(repo, ['commit-tree', tree, '-p', 'main', '-m', 'fixture'], { ...plainEnv, ...author }), 'tip')
+const author = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+}
+const tip = must(
+  gitIn(repo, ['commit-tree', tree, '-p', 'main', '-m', 'fixture'], { ...plainEnv, ...author }),
+  'tip',
+)
 must(gitIn(repo, ['update-ref', 'refs/heads/agents/s1', tip]), 'branch')
 
 const git = (cwd: string, args: string[]) => {
@@ -77,23 +93,31 @@ const env = {
 const reply = (stdout: string, status: number | null = 0) =>
   ({ status, stdout, stderr: '', pid: 1, output: [], signal: null }) as SpawnSyncReturns<string>
 /** The `PROVE_FLIP_RESULT` line runProveFlipCli prints (round-tripped through the real consumer below). */
-const resultLine = (v: Parameters<typeof formatProveFlipLine>[0]) => `PROVE_FLIP_RESULT ${JSON.stringify(v)}\n`
-const NOT_MET = {
+const resultLine = (v: ProveFlipVerdict) =>
+  `PROVE_FLIP_RESULT ${JSON.stringify(v)}\n`
+const NOT_MET: ProveFlipVerdict = {
   kind: 'not-met',
   reasons: ['case-a: rejected (no differential)'],
   cases: [{ caseId: 'case-a', status: 'rejected', rejectReason: 'no differential' }],
   confirmedTotal: 0,
   totalFindings: 1,
   fpP0: 0,
-} as const
-const MET = { ...NOT_MET, kind: 'met', cases: [{ caseId: 'case-a', status: 'confirmed', rejectReason: null }] }
+}
+const MET: ProveFlipVerdict = {
+  kind: 'met',
+  cases: [{ caseId: 'case-a', status: 'confirmed', rejectReason: null }],
+  confirmedTotal: 1,
+  totalFindings: 1,
+  fpP0: 0,
+}
 
 /** One prove-flip gate run whose remote gate replies `remote` (null: the pool places nothing). */
 function gate(remote: SpawnSyncReturns<string> | null, job: Record<string, unknown> = {}) {
   const said: string[] = []
   const calls: string[] = []
   const spawn = (cmd: string, args: string[], opts: Record<string, unknown>) => {
-    if (cmd === 'git' || cmd.endsWith('/git')) return spawnSync(cmd, args, { ...opts, encoding: 'utf8' })
+    if (cmd === 'git' || cmd.endsWith('/git'))
+      return spawnSync(cmd, args, { ...opts, encoding: 'utf8' })
     const sub = args[1] ?? ''
     calls.push(sub)
     if (sub === 'pick')
@@ -126,7 +150,10 @@ test('the result-line fixtures parse through the real prove-flip consumer', () =
 
 test('a remote gate that exits 75 (node unreachable / ungraded base) is a fault, never prove-flip-not-met', () => {
   const r = gate(reply('remote-gate: no verdict reason=ssh_lost\n', 75))
-  assert.deepEqual(r.calls.filter(c => c === 'remote-gate'), ['remote-gate'])
+  assert.deepEqual(
+    r.calls.filter(c => c === 'remote-gate'),
+    ['remote-gate'],
+  )
   assertFault(r, /^prove-flip: no replay verdict \(remote prove-flip gate on node-a: exit 75/)
 })
 
@@ -168,7 +195,13 @@ async function jobDone(outcome: ProofGtGateOutcome) {
   const logFile = join(resultsDir, 'job.log')
   writeFileSync(logFile, '')
   const lines: string[] = []
-  await runJobDone(['--ctx', ctxFile], {
+  // kovo-dispatch-results.mjs ships no declarations: the real job-done entry, loaded untyped.
+  const results = (await import(
+    new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
+  )) as {
+    runJobDone: (argv: string[], deps: Record<string, unknown>) => Promise<number>
+  }
+  await results.runJobDone(['--ctx', ctxFile], {
     env: { ...env, JOB_NAME: 's1', JOB_EXIT: '0', JOB_LOG: logFile, JOB_NODE: 'node-a' },
     stderr: { write: (s: string) => void lines.push(s) },
     hostDeliverableGate: () => ({ ok: true }),

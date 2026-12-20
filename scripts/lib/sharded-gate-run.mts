@@ -306,7 +306,9 @@ function shardVerdict(lost: string | null, code: number, output: string, label: 
     : gateVerdict(
         code,
         label,
-        verdictExitsReading(WORKER_GATE_EXITS.codes, () => (GATE_VERDICT_RE.test(output) ? true : null)),
+        verdictExitsReading(WORKER_GATE_EXITS.codes, () =>
+          GATE_VERDICT_RE.test(output) ? true : null,
+        ),
       )
   return v
 }

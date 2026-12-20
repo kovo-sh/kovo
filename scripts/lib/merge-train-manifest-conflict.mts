@@ -342,7 +342,11 @@ function toolFail(out: RowToolOutcome): MergeFail | null {
     case 'failed':
       return foldInfraVerdict(
         // A row tool (generator / check / `node --test`) names a failure only with exit 1; 2 (usage / setup) names none.
-        gateVerdict(exitStatus(out.exit), 'row tool', verdictExitsReading([1], () => out.detail)),
+        gateVerdict(
+          exitStatus(out.exit),
+          'row tool',
+          verdictExitsReading([1], () => out.detail),
+        ),
         {
           conclusive: (note): MergeFail => ({ kind: 'violation', note }),
           inconclusive: (fault, detail) => faultOutcome(fault, `${detail}: ${out.detail}`),

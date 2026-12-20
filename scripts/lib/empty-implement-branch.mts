@@ -55,7 +55,11 @@ export function isEmptyImplementBranch(
   // One git run -> git's own exit when `codes` lists it; none (spawn / timeout / signal) or any other is a fault.
   const run = (args: readonly string[], codes: readonly number[]) => {
     const r = git(repoRoot, [...args])
-    const v = gateVerdict(r.code, `git ${args.join(' ')}`, verdictExitsReading(codes, c => c))
+    const v = gateVerdict(
+      r.code,
+      `git ${args.join(' ')}`,
+      verdictExitsReading(codes, c => c),
+    )
     return v.kind === 'conclusive' ? { code: v.value, stdout: r.stdout.trim() } : v
   }
   const fault = (v: Extract<InfraVerdict<never>, { readonly kind: 'inconclusive' }>) =>

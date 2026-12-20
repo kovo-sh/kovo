@@ -38,13 +38,10 @@ export const exitOf = (
   r: { status: number | null; signal?: string | null; error?: Error },
   label: string,
 ): number | string =>
-  foldInfraVerdict<number, number | string>(
-    syncGateVerdict(r, label, verdictExits({ 0: 0 })),
-    {
-      conclusive: code => code,
-      inconclusive: (_fault, detail) => detail,
-    },
-  )
+  foldInfraVerdict<number, number | string>(syncGateVerdict(r, label, verdictExits({ 0: 0 })), {
+    conclusive: code => code,
+    inconclusive: (_fault, detail) => detail,
+  })
 /** coord-backlog ids are <= 64 chars (with a `-r<n>` re-file suffix): a bounded hash of the review id, never its text. */
 const hash16 = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 16)
 const backlogId = (id: string) => `r305-pm-${hash16(id)}`
@@ -139,13 +136,13 @@ export function recutCloserOnMain(
         out: `git ${args.join(' ')} ${why}: ${String(r.stderr).trim().slice(-300)}`,
       }) as const
     // A git fault (spawn error, signal, timeout) is inconclusive: it fails the recut closed, never a clean result.
-    return foldInfraVerdict<'ok', ReturnType<typeof fail> | { readonly ok: true; readonly out: string }>(
-      syncGateVerdict(r, `git ${args[0]}`, verdictExits({ 0: 'ok' })),
-      {
-        conclusive: () => ({ ok: true, out: String(r.stdout).trim() }) as const,
-        inconclusive: (_fault, detail) => fail(detail),
-      },
-    )
+    return foldInfraVerdict<
+      'ok',
+      ReturnType<typeof fail> | { readonly ok: true; readonly out: string }
+    >(syncGateVerdict(r, `git ${args[0]}`, verdictExits({ 0: 'ok' })), {
+      conclusive: () => ({ ok: true, out: String(r.stdout).trim() }) as const,
+      inconclusive: (_fault, detail) => fail(detail),
+    })
   }
   const failed = (detail: string): CloserRecut => ({ kind: 'failed', detail })
   const main = run(['rev-parse', '--verify', 'refs/heads/main^{commit}'])

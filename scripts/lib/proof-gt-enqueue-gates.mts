@@ -291,16 +291,16 @@ function remoteProveFlip(
       const v = proveFlipVerdictOf(output)
       return v && v.kind !== 'no-report' && (v.kind === 'met') === (code === 0) ? v : null
     })
-    return foldInfraVerdict<
-      Exclude<ProveFlipVerdict, { kind: 'no-report' }>,
-      RemoteProveFlip
-    >(syncGateVerdict(r, label, read), {
-      conclusive: verdict => ({ kind: 'verdict', verdict }),
-      inconclusive: (_fault, detail) => ({
-        kind: 'fault',
-        why: `${detail}: ${output.trim().slice(-400)}`,
-      }),
-    })
+    return foldInfraVerdict<Exclude<ProveFlipVerdict, { kind: 'no-report' }>, RemoteProveFlip>(
+      syncGateVerdict(r, label, read),
+      {
+        conclusive: verdict => ({ kind: 'verdict', verdict }),
+        inconclusive: (_fault, detail) => ({
+          kind: 'fault',
+          why: `${detail}: ${output.trim().slice(-400)}`,
+        }),
+      },
+    )
   })
 }
 

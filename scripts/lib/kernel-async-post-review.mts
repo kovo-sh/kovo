@@ -189,13 +189,10 @@ const STEP_OK_EXITS = verdictExits({ 0: 0 })
 const CHECKER_EXITS = verdictExits({ 0: 0, 1: 1 })
 /** 0 for a step that succeeded, else the detail of how it ended (a non-zero exit or an infra fault). */
 const exitOf = (r: SpawnResult, label: string): number | string =>
-  foldInfraVerdict<number, number | string>(
-    syncGateVerdict(r, label, STEP_OK_EXITS),
-    {
-      conclusive: code => code,
-      inconclusive: (_fault, detail) => detail,
-    },
-  )
+  foldInfraVerdict<number, number | string>(syncGateVerdict(r, label, STEP_OK_EXITS), {
+    conclusive: code => code,
+    inconclusive: (_fault, detail) => detail,
+  })
 const tail = (r: SpawnResult) =>
   `${text(r.stdout)}\n${text(r.stderr)}`.trim().split('\n').slice(-6).join(' | ')
 

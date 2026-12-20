@@ -795,8 +795,10 @@ export async function runJobDone(argv, deps = {}) {
     // The ~seconds post-merge lane (R305-POST-MERGE-POLICY a) runs serially: only a synchronous reviewer overlaps.
     const overlap = formatFirst && kernelReviewModeOf(job) === 'sync'
     if (proofGt.kind === 'fail') mergeFailedRow(proofGt.failure)
-    else if (proofGt.kind === 'fault') Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
-    else if (proofGt.kind !== 'pass') throw new Error(`job-done: unknown Proof-GT outcome ${JSON.stringify(proofGt)}`)
+    else if (proofGt.kind === 'fault')
+      Object.assign(result, { exit: 1, detail: PROVE_FLIP_INFRA_FAULT })
+    else if (proofGt.kind !== 'pass')
+      throw new Error(`job-done: unknown Proof-GT outcome ${JSON.stringify(proofGt)}`)
     else if (job.kernelReview && overlap) {
       const startPre = deps.startPreEnqueue ?? startPreEnqueueChild
       const both = await runKernelReviewOverlap(job, {

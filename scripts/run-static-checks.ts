@@ -700,7 +700,7 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
         process.stdout.write(`\n== ${r.label}\n${r.output}`)
         if (r.output && !r.output.endsWith('\n')) process.stdout.write('\n')
         if (verdict.kind === 'inconclusive') process.stdout.write(`INCONCLUSIVE: ${verdict.detail}\n`)
-        else if (!verdict.value) process.stdout.write(`FAILED: ${r.label} (exit ${r.code})\n`)
+        else if (verdict.value === 'fail') process.stdout.write(`FAILED: ${r.label} (exit ${r.code})\n`)
       }
     },
   })

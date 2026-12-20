@@ -12,6 +12,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'scripts'
 const EXTS: readonly string[] = ['.mts', '.ts', '.mjs', '.js']
@@ -29,8 +30,9 @@ const calleeName = (call: ts.CallExpression): string | null => {
   return null
 }
 
+/** A free mapping function (through parens, `as` / `satisfies` / `!` wrappers): the identity / catch-all form. */
 const isFunctionLiteral = (node: ts.Expression): boolean => {
-  const inner = ts.isParenthesizedExpression(node) ? node.expression : node
+  const inner = unwrapExpression(node)
   return ts.isArrowFunction(inner) || ts.isFunctionExpression(inner)
 }
 

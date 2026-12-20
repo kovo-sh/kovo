@@ -112,7 +112,11 @@ function checkoutAtRunHead(
     [['merge-base', '--is-ancestor', headSha, 'HEAD'], 'local_checkout_lacks_run_head'],
     [['diff', '--quiet', headSha, '--'], 'local_checkout_differs_from_run_head'],
   ] as const) {
-    const verdict = execVerdict(exec('git', ['-C', root, ...args]), `git ${args[0]}`, GIT_YES_NO_EXITS)
+    const verdict = execVerdict(
+      exec('git', ['-C', root, ...args]),
+      `git ${args[0]}`,
+      GIT_YES_NO_EXITS,
+    )
     if (verdict.kind === 'inconclusive')
       return refuse('inconclusive', 'local_verify_infra_fault', verdict)
     if (verdict.value !== 0) return refuse('unverifiable', reason, { localHead })
@@ -386,7 +390,10 @@ function gateRunVerdict(r: ExecResult, files: readonly string[], label: string) 
     }
     return files.every(counted) ? 0 : null
   }
-  return { ...execVerdict(r, label, verdictExitsReading([0, 1], parse)), toolchain: reportToolchain(report?.toolchain) }
+  return {
+    ...execVerdict(r, label, verdictExitsReading([0, 1], parse)),
+    toolchain: reportToolchain(report?.toolchain),
+  }
 }
 
 /** A cached worker verdict a later tick may reuse: a reproduction, or a CI_ONLY proven in an attested environment. */

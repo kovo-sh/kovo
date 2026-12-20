@@ -21,5 +21,7 @@ export function syncGateVerdict<T>(
       ? { kind: 'timed_out' as const, detail: error.message }
       : { kind: 'spawn_error' as const, message: error.message }
     : closeExit(status, signal ?? null, '')
-  return exit.kind === 'exited' ? gateVerdict(exit.code, label, exits) : childVerdict<T>(exit, label, () => null)
+  return exit.kind === 'exited'
+    ? gateVerdict(exit.code, label, exits)
+    : childVerdict<T>(exit, label, () => null)
 }

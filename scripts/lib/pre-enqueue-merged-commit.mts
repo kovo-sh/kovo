@@ -38,7 +38,11 @@ function gitVerdict(
   out: GitOut,
   verdicts: readonly number[],
 ): { readonly code: number } | { readonly inconclusive: MergeNoVerdict } {
-  const v = gateVerdict(out.code, what, verdictExitsReading(verdicts, code => code))
+  const v = gateVerdict(
+    out.code,
+    what,
+    verdictExitsReading(verdicts, code => code),
+  )
   if (v.kind === 'conclusive') return { code: v.value }
   const stderr = (out.stderr ?? '').trim().split('\n')[0]
   return { inconclusive: { fault: v.fault, detail: stderr ? `${v.detail}: ${stderr}` : v.detail } }
