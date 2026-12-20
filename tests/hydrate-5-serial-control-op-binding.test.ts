@@ -16,7 +16,14 @@ const INV = '/api/inventory/sku_a'
 const actor = { handle: 'member_a', role: 'member', tenant: 'tenant-a' }
 
 type Req = { pq: string; body?: string }
-const entry = (id: string, arm: 'control' | 'probe', method: string, req: Req, json: unknown, sent: number) =>
+const entry = (
+  id: string,
+  arm: 'control' | 'probe',
+  method: string,
+  req: Req,
+  json: unknown,
+  sent: number,
+) =>
   ({
     exchangeId: id,
     timestampMs: T0 + sent,
@@ -71,12 +78,21 @@ describe('quantity_conservation serial control binds the whole operation (QA-364
   })
 
   it('a control with a different request body never calibrates the probe', () => {
-    assert.equal(controlDelta({ pq: '/api/restock', body: body(1) }, { pq: '/api/restock', body: body(100) }), undefined)
+    assert.equal(
+      controlDelta({ pq: '/api/restock', body: body(1) }, { pq: '/api/restock', body: body(100) }),
+      undefined,
+    )
   })
 
   it('a control with a different query never calibrates the probe', () => {
     const b = body(1)
-    assert.equal(controlDelta({ pq: '/api/restock?scale=1', body: b }, { pq: '/api/restock?scale=100', body: b }), undefined)
+    assert.equal(
+      controlDelta(
+        { pq: '/api/restock?scale=1', body: b },
+        { pq: '/api/restock?scale=100', body: b },
+      ),
+      undefined,
+    )
   })
 
   it('a control on a different concrete object behind one route template never calibrates the probe', () => {
@@ -84,7 +100,10 @@ describe('quantity_conservation serial control binds the whole operation (QA-364
     const ctl = entry('x', 'control', 'POST', { pq: '/api/items/a/restock', body: b }, {}, 0)
     assert.ok(ctl)
     assert.equal(
-      controlDelta({ pq: '/api/items/a/restock', body: b }, { pq: '/api/items/b/restock', body: b }),
+      controlDelta(
+        { pq: '/api/items/a/restock', body: b },
+        { pq: '/api/items/b/restock', body: b },
+      ),
       undefined,
     )
   })
