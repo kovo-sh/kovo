@@ -229,14 +229,17 @@ describe('seed adoption never skips a same-tenant witness whose identity is refu
     })
     assert.deepEqual(report.adoption['refusalsByReason'], { owner_fk_unproven: 1 }, res.stdout)
     const rows = report.adoption['rows'] as Record<string, unknown>[]
-    assert.deepEqual(rows.find(r => r['status'] === 'refused'), {
-      persona: 'alice',
-      status: 'refused',
-      reason: 'owner_fk_unproven',
-      unprovenReason: 'U2',
-      blockedBy: { unresolvedOutsiders: ['bob'], tables: ['users'] },
-      table: 'messages',
-    })
+    assert.deepEqual(
+      rows.find(r => r['status'] === 'refused'),
+      {
+        persona: 'alice',
+        status: 'refused',
+        reason: 'owner_fk_unproven',
+        unprovenReason: 'U2',
+        blockedBy: { unresolvedOutsiders: ['bob'], tables: ['users'] },
+        table: 'messages',
+      },
+    )
     assert.ok(!aliceHolds(entries, TO_WITNESS), 'a row shared with the witness is never adopted')
     assert.ok(aliceHolds(entries, TO_SELF), "the owner's self-only row still adopts")
   })
