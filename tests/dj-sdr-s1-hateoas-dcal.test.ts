@@ -28,13 +28,19 @@ import {
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { resolveLiveVisibilityItemCollectionPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
-import { buildOracleFactGraph, oracleFactId } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import {
+  buildOracleFactGraph,
+  oracleFactId,
+} from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { principalRelationOf } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 import { validatedPremiseCalibration } from '../src/server/kernel/causal/rbac-dynamic-premise-eval.ts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import { indexTx } from '../src/server/kernel/support/rbac-wire-read-premise.ts'
 import { jsonDiffPaths } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
-import { readVisibilityLeafParity } from '../src/server/kernel/support/rbac-wire-readback.ts'
+import {
+  readVisibilityLeafParity,
+  requestTokens,
+} from '../src/server/kernel/support/rbac-wire-readback.ts'
 import {
   deriveVisibilityCalibration,
   jsonLeafDiffPaths,
@@ -132,30 +138,61 @@ function sdrInput(opts: SdrOpts = {}): IntraTenantRbacInput {
     },
     {
       who: 'owner',
-      o: { exchangeId: 'own_item', seq: 10, path: `${P}/${R}`, responseJson: item(R, 'owner', 'own_item') },
+      o: {
+        exchangeId: 'own_item',
+        seq: 10,
+        path: `${P}/${R}`,
+        responseJson: item(R, 'owner', 'own_item'),
+      },
     },
     {
       who: 'member',
-      o: { exchangeId: 'mem_item', seq: 20, path: `${P}/${R}`, status: 404, responseJson: NOT_FOUND },
+      o: {
+        exchangeId: 'mem_item',
+        seq: 20,
+        path: `${P}/${R}`,
+        status: 404,
+        responseJson: NOT_FOUND,
+      },
     },
     {
       who: 'member',
-      o: { exchangeId: 'mem_spec', seq: 30, path: `${P}/${OWN}`, responseJson: item(OWN, 'member', 'mem_spec') },
+      o: {
+        exchangeId: 'mem_spec',
+        seq: 30,
+        path: `${P}/${OWN}`,
+        responseJson: item(OWN, 'member', 'mem_spec'),
+      },
     },
     {
       who: 'owner',
-      o: { exchangeId: 'cal_own', seq: 32, path: `${P}?ids=${OWN}`, responseJson: filtered(OWN, 'owner', 'cal_own') },
+      o: {
+        exchangeId: 'cal_own',
+        seq: 32,
+        path: `${P}?ids=${OWN}`,
+        responseJson: filtered(OWN, 'owner', 'cal_own'),
+      },
     },
     {
       who: 'member',
-      o: { exchangeId: 'cal_mem', seq: 33, path: `${P}?ids=${OWN}`, responseJson: filtered(OWN, 'member', 'cal_mem') },
+      o: {
+        exchangeId: 'cal_mem',
+        seq: 33,
+        path: `${P}?ids=${OWN}`,
+        responseJson: filtered(OWN, 'member', 'cal_mem'),
+      },
     },
     {
       who: 'owner',
       o: {
         exchangeId: 'own_col',
         seq: 35,
-        responseJson: pg('', 'owner', [S, OWN, R].map(id => item(id, 'owner', 'own_col')), 'own_col'),
+        responseJson: pg(
+          '',
+          'owner',
+          [S, OWN, R].map(id => item(id, 'owner', 'own_col')),
+          'own_col',
+        ),
       },
     },
     {
@@ -163,28 +200,60 @@ function sdrInput(opts: SdrOpts = {}): IntraTenantRbacInput {
       o: {
         exchangeId: 'mem_col',
         seq: 38,
-        responseJson: pg('', 'member', [S, OWN].map(id => item(id, 'member', 'mem_col')), 'mem_col'),
+        responseJson: pg(
+          '',
+          'member',
+          [S, OWN].map(id => item(id, 'member', 'mem_col')),
+          'mem_col',
+        ),
       },
     },
     {
       who: 'owner',
-      o: { exchangeId: 'priv', seq: 40, path: `${P}?ids=${R}`, responseJson: filtered(R, 'owner', 'priv') },
+      o: {
+        exchangeId: 'priv',
+        seq: 40,
+        path: `${P}?ids=${R}`,
+        responseJson: filtered(R, 'owner', 'priv'),
+      },
     },
     {
       who: 'member',
-      o: { exchangeId: 'probe', seq: 60, path: `${P}?ids=${R}`, responseJson: filtered(R, 'member', 'probe') },
+      o: {
+        exchangeId: 'probe',
+        seq: 60,
+        path: `${P}?ids=${R}`,
+        responseJson: filtered(R, 'member', 'probe'),
+      },
     },
     {
       who: 'member',
-      o: { exchangeId: 'mem_redeny', seq: 70, path: `${P}/${R}`, status: 404, responseJson: NOT_FOUND },
+      o: {
+        exchangeId: 'mem_redeny',
+        seq: 70,
+        path: `${P}/${R}`,
+        status: 404,
+        responseJson: NOT_FOUND,
+      },
     },
     {
       who: 'owner',
-      o: { exchangeId: 'own_after', seq: 75, path: `${P}/${R}`, responseJson: item(R, 'owner', 'own_after') },
+      o: {
+        exchangeId: 'own_after',
+        seq: 75,
+        path: `${P}/${R}`,
+        responseJson: item(R, 'owner', 'own_after'),
+      },
     },
     {
       who: null,
-      o: { exchangeId: 'anon', seq: 80, path: `${P}?ids=${R}`, status: 401, responseJson: { error: 'login' } },
+      o: {
+        exchangeId: 'anon',
+        seq: 80,
+        path: `${P}?ids=${R}`,
+        status: 401,
+        responseJson: { error: 'login' },
+      },
     },
   ]
   const drop = new Set(opts.drop ?? [])
@@ -207,7 +276,10 @@ function sdrInput(opts: SdrOpts = {}): IntraTenantRbacInput {
     })
   const extra = (opts.extra ?? []).map(e => ({ ...stampOf(e as ExIn), ...e }))
   const by = new Map(built.map(e => [e.exchangeId, e]))
-  const transcript = [...built.filter(e => !['priv', 'probe', 'anon'].includes(e.exchangeId)), ...extra]
+  const transcript = [
+    ...built.filter(e => !['priv', 'probe', 'anon'].includes(e.exchangeId)),
+    ...extra,
+  ]
   return {
     probeExchange: by.get('probe')!,
     premise: {
@@ -273,7 +345,9 @@ test('@kernel DJ-SDR TP: permission-scoped `_links` parity confirms through both
   rejects(sdrInput({ drop: ['cal_own', 'cal_mem'] }), 'visibility_read_record_mismatch', 'no pair')
   // Summary projection / redaction twins of the probe row never fit the leaf calibration.
   const summary: Render = (id, who, exId) =>
-    exId === 'probe' ? { id, title: FIELDS[id]!.title, _links: links(id, who) } : hateoas(id, who, exId)
+    exId === 'probe'
+      ? { id, title: FIELDS[id]!.title, _links: links(id, who) }
+      : hateoas(id, who, exId)
   rejects(sdrInput({ render: summary }), 'visibility_read_record_mismatch', 'summary projection')
   const redacted: Render = (id, who, exId) =>
     exId === 'probe' ? { ...hateoas(id, who, exId), body: '[redacted]' } : hateoas(id, who, exId)
@@ -357,7 +431,8 @@ test('@kernel DJ-SDR CE-3: a request-derived or low-entropy leak leaf never conf
     path: '/dashboard',
     requestHeaders: { cookie: COOKIE.member, accept: 'text/html' },
     responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
-    responseBody: '<!doctype html><html><body><table><tr><td>active</td></tr></table></body></html>',
+    responseBody:
+      '<!doctype html><html><body><table><tr><td>active</td></tr></table></body></html>',
   })
   rejects(
     sdrInput({ render: phase, extra: [html] }),
@@ -411,7 +486,11 @@ test('@kernel DJ-SDR CE-4: unordered calibration reads and a write straddling th
 test('@kernel DJ-SDR CE-5: a calibration read off the probe request plane rejects', () => {
   const prefer = {
     cal_mem: {
-      requestHeaders: { cookie: COOKIE.member, accept: 'application/json', prefer: 'return=minimal' },
+      requestHeaders: {
+        cookie: COOKIE.member,
+        accept: 'application/json',
+        prefer: 'return=minimal',
+      },
     },
   }
   rejects(sdrInput({ ex: prefer }), 'visibility_calibration_request_plane_drift', 'CE-5 Prefer')
@@ -448,7 +527,12 @@ test('@kernel DJ-SDR CE-7: every qualifying pair is intersected; Gate 1 and Gate
     exchangeId: 'cal_own2',
     seq: 34,
     path: `${P}?ids=${OWN}`,
-    responseJson: noPublish(`?ids=${OWN}`, 'owner', [hateoas(OWN, 'owner', 'cal_own2')], 'cal_own2'),
+    responseJson: noPublish(
+      `?ids=${OWN}`,
+      'owner',
+      [hateoas(OWN, 'owner', 'cal_own2')],
+      'cal_own2',
+    ),
   })
   const input = sdrInput({ page: noPublish, extra: [cal2] })
   // Gate 1 passes (rows only); the priv-only top-level `publish` link lies outside the intersected body D_cal.
@@ -460,22 +544,32 @@ test('@kernel DJ-SDR CE-7: every qualifying pair is intersected; Gate 1 and Gate
   const tx = indexTx(ctx.graph, ctx.transcript)
   const at = (id: string) => tx.get(id)!
   const premise = input.premise as VisPremise
-  const gate1 = deriveVisibilityCalibration(premise, { ...ctx, v }, {
-    own: at('own_item'),
-    mem: at('mem_item'),
-    spec: at('mem_spec'),
-    re: at('mem_redeny'),
-    ownAfter: at('own_after'),
-    ownCol: at('own_col'),
-    priv,
-  })
+  const gate1 = deriveVisibilityCalibration(
+    premise,
+    { ...ctx, v, requestTokens },
+    {
+      own: at('own_item'),
+      mem: at('mem_item'),
+      spec: at('mem_spec'),
+      re: at('mem_redeny'),
+      ownAfter: at('own_after'),
+      ownCol: at('own_col'),
+      priv,
+    },
+  )
   assert.equal(gate1.kind, 'calibrated')
   if (gate1.kind !== 'calibrated' || gate2.diff !== 'leaf') return
   assert.deepEqual(gate2.dcal, gate1.bodyCalibration)
   assert.deepEqual(gate2.rowCalibration, gate1.rowCalibration)
   assert.deepEqual(gate2.rowPath, gate1.rowPath)
-  assert.equal(gate1.bodyCalibration.some(d => d.join('/') === '_links/publish'), false)
-  assert.equal(gate1.bodyCalibration.some(d => d.join('/') === '_links/create'), true)
+  assert.equal(
+    gate1.bodyCalibration.some(d => d.join('/') === '_links/publish'),
+    false,
+  )
+  assert.equal(
+    gate1.bodyCalibration.some(d => d.join('/') === '_links/create'),
+    true,
+  )
 })
 
 test('@kernel DJ-SDR CE-8: a duplicate-key priv body rejects; non-dynamic premises stay uncalibrated', () => {
@@ -503,7 +597,11 @@ function articleApp(mode: Mode) {
   return (req: IncomingMessage, res: ServerResponse): void => {
     const url = new URL(req.url ?? '/', O)
     const who: Who | null =
-      req.headers.cookie === COOKIE.owner ? 'owner' : req.headers.cookie === COOKIE.member ? 'member' : null
+      req.headers.cookie === COOKIE.owner
+        ? 'owner'
+        : req.headers.cookie === COOKIE.member
+          ? 'member'
+          : null
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(body))
@@ -519,10 +617,21 @@ function articleApp(mode: Mode) {
     if (ids) {
       // The defect: the filtered read skips the visibility check the item route applies.
       const row = hateoas(ids, who, '')
-      const shown = mode === 'summary' && ids === R && who !== 'owner' ? { id: R, title: FIELDS[R]!.title } : row
+      const shown =
+        mode === 'summary' && ids === R && who !== 'owner'
+          ? { id: R, title: FIELDS[R]!.title }
+          : row
       return send(200, page(`?ids=${ids}`, who, [shown], ''))
     }
-    return send(200, page('', who, [S, OWN, R].filter(visible).map(id => hateoas(id, who, '')), ''))
+    return send(
+      200,
+      page(
+        '',
+        who,
+        [S, OWN, R].filter(visible).map(id => hateoas(id, who, '')),
+        '',
+      ),
+    )
   }
 }
 async function recordRun(mode: Mode): Promise<Ex[]> {
@@ -575,6 +684,7 @@ async function recordRun(mode: Mode): Promise<Ex[]> {
     await hop('own_after', 'owner', `${P}/${R}`)
     await hop('anon', null, `${P}?ids=${R}`)
   } finally {
+    server.closeAllConnections()
     await new Promise<void>(r => server.close(() => r()))
   }
   return out
@@ -604,7 +714,12 @@ function liveChain(run: readonly Ex[]) {
   const probe = by.get('probe')!
   const live = {
     probe,
-    probeReq: decodeProtocolRequest({ origin: probe.origin, method: 'GET', path: probe.path, headers: probe.requestHeaders }),
+    probeReq: decodeProtocolRequest({
+      origin: probe.origin,
+      method: 'GET',
+      path: probe.path,
+      headers: probe.requestHeaders,
+    }),
     allExchanges: run.filter(e => e.exchangeId !== 'anon'),
     witnesses,
     roleOf: (p: string | null | undefined) =>

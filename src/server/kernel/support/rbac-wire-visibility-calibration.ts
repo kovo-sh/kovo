@@ -11,12 +11,12 @@
  * calibration template and carry an `R`-unique substantive leaf no lower principal was ever served. Gate 1 (premise
  * record parity) and Gate 2 (Stage-3 read parity) both consume this one derivation.
  *
- * Imports nothing that reaches `rbac-wire-readback.ts` (which calls {@link jsonLeafDiffPaths}): `requestTokens` lives
- * here and is re-exported there.
+ * Imports nothing (not even a type) that reaches `rbac-wire-readback.ts`, which calls {@link jsonLeafDiffPaths}: the
+ * premise, its transcript arms and the request tokenizer (`requestTokens`) arrive as structural inputs.
  */
 import type { FactCustodyView } from '../evidence-view/custody-view.ts'
 import { hasSubstantiveJson, isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
-import type { FactExchange } from '../fact-graph/types.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { boundedCanonicalJson } from './bounded-json-walk.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import {
@@ -25,19 +25,15 @@ import {
   type JsonPath,
   pruneCalibrated,
   readOwnPrimaryId,
-  sealedRequest,
   withinCalibration,
 } from './rbac-wire-premise-kit.ts'
-import type { DynamicPremiseContext } from './rbac-wire-principal.ts'
-import type { TxEntry } from './rbac-wire-read-premise.ts'
-import type { VisibilityItemCollectionPremise } from './rbac-wire-visibility-denial.ts'
 import { nonCredHeadersMatch, principalCredParity } from './request-credentials.ts'
 import { basePath, queryValues } from './resource-identity.ts'
 import { responseLeaves } from './response-leaves.ts'
 import { normStr } from './tenant-identity.ts'
 import { decodeWireText, wireTextIdentity } from './wire-text-identity.ts'
 
-/* Shared lossless wire helpers (moved verbatim from `rbac-wire-visibility-denial.ts` / `rbac-wire-readback.ts`). */
+/* Shared lossless wire helpers (moved verbatim from `rbac-wire-visibility-denial.ts`). */
 export const isRecord = (n: unknown): n is Record<string, unknown> =>
   !!n && typeof n === 'object' && !Array.isArray(n)
 export const isOk2xx = (f: FactExchange): boolean =>
@@ -147,6 +143,8 @@ export function valueAt(n: unknown, p: JsonPath): unknown {
   return cur
 }
 
+/** The kernel request tokenizer (`rbac-wire-readback.ts` `requestTokens`; `null`: unknown, callers fail closed). */
+export type RequestTokensOf = (f: FactExchange) => ReadonlySet<string> | null
 /**
  * CE-4 record-lifecycle closure: no possibly-committed mutation in the run names `R` (request token, path segment or
  * object id) except ONE establishing create strictly before `ownerItem` that does not itself address `R` (a server
@@ -158,6 +156,7 @@ export function lifecycleClosed(
   exchanges: readonly FactExchange[],
   view: FactCustodyView,
   interveningMutations: readonly { readonly exchangeId: string }[],
+  requestTokens: RequestTokensOf,
 ): boolean {
   const byId = new Map(exchanges.map(f => [f.exchangeId, f]))
   let creates = 0
@@ -178,50 +177,6 @@ export function leafValues(f: FactExchange, v: FactCustodyView): ReadonlySet<str
   const l = responseLeaves({ body, json: f.responseJson }, 'folded')
   return l.kind === 'truncated' ? null : new Set(l.kind === 'undecodable' ? [] : l.leaves.values())
 }
-/**
- * C20-M1 R3-05: whole path segments, query values, JSON leaves and decoded args (form body via the shared codec),
- * case-folded; never a header or a raw substring. BH78: `null` (unknown) when a body decodes through neither carrier.
- * BH78 R3-05 review: each token is also kept trimmed (callers compare `normStr` ids, so a padded own id is still self),
- * and a walk exhausted by depth is `null` (a hidden deep leaf could name self).
- */
-export function requestTokens(pf: FactExchange): Set<string> | null {
-  // C60: a lossy, unobservable or repeated-key body may name any id (unknown); see `sealedRequest`.
-  const body = sealedRequest(pf)
-  if (body.kind === 'lossy' || body.kind === 'unobserved') return null
-  const json = body.kind === 'wire' ? body.json : undefined
-  if (body.kind === 'wire' && json === undefined && body.text.trim() && !pf.decodeSucceeded)
-    return null
-  const out = new Set<string>(),
-    raw = pf.pathAndQuery.split('#')[0] ?? '',
-    qi = raw.indexOf('?')
-  const add = (v: string): void => {
-    const l = v.toLowerCase()
-    out.add(l)
-    out.add(l.trim())
-  }
-  for (const seg of (qi >= 0 ? raw.slice(0, qi) : raw).split('/')) {
-    let d = seg
-    try {
-      d = decodeURIComponent(seg)
-    } catch {
-      d = seg
-    }
-    add(d)
-  }
-  if (qi >= 0) for (const [, v] of new URLSearchParams(raw.slice(qi + 1))) add(v)
-  let exhausted = false
-  const walk = (n: unknown, depth: number): void => {
-    if (n === null || n === undefined) return
-    if (depth > 8) exhausted = true
-    else if (typeof n === 'string' || typeof n === 'number') add(String(n))
-    else if (typeof n === 'object')
-      for (const v of Object.values(n as Record<string, unknown>)) walk(v, depth + 1)
-  }
-  walk(json, 0)
-  walk(pf.args, 0)
-  return exhausted ? null : out
-}
-
 /**
  * DJ-SDR S1 (CE-1): leaf-granular diff paths of `a` vs `b`. Two plain objects descend into every key both carry and
  * record `[...at, k]` for a key only one side carries (never the shared parent `at`); equal-length arrays descend by
@@ -308,12 +263,26 @@ function shapeOf(n: unknown, d = 0): string | null {
   return `${open}${[...parts].sort().join(',')}${close}`
 }
 /** Scalar (string / number) leaves of `n` with their paths; `false` past depth 8 (fail closed). */
-function scalarLeaves(n: unknown, at: JsonPath, out: { path: JsonPath; value: unknown }[]): boolean {
+function scalarLeaves(
+  n: unknown,
+  at: JsonPath,
+  out: { path: JsonPath; value: unknown }[],
+): boolean {
   if (at.length > 8) return false
   if (typeof n === 'string' || typeof n === 'number') out.push({ path: at, value: n })
   else if (Array.isArray(n)) return n.every((x, i) => scalarLeaves(x, [...at, i], out))
   else if (isRecord(n)) return Object.entries(n).every(([k, x]) => scalarLeaves(x, [...at, k], out))
   return true
+}
+/** A validated premise arm (a transcript entry): only its sealed fact is read. */
+type Arm = { readonly fact: FactExchange }
+/** The sealed premise context the derivation reads (a sealed `DynamicPremiseContext` plus the request tokenizer). */
+export interface VisibilityCalibrationContext {
+  readonly graph: EvidenceFactGraph
+  readonly pf: FactExchange
+  readonly tenant: string
+  readonly v: FactCustodyView
+  readonly requestTokens: RequestTokensOf
 }
 /** One calibration read: its fact, whole lossless body and its one `R_own` row. */
 interface CalRead {
@@ -331,15 +300,15 @@ interface CalRead {
  * (fail closed). Any ambiguity fails closed with the first broken leg.
  */
 export function deriveVisibilityCalibration(
-  p: VisibilityItemCollectionPremise,
-  ctx: DynamicPremiseContext & { readonly v: FactCustodyView },
+  p: { readonly entityId: string },
+  ctx: VisibilityCalibrationContext,
   arms: {
-    readonly own: TxEntry
-    readonly mem: TxEntry
-    readonly spec: TxEntry
-    readonly re: TxEntry
-    readonly ownAfter: TxEntry
-    readonly ownCol: TxEntry
+    readonly own: Arm
+    readonly mem: Arm
+    readonly spec: Arm
+    readonly re: Arm
+    readonly ownAfter: Arm
+    readonly ownCol: Arm
     readonly priv: FactExchange
   },
 ): VisibilityCalibration {
@@ -458,10 +427,8 @@ export function deriveVisibilityCalibration(
     const mf = byId.get(m.exchangeId)
     return !mf || v.mayLieIn(mf, first, last, [])
   })
-  if (
-    intruded ||
-    !lifecycleClosed(rOwn, first, graph.exchanges, v, graph.interveningMutations)
-  )
+  const muts = graph.interveningMutations
+  if (intruded || !lifecycleClosed(rOwn, first, graph.exchanges, v, muts, ctx.requestTokens))
     return un('visibility_calibration_window_intruded')
   // CE-1 / CE-2 / CE-6 intersection and path safety.
   let rowAcc: JsonPath[] | null = null,
@@ -532,7 +499,7 @@ function rUniqueLeaf(
   probeRow: Record<string, unknown>,
   ownItem: unknown,
   rowCal: readonly JsonPath[],
-  ctx: DynamicPremiseContext & { readonly v: FactCustodyView },
+  ctx: VisibilityCalibrationContext,
   seen: {
     readonly ownCol: FactExchange
     readonly spec: FactExchange
@@ -540,7 +507,7 @@ function rUniqueLeaf(
   },
 ): boolean {
   const { pf, v } = ctx
-  const toks = requestTokens(pf),
+  const toks = ctx.requestTokens(pf),
     colJson = losslessJson(seen.ownCol, v),
     specVals = leafValues(seen.spec, v)
   if (!toks || colJson === undefined || !specVals) return false

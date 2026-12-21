@@ -49,13 +49,13 @@ import {
   jsonDiffPaths,
   NO_CALIBRATION,
   pruneCalibrated,
+  sealedRequest,
   sealedRequestJson,
   withinCalibration,
 } from './rbac-wire-premise-kit.ts'
 import {
   jsonLeafDiffPaths,
   losslessJson,
-  requestTokens,
   type ValidatedPremiseCalibrationResult,
   valueAt as jsonValueAt,
 } from './rbac-wire-visibility-calibration.ts'
@@ -402,8 +402,49 @@ export function markerReplacedPriorScalar(
 }
 
 /* Read-BFLA wire parity (request tokens, owner-minted markup custody, parity arms) over the readback assessors. */
-/** C20-M1 request tokens (lives beside the visibility calibration, which this module's leaf parity imports). */
-export { requestTokens }
+/**
+ * C20-M1 R3-05: whole path segments, query values, JSON leaves and decoded args (form body via the shared codec),
+ * case-folded; never a header or a raw substring. BH78: `null` (unknown) when a body decodes through neither carrier.
+ * BH78 R3-05 review: each token is also kept trimmed (callers compare `normStr` ids, so a padded own id is still self),
+ * and a walk exhausted by depth is `null` (a hidden deep leaf could name self).
+ */
+export function requestTokens(pf: FactExchange): Set<string> | null {
+  // C60: a lossy, unobservable or repeated-key body may name any id (unknown); see `sealedRequest`.
+  const body = sealedRequest(pf)
+  if (body.kind === 'lossy' || body.kind === 'unobserved') return null
+  const json = body.kind === 'wire' ? body.json : undefined
+  if (body.kind === 'wire' && json === undefined && body.text.trim() && !pf.decodeSucceeded)
+    return null
+  const out = new Set<string>(),
+    raw = pf.pathAndQuery.split('#')[0] ?? '',
+    qi = raw.indexOf('?')
+  const add = (v: string): void => {
+    const l = v.toLowerCase()
+    out.add(l)
+    out.add(l.trim())
+  }
+  for (const seg of (qi >= 0 ? raw.slice(0, qi) : raw).split('/')) {
+    let d = seg
+    try {
+      d = decodeURIComponent(seg)
+    } catch {
+      d = seg
+    }
+    add(d)
+  }
+  if (qi >= 0) for (const [, v] of new URLSearchParams(raw.slice(qi + 1))) add(v)
+  let exhausted = false
+  const walk = (n: unknown, depth: number): void => {
+    if (n === null || n === undefined) return
+    if (depth > 8) exhausted = true
+    else if (typeof n === 'string' || typeof n === 'number') add(String(n))
+    else if (typeof n === 'object')
+      for (const v of Object.values(n as Record<string, unknown>)) walk(v, depth + 1)
+  }
+  walk(json, 0)
+  walk(pf.args, 0)
+  return exhausted ? null : out
+}
 /**
  * N3 + R3-05 K5: read-BFLA privileged-vs-probe state match. JSON: every differing path lies in the empirical caller
  * calibration `dcal` (`D_cal`; empty: exact equality) and the probe keeps substantive JSON outside `D_cal`; no key-name

@@ -40,6 +40,7 @@ import {
   sameCred,
   type TxEntry,
 } from './rbac-wire-read-premise.ts'
+import { requestTokens } from './rbac-wire-readback.ts'
 import {
   canonical,
   deriveVisibilityCalibration,
@@ -51,7 +52,6 @@ import {
   lifecycleClosed,
   losslessJson,
   queryPairs,
-  requestTokens,
   rowsWithIdWithPath,
   sameOrigin,
   segsOf,
@@ -216,7 +216,8 @@ export function isPairedRole404(
     const mf = byId.get(m.exchangeId)
     if (!mf || view.mayLieIn(mf, ownerBefore, ownerAfter, [])) return false
   }
-  if (!lifecycleClosed(rid, ownerBefore, exchanges, view, interveningMutations)) return false
+  if (!lifecycleClosed(rid, ownerBefore, exchanges, view, interveningMutations, requestTokens))
+    return false
   return !foreignMinted(mem)
 }
 
@@ -312,7 +313,8 @@ export function validateVisibilityItemCollectionParity(
       'visibility_existence_unproven',
       'one outranking owner must bracket the item denial',
     )
-  if (!lifecycleClosed(rid, own.fact, ctx.graph.exchanges, v, ctx.graph.interveningMutations))
+  const muts = ctx.graph.interveningMutations
+  if (!lifecycleClosed(rid, own.fact, ctx.graph.exchanges, v, muts, requestTokens))
     return fail('visibility_entity_mutated', 'a write other than its one create names R')
   if (!pairedRole404(own.fact, mem.fact, ownAfter.fact))
     return fail(
@@ -397,13 +399,17 @@ export function validateVisibilityItemCollectionParity(
     probeJson = losslessJson(pf, v)
   const rows = rowsWithIdWithPath(probeJson, rid)
   const want = isRecord(ownItem) && readOwnPrimaryId(ownItem) === rid ? canonical(ownItem) : null
-  const mismatch = fail('visibility_read_record_mismatch', 'probe row must equal the owner R record')
+  const mismatch = fail(
+    'visibility_read_record_mismatch',
+    'probe row must equal the owner R record',
+  )
   if (want === null || rows.length !== 1 || !isOk2xx(pf)) return mismatch
   // DJ-SDR S1: else equal outside the single-source leaf `D_cal` of the probe principal's own record.
   if (canonical(rows[0]!.row) !== want) {
     const priv = ctx.privControlKey ? ctx.graph.exchangesById.get(ctx.privControlKey) : undefined
     if (!priv) return mismatch
-    const cal = deriveVisibilityCalibration(p, ctx, { own, mem, spec, re, ownAfter, ownCol, priv })
+    const arms = { own, mem, spec, re, ownAfter, ownCol, priv }
+    const cal = deriveVisibilityCalibration(p, { ...ctx, requestTokens }, arms)
     if (cal.kind === 'uncalibrated')
       return cal.reason === 'visibility_calibration_absent'
         ? mismatch

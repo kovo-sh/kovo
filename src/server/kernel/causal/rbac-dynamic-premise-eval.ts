@@ -1508,7 +1508,9 @@ export function validatedPremiseCalibration(
   if (premise.kind === 'same_handler_read_framing') {
     const own = raw.transcript.filter(e => e.exchangeId === premise.ownerReadId)
     const fact = own.length === 1 ? raw.graph.exchangesById.get(oracleFactId(own[0]!)) : undefined
-    const dcal = fact ? sharedCallerCalibration(fact, probeFact, raw.graph.exchanges) : NO_CALIBRATION
+    const dcal = fact
+      ? sharedCallerCalibration(fact, probeFact, raw.graph.exchanges)
+      : NO_CALIBRATION
     return { diff: 'container', dcal }
   }
   if (premise.kind !== 'visibility_item_collection_parity') return none
@@ -1526,8 +1528,21 @@ export function validatedPremiseCalibration(
   ].map(at)
   const priv = ctx.graph.exchangesById.get(privFact.exchangeId)
   if (!own || !mem || !spec || !re || !ownAfter || !ownCol || !priv) return none
-  const cal = deriveVisibilityCalibration(premise, ctx, { own, mem, spec, re, ownAfter, ownCol, priv })
+  const cal = deriveVisibilityCalibration(premise, { ...ctx, requestTokens }, {
+    own,
+    mem,
+    spec,
+    re,
+    ownAfter,
+    ownCol,
+    priv,
+  })
   return cal.kind === 'calibrated'
-    ? { diff: 'leaf', dcal: cal.bodyCalibration, rowPath: cal.rowPath, rowCalibration: cal.rowCalibration }
+    ? {
+        diff: 'leaf',
+        dcal: cal.bodyCalibration,
+        rowPath: cal.rowPath,
+        rowCalibration: cal.rowCalibration,
+      }
     : none
 }
