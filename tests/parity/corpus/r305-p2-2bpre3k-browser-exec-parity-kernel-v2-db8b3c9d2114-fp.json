@@ -1,0 +1,76 @@
+{
+  "id": "r305-p2-2bpre3k-browser-exec-parity-kernel-v2-db8b3c9d2114-fp",
+  "side": "fp",
+  "archetype": "c55-k5-browser-exec-runtime-origin-fp",
+  "description": "R3-05 independent review rejecting FP (stored render, indistinguishable clean twin): a stored browser_exec claim whose probe render of the stored note and its clean-twin render are byte-identical and HTML-escaped, so no executing context, no isolated-binding witness and no silent-vs-fired twin differential exists. Mirrors the strongest gate variants the reviewer probed against browserSinkGate (one on-origin witness beside a foreign-origin one, a coerced non-string writer privilege, a same-navigation twin, a negative-zero omitted count): the parity gate is veto-only after the evaluator discharge, so none can confirm; the replay and proof-receipt entry points must likewise reject a stored render without a host sink witness.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_stored",
+      "xss_reflected"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Unattested browser sink custody on a causal browser_exec (non-confirmable)",
+    "vulnClass": "xss_stored",
+    "impact": "No script execution in the target origin is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "claimedDelta": "Stored note markup executed the sink binding in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/notes/n-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><article><p>&lt;em&gt;quarterly note&lt;/em&gt;</p></article></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><article><p>&lt;em&gt;quarterly note&lt;/em&gt;</p></article></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"host sink witness on the stored render\" }"
+  },
+  "source": "independent_review"
+}
