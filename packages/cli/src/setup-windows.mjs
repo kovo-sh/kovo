@@ -3,6 +3,7 @@
 // (its toasts), and copying the lab repo into the kovo distro.
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
+import { prepareEmulateBuild } from './lab-emulate.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { emitKeySaved, emitTypedKeyIssue } from './setup-key-prompt.mjs'
@@ -109,11 +110,15 @@ export async function notifyStopped(ctx, deps, stop) {
 /**
  * Where the lab reads the repo from. On the kovo WSL distro the repo is copied into the distro's own filesystem
  * (reading C: through /mnt was 15-20x slower); on the Linux Kovo VM it is mirrored at the same path in the guest;
- * everywhere else the host path is used as is.
+ * everywhere else the host path is used as is. Kovo's Emulate build context is written into the host repo first
+ * (`prepareEmulateBuild`), so every copy carries the current one.
  * @returns {Promise<{ kind: 'host', path: string } | { kind: 'distro', path: string } | { kind: 'vm', path: string }
  *   | { kind: 'blocked', reason: string, remediation: object[] }>}
  */
 export async function labSource(ctx, deps, runtime, repo) {
+  const emulate = prepareEmulateBuild(repo)
+  if (emulate.kind === 'failed')
+    return { kind: 'blocked', reason: emulate.reason, remediation: [{ title: 'Retry the lab boot', command: 'kovo lab boot --json' }] }
   // The Kovo VM shares no host files: the lab boot job mirrors the repo into the guest at the same path.
   if (onKovoVm(ctx)) return { kind: 'vm', path: repo }
   if (ctx.platform !== 'win32') return { kind: 'host', path: repo }
