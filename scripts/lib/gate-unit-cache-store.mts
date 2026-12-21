@@ -417,10 +417,7 @@ function maintainStore(root: string, log: (line: string) => void): void {
   }
   const token = JSON.stringify({ pid: process.pid, owner: currentOwner() })
   if (!createLockFile(lock, token)) {
-    if (
-      removeLockIf(lock, cur => holderDead(cur.text)) === null ||
-      !createLockFile(lock, token)
-    ) {
+    if (removeLockIf(lock, cur => holderDead(cur.text)) === null || !createLockFile(lock, token)) {
       log('GATE_UNIT_MAINTAIN skipped=lock_held')
       return
     }
