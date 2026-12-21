@@ -226,11 +226,13 @@ describe('C60 handle veto: an exchange the seal cannot admit (no response status
     )
   })
 
-  it('as a redeemer hop a repeated JSON key is read whole from the wire (R3-05 review: never the folded last value)', () => {
+  it('as a redeemer hop a repeated JSON key is never folded to one value (R3-05 review: fails closed)', () => {
     const dup = (first: string, last: string) =>
       join(3, '', { status: undefined, requestBody: `{"code":"${first}","code":"${last}"}` })
     vetoes('statusless hop, shadowed issued code', verdict([invite(2), dup(CODE, 'benign0Zq9x')]))
-    confirms(
+    // A repeated-key body has no decoded plane (`json_duplicate_key`): the hop is blind
+    // and vetoes even when neither repeated value is the issued code.
+    vetoes(
       'statusless hop, repeated unrelated values',
       verdict([invite(2), dup('other1Yk8w', 'benign0Zq9x')]),
     )
