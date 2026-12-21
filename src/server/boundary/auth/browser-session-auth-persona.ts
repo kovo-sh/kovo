@@ -148,6 +148,7 @@ export function registerBrowserSessionPersonaFromAction(
     handle: string
     roleLabel: string
     tenantRef?: string | null
+    parentTenantRef?: string | null
     privilege?: PersonaPrivilege | null
     originAllowlist: string[]
     captureToken?: string
@@ -182,6 +183,7 @@ export function registerBrowserSessionPersonaFromAction(
     handle: data.handle,
     roleLabel: data.roleLabel,
     ...(data.tenantRef !== undefined ? { tenantRef: data.tenantRef } : {}),
+    ...(data.parentTenantRef !== undefined ? { parentTenantRef: data.parentTenantRef } : {}),
     ...(data.privilege !== undefined ? { privilege: data.privilege } : {}),
     originAllowlist,
     storageState: resolvedStorageState,
@@ -215,6 +217,7 @@ export function updateBrowserSessionPersonaFromAction(
     personaId: string
     roleLabel: string
     tenantRef?: string | null
+    parentTenantRef?: string | null
     privilege?: PersonaPrivilege | null
     originAllowlist: string[]
     captureToken?: string
@@ -248,6 +251,7 @@ export function updateBrowserSessionPersonaFromAction(
     personaId: data.personaId,
     roleLabel: data.roleLabel,
     ...(data.tenantRef !== undefined ? { tenantRef: data.tenantRef } : {}),
+    ...(data.parentTenantRef !== undefined ? { parentTenantRef: data.parentTenantRef } : {}),
     ...(data.privilege !== undefined ? { privilege: data.privilege } : {}),
     originAllowlist,
     ...(resolvedStorageState !== undefined ? { storageState: resolvedStorageState } : {}),
