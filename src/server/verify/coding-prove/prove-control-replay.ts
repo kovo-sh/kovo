@@ -212,10 +212,16 @@ export async function replayExchangeWithHostCookieSwap(
     core.onCounter?.('coding_prove.control_replay.cookie_swap_refused.source_unrecorded')
     return { kind: 'refused', refusal: 'source_unrecorded' }
   }
-  const exchange = await dispatchOnHostJar(core, state, src.actorPersona, replayRequestOf(src, []), {
-    sessionKey: roundReadbackJarSessionKey(state.session),
-    cookieCustody: { kind: 'slot_swap', swap, frozenForkFromJarId },
-  })
+  const exchange = await dispatchOnHostJar(
+    core,
+    state,
+    src.actorPersona,
+    replayRequestOf(src, []),
+    {
+      sessionKey: roundReadbackJarSessionKey(state.session),
+      cookieCustody: { kind: 'slot_swap', swap, frozenForkFromJarId },
+    },
+  )
   core.onCounter?.('coding_prove.control_replay.cookie_swap_dispatched')
   return { kind: 'replayed', exchange }
 }

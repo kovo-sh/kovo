@@ -548,10 +548,17 @@ describe('anti_abuse_parity prove route -> host settlement -> untouched kernel',
     }
 
     test('a 2xx template burst hands its first guess and the control to the drive; a failed pre-flight is inconclusive', async () => {
-      for (const hops of [[formGuess(0), formControl], [...BURST.map((_, i) => formGuess(i)), formControl]]) {
+      for (const hops of [
+        [formGuess(0), formControl],
+        [...BURST.map((_, i) => formGuess(i)), formControl],
+      ]) {
         const { result, drives, exchanges, calls } = await settleWithReplay(hops, {}, [])
         assert.equal(result.confirmed, false)
-        assert.equal(result.reasonCode, 'anti_abuse_preflight_readback_failed', JSON.stringify(result))
+        assert.equal(
+          result.reasonCode,
+          'anti_abuse_preflight_readback_failed',
+          JSON.stringify(result),
+        )
         assert.equal(drives.length, 1)
         assert.equal(drives[0]!.guess.exchangeId, exchanges[0]!.exchangeId)
         assert.equal(drives[0]!.control.exchangeId, exchanges[exchanges.length - 1]!.exchangeId)

@@ -70,10 +70,9 @@ export type FormLoginDrive = (
   input: Omit<FormLoginDriveInput, 'core' | 'state'>,
 ) => Promise<FormLoginDriveResult>
 /** Kernel rejections of the script's `2xx` burst that the host form-login drive resolves (module doc). */
-const FORM_LOGIN_DRIVE_ON: ReadonlySet<string | null> = new Set([
-  'anti_abuse_non_auth_failure_in_burst',
-  'anti_abuse_insufficient_invalid_burst',
-])
+const formLoginDriveResolves = (rejectedBy: string | null): boolean =>
+  rejectedBy === 'anti_abuse_non_auth_failure_in_burst' ||
+  rejectedBy === 'anti_abuse_insufficient_invalid_burst'
 
 interface ArmPlacement {
   readonly sent: number
@@ -258,7 +257,7 @@ export async function settleAntiAbuseParity(
   const formBurst = burst.every(b => b.status !== null && b.status >= 200 && b.status < 300)
   if (
     !verdict.confirmed &&
-    FORM_LOGIN_DRIVE_ON.has(verdict.rejectedBy) &&
+    formLoginDriveResolves(verdict.rejectedBy) &&
     formBurst &&
     tokenReadback === null &&
     custody.kind === 'observed'
@@ -266,8 +265,16 @@ export async function settleAntiAbuseParity(
     const byId = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
     const [guessSrc, controlSrc] = [byId(burstIds[0]), byId(controlIds[0])]
     if (!guessSrc || !controlSrc)
-      return reject('anti_abuse_arm_not_recorded', 'The burst template arms are not round exchanges.')
-    const driven = await drive({ factLog, custody: custody.facts, control: controlSrc, guess: guessSrc })
+      return reject(
+        'anti_abuse_arm_not_recorded',
+        'The burst template arms are not round exchanges.',
+      )
+    const driven = await drive({
+      factLog,
+      custody: custody.facts,
+      control: controlSrc,
+      guess: guessSrc,
+    })
     switch (driven.kind) {
       case 'driven':
         break

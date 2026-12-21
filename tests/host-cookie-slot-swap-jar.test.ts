@@ -119,7 +119,9 @@ function harness(personas?: Grant['personas']) {
     return {
       wire: wire.at(-1) ?? '',
       captured: raw !== null && 'requestCookie' in raw ? raw.requestCookie : 'absent',
-      projected: Object.entries(res.reqHeaders ?? {}).find(([k]) => k.toLowerCase() === 'cookie')?.[1],
+      projected: Object.entries(res.reqHeaders ?? {}).find(
+        ([k]) => k.toLowerCase() === 'cookie',
+      )?.[1],
     }
   }
   return { send, sendRaw, wire, close: () => broker.closeTransport() }
@@ -270,15 +272,25 @@ describe('DJ-AFL S3b scoped raw Cookie custody', () => {
     try {
       await h.send('/set/sid/real-0001', { session: DRIVE })
       const opted = await h.sendRaw('/me', { session: DRIVE, rawCookieCustody: true })
-      assert.deepEqual(opted, { wire: 'sid=real-0001', captured: 'sid=real-0001', projected: '[redacted]' })
+      assert.deepEqual(opted, {
+        wire: 'sid=real-0001',
+        captured: 'sid=real-0001',
+        projected: '[redacted]',
+      })
       // No opt-in (every script hop): nothing captured.
       assert.equal((await h.sendRaw('/me', { session: DRIVE })).captured, 'absent')
       // A round jar that is not a host-ephemeral drive jar: nothing captured, even when opted in.
       await seededSource(h.send)
-      assert.equal((await h.sendRaw('/me', { session: SOURCE, rawCookieCustody: true })).captured, 'absent')
+      assert.equal(
+        (await h.sendRaw('/me', { session: SOURCE, rawCookieCustody: true })).captured,
+        'absent',
+      )
       // An opted-in hop that sends no Cookie records that fact as `null`.
       const empty = roundSessionBrokerHandle(roundEphemeralJarSessionKey('r1:afl-drive', 'unarmed'))
-      assert.equal((await h.sendRaw('/me', { session: empty, rawCookieCustody: true })).captured, null)
+      assert.equal(
+        (await h.sendRaw('/me', { session: empty, rawCookieCustody: true })).captured,
+        null,
+      )
     } finally {
       h.close()
     }
@@ -294,7 +306,11 @@ describe('DJ-AFL S3b scoped raw Cookie custody', () => {
         hostCookieSlotSwap: { name: 'sid', value: 'fake-7392' },
         rawCookieCustody: true,
       })
-      assert.deepEqual(swapped, { wire: 'sid=fake-7392', captured: 'sid=fake-7392', projected: '[redacted]' })
+      assert.deepEqual(swapped, {
+        wire: 'sid=fake-7392',
+        captured: 'sid=fake-7392',
+        projected: '[redacted]',
+      })
       await seededSource(h.send)
       const other = await h.sendRaw('/me', { ...swapOn('sid', 'fake-1'), rawCookieCustody: true })
       assert.equal(other.captured, 'absent')
@@ -317,7 +333,11 @@ describe('DJ-AFL S3b scoped raw Cookie custody', () => {
     }
     const h = harness(new Map([['owner_a', owner]]))
     try {
-      const sent = await h.sendRaw('/me', { session: DRIVE, persona: 'owner_a', rawCookieCustody: true })
+      const sent = await h.sendRaw('/me', {
+        session: DRIVE,
+        persona: 'owner_a',
+        rawCookieCustody: true,
+      })
       assert.match(sent.wire, /vault-owner-a-5f20/)
       assert.equal(sent.captured, 'absent')
     } finally {
@@ -335,7 +355,9 @@ describe('DJ-AFL S3b scoped raw Cookie custody', () => {
     })
     assert.deepEqual(factRequestHeadersWithRawCookie(base, null, true), { accept: 'text/html' })
     assert.deepEqual(hostCookieCustodyBrokerFields(undefined), {})
-    assert.deepEqual(hostCookieCustodyBrokerFields({ kind: 'raw_cookie' }), { rawCookieCustody: true })
+    assert.deepEqual(hostCookieCustodyBrokerFields({ kind: 'raw_cookie' }), {
+      rawCookieCustody: true,
+    })
     const source = roundEphemeralJarSessionKey('r1:afl-drive', 'closure')
     assert.deepEqual(
       hostCookieCustodyBrokerFields({

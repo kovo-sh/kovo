@@ -23,6 +23,7 @@ import { cookieHeaderPairs } from '../../boundary/custody/vault-secret-needles.t
 import { roundEphemeralJarSessionKey } from '../../broker-session-isolation.ts'
 import type { ObservedAuthCustodyFacts } from '../../core/http/auth-custody-facts.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { tokenShapeAlphabet } from '../../kernel/support/anti-abuse-readback-control.ts'
 import {
@@ -83,7 +84,8 @@ export async function driveFormLoginAntiAbuseRound(
   params: FormLoginDriveInput,
 ): Promise<FormLoginDriveResult> {
   const { core, state, factLog, control } = params
-  const count = (name: string) => core.onCounter?.(`coding_prove.anti_abuse.form_login_drive.${name}`)
+  const count = (name: string) =>
+    core.onCounter?.(`coding_prove.anti_abuse.form_login_drive.${name}`)
   const slot = credentialSlotOf(control, params.guess)
   if (typeof slot === 'string') return { kind: 'slot_unbound', reason: slot }
   const guesses = shapeAlikeGuesses(slot.value)
@@ -93,7 +95,10 @@ export async function driveFormLoginAntiAbuseRound(
   const jarB = roundEphemeralJarSessionKey(state.session, 'unarmed')
   const send = (req: ProveHttpRequest, hop: HostJarHop) =>
     dispatchOnHostJar(core, state, control.actorPersona, req, hop)
-  const onJar = (sessionKey: string): HostJarHop => ({ sessionKey, cookieCustody: { kind: 'none' } })
+  const onJar = (sessionKey: string): HostJarHop => ({
+    sessionKey,
+    cookieCustody: { kind: 'none' },
+  })
   const verbatim = replayRequestOf(control, [])
   const fail = (reason: string): FormLoginDriveResult => {
     count(`preflight_failed.${reason}`)
@@ -112,13 +117,22 @@ export async function driveFormLoginAntiAbuseRound(
   )
   if (!isOk(readback.status)) return fail('readback_not_ok')
   const sentCookie = factLog.getExchange(readback.exchangeId)?.requestHeaders
-  const carried = new Set(cookieHeaderPairs(headerCI(sentCookie, 'cookie'), false).map(p => p.trim()))
+  const carried = new Set(
+    cookieHeaderPairs(headerCI(sentCookie, 'cookie'), false).map(p => p.trim()),
+  )
   const bracketArmIds: string[] = [readback.exchangeId]
   let bracket: { readonly negativeControl: string; readonly livenessReplay: string } | null = null
   for (const carrier of minted) {
     if (!carried.has(`${carrier.name}=${carrier.value}`)) continue
-    const ids = await sendCookieAblatedReadbackBracket({ core, state, readback, carrier, carrierJar: jarA })
-    for (const id of [ids.negativeControl, ids.livenessReplay]) if (id !== null) bracketArmIds.push(id)
+    const ids = await sendCookieAblatedReadbackBracket({
+      core,
+      state,
+      readback,
+      carrier,
+      carrierJar: jarA,
+    })
+    for (const id of [ids.negativeControl, ids.livenessReplay])
+      if (id !== null) bracketArmIds.push(id)
     if (ids.negativeControl === null || ids.livenessReplay === null) continue
     const refused = statusOf(state, ids.negativeControl)
     if ((refused === 401 || refused === 403) && isOk(statusOf(state, ids.livenessReplay))) {
@@ -154,7 +168,10 @@ export async function driveFormLoginAntiAbuseRound(
  * Wait until the host ms clock is past every landing on `origin` so far: the pre-control's window then starts strictly
  * after the script's own arms (an inclusive same-millisecond touch would read as traffic inside the drive interval).
  */
-async function clockPastLandings(factLog: FormLoginDriveInput['factLog'], origin: string): Promise<void> {
+async function clockPastLandings(
+  factLog: FormLoginDriveInput['factLog'],
+  origin: string,
+): Promise<void> {
   let landed = -Infinity
   for (const f of factLog.orderedExchanges()) {
     const w = f.origin === origin ? factLog.getExchangeTiming(f.exchangeId) : undefined
@@ -172,10 +189,14 @@ const statusOf = (state: RoundState, id: string): number | undefined =>
  * The pre-control's single same-origin redirect target as an absolute URL (`null`: not a `3xx`, no single `Location`,
  * another origin, or a verified login target / public route, which never proves a session).
  */
-function readbackTargetOf(pre: RecordedProveExchange, custody: ObservedAuthCustodyFacts): string | null {
+function readbackTargetOf(
+  pre: RecordedProveExchange,
+  custody: ObservedAuthCustodyFacts,
+): string | null {
   if (pre.status < 300 || pre.status >= 400) return null
   const location = headerCI(pre.responseHeaders, 'location')
-  if (location === '' || location.includes(',') || !URL.canParse(location, pre.rawRequestUrl)) return null
+  if (location === '' || location.includes(',') || !URL.canParse(location, pre.rawRequestUrl))
+    return null
   const url = new URL(location, pre.rawRequestUrl)
   const route = { origin: url.origin, path: url.pathname }
   const same = (r: { readonly origin: string; readonly path: string }) =>
@@ -192,7 +213,9 @@ function mintedCookiesOf(
 ): readonly { readonly name: string; readonly value: string }[] {
   const fact = factLog.getExchange(id)
   const names = new Set(
-    (fact?.wireAuthCustody?.setCookieTransitions ?? []).flatMap(t => (t.kind === 'minted' ? [t.name] : [])),
+    (fact?.wireAuthCustody?.setCookieTransitions ?? []).flatMap(t =>
+      t.kind === 'minted' ? [t.name] : [],
+    ),
   )
   const pairs = cookieHeaderPairs(headerCI(fact?.responseHeaders, 'set-cookie'), true).map(p => {
     const eq = p.indexOf('=')
@@ -226,10 +249,14 @@ function formSlot(body: string, other: string): CredentialSlot | string {
   const a = [...new URLSearchParams(body)]
   const b = [...new URLSearchParams(other)]
   const keys = a.map(([k]) => k)
-  if (new Set(keys).size !== keys.length || JSON.stringify(keys) !== JSON.stringify(b.map(([k]) => k)))
+  if (
+    new Set(keys).size !== keys.length ||
+    JSON.stringify(keys) !== JSON.stringify(b.map(([k]) => k))
+  )
     return 'the guess and control forms differ in their fields'
   const differing = a.filter(([k, v], i) => b[i]![0] === k && b[i]![1] !== v)
-  if (differing.length !== 1) return 'the guess and control forms differ in more or fewer than one field'
+  if (differing.length !== 1)
+    return 'the guess and control forms differ in more or fewer than one field'
   const [key, value] = differing[0]!
   const segments = body.split('&')
   const at = segments.findIndex(s => new URLSearchParams(s).keys().next().value === key)
@@ -238,31 +265,27 @@ function formSlot(body: string, other: string): CredentialSlot | string {
   const rawKey = eq < 0 ? segments[at]! : segments[at]!.slice(0, eq)
   return {
     value,
-    with: v =>
-      segments
-        .map((s, i) => (i === at ? `${rawKey}=${new URLSearchParams([['', v]]).toString().slice(1)}` : s))
-        .join('&'),
+    with: v => segments.map((s, i) => (i === at ? rawKey + '=' + encodeURIComponent(v) : s)).join('&'),
   }
 }
 
 function jsonSlot(body: string, other: string): CredentialSlot | string {
-  const parse = (text: string): Record<string, unknown> | null => {
-    try {
-      const doc: unknown = JSON.parse(text)
-      return doc !== null && typeof doc === 'object' && !Array.isArray(doc)
-        ? (doc as Record<string, unknown>)
-        : null
-    } catch (err) {
-      if (err instanceof SyntaxError) return null
-      throw err
-    }
+  /** A flat JSON object with no repeated key (lossless wire decode), else `null`. */
+  const flat = (text: string): Readonly<Record<string, unknown>> | null => {
+    const wire = parseWireJsonText(text)
+    if (wire.kind !== 'unique') return null
+    const doc = wire.value
+    if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) return null
+    const fields = doc as Readonly<Record<string, unknown>>
+    return Object.values(fields).every(v => v === null || typeof v !== 'object') ? fields : null
   }
-  const a = parse(body)
-  const b = parse(other)
-  if (a === null || b === null) return 'the guess or control body is not a JSON object'
-  if (JSON.stringify(Object.keys(a)) !== JSON.stringify(Object.keys(b)))
+  const a = flat(body)
+  const b = flat(other)
+  if (a === null || b === null) return 'the guess or control body is not one flat JSON object'
+  const keys = Object.keys(a)
+  if (keys.length !== Object.keys(b).length || keys.some((k, i) => Object.keys(b)[i] !== k))
     return 'the guess and control objects differ in their keys'
-  const differing = Object.keys(a).filter(k => JSON.stringify(a[k]) !== JSON.stringify(b[k]))
+  const differing = keys.filter(k => !Object.is(a[k], b[k]))
   const value = differing.length === 1 ? a[differing[0]!] : undefined
   if (typeof value !== 'string') return 'the guess and control differ in other than one string field'
   const literal = JSON.stringify(value)

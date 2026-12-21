@@ -79,7 +79,9 @@ function formLoginApp(twin: Twin) {
     const url = new URL(req.url ?? '/', 'http://loopback')
     if (req.method === 'GET' && url.pathname === '/login') {
       const token = randomBytes(16).toString('hex') // rotates on every render of the form
-      return html(res, page(token, ''), { 'set-cookie': `af=${token}; Path=/; HttpOnly; SameSite=Lax` })
+      return html(res, page(token, ''), {
+        'set-cookie': `af=${token}; Path=/; HttpOnly; SameSite=Lax`,
+      })
     }
     if (req.method === 'POST' && url.pathname === '/login') {
       stats.loginPosts += 1
@@ -132,8 +134,12 @@ function liveProveCore(origin: string) {
     personas: new Map(),
   }
   const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new RequestBroker({ rejectUnauthorized: false, storage: { event: () => {} } as never })
+  const bump = (name: string, delta = 1) =>
+    void counters.set(name, (counters.get(name) ?? 0) + delta)
+  const broker = new RequestBroker({
+    rejectUnauthorized: false,
+    storage: { event: () => {} } as never,
+  })
   const factLog = new HostFactLog({
     authCustodyFacts: freezeObservedAuthCustodyFacts({
       verifiedLoginTargets: [{ origin, method: 'POST', path: '/login' }],
@@ -268,7 +274,8 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
   })
 
   it('vulnerable twin: the host drive confirms through the unmodified kernel on the ablation-proven sid carrier', async () => {
-    const { result, hostLoginPosts, factLog, state, recorded, counters } = await settleTwin('vulnerable')
+    const { result, hostLoginPosts, factLog, state, recorded, counters } =
+      await settleTwin('vulnerable')
     assert.equal(result.confirmed, true, JSON.stringify(result))
     const evidence = result.receipt?.['evidence'] as Record<string, unknown>
     assert.equal(evidence['wireProvenSessionCarrier'], 'sid')
@@ -278,17 +285,17 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     assert.equal(counters.get('coding_prove.anti_abuse.form_login_drive.driven'), 1)
 
     // Raw `Cookie` custody: exactly the host readback bracket's fact planes carry a session cookie.
-    const factCookies = factLog
-      .orderedExchanges()
-      .flatMap(f =>
-        Object.entries(f.requestHeaders)
-          .filter(([k]) => k.toLowerCase() === 'cookie')
-          .map(([, v]) => ({ path: f.pathAndQuery, v })),
-      )
+    const factCookies = factLog.orderedExchanges().flatMap(f =>
+      Object.entries(f.requestHeaders)
+        .filter(([k]) => k.toLowerCase() === 'cookie')
+        .map(([, v]) => ({ path: f.pathAndQuery, v })),
+    )
     assert.equal(factCookies.length, 3, JSON.stringify(factCookies))
     assert.ok(factCookies.every(c => c.path === '/account' && /^sid=[0-9a-f]{32}$/.test(c.v)))
     const rawSids = new Set(factCookies.map(c => c.v.slice('sid='.length)))
-    const scriptVisible = JSON.stringify(state.exchanges.map(e => [e.requestHeaders, e.rawRequestHeaders]))
+    const scriptVisible = JSON.stringify(
+      state.exchanges.map(e => [e.requestHeaders, e.rawRequestHeaders]),
+    )
     const persisted = JSON.stringify(recorded)
     for (const sid of rawSids) {
       // A session the server minted reaches only its own Set-Cookie answer; never a request plane outside the fact log.
@@ -308,9 +315,16 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     it(`${twin} clean twin: the pre-flight readback fails before any guess -> inconclusive (0 burst guesses)`, async () => {
       const { result, hostLoginPosts, counters } = await settleTwin(twin)
       assert.equal(result.confirmed, false)
-      assert.equal(result.reasonCode, 'anti_abuse_preflight_readback_failed', JSON.stringify(result))
+      assert.equal(
+        result.reasonCode,
+        'anti_abuse_preflight_readback_failed',
+        JSON.stringify(result),
+      )
       assert.equal(hostLoginPosts, 1, 'only the host pre-control reached POST /login')
-      assert.equal(counters.get('coding_prove.anti_abuse.form_login_drive.preflight_passed'), undefined)
+      assert.equal(
+        counters.get('coding_prove.anti_abuse.form_login_drive.preflight_passed'),
+        undefined,
+      )
     })
   }
 })
