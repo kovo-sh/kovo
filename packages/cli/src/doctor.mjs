@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { release } from 'node:os'
+import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import {
@@ -389,6 +390,49 @@ function stackFilesCheck(home, paths) {
 }
 
 /**
+ * `docker buildx version` through the client Kovo drives: lab boot refuses to build without it, so a missing or broken
+ * plugin fails here rather than only at the first lab boot.
+ * @param {{ code: number, stdout?: string, stderr?: string }} res
+ */
+function buildxCheck(res) {
+  const ok = res.code === 0
+  const detail = ok
+    ? firstLine(res.stdout)
+    : firstLine(res.stderr) || firstLine(res.stdout) || `docker buildx version exited ${res.code}`
+  return check('buildx', 'docker buildx (lab image builds)', true, ok ? PASS : FAIL, detail,
+    'For Kovo\'s own sandbox engine, run `kovo setup --json` to reinstall its buildx plugin; for a Docker engine you run ' +
+    'yourself, install its buildx plugin (https://docs.docker.com/build/install-buildx/).')
+}
+
+/**
+ * `kovo doctor --json` as the standard `kovo.agent/v1` envelope: the report is `data`, each failed required check's
+ * hint a remediation (with its exact command when the check has one).
+ * @param {{ now: () => number }} ctx @param {number} started
+ * @param {{ ok: boolean, dir: string, checks: any[], runtimeProfile: unknown }} report
+ */
+function doctorEnvelope(ctx, started, report) {
+  const failed = report.checks.filter(c => c.required && c.status === FAIL)
+  const status = report.ok ? 'ok' : 'error'
+  const message = report.ok
+    ? 'kovo doctor: all required checks passed.'
+    : `kovo doctor: required checks failed: ${failed.map(c => c.id).join(', ')}.`
+  return {
+    schemaVersion: AGENT_SCHEMA_VERSION,
+    command: 'doctor',
+    status,
+    exitCode: AGENT_EXIT_CODES[status],
+    data: { ...report, message },
+    warnings: [],
+    remediation: failed.map(c => ({
+      code: 'next_step',
+      message: `${c.title}: ${c.hint ?? c.detail}`,
+      command: c.remediation?.[0]?.command ?? null,
+    })),
+    telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: null },
+  }
+}
+
+/**
  * Docker probes over the same runtime `kovo up` / `kovo setup` use (system Docker, Kovo's rootless engine under
  * ~/.kovo/runtime, Colima or the kovo WSL distro). A runtime that cannot be resolved becomes a failed probe carrying
  * the runtime's own reason, never a spawn ENOENT for a `docker` that is not on PATH.
@@ -412,6 +456,7 @@ function runtimeProbes(ctx, config) {
 }
 
 export async function runDoctor(ctx, flags) {
+  const started = ctx.now()
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   const paths = stackPaths(home)
@@ -477,6 +522,9 @@ export async function runDoctor(ctx, flags) {
         cv.code === 0 ? `v${version}` : firstLine(cv.stderr) || 'docker compose unavailable',
         'Install the Docker Compose v2 plugin (https://docs.docker.com/compose/install/).')
     }),
+
+    // 3b. docker buildx through the same client lab boot drives (`lab-build.mjs` builds lab images only with buildx)
+    timed(ctx, async () => buildxCheck(await probes.docker(['buildx', 'version']))),
 
     // 4. Materialized stack files (compose + seccomp)
     timed(ctx, async () => stackFilesCheck(home, paths)),
@@ -545,7 +593,7 @@ export async function runDoctor(ctx, flags) {
   const runtimeProfile = await runtimeProfileP
   const ok = checks.every(c => !c.required || c.status !== FAIL)
   if (flags.json) {
-    ctx.out(JSON.stringify({ ok, dir: home, checks, runtimeProfile }, null, 2))
+    emitAgentEnvelope(doctorEnvelope(ctx, started, { ok, dir: home, checks, runtimeProfile }), { write: ctx.write })
   } else {
     ctx.out(table(checks.map(c => [c.status, c.title, c.detail]), ['STATUS', 'CHECK', 'DETAIL']))
     if (runtimeProfile.status === 'profiled') {

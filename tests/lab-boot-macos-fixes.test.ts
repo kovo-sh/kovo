@@ -300,7 +300,8 @@ test('kovo lab boot --json: the hint is data.message of a strict kovo.agent/v1 e
     setup: { labBoot: async () => result },
   })
   assert.equal(failed.envelope?.status, 'lab_boot_failed')
-  assert.equal(failed.data.message, hint)
+  // Every lab boot message names the folder it booted.
+  assert.equal(failed.data.message, `${hint} Lab folder: ${h.repo}.`)
   assert.ok(
     !('message' in (failed.envelope as object)),
     'message lives in data, never at the top level',
@@ -319,7 +320,7 @@ test('kovo lab boot --json: the hint is data.message of a strict kovo.agent/v1 e
     setup: { labBoot: async () => asks },
   })
   assert.equal(human.envelope?.status, 'needs_human')
-  assert.equal(human.data.message, asks.reason)
+  assert.equal(human.data.message, `${asks.reason} Lab folder: ${h.repo}.`)
   assert.equal(
     human.envelope!.remediation[0].command,
     `kovo lab boot --repo ${h.repo} --json --service web --port 3000`,

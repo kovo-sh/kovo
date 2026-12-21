@@ -466,8 +466,10 @@ test('kovo down keeps volumes unless --volumes; logs/status route to compose; mi
 
 // --- doctor ---------------------------------------------------------------------------------------
 
-function doctorDocker({ sockMount = false, proxyEnv = ['EXEC=0', 'CONTAINERS=1'], composeExec = '0', infoCode = 0 } = {}) {
+function doctorDocker({ sockMount = false, proxyEnv = ['EXEC=0', 'CONTAINERS=1'], composeExec = '0', infoCode = 0, buildxCode = 0 } = {}) {
   return mockDocker(sub => {
+    if (sub[0] === 'buildx' && sub[1] === 'version')
+      return buildxCode === 0 ? { code: 0, stdout: 'github.com/docker/buildx v0.39.1\n' } : { code: buildxCode, stderr: "docker: unknown command: docker buildx" }
     if (sub[0] === 'info') return infoCode === 0 ? { code: 0, stdout: '27.3.1\n' } : { code: infoCode, stderr: 'Cannot connect to the Docker daemon' }
     if (sub[0] === 'compose' && sub[1] === 'version') return { code: 0, stdout: 'v2.29.1\n' }
     if (sub[0] === 'ps' && sub[1] === '-q') return { code: 0, stdout: sub[2] === 'kovo' ? 'kovoid\n' : 'proxyid\n' }
@@ -507,10 +509,16 @@ test('kovo doctor: all checks PASS on the bundled topology (table + --json)', as
   const { runner } = doctorDocker()
   const json = await cli(['doctor', '--dir', home, '--json'], { runner, request: healthy, nodeVersion: '24.1.0' })
   assert.equal(json.code, 0, json.stdout)
-  const report = JSON.parse(json.stdout)
+  const envelope = JSON.parse(json.stdout)
+  assert.equal(envelope.schemaVersion, 'kovo.agent/v1')
+  assert.equal(envelope.command, 'doctor')
+  assert.equal(envelope.status, 'ok')
+  assert.equal(envelope.exitCode, 0)
+  assert.equal(envelope.data.message, 'kovo doctor: all required checks passed.')
+  const report = envelope.data
   assert.equal(report.ok, true)
   assert.deepEqual(report.checks.map((c: { id: string }) => c.id), [
-    'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'stack-files', 'health', 'isolation', 'worker-image', 'local-lab',
+    'node', 'docker', 'docker-api', 'apparmor-userns', 'compose', 'buildx', 'stack-files', 'health', 'isolation', 'worker-image', 'local-lab',
     'server-image',
   ])
   assert.ok(report.checks.every((c: { status: string }) => c.status === 'PASS'), JSON.stringify(report.checks))
@@ -525,8 +533,10 @@ test('kovo doctor FAILs on docker.sock in kovo, docker-proxy without EXEC=0, old
   stack.materializeStack(home)
   const run = async (docker: ReturnType<typeof doctorDocker>, extra: Record<string, unknown> = {}) => {
     const r = await cli(['doctor', '--dir', home, '--json'], { runner: docker.runner, request: healthy, nodeVersion: '24.1.0', ...extra })
-    const report = JSON.parse(r.stdout)
-    return { code: r.code, byId: Object.fromEntries(report.checks.map((c: { id: string }) => [c.id, c])) as Record<string, any> }
+    const envelope = JSON.parse(r.stdout)
+    assert.equal(envelope.exitCode, r.code)
+    const report = envelope.data
+    return { code: r.code, envelope, byId: Object.fromEntries(report.checks.map((c: { id: string }) => [c.id, c])) as Record<string, any> }
   }
 
   const sock = await run(doctorDocker({ sockMount: true }))
@@ -556,6 +566,14 @@ test('kovo doctor FAILs on docker.sock in kovo, docker-proxy without EXEC=0, old
   assert.equal(noDaemon.code, 1)
   assert.equal(noDaemon.byId.docker.status, 'FAIL')
   assert.equal(noDaemon.byId.isolation.status, 'WARN', 'isolation is skipped (not falsely passed) without Docker')
+
+  // A missing or broken buildx plugin fails doctor, so lab boot's "run `kovo setup --json`" advice has a check behind it.
+  const noBuildx = await run(doctorDocker({ buildxCode: 1 }))
+  assert.equal(noBuildx.code, 1)
+  assert.equal(noBuildx.byId.buildx.status, 'FAIL')
+  assert.equal(noBuildx.envelope.status, 'error')
+  assert.match(noBuildx.envelope.data.message, /required checks failed: buildx/)
+  assert.match(noBuildx.byId.buildx.hint, /kovo setup --json/)
 
   rmSync(join(home, 'docker', 'chromium-seccomp.json'))
   const noSeccomp = await run(doctorDocker())

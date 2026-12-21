@@ -16,9 +16,13 @@ import { selectedLinuxEngine } from './setup-state.mjs'
 import { resolveStackConfig } from './stack.mjs'
 
 /**
- * @typedef {{ kind: 'forwarded', port: number, url: string } | { kind: 'not_forwarded', port: number, reason: string }}
- *   HostPort one TCP port a lab service publishes inside the Kovo VM
- * @typedef {{ kind: 'ports', ports: HostPort[] } | { kind: 'failed', reason: string }} PublishResult
+ * @typedef {{ kind: 'forwarded', port: number, url: string } | { kind: 'not_forwarded', port: number, reason: string }
+ *   | { kind: 'published', port: number, url: string }}
+ *   HostPort one TCP port a lab service publishes: `forwarded` / `not_forwarded` inside the Kovo VM (forwarded from host
+ *   127.0.0.1), `published` by a native engine straight onto this computer (rootless Docker, Colima)
+ * @typedef {{ kind: 'ports', ports: HostPort[] } | { kind: 'not_applicable', reason: string }
+ *   | { kind: 'failed', reason: string }} PublishResult `not_applicable`: Kovo does not map the engine's port binds to
+ *   this computer (Windows, where the engine runs in a WSL2 VM)
  * @typedef {(args: string[], options?: { input?: Buffer }) => Promise<{ code: number, stdout: string, stderr: string }>}
  *   Docker
  */
@@ -83,29 +87,13 @@ export async function mirrorRepo(ctx, docker, { repo, image, uid, gid }) {
  * @returns {Promise<PublishResult>}
  */
 export async function publishPorts(docker, project, forward, relayImage) {
-  const ps = await docker(['ps', '-q', '--filter', `label=com.docker.compose.project=${project}`])
-  if (ps.code !== 0) return failed('Listing the lab containers', ps)
-  const ids = ps.stdout.split('\n').map(line => line.trim()).filter(Boolean)
   const cleared = await clearRelays(docker, project)
   if (cleared !== null) return cleared
-  if (ids.length === 0) return { kind: 'ports', ports: [] }
-  const inspected = await docker(['inspect', ...ids])
-  if (inspected.code !== 0) return failed('Inspecting the lab containers', inspected)
-  /** @type {Map<number, Set<string>>} guest port -> the guest addresses it is bound to */
-  const ports = new Map()
-  for (const container of JSON.parse(inspected.stdout)) {
-    for (const [spec, bindings] of Object.entries(container?.NetworkSettings?.Ports ?? {})) {
-      if (!spec.endsWith('/tcp') || !Array.isArray(bindings)) continue
-      for (const binding of bindings) {
-        const port = Number(binding?.HostPort)
-        if (!Number.isInteger(port) || port < 1) continue
-        ports.set(port, (ports.get(port) ?? new Set()).add(String(binding?.HostIp ?? '')))
-      }
-    }
-  }
+  const ports = await boundPorts(docker, project)
+  if (ports.kind === 'failed') return ports
   /** @type {HostPort[]} */
   const out = []
-  for (const [port, binds] of [...ports].sort((a, b) => a[0] - b[0])) {
+  for (const [port, binds] of ports.ports) {
     const reachable = [...binds].some(bind => REACHABLE_BINDS.has(bind))
     if (!reachable && !binds.has(GUEST_LOOPBACK)) {
       const where = [...binds].join(', ')
@@ -127,6 +115,54 @@ export async function publishPorts(docker, project, forward, relayImage) {
     )
   }
   return { kind: 'ports', ports: out }
+}
+
+/**
+ * TCP ports the lab project's containers publish on their engine host (`docker inspect` port bindings), sorted, each
+ * with the host addresses it is bound to.
+ * @param {Docker} docker @param {string} project lab compose project
+ * @returns {Promise<{ kind: 'bound', ports: [number, Set<string>][] } | { kind: 'failed', reason: string }>}
+ */
+async function boundPorts(docker, project) {
+  const ps = await docker(['ps', '-q', '--filter', `label=com.docker.compose.project=${project}`])
+  if (ps.code !== 0) return failed('Listing the lab containers', ps)
+  const ids = ps.stdout.split('\n').map(line => line.trim()).filter(Boolean)
+  if (ids.length === 0) return { kind: 'bound', ports: [] }
+  const inspected = await docker(['inspect', ...ids])
+  if (inspected.code !== 0) return failed('Inspecting the lab containers', inspected)
+  /** @type {Map<number, Set<string>>} port -> the host addresses it is bound to */
+  const ports = new Map()
+  for (const container of JSON.parse(inspected.stdout)) {
+    for (const [spec, bindings] of Object.entries(container?.NetworkSettings?.Ports ?? {})) {
+      if (!spec.endsWith('/tcp') || !Array.isArray(bindings)) continue
+      for (const binding of bindings) {
+        const port = Number(binding?.HostPort)
+        if (!Number.isInteger(port) || port < 1) continue
+        ports.set(port, (ports.get(port) ?? new Set()).add(String(binding?.HostIp ?? '')))
+      }
+    }
+  }
+  return { kind: 'bound', ports: [...ports].sort((a, b) => a[0] - b[0]) }
+}
+
+/**
+ * The ports a native engine (system or rootless Docker on Linux, Colima on macOS) publishes for the lab: the engine
+ * binds them on this computer, so each loopback or wildcard bind opens at `http://127.0.0.1:<port>` (Colima forwards
+ * its guest's loopback and wildcard binds to host 127.0.0.1). A bind to another address is reported at that address.
+ * @param {Docker} docker @param {string} project lab compose project @returns {Promise<PublishResult>}
+ */
+export async function nativePublishedPorts(docker, project) {
+  const ports = await boundPorts(docker, project)
+  if (ports.kind === 'failed') return ports
+  return {
+    kind: 'ports',
+    ports: ports.ports.map(([port, binds]) => {
+      const reachable = [...binds].some(bind => REACHABLE_BINDS.has(bind) || bind === GUEST_LOOPBACK)
+      const other = [...binds][0] ?? ''
+      const host = reachable ? GUEST_LOOPBACK : other.includes(':') ? `[${other}]` : other
+      return { kind: /** @type {const} */ ('published'), port, url: `http://${host}:${port}` }
+    }),
+  }
 }
 
 /** Remove the relays an earlier publish of `project` started. @returns {Promise<PublishResult | null>} null when cleared */
@@ -166,9 +202,15 @@ export const labVmDeps = {
     const image = resolveStackConfig(ctx, home).kovoImage
     return mirrorRepo(ctx, engine.docker, { repo, image, uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 })
   },
-  /** Forward the lab's published ports when Kovo runs on its VM; nothing to do on a native engine. @returns {Promise<PublishResult>} */
+  /**
+   * Forward the lab's published ports when Kovo runs on its VM; report the ones a native engine publishes on this
+   * computer as they are. On Windows the engine runs in a WSL2 VM whose port binds Kovo does not map to this
+   * computer's loopback, so it reports `not_applicable` rather than a port list. @returns {Promise<PublishResult>}
+   */
   publishLabPorts: async (ctx, home, repo) => {
-    if (!onKovoVm(ctx)) return { kind: 'ports', ports: [] }
+    if (ctx.platform === 'win32')
+      return { kind: 'not_applicable', reason: 'On Windows the lab runs in a WSL2 VM: Kovo reaches it on the lab network.' }
+    if (!onKovoVm(ctx)) return nativePublishedPorts(labEngine(ctx, home).docker, labProjectName(repo))
     const runtime = await runtimeFor(ctx, false).ensureRunning()
     if (runtime.kind !== 'ready' || !('publish' in runtime)) return { kind: 'failed', reason: 'The Kovo VM is not running.' }
     const relayImage = resolveStackConfig(ctx, home).kovoImage

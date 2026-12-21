@@ -82,7 +82,10 @@ async function doctor(t: TestContext, env: Record<string, string>, runner = dock
     },
     stderr: () => {},
   })
-  const report = JSON.parse(stdout)
+  const envelope = JSON.parse(stdout)
+  assert.equal(envelope.schemaVersion, 'kovo.agent/v1')
+  assert.equal(code, envelope.exitCode)
+  const report = envelope.data
   assert.equal(code, report.ok ? 0 : 1)
   return report
 }
@@ -148,7 +151,7 @@ esac
     },
   )
   const { code, stdout } = await run
-  const report = JSON.parse(stdout)
+  const report = JSON.parse(stdout).data
   assert.equal(code, report.ok ? 0 : 1)
   const { runtimeProfile } = report
   assert.equal(runtimeProfile.status, 'profiled')
@@ -246,6 +249,7 @@ test('kovo doctor overlaps Docker probes and keeps the report order and duration
       'docker-api',
       'apparmor-userns',
       'compose',
+      'buildx',
       'stack-files',
       'health',
       'isolation',

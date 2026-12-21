@@ -25,7 +25,8 @@ a raw URL to fetch at that moment.
   credits page, admin command), write it out in full in your own reply.
 - Kovo owns setup progress, not you. It saves progress in `~/.kovo/setup-state.json`. Never edit that file.
 - Pass `--json`. Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr.
-- Branch on the envelope `status` (or the exit code; they always agree). `message` carries the situational steps.
+- Branch on the envelope `status` (or the exit code; they always agree). `data.message` carries the situational steps
+  (the envelope has no top-level `message`).
 - When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written, except a line Kovo says the
   user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
 - Never put secrets on argv, and never ask the user to paste a key, password or token into the chat.
@@ -77,7 +78,7 @@ kovo setup --json
 
 Setup is a resumable step machine: `preflight` → `runtime` → `start` → `model_key` → `app` → `lab_boot` → `ready`.
 Each run moves as far as it can, then stops with one status. Read it, act, and run `kovo setup --json` again until the
-status is `ok` and `data.complete` is `true`. `message` says why setup stopped, `remediation` lists the fixes, and
+status is `ok` and `data.complete` is `true`. `data.message` says why setup stopped, `remediation` lists the fixes, and
 `data.next` names the step and its `command`. A `kovo setup --json --resume` command is the same as
 `kovo setup --json`; run it as written.
 
@@ -88,15 +89,15 @@ status is `ok` and `data.complete` is `true`. `message` says why setup stopped, 
 | `4`  | `env_missing`     | Run `remediation[].command`. Re-run `kovo setup`.                                         |
 | `5`  | `lab_boot_failed` | Fix the lab file (step 4). Re-run `kovo lab boot --json`, then `kovo setup --json`.       |
 | `8`  | `usage`           | You typed the command wrong. Fix it and re-run.                                           |
-| `1`  | `error`           | Show the user `message` and `remediation`. Re-run once. If it fails again, stop.          |
+| `1`  | `error`           | Show the user `data.message` and `remediation`. Re-run once. If it fails again, stop.     |
 
 **Work in progress.** Long work (the Windows sandbox, starting Kovo, booting the lab) runs in the background: the call
-returns `ok` with `data.job.kind` = `running`, `data.complete` = `false` and the progress in `message`. This is not
+returns `ok` with `data.job.kind` = `running`, `data.complete` = `false` and the progress in `data.message`. This is not
 `needs_human`: do not ask the user anything. Wait about 30 seconds and run the same command again. On Windows, when
 the progress says "Windows is installing updates first; this can take a while", tell the user once, in plain words,
 that this can take 20 minutes or more and nothing is stuck; do not repeat it on every check.
 
-**`needs_human`: what to tell the user.** Say one short sentence; do not explain internals. Use `message` for any
+**`needs_human`: what to tell the user.** Say one short sentence; do not explain internals. Use `data.message` for any
 case not listed here.
 
 - **Admin dialog (Windows).** "Windows will ask for admin permission once, to turn on WSL. Please click Yes within
@@ -106,8 +107,9 @@ case not listed here.
   and run `kovo setup --json` again until the sign-in is approved; you do not need to ask the user to tell you. If a
   later run returns a fresh `data.signInUrl`, write that new link out in full again.
 - **Remote session (`data.remote` is `true`).** The user creates a key and runs one line in their own terminal: relay
-  `message` and `remediation[0].command` in full. Never run `--key-prompt` yourself, never ask the user to paste the
-  key into the chat, and never pipe a key the user pasted. Details: troubleshooting page, "remote machine".
+  `data.message` and `remediation[0].command` in full. Never run `--key-prompt` yourself, never ask the user to paste
+  the key into the chat, and never pipe a key the user pasted. Details: "Setting up on a remote machine (SSH)" in
+  https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
 - **Low credit (`model_credit_low` warning).** Setup goes on; only a scan needs credit. Tell the user the warning text
   and its link (`data.modelCredit.url`).
 - **The user wants to add the key later.** Run `kovo setup --json --skip-model-key`.
@@ -161,16 +163,16 @@ kovo lab boot --json
 
 - `ok` with `data.job.kind` = `running`: the boot is still going. Wait about 30 seconds and run it again. Do not edit
   the lab file while a boot is running.
-- `lab_boot_failed`: read `data.stage`, `data.fixBy`, `message` and `data.logs`. If `data.fixBy` is `compose_file`,
-  fix the lab file and boot again; if it is `kovo` or `sandbox_memory`, follow `message` and `remediation`. The
+- `lab_boot_failed`: read `data.stage`, `data.fixBy`, `data.message` and `data.logs`. If `data.fixBy` is `compose_file`,
+  fix the lab file and boot again; if it is `kovo` or `sandbox_memory`, follow `data.message` and `remediation`. The
   lab-file page ("When the boot fails") explains each case.
 - `needs_human` with `data.candidates`: several services publish ports. Pick the app's one and run that
   `remediation[].command` (`kovo lab boot --json --service <name> --port <n>`). Ask the user only if you cannot tell.
 - `needs_human` with `data.vendorQuestions`: relay each question to the user as written and wait. Never pick test
   mode for the user (external-services page, "Vendor choice").
 
-When it returns `ok` without `data.job`, run `kovo setup --json` again. If the `ok` message asks you to offer the user
-a commit of `.kovo/` (Kovo asks only when the app is a git repo), ask, and never commit for them.
+When it returns `ok` without `data.job`, run `kovo setup --json` again. If the `ok` `data.message` asks you to offer the
+user a commit of `.kovo/` (Kovo asks only when the app is a git repo), ask, and never commit for them.
 
 ## Step 5: done, with the first scan in the chat
 
@@ -181,7 +183,10 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."
    Pass their answer as `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never
    with `--budget`). `data.budget` in the scan envelope reports it. A user who starts a later scan in the dashboard
-   can pick the matching `$10`, `$25` or `$50` budget chip.
+   can pick the matching `$10`, `$25` or `$50` budget chip. If an envelope's `warnings[]` holds
+   `model_credit_below_cap`, the user's OpenRouter balance is below that cap: the scan still starts and stops when
+   credit runs out. Tell the user its text in your reply (it names the credits link and the exact lower-cap command),
+   and let them choose: add credit, or run the scan with the lower cap.
 3. Set up the test accounts: **read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md
    Pick the accounts from the app's code, create them in the lab or ask for them, and check each with
    `kovo persona test <handle> --json`.
@@ -195,13 +200,14 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    push it or make it the finish line.
 
 **When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused`, `paused`, or `awaiting_approval` on a
-live app), relay `message` to the user word for word and wait for their own answer; never approve a step or raise a
+live app), relay `data.message` to the user word for word and wait for their own answer; never approve a step or raise a
 budget on your own. Then run the matching `remediation[].command`. `kovo runs inspect <run-id> --json` shows the run.
 
 **If the user asks for the dashboard.** Setup never opens the dashboard. Only when the user asks, you
-run `kovo login --json` and give them the one-time sign-in link in its `message` (it expires in minutes; run it again
-for a fresh one). Never say the dashboard is open, and never give the bare dashboard URL alone. In a remote session
-(`data.remote` is `true`), first relay the port-forward steps in the troubleshooting page, "dashboard".
+run `kovo login --json` and give them the one-time sign-in link in its `data.message` (it expires in minutes; run it
+again for a fresh one). Never say the dashboard is open, and never give the bare dashboard URL alone. In a remote
+session (`data.remote` is `true`), first relay the port-forward steps in "The dashboard in a remote (SSH) session" in
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/troubleshooting.md.
 
 ## Uninstall
 

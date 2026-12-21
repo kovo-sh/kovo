@@ -746,7 +746,10 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
           for (const line of entry.lines) ctx.err(`  ${entry.name}: ${line}`)
       return emit('lab_boot_failed', outcome.reason, data, outcome.remediation)
     }
-    const opened = result.hostPorts.kind === 'ports' ? result.hostPorts.ports.filter(p => p.kind === 'forwarded') : []
+    const opened =
+      result.hostPorts.kind === 'ports'
+        ? result.hostPorts.ports.flatMap(p => (p.kind === 'forwarded' || p.kind === 'published' ? [p] : []))
+        : []
     const local = opened.length ? ` Open it on this computer at ${opened.map(p => p.url).join(', ')}.` : ''
     const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
     const routes = result.vendors.flatMap(v => v.routes)
