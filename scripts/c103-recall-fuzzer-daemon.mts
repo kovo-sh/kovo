@@ -406,11 +406,12 @@ function claimLock(lock: string): LockClaim {
     if (createLockFile(lock, text)) return { kind: 'held', text }
     const cur = readLockFile(lock)
     if (cur === null) continue
-    // Another host's holder cannot be judged from here: it stays busy (never take over a foreign lock).
+    // Fail closed: only a holder proven dead on this host is taken over. An unparseable record names no PID to
+    // probe and another host's holder cannot be judged from here, so both stay busy (never take over a foreign lock).
     const holder = parseOwnerRecord(cur.text)
-    const foreign = holder?.owner != null && holder.owner.host !== hostname()
-    if (foreign || (holder !== null && ownerAlive(holder.pid, holder.owner)))
-      return { kind: 'busy', holder: cur.text }
+    if (holder === null) return { kind: 'busy', holder: cur.text }
+    const foreign = holder.owner !== null && holder.owner.host !== hostname()
+    if (foreign || ownerAlive(holder.pid, holder.owner)) return { kind: 'busy', holder: cur.text }
     removeLockIf(lock, now => now.text === cur.text)
   }
 }
