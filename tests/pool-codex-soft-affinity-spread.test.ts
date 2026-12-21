@@ -133,7 +133,7 @@ describe('codex soft affinity spreads instead of starving the codexAttested node
   })
 })
 
-describe('drainer backfill gate counts this tick\'s unleased starting waves', () => {
+describe("drainer backfill gate counts this tick's unleased starting waves", () => {
   // Hermetic scheduler state for the in-process selectNode placements.
   const priorState = process.env.KOVO_STATE_DIR
   const state = mkdtempSync(join(tmpdir(), 'drainer-backfill-headroom-'))
@@ -172,7 +172,11 @@ describe('drainer backfill gate counts this tick\'s unleased starting waves', ()
     const reserved = Array.from({ length: starting }, () => REMOTE_DEMAND)
     const inflight = liveInflight({ nodes, snapshot: empty, reserved, now })
     const clusterHeadroom = clusterHeadroomRatio(nodes, inflight)
-    const decision = spareCapacityGate({ mergeQueueDepth: 0, maxMergeQueueDepth: 4, clusterHeadroom })
+    const decision = spareCapacityGate({
+      mergeQueueDepth: 0,
+      maxMergeQueueDepth: 4,
+      clusterHeadroom,
+    })
     return { inflight, clusterHeadroom, decision }
   }
 
@@ -198,7 +202,10 @@ describe('drainer backfill gate counts this tick\'s unleased starting waves', ()
     const [placed] = Object.keys(starting.inflight)
     assert.ok(placed)
     const lease = { node: placed, jobKind: REMOTE_DEMAND.jobKind, ...starting.inflight[placed] }
-    const snapshot = { ...empty, leases: [{ ...lease, startedAt: now }] } as unknown as LeaseSnapshot
+    const snapshot = {
+      ...empty,
+      leases: [{ ...lease, startedAt: now }],
+    } as unknown as LeaseSnapshot
     const leased = liveInflight({ nodes, snapshot, reserved: [], now })
     assert.equal(clusterHeadroomRatio(nodes, leased), starting.clusterHeadroom)
   })
