@@ -41,6 +41,7 @@ import {
 } from './lab-boot-diagnostics.mjs'
 import {
   checkLabNetworksSealed,
+  diagnoseBuildBlocks,
   egressOverride,
   egressViolations,
   mergeEgressReports,
@@ -505,24 +506,25 @@ async function bootLab(ctx, input, secrets, egress) {
   const gate =
     builds.length === 0 ? null : await startLabBuild(ctx, engine, { project, externalServices, net, deadline: gateDeadline })
   if (gate?.kind === 'failed') return failed('build', 'kovo', [], gate.reason)
+  let buildReport = /** @type {EgressReport | null} */ (null)
   try {
     for (const name of builds) {
       stage(`building ${name}`)
       const built = await lab(['build', ...(gate?.buildArgs ?? []), name])
       if (built.code !== 0) {
+        const services = [{ name, healthy: false, logTail: boundedLogTail(output(built)) }]
         const oom = await outOfMemory(`Building ${name}`, [output(built)], false)
-        if (oom.kind === 'out_of_memory')
-          return failed('build', oom.fixBy, [{ name, healthy: false, logTail: boundedLogTail(output(built)) }], oom.hint)
-        return failed(
-          'build',
-          'compose_file',
-          [{ name, healthy: false, logTail: boundedLogTail(output(built)) }],
-          `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.`,
-        )
+        if (oom.kind === 'out_of_memory') return failed('build', oom.fixBy, services, oom.hint)
+        // A registry host Kovo's build list misses is Kovo's to fix: read what the gate blocked first.
+        buildReport = gate === null ? null : await stopLabBuild(engine, gate)
+        const blocks = buildReport === null ? null : diagnoseBuildBlocks(buildReport, name)
+        if (blocks?.kind === 'registry_blocked') return failed('build', 'kovo', services, blocks.hint)
+        const hint = `Building ${name} failed. Fix ${shown} (or the Dockerfile it builds) using the log tail, then retry.`
+        return failed('build', 'compose_file', services, hint)
       }
     }
   } finally {
-    if (gate !== null) egress.reports.push(await stopLabBuild(engine, gate))
+    if (gate !== null) egress.reports.push(buildReport ?? (await stopLabBuild(engine, gate)))
   }
 
   stage('starting the lab')

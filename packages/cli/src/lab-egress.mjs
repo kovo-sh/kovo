@@ -18,10 +18,15 @@
 //   fakes    transparent mode: for a vendor the lab fakes (`lab-vendors.mjs`), the gate resolves the vendor's API host
 //            names to itself and sends their TLS (by SNI, or a proxy CONNECT to 443) to the Emulate sidecar's HTTPS
 //            front, which serves a lab-CA certificate for the name (`lab-ca.mjs`). App services trust the lab CA: it is
-//            mounted read-only (compose `configs`, copied into the container, so no host path has to be shared with the
-//            engine) and named by NODE_EXTRA_CA_CERTS, plus SSL_CERT_FILE / REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE on a
-//            bundle of public roots and the lab CA (those variables replace the system store, so listed real hosts keep
-//            working). The app keeps calling https://api.stripe.com; nothing of a faked host leaves the lab.
+//            mounted read-only at /etc/kovo and named by NODE_EXTRA_CA_CERTS, plus SSL_CERT_FILE / REQUESTS_CA_BUNDLE /
+//            CURL_CA_BUNDLE on a bundle of public roots and the lab CA (those variables replace the system store, so
+//            listed real hosts keep working). The app keeps calling https://api.stripe.com; nothing of a faked host
+//            leaves the lab.
+//            delivery: compose copies `configs` into a container through the engine API (no host path has to be shared
+//            with the engine, which a VM engine may not do), but refuses to copy into a `read_only: true` service. So a
+//            one-shot `kovo-trust` service (writable, no network) gets the configs and copies them into Kovo-owned named
+//            volumes, and each app service mounts its volume read-only at /etc/kovo once that service completed. Only an
+//            Emulate sidecar's own volume holds its leaf key.
 //
 // Kovo's own server and scan browser keep their normal name lookups and never trust the lab CA: only lab services get
 // the gate as `dns:` and the CA.
@@ -36,7 +41,11 @@ import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
  * @typedef {import('./lab-compose-policy.mjs').LabViolation} LabViolation
  * @typedef {import('./lab-repo-config.mjs').ExternalService} ExternalService
  * @typedef {'build' | 'runtime'} EgressPhase
- * @typedef {{ host: string, phase: EgressPhase, count: number }} BlockedHost
+ * @typedef {'proxy' | 'dns' | 'tls' | 'http'} GateEntrance how the blocked request reached the gate (`GateEntrance` in
+ *   `assets/lab-egress/gate.mjs`): a proxy request, a name lookup, TLS by SNI or plain HTTP by Host header
+ * @typedef {{ host: string, phase: EgressPhase, via: GateEntrance, count: number }} BlockedHost
+ * @typedef {{ kind: 'none' } | { kind: 'registry_blocked', hosts: string[], hint: string }} BuildBlockDiagnosis
+ *   `registry_blocked`: a failed build's gate blocked hosts of a registry Kovo allows, so Kovo's list misses them
  * @typedef {{ code: 'egress_log_unread', message: string }} EgressWarning the gate ran but Kovo could not read which
  *   hosts it blocked, so `blockedHosts` may be incomplete
  * @typedef {{ blockedHosts: BlockedHost[], warnings: EgressWarning[] }} EgressReport
@@ -62,9 +71,13 @@ const GATE_FORWARDS = Object.freeze({ tls: { port: 443, upstreamPort: 443 }, htt
  * variable naming that TLS file for the compatibility layer (`assets/emulate-compat/https-front.mjs`), and the port of
  * the layer's HTTPS front (a high port: the sidecar runs as a non-root user).
  */
-const LAB_CA_PATH = '/etc/kovo/lab-ca.pem'
-const LAB_CA_BUNDLE_PATH = '/etc/kovo/ca-bundle.pem'
-const FAKE_TLS_PATH = '/etc/kovo/fake-tls.json'
+const TRUST_DIR = '/etc/kovo'
+const CA_FILE = 'lab-ca.pem'
+const CA_BUNDLE_FILE = 'ca-bundle.pem'
+const FAKE_TLS_FILE = 'fake-tls.json'
+const LAB_CA_PATH = `${TRUST_DIR}/${CA_FILE}`
+const LAB_CA_BUNDLE_PATH = `${TRUST_DIR}/${CA_BUNDLE_FILE}`
+const FAKE_TLS_PATH = `${TRUST_DIR}/${FAKE_TLS_FILE}`
 const FAKE_TLS_ENV = 'KOVO_COMPAT_TLS'
 const FAKE_TLS_PORT = 9443
 const CA_ENV = Object.freeze({
@@ -76,6 +89,26 @@ const CA_ENV = Object.freeze({
 const CA_CONFIG = 'kovo-lab-ca'
 const CA_BUNDLE_CONFIG = 'kovo-lab-ca-bundle'
 const fakeTlsConfig = composeService => `kovo-fake-tls-${composeService}`
+/**
+ * The one-shot service that copies the trust files into the named volumes, where it reads them (`configs` targets)
+ * and writes them (one volume per mount), the variable listing its copies, and each volume: one shared by the app
+ * services, one per Emulate sidecar (that also holds the sidecar's TLS file).
+ */
+const TRUST_SERVICE = 'kovo-trust'
+const TRUST_IN = '/kovo/in'
+const TRUST_OUT = '/kovo/out'
+const TRUST_COPY_ENV = 'KOVO_TRUST_COPY'
+/** @param {string | null} sidecar */
+const trustVolume = sidecar => (sidecar === null ? TRUST_SERVICE : `${TRUST_SERVICE}-${sidecar}`)
+/** Copies each [from, to] pair (replacing a file an earlier boot left, which is read-only). No dollar sign. */
+const TRUST_COPY_SCRIPT = [
+  "const fs = process.getBuiltinModule('node:fs')",
+  'for (const [from, to] of JSON.parse(process.env.' + TRUST_COPY_ENV + ')) {',
+  '  fs.rmSync(to, { force: true })',
+  '  fs.copyFileSync(from, to)',
+  '  fs.chmodSync(to, 0o444)',
+  '}',
+].join('\n')
 /** Lets the gate (non-root, no capabilities) listen on ports below 1024 inside its own network namespace. */
 const LOW_PORTS_SYSCTL = 'net.ipv4.ip_unprivileged_port_start'
 /** Emulate's own pinned base image (`lab-emulate-layer.mjs`), by multi-arch index digest. */
@@ -117,13 +150,45 @@ const BUILD_REGISTRY_HOSTS = Object.freeze([
   'security.ubuntu.com',
   'ports.ubuntu.com',
   'dl-cdn.alpinelinux.org',
+  // Where those registries serve the files their index points at (documented download and CDN hosts).
+  'plugins-artifacts.gradle.org',
+  'downloads.gradle.org',
+  'globalcdn.nuget.org',
   // Base images: the builder pulls them through the gate too (Docker Hub and GitHub's registry; list any other).
+  // Docker Hub serves image layers from its CDN hosts, not from the registry host.
   'registry-1.docker.io',
   'auth.docker.io',
   'production.cloudflare.docker.com',
+  'production.cloudfront.docker.com',
+  'docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com',
   'ghcr.io',
   'pkg-containers.githubusercontent.com',
 ])
+/**
+ * The domains the registries above run under (and only they use). A build host the gate blocked under one of them is a
+ * registry host missing from Kovo's list: a Kovo problem, never the lab file's.
+ */
+const REGISTRY_DOMAINS = Object.freeze([
+  'npmjs.org',
+  'yarnpkg.com',
+  'pypi.org',
+  'pythonhosted.org',
+  'golang.org',
+  'crates.io',
+  'rubygems.org',
+  'packagist.org',
+  'maven.org',
+  'gradle.org',
+  'nuget.org',
+  'debian.org',
+  'ubuntu.com',
+  'alpinelinux.org',
+  'docker.io',
+  'docker.com',
+  'ghcr.io',
+])
+/** Every entrance the gate records a block at. */
+const GATE_ENTRANCES = Object.freeze(['proxy', 'dns', 'tls', 'http'])
 const PROXY_VARS = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
 const NO_PROXY_VARS = Object.freeze(['NO_PROXY', 'no_proxy'])
 /** Placeholders for compose's `!reset` and `!override` tags, which JSON cannot spell. */
@@ -157,17 +222,30 @@ function labInternalHosts(model) {
 export function egressViolations(model, text) {
   /** @type {LabViolation[]} */
   const out = []
-  if (Object.hasOwn(services(model), EGRESS_SERVICE)) {
+  for (const [name, what] of [
+    [EGRESS_SERVICE, 'its egress gate'],
+    [TRUST_SERVICE, 'the service that hands lab services its CA'],
+  ]) {
+    if (!Object.hasOwn(services(model), name)) continue
     out.push({
-      service: EGRESS_SERVICE,
-      path: `services.${EGRESS_SERVICE}`,
-      problem: `uses the service name ${EGRESS_SERVICE}, which Kovo gives its egress gate`,
+      service: name,
+      path: `services.${name}`,
+      problem: `uses the service name ${name}, which Kovo gives ${what}`,
       fix: 'Rename the service.',
-      line: locateLine(text, ['services', EGRESS_SERVICE], [EGRESS_SERVICE]),
+      line: locateLine(text, ['services', name], [name]),
     })
   }
+  for (const key of Object.keys(model?.volumes ?? {}).filter(k => k === TRUST_SERVICE || k.startsWith(`${TRUST_SERVICE}-`)))
+    out.push({
+      service: null,
+      path: `volumes.${key}`,
+      problem: `uses the volume name ${key}, which Kovo gives the lab CA it mounts into lab services`,
+      fix: 'Rename the volume.',
+      line: locateLine(text, ['volumes'], [key]),
+    })
   for (const [key, net] of Object.entries(model?.networks ?? {})) {
-    if (net?.ipam === undefined || net?.ipam === null) continue
+    // Compose normalizes every network with an empty `ipam: {}`; only a subnet the file sets (`ipam.config`) clashes.
+    if (list(net?.ipam?.config).length === 0) continue
     out.push({
       service: null,
       path: `networks.${key}.ipam`,
@@ -238,13 +316,6 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     NODE_USE_ENV_PROXY: '1',
     ...(transparent.kind === 'on' ? CA_ENV : {}),
   }
-  const trustMounts =
-    transparent.kind === 'on'
-      ? [
-          { source: CA_CONFIG, target: LAB_CA_PATH },
-          { source: CA_BUNDLE_CONFIG, target: LAB_CA_BUNDLE_PATH },
-        ]
-      : []
   const leaves = transparent.kind === 'on' ? transparent.leaves : []
   const labNetworks = Object.keys(model?.networks ?? {}).sort()
   const missing = labNetworks.filter(key => !Object.hasOwn(nets, key))
@@ -259,12 +330,14 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     const svc = services(model)[name] ?? {}
     const own = (out[name] ??= {})
     own.environment = environment
-    if (trustMounts.length > 0) own.configs = trustMounts
-    if (leaves.some(l => l.composeService === name)) {
-      own.environment = { ...environment, [FAKE_TLS_ENV]: FAKE_TLS_PATH }
-      own.configs = [...trustMounts, { source: fakeTlsConfig(name), target: FAKE_TLS_PATH }]
-    }
     own.depends_on = { [EGRESS_SERVICE]: { condition: 'service_healthy' } }
+    if (transparent.kind === 'on') {
+      const sidecar = leaves.some(l => l.composeService === name)
+      if (sidecar) own.environment = { ...environment, [FAKE_TLS_ENV]: FAKE_TLS_PATH }
+      // A read-only bind of a volume works in a `read_only: true` service, where compose cannot copy `configs`.
+      own.volumes = [{ type: 'volume', source: trustVolume(sidecar ? name : null), target: TRUST_DIR, read_only: true }]
+      own.depends_on[TRUST_SERVICE] = { condition: 'service_completed_successfully' }
+    }
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.
     const joined = Object.keys(svc.networks ?? {}).filter(key => Object.hasOwn(nets, key)).sort()
     if (svc.network_mode === undefined && joined.length > 0) {
@@ -311,28 +384,51 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     ...Object.fromEntries(labNetworks.map(key => [key, { internal: true, ipam: ipam(nets[key]) }])),
     [EGRESS_OUT_NETWORK]: {},
   }
-  // Compose copies `content` configs into each container (no bind mount, so this works with a VM engine too).
-  const configs =
-    transparent.kind === 'on'
-      ? {
-          configs: {
-            [CA_CONFIG]: { content: literal(transparent.caPem) },
-            [CA_BUNDLE_CONFIG]: { content: literal(transparent.bundlePem) },
-            ...Object.fromEntries(
-              leaves.map(l => {
-                const tls = { port: FAKE_TLS_PORT, hosts: l.hosts, cert: l.cert, key: l.key }
-                return [fakeTlsConfig(l.composeService), { content: literal(JSON.stringify(tls)) }]
-              }),
-            ),
-          },
-        }
-      : {}
-  const doc = { ...parsed, services: out, networks, ...configs }
+  const trust = transparent.kind === 'on' ? trustDelivery(transparent, out) : {}
+  const doc = { ...parsed, services: out, networks, ...trust }
   const text = JSON.stringify(doc).replaceAll(JSON.stringify(RESET), '!reset []')
   // Each `dns` placeholder becomes `!override [...]`: the gate replaces any `dns` the lab file set.
   let yaml = text
   for (const servers of dnsLists) yaml = yaml.replaceAll(JSON.stringify(dnsOverride(servers)), `!override ${servers}`)
   return yaml
+}
+
+/**
+ * Transparent mode's trust files: compose copies the `content` configs into the one-shot `kovo-trust` service (through
+ * the engine API, so no host path is shared with a VM engine), which copies them into the named volumes the app
+ * services mount read-only. Adds that service to `out`; returns the top-level `configs` and `volumes`.
+ * @param {Extract<TransparentPlan, { kind: 'on' }>} transparent @param {Record<string, any>} out override services
+ */
+function trustDelivery(transparent, out) {
+  const shared = [
+    { config: CA_CONFIG, file: CA_FILE, content: transparent.caPem },
+    { config: CA_BUNDLE_CONFIG, file: CA_BUNDLE_FILE, content: transparent.bundlePem },
+  ]
+  const files = [
+    { volume: trustVolume(null), entries: shared },
+    ...transparent.leaves.map(l => {
+      const tls = JSON.stringify({ port: FAKE_TLS_PORT, hosts: l.hosts, cert: l.cert, key: l.key })
+      const own = { config: fakeTlsConfig(l.composeService), file: FAKE_TLS_FILE, content: tls }
+      return { volume: trustVolume(l.composeService), entries: [...shared, own] }
+    }),
+  ]
+  const configs = new Map(files.flatMap(v => v.entries).map(e => [e.config, e]))
+  const source = config => `${TRUST_IN}/${config}`
+  const copies = files.flatMap(v => v.entries.map(e => [source(e.config), `${TRUST_OUT}/${v.volume}/${e.file}`]))
+  out[TRUST_SERVICE] = {
+    image: GATE_IMAGE,
+    network_mode: 'none',
+    cap_drop: ['ALL'],
+    security_opt: ['no-new-privileges:true'],
+    configs: [...configs.keys()].map(config => ({ source: config, target: source(config) })),
+    volumes: files.map(v => ({ type: 'volume', source: v.volume, target: `${TRUST_OUT}/${v.volume}` })),
+    entrypoint: ['node', '-e', literal(TRUST_COPY_SCRIPT)],
+    environment: { [TRUST_COPY_ENV]: literal(JSON.stringify(copies)) },
+  }
+  return {
+    configs: Object.fromEntries([...configs.values()].map(e => [e.config, { content: literal(e.content) }])),
+    volumes: Object.fromEntries(files.map(v => [v.volume, {}])),
+  }
 }
 
 /**
@@ -458,13 +554,35 @@ function gateEvents(stdout) {
   return out
 }
 
-/** @param {any[]} events @param {EgressPhase} phase @returns {BlockedHost[]} */
+/** One entry per blocked host and entrance. @param {any[]} events @param {EgressPhase} phase @returns {BlockedHost[]} */
 function countBlocked(events, phase) {
+  /** @type {Map<string, BlockedHost>} */
   const counts = new Map()
-  for (const e of events)
-    if (e.kovoEgress === 'blocked' && e.phase === phase && typeof e.host === 'string' && e.host !== '')
-      counts.set(e.host, (counts.get(e.host) ?? 0) + 1)
-  return [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([host, count]) => ({ host, phase, count }))
+  for (const e of events) {
+    if (e.kovoEgress !== 'blocked' || e.phase !== phase || typeof e.host !== 'string' || e.host === '') continue
+    if (!GATE_ENTRANCES.includes(e.via)) continue
+    const key = `${e.host}\u0000${e.via}`
+    const seen = counts.get(key)
+    counts.set(key, { host: e.host, phase, via: e.via, count: (seen?.count ?? 0) + 1 })
+  }
+  return [...counts.values()].sort((a, b) => a.host.localeCompare(b.host) || a.via.localeCompare(b.via))
+}
+
+/**
+ * Why a build failed, from what its gate blocked: hosts under a registry's own domain that Kovo's build list misses
+ * are a Kovo problem (the agent's lab file is not wrong). Any other blocked host is the lab's to list or avoid.
+ * @param {EgressReport} report the build gate's (`stopLabBuild`) @param {string} service the service that failed
+ * @returns {BuildBlockDiagnosis}
+ */
+export function diagnoseBuildBlocks(report, service) {
+  const underRegistry = host => REGISTRY_DOMAINS.some(d => host === d || host.endsWith(`.${d}`))
+  const hosts = sortedUnique(report.blockedHosts.filter(b => b.phase === 'build' && underRegistry(b.host)).map(b => b.host))
+  if (hosts.length === 0) return { kind: 'none' }
+  const hint =
+    `Building ${service} failed after Kovo's build egress gate blocked ${hosts.join(', ')}, a package or image registry ` +
+    "host missing from Kovo's build allow-list. This is a Kovo problem, not your lab file. Until Kovo allows it, list " +
+    'each host in .kovo/lab.json `externalServices` (mode "test"), then retry `kovo lab boot --json`.'
+  return { kind: 'registry_blocked', hosts, hint }
 }
 
 /** Several reports as one. @param {EgressReport[]} reports @returns {EgressReport} */

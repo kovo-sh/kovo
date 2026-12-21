@@ -6,11 +6,11 @@
  * dirs (no Docker, no outside network).
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -358,15 +358,18 @@ test('boot: builds go through the sealed build network and its gate (registries 
     buildLog:
       blockedLine('build', 'cdn.tracker.example') + blockedLine('build', 'cdn.tracker.example'),
     runtimeLog:
-      `kovo-egress-1  | ${blockedLine('runtime', 'api.stripe.com')}`.repeat(6) +
+      `kovo-egress-1  | ${blockedLine('runtime', 'api.stripe.com', 'tls')}`.repeat(6) +
+      blockedLine('runtime', 'api.stripe.com', 'dns') +
       blockedLine('runtime', 'a.example'),
   })
   const result = await boot(f, wrapped)
   assert.equal(result.kind, 'ready', JSON.stringify(result))
+  // One entry per host and entrance (`via`): how the request reached the gate.
   assert.deepEqual(result.blockedHosts, [
-    { host: 'cdn.tracker.example', phase: 'build', count: 2 },
-    { host: 'a.example', phase: 'runtime', count: 1 },
-    { host: 'api.stripe.com', phase: 'runtime', count: 6 },
+    { host: 'cdn.tracker.example', phase: 'build', via: 'proxy', count: 2 },
+    { host: 'a.example', phase: 'runtime', via: 'proxy', count: 1 },
+    { host: 'api.stripe.com', phase: 'runtime', via: 'dns', count: 1 },
+    { host: 'api.stripe.com', phase: 'runtime', via: 'tls', count: 6 },
   ])
 
   const run = gateCalls.find(c => c[0] === 'run' && c.includes('-d'))
@@ -386,6 +389,10 @@ test('boot: builds go through the sealed build network and its gate (registries 
     'files.pythonhosted.org',
     'deb.debian.org',
     'maps.example.com',
+    // Docker Hub serves base image layers from its CDN hosts, not from registry-1.docker.io.
+    'registry-1.docker.io',
+    'production.cloudflare.docker.com',
+    'production.cloudfront.docker.com',
   ])
     assert.ok(config.allow.includes(allowed), `build allows ${allowed}`)
   for (const refused of ['api.stripe.com', 'db', 'cache'])
@@ -435,7 +442,9 @@ test('restore: the restarted lab reads its runtime gate log with the recorded up
   )
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   assert.deepEqual(result.warnings, [], 'no egress_log_unread')
-  assert.deepEqual(result.blockedHosts, [{ host: 'api.stripe.com', phase: 'runtime', count: 1 }])
+  assert.deepEqual(result.blockedHosts, [
+    { host: 'api.stripe.com', phase: 'runtime', via: 'proxy', count: 1 },
+  ])
   assert.ok(gateCalls.some(c => c.at(-1) === 'kovo-egress' && c.includes('-')))
 })
 
@@ -454,8 +463,60 @@ test('boot: a failed build still reports what the build gate blocked in the lab_
   )
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'build')
-  assert.deepEqual(result.blockedHosts, [{ host: 'cdn.tracker.example', phase: 'build', count: 1 }])
+  assert.equal(result.fixBy, 'compose_file', 'a host the lab itself calls is the lab file to fix')
+  assert.deepEqual(result.blockedHosts, [
+    { host: 'cdn.tracker.example', phase: 'build', via: 'proxy', count: 1 },
+  ])
   assert.deepEqual(jobs.labData(result).blockedHosts, result.blockedHosts)
+})
+
+test('boot: a build that fails because the gate blocked a registry host Kovo misses is fixBy kovo, never compose_file', async t => {
+  const f = fixture(t)
+  const { engine } = baseEngine(f, {
+    build: {
+      code: 1,
+      stdout: '',
+      stderr: 'ERROR: failed to copy: httpReadSeeker: failed open: Forbidden\n',
+    },
+  })
+  const buildLog =
+    blockedLine('build', 'layers.cdn.docker.com') + blockedLine('build', 'cdn.tracker.example')
+  const result = await boot(f, withEgressFakes(engine, { buildLog }))
+  assert.equal(result.kind, 'failed')
+  assert.equal(result.stage, 'build')
+  assert.equal(result.fixBy, 'kovo')
+  assert.match(result.hint, /blocked layers\.cdn\.docker\.com, a package or image registry host/)
+  assert.match(result.hint, /not your lab file/)
+  assert.doesNotMatch(result.hint, /cdn\.tracker\.example/, "only the registry host is Kovo's")
+  assert.deepEqual(
+    result.blockedHosts.map(b => b.host),
+    ['cdn.tracker.example', 'layers.cdn.docker.com'],
+  )
+  assert.equal(result.services[0].name, 'web')
+})
+
+test("diagnoseBuildBlocks: only build-phase hosts under a registry domain are Kovo's; a look-alike domain is not", () => {
+  const report = hosts => ({
+    blockedHosts: hosts.map(([host, phase]) => ({ host, phase, via: 'proxy', count: 1 })),
+    warnings: [],
+  })
+  assert.deepEqual(egress.diagnoseBuildBlocks(report([['cdn.tracker.example', 'build']]), 'web'), {
+    kind: 'none',
+  })
+  assert.deepEqual(
+    egress.diagnoseBuildBlocks(
+      report([
+        ['notdocker.io', 'build'],
+        ['files.npmjs.org', 'runtime'],
+      ]),
+      'web',
+    ),
+    { kind: 'none' },
+  )
+  const hit = egress.diagnoseBuildBlocks(report([['mirror.ubuntu.com', 'build']]), 'api')
+  assert.equal(hit.kind, 'registry_blocked')
+  assert.deepEqual(hit.hosts, ['mirror.ubuntu.com'])
+  assert.match(hit.hint, /^Building api failed/)
 })
 
 test('boot: a lab network that kept a route out (created before the gate) fails closed with a reboot fix', async t => {
@@ -573,9 +634,15 @@ test('boot: the builder is a pinned buildx docker-container builder on the seale
       `BuildKit pulls through the gate (${v})`,
     )
   assert.ok(buildx.includes('--buildkitd-flags=--oci-worker-net=host'))
-  assert.equal(flag(buildx, '--buildkitd-config'), '/dev/stdin')
+  // A private temp file, not /dev/stdin (Node hands stdin to the child as a socket on Linux; buildx cannot read it).
+  const configPath = flag(buildx, '--buildkitd-config')
+  assert.notEqual(configPath, '/dev/stdin')
   assert.ok(buildx.includes('--bootstrap'))
-  assert.deepEqual(buildkitdConfigs, [`[dns]\n  nameservers = ["${prefix}.254"]\n`])
+  assert.deepEqual(buildkitdConfigs, [
+    { path: configPath, text: `[dns]\n  nameservers = ["${prefix}.254"]\n`, mode: 0o600 },
+  ])
+  assert.equal(existsSync(configPath), false, 'the config file is removed after buildx read it')
+  assert.equal(existsSync(dirname(configPath)), false)
 
   // Order: network, gate, builder, builds, then the builder (cache kept), the gate and the network go.
   const gateConnect = at(c => c.join(' ') === 'network connect bridge egressbuild0001')
@@ -606,11 +673,13 @@ test('boot: when buildx cannot set up the sealed builder, the boot fails with a 
   const f = fixture(t)
   const { engine, calls } = baseEngine(f)
   const gateCalls = []
+  const buildkitdConfigs = []
   const result = await boot(
     f,
     withEgressFakes(engine, {
       calls: gateCalls,
       buildx: { code: 1, stdout: '', stderr: 'ERROR: unknown flag: --buildkitd-config\n' },
+      buildkitdConfigs,
     }),
   )
   assert.equal(result.kind, 'failed')
@@ -621,6 +690,16 @@ test('boot: when buildx cannot set up the sealed builder, the boot fails with a 
     /could not set up its lab builder: ERROR: unknown flag: --buildkitd-config/,
   )
   assert.match(result.hint, /never with open network access/)
+  assert.doesNotMatch(
+    result.hint,
+    /update Docker buildx/,
+    'buildx is not blamed for every setup failure',
+  )
+  assert.equal(
+    existsSync(buildkitdConfigs[0].path),
+    false,
+    'the config file is removed on failure too',
+  )
   assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('build')), 'nothing was built')
   assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('up')), 'nothing was started')
   const tail = gateCalls.map(c => c.join(' ')).slice(-3)
@@ -654,4 +733,31 @@ test('boot: a lab network may not set its own subnet, which Kovo fixes for the e
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'validate')
   assert.match(result.hint, /networks\.internal\.ipam\) sets its own subnet/)
+})
+
+test('boot: an empty ipam (Compose normalizes every network with `ipam: {}`) is not a user-set subnet', async t => {
+  const f = fixture(t)
+  f.model.networks.default.ipam = {}
+  f.model.networks.internal.ipam = { config: [] }
+  const { engine } = baseEngine(f)
+  const result = await boot(f, withEgressFakes(engine))
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+})
+
+test('boot: a lab file may not take the lab CA service or volume names', async t => {
+  for (const [take, refusal] of [
+    [
+      f => (f.model.services['kovo-trust'] = { image: 'x', networks: { default: null } }),
+      /uses the service name kovo-trust,/,
+    ],
+    [f => (f.model.volumes = { 'kovo-trust-web': {} }), /uses the volume name kovo-trust-web,/],
+  ]) {
+    const f = fixture(t)
+    take(f)
+    const { engine } = baseEngine(f)
+    const result = await boot(f, withEgressFakes(engine))
+    assert.equal(result.kind, 'failed')
+    assert.equal(result.stage, 'validate')
+    assert.match(result.hint, refusal)
+  }
 })

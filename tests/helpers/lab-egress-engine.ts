@@ -4,6 +4,8 @@
  * `docker run` / `logs` / `inspect` / `rm`, the buildx builder, the lab network seal check, the runtime gate's
  * `compose logs`) and hands every other call to the wrapped fake. No Docker, no network.
  */
+import { readFileSync, statSync } from 'node:fs'
+
 type Res = { code: number; stdout: string; stderr: string }
 type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>
 type Engine = { kovoProject: string; docker: Run; compose: Run }
@@ -16,9 +18,12 @@ export const ENGINE_ROUTES =
   'eth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\t0\t0\t0\n' +
   'docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n'
 
-/** One blocked-host line as the gate prints it. */
-export const blockedLine = (phase: 'build' | 'runtime', host: string): string =>
-  `${JSON.stringify({ kovoEgress: 'blocked', phase, host })}\n`
+/** One blocked-host line as the gate prints it (`via`: the gate entrance that refused it). */
+export const blockedLine = (
+  phase: 'build' | 'runtime',
+  host: string,
+  via: 'proxy' | 'dns' | 'tls' | 'http' = 'proxy',
+): string => `${JSON.stringify({ kovoEgress: 'blocked', phase, host, via })}\n`
 
 export interface EgressFakeOptions {
   /** stdout of the build gate (`docker logs`); the listening line is always first. */
@@ -35,8 +40,8 @@ export interface EgressFakeOptions {
   engineRoutes?: string
   /** The answer to `docker buildx create` (default: created). */
   buildx?: Res
-  /** stdin of each `docker buildx create` (the buildkitd config). */
-  buildkitdConfigs?: string[]
+  /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
+  buildkitdConfigs?: { path: string; text: string; mode: number }[]
 }
 
 export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {}): Engine {
@@ -58,7 +63,12 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
       if (args[0] === 'run' && args.includes('--rm') && args.at(-1) === '/proc/net/route')
         return mine(ok(options.engineRoutes ?? ENGINE_ROUTES))
       if (args[0] === 'buildx' && args[1] === 'create') {
-        options.buildkitdConfigs?.push(opts?.input?.toString() ?? '')
+        const path = args[args.indexOf('--buildkitd-config') + 1]
+        options.buildkitdConfigs?.push({
+          path,
+          text: readFileSync(path, 'utf8'),
+          mode: statSync(path).mode & 0o777,
+        })
         return mine(options.buildx ?? ok())
       }
       if (args[0] === 'buildx' && args[1] === 'rm') return mine(ok())
