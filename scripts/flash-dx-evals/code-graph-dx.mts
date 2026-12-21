@@ -1,7 +1,7 @@
 /**
  * flash-dx-eval spec (`node scripts/flash-dx-eval.mts --spec scripts/flash-dx-evals/code-graph-dx.mts`): paired
  * `baseline` (POSIX `rg` / `cat` / `sed` only) vs `code_graph` (the same + the `kovo-graph` host builtin, usage rendered
- * live from `CODE_GRAPH_USAGE`) white-box navigation on four synthetic multi-language repo slices:
+ * live from `CODE_GRAPH_SANDBOX_USAGE`) white-box navigation on four synthetic multi-language repo slices:
  *
  *   1. `java-servlet-wrapper`: two servlets reach the same store read; only one goes through the `SecuredServlet`
  *      wrapper's auth guard (`callers` / `callees`).
@@ -23,7 +23,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
   buildCodeGraph,
-  CODE_GRAPH_USAGE,
+  CODE_GRAPH_SANDBOX_USAGE,
   parseCodeGraphArgv,
   runCodeGraphQuery,
 } from '../../src/server/discovery/code-graph/index.ts'
@@ -319,7 +319,7 @@ const CODE_GRAPH_CARD = [
   '(text rows are `path:line: <verbatim source line>  # <facts>`; `rg -n ... | kovo-graph symbols -` maps hits to',
   'enclosing defs).',
   '```',
-  CODE_GRAPH_USAGE.trimEnd(),
+  CODE_GRAPH_SANDBOX_USAGE.trimEnd(),
   '```',
 ].join('\n')
 
@@ -486,6 +486,13 @@ function gradeAnswer(s: Scenario, text: string): GraderVerdict {
   return { pass: true }
 }
 
+/** `kovo-graph path` prefixes each row with its `[<hop>] ` index; the location follows it. */
+function stripHopPrefix(row: string): string {
+  if (!row.startsWith('[')) return row
+  const close = row.indexOf('] ')
+  return close > 1 && Number.isInteger(Number(row.slice(1, close))) ? row.slice(close + 2) : row
+}
+
 async function gradeGraphUse(s: Scenario, text: string): Promise<GraderVerdict> {
   const calls = kovoGraphCalls(text)
   if (calls.length === 0) return fail('no_graph_command', 'the sh block runs no kovo-graph command')
@@ -505,7 +512,7 @@ async function gradeGraphUse(s: Scenario, text: string): Promise<GraderVerdict> 
       )
     const out = runCodeGraphQuery(db, parsed.argv, { ...parsed.options, stdin: '' })
     if (out.code === 2) return fail('graph_unknown_command', `${shown}: ${out.stderr.join(' ')}`)
-    resolved ||= out.stdout.some(row => {
+    resolved ||= out.stdout.map(stripHopPrefix).some(row => {
       if (!row.startsWith(`${s.expect.file}:`)) return false
       const line = Number.parseInt(row.slice(s.expect.file.length + 1), 10)
       return line >= span.start && line <= span.end
@@ -551,7 +558,7 @@ export default {
     },
     {
       id: 'code_graph',
-      label: 'POSIX + kovo-graph (live CODE_GRAPH_USAGE)',
+      label: 'POSIX + kovo-graph (live CODE_GRAPH_SANDBOX_USAGE)',
       systemPrompt: SYSTEM_PROMPT,
       promptCard: CODE_GRAPH_CARD,
     },

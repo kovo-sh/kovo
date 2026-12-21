@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { CODE_GRAPH_USAGE } from '../src/server/discovery/code-graph/index.ts'
+import { CODE_GRAPH_SANDBOX_USAGE } from '../src/server/discovery/code-graph/index.ts'
 import { grade } from '../scripts/flash-dx-evals/code-graph-dx.mts'
 import { loadSpec } from '../scripts/lib/flash-dx-eval-spec.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -98,9 +98,11 @@ describe('code-graph-dx flash-dx-eval spec', () => {
     const [baseline, graph] = spec.arms
     assert.equal(baseline!.systemPrompt, graph!.systemPrompt, 'arms differ only in the prompt card')
     assert.ok(
-      graph!.promptCard.includes(CODE_GRAPH_USAGE.trimEnd()),
-      'graph arm renders the live usage',
+      graph!.promptCard.includes(CODE_GRAPH_SANDBOX_USAGE.trimEnd()),
+      'graph arm renders the live sandbox usage',
     )
+    for (const refused of ['--db', 'build <repoDir>'])
+      assert.ok(!graph!.promptCard.includes(refused), `sandbox card never advertises ${refused}`)
     assert.ok(!baseline!.promptCard.includes('kovo-graph'), 'baseline never sees kovo-graph')
     assert.deepEqual(
       spec.scenarios.map(s => s.id),
@@ -144,6 +146,24 @@ describe('code-graph-dx flash-dx-eval spec', () => {
         want,
         commands.join(' ; '),
       )
+  })
+
+  test('graph arm: `path` rows resolve past their `[<hop>] ` prefix', async () => {
+    const java = GOOD['java-servlet-wrapper']!
+    const offTarget = 'kovo-graph callees ExportService.export'
+    const viaPath = 'kovo-graph path ExportServlet.doGet ReportStore.readById'
+    assert.equal(
+      await failureClassOf('code_graph', 'java-servlet-wrapper', reply([offTarget], java.answer)),
+      'graph_unresolved',
+    )
+    assert.equal(
+      await failureClassOf(
+        'code_graph',
+        'java-servlet-wrapper',
+        reply([offTarget, viaPath], java.answer),
+      ),
+      null,
+    )
   })
 
   test('answers: clean twin never accepts a fabricated flaw; exact target resolution', async () => {

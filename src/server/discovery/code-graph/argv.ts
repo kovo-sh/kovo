@@ -6,9 +6,11 @@
 import { parseTierFilter } from './grammar-fields.ts'
 import type { QueryOptions, TierFilter, WalkDepth } from './types.ts'
 
-export const CODE_GRAPH_USAGE = `kovo-graph [--db PATH] [--json] [--tier lexical|self|typed|import|name-unique|any] [--depth N|all] <cmd>
-  build <repoDir> [dbPath]               build the SQLite code graph (prints build stats JSON)
-  overview                               repo topology summary + example commands
+const CODE_GRAPH_FLAGS =
+  '[--json] [--tier lexical|self|typed|import|name-unique|any] [--depth N|all] <cmd>'
+
+/** The query commands both surfaces serve (the operator CLI adds `--db` + `build`). */
+const CODE_GRAPH_QUERY_COMMANDS = `  overview                               repo topology summary + example commands
   symbols <name|Owner.name|dir/|path:line|->  defs by name, path prefix, or enclosing def ('-' reads rg -n lines)
   file <relPath>                         outline: defs, decorators, bases
   callers <def|ext.call> [--depth N|all] reverse call closure (default 1 hop)
@@ -18,6 +20,19 @@ export const CODE_GRAPH_USAGE = `kovo-graph [--db PATH] [--json] [--tier lexical
   path <From> <To>                       shortest call path
   sql "<SELECT ...>"                     read-only SQL over the graph tables
 `
+
+/** Operator CLI usage (`scripts/kovo-graph.mts`): builds graphs and queries any `--db`. */
+export const CODE_GRAPH_USAGE = `kovo-graph [--db PATH] ${CODE_GRAPH_FLAGS}
+  build <repoDir> [dbPath]               build the SQLite code graph (prints build stats JSON)
+${CODE_GRAPH_QUERY_COMMANDS}`
+
+/**
+ * Sandbox usage (the swarm's host builtin): the graph is prebuilt and fixed, so `--db` and `build` (both refused
+ * there) are never advertised.
+ */
+export const CODE_GRAPH_SANDBOX_USAGE = `kovo-graph ${CODE_GRAPH_FLAGS}
+  (the graph of this repo is prebuilt and read-only; --depth all walks every hop of callers/callees)
+${CODE_GRAPH_QUERY_COMMANDS}`
 
 /** One parsed `kovo-graph` line. `db` is the `--db` override (`null` = the caller's default graph path). */
 export type CodeGraphArgv =
