@@ -7,8 +7,9 @@
  *   - `unprobed`: no explore round sent it, no prove named it (`unprobedRoutes`)            -> V_QED 0
  *   - `observed`: the wire answered it, without a cross-principal `2xx` (404-only routes, configured strata missing)
  *                                                                                           -> V_QED 1/2
- *   - `unproved_2xx`: an anonymous or >= 2 strata `2xx` with no settled prove (`unprovedLive2xxOps`): an unescalated
- *     foothold, only the prove itself is missing                                             -> V_QED 1
+ *   - `unproved_2xx`: an anonymous or >= 2 strata `2xx`, or a single-stratum `2xx` on a state-changing id-bearing op
+ *     (`POST` / `PUT` / `PATCH` / `DELETE` on `/x/{id}`: raw method + status), with no settled prove
+ *     (`unprovedLive2xxOps`): an unescalated foothold, only the prove itself is missing      -> V_QED 1
  *   - `refuted`: settled non-confirming proves and never a confirmation (`thrashRoutes`)    -> V_QED 0, UCB 0
  *
  * `UCB(u) = V_QED(u) + sqrt(2 ln(N + 1) / (n_u + 1))` (UCB1: `N` = settled non-confirming proves over the frontier,
@@ -41,7 +42,10 @@ export interface ProofProximityRow {
 /** Rolling `info_gain_5t` window, in Root turns (the fact's own name). */
 const INFO_GAIN_WINDOW_TURNS = 5
 
-/** `V_QED`: the share of the two wire prerequisites (observed answer, cross-principal `2xx`) seen; refuted is `0`. */
+/**
+ * `V_QED`: the share of the two wire prerequisites (observed answer, a live `2xx` foothold: cross-principal, or one
+ * stratum's write on an id-bearing op) seen; refuted is `0`.
+ */
 function vQedOf(e: FrontierEvidence): number {
   switch (e.kind) {
     case 'refuted':

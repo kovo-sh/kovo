@@ -11,6 +11,7 @@
  * every script is a control-vs-variant differential settled ONLY by the host confirmation kernel.
  */
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
+import { PROVE_SLOT_ORACLES } from '../../verify/coding-prove/prove-slot-and-baseline-solver.ts'
 import { SDK_SURFACE_SPEC } from '../../verify/coding-prove/sdk-surface-spec.ts'
 
 /** Every `kovo.*` sandbox member (`SDK_SURFACE_SPEC`, pinned to the runtime by the kovo.d.ts contract test). */
@@ -24,14 +25,20 @@ const mintKinds = (optsRequired: boolean): string =>
     .join(' | ')
 
 /**
- * The one concise multi-hop chain recipe (`kovo.chain` / `kovo.hop` / `kovo.bindFromHop`), read on demand from
- * `kovo-run --help` (`kovo-run-render.ts`), never inlined in the KV-shared session prompt (its token pins stay exact).
+ * The 1-line host-primitive recipes `kovo-run --help` prints (`kovo-run-render.ts`): baseline repair
+ * (`kovo.solveBaseline`), the one-slot minted differential (`kovo.proveSlot`) and the multi-hop chain (`kovo.chain` /
+ * `kovo.hop` / `kovo.bindFromHop`). The KV-shared session prompt carries only their compact `Recipes` pointer.
  */
-export const KOVO_CHAIN_USAGE_LINE: string =
+export const KOVO_SDK_RECIPE_LINES: readonly string[] = [
+  'solveBaseline (400/422 repair): const b = await kovo.solveBaseline(persona, url, { method, json }); ' +
+    "b.kind === 'solved' ? b.request (a 2xx/3xx baseline) : b.lastStatus + b.remainingErrorCount (still refused)",
+  "proveSlot (one minted slot): await kovo.proveSlot({ actor, request: b.request, slot: 'body.<field>' | " +
+    `'query.<param>', oracle: ${PROVE_SLOT_ORACLES.map(o => `'${o}'`).join(' | ')} }) — the host mints the arms`,
   'chain (multi-hop escalation): kovo.chain(); const a = await anon.fetch(url); kovo.hop(a); ' +
-  "const v = kovo.bindFromHop(a, '/token'); kovo.hop(await alice.fetch(url + v)) — the host sends a decoy-first " +
-  'ablation per carried value (anon hops included) and settles the composite under your oracle (bare --prove: ' +
-  'its settled candidate); hops act as anon / low personas or a user.loginAs external-flow persona'
+    "const v = kovo.bindFromHop(a, '/token'); kovo.hop(await alice.fetch(url + v)) — the host sends a decoy-first " +
+    'ablation per carried value (anon hops included) and settles the composite under your oracle (bare --prove: ' +
+    'its settled candidate); hops act as anon / low personas or a user.loginAs external-flow persona',
+]
 
 export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scripts, host sandbox):
 - A script is the BODY of an async function with kovo as a global: NEVER top-level import / export or require().
@@ -42,30 +49,32 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
   Send kovo.mint values verbatim in the target slot (never wrap or invent them);
   keep other bytes identical across arms.
+- Recipes: const b = await kovo.solveBaseline(id, url, init) repairs 400/422 to a baseline;
+  kovo.proveSlot({ actor, request: b.request, slot: 'body.<f>', oracle }); multi-hop: kovo.chain(), kovo.hop(res).
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
 Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   await kovo.prove({ probe, control?, observe?, setup?, before?, after?, witness? })
   probe / control: a thunk () => user.fetch(url, init) or a recorded Response; observe: a thunk the host runs
-  right before and after a probe thunk (the owner's readback); setup: the recorded Response the round depends on (the
-  owner's canary plant, a signed-link issuance); before / after: owner reads around the probe (a thunk or a recorded
-  Response; host order control < before < probe < after).
+  around a probe thunk (the owner's readback); setup: the recorded Response the round depends on (an owner's canary
+  plant); before / after: owner reads around the probe (thunk or Response; host order control < before < probe <
+  after).
   const planted = await owner.fetch('/api/items', { method: 'POST', json: { note: String(kovo.mint('victimCanary')) } })
   const { id } = (await planted.json()) as { id: string }
   await kovo.prove({ setup: planted, probe: () => outsider.fetch('/api/items/' + id) })
-  The host settles through the one oracle its sealed facts (host mints, probe persona, marked arms, witness)
-  admit; fails closed when several confirm (ambiguous_multi_oracle).
-  Omit witness unless the round is exactly one of these; its shape is { kind } and nothing else:
-  - 'handle_squat': the attacker predicted or pre-claimed a handle before the victim used it
-  - 'identity_binding': a link / invite flow binds the caller to another principal's identity
-  - 'self_grant': the probe raises the caller's own role or permissions
+  The host settles through the one oracle its sealed facts admit; fails closed when several confirm
+  (ambiguous_multi_oracle).
+  Omit witness unless the round is one of these (shape: { kind } only):
+  - 'handle_squat': the attacker pre-claimed a handle before the victim used it
+  - 'identity_binding': a link / invite binds the caller to another principal
+  - 'self_grant': the probe raises its own role or permissions
   - 'secondary_fk': the probe writes a reference to another tenant's object
-  - 'field_scope': the probe reaches a field outside the caller's scope on an object it may access
+  - 'field_scope': the probe reaches an out-of-scope field on an object it may access
   - 'protocol_race': parallel probes overrun a one-use or counted limit
-  - 'protocol_state': the probe skips or reorders a required protocol step
-  - 'browser_exec': a kovo.mint('browserExecNonce') payload executes in a host page visit
-  - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's out-of-band listener
+  - 'protocol_state': the probe skips or reorders a required step
+  - 'browser_exec': a kovo.mint('browserExecNonce') payload runs in a host page visit
+  - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
-  Families it never infers (cross-site pages, other kernel v8 families) still name their oracle (catalog --help).
+  Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog --help).
 Each script runs TWICE with fresh mints: write ONE round. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`

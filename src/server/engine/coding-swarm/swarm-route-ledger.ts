@@ -36,7 +36,11 @@ import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explo
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
-import { methodClassFamilyOf, unsentWriteSiblingsOf } from './route-write-siblings.ts'
+import {
+  isLiveWriteFoothold,
+  methodClassFamilyOf,
+  unsentWriteSiblingsOf,
+} from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecRoutesOf } from './served-openapi-ops.ts'
@@ -67,7 +71,7 @@ export interface LedgerPersona {
   readonly role: string | null
 }
 
-/** `METHOD /template` with a `2xx` for an anonymous persona or >= 2 distinct strata that no settled prove named. */
+/** Unproved `METHOD /template` with an anonymous, >= 2 strata or single-stratum write (`isLiveWriteFoothold`) `2xx`. */
 export interface UnprovedLive2xxOp {
   readonly op: string
   /** The distinct strata (`stratumOf`) answered `2xx`, first-seen order. */
@@ -465,7 +469,7 @@ export class SwarmRouteLedger {
   }
 
   /**
-   * Observed operations a non-owner / lower-privilege `2xx` (an anonymous persona, or >= 2 distinct attested strata)
+   * Observed operations an anonymous, >= 2 attested strata or single-stratum write (`isLiveWriteFoothold`) `2xx`
    * answered that no settled prove (`settledOps`, method-exact) named yet: the raw `unproved_2xx_ops` fact.
    */
   unprovedLive2xxOps(): UnprovedLive2xxOp[] {
@@ -474,7 +478,8 @@ export class SwarmRouteLedger {
       if (this.settledOps.has(op)) continue
       const ok = [...entry.sightings.values()].filter(s => statusBucketOf(s.status) === '2xx')
       const strata2xx = [...new Set(ok.map(s => stratumOf(this.roster.get(s.persona), s.persona)))]
-      if (strata2xx.includes('anonymous') || strata2xx.length >= 2)
+      const multi = strata2xx.includes('anonymous') || strata2xx.length >= 2
+      if (multi || isLiveWriteFoothold(op, strata2xx))
         out.push({ op, strata2xx, sightings: ok.map(renderSighting) })
     }
     return out
