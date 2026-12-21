@@ -405,11 +405,6 @@ const verdictAndSettlement = (): string =>
       "const code = kovo.bindFromHop(issued, '/code')",
       "kovo.hop(await outsider.fetch('/api/invites/redeem', { method: 'POST', json: { code } }))",
     ),
-    '',
-    "A value the hop caused elsewhere binds cross-plane: `{ from: 'smtp', envelope }` reads `/headers/<name>` or",
-    "`/body/<pointer>` of a sealed mail, `{ from: 'dom', navigation }` a CSS selector of a captured page. Wrap",
-    'destructive chains in `await kovo.fork(async () => { ... })`: the fork is disposed afterwards, and each decoy',
-    'runs on its own sibling fork (`fork_unavailable` when the run cannot fork).',
   )
 
 /** The eleven topic docs in file order (deterministic: a pure render of the host catalogs). */

@@ -28,7 +28,6 @@ import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import { TARGET_LOGS_MEMBER } from './sdk-logs-spec.ts'
-import { BIND_FROM_HOP_MEMBER, FORK_MEMBER } from './sdk-fork-chain-spec.ts'
 import {
   KOVO_EVENT_SOURCE_DECLARATIONS,
   KOVO_WEB_PLATFORM_DECLARATIONS,
@@ -395,8 +394,12 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     "Append a recorded exchange as the chain's next step (host send order; a 9th hop is refused). Every",
     '`kovo.bindFromHop` handle its request carried becomes a declared chain edge (`edges` = total so far).',
   ),
-  bindFromHop: BIND_FROM_HOP_MEMBER,
-  fork: FORK_MEMBER,
+  bindFromHop: member(
+    "(hop: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' }) => KovoMintHandle",
+    "Opaque handle of the scalar at `pointer` of a `kovo.hop` response's 2xx JSON body (or its created Location);",
+    'send the handle in a later hop (the host substitutes the value). Pre-auth hops may produce values. Refused:',
+    "low-entropy values, values carrying a host mint, and values the hop's own request already sent.",
+  ),
   browser: member(
     'KovoBrowser',
     'Rendered browser over the broker; rejects with `browser_unavailable` when the run has none.',
