@@ -177,7 +177,7 @@ export interface AutoReplayDbDiffWindowInput {
 /** The host code an autonomous replay's unwitnessed row disappearance settles with (`reject-codes/db-row-diff.ts`). */
 export const DB_ROW_DIFF_PROBE_WINDOW_UNWITNESSED = 'db_row_diff_probe_window_unwitnessed'
 
-export type AutoReplayDbDiffWindowVerdict =
+export type AutoReplayDbDiffWindowAdmission =
   | { readonly kind: 'admitted' }
   | { readonly kind: 'refused'; readonly reason: typeof DB_ROW_DIFF_PROBE_WINDOW_UNWITNESSED }
 
@@ -188,7 +188,7 @@ export const presentRowOf = (row: DbRowObservation | undefined): DbRowObservatio
 /** CE-7: an autonomous replay never seals a row disappearance as its own effect (module doc). */
 export function checkAutoReplayDbDiffWindow(
   input: AutoReplayDbDiffWindowInput,
-): AutoReplayDbDiffWindowVerdict {
+): AutoReplayDbDiffWindowAdmission {
   switch (input.authorship) {
     case 'script_authored':
       return { kind: 'admitted' }
