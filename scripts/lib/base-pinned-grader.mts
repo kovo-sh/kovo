@@ -6,7 +6,8 @@
  *
  * `basePinnedGraderCmd` renders one bash program, run with cwd = a git checkout of the candidate (a local scratch /
  * merged worktree, or a pool node's checkout: both share the object store holding `base`):
- *  1. `git archive` the base's `scripts` / `src` / `tests/fixtures` / `package.json` (each path the base has) into a fresh temp dir
+ *  1. `git archive` the base's `scripts` / `src` / `tests/fixtures` / `package.json` plus the grader's own
+ *     `extraBasePaths` (e.g. the test helpers and parity corpus a fuzzer reads; each path the base has) into a fresh temp dir
  *     OUTSIDE the checkout (`$KOVO_TMPDIR`, else `$TMPDIR`, else /tmp), symlinks resolved (`pwd -P`) so the entry's
  *     argv[1] equals its realpath'd import.meta.url;
  *  2. copy each `subject` path from the candidate's working tree over it (the system under test, e.g. `src` for a
@@ -52,6 +53,11 @@ export interface BasePinnedGrader {
   readonly args: readonly string[]
   /** Candidate working-tree paths copied over the base tree (the system under test); [] = none. */
   readonly subject: readonly string[]
+  /**
+   * Further base-tree paths the grader reads beyond GRADER_TREE_PATHS (its helper modules, its corpus), materialized
+   * from `base` so the candidate never supplies them; absent = none.
+   */
+  readonly extraBasePaths?: readonly string[]
 }
 
 function relPath(p: string, what: string): string {
@@ -66,6 +72,12 @@ export function basePinnedGraderCmd(g: BasePinnedGrader): string {
     throw new TypeError(`base-pinned grader: not a full commit sha ${JSON.stringify(g.base)}`)
   const entry = relPath(g.entry, 'entry')
   const subject = g.subject.map(p => relPath(p, 'subject path'))
+  const basePaths = [
+    ...new Set([
+      ...GRADER_TREE_PATHS,
+      ...(g.extraBasePaths ?? []).map(p => relPath(p, 'base path')),
+    ]),
+  ]
   const q = (xs: readonly string[]): string => xs.map(shellQuote).join(' ')
   return [
     'set -u',
@@ -84,7 +96,7 @@ export function basePinnedGraderCmd(g: BasePinnedGrader): string {
     'git cat-file -e "$BASE^{commit}" 2>/dev/null || fault "base $BASE is not in this checkout"',
     'mkdir "$G/tree" || fault mkdir',
     'P=""',
-    `for p in ${q(GRADER_TREE_PATHS)}; do git cat-file -e "$BASE:$p" 2>/dev/null && P="$P $p"; done`,
+    `for p in ${q(basePaths)}; do git cat-file -e "$BASE:$p" 2>/dev/null && P="$P $p"; done`,
     '[ -n "$P" ] || fault "base $BASE has no grader tree"',
     '# shellcheck disable=SC2086',
     'git archive --format=tar -o "$G/base.tar" "$BASE" -- $P || fault "git archive base $BASE"',

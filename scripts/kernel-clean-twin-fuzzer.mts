@@ -29,7 +29,9 @@
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
- * `--json` (full report on stdout).
+ * `--json` (full report on stdout), `--worlds <N>` (seeded property worlds over the corpus seeds, default 10000, 0 =
+ * off; `clean-twin-property-fuzzer.mts`: 1–3 stacked mutators per world on a `worker_threads` pool, each confirming
+ * world a `CLEAN_TWIN_FP {"property": ...}` line with its greedy-shrunk chain), `--seed <uint32>` (the worlds' stream).
  */
 import { readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
@@ -44,10 +46,6 @@ import {
   readKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import { applyMatrixEnv } from '../tests/helpers/quirk-kit/matrix-runner.ts'
-import { createSeamPool } from '../tests/helpers/quirk-kit/seam-pool.ts'
-import { loadScenarioCatalog, recipeOf } from '../tests/helpers/tp-scenarios/record-cell.ts'
-import { InvalidTwinCell, runTwinCell } from '../tests/helpers/tp-scenarios/twin-cell.ts'
 import {
   fuzzCleanTwins,
   type FuzzFixture,
@@ -56,14 +54,14 @@ import {
   type FuzzVerdict,
 } from './lib/clean-twin-mutator.mts'
 import {
-  corpusCausalSeeds,
-  corpusLifecycleSeeds,
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
   evaluateEither,
+  loadAllCorpusSeeds,
   MODEL_EVALUATORS,
   modelSeedsOf,
 } from './lib/clean-twin-corpus-seeds.mts'
+import { runPropertyWorlds, type PropertyReport } from './lib/clean-twin-property-fuzzer.mts'
 import {
   checkLifecycleInvariants,
   KNOWN_LIVE_DB_FRAME,
@@ -83,6 +81,21 @@ interface Args {
   readonly scenarios: boolean
   readonly fast: boolean
   readonly json: boolean
+  /** Seeded property worlds over the corpus seeds (0 = lane off). */
+  readonly worlds: number
+  readonly seed: number
+}
+
+/** `--worlds` / `--seed` default: the pre-enqueue gate's 10k-world lane under one fixed, reproducible stream. */
+const PRE_ENQUEUE_WORLDS = 10_000
+const WORLD_STREAM_SEED = 0x6b6f766f
+
+/** A decimal integer flag value in `[0, max]`. */
+function intFlag(flag: string, v: string | undefined, max: number): number {
+  const n = Number(v)
+  if (v === undefined || !Number.isSafeInteger(n) || String(n) !== v || n < 0 || n > max)
+    throw new Error(`${flag} needs an integer in [0, ${max}], got ${JSON.stringify(v)}`)
+  return n
 }
 
 function parseArgs(argv: readonly string[]): Args {
@@ -90,6 +103,8 @@ function parseArgs(argv: readonly string[]): Args {
   let scenarios = true
   let json = false
   let fast = false
+  let worlds = PRE_ENQUEUE_WORLDS
+  let seed = WORLD_STREAM_SEED
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--input') {
@@ -99,10 +114,12 @@ function parseArgs(argv: readonly string[]): Args {
     } else if (a === '--no-scenarios') scenarios = false
     else if (a === '--json') json = true
     else if (a === '--fast') fast = true
+    else if (a === '--worlds') worlds = intFlag(a, argv[++i], Number.MAX_SAFE_INTEGER)
+    else if (a === '--seed') seed = intFlag(a, argv[++i], 0xffffffff)
     else throw new Error(`unknown argument ${a}`)
   }
   if (fast && !scenarios) throw new Error('--fast and --no-scenarios are exclusive')
-  return { inputs, scenarios, fast, json }
+  return { inputs, scenarios, fast, json, worlds, seed }
 }
 
 const kernel = createKernel()
@@ -163,6 +180,15 @@ interface SeedMiss {
  * twin no longer confirms) is a {@link SeedMiss}.
  */
 async function scenarioFixtures(): Promise<{ fixtures: FuzzFixture[]; misses: SeedMiss[] }> {
+  // Loaded only by a full run: `--fast` never pays for the seam pool / scenario catalog module graph.
+  const [{ applyMatrixEnv }, { createSeamPool }, { loadScenarioCatalog, recipeOf }, twin] =
+    await Promise.all([
+      import('../tests/helpers/quirk-kit/matrix-runner.ts'),
+      import('../tests/helpers/quirk-kit/seam-pool.ts'),
+      import('../tests/helpers/tp-scenarios/record-cell.ts'),
+      import('../tests/helpers/tp-scenarios/twin-cell.ts'),
+    ])
+  const { InvalidTwinCell, runTwinCell } = twin
   const seeds = loadScenarioCatalog().filter(
     e => e.scenario.status.kind === 'active' && recipeOf(e).kind === 'runnable',
   )
@@ -225,16 +251,24 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   let model: ModelReport | null = null
   let dbFrame: DbFrameReport | null = null
   let lifecycle: LifecycleReport | null = null
+  let worlds: Promise<PropertyReport> | null = null
   let scenarioSeeds: readonly string[] | null = null
   try {
     args = parseArgs(argv)
     fixtures = inputFixtures(args)
     if (args.scenarios) {
-      const corpus = corpusCausalSeeds(REPO)
-      model = modelCheck(modelSeedsOf(corpus), MODEL_EVALUATORS)
+      const corpus = loadAllCorpusSeeds(REPO)
+      // The property worlds run on the worker pool while this thread model-checks and fuzzes (a crash: exit 2).
+      worlds =
+        args.worlds > 0
+          ? runPropertyWorlds(corpus.causal, { worlds: args.worlds, seed: args.seed })
+          : null
+      // Awaited below; marked handled so a model-check throw first (exit 2) never also reports it unhandled.
+      worlds?.catch(() => undefined)
+      model = modelCheck(modelSeedsOf(corpus.causal), MODEL_EVALUATORS)
       dbFrame = modelCheckDbFrame(dbFrameSeeds(), DB_FRAME_EVALUATORS)
-      lifecycle = checkLifecycleInvariants(corpusLifecycleSeeds(REPO))
-      fixtures = [...corpus, ...fixtures]
+      lifecycle = checkLifecycleInvariants(corpus.lifecycle)
+      fixtures = [...corpus.causal, ...fixtures]
     }
     if (args.scenarios && !args.fast) {
       const seeded = await scenarioFixtures()
@@ -247,10 +281,19 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     return 2
   }
   const fuzzed = fuzzCleanTwins(fixtures, evaluate)
+  let property: PropertyReport | null
+  try {
+    property = await worlds
+  } catch (err) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: property worlds: ${err instanceof Error ? err.message : String(err)}\n`,
+    )
+    return 2
+  }
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
   const elapsedMs = Math.round(performance.now() - started)
   return settleFuzzerRun(
-    { report, model, dbFrame, lifecycle, scenarioSeeds, elapsedMs, json: args.json },
+    { report, model, dbFrame, lifecycle, property, scenarioSeeds, elapsedMs, json: args.json },
     io,
   )
 }
@@ -261,6 +304,8 @@ export interface FuzzerRun {
   readonly model: ModelReport | null
   readonly dbFrame: DbFrameReport | null
   readonly lifecycle: LifecycleReport | null
+  /** The seeded property worlds (`null`: `--no-scenarios` or `--worlds 0`). */
+  readonly property: PropertyReport | null
   /** The confirmed twin-cell scenario seeds (full run only; `null` under `--fast` / `--no-scenarios`). */
   readonly scenarioSeeds: readonly string[] | null
   readonly elapsedMs: number
@@ -276,10 +321,10 @@ export interface FuzzerRun {
  * mutants. Every skipped baseline of every lane is reported.
  */
 export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
-  const { report, model, dbFrame, lifecycle, elapsedMs: ms } = run
+  const { report, model, dbFrame, lifecycle, property, elapsedMs: ms } = run
   if (run.json)
     io.stdout(
-      `${JSON.stringify({ ...report, modelCheck: model, dbFrame, lifecycle, elapsedMs: ms }, null, 2)}\n`,
+      `${JSON.stringify({ ...report, modelCheck: model, dbFrame, lifecycle, property, elapsedMs: ms }, null, 2)}\n`,
     )
   for (const b of report.skippedBaselines)
     io.stderr(
@@ -305,6 +350,9 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     ...(model?.counterexamples ?? []).map(w => ({ model: w })),
     ...(dbFrame?.counterexamples ?? []).map(w => ({ dbFrame: w })),
     ...(lifecycle?.counterexamples ?? []).map(w => ({ lifecycle: w })),
+    ...(property === null
+      ? []
+      : property.counterexamples.map(w => ({ property: { ...w, seed: property.seed } }))),
   ]
   if (report.counterexamples.length > 0 || witnesses.length > 0) {
     for (const c of report.counterexamples) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
@@ -346,6 +394,12 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
     )
     return 2
   }
+  if (property !== null && property.applied === 0) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS property lane: ${property.worlds} world(s), 0 replayed a stacked mutant\n`,
+    )
+    return 2
+  }
   if (run.scenarioSeeds !== null) {
     const seeds = new Set(run.scenarioSeeds)
     if (!report.applied.some(a => seeds.has(a.fixture))) {
@@ -374,6 +428,7 @@ export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
       : ` db_frame_cells=${dbFrame.cells} db_frame_realized=${dbFrame.realized} ` +
         `known_live_p0=${dbFrame.knownLive.length}`) +
     (lifecycle === null ? '' : ` lifecycle_checked=${lifecycle.checked}`) +
+    (property === null ? '' : ` property_worlds=${property.worlds}`) +
     ` elapsedMs=${ms}\n`
   if (run.json) io.stderr(summary)
   else io.stdout(summary)

@@ -620,7 +620,7 @@ async function cli(...args: string[]): Promise<{ status: number; stdout: string;
 
 describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () => {
   test('active TP scenarios: every applied mutant rejects (0 FP) in < 5s', async () => {
-    const r = await cli('--json')
+    const r = await cli('--json', '--worlds', '0') // the seeded property lane has its own suite (pre-enqueue-clean-twin-fuzz)
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout) as {
       fixtures: number
