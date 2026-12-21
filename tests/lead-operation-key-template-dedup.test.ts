@@ -6,9 +6,16 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canonicalLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
+import {
+  canonicalLeadOperationKey,
+  leadOperationKeyCovers,
+} from '../src/server/core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../src/server/core/url/route-template.ts'
-import { selectWireLeads, type SealedKisRow } from '../src/server/verify/leads/lead-admission.ts'
+import {
+  createConfirmedOperationLedger,
+  selectWireLeads,
+  type SealedKisRow,
+} from '../src/server/verify/leads/lead-admission.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -98,4 +105,26 @@ test('selectWireLeads dedups 8 literal-ID hits of one parameterized route into 1
   // Distinct probed objects of the one operation ride the lead as bounded alternate witnesses (never new leads).
   assert.deepEqual(leads[0]!.alternateKisSnapshotIds, ['kis-1', 'kis-2', 'kis-3'])
   assert.deepEqual(Object.fromEntries(drops), { alternate_witness_budget_exhausted: 4 })
+})
+
+test('digit-bearing static words stay literal in lead keys, so a confirmed one never covers an unrelated route', () => {
+  for (const word of ['search-v2', 'upload-s3', 'login-2fa'])
+    assert.equal(canonicalLeadOperationKey('POST', `/api/${word}`), `POST /api/${word}`)
+  // Pure-digit prefixed ids still fold.
+  assert.equal(canonicalLeadOperationKey('GET', '/orgs/org-1/members'), 'GET /orgs/:id/members')
+  const confirmedKey = canonicalLeadOperationKey('POST', '/api/search-v2')
+  assert.ok(!leadOperationKeyCovers(confirmedKey, canonicalLeadOperationKey('POST', '/api/delete-account')))
+  assert.ok(!leadOperationKeyCovers(confirmedKey, canonicalLeadOperationKey('POST', '/api/login-2fa')))
+
+  const ledger = createConfirmedOperationLedger()
+  ledger.observe(ORIGIN, 'GET', '/api/search-v2')
+  const { leads } = selectWireLeads({
+    rows: [row('kis-del', '/api/delete-account')],
+    confirmed: ledger.operations(),
+    maxLeads: 16,
+  })
+  assert.deepEqual(
+    leads.map(l => l.operationKey),
+    ['GET /api/delete-account'],
+  )
 })
