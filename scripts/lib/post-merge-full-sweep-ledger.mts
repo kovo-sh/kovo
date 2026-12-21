@@ -7,9 +7,15 @@
  * - A `scheduled` row whose commit object is gone (`git cat-file --batch-check` answers `missing`: gc pruned an unreachable tip)
  *   can never be swept nor contained by a base head: it reads as retired (`FULL_SWEEP_ROW_RETIRED`), and a `retired`
  *   row is ledgered once so the object check never repeats for it. Every other git fault throws (fail closed).
- * - Compaction (`appendConclusiveSweepRow`): a conclusive row (`passed` / `regression` / `not_reproduced`) for a
- *   swept head drops every `scheduled` row it covers (an ancestor of that head, or retired) and every `retired` row;
- *   every still-owed `scheduled` row and every history row is kept verbatim.
+ * - Compaction (`appendConclusiveSweepRow`): after a conclusive row (`passed` / `regression` / `not_reproduced`) lands,
+ *   the ledger keeps only what a read still needs, so the owed read stays flat as landings accumulate:
+ *   - a `scheduled` row is dropped once covered (an ancestor of any conclusive head), retired or its object missing;
+ *     every `retired` row is dropped;
+ *   - a `passed` / `not_reproduced` row is dropped when a strict descendant conclusive row exists (that head covers
+ *     everything it covered, transitively) or a later conclusive row names the same sha; `regression` rows are kept;
+ *   - a history row (`started` / `coalesced` / `inconclusive` / `unplaced`) is dropped once its sha is covered (or it
+ *     names no sha); a still-owed sha keeps its history.
+ *   The covered set (reachable from the conclusive heads) is therefore unchanged by compaction.
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -52,7 +58,9 @@ type ConclusiveBody = Extract<
   { readonly event: 'passed' | 'regression' | 'not_reproduced' }
 >
 
-const ledgerOf = (stateDir: string) => join(stateDir, LEDGER_FILE)
+/** `<state>/post-merge-full-sweep.jsonl`. */
+export const sweepLedgerPath = (stateDir: string) => join(stateDir, LEDGER_FILE)
+const ledgerOf = sweepLedgerPath
 const rowLine = (sha: string, body: RecordBody) =>
   `${JSON.stringify({ at: new Date().toISOString(), sha, ...body })}\n`
 
@@ -189,9 +197,8 @@ export function readSweepLedger(repo: string, stateDir: string): SweepRecord[] {
 }
 
 /**
- * Append a conclusive row for the swept head `sha`, then compact under the same ledger lock hold: drop every
- * `scheduled` row it covers (an ancestor of `sha`), retired or whose object is missing, and every `retired` row.
- * The rewrite is atomic (tmp + rename); a git fault throws before anything is rewritten.
+ * Append a conclusive row for the swept head `sha`, then compact under the same ledger lock hold (rules in the
+ * header). The rewrite is atomic (tmp + rename); a git fault throws before anything is rewritten.
  */
 export function appendConclusiveSweepRow(
   repo: string,
@@ -209,21 +216,31 @@ export function appendConclusiveSweepRow(
     ]
     const missing = new Set(missingObjects(repo, live))
     for (const m of missing) sayRetired(m)
-    const swept = live.length ? reachableFrom(repo, [sha]) : new Set<string>()
-    const keep = (r: SweepRecord): boolean => {
+    const heads = [...new Set(rows.filter(isConclusive).map(r => r.sha))]
+    const covered = reachableFrom(repo, heads)
+    // Strict ancestors of some conclusive head: `<sha>^@` names every parent (none for a root commit).
+    const below = reachableFrom(
+      repo,
+      heads.map(h => `${h}^@`),
+    )
+    const lastConclusive = new Map<string, number>()
+    rows.forEach((r, i) => isConclusive(r) && lastConclusive.set(r.sha, i))
+    const keep = (r: SweepRecord, i: number): boolean => {
       switch (r.event) {
         case 'scheduled':
-          return !retired.has(r.sha) && !missing.has(r.sha) && !swept.has(r.sha)
+          return !retired.has(r.sha) && !missing.has(r.sha) && !covered.has(r.sha)
         case 'retired':
           return false
+        case 'regression':
+          return true
+        case 'passed':
+        case 'not_reproduced':
+          return !below.has(r.sha) && lastConclusive.get(r.sha) === i
         case 'coalesced':
         case 'started':
-        case 'passed':
-        case 'regression':
-        case 'not_reproduced':
         case 'inconclusive':
         case 'unplaced':
-          return true
+          return !!r.sha && !covered.has(r.sha)
         default:
           return assertNever(r)
       }
@@ -235,3 +252,6 @@ export function appendConclusiveSweepRow(
     renameSync(tmp, file)
   })
 }
+
+const isConclusive = (r: SweepRecord): boolean =>
+  r.event === 'passed' || r.event === 'regression' || r.event === 'not_reproduced'
