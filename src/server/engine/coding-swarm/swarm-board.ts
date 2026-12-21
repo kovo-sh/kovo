@@ -42,11 +42,13 @@ import { matchesTemplate } from '../../core/url/route-shape.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import type { LeaseLens, RootWorkerMode } from './coordinator-tool-surface.ts'
 import { assertNever } from './seam-contracts.ts'
-import type {
-  ConfirmedCapsule,
-  HostConfirmedProof,
-  SwarmBoardReceiptPlane,
-  SwarmConfirmationInput,
+import { emptyConfirmedBySeverity, type ConfirmedBySeverity } from './proof-proximity.ts'
+import {
+  confirmationSeverityOf,
+  type ConfirmedCapsule,
+  type HostConfirmedProof,
+  type SwarmBoardReceiptPlane,
+  type SwarmConfirmationInput,
 } from './shared-plane-receipts.ts'
 
 /**
@@ -384,6 +386,8 @@ export class SwarmBoard {
   private readonly attemptGroupK = new Map<string, number>()
   private readonly receipts = new Set<string>()
   private readonly operations = new Set<string>()
+  /** Distinct confirmations by calibrated receipt severity (the radar's `confirmed_by_sev`). */
+  private readonly bySeverity = emptyConfirmedBySeverity()
   /** Area each worker was spawned on (scoped deltas resolve a `stopped` event's lease through it). */
   private readonly spawnAreas = new Map<string, string>()
   /** Mode each worker was spawned in: an `audit` worker never receives a lead (it cannot verify one). */
@@ -411,6 +415,18 @@ export class SwarmBoard {
   /** Kernel-settled confirmations on the board (each one distinct receipt). */
   get confirmedCount(): number {
     return this.receipts.size
+  }
+
+  /** Distinct confirmations by calibrated severity (`uncalibrated`: floor / unpublished receipts). */
+  get confirmedBySeverity(): ConfirmedBySeverity {
+    return { ...this.bySeverity }
+  }
+
+  /** The pass@k attempt group of `workerId`'s held lease (`null`: no attempt-lane lease). */
+  attemptGroupOf(workerId: string): string | null {
+    for (const l of this.leases.values())
+      if (l.owner === workerId && l.lane.kind === 'attempt') return l.lane.group
+    return null
   }
 
   /** Bind the single append listener (replaces any earlier one); it sees every event after it is appended. */
@@ -633,6 +649,7 @@ export class SwarmBoard {
         : { kind: 'withheld', reason: 'receipt_plane_unbound' }
     this.receipts.add(c.receiptId)
     if (op !== null) this.operations.add(op)
+    this.bySeverity[confirmationSeverityOf(c) ?? 'uncalibrated'] += 1
     const { workerId, oracle, receiptId } = c
     const opKey = c.operationKey === null ? {} : { operationKey: c.operationKey }
     const event = this.append({ kind: 'confirmed', workerId, oracle, receiptId, ...opKey, capsule })

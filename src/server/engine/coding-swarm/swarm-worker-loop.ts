@@ -65,7 +65,12 @@ import type {
 import { assertNever } from './seam-contracts.ts'
 import { sandboxDeadShellOf } from './shell-health.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
-import { PEAK_CONCURRENCY_COUNTER, SWARM_COORDINATOR_CONVERSATION_ID } from './types.ts'
+import {
+  isRootConversationId,
+  PEAK_CONCURRENCY_COUNTER,
+  SWARM_COORDINATOR_CONVERSATION_ID,
+} from './types.ts'
+import { AttemptGroupForks } from './worker-prefix-fork.ts'
 import { WorkerActivity, type WorkerLastReject } from './worker-activity.ts'
 import { runMinimalCodingWorker } from './worker-loop.ts'
 import {
@@ -222,7 +227,7 @@ export type SwarmWakeReason = 'worker_exit' | 'board_post' | 'confirmed' | 'hear
 
 /** The `wait()` wake a board event raises: notes and confirmations wake; lifecycle events are the pool's own. */
 function boardWake(e: SwarmBoardEvent): 'board_post' | 'confirmed' | null {
-  if (e.workerId === COORDINATOR_BOARD_ID) return null // the Root's own posts never wake its own wait_for_workers
+  if (isRootConversationId(e.workerId)) return null // the Root's (any outer wave's) own posts never wake its wait
   switch (e.kind) {
     case 'note':
       return 'board_post'
@@ -356,12 +361,16 @@ export class SwarmWorkerPool {
   private lastOpenLeadsBoardSeq = 0
   /** Host-isolation M3: the roster's disjoint tenant pairs; a running child holds one (overflow: `shared_fallback`). */
   private readonly lanes: TenantLanePool
+  /** KOVO-NEXT-P3: pass@k siblings forked over one verified KV prefix; the first confirmation cancels the rest. */
+  private readonly forks: AttemptGroupForks
 
   constructor(o: SwarmWorkerPoolOptions) {
     this.o = o
     this.lanes = createTenantLanePool(o.rt.personas ?? [])
+    this.forks = new AttemptGroupForks(o.counter)
     this.notePeak(1)
     o.board.listen(e => {
+      if (e.kind === 'confirmed') this.forks.onConfirmed(e.workerId)
       // A child's own `kovo-board lead` feeds its per-turn `leads_posted` / `reads_since_lead` tail facts.
       if (e.kind === 'note' && e.audience === 'lead')
         this.workers.get(e.workerId)?.activity.noteLead()
@@ -393,6 +402,9 @@ export class SwarmWorkerPool {
     const { counter } = this.o
     if (this.workers.has(spec.workerId))
       throw new Error(`SwarmWorkerPool: worker id '${spec.workerId}' was already launched`)
+    const group = this.o.board.attemptGroupOf(spec.workerId)
+    if (group !== null)
+      this.forks.join(group, spec.workerId, reason => this.stop(spec.workerId, reason))
     const controller = new AbortController()
     const w: PoolWorker = {
       spec,
@@ -660,6 +672,7 @@ export class SwarmWorkerPool {
     const o = this.o
     const { workerId, area } = w.spec
     o.board.releaseArea(workerId, area)
+    this.forks.leave(workerId)
     w.endedMs = o.now()
     o.board.recordWorkerLifecycle(workerId, {
       phase: 'stopped',
@@ -709,10 +722,12 @@ export class SwarmWorkerPool {
   /** The worker's LLM port: every served turn counted (the summary comes from its `WorkerActivity`). */
   private meteredLlm(w: PoolWorker): SwarmLlmPort {
     const { llm } = this.o
+    const forks = this.forks
     return {
       model: llm.model,
       ...(llm.contextWindow !== undefined ? { contextWindow: llm.contextWindow } : {}),
       async complete(req) {
+        forks.observeRequest(w.spec.workerId, req.messages) // attempt siblings: byte-identical KV prefix or throw
         const res = await llm.complete(req)
         w.turns += 1
         return res

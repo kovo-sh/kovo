@@ -196,6 +196,10 @@ function calibrationOf(input: SwarmConfirmationInput): CapsuleCalibration {
   }
 }
 
+/** The calibrated severity a confirmation's receipt carries (`null`: floor / unpublished, uncalibrated). */
+export const confirmationSeverityOf = (input: SwarmConfirmationInput): Finding['severity'] | null =>
+  calibrationOf(input).severity
+
 function proofOf(input: SwarmConfirmationInput): Readonly<Record<string, unknown>> | null {
   switch (input.kind) {
     case 'floor':

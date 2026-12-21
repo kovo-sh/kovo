@@ -23,6 +23,12 @@ import {
   type RootIdleSurfaceFacts,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
+import {
+  emptyConfirmedBySeverity,
+  proofProximityFactsOf,
+  proofProximityRadar,
+  type ProofProximityFacts,
+} from '../src/server/engine/coding-swarm/proof-proximity.ts'
 import { ProveThrashTally } from '../src/server/engine/coding-swarm/root-route-probe-coverage.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
@@ -238,7 +244,19 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       routeCoverageFile: null,
       notFoundOnlyRoutes: OPEN.notFoundOnlyRoutes,
       thrashRoutes: OPEN.thrashRoutes.map(t => ({ ...t, unsentWriteSiblings: [] })),
+      proofProximity: proofProximityFactsOf(
+        proofProximityRadar(OPEN),
+        emptyConfirmedBySeverity(),
+        0,
+      ),
     })
+    const radar = (idle.at(-1) as { proofProximity: ProofProximityFacts }).proofProximity
+    assert.equal(radar.facts, 'confirmed_by_sev=0/0/0/0 unescalated_footholds=0 info_gain_5t=0')
+    assert.deepEqual(
+      radar.footholds.map(r => [r.op, r.vQed]),
+      [['GET /api/delta/:id', 0.5]],
+      'the 404-only route is the one observed unit; refuted thrash rows score 0',
+    )
   })
 
   it('elides every probe-coverage segment at zero (lossless, append-only footer)', () => {

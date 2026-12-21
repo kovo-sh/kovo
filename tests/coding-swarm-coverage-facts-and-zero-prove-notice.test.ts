@@ -135,6 +135,12 @@ describe('Root untouched-surface raw facts', () => {
         routeCoverageFile: null,
         notFoundOnlyRoutes: [],
         thrashRoutes: [],
+        proofProximity: {
+          facts: 'confirmed_by_sev=0/0/0/0 unescalated_footholds=0 info_gain_5t=0',
+          footholds: [],
+          frontierRows: 0,
+          topUcb: null,
+        },
       },
     ])
     assert.match(out.kind === 'output' ? out.text : '', /"\/api\/orders"/)

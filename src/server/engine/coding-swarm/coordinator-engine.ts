@@ -16,6 +16,8 @@
  *     budget/window-resolved `max_children` (refused with raw host facts), `wait_for_workers`, `message_worker` and
  *     `finish_scan` (explicit `TerminalDisposition`; the first on `proves_run === 0` gets ONE raw-fact reflection). A
  *     tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`) replace the Coordinator handoff.
+ *     An accepted finish with runway, a non-empty residual frontier and wave progress opens outer wave
+ *     `coordinator.w<n+1>` over the same board / route ledger / receipts (`multi-wave-search.ts`).
  *   - H2: `PassiveRunFactsLedger` observes every kernel request and board event and emits the host fairness summary at
  *     stop (no completion gate or invented turn cap; only the operator's own `cfg.maxTurns` is honored).
  *   - ONE `SwarmBoard`; every session opens with `buildWorkerSystemPrompt()`; the Root's brief inlines the byte-bounded
@@ -59,6 +61,7 @@ import {
 } from './root-finish-telemetry.ts'
 import { ProveThrashTally } from './root-route-probe-coverage.ts'
 import { foldExploreRound } from './kovo-run-diff.ts'
+import { runOuterWaves } from './multi-wave-search.ts'
 import { SwarmRouteLedger } from './swarm-route-ledger.ts'
 import {
   extractUnconfirmedCrossPrincipalFacts,
@@ -429,10 +432,16 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     orchestrator.bindSharedPlane(scratch.shared) // `finish_scan` spills `/kovo-shared/finish-facts.json`
     routeLedger.seedDeclaredRoutes(planeOpenapiRoutesOf(scratch.shared.hostDir)) // raw coverage only
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow })
-    const activity = new WorkerActivity()
-    const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
     let rootExit: MinimalWorkerStopReason | null = null
-    try {
+    // ONE Root session per outer wave (`multi-wave-search.ts`): wave 1 on the Root's workspace, wave n >= 2 on its own.
+    const runRootWave = async (
+      workerId: string,
+      waveBrief: string,
+      ws: SwarmWorkspace | undefined,
+      dir: string,
+    ) => {
+      const activity = new WorkerActivity()
+      const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
       const root = await runMinimalCodingWorker({
         rt: observeWorkerRuntime(art, activity, counter),
         // A soft provider outage is slept through within the run horizon; anything else still throws (`root_failed`).
@@ -445,14 +454,14 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         }),
         board: ctx.board,
         ledger: ctx.ledger,
-        workerId: ROOT_ID,
+        workerId,
         area: ROOT_AREA,
         target: cfg.target,
-        role: { kind: 'root', orchestrator, brief },
+        role: { kind: 'root', orchestrator, brief: waveBrief },
         activity,
-        sessionId: `${srt.runId ?? CODING_SWARM_COORDINATOR_ID}:${ROOT_ID}`,
-        scratchDir,
-        ...(workspace ? { workspace } : {}),
+        sessionId: `${srt.runId ?? CODING_SWARM_COORDINATOR_ID}:${workerId}`,
+        scratchDir: dir,
+        ...(ws ? { workspace: ws } : {}),
         signal: gate.signal,
         admitTurn,
         budgetUsd: cfg.budgetUsd,
@@ -462,7 +471,35 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         nowMs: ctx.now,
       })
       counter(`root.stop.${root.stopReason}`)
-      rootExit = root.stopReason
+      return root.stopReason
+    }
+    try {
+      const waves = await runOuterWaves({
+        rootId: ROOT_ID,
+        brief,
+        host: orchestrator,
+        runOpen: () => !gate.signal.aborted && gate.withinBudget(),
+        runWave: async ({ wave, workerId, brief: waveBrief }) => {
+          if (wave === 1) return runRootWave(workerId, waveBrief, workspace, scratchDir)
+          let ws: SwarmWorkspace | undefined
+          try {
+            ws = srt.openWorkspace ? await srt.openWorkspace(workerId, gate.signal) : undefined
+          } catch (err) {
+            if (!gate.signal.aborted) throw err
+            return 'aborted' // a run stopped mid-provisioning is a clean stop
+          }
+          try {
+            const dir = ws?.scratchDir ?? join(scratchRoot, workerId)
+            await mkdir(dir, { recursive: true })
+            return await runRootWave(workerId, waveBrief, ws, dir)
+          } finally {
+            await ws?.release()
+          }
+        },
+        counter,
+      })
+      counter('root.waves', waves.waves)
+      rootExit = waves.rootExit
     } catch (err) {
       // A Root throw (non-provider, hard / unabsorbable outage) fails the run closed. A soft provider outage first drains
       // the children still proving on healthy profiles while the gate stays open (horizon-bounded: the deadline trips it).
