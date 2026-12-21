@@ -14,68 +14,14 @@ import { describe, it } from 'node:test'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { scriptCallsKovoProve } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import { errorCardinality } from '../src/server/verify/coding-prove/prove-slot-and-baseline-solver.ts'
-import {
-  loopbackProveHost,
-  startJsonFixture,
-  type FixtureReply,
-  type FixtureRequest,
-  type LoopbackPersona,
-} from './helpers/universal-prove-loopback.ts'
+import { PREVIEW_PERSONAS, previewApp, type PreviewTwin } from './helpers/proveslot-preview-twins.ts'
+import { loopbackProveHost, startJsonFixture } from './helpers/universal-prove-loopback.ts'
 
 type T = Parameters<typeof loopbackProveHost>[0]
 
-const PERSONAS: readonly LoopbackPersona[] = [
-  { handle: 'member_a', tenant: 'tenant-a', role: 'member', token: 'sess-member-a-4e1b7c9d02' },
-  { handle: 'member_b', tenant: 'tenant-b', role: 'member', token: 'sess-member-b-8a3f6d1e57' },
-]
-const PROJECTS: Readonly<Record<string, readonly string[]>> = {
-  member_a: ['prj-a-71c2'],
-  member_b: ['prj-b-93d4'],
-}
-
-const render = (t: string): string =>
-  t.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) => String(BigInt(a) * BigInt(b)))
-
-/**
- * A synthetic preview + search API: `POST /api/previews` needs `{ projectId, title }` (the caller's own project) and
- * answers 422 with per-field errors; `GET /api/rows` needs a known `projectId`. The vulnerable twin evaluates the
- * preview title and the row id predicate; the clean twin echoes the title verbatim and matches the id literally.
- */
-function previewApp(twin: 'vulnerable' | 'clean') {
-  return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {
-    if (actor === null) return [401, { error: 'unauthorized' }]
-    const own = PROJECTS[actor] ?? []
-    if (method === 'GET' && url.pathname === '/api/projects')
-      return [200, { projects: own.map(id => ({ id, name: `project ${id}` })) }]
-    if (method === 'POST' && url.pathname === '/api/previews') {
-      const errors: Record<string, string[]> = {}
-      if (!own.includes(String(json['projectId'] ?? ''))) errors['projectId'] = ['must be one of your projects']
-      if (typeof json['title'] !== 'string' || json['title'] === '') errors['title'] = ['is required']
-      if (Object.keys(errors).length > 0) return [422, { errors }]
-      const title = String(json['title'])
-      return [201, { id: 'pv-1', html: twin === 'vulnerable' ? render(title) : title }]
-    }
-    if (method === 'POST' && url.pathname === '/api/codes') return [422, { errors: { code: ['bad format'] } }]
-    if (method === 'POST' && url.pathname === '/api/locked') return [403, { error: 'forbidden' }]
-    if (method === 'GET' && url.pathname === '/api/rows') {
-      const projectId = url.searchParams.get('projectId') ?? ''
-      if (!own.includes(projectId))
-        return [422, { detail: [{ loc: ['query', 'projectId'], msg: 'unknown project', type: 'value_error' }] }]
-      const raw = url.searchParams.get('id') ?? ''
-      const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
-      const hit =
-        twin === 'vulnerable'
-          ? !eq || Number(eq[1]) === Number(eq[2])
-          : raw === '1'
-      return [200, { rows: hit ? [{ id: 1, label: 'alpha-record' }] : [] }]
-    }
-    return [404, { error: 'not_found' }]
-  }
-}
-
-async function hostFor(t: T, twin: 'vulnerable' | 'clean') {
-  const origin = await startJsonFixture(t, PERSONAS, previewApp(twin))
-  return loopbackProveHost(t, origin, PERSONAS)
+async function hostFor(t: T, twin: PreviewTwin) {
+  const origin = await startJsonFixture(t, PREVIEW_PERSONAS, previewApp(twin))
+  return loopbackProveHost(t, origin, PREVIEW_PERSONAS)
 }
 
 /** Run one explore round and return the JSON it logged last. */
@@ -95,9 +41,9 @@ describe('kovo.solveBaseline: 400 / 422 error-cardinality coordinate descent', (
   it('fills a missing foreign key from the SAME persona own 2xx ids (never a peer)', async t => {
     const receipt = await explore(
       t,
-      `await kovo.http('member_b', '/api/projects')
-      await kovo.http('member_a', '/api/projects')
-      const r = await kovo.solveBaseline('member_a', 'POST /api/previews', { json: { title: 'hello' } })
+      `await kovo.http('bob', '/api/projects')
+      await kovo.http('alice', '/api/projects')
+      const r = await kovo.solveBaseline('alice', 'POST /api/previews', { json: { title: 'hello' } })
       console.log(JSON.stringify({ kind: r.kind, status: r.response.status, request: r.request, slots: r.slots }))`,
     )
     assert.equal(receipt['kind'], 'solved', JSON.stringify(receipt))
@@ -111,8 +57,8 @@ describe('kovo.solveBaseline: 400 / 422 error-cardinality coordinate descent', (
   it('repairs a wrong query value named by a structured error location', async t => {
     const receipt = await explore(
       t,
-      `await kovo.http('member_a', '/api/projects')
-      const r = await kovo.solveBaseline('member_a', '/api/rows?id=1&projectId=0')
+      `await kovo.http('alice', '/api/projects')
+      const r = await kovo.solveBaseline('alice', '/api/rows?id=1&projectId=0')
       console.log(JSON.stringify({ kind: r.kind, url: r.request.url }))`,
     )
     assert.deepEqual(receipt, { kind: 'solved', url: '/api/rows?id=1&projectId=prj-a-71c2' })
@@ -121,7 +67,7 @@ describe('kovo.solveBaseline: 400 / 422 error-cardinality coordinate descent', (
   it('returns a typed unsolved receipt when no coordinate lowers the error cardinality', async t => {
     const receipt = await explore(
       t,
-      `const r = await kovo.solveBaseline('member_a', 'POST /api/codes', { json: { code: 'x' } })
+      `const r = await kovo.solveBaseline('alice', 'POST /api/codes', { json: { code: 'x' } })
       console.log(JSON.stringify({ kind: r.kind, lastStatus: r.lastStatus, remaining: r.remainingErrorCount,
         attempts: r.attempts, request: r.request }))`,
     )
@@ -136,7 +82,7 @@ describe('kovo.solveBaseline: 400 / 422 error-cardinality coordinate descent', (
   it('never descends on a non-validation refusal', async t => {
     const receipt = await explore(
       t,
-      `const r = await kovo.solveBaseline('member_a', 'POST /api/locked', { json: { a: 1 } })
+      `const r = await kovo.solveBaseline('alice', 'POST /api/locked', { json: { a: 1 } })
       console.log(JSON.stringify({ kind: r.kind, lastStatus: r.lastStatus, attempts: r.attempts }))`,
     )
     assert.deepEqual(receipt, { kind: 'unsolved', lastStatus: 403, attempts: 1 })
@@ -149,10 +95,10 @@ describe('kovo.solveBaseline: 400 / 422 error-cardinality coordinate descent', (
 })
 
 const SOLVE_THEN_PROVE = (oracle: string, call: string) => `
-  await kovo.http('member_a', '/api/projects')
-  const base = await kovo.solveBaseline('member_a', ${call})
+  await kovo.http('alice', '/api/projects')
+  const base = await kovo.solveBaseline('alice', ${call})
   if (base.kind !== 'solved') throw new Error('baseline unsolved: ' + base.lastStatus)
-  await kovo.proveSlot({ actor: kovo.user('member_a'), request: base.request, ${oracle} })
+  await kovo.proveSlot({ actor: kovo.user('alice'), request: base.request, ${oracle} })
 `
 const COMPUTE_EXPR = SOLVE_THEN_PROVE(
   "slot: 'body.title', oracle: 'compute_expr', mint: { openDelim: '{{', closeDelim: '}}' }",
@@ -163,7 +109,7 @@ const QUERY_DIFF = SOLVE_THEN_PROVE(
   "'/api/rows?id=1&projectId=0'",
 )
 
-async function prove(t: T, twin: 'vulnerable' | 'clean', script: string) {
+async function prove(t: T, twin: PreviewTwin, script: string) {
   const { host, counters } = await hostFor(t, twin)
   return { out: await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script }), counters }
 }
@@ -198,7 +144,7 @@ describe('kovo.proveSlot: one-slot differential through the universal kovo.prove
     const { out } = await prove(
       t,
       'vulnerable',
-      `await kovo.proveSlot({ actor: 'member_a', request: { url: '/api/rows?id=1' }, slot: 'query.id',
+      `await kovo.proveSlot({ actor: 'alice', request: { url: '/api/rows?id=1' }, slot: 'query.id',
         oracle: 'egress_exfil' })`,
     )
     assert.equal(out.confirmed, false)
@@ -209,7 +155,7 @@ describe('kovo.proveSlot: one-slot differential through the universal kovo.prove
     const { out } = await prove(
       t,
       'vulnerable',
-      `await kovo.proveSlot({ actor: 'member_a', request: { url: '/api/rows?id=1' }, slot: 'body.id',
+      `await kovo.proveSlot({ actor: 'alice', request: { url: '/api/rows?id=1' }, slot: 'body.id',
         oracle: 'query_differential' })`,
     )
     assert.match(String(out.hint), /slot must be one of the request's data slots: query\.id/)
