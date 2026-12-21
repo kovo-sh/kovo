@@ -558,8 +558,8 @@ export function dispatchPersonaOf(core: ProveHostCore, round: RoundState, person
     core.onCounter?.('coding_prove.explore.reserved_persona_refused')
     throw new ProveSandboxApiMisuseError(
       `persona_reserved_for_prove: "${reserved.id}" is a ${reserved.custody ?? 'shared_any'} account reserved for ` +
-        `proof rounds (kovo-run --prove); an explore round sends as the recon lane (valid: ${valid.join(', ')})`,
-      `kovo.http(persona, req) with persona in [${valid.join(', ')}]; send as "${reserved.id}" inside a --prove script`,
+        `proof rounds (a kovo.prove(...) script); an explore round sends as the recon lane (valid: ${valid.join(', ')})`,
+      `kovo.http(persona, req) with persona in [${valid.join(', ')}]; or wrap the "${reserved.id}" send in kovo.prove(...)`,
       'persona_reserved_for_prove',
     )
   }

@@ -38,7 +38,8 @@ const quickstart = (): string =>
   page(
     'Quickstart: one differential probe',
     'A script is an async body run in a sandbox; the host sends every request, records the wire and settles the',
-    'verdict. Types: `/kovo-shared/kovo.d.ts`. Explore first (one round, no verdict), then prove (two rounds):',
+    'verdict. Types: `/kovo-shared/kovo.d.ts`. ONE command runs every script: a script without `kovo.prove` explores',
+    '(one round, no verdict); the same command proves (two fresh isolated rounds) once the script calls `kovo.prove`:',
     '',
     ...fence(
       "kovo-run <<'EOF'",
@@ -47,11 +48,16 @@ const quickstart = (): string =>
       'console.log(res.status, await res.json())',
       'EOF',
       'kovo-run -e "console.log((await kovo.users.owner.fetch(\'/api/me\')).status)"',
-      "kovo-run --prove <oracle> [--mode <mode>] <<'EOF' ... EOF",
+      "kovo-run <<'EOF'",
+      'const { owner, outsider } = kovo.users',
+      "await kovo.prove({ probe: () => outsider.fetch('/api/items/7'), control: () => owner.fetch('/api/items/7') })",
+      'EOF',
+      "kovo-run --oracle <o> [--mode <mode>] <<'EOF' ... EOF",
     ),
     '',
-    '`-e <code>` runs inline code through the same preflight and round as a heredoc; `--from r<N>` replays an explore',
-    'round. `principal_a` / `principal_b` are any two `kovo.users` slots; the `variant_input` is what you change.',
+    '`-e <code>` runs inline code through the same preflight and round as a heredoc; `--oracle <o>` names one oracle',
+    'family (`--prove [<oracle>]` is the accepted legacy alias); `--oracle <o> --from r<N>` replays an explore round.',
+    '`principal_a` / `principal_b` are any two `kovo.users` slots; the `variant_input` is what you change.',
   )
 
 const usersAndFetch = (): string =>
@@ -359,7 +365,7 @@ const preflightAndErrors = (): string =>
     'Preflight and errors',
     'Before Round 1 the host checks the call shape (oracle, mode, args, run topology) and compiles the script with V8:',
     'a refusal is a `REJECTED` verdict whose `frame:` carets the syntax error; zero requests are sent.',
-    "`kovo-run --prove <oracle> --dry-run` prints the oracle's registry contract without sending anything.",
+    "`kovo-run --oracle <o> --dry-run` prints the oracle's registry contract without sending anything.",
     '',
     'A verdict is compact plain text: line 1 `CONFIRMED <oracle>[/<mode>] r<N>` or',
     '`REJECTED [<disposition>] <reasonCode> <oracle>[/<mode>] r<N>`, then `kernel:`, `timeline:`, `frame:`,',
@@ -381,9 +387,9 @@ const verdictAndSettlement = (): string =>
     'Order per round: script -> host settlement -> host replays -> `afterEach` cleanups (LIFO). Bind slots',
     '(`probe`, `control`, `victimSetup`, ...) with `kovo.diff` / `kovo.bind`; `--dry-run` lists the roles needed.',
     '',
-    'No oracle name? Mark the ONE probe with `kovo.prove` and run bare `kovo-run --prove`: the host settles it through',
-    'the one oracle its sealed facts (host mints, probe persona, `witness: { kind }`) admit, and rejects',
-    '`ambiguous_multi_oracle` when several confirm (then name one: `kovo-run --prove <oracle>`).',
+    'No oracle name? Mark the ONE probe with `kovo.prove` and run the script with plain `kovo-run`: the host settles it',
+    'through the one oracle its sealed facts (host mints, probe persona, `witness: { kind }`) admit, and rejects',
+    '`ambiguous_multi_oracle` when several confirm (then name one: `kovo-run --oracle <o>`).',
     '',
     ...fence(
       'const { probe, control } = await kovo.prove({ probe: () => outsider.fetch(url), control: () => owner.fetch(url) })',

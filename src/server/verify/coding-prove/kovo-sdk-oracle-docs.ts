@@ -5,7 +5,7 @@
  * role synonyms, syntax, the runnable example script, and the doc of every role tag its modes read. Workers open one
  * file on demand with `cat` / `rg`; no prompt carries it. Documentation only: the host stays the sole validator.
  */
-import { renderOracleRecipe } from './kovo-run-grammar.ts'
+import { KOVO_RUN_ORACLE_FLAG, renderOracleRecipe } from './kovo-run-grammar.ts'
 import {
   ORACLE_SPEC_REGISTRY,
   type OracleModeSpec,
@@ -63,6 +63,10 @@ function v8ModeGist(m: V8FamilyModeSpec): string {
   )
 }
 
+/** The one submit line of an oracle family: the unified `kovo-run --oracle <o>` command (`--prove <o>` = alias). */
+const submitLineOf = (oracle: string): string =>
+  `kovo-run ${KOVO_RUN_ORACLE_FLAG} ${oracle} [--mode <mode>] <<'EOF' ... EOF`
+
 function headerLines(spec: OracleSpec): readonly string[] {
   if (spec.kind === 'v8_family')
     return [
@@ -71,14 +75,14 @@ function headerLines(spec: OracleSpec): readonly string[] {
         ? [`- modes (${code('--mode')}): ${spec.modes.map(m => code(m.mode)).join(', ')}`]
         : []),
       ...spec.modes.map(v8ModeGist),
-      `- submit: ${code(`kovo-run --prove ${spec.canonicalName} [--mode <mode>] <<'EOF' ... EOF`)}`,
+      `- submit: ${code(submitLineOf(spec.canonicalName))}`,
     ]
   return [
     ...(spec.aliases.length > 0 ? [`- aliases: ${spec.aliases.map(code).join(', ')}`] : []),
     `- settlement: ${code(spec.settlement)} (exclusive per-origin quiesce lease), kernel class ${code(spec.kernelVulnClass)}`,
     ...(spec.defaultMode !== undefined ? [`- default mode: ${code(spec.defaultMode)}`] : []),
     ...(spec.note !== undefined ? [`- note: ${spec.note}`] : []),
-    `- submit: ${code(`kovo-run --prove ${spec.canonicalName} [--mode <mode>] <<'EOF' ... EOF`)}`,
+    `- submit: ${code(submitLineOf(spec.canonicalName))}`,
   ]
 }
 

@@ -129,7 +129,7 @@ describe('zero-LLM registry help', () => {
     assert.match(doc, /- aliases: .*`singleton_subresource_write`/)
     for (const m of write.modes) {
       assert.ok(doc.includes(`## Mode \`${m.mode}\` (dialect \`${m.dialectId}\`)`), m.mode)
-      assert.ok(doc.includes(`--prove cross_tenant_write --mode ${m.mode} | mint `), m.mode)
+      assert.ok(doc.includes(`--oracle cross_tenant_write --mode ${m.mode} | mint `), m.mode)
       assert.ok(doc.includes(m.exampleScript.split('\n')[1]!), 'example script rendered')
     }
     assert.match(doc, /roles victimSetup > beforeRead > probe > afterRead \? attackerBaseline/)
@@ -164,7 +164,7 @@ describe('first-miss zero-turn recipe card', () => {
     assert.equal(first.exitCode, 1)
     assert.match(
       first.recipe ?? '',
-      /^kovo-run --prove cross_tenant_read --mode read \| mint victimCanary/,
+      /^kovo-run --oracle cross_tenant_read --mode read \| mint victimCanary/,
     )
     assert.ok(first.text.split('\n').includes(`recipe: ${first.recipe}`))
     assert.equal(renderProveRun(req, rejection(['victimSetup']), cards).recipe, undefined)

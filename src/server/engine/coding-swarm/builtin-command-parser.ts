@@ -545,11 +545,18 @@ function relayedSteps<B extends string>(
   return steps
 }
 
-/** `--prove` / `--prove=<oracle>` in a `kovo-run` argv: the run settles through the confirmation kernel. */
+/** `--prove[=<oracle>]` / `--oracle[=]<o>` in a `kovo-run` argv: the run settles through the confirmation kernel. */
 export const isProveArgv = (argv: readonly string[]): boolean =>
-  argv.some(a => a === '--prove' || a.startsWith('--prove='))
+  argv.some(
+    a =>
+      a === '--prove' || a.startsWith('--prove=') || a === '--oracle' || a.startsWith('--oracle='),
+  )
 
-/** A kernel-settled builtin step: `kovo-run --prove` (and historical `kovo-prove` rows read from transcripts). */
+/**
+ * A kernel-settled builtin step by its argv: `kovo-run --prove` / `--oracle <o>` (and historical `kovo-prove` rows
+ * read from transcripts). A plain `kovo-run` whose script calls `kovo.prove(...)` is classified by its script AST in
+ * the engine scheduler (`tool-surface.ts`): this runtime-layer parser never reads script syntax.
+ */
 const isProveStep = (builtin: string, argv: readonly string[]): boolean =>
   builtin === 'kovo-prove' || (builtin === 'kovo-run' && isProveArgv(argv))
 

@@ -197,7 +197,7 @@ describe('kovo.user(id)', () => {
 
   it('looks a user up by its kovo.personas id and fails fast on an unknown id', () => {
     const users = kovoUsersApi(deps)
-    const user = kovoUserApi(users, new Set())
+    const user = kovoUserApi(users, new Set(), () => {})
     assert.equal(user('bob'), users.outsider)
     assert.equal(user('anonymous'), users.anon)
     assert.throws(

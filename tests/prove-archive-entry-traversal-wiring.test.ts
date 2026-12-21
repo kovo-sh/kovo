@@ -163,7 +163,7 @@ describe('archive_entry_traversal SDK / registry exposure', () => {
   test('the generated kovo.d.ts exposes the mode and the mint; oracles/file_boundary.md its recipe', () => {
     const dts = renderKovoSdkDts()
     const doc = KOVO_SDK_ORACLE_DOCS['oracles/file_boundary.md']!()
-    assert.ok(doc.includes('kovo-run --prove file_boundary --mode archive_entry_traversal'))
+    assert.ok(doc.includes('kovo-run --oracle file_boundary --mode archive_entry_traversal'))
     assert.ok(dts.includes('  archiveEntryCanary: { opts: '))
     assert.ok(dts.includes('"archive_entry_traversal"'))
   })

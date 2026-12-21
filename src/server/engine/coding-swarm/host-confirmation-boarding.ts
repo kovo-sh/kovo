@@ -72,14 +72,22 @@ export function reconcileBoardLedger(board: SwarmBoard, ledger: ConfirmationLedg
 }
 
 /**
- * A confirmed auto-matrix receipt: what a confirmation board records. `pathTemplate` is the origin-less route template,
- * the same subject a `kovo-run --prove` / grant-seed confirmation of the route carries (oracle + subject dedupe).
+ * A confirmed auto-matrix receipt: what a confirmation board records. `pathTemplate` is the origin-less route template;
+ * `operationKey` (`<METHOD> <pathTemplate>`, the method read off the host row's `endpoint`) is the ONE board subject
+ * every path boards it under (Turn-0 floor and worker explore rounds alike: oracle + subject dedupe).
  */
 export interface ExploreAutoMatrixConfirmation {
   readonly oracle: string
   readonly pathTemplate: string
+  readonly operationKey: string
   readonly receiptId: string
   readonly owner: string
+}
+
+/** The wire method of a host auto-matrix `endpoint` (`<METHOD> <origin><path template>`); `null` when it has none. */
+function endpointMethodOf(endpoint: string): string | null {
+  const at = endpoint.indexOf(' ')
+  return at > 0 ? endpoint.slice(0, at).toUpperCase() : null
 }
 
 /** The round's confirmed auto-matrix receipts; each rejected row is counted as `auto_matrix.rejected.<reasonCode>`. */
@@ -88,13 +96,20 @@ export function exploreAutoMatrixConfirmationsOf(
   counter: (name: string) => void,
 ): ExploreAutoMatrixConfirmation[] {
   const confirmed: ExploreAutoMatrixConfirmation[] = []
-  for (const { pathTemplate, owner, verdict: v } of exploreAutoMatrixProofsOf(out)) {
+  for (const { endpoint, pathTemplate, owner, verdict: v } of exploreAutoMatrixProofsOf(out)) {
     if (v.kind === 'rejected') {
       counter(`auto_matrix.rejected.${v.reasonCode}`)
       continue
     }
+    const method = endpointMethodOf(endpoint)
+    // A confirmed row without a method-exact subject can be neither deduplicated nor cited: fail closed (count it).
+    if (method === null) {
+      counter('auto_matrix.confirmed_without_method')
+      continue
+    }
     counter('auto_matrix.confirmed')
-    confirmed.push({ oracle: v.oracle, pathTemplate, receiptId: v.receiptId, owner })
+    const operationKey = `${method} ${pathTemplate}`
+    confirmed.push({ oracle: v.oracle, pathTemplate, operationKey, receiptId: v.receiptId, owner })
   }
   return confirmed
 }
@@ -108,7 +123,7 @@ export function floorAutoMatrixConfirmationsOf(
   counter: (name: string) => void,
 ): SwarmFloorConfirmation[] {
   const matrix = exploreAutoMatrixConfirmationsOf(out, counter).map(c => ({
-    opId: `GET ${c.pathTemplate}`,
+    opId: c.operationKey,
     oracle: c.oracle,
     receiptId: c.receiptId,
     personas: [c.owner],
