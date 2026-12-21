@@ -35,7 +35,14 @@ const slug = (c: string): string => `kovo_tc_${c}`
 /** The app serves the actor its own opaque hex user id: an id issued to it. */
 const profile: Raw = wire(ACTOR, 'GET', '/api/me', 200, { id: ACTOR_ID, name: 'attacker' })
 const create = (extra: Record<string, string> = {}): Raw =>
-  wire(OWNER, 'POST', '/api/records', 303, { ok: true }, { title: 'plan', secret: slug(C2), ...extra })
+  wire(
+    OWNER,
+    'POST',
+    '/api/records',
+    303,
+    { ok: true },
+    { title: 'plan', secret: slug(C2), ...extra },
+  )
 const cells: Cells = { ...recordCells(), secret: ['text', slug(C2)] }
 
 const scenario = (pre: readonly Raw[], prior: readonly Raw[] = []): BracketScenario => ({
