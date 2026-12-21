@@ -289,12 +289,15 @@ export function extractRateLimitProof(f: FindingLike, proofReceipt: unknown): Ra
 
 // ---------------------------------------------------------------- unauthenticated access proofs (pure)
 
-/** `anon` / `unauthenticated` / missing actor → the hop carried no (valid) credentials. */
-const isAnonActor = (actor: unknown): boolean => actor == null || (typeof actor === 'string' && (!actor.trim() || humanActor(actor) === 'Unauthenticated'))
+/**
+ * Only the host `hopActors` marker `'unauthenticated'` (server `UNAUTHENTICATED_HOP_ACTOR`, case-insensitive) marks a
+ * credentialless hop; a null / missing / blank actor means UNKNOWN and never counts as anonymous.
+ */
+const isAnonActor = (actor: unknown): boolean => typeof actor === 'string' && actor.trim().toLowerCase() === 'unauthenticated'
 
 /**
  * True when a composite access proof involved no authenticated actor at all: every hop's host-recorded
- * actor is null / anonymous and no causal edge ties it to another account's setup. Such a finding is
+ * actor is the `'unauthenticated'` marker and no causal edge ties it to another account's setup. Such a finding is
  * missing authentication (CWE-306), not broken object-level authorization (CWE-639). Falls
  * back to the access-step actors when the receipt carries no hops.
  */
@@ -303,7 +306,8 @@ export function isUnauthenticatedAccessProof(proofReceipt: unknown, steps?: read
   const comp = rec(env?.compositeReceipt) ?? (Array.isArray(env?.hops) ? env : null)
   const hops = Array.isArray(comp?.hops) ? (comp!.hops as unknown[]).map(rec).filter((h): h is Rec => Boolean(h && str(h.hopId))) : []
   if (hops.length) {
-    const actors = rec(env?.hopActors) ?? {}
+    const actors = rec(env?.hopActors)
+    if (!actors) return false
     const edges = Array.isArray(comp?.causalEdges) ? comp!.causalEdges as unknown[] : []
     return edges.length === 0 && hops.every(h => isAnonActor(actors[str(h.hopId)!]))
   }

@@ -233,13 +233,20 @@ describe('[5B] Copy fix prompt (redacted Markdown for coding agents)', () => {
       reason: COMPOSITE_REASON, impact: 'An authenticated actor read or changed a resource owned by another tenant or user.', remediation: 'Enforce an object-level authorization check on every request that names a resource id.',
     }
     const hop = { hopId: 'step_1', target: { origin: BO, method: 'POST', pathAndQuery: path } }
-    const receipt = { receipt: { target: { origin: BO, method: 'POST', pathAndQuery: path } }, hopActors: { step_1: null }, compositeReceipt: { chainId: 'c16', hops: [hop], causalEdges: [] } }
+    const receipt = { receipt: { target: { origin: BO, method: 'POST', pathAndQuery: path } }, hopActors: { step_1: 'unauthenticated' }, compositeReceipt: { chainId: 'c16', hops: [hop], causalEdges: [] } }
     assert.equal(isUnauthenticatedAccessProof(receipt), true)
-    assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: { step_1: 'anon' } }), true)
+    assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: { step_1: ' Unauthenticated ' } }), true)
+    // Server contract: only the host `'unauthenticated'` marker is credentialless; null / missing / blank / persona names are UNKNOWN.
+    assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: { step_1: null } }), false)
+    assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: {} }), false)
+    assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: { step_1: '  ' } }), false)
+    assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: { step_1: 'anon' } }), false)
+    assert.equal(isUnauthenticatedAccessProof({ receipt: receipt.receipt, compositeReceipt: receipt.compositeReceipt }), false)
     assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: { step_1: 'user_b' } }), false)
     assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: { step_1: 'user_a', step_2: null }, compositeReceipt: { chainId: 'c', hops: [hop, { hopId: 'step_2' }], causalEdges: [] } }), false)
     assert.equal(isUnauthenticatedAccessProof({ ...receipt, compositeReceipt: { ...receipt.compositeReceipt, causalEdges: [{ fromHopId: 'a', toHopId: 'step_1' }] } }), false)
-    assert.equal(isUnauthenticatedAccessProof(null, [{ actor: null }]), true, 'step actors are the fallback when no receipt hops exist')
+    assert.equal(isUnauthenticatedAccessProof(null, [{ actor: 'unauthenticated' }]), true, 'step actors are the fallback when no receipt hops exist')
+    assert.equal(isUnauthenticatedAccessProof(null, [{ actor: null }]), false, 'an unknown step actor is never anonymous')
     assert.equal(isUnauthenticatedAccessProof(null, []), false)
 
     const family = classifyProofFamily(legacy, receipt, true)
@@ -260,7 +267,7 @@ describe('[5B] Copy fix prompt (redacted Markdown for coding agents)', () => {
     // Fix prompt: even when handed the receipt-less precomputed view, the receipt / step actors drive the rewrite.
     const md = buildFindingFixPrompt(legacy, {
       proofReceipt: receipt, presentation: presentFinding(legacy, family, { steps: 1 }), claimedImpact: 'User B received User A’s private search results.',
-      steps: [{ actor: null, method: 'POST', origin: BO, path, status: 200, claim: 'terminal request accepted' }],
+      steps: [{ actor: 'unauthenticated', method: 'POST', origin: BO, path, status: 200, claim: 'terminal request accepted' }],
     })
     assert.ok(md.startsWith(`# Fix: Missing authentication on POST ${path}\n`), md)
     assert.ok(md.includes('| Weakness | CWE-306 |'), md)
