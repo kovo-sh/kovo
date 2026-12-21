@@ -413,7 +413,10 @@ describe('algebraic_eval: a delayed physical-sensor sink fails closed', () => {
   test('the generated registry dispatch fails closed on the same input', () => {
     const b = asyncCalculator()
     const ctx = { probe: { fact: { exchangeId: b.probeId } } } as unknown as EffectContext
-    const r = CAUSAL_EFFECT_REGISTRY.algebraic_eval.evaluate(ctx, b.input as AlgebraicEvalEffectInput)
+    const r = CAUSAL_EFFECT_REGISTRY.algebraic_eval.evaluate(
+      ctx,
+      b.input as AlgebraicEvalEffectInput,
+    )
     assert.equal(r.ok, false)
   })
 })
