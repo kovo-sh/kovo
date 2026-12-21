@@ -147,7 +147,14 @@ const oobPair = () => {
       ...{ seq: 2, sentOrder: 200, doneOrder: 210, startedAtMs: 200, endedAtMs: 210 },
     },
     {
-      ...send('attacker', 'POST', '/api/fetch', 502, {}, { url: `https://${CONTROL_TOKEN}.invalid/` }),
+      ...send(
+        'attacker',
+        'POST',
+        '/api/fetch',
+        502,
+        {},
+        { url: `https://${CONTROL_TOKEN}.invalid/` },
+      ),
       ...{ seq: 1, sentOrder: 100, doneOrder: 110, startedAtMs: 100, endedAtMs: 110 },
     },
   ])

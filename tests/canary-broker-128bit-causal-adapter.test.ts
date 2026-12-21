@@ -183,7 +183,9 @@ function withRoundOrder(round: Omit<OobCausalHostRound, 'hostOrder'>): OobCausal
   const ids = round.facts.map(f => f.exchangeId)
   const hostOrder: OobCausalHostRound['hostOrder'] = id => {
     const i = ids.indexOf(id)
-    return i < 0 ? { sentOrder: null, doneOrder: null } : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
+    return i < 0
+      ? { sentOrder: null, doneOrder: null }
+      : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
   }
   return { ...round, hostOrder }
 }

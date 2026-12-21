@@ -136,7 +136,9 @@ const roundOrderOf =
   (facts: OobCausalHostRound['facts']): OobCausalHostRound['hostOrder'] =>
   id => {
     const i = facts.findIndex(f => f.exchangeId === id)
-    return i < 0 ? { sentOrder: null, doneOrder: null } : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
+    return i < 0
+      ? { sentOrder: null, doneOrder: null }
+      : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
   }
 
 function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound {
@@ -683,7 +685,10 @@ describe('P2-2B-Pre-5k3 live-round OOB parity (producer -> kernel), corpus-route
         [null, null],
       ],
     )
-    assert.equal(rejectReason(loopbackRound({ hostOrder: { 'ex-control': [1, 2] } })), 'probe_span_unsealed')
+    assert.equal(
+      rejectReason(loopbackRound({ hostOrder: { 'ex-control': [1, 2] } })),
+      'probe_span_unsealed',
+    )
   })
 
   test('a genuinely credential-free probe + credential-free control twin pair confirms (attested actors bind)', () => {
@@ -709,4 +714,3 @@ describe('P2-2B-Pre-5k3 live-round OOB parity (producer -> kernel), corpus-route
     assert.equal(settle(loopbackRound({ boundary: imds })).ok, true)
   })
 })
-
