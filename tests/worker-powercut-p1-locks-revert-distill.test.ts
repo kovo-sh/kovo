@@ -40,6 +40,16 @@ import {
 } from '../scripts/lib/merge-train-red-revert-record.mts'
 import { publishScenario } from '../scripts/proof-gt-distill.mts'
 import { decodeTpScenarioBytes } from '../scripts/lib/tp-scenario.ts'
+import { resolveSteerTarget } from '../scripts/kovo-steer.mts'
+import {
+  activeRecordPath,
+  publishDispatchedStream,
+  readDispatchedRecord,
+} from '../scripts/lib/worker-inbox.mts'
+import {
+  parkedRedispatchPid,
+  registerParkedRedispatch,
+} from '../scripts/lib/queue-parked-redispatch.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
@@ -837,3 +847,63 @@ test('G11: a torn / zero-byte registry file is re-distilled and published by tem
   assert.equal(publishScenario(registry, entry, true), 'written')
   assert.ok(decodeTpScenarioBytes(stem, readFileSync(path)).ok)
 })
+
+// ── PID-liveness S5: dispatch steer + parked re-dispatch judge the boot-safe owner ─────────────────────────────
+
+test(
+  'S5: a steer target whose dispatcher PID was recorded on another boot is exited',
+  onLinux,
+  t => {
+    const env = { ...process.env, KOVO_STATE_DIR: tmp(t, 's5-steer') }
+    const logDir = join(env.KOVO_STATE_DIR, 'logs')
+    mkdirSync(logDir)
+    publishDispatchedStream(
+      { stream: 's1', backend: 'codex', jobLogDir: logDir, worktreeDir: null },
+      env,
+    )
+    const read = readDispatchedRecord('s1', env)
+    assert.equal(read.kind, 'ok')
+    if (read.kind !== 'ok') return
+    assert.deepEqual(read.record.owner, bootIdentity(process.pid), 'the writer stamps its owner')
+    const ports = { env, isAlive: ownerAlive, spawnSync }
+    assert.equal(resolveSteerTarget('s1', ports).kind, 'starting', 'a live dispatcher')
+    const file = activeRecordPath('s1', env)
+    const rec = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...rec, owner: { ...rec.owner, bootId: 'old-boot' } }))
+    assert.equal(
+      resolveSteerTarget('s1', ports).kind,
+      'exited',
+      'the live PID is a pre-reboot owner',
+    )
+    writeFileSync(file, JSON.stringify({ ...rec, owner: undefined }))
+    assert.equal(
+      resolveSteerTarget('s1', ports).kind,
+      'starting',
+      'a pre-boot-id record: PID probe',
+    )
+  },
+)
+
+test(
+  'S5: a parked re-dispatch entry whose live PID was reused is pruned, a live owner holds',
+  onLinux,
+  t => {
+    const stateDir = tmp(t, 's5-parked')
+    const peer = livePeer().pid
+    registerParkedRedispatch(stateDir, { pid: peer, streams: ['s1'], waitsOn: [], parkedAt: 1 })
+    const file = join(stateDir, '.queue-parked', `${peer}.json`)
+    const entry = JSON.parse(readFileSync(file, 'utf8'))
+    assert.deepEqual(entry.owner, bootIdentity(peer), 'registration stamps the owner')
+    const undecodable: string[] = []
+    const deps = {
+      selfPid: process.pid,
+      isPidAlive: (pid: number) => ownerAlive(pid, null),
+      onUndecodable: (f: string, why: string) => undecodable.push(`${f}: ${why}`),
+    }
+    assert.equal(parkedRedispatchPid(stateDir, 's1', deps), peer, 'a live parked dispatcher holds')
+    writeFileSync(file, JSON.stringify({ ...entry, owner: { ...entry.owner, pidStart: '1' } }))
+    assert.equal(parkedRedispatchPid(stateDir, 's1', deps), null, 'a reused PID holds nothing')
+    assert.ok(!existsSync(file), 'and its entry is pruned')
+    assert.deepEqual(undecodable, [])
+  },
+)

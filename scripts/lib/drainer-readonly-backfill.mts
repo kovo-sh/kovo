@@ -15,15 +15,15 @@ import { execFile, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import { writeFileAtomic } from './coord-backlog.mts'
 import type { ProbedNode } from './coord-backlog-drainer-capacity.mts'
-import {
-  acquirePidLock,
-  readPidLockHolder,
-  releasePidLock,
-  transferPidLock,
-} from './pid-claim.mts'
+import { acquirePidLock, readPidLockHolder, releasePidLock, transferPidLock } from './pid-claim.mts'
 import type { LedgerLease } from './pool-leases.mjs'
 
 const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).href)) as {
