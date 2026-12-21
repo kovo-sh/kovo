@@ -21,14 +21,10 @@
  * appender withdraws its record by the same atomic rename; losing that rename means the runner already claimed it.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import {
-  bootIdentity,
-  ownerAlive,
-  parseBootIdentity,
-  type BootIdentity,
-} from './boot-safe-lock.mts'
+import { bootIdentity, ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
+import { reapUnreadableDagRun, removeDagRunDir, sweepDagRunTrash } from './dag-run-dir-reap.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'
@@ -255,7 +251,10 @@ export function readDagRunMeta(dir: string): MetaRead {
   return { ok: true, meta: parsed }
 }
 
-/** Remove dead-PID runs and runs closed longer than CLOSED_RUN_RETENTION_MS (dot-prefixed dirs are mid-init). */
+/**
+ * Remove dead-PID runs, runs closed longer than CLOSED_RUN_RETENTION_MS, unreadable runs naming no live writer, and
+ * leftover `.trash-*` dirs; other dot-prefixed dirs are mid-init. Removal is rename-then-delete (dag-run-dir-reap).
+ */
 function pruneStaleDagRuns(
   root: string,
   { now, say }: { now: number; say: (l: string) => void },
@@ -268,18 +267,19 @@ function pruneStaleDagRuns(
     throw err
   }
   for (const name of names) {
-    if (name.startsWith('.')) continue
+    if (sweepDagRunTrash(root, name) || name.startsWith('.')) continue
     const read = readDagRunMeta(join(root, name))
     if (!read.ok) {
-      say(`${PRE} DAG_RUN_PRUNE_SKIP run_id=${name} reason=${JSON.stringify(read.why)}`)
+      const v = reapUnreadableDagRun(root, name, ownerAlive)
+      const head = `${v.kind === 'busy' ? 'DAG_RUN_PRUNE_SKIP' : 'DAG_RUN_PRUNED'} run_id=${name} reason=`
+      if (v.kind !== 'gone') say(`${PRE} ${head}${JSON.stringify(read.why)} owner=${v.source}`)
       continue
     }
     const { meta } = read
     const expired = meta.closed && now - (meta.closedTs ?? 0) > CLOSED_RUN_RETENTION_MS
     const reason = !runAlive(meta) ? 'dead-pid' : expired ? 'closed' : null
     if (!reason) continue
-    rmSync(join(root, name), { recursive: true, force: true })
-    say(`${PRE} DAG_RUN_PRUNED run_id=${name} reason=${reason}`)
+    if (removeDagRunDir(root, name)) say(`${PRE} DAG_RUN_PRUNED run_id=${name} reason=${reason}`)
   }
 }
 
