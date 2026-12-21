@@ -2,7 +2,7 @@
 // starting Kovo, booting a lab and restoring a lab after a reboot. This file is also the detached job's entry point. `kovo setup` and `kovo lab boot` start or poll
 // the SAME job per lab (`lab-<slug>`), so the two entry points never boot one lab twice at the same time.
 import { fileURLToPath } from 'node:url'
-import { awaitJob, detachedSpawner, JOB_SCHEMA, JOB_WAIT_MS, peekJob, publishJob } from './background-job.mjs'
+import { awaitJob, detachedSpawner, JOB_SCHEMA, JOB_WAIT_MS, peekJob, publishJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { loadPrefetchedImages } from './image-prefetch.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, LAB_PROJECT_PREFIX, recordLabHostPorts } from './lab-boot.mjs'
@@ -79,6 +79,22 @@ export async function loadImages(local, home, onLabel) {
 
 /** Job name of a repo's lab: `lab-<slug>` (state in `<kovoHome>/run/lab-<slug>.json`). @param {string} repo */
 export const labJobName = repo => `lab-${labProjectName(repo).slice(LAB_PROJECT_PREFIX.length)}`
+
+/**
+ * The lab boot already under way for `repo` (its job is running, or finished with a result not yet handed out), with
+ * the task and lab source it started with; null when a poll must start one. Polling a live boot reuses these, so the
+ * repo is copied into the sandbox only when a boot starts, never under a running build.
+ * @param {string} home @param {string} repo @param {number} now
+ * @returns {{ task: Extract<JobTask, { kind: 'lab_boot' }>, source: { kind: 'host' | 'distro' | 'vm', path: string } }
+ *   | null}
+ */
+export function liveLabBoot(home, repo, now) {
+  const name = labJobName(repo)
+  const poll = peekJob(home, name, now)
+  if (poll === null || poll.kind === 'crashed') return null
+  const task = readJob(home, name)?.task
+  return task?.kind === 'lab_boot' && task.repo === repo ? { task, source: { kind: task.source, path: task.labRoot } } : null
+}
 const START_JOB = 'start'
 const RUNTIME_JOB = 'runtime'
 const RUNTIME_STEPS = 2
