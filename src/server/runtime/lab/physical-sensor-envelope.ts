@@ -10,56 +10,42 @@
  * Content is never stored: each record carries the canonical SHA-256 of the observed bytes (HMAC-ready: a keyed seal
  * can be layered over the same canonical digest) plus the SHA-256 digests of every host-watched secret whose exact bytes
  * occur in that content. `hostOrder` is process-scoped: a `LabExternalServicesHost.load()` opens a new journal epoch.
+ * Every record is also stamped with the ONE shared {@link HostOrderClock} (`orderEpochId` + `monotonicNs`) that the
+ * process's `HostFactLog` uses, so sensor records and wire exchanges order on one host clock.
  */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Socket } from 'node:net'
+import {
+  sensorSilenceControl,
+  signSensorFactEnvelope,
+  type HostOrderClock,
+  type HostOrderStamp,
+  type LabPhysicalSensorKind,
+  type LabPhysicalSensorRecord,
+  type LabSensorContent,
+  type LabSensorPeer,
+  type LabSensorRecordBase,
+  type OrderEpochId,
+  type SensorCaptureStatus,
+  type SensorFactEnvelope,
+  type SensorSilenceControl,
+  type SignedSensorFactEnvelope,
+} from '../../core/ports/kernel-host-ports.ts'
 import { CaptureRing } from './ext-mock-http.ts'
 import type { CaptureRingTelemetry } from './ext-mock-http.ts'
 
-/** Who delivered the observation, as the host kernel attests it (never a target-supplied claim). */
-export type LabSensorPeer =
-  /** A `127.0.0.1` listener: the accepted socket's remote address. */
-  | { readonly kind: 'loopback_tcp'; readonly peerIp: string }
-  /** A relayed AF_UNIX listener: the kernel attests no peer address. */
-  | { readonly kind: 'unix_socket_relay' }
+export type {
+  LabPhysicalSensorKind,
+  LabPhysicalSensorRecord,
+  LabSensorContent,
+  LabSensorPeer,
+} from '../../core/ports/kernel-host-ports.ts'
 
-/** Canonical content of one observation (digest only; the bytes never enter the journal). */
-export type LabSensorContent =
-  | { readonly kind: 'digest'; readonly sha256: string; readonly bytes: number }
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'unread'; readonly reason: 'oversized' | 'non_regular' | 'read_failed' }
-
-interface SensorRecordBase {
-  /** Strictly monotonic across every sensor sharing the journal. */
-  readonly hostOrder: number
-  readonly timestampMs: number
-  readonly peer: LabSensorPeer
-  readonly content: LabSensorContent
-  /** SHA-256 of every watched secret whose exact bytes occur in the observed content (sorted, unique). */
-  readonly watchedSecretDigests: readonly string[]
-}
-
-export type LabPhysicalSensorRecord =
-  | (SensorRecordBase & {
-      readonly kind: 'smtp_delivery'
-      readonly mailSeq: number
-      readonly mailFrom: string
-      readonly rcptTo: readonly string[]
-    })
-  | (SensorRecordBase & {
-      readonly kind: 'webhook_delivery'
-      readonly exchangeSeq: number
-      readonly method: string
-      readonly path: string
-    })
-
-export type LabPhysicalSensorKind = LabPhysicalSensorRecord['kind']
-
-type HostSealedField = keyof SensorRecordBase
+type HostSealedField = keyof LabSensorRecordBase
 type DraftOf<R> = R extends LabPhysicalSensorRecord
   ? Omit<R, Exclude<HostSealedField, 'peer'>>
   : never
-/** The sensor-specific part of a record; the journal seals order, time, content digest and secret digests. */
+/** The sensor-specific part of a record; the journal seals order, epoch, time, content digest and secret digests. */
 export type LabPhysicalSensorDraft = DraftOf<LabPhysicalSensorRecord>
 
 /** What the sensor observed: the raw bytes (digested, never stored), or why there are none. */
@@ -76,15 +62,42 @@ export function sensorPeerOf(socket: Socket): LabSensorPeer {
   return peerIp === undefined ? { kind: 'unix_socket_relay' } : { kind: 'loopback_tcp', peerIp }
 }
 
+/** Live {@link HostOrderClock}: one random epoch, strictly increasing `process.hrtime.bigint()` readings. */
+class MonotonicHostOrderClock implements HostOrderClock {
+  readonly orderEpochId = randomUUID() as OrderEpochId
+  #lastNs = -1n
+
+  stamp(): HostOrderStamp {
+    const now = process.hrtime.bigint()
+    this.#lastNs = now > this.#lastNs ? now : this.#lastNs + 1n
+    return { orderEpochId: this.orderEpochId, monotonicNs: this.#lastNs.toString() }
+  }
+}
+
+let processClock: HostOrderClock | null = null
+
+/** The ONE shared host order clock of this process (a new process opens a new `orderEpochId`). */
+export function processHostOrderClock(): HostOrderClock {
+  processClock ??= new MonotonicHostOrderClock()
+  return processClock
+}
+
 /** One lab's shared, bounded physical sensor journal. */
 export class LabPhysicalSensorJournal {
   readonly #ring: CaptureRing<LabPhysicalSensorRecord>
   readonly #nowMs: () => number
+  readonly #clock: HostOrderClock
   readonly #watched = new Map<string, Buffer>()
 
-  constructor(captureBudgetBytes: number, nowMs: () => number) {
+  constructor(captureBudgetBytes: number, nowMs: () => number, clock: HostOrderClock) {
     this.#ring = new CaptureRing('physical_sensor', captureBudgetBytes, record => [record.kind])
     this.#nowMs = nowMs
+    this.#clock = clock
+  }
+
+  /** The shared order epoch stamped on every record of this journal. */
+  get orderEpochId(): OrderEpochId {
+    return this.#clock.orderEpochId
   }
 
   /** Host-only: watch a secret's exact bytes in every later observation; returns its SHA-256 digest. */
@@ -102,6 +115,7 @@ export class LabPhysicalSensorJournal {
     observed: LabSensorObservation,
   ): LabPhysicalSensorRecord | null {
     const timestampMs = this.#nowMs()
+    const { orderEpochId, monotonicNs } = this.#clock.stamp()
     const content: LabSensorContent =
       observed.kind === 'bytes'
         ? { kind: 'digest', sha256: sha256Hex(observed.bytes), bytes: observed.bytes.length }
@@ -116,6 +130,8 @@ export class LabPhysicalSensorJournal {
     const seal = (hostOrder: number): LabPhysicalSensorRecord => ({
       ...draft,
       hostOrder,
+      orderEpochId,
+      monotonicNs,
       timestampMs,
       content,
       watchedSecretDigests,
@@ -137,5 +153,29 @@ export class LabPhysicalSensorJournal {
 
   telemetry(): CaptureRingTelemetry {
     return this.#ring.telemetry()
+  }
+
+  /** Sticky: telemetry only grows, so one eviction, tombstone collapse or oversize drop truncates for good. */
+  status(): SensorCaptureStatus {
+    const t = this.#ring.telemetry()
+    return t.evictedEntries + t.tombstonesCollapsed + t.rejectedOversize > 0
+      ? 'truncated'
+      : 'complete'
+  }
+
+  /** Host-only: every retained record (host order) under the journal's epoch and sticky capture status. */
+  envelope(): SensorFactEnvelope {
+    const records = this.#ring.query(() => true, null)
+    return Object.freeze({ orderEpochId: this.orderEpochId, status: this.status(), records })
+  }
+
+  /** Host-only: the digest-only envelope sealed with the host signing key. */
+  seal(signingKey: string): SignedSensorFactEnvelope {
+    return signSensorFactEnvelope(this.envelope(), signingKey)
+  }
+
+  /** Host-only: silence control for one sensor kind; truncated or unread captures are never `silent`. */
+  silenceControl(sensor: LabPhysicalSensorKind, watchedSecretDigest: string): SensorSilenceControl {
+    return sensorSilenceControl(this.envelope(), sensor, watchedSecretDigest)
   }
 }

@@ -33,6 +33,7 @@ import { MockOidcProvider } from './ext-mock-oidc.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
 import {
   LabPhysicalSensorJournal,
+  processHostOrderClock,
   type LabSensorPeer,
   sensorPeerOf,
 } from './physical-sensor-envelope.ts'
@@ -161,7 +162,7 @@ export class LabExternalServicesHost {
       )
     }
     const budget = parsed.captureBudgetBytes
-    const sensors = new LabPhysicalSensorJournal(budget, runtime.nowMs)
+    const sensors = new LabPhysicalSensorJournal(budget, runtime.nowMs, processHostOrderClock())
     const services = {
       oidc: MockOidcProvider.create(
         {
@@ -191,7 +192,11 @@ export class LabExternalServicesHost {
     const state = stateFileSchema.parse(
       JSON.parse(await readFile(runtime.statePath, 'utf8')) as unknown,
     )
-    const sensors = new LabPhysicalSensorJournal(state.captureBudgetBytes, runtime.nowMs)
+    const sensors = new LabPhysicalSensorJournal(
+      state.captureBudgetBytes,
+      runtime.nowMs,
+      processHostOrderClock(),
+    )
     const services = {
       oidc: MockOidcProvider.restore(state.oidc, runtime.nowMs),
       smtp: MockSmtpInbox.restore(state.smtp, runtime.nowMs, sensors),

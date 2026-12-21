@@ -9,6 +9,7 @@ import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import type { DbSnapshotPort } from '../../runtime/lab/db-row-snapshot.ts'
+import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type {
   InternalSentinelPort,
   ReadbackReplyBody,
@@ -62,9 +63,11 @@ export const createProveHostKernel = (): BoundKernel => createKernel()
 
 /**
  * A fresh recording fact log for a prove host whose root owns no run fact log (Gate-6 retest trial). Remediation roots
- * may not import `verify/compiler`, so they mint it here alongside the kernel.
+ * may not import `verify/compiler`, so they mint it here alongside the kernel. Stamped on the process's ONE shared host
+ * order clock, the same clock the lab physical sensor journal stamps (P2-2A1).
  */
-export const createProveHostFactLog = (): HostFactLog => new HostFactLog()
+export const createProveHostFactLog = (): HostFactLog =>
+  new HostFactLog({ orderClock: processHostOrderClock() })
 
 /** Round-end disposal of a round-isolated `session` jar key (`explore:<n>`, `r1:<n>`, `r2:<n>`). */
 export type ProveSessionEnd = (session: string) => void

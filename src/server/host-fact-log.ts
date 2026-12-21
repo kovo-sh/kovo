@@ -344,7 +344,17 @@ export interface HostFactLogOptions {
   runId?: string
   /** C51: login-capture auth custody facts; must be deep-frozen (`freezeObservedAuthCustodyFacts`) or the log throws. */
   authCustodyFacts?: ObservedAuthCustodyFacts
+  /** P2-2A1: the process's ONE shared host order clock (also stamping lab sensor records); absent = `unclocked`. */
+  orderClock?: Ports.HostOrderClock
 }
+
+/** P2-2A1: one exchange's shared host order stamp, or why it has none. */
+export type HostExchangeOrderStamp =
+  | { readonly kind: 'stamped'; readonly stamp: Ports.HostOrderStamp }
+  | {
+      readonly kind: 'unstamped'
+      readonly reason: 'no_order_clock_bound' | 'rebuilt_not_restamped'
+    }
 
 /** C51: auth custody facts bound at construction, or the explicit reason none were. */
 export type HostAuthCustody =
@@ -1111,6 +1121,8 @@ export class HostFactLog {
   private readonly signingKey: string | undefined
   readonly runId: string | undefined
   private readonly boundAuthCustody: HostAuthCustody
+  private readonly boundOrder: Ports.HostOrderBinding
+  private readonly orderStamps = new Map<ExchangeId, Ports.HostOrderStamp>()
   private nextSeq = 0
   /** C60-S8a: `null` = in-process custody; else the source-signed entries of a rebuilt log. */
   private rebuiltSourceSigned: Map<ExchangeId, HostTranscriptEntry> | null = null
@@ -1121,6 +1133,42 @@ export class HostFactLog {
     this.signingKey = options.signingKey
     this.runId = options.runId
     this.boundAuthCustody = bindAuthCustody(options.authCustodyFacts)
+    this.boundOrder =
+      options.orderClock === undefined
+        ? { kind: 'unclocked', reason: 'no_order_clock_bound' }
+        : { kind: 'clocked', clock: options.orderClock }
+  }
+
+  /** P2-2A1: the shared host order clock this log stamps exchanges with (`unclocked` when none was bound). */
+  orderBinding(): Ports.HostOrderBinding {
+    return this.boundOrder
+  }
+
+  /** P2-2A1: one exchange's shared order stamp; `undefined` for an unknown exchange id. */
+  getExchangeOrderStamp(id: string): HostExchangeOrderStamp | undefined {
+    const exchangeId = parseExchangeId(id)
+    if (exchangeId === null || !this.exchanges.has(exchangeId)) return undefined
+    const stamp = this.orderStamps.get(exchangeId)
+    if (stamp !== undefined) return { kind: 'stamped', stamp }
+    return this.boundOrder.kind === 'unclocked'
+      ? { kind: 'unstamped', reason: 'no_order_clock_bound' }
+      : { kind: 'unstamped', reason: 'rebuilt_not_restamped' }
+  }
+
+  /**
+   * P2-2A1: admit one lab sensor envelope against this log's shared epoch. Trust follows custody: a keyed log verifies
+   * the HMAC; a rebuilt keyless log reads replay-only; a live keyless or unclocked log rejects (never a `null` key).
+   */
+  admitSensorEnvelope(signed: Ports.SignedSensorFactEnvelope): Ports.SensorEnvelopeRead {
+    const order = this.boundOrder
+    if (order.kind === 'unclocked') return { kind: 'rejected', code: 'no_order_clock_bound' }
+    const trust: Ports.SensorEnvelopeTrust | null = this.signingKey
+      ? { kind: 'host_signed', signingKey: this.signingKey }
+      : this.rebuiltSourceSigned !== null
+        ? Ports.replayOnlyTrust()
+        : null
+    if (trust === null) return { kind: 'rejected', code: 'unsigned_live_log' }
+    return Ports.readSensorFactEnvelope(signed, order.clock.orderEpochId, trust)
   }
 
   /** C51: the frozen auth custody facts this log was bound with (`unobserved` when none were captured). */
@@ -1306,6 +1354,8 @@ export class HostFactLog {
         input.responseSetCookieHeaderTruncated === true || undefined,
     })
     this.exchanges.set(exchangeId, fact)
+    if (this.boundOrder.kind === 'clocked' && this.rebuiltSourceSigned === null)
+      this.orderStamps.set(exchangeId, this.boundOrder.clock.stamp())
     if (this.signingKey && !fact.hostSignature) {
       const unsignedEntry = this.projectFactToHostEntry(fact)
       const hostSignature = signHostRecord(unsignedEntry, this.signingKey)

@@ -9,6 +9,7 @@
  * `core/ports/runtime-and-boundary.ts`). The request/exchange ports stay structural subsets of the broker shapes;
  * `tests/kernel-confirmed-verdict-and-factlog-custody.test.ts` pins that fit.
  */
+import { createHmac, timingSafeEqual } from 'node:crypto'
 
 /** Container mount point of the per-session verify RPC directory. */
 export const VERIFY_RPC_CONTAINER_DIR = '/kovo-rpc'
@@ -517,4 +518,268 @@ export function freezeJarLineage(raw: unknown): Readonly<JarLineage> {
     default:
       return MALFORMED_LINEAGE
   }
+}
+
+// ------------------------------------------------------------------------------------------------
+// P2-2A1: shared host order clock + digest-only physical sensor fact envelopes
+// ------------------------------------------------------------------------------------------------
+
+/** One host order epoch: every stamp of one {@link HostOrderClock} carries the same id (process-scoped). */
+export type OrderEpochId = string & { readonly __brand: 'OrderEpochId' }
+
+/** One host order stamp: the shared epoch + a strictly increasing monotonic nanosecond reading (decimal string). */
+export interface HostOrderStamp {
+  readonly orderEpochId: OrderEpochId
+  readonly monotonicNs: string
+}
+
+/** Port: the ONE host order clock shared by `HostFactLog` and the lab physical sensor journal (live impl in runtime). */
+export interface HostOrderClock {
+  readonly orderEpochId: OrderEpochId
+  stamp(): HostOrderStamp
+}
+
+/** The order clock a fact log was bound with, or the explicit reason none was. */
+export type HostOrderBinding =
+  | { readonly kind: 'clocked'; readonly clock: HostOrderClock }
+  | { readonly kind: 'unclocked'; readonly reason: 'no_order_clock_bound' }
+
+/** Who delivered a sensor observation, as the host kernel attests it (never a target-supplied claim). */
+export type LabSensorPeer =
+  /** A `127.0.0.1` listener: the accepted socket's remote address. */
+  | { readonly kind: 'loopback_tcp'; readonly peerIp: string }
+  /** A relayed AF_UNIX listener: the kernel attests no peer address. */
+  | { readonly kind: 'unix_socket_relay' }
+  /** A host-side kernel observer (fs events, exec hooks, wire taps): no network peer exists. */
+  | { readonly kind: 'host_observer' }
+
+/** Canonical content of one observation (digest only; raw bytes, body text and headers never enter an envelope). */
+export type LabSensorContent =
+  | { readonly kind: 'digest'; readonly sha256: string; readonly bytes: number }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unread'; readonly reason: 'oversized' | 'non_regular' | 'read_failed' }
+
+/** One file-system access; an `atime`-only change is its own variant and never credits an `open_read`. */
+export type VfsAccessEntry =
+  | { readonly kind: 'open_read'; readonly path: string; readonly witness: 'fs_event' }
+  | { readonly kind: 'write'; readonly path: string; readonly witness: 'fs_event' }
+  | { readonly kind: 'atime_only'; readonly path: string }
+
+/** Where an observed exec resolved relative to the host-allowed roots (`not_path_hook` = no path hook fired). */
+export type HostExecPathConfinement =
+  | 'escaped_allowed_roots'
+  | 'within_allowed_root'
+  | 'not_path_hook'
+
+/** Host-sealed fields every sensor record carries (the shared order stamp included). */
+export interface LabSensorRecordBase extends HostOrderStamp {
+  /** Strictly monotonic across every sensor sharing the journal. */
+  readonly hostOrder: number
+  readonly timestampMs: number
+  readonly peer: LabSensorPeer
+  readonly content: LabSensorContent
+  /** SHA-256 of every watched secret whose exact bytes occur in the observed content (sorted, unique). */
+  readonly watchedSecretDigests: readonly string[]
+}
+
+/** Closed sensor variants: a reader fails closed on any kind outside this union. */
+export type LabPhysicalSensorRecord =
+  | (LabSensorRecordBase & {
+      readonly kind: 'smtp_delivery'
+      readonly mailSeq: number
+      readonly mailFrom: string
+      readonly rcptTo: readonly string[]
+    })
+  | (LabSensorRecordBase & {
+      readonly kind: 'webhook_delivery'
+      readonly exchangeSeq: number
+      readonly method: string
+      readonly path: string
+    })
+  | (LabSensorRecordBase & { readonly kind: 'vfs_access'; readonly entry: VfsAccessEntry })
+  | (LabSensorRecordBase & {
+      readonly kind: 'db_wire_ast'
+      /** SHA-256 of every host-minted canary whose exact bytes occur in the raw wire command (sorted, unique). */
+      readonly rawCommandCanaryDigests: readonly string[]
+      readonly requestCorrelationId: string
+      readonly normalizedAstSkeletonHash: string
+      readonly boundParamCount: number
+    })
+  | (LabSensorRecordBase & {
+      readonly kind: 'net_sinkhole'
+      readonly transport: 'tcp' | 'udp'
+      readonly dstHost: string
+      readonly dstPort: number
+    })
+  | (LabSensorRecordBase & {
+      readonly kind: 'host_exec_observer'
+      readonly pathConfinement: HostExecPathConfinement
+      readonly canaryDigest: string | null
+    })
+
+export type LabPhysicalSensorKind = LabPhysicalSensorRecord['kind']
+
+/** Sticky: any ring eviction, tombstone collapse or oversize drop makes an envelope `truncated` for good. */
+export type SensorCaptureStatus = 'complete' | 'truncated'
+
+export interface SensorFactEnvelope {
+  readonly orderEpochId: OrderEpochId
+  readonly status: SensorCaptureStatus
+  readonly records: readonly LabPhysicalSensorRecord[]
+}
+
+export interface SignedSensorFactEnvelope {
+  readonly envelope: SensorFactEnvelope
+  /** HMAC-SHA256 (hex) over the canonical (sorted-key) JSON of `envelope`. */
+  readonly hmacSha256: string
+}
+
+declare const REPLAY_ONLY_TRUST: unique symbol
+/** Branded replay-only trust: the only way to read an envelope without a signing key; never mintable ad hoc. */
+export interface ReplayOnlyTrust {
+  readonly kind: 'replay_only'
+  readonly [REPLAY_ONLY_TRUST]: true
+}
+/** A live reader always holds a signing key (`signingKey: null` does not type-check). */
+export type SensorEnvelopeTrust =
+  | { readonly kind: 'host_signed'; readonly signingKey: string }
+  | ReplayOnlyTrust
+
+const REPLAY_ONLY: ReplayOnlyTrust = Object.freeze({ kind: 'replay_only' }) as ReplayOnlyTrust
+
+/** Mint the replay-only trust for a rebuilt (replayed) fact log; a structural look-alike fails the runtime check. */
+export function replayOnlyTrust(): ReplayOnlyTrust {
+  return REPLAY_ONLY
+}
+
+export type SensorEnvelopeRejectCode =
+  | 'no_order_clock_bound'
+  | 'unsigned_live_log'
+  | 'missing_signing_key'
+  | 'forged_replay_trust'
+  | 'signature_mismatch'
+  | 'order_epoch_mismatch'
+  | 'host_order_not_monotonic'
+  | 'malformed_sensor_record'
+
+export type SensorEnvelopeRead =
+  | {
+      readonly kind: 'admitted'
+      readonly trust: 'host_signed' | 'replay_only'
+      readonly envelope: SensorFactEnvelope
+    }
+  | { readonly kind: 'rejected'; readonly code: SensorEnvelopeRejectCode }
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  if (value !== null && typeof value === 'object') {
+    const obj = value as Record<string, unknown>
+    const keys = Object.keys(obj)
+      .filter(k => obj[k] !== undefined)
+      .sort()
+    return `{${keys.map(k => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+const envelopeHmac = (envelope: SensorFactEnvelope, signingKey: string): string =>
+  createHmac('sha256', signingKey).update(canonicalJson(envelope)).digest('hex')
+
+/** Seal one digest-only envelope with the host signing key. */
+export function signSensorFactEnvelope(
+  envelope: SensorFactEnvelope,
+  signingKey: string,
+): SignedSensorFactEnvelope {
+  if (typeof signingKey !== 'string' || signingKey.length === 0)
+    throw new Error('sensor fact envelope: a host signing key must be a non-empty string')
+  return Object.freeze({ envelope, hmacSha256: envelopeHmac(envelope, signingKey) })
+}
+
+/** Canonical non-negative decimal `monotonicNs`, else `null`. */
+function monotonicNsOf(raw: unknown): bigint | null {
+  if (typeof raw !== 'string' || raw.length === 0 || (raw.length > 1 && raw[0] === '0')) return null
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i)
+    if (code < 48 || code > 57) return null
+  }
+  return BigInt(raw)
+}
+
+const unknownSensorVariant = (_record: never): false => false
+
+/** Closed-variant shape check; an `open_read` without a host fs event (e.g. `atime`-only) is malformed. */
+function wellFormedSensorRecord(record: LabPhysicalSensorRecord): boolean {
+  switch (record.kind) {
+    case 'smtp_delivery':
+    case 'webhook_delivery':
+    case 'net_sinkhole':
+    case 'host_exec_observer':
+      return true
+    case 'vfs_access':
+      return record.entry.kind !== 'open_read' || record.entry.witness === 'fs_event'
+    case 'db_wire_ast':
+      return Number.isSafeInteger(record.boundParamCount) && record.boundParamCount >= 0
+    default:
+      return unknownSensorVariant(record)
+  }
+}
+
+/** Fail-closed reader: trust, HMAC, one `orderEpochId` on envelope + every record, strictly increasing host order. */
+export function readSensorFactEnvelope(
+  signed: SignedSensorFactEnvelope,
+  expectedEpoch: OrderEpochId,
+  trust: SensorEnvelopeTrust,
+): SensorEnvelopeRead {
+  const reject = (code: SensorEnvelopeRejectCode): SensorEnvelopeRead => ({
+    kind: 'rejected',
+    code,
+  })
+  if (trust.kind === 'replay_only') {
+    if (trust !== REPLAY_ONLY) return reject('forged_replay_trust')
+  } else if (typeof trust.signingKey !== 'string' || trust.signingKey.length === 0) {
+    return reject('missing_signing_key')
+  } else {
+    const expected = Buffer.from(envelopeHmac(signed.envelope, trust.signingKey), 'hex')
+    const actual = Buffer.from(
+      typeof signed.hmacSha256 === 'string' ? signed.hmacSha256 : '',
+      'hex',
+    )
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected))
+      return reject('signature_mismatch')
+  }
+  const { envelope } = signed
+  if (envelope.orderEpochId !== expectedEpoch) return reject('order_epoch_mismatch')
+  let prevOrder = 0
+  let prevNs = -1n
+  for (const record of envelope.records) {
+    if (record.orderEpochId !== expectedEpoch) return reject('order_epoch_mismatch')
+    if (!wellFormedSensorRecord(record)) return reject('malformed_sensor_record')
+    const ns = monotonicNsOf(record.monotonicNs)
+    if (ns === null) return reject('malformed_sensor_record')
+    if (record.hostOrder <= prevOrder || ns <= prevNs) return reject('host_order_not_monotonic')
+    prevOrder = record.hostOrder
+    prevNs = ns
+  }
+  return { kind: 'admitted', trust: trust.kind, envelope }
+}
+
+/** Silence/absence control over one sensor kind: never `silent` over a truncated ring or unread content. */
+export type SensorSilenceControl =
+  | { readonly kind: 'silent' }
+  | { readonly kind: 'observed'; readonly hostOrders: readonly number[] }
+  | { readonly kind: 'inconclusive'; readonly reason: 'truncated' | 'unread_content' }
+
+/** Did any `sensor` record carry the watched secret? Absence is only `silent` over a complete, fully read capture. */
+export function sensorSilenceControl(
+  envelope: SensorFactEnvelope,
+  sensor: LabPhysicalSensorKind,
+  watchedSecretDigest: string,
+): SensorSilenceControl {
+  const ofKind = envelope.records.filter(r => r.kind === sensor)
+  const hits = ofKind.filter(r => r.watchedSecretDigests.includes(watchedSecretDigest))
+  if (hits.length > 0) return { kind: 'observed', hostOrders: hits.map(r => r.hostOrder) }
+  if (envelope.status === 'truncated') return { kind: 'inconclusive', reason: 'truncated' }
+  if (ofKind.some(r => r.content.kind === 'unread'))
+    return { kind: 'inconclusive', reason: 'unread_content' }
+  return { kind: 'silent' }
 }
