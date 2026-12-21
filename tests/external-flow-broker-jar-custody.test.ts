@@ -4,7 +4,8 @@
  * `Max-Age=0`, `Domain`, `Path` and `Secure` mean what the wire meant. Clean-twin pin: an IdP-set `Domain` cookie that
  * reaches the target outside the sign-in chain leaves the flow tenant-unattributed (the scope-blind per-origin jar
  * ignored it and attributed). Round pin: a concurrent same-label handshake fails synchronously with zero wire hops
- * (`HostPersonaSlot` `pending` reservation). Hermetic in-memory wire, `$0`, <1s.
+ * (`HostPersonaSlot` `pending` reservation); a same-label retry rides a fresh broker jar, never a failed attempt's.
+ * Hermetic in-memory wire, `$0`, <1s.
  */
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
@@ -129,6 +130,26 @@ describe('external_flow rides the broker session jar (RFC-6265)', () => {
       [`GET ${TARGET}/logout`]: () => res(200, { 'set-cookie': 'sid=; Path=/admin; Max-Age=0' }),
     })
     assert.equal(reasonOf(await run(otherPath.session, [cookieStep('/login')])), 'ok')
+  })
+
+  it('a same-label retry after a failed attempt never rides the failed attempt\'s broker jar', async () => {
+    const routes: Record<string, Route> = {
+      [`GET ${TARGET}/pre`]: () =>
+        res(302, { location: 'http://rogue.lab.test/x', 'set-cookie': 'stale=failed-attempt-31; Path=/' }),
+      [`GET ${TARGET}/login`]: () =>
+        res(302, { location: '/home', 'set-cookie': 'sid=fresh-retry-sid-32; Path=/' }),
+      [`GET ${TARGET}/home`]: () => res(200, {}, 'home'),
+    }
+    const h = flowHarness(routes)
+    assert.equal(reasonOf(await run(h.session, [cookieStep('/pre')])), 'redirect_left_scope')
+    const retry = await run(h.session, [cookieStep('/login')])
+    assert.ok(retry.ok && retry.mode === 'external_flow')
+    const home = h.wire.findLast(req => new URL(req.url).pathname === '/home')
+    assert.equal(home?.headers?.['cookie'], 'sid=fresh-retry-sid-32', 'the failed attempt\'s cookie never rides')
+    const clean = flowHarness(routes)
+    const twin = await run(clean.session, [cookieStep('/login')])
+    assert.ok(twin.ok && twin.mode === 'external_flow')
+    assert.equal(retry.credentialFingerprint, twin.credentialFingerprint)
   })
 
   it('a Secure cookie never reaches a plain-http target: no session is established from it', async () => {
