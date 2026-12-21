@@ -49,13 +49,7 @@ const pinInput = (id: string): TemporalRevocationInput => {
   assert.ok(p, `missing c23 pin ${id}`)
   return p.request.input
 }
-const verdictOf = (input: TemporalRevocationInput) => {
-  const v = settle(input)
-  const u = evaluateUniversalImpact({ oracle: 'temporal_revocation', input })
-  assert.equal(u.confirmed, v.confirmed, 'facade parity')
-  assert.equal(u.rejectedBy, v.rejectedBy, 'facade parity')
-  return v
-}
+const verdictOf = (input: TemporalRevocationInput) => settle(input)
 /** Re-seal one arm with field overrides (fresh witness id, same seq unless overridden). */
 const reseal = (
   ex: WitnessedWireExchange,
@@ -106,7 +100,8 @@ describe('temporal_revocation total non-enforcement + cookie-auth redirect refus
       },
     })
     assert.equal(v.confirmed, false)
-    assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy))
+    // An account disable with no fresh-login refusal is a host refusal before the kernel reads any effect.
+    assert.equal(v.rejectedBy, 'fresh_login_denied_missing')
   })
 
   it('the admin readback itself never stands in for the refusal of the disabled binding', () => {

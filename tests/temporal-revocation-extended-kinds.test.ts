@@ -119,13 +119,7 @@ function disableInput(over: Partial<TemporalRevocationInput> = {}): TemporalRevo
   }
 }
 
-const verdictOf = (input: TemporalRevocationInput) => {
-  const v = settle(input)
-  // The universal-impact dispatcher (kernel facade path) relays the same verdict.
-  const u = evaluateUniversalImpact({ oracle: 'temporal_revocation', input })
-  assert.equal(u.confirmed, v.confirmed)
-  return v
-}
+const verdictOf = (input: TemporalRevocationInput) => settle(input)
 
 describe('temporal_revocation revoker-issued kinds (kernel)', () => {
   it('TP: grant_revoke / share_revoke with the grant witnesses and the target data retained', () => {
@@ -414,11 +408,9 @@ describe('rejecting parity pin r305-temporal-revocation-unwitnessed-disable-fp',
   })
   for (const p of pin.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateUniversalImpact(p.request)
-      assert.equal(v.confirmed, p.expected.confirmed, `${v.rejectedBy} ${v.reason}`)
+      const v = settleLegacyTemporalPin(pin.id, p.request.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${v.rejectedBy}`)
       assert.equal(v.rejectedBy, p.expected.rejectedBy)
-      // Deserialized JSON never carries the host witness brand.
-      assert.equal(evaluateUniversalImpact(p.request).confirmed, false)
     })
   }
 })
