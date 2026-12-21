@@ -15,6 +15,7 @@
  */
 import { mkdirSync, readFileSync } from 'node:fs'
 import { writeFileAtomic } from './atomic-write.mts'
+import { type BootIdentity, type OwnerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { withFileLockSync } from './file-lock.mts'
 
 export interface HealStatePaths {
@@ -50,6 +51,8 @@ interface OwnedFixOwner {
   readonly stream: string
   readonly host: string
   readonly pid: number
+  /** `pid`'s boot-safe identity (`currentOwner()`); null in a state file written before it existed. */
+  readonly owner: BootIdentity | null
   readonly startedAt: string
 }
 export type OwnedFix =
@@ -73,10 +76,11 @@ export function mergeOwnedFix(disk?: OwnedFix, mine?: OwnedFix): OwnedFix | unde
  */
 export function ownedFixOwnerAlive(
   fix: OwnedFix,
-  { host, isAlive }: { host: string; isAlive: (pid: number) => boolean },
+  { host, isAlive }: { host: string; isAlive: OwnerAlive },
 ): boolean {
   if (fix.status !== 'running') return false
-  return fix.host !== host || isAlive(fix.pid)
+  // A state file written before the boot identity carries no `owner`: parsed to null (PID probe only).
+  return fix.host !== host || isAlive(fix.pid, parseBootIdentity(fix.owner))
 }
 export interface HealState {
   version: 1

@@ -105,12 +105,14 @@ import {
   p0LogPath,
   readLedger,
 } from './post-merge-review-ledger.mts'
-import { type IsAlive, type PidLockPaths, pidAlive, readPidLockHolder } from './pid-claim.mts'
+import { type OwnerAlive, bootIdentity, currentOwner, ownerAlive } from './boot-safe-lock.mts'
+import { type IsAlive, type PidLockPaths, readPidLockHolder } from './pid-claim.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import {
   abandonP0Supervisor,
   adoptLiveP0Supervisor,
   handOverP0Claim,
+  liveP0ClaimHolder,
   p0SupervisorArgv,
   releaseP0Claim,
   takeP0Claim,
@@ -201,7 +203,7 @@ type Spawn = typeof spawn
 export interface P0DispatchDeps {
   env?: NodeJS.ProcessEnv
   spawn?: Spawn
-  isAlive?: IsAlive
+  isAlive?: OwnerAlive // recorded-owner liveness (ledger owner rows, claim file); default ownerAlive
   startTimeoutMs?: number
   pollMs?: number
   say?: (m: string) => void
@@ -390,9 +392,10 @@ async function dispatchOne(
       status: 'error',
       reason: `needs owner: ${owner.lastError?.reason}`,
     }
+  const liveHolder = liveP0ClaimHolder(paths, deps.isAlive)
+  if (liveHolder !== null) return { id: f.id, stream, status: 'owned', pid: liveHolder }
   const holder = readPidLockHolder(paths.pidFile)
   const held = Number.isInteger(holder) && holder > 0
-  if (held && deps.isAlive(holder)) return { id: f.id, stream, status: 'owned', pid: holder }
   // Fail closed: a dead claimant whose detached supervisor still runs is owned, never stalled or reclaimed.
   const live = held ? adoptLiveP0Supervisor(paths, { id: f.id, stateDir, dead: holder }) : null
   if (live?.kind === 'live') return { id: f.id, stream, status: 'owned', pid: live.pid }
@@ -477,7 +480,7 @@ async function dispatchOne(
   const { lock } = gate
   const all = [...members, ...gate.extra] // every drained id rides this one worker (one Fixes-post-merge line each)
   // A stalled branch's progress is exactly what this continuation resumes: only a live pid keeps the claim then.
-  const alive: IsAlive = stall ? deps.isAlive : pid => deps.isAlive(pid) || progressed
+  const alive: IsAlive = pid => deps.isAlive(pid, null) || (!stall && progressed)
   let take: ReturnType<typeof takeP0Claim>
   try {
     take = takeP0Claim(paths, alive)
@@ -501,7 +504,8 @@ async function dispatchOne(
   let attemptLog: AttemptLog
   let spawnEnv: NodeJS.ProcessEnv
   try {
-    record({ kind: 'p0_claimed', id: f.id, stream, pid: claimant.pid, reclaim, ts: nowIso() })
+    const claimed = { id: f.id, stream, pid: claimant.pid, owner: currentOwner(), reclaim }
+    record({ kind: 'p0_claimed', ...claimed, ts: nowIso() })
     const kernel = [f, ...all].some(x => isKernelFile(repo, x.file))
     const built = repoP0Brief(
       repo,
@@ -584,7 +588,7 @@ async function dispatchOne(
   if (!started.ok) return abort(started.reason)
   for (const x of gate.extra) ctx.named.set(x.id, { lead: f.id, pid })
   const dispatched = { id: f.id, stream, pid, log: logFile, logOffset: attemptLog.offset }
-  record({ kind: 'p0_dispatched', ...dispatched, ts: nowIso() })
+  record({ kind: 'p0_dispatched', ...dispatched, owner: bootIdentity(pid), ts: nowIso() })
   const line = `POST_MERGE_P0_OWNED id=${f.id} stream=${stream} pid=${pid}`
   appendP0Log(stateDir, line)
   deps.say(line)
@@ -646,7 +650,7 @@ export async function dispatchOpenP0s(
     return findings.map(f => ({ id: f.id, stream: p0Stream(f.id), status: 'disabled' }))
   const full = {
     spawn: deps.spawn ?? spawn,
-    isAlive: deps.isAlive ?? pidAlive,
+    isAlive: deps.isAlive ?? ownerAlive,
     startTimeoutMs: deps.startTimeoutMs ?? resolveMergeGateHangBudget('dispatchStartIdleMs', env),
     pollMs: deps.pollMs ?? P0_START_POLL_MS,
     say: deps.say ?? ((m: string) => process.stdout.write(`${m}\n`)),

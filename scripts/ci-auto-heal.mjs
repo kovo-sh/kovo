@@ -84,7 +84,8 @@ import { ciHealMayWaiveRedLock, readRedLock, retireCiRedLock } from './lib/main-
 import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT } from './lib/ci-red-status.mts'
 import { classifyFailedLogRead, keepsRunnerLost } from './lib/ci-log-readability.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
-import { acquirePidLock, pidAlive, releasePidLock } from './lib/pid-claim.mts'
+import { currentOwner, ownerAlive } from './lib/boot-safe-lock.mts'
+import { acquirePidLock, releasePidLock } from './lib/pid-claim.mts'
 import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
 import { mergeBaseIntoHealBranch } from './lib/ci-heal-land.mts'
 import { REMOTE_UNREACHABLE_EXIT_CODE, WAIT_EXIT_CODE } from './pool-scheduler.mjs'
@@ -97,8 +98,6 @@ export { LOCAL_CASE_TIMEOUT_MS, LOCAL_FILE_TIMEOUT_MS } from './lib/ci-heal-loca
 // Heal / R3-05 review briefs live in lib/ci-heal-prompt.mts (re-exported for existing importers).
 export { HEAL_MODEL_ID, buildHealPrompt, buildKernelReviewPrompt } from './lib/ci-heal-prompt.mts'
 
-// Single-healer lock: the shared single-owner pid-file claim (also used by post-merge P0 dispatch).
-export { acquirePidLock, pidAlive, releasePidLock }
 // Every ci-heal-state.json write is a locked forward-only read-modify-write (lib/ci-heal-state.mts).
 export { loadState, saveState, writeFileAtomic }
 
@@ -926,7 +925,7 @@ export function runCiAutoHeal(opts, deps = {}) {
     function ownedFixOrEscalate() {
       const exhausted = `max_attempts_exhausted(${opts.maxAttempts})`
       const prior = rs.ownedFix
-      if (prior?.status === 'running' && ownedFixOwnerAlive(prior, { host: hostname(), isAlive: pidAlive }))
+      if (prior?.status === 'running' && ownedFixOwnerAlive(prior, { host: hostname(), isAlive: ownerAlive }))
         return { code: EXIT.OK, result: { status: 'OWNED_FIX_IN_PROGRESS', ...base, owner: prior } }
       if (prior && prior.status !== 'deferred') {
         const fate = prior.status === 'running' ? 'owner_died' : `${prior.status}:${prior.detail}`
@@ -941,7 +940,7 @@ export function runCiAutoHeal(opts, deps = {}) {
         const plan = { dispatch: ['node', ...healDispatchArgv(ownedStream, promptFile, { priority: 'critical' })] }
         return { code: EXIT.OK, result: { status: 'OWNED_FIX', ...base, dryRun: true, promptFile, plan } }
       }
-      const owner = { stream: ownedStream, host: hostname(), pid: process.pid, startedAt: now() }
+      const owner = { stream: ownedStream, host: hostname(), pid: process.pid, owner: currentOwner(), startedAt: now() }
       rs.ownedFix = { ...owner, status: 'running' }
       persist()
       event({ type: 'owned_fix_start', ...base, owner, promptFile })
