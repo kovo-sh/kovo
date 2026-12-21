@@ -37,6 +37,7 @@ import { join } from 'node:path'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import { foldInfraVerdict } from './merge-infra-verdict.mts'
+import { sameOwner } from './boot-safe-lock.mts'
 import { pidAlive } from './pid-claim.mts'
 import {
   type GitRun,
@@ -252,7 +253,10 @@ interface LiveRunScan {
   unreadable: { runId: string; why: string }[]
 }
 
-/** Live, unclosed `--dag` runs under `stateDir`; dead-PID descriptors are removed (stale-lock safe). */
+/**
+ * Live, unclosed `--dag` runs under `stateDir`; dead descriptors (PID gone, or reused after a reboot / on this boot per
+ * the recorded `owner`) are removed (stale-lock safe). A descriptor without `owner` keeps the PID probe.
+ */
 async function scanLiveDagRuns(stateDir: string, isPidAlive: IsPidAlive): Promise<LiveRunScan> {
   const { readDagRunMeta } = await import('./kovo-dispatch-dag-inbox.mts')
   const out: LiveRunScan = { runs: [], pruned: [], unreadable: [] }
@@ -271,7 +275,7 @@ async function scanLiveDagRuns(stateDir: string, isPidAlive: IsPidAlive): Promis
       continue
     }
     const { meta } = read
-    if (!isPidAlive(meta.pid)) {
+    if (!isPidAlive(meta.pid) || !sameOwner(meta.pid, meta.owner)) {
       rmSync(join(stateDir, runId), { recursive: true, force: true })
       out.pruned.push({ runId, pid: meta.pid })
       continue
