@@ -449,13 +449,21 @@ function tpScenarioFixture(t: { after: (fn: () => void) => void }): string {
     "import { readdirSync } from 'node:fs'\nconst SCENARIOS_REL = 'tests/parity/tp-scenarios'\n" +
       'export const seeds = () => readdirSync(SCENARIOS_REL)\n',
   )
-  write(root, TP_WALKERS[0], T("import { seeds } from '../scripts/kernel-clean-twin-fuzzer.mts'\nvoid seeds"))
+  write(
+    root,
+    TP_WALKERS[0],
+    T("import { seeds } from '../scripts/kernel-clean-twin-fuzzer.mts'\nvoid seeds"),
+  )
   write(
     root,
     'tests/helpers/tp-scenarios/catalog.ts',
     "import { readdirSync } from 'node:fs'\nexport const catalog = () => readdirSync('tests/parity/tp-scenarios')\n",
   )
-  write(root, TP_WALKERS[1], T("import { catalog } from './helpers/tp-scenarios/catalog.ts'\nvoid catalog"))
+  write(
+    root,
+    TP_WALKERS[1],
+    T("import { catalog } from './helpers/tp-scenarios/catalog.ts'\nvoid catalog"),
+  )
   write(root, TP_OTHER_SCRIPT, 'export const tool = 1\n')
   write(root, TP_OTHER_TEST, T("import { tool } from '../scripts/unrelated-tool.mts'\nvoid tool"))
   for (let i = 0; i < 10; i++) write(root, `tests/filler-${i}.test.ts`, T(''))
