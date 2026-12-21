@@ -168,7 +168,13 @@ export function grantProvePersonaAttestationsOf(
   return (id, tenant) => {
     const grant = personas?.get(id)
     if (!grant)
-      return { seedMarkers: [], seedRows: [], routingHeaders: {}, lifecycle: 'shared', dbIdentities: [] }
+      return {
+        seedMarkers: [],
+        seedRows: [],
+        routingHeaders: {},
+        lifecycle: 'shared',
+        dbIdentities: [],
+      }
     const seedMarkers = tenant && grant.handle ? (byHandle.get(grant.handle) ?? []) : []
     const seedRows = (grant.plantedRows ?? []).filter(r => seedMarkers.includes(r.plaintext))
     const lifecycle = grant.lifecycle ?? 'shared'

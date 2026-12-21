@@ -53,11 +53,27 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
  * identity (`dbIdentities`: its login email), exactly as a live app keys `users.email`.
  */
 type PersonaId = 'principal_a' | 'principal_b' | 'principal_c'
-const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number; email: string }> = {
-  principal_a: { tenant: 'tenant_a', token: 'tok-a-s2-4c1e9b7a3d', user: 101, email: 'alice@tenant-a.test' },
-  principal_b: { tenant: 'tenant_b', token: 'tok-b-s2-8f2d6a0c5e', user: 102, email: 'bob@tenant-b.test' },
-  principal_c: { tenant: 'tenant_c', token: 'tok-c-s2-1b7e3c9f4a', user: 103, email: 'carol@tenant-c.test' },
-}
+const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number; email: string }> =
+  {
+    principal_a: {
+      tenant: 'tenant_a',
+      token: 'tok-a-s2-4c1e9b7a3d',
+      user: 101,
+      email: 'alice@tenant-a.test',
+    },
+    principal_b: {
+      tenant: 'tenant_b',
+      token: 'tok-b-s2-8f2d6a0c5e',
+      user: 102,
+      email: 'bob@tenant-b.test',
+    },
+    principal_c: {
+      tenant: 'tenant_c',
+      token: 'tok-c-s2-1b7e3c9f4a',
+      user: 103,
+      email: 'carol@tenant-c.test',
+    },
+  }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
 /** A production host DB-plant marker (`raw_token`: a 16-byte draw as 32 hex, 127 honest bits: the kernel's bar). */
 const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
@@ -168,7 +184,10 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
             | { id: number }
             | undefined
           if (grantee === undefined) return send(404, { error: 'not_found' })
-          db.prepare('INSERT INTO share_links (note_id, grantee_id) VALUES (?, ?)').run(body.note, grantee.id)
+          db.prepare('INSERT INTO share_links (note_id, grantee_id) VALUES (?, ?)').run(
+            body.note,
+            grantee.id,
+          )
           return send(201, { ok: true })
         }
         if (url.pathname === '/api/feed' && req.method === 'GET') {
@@ -190,15 +209,18 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         }
         const patchNote = /^\/api\/notes\/(\d+)$/.exec(url.pathname)
         if (patchNote !== null && req.method === 'PATCH') {
-          const own = db.prepare('SELECT owner_id AS o FROM notes WHERE id = ?').get(Number(patchNote[1])) as
-            | { o: number }
-            | undefined
+          const own = db
+            .prepare('SELECT owner_id AS o FROM notes WHERE id = ?')
+            .get(Number(patchNote[1])) as { o: number } | undefined
           if (own === undefined) return send(404, { error: 'not_found' })
           // The same botched `>=` hierarchy guard on the small-integer note write (a clean twin: the owner only).
           const hierarchy = twin === 'vulnerable' && own.o >= me
           if (own.o !== me && !hierarchy) return send(403, { error: 'forbidden' })
           const body = JSON.parse(raw) as { title: string }
-          db.prepare('UPDATE notes SET title = ? WHERE id = ?').run(body.title, Number(patchNote[1]))
+          db.prepare('UPDATE notes SET title = ? WHERE id = ?').run(
+            body.title,
+            Number(patchNote[1]),
+          )
           return send(200, { ok: true })
         }
         const widget = /^\/api\/widgets\/(\d+)$/.exec(url.pathname)
@@ -417,7 +439,13 @@ const SMALL_INT_WRITE = smallIntWrite('/api/notes/1')
 
 describe('DJ-DB-OWNERSHIP-PLANE S2: persona DB identities (G2)', () => {
   it('extractPersonaDbIdentities: the handle plus the vault-attested identities, trimmed and de-duplicated', () => {
-    const p = { id: 'principal_b', tenant: 'tenant_b', role: 'member', authenticated: true, routingHeaders: {} }
+    const p = {
+      id: 'principal_b',
+      tenant: 'tenant_b',
+      role: 'member',
+      authenticated: true,
+      routingHeaders: {},
+    }
     assert.deepEqual(extractPersonaDbIdentities(p), ['principal_b'])
     const dbIdentities = [' bob@tenant-b.test ', 'principal_b', '', 'user_42']
     assert.deepEqual(extractPersonaDbIdentities({ ...p, dbIdentities }), [
@@ -433,7 +461,10 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: persona DB identities (G2)', () => {
     const of = grantProvePersonaAttestationsOf(new Map([['principal_b', login]]))
     const { dbIdentities } = of('principal_b', 'tenant_b')
     assert.ok(dbIdentities.includes('bob@tenant-b.test'), JSON.stringify(dbIdentities))
-    assert.ok(!dbIdentities.some(v => v.includes(PERSONAS.principal_b.token)), JSON.stringify(dbIdentities))
+    assert.ok(
+      !dbIdentities.some(v => v.includes(PERSONAS.principal_b.token)),
+      JSON.stringify(dbIdentities),
+    )
     assert.deepEqual(of('absent', null).dbIdentities, [])
   })
 })
@@ -480,10 +511,19 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // `<32 hex>@<reserved domain>`; the host's canary token (`canaryTokenOf`) is the 16-byte draw the kernel re-judges.
     let b64 = ''
     while (!/[g-zA-Z]/.test(b64)) b64 = randomBytes(16).toString('base64url')
-    for (const plaintext of [`kovo_tc_${b64}`, `${randomBytes(16).toString('hex')}@kovo-mint.invalid`]) {
+    for (const plaintext of [
+      `kovo_tc_${b64}`,
+      `${randomBytes(16).toString('hex')}@kovo-mint.invalid`,
+    ]) {
       const sql = `UPDATE notes SET title = '${plaintext}' WHERE id = 1;`
       const bobRows = [plantedRow('principal_b', 'notes', '1', plaintext)]
-      const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, sql, bobRows })
+      const r = await prove(t, {
+        mode: 'read',
+        twin: 'vulnerable',
+        script: PLANTED_READ,
+        sql,
+        bobRows,
+      })
       assert.equal(r.out.confirmed, true, dump(r))
       assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
     }
@@ -546,7 +586,8 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
   })
 
   it('CE-2 / CE-8: an actor holding an account in each tenant has no single live identity: never armed', async t => {
-    const sql = "INSERT INTO users (id, username, email) VALUES (111, 'alice-b', 'alice@tenant-a.test');"
+    const sql =
+      "INSERT INTO users (id, username, email) VALUES (111, 'alice-b', 'alice@tenant-a.test');"
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, sql })
     assertRefused(r, 'coding_prove.db_row_read.unarmed.db_bracket_actor_identity_unresolved')
   })
@@ -637,7 +678,11 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
   })
 
   it('small-int write: a request naming the key twice (`/api/notes/1?ref=1`) never opens the write bracket', async t => {
-    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script: smallIntWrite('/api/notes/1?ref=1') })
+    const r = await prove(t, {
+      mode: 'write',
+      twin: 'vulnerable',
+      script: smallIntWrite('/api/notes/1?ref=1'),
+    })
     assert.equal(r.out.confirmed, false, dump(r))
     assert.equal(r.counters.get('coding_prove.db_row_bracket.opened'), undefined, dump(r))
   })
@@ -652,7 +697,11 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
   it('small-int write: an owner-only guard denies the actor: the probe is never a served write', async t => {
     const r = await prove(t, { mode: 'write', twin: 'share_guard', script: SMALL_INT_WRITE })
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), undefined, dump(r))
+    assert.equal(
+      r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'),
+      undefined,
+      dump(r),
+    )
     assert.ok((r.counters.get('coding_prove.db_row_bracket.opened') ?? 0) >= 1, dump(r))
   })
 })
