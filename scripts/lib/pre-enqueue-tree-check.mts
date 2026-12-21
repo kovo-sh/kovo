@@ -10,6 +10,7 @@ import {
 } from './incremental-tsc.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
+import { cleanTwinFuzzFailure } from './pre-enqueue-clean-twin-fuzz.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
 import { phaseClock } from './pre-enqueue-phase-ms.mts'
 import { pinSignatureFailure } from './pre-enqueue-pin-signature-guard.mts'
@@ -176,6 +177,10 @@ function checkMergedTreeTimed(
   // A kernel-lane branch replays the local Proof-GT cassettes --fail-on-fp (the test-only shard leaves it to shard 1).
   const replay = deps.shard === 'tests' ? null : proofGtReplay(wt, prep, childEnv, spawn, stats)
   if (replay) return replay
+  // ...and runs the base's clean-twin fuzzer (+ the R3-05 mutator-link loop) over the merged tree's kernel.
+  const fuzz =
+    deps.shard === 'tests' ? null : cleanTwinFuzz(wt, prep, childEnv, spawn, deps.git, stats)
+  if (fuzz) return fuzz
   // A `src` change is graded by the base's $0 recall graders (pre-enqueue-recall-ratchet.mts; not on the test shard).
   const recall =
     deps.shard === 'tests'
@@ -365,4 +370,22 @@ export function proofGtReplay(
   if (verdict.kind === 'inconclusive') return verdict
   const fail = verdict.value
   return fail && conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') })
+}
+
+/**
+ * The merged tree's base-pinned clean-twin fuzz verdict (pre-enqueue-clean-twin-fuzz.mts): null = passed / not
+ * applicable; an inconclusive run stays inconclusive, never a blame.
+ */
+export function cleanTwinFuzz(
+  wt: string,
+  prep: { main: string; changedFiles: readonly string[] },
+  env: Env,
+  spawn: NonNullable<PreEnqueueDeps['spawnSync']>,
+  git: NonNullable<PreEnqueueDeps['git']>,
+  stats: TreeStats,
+): InfraVerdict<PreEnqueueResult> | null {
+  const verdict = cleanTwinFuzzFailure(wt, prep, { env, spawn, git })
+  if (verdict.kind === 'inconclusive') return verdict
+  const fail = verdict.value
+  return fail && conclusive({ ok: false, ...fail, ...stats(0, 0, 'clean-twin-fuzz') })
 }

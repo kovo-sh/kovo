@@ -1,9 +1,11 @@
 /**
  * Pre-R3-05 clean-twin fuzz pre-check: runs the branch worktree's own `scripts/kernel-clean-twin-fuzzer.mts` (so the
- * mutants replay through the BRANCH kernel) right before the dispatcher spawns an independent kernel reviewer. The full
- * run covers the twin-cell scenario seeds plus the fast lane (`--fast` alone: all 16 algebraic clean-twin mutators over
- * the corpus causal seeds and the exhaustive 1,024-cell relational model checker); a confirming model cell arrives as a
- * `CLEAN_TWIN_FP {"model": <shrunk witness>}` line and rejects exactly like a confirming mutant.
+ * mutants replay through the BRANCH kernel) right before the dispatcher spawns an independent kernel reviewer. It runs
+ * the `--fast` lane (every `CLEAN_TWIN_MUTATORS` mutator over the corpus causal seeds, the exhaustive 1,024-cell
+ * relational model checker, and the fuzzer's default 10,000 seeded property worlds of 1–3 stacked mutators); a
+ * confirming model cell or world arrives as a `CLEAN_TWIN_FP {"model"|"property": <shrunk witness>}` line and rejects
+ * exactly like a confirming mutant. `--worlds` is left at the fuzzer's 10,000 default, never passed: a branch cut
+ * before the flag landed still runs (an unknown flag would fail it closed as exit 2).
  *
  * - exit 0: `null` (the review proceeds; `KERNEL_CLEAN_TWIN_FUZZ_PASS` logged);
  * - exit 1 with >= 1 `CLEAN_TWIN_FP` line: a structured rejection `{ detail, rejection }` — the counterexample lines persist to the canonical
@@ -29,6 +31,8 @@ import type { SchedulerSpawn } from './post-job-remote-offload.mts'
 import { KERNEL_REVIEW_REJECT } from './kovo-dispatch-repair-brief.mts'
 
 export const CLEAN_TWIN_FUZZER_REL = join('scripts', 'kernel-clean-twin-fuzzer.mts')
+/** The fuzzer argv after the script (its `--worlds` default is the 10,000-world lane). */
+const FUZZER_ARGS = ['--fast'] as const
 const FUZZER_MODEL_LABEL = 'kernel-clean-twin-fuzzer'
 const FP_LINE_PREFIX = 'CLEAN_TWIN_FP '
 
@@ -76,8 +80,8 @@ export function cleanTwinFuzzPrecheck(
   const run = runKernelCheck({
     label: 'kernel-check',
     cwd: job.localWorktree,
-    local: [process.execPath, CLEAN_TWIN_FUZZER_REL],
-    remote: [CLEAN_TWIN_FUZZER_REL],
+    local: [process.execPath, CLEAN_TWIN_FUZZER_REL, ...FUZZER_ARGS],
+    remote: [CLEAN_TWIN_FUZZER_REL, ...FUZZER_ARGS],
     checker: 'worktree',
     pinLocal: null,
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
@@ -126,7 +130,7 @@ export function cleanTwinFuzzPrecheck(
   const rejection = [
     `${KERNEL_REVIEW_REJECT} pre-R3-05 clean-twin fuzzer: ${counterexamples.length} adversarial clean-twin mutant(s) ` +
       `confirmed through the branch kernel (0.0% FP contract broken).`,
-    `Reproduce: node ${CLEAN_TWIN_FUZZER_REL} --json (fast lane: --fast; mutators: scripts/lib/clean-twin-mutator.mts, ` +
+    `Reproduce: node ${CLEAN_TWIN_FUZZER_REL} --fast --json (full run: drop --fast; mutators: scripts/lib/clean-twin-mutator.mts, ` +
       `model checker: scripts/lib/clean-twin-model-checker.mts).`,
     ...counterexamples,
   ].join('\n')

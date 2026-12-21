@@ -72,6 +72,7 @@ const clean: FuzzerRun = {
   model,
   dbFrame,
   lifecycle,
+  property: null,
   scenarioSeeds: [SCENARIO],
   elapsedMs: 1,
   json: false,
@@ -121,6 +122,34 @@ describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
     })
     assert.equal(one.status, 2, one.stdout)
     assert.match(one.stderr, /VACUOUS lifecycle check: .*\[403_revocation\]/)
+  })
+
+  test('the seeded property lane: 0 replayed worlds is VACUOUS; a confirming world is a shrunk CLEAN_TWIN_FP', () => {
+    const lane = { worlds: 8, seed: 7, workers: 2, applied: 8, vacant: 0, depths: [3, 3, 2] }
+    const ok = settle({ ...clean, property: { ...lane, counterexamples: [] } })
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.match(ok.stdout, /lifecycle_checked=3 property_worlds=8 elapsedMs=/)
+    const vacuous = settle({
+      ...clean,
+      property: { ...lane, applied: 0, vacant: 8, counterexamples: [] },
+    })
+    assert.equal(vacuous.status, 2, vacuous.stdout)
+    assert.match(vacuous.stderr, /VACUOUS property lane: 8 world\(s\), 0 replayed/)
+    const witness = {
+      world: 5,
+      fixture: CORPUS,
+      evaluator: 'evaluateSnapshot',
+      chain: ['swap403To401', 'markBodyCut'] as const,
+      shrunk: ['markBodyCut'] as const,
+    }
+    const fp = settle({ ...clean, property: { ...lane, counterexamples: [witness] } })
+    assert.equal(fp.status, 1, fp.stdout)
+    const line = fp.stderr.split('\n').find(l => l.startsWith('CLEAN_TWIN_FP {"property"'))
+    assert.ok(line, fp.stderr)
+    assert.deepEqual(JSON.parse(line.slice('CLEAN_TWIN_FP '.length)).property, {
+      ...witness,
+      seed: 7,
+    })
   })
 
   test('proof 3: corpus seeds never stand in for a twin-cell scenario lane that fuzzed nothing', () => {

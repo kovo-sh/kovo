@@ -145,31 +145,7 @@ export function evaluateEither(
 
 /** Every confirming relational TP sealer pin of the corpus under `repo`, sorted by fixture id. */
 export function corpusCausalSeeds(repo: string): FuzzFixture[] {
-  const dir = join(repo, CORPUS_REL)
-  const out: FuzzFixture[] = []
-  for (const file of readdirSync(dir)
-    .filter(f => f.endsWith('.json'))
-    .sort()) {
-    const text = readFileSync(join(dir, file), 'utf8')
-    if (!text.includes(PIN_KEY)) continue
-    const parsed: unknown = JSON.parse(text)
-    const pins =
-      isRec(parsed) && Array.isArray(parsed.causalSealerPins) ? parsed.causalSealerPins : []
-    for (const pin of pins as SealerPin[]) {
-      if (pin.side !== 'tp' || !claimsRelationalBoundary(pin.request)) continue
-      const r = guarded(() => {
-        const v = kernel.evaluateCausalProof(pin.request)
-        return { confirmed: v.ok, rejectedBy: v.ok ? null : v.rejectCode }
-      })
-      if (!r.confirmed) continue // a stale / rejecting recorded TP is a parity-pin concern, not a fuzz seed
-      const snapshot = captureCausalProofSnapshot(
-        pin.request,
-        kernel.evaluateCausalProof(pin.request),
-      )
-      out.push({ fixture: `${CORPUS_REL}/${file}#${pin.id}`, subject: { kind: 'kis', snapshot } })
-    }
-  }
-  return out
+  return loadAllCorpusSeeds(repo).causal
 }
 
 const ledgerSize = (f: FuzzFixture): number => causalOf(f.subject)?.ledger.length ?? 0
@@ -294,8 +270,24 @@ const EITHER: ModelEvaluator = {
 const LIFECYCLE_FAMILIES = new Set(['temporal_revocation'])
 
 export function corpusLifecycleSeeds(repo: string): LifecycleSeed[] {
+  return loadAllCorpusSeeds(repo).lifecycle
+}
+
+/** Both corpus seed lanes of one walk: the relational causal fuzz seeds and the Auth-Lifecycle seeds. */
+export interface CorpusSeeds {
+  readonly causal: FuzzFixture[]
+  readonly lifecycle: LifecycleSeed[]
+}
+
+/**
+ * One pass over the corpus under `repo` (each file read and parsed once, each TP sealer pin judged by
+ * `kernel.evaluateCausalProof` exactly once and its capsule captured from that one verdict): the relational causal
+ * seeds (`corpusCausalSeeds`) and the lifecycle seeds (`corpusLifecycleSeeds`), each sorted by file then pin order.
+ */
+export function loadAllCorpusSeeds(repo: string): CorpusSeeds {
   const dir = join(repo, CORPUS_REL)
-  const out: LifecycleSeed[] = []
+  const causal: FuzzFixture[] = []
+  const lifecycle: LifecycleSeed[] = []
   for (const file of readdirSync(dir)
     .filter(f => f.endsWith('.json'))
     .sort()) {
@@ -311,27 +303,36 @@ export function corpusLifecycleSeeds(repo: string): LifecycleSeed[] {
         oracle: String(pin.oracle),
         input: pin.input,
       }
-      out.push({ seed: `${CORPUS_REL}/${file}#${String(pin.id)}`, subject, evaluator })
+      lifecycle.push({ seed: `${CORPUS_REL}/${file}#${String(pin.id)}`, subject, evaluator })
     }
-    for (const pin of (Array.isArray(parsed.causalSealerPins)
-      ? parsed.causalSealerPins
-      : []) as SealerPin[]) {
-      if (pin.side !== 'tp' || !LIFECYCLE_FAMILIES.has(pin.request.family)) continue
-      const r = guarded(() => {
-        const v = kernel.evaluateCausalProof(pin.request)
-        return { confirmed: v.ok, rejectedBy: v.ok ? null : v.rejectCode }
-      })
-      if (!r.confirmed) continue
-      const snapshot = captureCausalProofSnapshot(
-        pin.request,
-        kernel.evaluateCausalProof(pin.request),
-      )
-      out.push({
-        seed: `${CORPUS_REL}/${file}#${pin.id}`,
-        subject: { kind: 'kis', snapshot },
-        evaluator: EITHER,
-      })
+    const pins = (
+      Array.isArray(parsed.causalSealerPins) ? parsed.causalSealerPins : []
+    ) as SealerPin[]
+    for (const pin of pins) {
+      if (pin.side !== 'tp') continue
+      const relational = claimsRelationalBoundary(pin.request)
+      const lifecycleFamily = LIFECYCLE_FAMILIES.has(pin.request.family)
+      if (!relational && !lifecycleFamily) continue
+      const snapshot = confirmedCapsuleOf(pin.request)
+      if (snapshot === null) continue // a stale / rejecting recorded TP is a parity-pin concern, not a fuzz seed
+      const seed = `${CORPUS_REL}/${file}#${pin.id}`
+      if (relational) causal.push({ fixture: seed, subject: { kind: 'kis', snapshot } })
+      if (lifecycleFamily)
+        lifecycle.push({ seed, subject: { kind: 'kis', snapshot }, evaluator: EITHER })
     }
   }
-  return out
+  return { causal, lifecycle }
+}
+
+/** The pin's `schemaVersion: 3` capsule when the kernel confirms it (one evaluation), else null (a throw included). */
+function confirmedCapsuleOf(
+  request: CausalProofRequest,
+): ReturnType<typeof captureCausalProofSnapshot> | null {
+  try {
+    const verdict = kernel.evaluateCausalProof(request)
+    return verdict.ok ? captureCausalProofSnapshot(request, verdict) : null
+  } catch {
+    // A kernel throw on a recorded pin is a non-confirming (fail-closed) seed: never fuzzed, same as before.
+    return null
+  }
 }
