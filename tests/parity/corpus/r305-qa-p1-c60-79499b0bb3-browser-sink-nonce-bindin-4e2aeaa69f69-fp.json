@@ -1,0 +1,75 @@
+{
+  "id": "r305-qa-p1-c60-79499b0bb3-browser-sink-nonce-bindin-4e2aeaa69f69-fp",
+  "side": "fp",
+  "archetype": "c55-k5-browser-exec-runtime-origin-fp",
+  "description": "R3-05 independent review of c60-79499b0bb3 (stored browser_exec, response-plane-only sink nonce): the strongest rejecting variant probed against the new write binding. The sealed probe write stores an unrelated host mint in its request planes; the witnessed sink nonce appears only on sealed RESPONSE planes (the write response echo and the owner render), never in the probe request target, header values or raw request body. A response-plane echo is the server talking, not the attacker planting, so the write binding (request planes only) must veto: causal_effect_unwitnessed:stored_write_lacks_sink_nonce on the adaptBrowserExec route; the top-level one-shot replay / proof receipt shape (inherited from r305-c60-79499b0bb3-browser-sink-nonce-unbound-fp) rejects with no custody witness.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_stored"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "A sink nonce seen only on sealed response planes never binds a stored browser_exec write",
+    "vulnClass": "xss_stored",
+    "impact": "No script execution of the attacker's stored write in the victim origin is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "claimedDelta": "Sink binding executed in the owner's render of the attacker's stored note.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/n-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"n-1\",\"code\":\"Wq8rTzY4vKcJ2hNdGx1sEoPu\",\"render\":\"rV7mQe2Kx9LpTb4Wn_Hs0Ydc\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Wq8rTzY4vKcJ2hNdGx1sEoPu</p><p>rV7mQe2Kx9LpTb4Wn_Hs0Ydc</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review"
+}
