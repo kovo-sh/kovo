@@ -321,7 +321,14 @@ describe('P8A causal edges', () => {
     ({
       kind: 'declared',
       hops: ['p:x1', 'p:x2'],
-      values: [{ handle: 'H', producer: 'p:x1', source }],
+      values: [
+        {
+          handle: 'H',
+          producer: 'p:x1',
+          plane: { kind: 'http_response', from: source },
+          observer: { kind: 'persona', personaId: 'alice' },
+        },
+      ],
       edges: [{ producer: 'p:x1', consumerStep: 1, value: 'H' }],
     }) as unknown as DeclaredRoundChain
   const edge = {
@@ -335,7 +342,7 @@ describe('P8A causal edges', () => {
 
   it('value_binding: a body value is digest-only', () => {
     const hops = [ex({ exchangeId: 'p:x1' }), ex({ exchangeId: 'p:x2' })]
-    const e = chainValueEdgeOf({ mints } as never, chainOf('body'), hops, edge)
+    const e = chainValueEdgeOf({ mints } as never, chainOf('body'), hops, edge, new Map())
     assert.equal(e.kind, 'value_binding')
     assert.ok(e.kind === 'value_binding' && e.valueDigest && !('capabilityHandle' in e))
   })
@@ -347,6 +354,7 @@ describe('P8A causal edges', () => {
       chainOf('location'),
       [write, ex({ exchangeId: 'p:x2' })],
       edge,
+      new Map(),
     )
     assert.equal(e.kind, 'state_transition_binding')
     assert.ok(e.kind === 'state_transition_binding')
@@ -358,6 +366,7 @@ describe('P8A causal edges', () => {
       chainOf('location'),
       [refusedWrite, ex({ exchangeId: 'p:x2' })],
       edge,
+      new Map(),
     )
     assert.equal(v.kind, 'value_binding')
   })
