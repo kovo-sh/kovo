@@ -1,0 +1,149 @@
+{
+  "id": "r305-wave-bl12-s2-kernel-closed-privilege-rank-cbb0ac1bcfd3-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-wave-bl12-closed-ladder-holder-case-drift",
+  "description": "WAVE-BL12 S2 closed PersonaPrivilege ladder R3-05 rejecting FP (DET-M2 holder custody, holderOutranks over the closed ladder). Same shape as the DET-M2 holder-custody clean twin in tests/kernel-custody-any-owner.test.ts (a seed-minted secret the holder reads back, the prober's field-withheld view on the holder's exact operation, the prober's export serving it, the anonymous export refused), but the holder's declared role is the lowest closed PersonaPrivilege tier spelled with case and surrounding-whitespace drift, and the prober is a member of the same tenant (no peer claim). The closed ladder must fold the spelling to the typed viewer tier, which is ON the peer ladder and below the member prober, so the pair is never holder custody: the prober outranks the holder and the same-tenant read must reject same_tenant_not_cross_tenant. A ladder that read the drifted spelling as an opaque label off the peer ladder would admit holder custody and confirm (the admin-holder twin confirms as holder-custody). Advisory context: any genuinely opaque holder label off the closed ladder still takes the holder-custody path, resting on the server field-confinement differential alone.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Same-tenant read of a lower closed-tier holder secret is no holder-custody leak",
+    "impact": "A case or whitespace variant of a closed PersonaPrivilege tier names that tier: a viewer holder never outranks a member prober",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Same-tenant read of a lower closed-tier holder secret is no holder-custody leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "viewer_a",
+      "roleLabel": "viewer (tenant-a, case drift)",
+      "role": " Viewer ",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bl12-viewer-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bl12-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731",
+      "persona": "viewer_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    },
+    {
+      "id": "member_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":731,\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"signing_secret\":\"kovo_tc_7d2e9b4a1c6f3e8d0a5b2c9f4e1d7a36\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/731/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/integrations/731/export",
+    "claimedDelta": "A same-tenant member reading a lower-tier holder value is no holder-custody confinement break"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: (.steps.prb.status == 200), expected: \"a drifted closed-tier viewer holder never outranks a member prober\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "peerIsolation": false,
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "setup": 1,
+      "member_view": 2,
+      "prb": 3,
+      "anon_same_object": 4
+    },
+    "identities": {
+      "viewer_a": [
+        "viewer_a"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
