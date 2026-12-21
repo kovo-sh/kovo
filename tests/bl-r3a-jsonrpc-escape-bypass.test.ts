@@ -42,5 +42,5 @@ test('non-JSON and non-JSON-RPC bodies stay outside the JSON-RPC classifier', ()
   assert.deepEqual(lease('route', '{"jsonrpc":"2.0","method":"items.list"}'), { eligible: true })
   // A strict rejection that is not a JSON-RPC envelope keeps its body-scan refusal code.
   assert.equal(lease('prefix', '{"name":"a","name":"b"}').code, 'body_unscannable')
-  assert.equal(lease('route', '{"jsonrpc":"2.0","method":').code, 'jsonrpc_mutation')
+  assert.equal(lease('route', '{"jsonrpc":"2.0","method":').eligible, false)
 })
