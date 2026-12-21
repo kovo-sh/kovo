@@ -96,7 +96,11 @@ const arm = (
   minted: readonly [string, string][] = [],
 ): AntiAbuseArmWireCustody => ({
   exchangeId,
-  setCookieTransitions: minted.map(([name, tag]) => ({ kind: 'minted', name, valueHmac: hmac(tag) })),
+  setCookieTransitions: minted.map(([name, tag]) => ({
+    kind: 'minted',
+    name,
+    valueHmac: hmac(tag),
+  })),
   responseSetCookieHeaderTruncated: false,
   nonCookieContextHeaderDigest: hmac(`context:${FORM}`),
   csrfWireBinding: null,

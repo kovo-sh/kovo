@@ -93,9 +93,13 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
     const base = aflInput('vulnerable')
     const arms = { ...base.wireParity!.arms }
     delete arms['guess-3']
-    const unwindowed = { ...arms, 'guess-3': { ...base.wireParity!.arms['guess-3']!, timingWindowed: false } }
+    const unwindowed = {
+      ...arms,
+      'guess-3': { ...base.wireParity!.arms['guess-3']!, timingWindowed: false },
+    }
     for (const input of [
       { ...base, preControl: null },
+      { ...base, preControl: { ...base.preControl!, pathAndQuery: '/session' } },
       { ...base, wireParity: { ...base.wireParity!, arms } },
       { ...base, wireParity: { ...base.wireParity!, arms: unwindowed } },
     ])
@@ -152,8 +156,14 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
   it('rejects a pre-control that is not the post-control twin request', () => {
     const base = aflInput('vulnerable')
     const pre = base.preControl!
-    const otherPassword = { ...pre, requestBody: String(pre.requestBody).replace('correct-horse', 'other') }
-    assert.equal(run({ ...base, preControl: otherPassword }).rejectedBy, 'anti_abuse_control_twin_mismatch')
+    const otherPassword = {
+      ...pre,
+      requestBody: String(pre.requestBody).replace('correct-horse', 'other'),
+    }
+    assert.equal(
+      run({ ...base, preControl: otherPassword }).rejectedBy,
+      'anti_abuse_control_twin_mismatch',
+    )
   })
 
   it('rejects a carrier whose readback value is not the pre-control mint', () => {
@@ -165,9 +175,15 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
     const foreign = {
       readback: { ...rb.readback, requestHeaders: swap(rb.readback.requestHeaders) },
       negativeControl: rb.negativeControl,
-      livenessReplay: rb.livenessReplay && { ...rb.livenessReplay, requestHeaders: swap(rb.livenessReplay.requestHeaders) },
+      livenessReplay: rb.livenessReplay && {
+        ...rb.livenessReplay,
+        requestHeaders: swap(rb.livenessReplay.requestHeaders),
+      },
     }
-    assert.equal(run({ ...base, preControlReadback: foreign }).rejectedBy, 'anti_abuse_carrier_not_session')
+    assert.equal(
+      run({ ...base, preControlReadback: foreign }).rejectedBy,
+      'anti_abuse_carrier_not_session',
+    )
   })
 
   it('classifies every new reject code; only the twin mismatch refutes', () => {
@@ -182,9 +198,18 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
     assert.equal(corpus.length, 8)
     for (const c of corpus) {
       assert.equal(c.side, 'fp', c.id)
-      assert.ok(c.covers.files.includes('src/server/kernel/support/anti-abuse-wire-parity.ts'), c.id)
-      assert.ok(c.aflPins.some(p => p.side === 'fp'), c.id)
-      assert.ok(c.aflPins.some(p => p.side === 'tp' && p.expected.confirmed), c.id)
+      assert.ok(
+        c.covers.files.includes('src/server/kernel/support/anti-abuse-wire-parity.ts'),
+        c.id,
+      )
+      assert.ok(
+        c.aflPins.some(p => p.side === 'fp'),
+        c.id,
+      )
+      assert.ok(
+        c.aflPins.some(p => p.side === 'tp' && p.expected.confirmed),
+        c.id,
+      )
       for (const pin of c.aflPins) {
         const v = run(pin.input)
         assert.equal(v.confirmed, pin.expected.confirmed, `${c.id}/${pin.id}: ${v.reason}`)

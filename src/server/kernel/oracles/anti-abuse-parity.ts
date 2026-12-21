@@ -465,7 +465,8 @@ function remSignature(
   }
   return { ok: true, sig: parts.sort().join(','), zero: parts.some(p => p.endsWith('=0')) }
 }
-const contentType = (ex: AntiAbuseExchange) => getUniqueHeaderCI(ex.responseHeaders, 'content-type').value
+const contentType = (ex: AntiAbuseExchange) =>
+  getUniqueHeaderCI(ex.responseHeaders, 'content-type').value
 /** Canonical HTTP clock representations linked to the recorded exchange window. */
 function clockLocked(value: unknown, ex: AntiAbuseExchange): boolean {
   const stamp = ex.timestampMs
@@ -913,7 +914,8 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     const document = sealed.doc
     // C107: a 2xx is an auth failure only as a GraphQL failure or a typed-code envelope denial (never `40022`).
     envelopeBurst = outcomeIsOk(wire)
-    const envelopeDenied = isGraphqlFailure(contentType(ex), document) || typedEnvelopeDenial(view, ref)
+    const envelopeDenied =
+      isGraphqlFailure(contentType(ex), document) || typedEnvelopeDenial(view, ref)
     // DJ-AFL: any other `2xx` page is a failed guess only on host wire parity (judged once custody binds, below).
     if (!(isAuthFailureClass(wire) || (envelopeBurst && envelopeDenied)))
       if (!envelopeBurst || !input.wireParity)
@@ -1021,14 +1023,15 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     const headerNames = Object.keys(ex.requestHeaders ?? {}).map(k => k.toLowerCase())
     return { ref, headerNames, route, wire: { method: ex.method, target: ex.pathAndQuery } }
   }
-  /** DJ-AFL: the sealed pre-control (never a burst / control id) with its decoded guess fields, else `null`. */
+  /** DJ-AFL: the sealed pre-control (never a burst / control id) bound to the control's operation (C-BIND-1), else `null`. */
   const preArm = (ex: AntiAbuseExchange | null) => {
     const ref = ex && !seenIds.has(ex.exchangeId) ? view.ref(ex.exchangeId) : null
     if (!ex || !ref || 'kind' in ref) return null
     const route = parseTarget(ex),
       body = sealedRequestText(view, ref)
-    const guess = route && body !== undefined ? extractGuess(ex, route.query, body) : null
-    return guess?.ok ? { id: ex.exchangeId, ref, fields: guess.fields, route } : null
+    if (!route || body === undefined || !bindEvidence([operationRequirement(ctrl, ex)]).bound) return null
+    const guess = extractGuess(ex, route.query, body)
+    return guess.ok ? { id: ex.exchangeId, ref, fields: guess.fields } : null
   }
   const preBracket = () => {
     const [r, n, l] = [preRb?.readback, preRb?.negativeControl, preRb?.livenessReplay]

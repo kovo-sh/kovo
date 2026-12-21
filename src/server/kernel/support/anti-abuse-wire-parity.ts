@@ -83,8 +83,8 @@ export interface WireParityGateInput {
   readonly custody: ObservedAuthCustodyFacts
   readonly target: AuthCustodyRoute
   readonly burst: readonly WireParityArm[]
-  /** `null`: no sealed pre-control on the burst's operation. */
-  readonly preControl: (WireParityArm & { readonly route: AuthCustodyRoute | null }) | null
+  /** `null`: no sealed pre-control bound (C-BIND-1) to the post-control's operation. */
+  readonly preControl: WireParityArm | null
   readonly postControl: WireParityArm
   /** The pre-control session readback and its host ablation bracket, host-ordered after the pre-control (`null`: none). */
   readonly readback: ReadbackBracket | null
@@ -98,7 +98,10 @@ export const isAuthFailureClass = (o: TypedOutcome): boolean =>
   outcomeIsAuthDenial(o) || (o.kind === 'refused' && o.refusal === 'validation' && o.wellFormed)
 
 /** GraphQL over HTTP error envelope. A generic 2xx body supplies no auth-denial status. */
-export function isGraphqlFailure(contentType: string | null | undefined, document: unknown): boolean {
+export function isGraphqlFailure(
+  contentType: string | null | undefined,
+  document: unknown,
+): boolean {
   const type = contentType?.split(';', 1)[0]?.trim().toLowerCase()
   if (
     type !== 'application/graphql-response+json' ||
@@ -123,11 +126,7 @@ const sameList = (a: readonly string[], b: readonly string[]): boolean =>
   JSON.stringify(a) === JSON.stringify(b)
 const csrfShape = (b: Readonly<WireCsrfBinding> | null): string =>
   JSON.stringify(
-    b && [
-      b.headerName,
-      b.mirroredCookie,
-      b.bodyFields.map(f => `${f.kind}:${f.name}`).sort(),
-    ],
+    b && [b.headerName, b.mirroredCookie, b.bodyFields.map(f => `${f.kind}:${f.name}`).sort()],
   )
 const sameRoute = (a: { origin: string; path: string }, b: { origin: string; path: string }) =>
   a.origin === b.origin && a.path === b.path
@@ -185,7 +184,9 @@ function otherPlanes(view: EvidenceView, bracket: ReadbackBracket): string[] {
   const body = view.rawBodyText(ref, 'request')
   return [
     wire.target,
-    ...headerNames.filter(n => n !== 'cookie').flatMap(n => headerValues(view, ref, 'request', n) ?? []),
+    ...headerNames
+      .filter(n => n !== 'cookie')
+      .flatMap(n => headerValues(view, ref, 'request', n) ?? []),
     ...('kind' in body ? [] : [view.read(body)]),
   ]
 }
@@ -334,12 +335,7 @@ export function evaluateWireParityGate(input: WireParityGateInput): WireParityGa
       'burst_reaches_control_auth_stage',
       'Guesses may stop before the credential check.',
     )
-  if (
-    !pre.route ||
-    !sameRoute(pre.route, input.target) ||
-    pre.route.method !== input.target.method ||
-    !twinControls(view, input.target.origin, pre, preFacts, post, postFacts)
-  )
+  if (!twinControls(view, input.target.origin, pre, preFacts, post, postFacts))
     return mit(
       'control_twin_mismatch',
       'pre_post_control_wire_twins',
@@ -348,7 +344,9 @@ export function evaluateWireParityGate(input: WireParityGateInput): WireParityGa
   const burstMinted = new Set(guesses.flatMap(c => names(c.setCookieTransitions, 'minted')))
   /** The one value HMAC `name` was minted with (`undefined`: unminted or minted twice). */
   const mintedHmac = (c: AntiAbuseArmWireCustody, name: string) => {
-    const own = c.setCookieTransitions.flatMap(t => (t.kind === 'minted' && t.name === name ? [t] : []))
+    const own = c.setCookieTransitions.flatMap(t =>
+      t.kind === 'minted' && t.name === name ? [t] : [],
+    )
     return own.length === 1 ? own[0]!.valueHmac : undefined
   }
   const preSetCookie = headerValues(view, pre.ref, 'response', 'set-cookie') ?? []
