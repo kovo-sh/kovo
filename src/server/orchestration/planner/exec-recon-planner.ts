@@ -1,36 +1,44 @@
 import { endpointSources } from '../../../domain.ts'
 import { isSensitiveRepoEntry, isSensitiveRepoRelativePath } from '../../safety-primitives.ts'; export { isSensitiveRepoEntry, isSensitiveRepoRelativePath }
-import { collectAllPages } from '../assignments/exec-dispatch.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import { resolveRunPersonas } from '../../boundary/custody/vault.ts'
+import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'
 import type { Run, Store } from '../../store.ts'
-import type { CoordinatorTask } from './exec-recon-planner-state.ts'
-import { ExecReconPlannerPhase0 } from './exec-recon-planner-phase0.ts'
+import {
+  clearPlannerRunState,
+  createPlannerRunState,
+  transportDeadOrigins,
+  type CoordinatorTask,
+  type ExecReconPlannerHost,
+  type PlannerRunState,
+} from './exec-recon-planner-state.ts'
+import {
+  claimThreatModelWorker,
+  runPhase0InWorker,
+  type Phase0Context,
+  type Phase0Outcome,
+} from './exec-recon-planner-phase0.ts'
 import { startReconCoordinatorChat } from './exec-recon-planner-coordinator.ts'
 import { supersededRevisionDetail, taskHoldsRun } from '../run-revision-ownership.ts'
 
-// Facade: the planner is split into a class chain (state -> quarantine -> phase0 -> this) plus
-// free-function modules; every previously exported symbol is re-exported here unchanged.
+// Facade: composes the free-function modules (state / phase0 / coordinator) over one explicit `PlannerRunState`;
+// every previously exported symbol is re-exported here unchanged.
 export type { ExecReconPlannerHost } from './exec-recon-planner-state.ts'
 export { prioritizePhase0Origins, sortPersonasLowPrivFirst } from './exec-recon-planner-phase0.ts'
 
-export class ExecReconPlanner extends ExecReconPlannerPhase0 {
-  /** Emit structured warning telemetry for non-fatal planner lifecycle failures (never silent catch). */
-  protected noteLifecycleWarning(
-    runId: string,
-    hook: string,
-    error: unknown,
-    extra: Record<string, unknown> = {},
-  ): void {
-    const reason = (error instanceof Error ? error.message : String(error)).slice(0, 240)
-    try {
-      this.storage.event(
-        runId,
-        'planner.lifecycle_warning',
-        `Planner lifecycle hook "${hook}" failed: ${reason}`,
-        { hook, error: reason, ...extra },
-      )
-    } catch { /* run may already be deleted */ }
+export class ExecReconPlanner {
+  private readonly state: PlannerRunState = createPlannerRunState()
+
+  constructor(private readonly host: ExecReconPlannerHost) {}
+
+  /** Single-call eviction of all per-run planner state for `runId`. */
+  clearRunState(runId: string): void {
+    clearPlannerRunState(this.state, runId)
+  }
+
+  /** The run's Phase-0 `transport_dead` origins (`RunGraph.priorQuarantine`: breaker seeding + `$0` preflight). */
+  transportDeadOrigins(runId: string): V9PriorQuarantine[] {
+    return transportDeadOrigins(this.state, runId)
   }
 
   /** Pre-v9 hook: Phase-0 for every unmapped live run (white-box included), then the fresh row so v9 bootstraps from the mapped surface.
@@ -38,51 +46,53 @@ export class ExecReconPlanner extends ExecReconPlannerPhase0 {
    *  the successor's revisions. */
   async prepareRunForV9(run: Run, task: CoordinatorTask): Promise<ReturnType<Store['run']>> {
     if (this.needsPhase0BeforeV9(run)) await this.runPhase0IfNeeded(run, task)
-    const fresh = this.storage.run(run.id)
+    const fresh = this.host.storage.run(run.id)
     if (taskHoldsRun(task, fresh)) return fresh
     task.controller.abort()
     const detail = supersededRevisionDetail(task, fresh)
-    this.storage.event(run.id, 'run.session.superseded', 'Run task superseded during preparation; the successor owns the run.', detail)
+    this.host.storage.event(run.id, 'run.session.superseded', 'Run task superseded during preparation; the successor owns the run.', detail)
     throw new Error('Run task superseded by a newer goal or scope revision.')
   }
 
   /** Phase-0 runs before v9 until the live surface is mapped (local-lab included). Linked repos / JSON OpenAPI specs never skip it (white-box + authenticated
    *  scans still need the browser crawl); only a pre-seeded declared (non-`surface_probe`) surface covering every approved persona-allowlisted origin does. */
   needsPhase0BeforeV9(run: Run): boolean {
+    const storage = this.host.storage
     if (run.phase0CompletedAt || run.capabilityTier === 0) return false
-    const mapped = (origin?: string) => endpointSources.some(source => source !== 'surface_probe' && this.storage.listEndpoints(run.id, { source, ...(origin ? { origin } : {}), limit: 1 }).length > 0)
+    const mapped = (origin?: string) => endpointSources.some(source => source !== 'surface_probe' && storage.listEndpoints(run.id, { source, ...(origin ? { origin } : {}), limit: 1 }).length > 0)
     if (!mapped()) return true
-    return [...resolveRunPersonas(this.storage, run.projectId, run.approvedPersonaIds).values()].some(p => p.originAllowlist.some(o => !mapped(o) && run.candidates.some(c => c.origin === o && run.approved.includes(c.id))))
+    return [...resolveRunPersonas(storage, run.projectId, run.approvedPersonaIds).values()].some(p => p.originAllowlist.some(o => !mapped(o) && run.candidates.some(c => c.origin === o && run.approved.includes(c.id))))
   }
 
-  protected async runStandalonePhase0(run: Run, task: CoordinatorTask): Promise<void> {
-    const freshRun = this.storage.run(run.id)
+  /** Phase-0 surface discovery (`runPhase0InWorker`); without `ctx` it claims its own `threat_model` worker. */
+  async runPhase0IfNeeded(run: Run, task: CoordinatorTask): Promise<void>
+  async runPhase0IfNeeded(run: Run, task: CoordinatorTask, ctx: Phase0Context): Promise<Phase0Outcome>
+  async runPhase0IfNeeded(run: Run, task: CoordinatorTask, ctx?: Phase0Context): Promise<Phase0Outcome | void> {
+    return ctx ? runPhase0InWorker(this.host, this.state, run, task, ctx) : this.runStandalonePhase0(run, task)
+  }
+
+  private async runStandalonePhase0(run: Run, task: CoordinatorTask): Promise<void> {
+    const { host } = this
+    const freshRun = host.storage.run(run.id)
     const approvedAssets = freshRun.candidates.filter(c => freshRun.approved.includes(c.id))
     const approvedOrigins = new Set(approvedAssets.map(a => a.origin))
     if (freshRun.phase0CompletedAt || approvedOrigins.size === 0) return
-    const { claimed, job } = this.claimThreatModelWorker(freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
+    const { claimed, job } = claimThreatModelWorker(host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
       `Map the deterministic surface (endpoints, JS, forms, subdomains) of ${approvedAssets.length} approved hosts before planning.`)
     try {
-      const { grant, secrets } = this.host.buildGrant(job, freshRun, approvedOrigins)
-      const { reposDir } = this.host.projectReposMount(freshRun.projectId)
-      const outcome = await this.runPhase0IfNeeded(freshRun, task, { job, claimed, approvedOrigins, approvedAssets, reposDir, grant, secrets })
-      if (this.storage.worker(claimed.id).status !== 'running') return
-      const latest = this.storage.run(freshRun.id)
-      const endpoints = this.storage.listEndpoints(freshRun.id, { limit: 250 }).length
-      this.host.completeWorker(claimed, latest, latest.phase0CompletedAt
+      const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
+      const { reposDir } = host.projectReposMount(freshRun.projectId)
+      const outcome = await runPhase0InWorker(host, this.state, freshRun, task, { job, claimed, approvedOrigins, approvedAssets, reposDir, grant, secrets })
+      if (host.storage.worker(claimed.id).status !== 'running') return
+      const latest = host.storage.run(freshRun.id)
+      const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
+      host.completeWorker(claimed, latest, latest.phase0CompletedAt
         ? `Phase-0 surface discovery mapped ${endpoints}${endpoints >= 250 ? '+' : ''} endpoints across ${approvedOrigins.size} approved hosts.`
         : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', [], undefined, outcome.secrets)
     } finally {
-      this.host.active.delete(claimed.id)
+      host.active.delete(claimed.id)
     }
   }
-
-  pageAll<T>(fetchPage: (offset: number, limit: number) => readonly T[], pageSize = 500): T[] {
-    return collectAllPages(fetchPage, pageSize)
-  }
-
-
-  // --- Coordinator Chat ---
 
   startCoordinator(run: Run, profiles: readonly ResolvedModelProfile[]) {
     startReconCoordinatorChat(this.host, run, profiles)
