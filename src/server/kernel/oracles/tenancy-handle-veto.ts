@@ -53,6 +53,7 @@ import {
 } from '../support/tenancy-sibling-read-slot.ts'
 import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
+import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { isMixedCaseHandle, refusalIssuerReading } from '../support/refusal-request-echo.ts'
 import {
   classifyOwnCredOnly,
@@ -300,9 +301,10 @@ function respToks(
     vals: string[] = []
   if (!(issuer && isFileMediaResponse(f))) {
     // The body is read only when it is tokenized: a stored-file download stays readable even when its envelope is cut. A
-    // cut JSON envelope whose captured prefix still parses is blind too (R3-05 review: its tail may issue any handle).
+    // cut JSON envelope whose captured prefix still parses is blind too (R3-05 review: its tail may issue any handle). C60: so is
+    // a body repeating a JSON key: the last-wins fold hides the shadowed copy, which may carry any handle.
     const raw = cx.resp(f)
-    if (raw === null) return null
+    if (raw === null || repeatsJsonKey(raw)) return null
     const body = json ? f.responseJson : (clippedJsonTree(raw) ?? raw)
     for (const v of leafVals(body, vals) ? vals : [json ? safeSerialize(body) : raw])
       for (const t of toks(ctl ? noCtlNames(unesc(v)) : unesc(v), false, dot)) out.add(t)
@@ -858,6 +860,8 @@ function principalBoundCreds(all: SeenEx, creds: readonly string[]): string[] {
  * any depth (`{"sessions":[]}`, `[]`; every array empty). The server handed the hop nothing, not even an acknowledgement value. An
  * unread / cut / non-JSON body, `{}`, any leaf (`true`, `null`, an id) or an over-deep tree fails closed. */
 function isEmptyCollectionRead(cx: Custody, ex: TenancyCanaryExchange, f: FactExchange): boolean {
+  // C60: a repeated JSON key fails closed (a last-wins fold may empty a collection an earlier copy filled).
+  const raw = cx.resp(f)
   let arrays = 0
   const bare = (v: unknown, d: number): boolean =>
     !!v &&
@@ -874,7 +878,9 @@ function isEmptyCollectionRead(cx: Custody, ex: TenancyCanaryExchange, f: FactEx
     !isDeniedOrNotFoundFact(f) &&
     !respHdr(f, 'set-cookie').length &&
     !respHdr(f, 'location').length &&
-    bare(wireJson(cx.resp(f)), 0) &&
+    raw !== null &&
+    !repeatsJsonKey(raw) &&
+    bare(asJson(raw), 0) &&
     arrays > 0
   )
 }
@@ -1579,24 +1585,23 @@ export function victimIssuedHandle(
       ...(c.planes?.k ?? []),
       ...(ownRaw?.flatMap(s => extractMailboxes(unesc(s))) ?? []),
     ])
-    const fresh = new Set(
-      [
-        ...(respToks(cx, c.at.f, new Set()) ?? []),
-        ...respMailboxes(c.at.f),
-        ...respRawVals(c.at.f),
-      ].filter(t => !skip.has(t) && !own.has(t)),
-    )
+    // C60: a blind candidate response (cut, repeated JSON key) may have relayed anything: every peer relays it.
+    const got = respToks(cx, c.at.f, new Set())
+    const fresh =
+      got &&
+      new Set(
+        [...got, ...respMailboxes(c.at.f), ...respRawVals(c.at.f)].filter(
+          t => !skip.has(t) && !own.has(t),
+        ),
+      )
+    const relayed = (d: { readonly toks: readonly string[] | null }) =>
+      !fresh || !d.toks || d.toks.some(t => fresh.has(t))
     const relays =
       (c.replaySafe === 'credless' || c.credlessPub) &&
-      relayPeers.some(d => d.f !== c.at!.f && (!d.toks || d.toks.some(t => fresh.has(t))))
+      relayPeers.some(d => d.f !== c.at!.f && relayed(d))
     const slotRelays =
       c.slot !== null &&
-      relayPeers.some(
-        d =>
-          d.f !== c.at!.f &&
-          mayFollow(cx, d.at, c.at!) &&
-          (!d.toks || d.toks.some(t => fresh.has(t))),
-      )
+      relayPeers.some(d => d.f !== c.at!.f && mayFollow(cx, d.at, c.at!) && relayed(d))
     if (!relays && !slotRelays) return c
     return {
       ...c,
