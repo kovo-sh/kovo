@@ -397,9 +397,22 @@ export function principalCredParity(
     if (x.key === y.key) return 'same'
     return a.wireAuthCustody !== null && b.wireAuthCustody !== null
       ? custodyParity(a, a.wireAuthCustody, b, b.wireAuthCustody)
-      : 'distinct'
+      : headerPlaneParity(a, b)
   }
   return x.kind === 'none' && y.kind === 'none' ? 'none' : 'unknown'
+}
+
+/**
+ * c60-e6fa9a0081: two keyed header-plane sides whose serialized credential planes differ. As `custodyParity` on sealed
+ * custody, only planes sharing no credential atom value (`credentialAtomContrast` `disjoint`) are `distinct`: one shared
+ * `Authorization` token or session cookie beside a differing jar/CSRF cookie, or an unreadable plane, proves neither.
+ */
+function headerPlaneParity(a: FactExchange, b: FactExchange): 'distinct' | 'unknown' {
+  const contrast = credentialAtomContrast(
+    credentialValueAtoms(credentialHeaderEntries(a)),
+    credentialValueAtoms(credentialHeaderEntries(b)),
+  )
+  return contrast === 'disjoint' ? 'distinct' : 'unknown'
 }
 
 /** Run-scoped HMACs of the credential atoms the persona vault put on this hop (empty when `unbound`). */
