@@ -4,6 +4,7 @@
  */
 import {
   declaredParentTenantOf,
+  httpMethods,
   type HttpMethod,
   type RunCoverageOpenObligation,
 } from '../../domain.ts'
@@ -191,15 +192,8 @@ export interface Phase0RuntimeCatalogs {
   }>
 }
 
-const VALID_METHODS: ReadonlySet<string> = new Set([
-  'GET',
-  'HEAD',
-  'OPTIONS',
-  'POST',
-  'PUT',
-  'PATCH',
-  'DELETE',
-])
+const isHttpMethod = (method: string): method is HttpMethod =>
+  (httpMethods as readonly string[]).includes(method)
 const GQL_KIND_TO_SDL_TYPE: Readonly<Record<string, GraphqlSdlOperation['type']>> = {
   query: 'Query',
   mutation: 'Mutation',
@@ -264,7 +258,7 @@ function extractOpenApiSpecRoutes(
         continue
       for (const verb of Object.keys(ops as Record<string, unknown>)) {
         const method = verb.toUpperCase()
-        if (VALID_METHODS.has(method)) {
+        if (isHttpMethod(method)) {
           out.push({
             routeKey: `${origin} ${method} ${pathTemplate}`,
             origin,
@@ -370,7 +364,7 @@ export function loadPhase0RuntimeCatalogsFromStorage(
           const serviceOrigin = (strTrim(op.serviceOrigin) || fbOrigin).toLowerCase(),
             operationId = strTrim(op.operationId) || undefined
           if (
-            VALID_METHODS.has(method) &&
+            isHttpMethod(method) &&
             path.startsWith('/') &&
             !seenOa.has(`${serviceOrigin}|${method}|${path}`)
           ) {
@@ -395,7 +389,7 @@ export function loadPhase0RuntimeCatalogsFromStorage(
               path = strTrim(call.path)
             const origin = strTrim(call.serviceOrigin).toLowerCase() || routeOrigin
             const k = `${origin}|${method}|${path}`
-            if (origin && VALID_METHODS.has(method) && path.startsWith('/') && !seenSpa.has(k)) {
+            if (origin && isHttpMethod(method) && path.startsWith('/') && !seenSpa.has(k)) {
               seenSpa.add(k)
               spaApiCalls.push({ origin, method, path })
             }
@@ -449,7 +443,7 @@ export function mergePhase0CatalogRoutes(
     if (
       !origin ||
       !approvedSet.has(origin) ||
-      !VALID_METHODS.has(method) ||
+      !isHttpMethod(method) ||
       !pathTemplate.startsWith('/') ||
       seen.has(routeKey)
     )
@@ -567,13 +561,12 @@ export function splitV9PrincipalScope(authPrincipals: readonly GridPersonaPrinci
         isCrossTenant(p),
     )
     .map(p => p.id)
-  const allowedPrincipalIds = [
-    ...new Set([
-      'anon',
-      'anonymous',
-      ...(probeIds.length > 0 ? probeIds : authPrincipals.map(p => p.id)),
-    ]),
+  const principalIds = [
+    'anon',
+    'anonymous',
+    ...(probeIds.length > 0 ? probeIds : authPrincipals.map(p => p.id)),
   ]
+  const allowedPrincipalIds = [...new Set(principalIds)]
   return {
     allowedPrincipalIds,
     armOnlyPrincipalIds: armOnlyPrincipalIdsOf(authPrincipals, allowedPrincipalIds),
@@ -647,7 +640,7 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
 
 export const normalizeHttpMethod = (raw?: string): HttpMethod => {
   const u = (raw ?? 'GET').trim().toUpperCase()
-  return (VALID_METHODS.has(u) ? u : 'GET') as HttpMethod
+  return isHttpMethod(u) ? u : 'GET'
 }
 
 /**

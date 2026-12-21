@@ -31,9 +31,10 @@ const REPO_MARKERS: readonly string[] = [
   '.git', 'package.json', 'go.mod', 'pyproject.toml', 'requirements.txt', 'setup.py', 'Pipfile', 'Cargo.toml', 'Gemfile',
   'composer.json', 'pom.xml', 'build.gradle', 'build.gradle.kts', 'deno.json', 'deno.jsonc', 'mix.exs',
 ]
-const LAYOUT_SKIP_DIRS: ReadonlySet<string> = new Set([
-  'node_modules', 'dist', 'build', 'out', 'target', 'vendor', 'coverage', '__pycache__', 'venv',
-])
+const LAYOUT_SKIP_DIRS: Readonly<Record<string, true>> = {
+  node_modules: true, dist: true, build: true, out: true, target: true, vendor: true, coverage: true,
+  __pycache__: true, venv: true,
+}
 const LAYOUT_SOURCE_EXT: readonly string[] = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rb', '.java', '.kt', '.rs', '.php', '.cs']
 
 function hasRepoMarker(dir: string): boolean {
@@ -46,7 +47,7 @@ function listChildDirs(dir: string): { dirs: string[]; hasSourceFile: boolean } 
   let names: string[]
   try { names = readdirSync(dir).sort() } catch { return { dirs, hasSourceFile } }
   for (const name of names) {
-    if (name.startsWith('.') || LAYOUT_SKIP_DIRS.has(name.toLowerCase())) continue
+    if (name.startsWith('.') || Object.hasOwn(LAYOUT_SKIP_DIRS, name.toLowerCase())) continue
     const st = lstatSync(join(dir, name), { throwIfNoEntry: false })
     if (!st || st.isSymbolicLink()) continue
     if (st.isDirectory()) dirs.push(name)

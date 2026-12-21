@@ -8,6 +8,7 @@
  * Strictly read-only: it never enqueues work and never pre-harvests the repo. Ranking is purely structural (guard
  * evidence, stable ordering) — no vocabulary lists or semantic regexes.
  */
+import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
 import type { GraphqlSdlOperation } from '../discovery/route-ir/graphql-sdl.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
@@ -75,9 +76,20 @@ export interface ProtocolSurfaceInput {
 
 const TRPC_SCHEME = 'trpc:'
 const TRPC_SUFFIX = '#trpc:'
-const TRPC_MOUNT_PARAM_START = new Set(['{', '[', ':', '$', '*'])
+/** First char of a route-param token (`{trpc}`, `[trpc]`, `:path`, `$trpc`, `*`): a catch-all mount, never a procedure. */
+function isMountParamStart(c: string): boolean {
+  switch (c) {
+    case '{':
+    case '[':
+    case ':':
+    case '$':
+    case '*':
+      return true
+    default:
+      return false
+  }
+}
 const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
-const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE', 'MUTATION'])
 
 /**
  * Procedure list of every canonical tRPC route form the extractors emit: `/api/trpc/<proc>` / `/trpc/<proc>` (live +
@@ -103,11 +115,12 @@ function surfaceTrpcProcedures(routes: readonly GridRoute[]): BriefingTrpcProced
     const raw = trpcProceduresOfRoute(r.pathTemplate)
     if (raw === undefined) continue
     const method = r.method.toUpperCase()
-    const kind = r.isMutation || MUTATING_METHODS.has(method) ? 'mutation' : 'query'
+    const kind =
+      r.isMutation || isCrudMutationMethod(method) || method === 'MUTATION' ? 'mutation' : 'query'
     for (const procedure of (raw ?? '').split(',').map(p => p.trim())) {
       const key = `${r.origin}|${kind}|${procedure}`
       // A catch-all mount (`/api/trpc/{trpc}`, `[trpc]`, `:path`, `$trpc`) is a handler, never a procedure.
-      if (!procedure || TRPC_MOUNT_PARAM_START.has(procedure[0]!) || out.has(key)) continue
+      if (!procedure || isMountParamStart(procedure[0]!) || out.has(key)) continue
       const path = r.pathTemplate.trim().startsWith(TRPC_SCHEME)
         ? `${mount}/${procedure}`
         : r.pathTemplate

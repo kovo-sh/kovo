@@ -219,18 +219,18 @@ function attemptSignature(
 // ---- passive shell read-path observer ---------------------------------------------------------------------------
 
 /** Workspace file readers whose operands are paths the worker inspected. */
-const READ_COMMANDS: ReadonlySet<string> = new Set([
-  'cat',
-  'sed',
-  'head',
-  'tail',
-  'rg',
-  'grep',
-  'nl',
-  'awk',
-  'less',
-  'bat',
-])
+const READ_COMMANDS: Readonly<Record<string, true>> = {
+  cat: true,
+  sed: true,
+  head: true,
+  tail: true,
+  rg: true,
+  grep: true,
+  nl: true,
+  awk: true,
+  less: true,
+  bat: true,
+}
 const SHELL_SEGMENT_RE = /\|\||&&|[|;&\n]/
 const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
 
@@ -244,7 +244,7 @@ export function shellReadPaths(command: string, cwd?: string): string[] {
       .map(w => w.replace(/^["']|["']$/g, ''))
       .filter(w => w.length > 0 && w !== '<')
     const at = words.findIndex(w => !ENV_ASSIGN_RE.test(w))
-    if (at < 0 || !READ_COMMANDS.has(posix.basename(words[at]!))) continue
+    if (at < 0 || !Object.hasOwn(READ_COMMANDS, posix.basename(words[at]!))) continue
     for (const word of words.slice(at + 1)) {
       if (word.startsWith('-') || word.includes('>')) continue
       paths.push(cwd !== undefined && !word.startsWith('/') ? posix.join(cwd, word) : word)

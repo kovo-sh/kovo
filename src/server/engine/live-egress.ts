@@ -56,6 +56,7 @@ import {
 import {
   captureV9ExchangeCustody,
   decodeRecordedResponseJson,
+  isPersonaOwnedHeader,
   stripNamedSecrets,
   type HostExchangeCustodyMeta,
 } from './exchange-custody-helpers.ts'
@@ -209,12 +210,6 @@ export interface V9EgressCtx {
   readonly liveRoleDenial?: LiveRoleDenialSink
 }
 
-const PERSONA_OWNED_HEADERS: ReadonlySet<string> = new Set([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-])
-
 function buildPathAndQuery(path: string, query?: Readonly<Record<string, string>>): string {
   const raw = typeof path === 'string' ? path.trim() : ''
   const base = raw.length === 0 ? '/' : raw.startsWith('/') ? raw : `/${raw}`
@@ -314,7 +309,7 @@ export function toBrokerRequest(
   if (!wire.ok) throw new SyntheticWireTargetError(wire)
   const headers: Record<string, string> = Object.fromEntries(
     Object.entries(wire.headers).filter(
-      ([k]) => !usePersona || !PERSONA_OWNED_HEADERS.has(k.toLowerCase()),
+      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase()),
     ),
   )
   assertV9BrokerAdmissible(
@@ -387,7 +382,7 @@ export async function executeV9BrokerWebSocket(
   const usePersona = Boolean(req.principalId && grant.personas?.has(req.principalId))
   const headers = Object.fromEntries(
     Object.entries(req.headers ?? {}).filter(
-      ([k]) => !usePersona || !PERSONA_OWNED_HEADERS.has(k.toLowerCase()),
+      ([k]) => !usePersona || !isPersonaOwnedHeader(k.toLowerCase()),
     ),
   )
   assertV9BrokerAdmissible(

@@ -36,7 +36,8 @@ import { inferEntityKindFromPath } from './persona-object-ledger.ts'
 export const MAX_RECIPES_PER_KIND = 8
 const CANARY_PLACEHOLDER = '{{canary}}'
 export const ID_PLACEHOLDER = '{id}'
-const CREATE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT'])
+/** Create verbs (already upper-cased): a POST / PUT mints; PATCH / DELETE only touch an existing entity. */
+const isCreateMethod = (method: string): boolean => method === 'POST' || method === 'PUT'
 export const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308])
 /**
  * Route-param segment predicate. The grammar is the canonical `placeholderName` (Express / Next.js / OpenAPI / Django);
@@ -203,7 +204,7 @@ export function recipeFromFrame(
 ): WireRecipe | null {
   const method = f.method.toUpperCase(),
     body = f.rawRequestBody
-  if (!f.isMutation || !CREATE_METHODS.has(method) || !body) return null
+  if (!f.isMutation || !isCreateMethod(method) || !body) return null
   if (f.requestBodyTruncated || f.pathTruncated) return null
   if (!(ok2xx(f.status) || REDIRECT_STATUSES.has(f.status))) return null
   // Create shape: the response (or Location) names an entity id the request did not carry (updates echo their own id).
@@ -242,7 +243,7 @@ export function recipeFromFrame(
 export function recipeFromMintSpec(spec: FlashMintSpec): EntityRecipe | null {
   const parsed = parseJsonOrFlightBody(spec.body),
     method = spec.method.trim().toUpperCase()
-  if (parsed === undefined || !CREATE_METHODS.has(method)) return null
+  if (parsed === undefined || !isCreateMethod(method)) return null
   const slots = jsonLeaves(parsed).filter(
     l => typeof l.value === 'string' && l.value.includes(CANARY_PLACEHOLDER),
   )

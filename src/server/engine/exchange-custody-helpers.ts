@@ -29,11 +29,14 @@ export interface HostExchangeCustodyMeta {
 }
 
 /** Persona-owned credential headers: the broker injects them, so they are never overlaid from caller headers on a persona hop. */
-const PERSONA_OWNED_TRACE_HEADERS: ReadonlySet<string> = new Set([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-])
+const PERSONA_OWNED_HEADERS: Readonly<Record<string, true>> = {
+  authorization: true,
+  'proxy-authorization': true,
+  cookie: true,
+}
+/** True for a lower-cased persona-owned credential header name (the broker injects it on a persona hop). */
+export const isPersonaOwnedHeader = (lowerName: string): boolean =>
+  Object.hasOwn(PERSONA_OWNED_HEADERS, lowerName)
 
 /** Replace EXACT named-secret values (>= 6 chars) with their placeholders; no heuristic key/shape erasure. */
 export function stripNamedSecrets(text: string, secrets: readonly NamedSecret[]): string {
@@ -125,13 +128,12 @@ export function captureV9ExchangeCustody(input: {
   if (input.sentRequestHeaders) {
     const sent = Object.fromEntries(
       Object.entries(lowerKeys(input.sentRequestHeaders))
-        .filter(([k]) => !usePersona || !PERSONA_OWNED_TRACE_HEADERS.has(k))
+        .filter(([k]) => !usePersona || !isPersonaOwnedHeader(k))
         .map(([k, v]) => [k, stripNamedSecrets(v, secrets)]),
     )
     const observed = Object.fromEntries(
       Object.entries(brokerReqHeaders).filter(
-        ([k, v]) =>
-          k in sent || PERSONA_OWNED_TRACE_HEADERS.has(k) || !REDACTION_SENTINEL_RE.test(v),
+        ([k, v]) => k in sent || isPersonaOwnedHeader(k) || !REDACTION_SENTINEL_RE.test(v),
       ),
     )
     traceReqHeaders = { ...observed, ...sent }
