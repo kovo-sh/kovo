@@ -213,7 +213,11 @@ export type PlaneRequest =
   | { readonly kind: 'http_response'; readonly from: 'body' | 'location' }
   | { readonly kind: 'smtp_envelope'; readonly envelopeId: string }
   | { readonly kind: 'db_snapshot'; readonly phase: DbBracketPhase }
-  | { readonly kind: 'browser_dom'; readonly navigationId: string; readonly attribute: string | null }
+  | {
+      readonly kind: 'browser_dom'
+      readonly navigationId: string
+      readonly attribute: string | null
+    }
 
 const DB_PHASES: Record<DbBracketPhase, 1> = {
   s0PreControl: 1,
@@ -278,7 +282,10 @@ function groupedPairs(pairs: Iterable<readonly [string, string]>): Map<string, s
   const out = new Map<string, string | string[]>()
   for (const [name, value] of pairs) {
     const prior = out.get(name)
-    out.set(name, prior === undefined ? value : [...(Array.isArray(prior) ? prior : [prior]), value])
+    out.set(
+      name,
+      prior === undefined ? value : [...(Array.isArray(prior) ? prior : [prior]), value],
+    )
   }
   return out
 }
@@ -501,7 +508,12 @@ function planeArtifactOf(
   const trace = runLog.getBrowserTrace(plane.browserTraceId)
   if (trace === undefined || trace.timestampMs === undefined) return null
   const viewer = trace.actorPersona ?? null
-  return { at: trace.timestampMs, origin: trace.origin, viewer, correlations: trace.correlationIds ?? [] }
+  return {
+    at: trace.timestampMs,
+    origin: trace.origin,
+    viewer,
+    correlations: trace.correlationIds ?? [],
+  }
 }
 
 /**
@@ -529,7 +541,8 @@ export function planeHopsOf(inputs: PlaneHopInputs): PlaneHopsOutcome {
     const { plane, observer } = value
     if (plane.kind === 'http_response') continue
     if (plane.kind === 'db_snapshot' || observer.kind === 'host_only') {
-      const what = plane.kind === 'db_snapshot' ? 'a host DB snapshot cell' : 'an envelope no persona received'
+      const what =
+        plane.kind === 'db_snapshot' ? 'a host DB snapshot cell' : 'an envelope no persona received'
       return refuse('chain_plane_host_only', `${what} is observable by no attacker`)
     }
     const why = inputs.observerRefusal(observer.personaId)
@@ -545,13 +558,19 @@ export function planeHopsOf(inputs: PlaneHopInputs): PlaneHopsOutcome {
     const producerSpan = inputs.spanOf(value.producer)
     const ordered =
       typeof producerSpan === 'object' &&
-      strictlyBeforeByHostOrder({ span: producerSpan }, { span: hostInstantOf(artifact.at) }, () => true)
+      strictlyBeforeByHostOrder(
+        { span: producerSpan },
+        { span: hostInstantOf(artifact.at) },
+        () => true,
+      )
     if (!ordered) {
       const detail = `${artifactId} was not recorded after its hop ${value.producer} completed`
       return refuse('chain_plane_out_of_order', detail)
     }
     const fromHopId = inputs.chainHopIdOf(value.producer)
-    const correlationId = artifact.correlations.find(id => inputs.requestCarries(value.producer, id))
+    const correlationId = artifact.correlations.find(id =>
+      inputs.requestCarries(value.producer, id),
+    )
     if (fromHopId === null || correlationId === undefined) {
       const detail = `${artifactId} carries no host correlation id hop ${value.producer}'s request sent`
       return refuse('chain_plane_uncorrelated', detail)
@@ -616,11 +635,15 @@ export function forkProvenanceOf(
   const hopScopes = hopIds.map(scopeOf)
   const [first] = hopScopes
   if (hopScopes.every(s => s === undefined)) {
-    if (decoyIds.every(id => scopeOf(id) === undefined)) return { kind: 'scoped', provenance: { kind: 'unforked' } }
+    if (decoyIds.every(id => scopeOf(id) === undefined))
+      return { kind: 'scoped', provenance: { kind: 'unforked' } }
     const detail = 'an ablation decoy ran in a fork while the chain hops ran on the base universe'
     return { kind: 'refused', code: 'chain_fork_scope_split', detail }
   }
-  if (first === undefined || hopScopes.some(s => s?.role !== 'probe' || s.forkId !== first.forkId)) {
+  if (
+    first === undefined ||
+    hopScopes.some(s => s?.role !== 'probe' || s.forkId !== first.forkId)
+  ) {
     const detail = 'the chain hops did not all run inside one kovo.fork() probe fork'
     return { kind: 'refused', code: 'chain_fork_scope_split', detail }
   }
@@ -633,5 +656,8 @@ export function forkProvenanceOf(
     }
     ablationForkIds.push(scope.forkId)
   }
-  return { kind: 'scoped', provenance: { kind: 'forked', probeForkId: first.forkId, ablationForkIds } }
+  return {
+    kind: 'scoped',
+    provenance: { kind: 'forked', probeForkId: first.forkId, ablationForkIds },
+  }
 }

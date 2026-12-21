@@ -96,7 +96,11 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import { chainBrowserPivotOf, hopRequestCarries, type ChainBrowserPivot } from './prove-chain-ledger.ts'
+import {
+  chainBrowserPivotOf,
+  hopRequestCarries,
+  type ChainBrowserPivot,
+} from './prove-chain-ledger.ts'
 import { resolveTerminalContract } from '../../v8-oracle-hydrate.ts'
 import { assertNever } from '../../run-status.ts'
 import type { CompositeGradeInput } from '../composite-grade.ts'
@@ -484,7 +488,16 @@ function settleDeclaredChain(
       ),
   })
   if (planes.kind === 'refused') return refused(planes.code, planes.detail)
-  const receipt = compositeReceiptOf(state, callerClass, chain, hops, edges, cryptoEdges, pivot, planes.planes)
+  const receipt = compositeReceiptOf(
+    state,
+    callerClass,
+    chain,
+    hops,
+    edges,
+    cryptoEdges,
+    pivot,
+    planes.planes,
+  )
   const hopActors = new Map([
     ...hops.map((ex, step) => [hopIdOf(step), ex.actorPersona] as const),
     ...planes.planes.observerOfHop,
