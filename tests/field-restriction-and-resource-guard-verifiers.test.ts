@@ -175,7 +175,9 @@ describe('field-restriction premise verifier', () => {
       },
       source: mounted(),
     })
-    assert.ok(declared.kind === 'resolved' && declared.premise.kind === 'whitebox_declared_restriction')
+    assert.ok(
+      declared.kind === 'resolved' && declared.premise.kind === 'whitebox_declared_restriction',
+    )
     const wrongLine = resolveFieldRestrictionPremise({
       target: target('/api/members/m-1', ['grade']),
       evidence: {

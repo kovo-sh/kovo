@@ -235,7 +235,10 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
     assert.equal(q.denialWitnessCount, gap.denialWitnessCount)
     assert.equal(q.unresolved, gap.unresolved)
     assert.equal(gap.autoGuardUnresolved, null)
-    assert.deepEqual(q.autoGuard, { status: 'unavailable', reason: 'static_guard_verifier_retired' })
+    assert.deepEqual(q.autoGuard, {
+      status: 'unavailable',
+      reason: 'static_guard_verifier_retired',
+    })
     assert.deepEqual(q.namedAnchor, { status: 'not_named' })
   })
 
@@ -247,7 +250,10 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
     assert.equal(q.binds, 'live_witness', JSON.stringify(q))
     assert.equal(q.unresolved, null)
     assert.ok(q.denialWitnessCount >= 1)
-    assert.deepEqual(q.autoGuard, { status: 'unavailable', reason: 'static_guard_verifier_retired' })
+    assert.deepEqual(q.autoGuard, {
+      status: 'unavailable',
+      reason: 'static_guard_verifier_retired',
+    })
     const out = await h.settle(path)
     assert.equal(out.confirmed, true, `${out.reasonCode}: ${out.hint}`)
     assert.equal(

@@ -55,10 +55,7 @@ const team = (exchangeId: string, actorPersona: string, seq: number, roleTag: st
 
 type Anchor = { readonly anchor: string; readonly scope: 'target' | 'sibling' }
 
-async function settle(
-  cli: Anchor | null,
-  script: Anchor | null,
-) {
+async function settle(cli: Anchor | null, script: Anchor | null) {
   let kernelCalls = 0
   const kernel = {
     evaluateIntraTenantRbac: () => {

@@ -14,7 +14,10 @@
  */
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
-import type { ProofScriptGuardAnchor, ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  ProofScriptGuardAnchor,
+  ProofScriptInput,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
