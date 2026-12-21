@@ -60,6 +60,11 @@ const SLOT: Record<QuotientArmName, string> = {
   true_2: 'widget~p4r.n8s~p4r.n8s',
   false_2: 'widget~p4r.n8s~n8s.p4r',
 }
+/** Host-minted round canaries of the observational planes: the fresh words each round's operands add (synthetic). */
+const ROUND_CANARIES = {
+  round_1: { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 128 },
+  round_2: { kind: 'host_minted', value: 'p4r.n8s', entropyBits: 128 },
+} as const
 /** Wire-plane operands: every injected arm carries its own host-minted canary (distinct by design). */
 const WIRE_SLOT: Record<QuotientArmName, string> = {
   base_1: 'widget',
@@ -151,7 +156,7 @@ function build(plane: Plane): { input: Input; probeId: string } {
   }
   const p: Input['plane'] =
     plane === 'http'
-      ? { kind: 'http_abba' }
+      ? { kind: 'http_abba', operandCanaries: { ...ROUND_CANARIES } }
       : plane === 'wire'
         ? {
             kind: 'db_wire_ast_diff',
@@ -173,6 +178,7 @@ function build(plane: Plane): { input: Input; probeId: string } {
               windowEndOrder: order + 1,
             },
             snapshots: snaps,
+            operandCanaries: { ...ROUND_CANARIES },
           }
   return { input: { slot: 'q', arms, plane: p }, probeId: 'x-true_2' }
 }
@@ -475,6 +481,7 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
     JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Pin
   const pin = loadPin('r305-p2-2a5b-observational-quotient-fp')
   const operandPin = loadPin('r305-p2-2a5b-oq-operand-control-c25f60ed4b54-fp')
+  const phrasePin = loadPin('r305-p2-2a5b-oq-phrase-search-fresh-fp')
   const ID: Record<QuotientArmName, string> = {
     base_1: 'b1',
     base_2: 'b2',
@@ -513,7 +520,11 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
         ]
       }),
     ) as Input['arms']
-    return { slot: 'q', arms, plane: { kind: 'http_abba' } }
+    return {
+      slot: 'q',
+      arms,
+      plane: { kind: 'http_abba', operandCanaries: { ...ROUND_CANARIES } },
+    }
   }
 
   test('volatile repeated baselines reject ambiguous_baseline_volatile (pin expects confirmed=false)', () => {
@@ -530,6 +541,19 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
     )
     expectReject(r, 'causal_boundary_uncontrolled', 'a token search splits asymmetric operands')
     assert.equal(reason(r), 'operand_token_asymmetry')
+  })
+  test('phrase-search pin: symmetric operands adding stored words reject operand_not_host_fresh (pin expects confirmed=false)', () => {
+    assert.equal(phrasePin.expected.confirmed, false)
+    const r = evaluateObservationalQuotientEffect(
+      't2',
+      fromPin(() => {}, phrasePin),
+    )
+    expectReject(
+      r,
+      'causal_boundary_uncontrolled',
+      'an order-sensitive search splits the permutation',
+    )
+    assert.equal(reason(r), 'operand_not_host_fresh')
   })
   const agreeing = (byId: Map<string, Draft<PinExchange>>): void =>
     void (byId.get('b2')!.body = byId.get('b1')!.body)
@@ -636,4 +660,46 @@ describe('observational_quotient: operand control on the observational planes (p
   test('wire plane keeps per-arm canaries (its witness is the raw-command AST change)', () => {
     assert.equal(reason(run('wire')), 'confirmed')
   })
+  /** An order-sensitive phrase search: each round adds stored words in title order (true) or permuted (false). */
+  const PHRASE_SEARCH = withSlots({
+    base_1: 'desk',
+    base_2: 'desk',
+    true_1: 'desk lamp brass',
+    false_1: 'desk brass lamp',
+    true_2: 'desk lamp brass shade',
+    false_2: 'desk lamp shade brass',
+  })
+  for (const plane of ['http', 'snap'] as const) {
+    test(`${plane}: symmetric operands adding non-canary words reject operand_not_host_fresh`, () => {
+      const r = run(plane, PHRASE_SEARCH)
+      expectReject(r, 'causal_boundary_uncontrolled', 'a phrase search splits the permutation')
+      assert.equal(reason(r), 'operand_not_host_fresh')
+      // A canary word missing from the operands, or one extra non-canary word, is not host-fresh either.
+      const partial = run(plane, i => {
+        const c = i.plane as Extract<Input['plane'], { kind: 'http_abba' | 'db_snapshot_diff' }>
+        c.operandCanaries.round_1 = { kind: 'host_minted', value: 'k3q.m7z.v5w', entropyBits: 128 }
+      })
+      assert.equal(reason(partial), 'operand_not_host_fresh')
+      const extra = withSlots({
+        true_1: 'widget~k3q.m7z~k3q.m7z~lamp',
+        false_1: 'widget~k3q.m7z~m7z.k3q~lamp',
+      })
+      assert.equal(reason(run(plane, extra)), 'operand_not_host_fresh')
+    })
+    test(`${plane}: a model-supplied or narrow round canary rejects`, () => {
+      const canaries = (i: Input) =>
+        (i.plane as Extract<Input['plane'], { kind: 'http_abba' | 'db_snapshot_diff' }>)
+          .operandCanaries
+      const model = run(plane, i => void (canaries(i).round_2 = { kind: 'model_supplied' }))
+      assert.equal(reason(model), 'canary_not_host_minted')
+      const narrow = run(plane, i => {
+        canaries(i).round_1 = { kind: 'host_minted', value: 'k3q.m7z', entropyBits: 30 }
+      })
+      assert.equal(reason(narrow), 'canary_entropy_too_narrow')
+      const inBase = run(plane, i => {
+        canaries(i).round_1 = { kind: 'host_minted', value: 'widget.k3q.m7z', entropyBits: 128 }
+      })
+      assert.equal(reason(inBase), 'operand_not_host_fresh')
+    })
+  }
 })
