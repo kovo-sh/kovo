@@ -54,6 +54,7 @@ import { isolatableOutageStatus } from '../live-turn-exhaustion.ts'
 import { workerSandboxStartupFailureOf } from '../../runtime/sandbox/worker-sandbox-startup-error.ts'
 import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
+import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import type { OpenBoardLead } from './root-finish-telemetry.ts'
 import { openBoardLeadsSince } from './board-lead-claims.ts'
 import type {
@@ -338,6 +339,8 @@ interface PoolWorker {
   readonly signal: AbortSignal
   /** The Root's `stop_worker` reason (`null`: never stopped by the Root). */
   stopReason: string | null
+  /** Defers a Root stop landing mid prove round until the round settles (bounded by the run deadline). */
+  readonly grace: WorkerSettlementGrace
   /** Host-isolation M3: the tenant lane this child holds until it settles (stamped on its every send / round). */
   readonly lane: WorkerTenantLane
   confirmed: number
@@ -416,6 +419,7 @@ export class SwarmWorkerPool {
       controller,
       signal: AbortSignal.any([this.o.signal, controller.signal]),
       stopReason: null,
+      grace: new WorkerSettlementGrace(counter),
       lane: this.lanes.acquire(),
       confirmed: 0,
       summary: '',
@@ -432,7 +436,8 @@ export class SwarmWorkerPool {
 
   /**
    * `stop_worker`: abort ONE running child's own signal (siblings and the run signal untouched). The child settles
-   * through `runWorker` as usual (lease released, `stopped` recorded, report queued, the Root woken).
+   * through `runWorker` as usual (lease released, `stopped` recorded, report queued, the Root woken). A stop landing
+   * mid prove round aborts once that round settles, never past the run deadline (`WorkerSettlementGrace`).
    */
   stop(workerId: string, reason: string): RootStopWorkerOutcome {
     const w = this.workers.get(workerId)
@@ -440,7 +445,8 @@ export class SwarmWorkerPool {
     if (w.stopReason !== null) return 'already_stopping'
     w.stopReason = reason
     this.o.counter('worker.stop_requested_by_root')
-    w.controller.abort(new Error(`stop_worker: ${reason}`))
+    const abort = (): void => w.controller.abort(new Error(`stop_worker: ${reason}`))
+    w.grace.requestStop(abort, this.o.deadlineMs(), this.o.now())
     return 'stop_requested'
   }
 
@@ -537,6 +543,7 @@ export class SwarmWorkerPool {
   dispose(): void {
     this.disposed = true
     this.lastOpenLeadsBoardSeq = 0
+    for (const w of this.workers.values()) w.grace.dispose()
     this.workers.clear()
     this.running.clear()
     this.unreported = []
@@ -585,11 +592,8 @@ export class SwarmWorkerPool {
       const deadlineMs = o.deadlineMs() // its progress line at launch (the engine's stop gate enforces the live one)
       const result = await runMinimalCodingWorker({
         // C93 M1: the worker's sends / rounds carry its own broker assignment (jar budget + quiesce bucket).
-        rt: withWorkerIdentity(
-          observeWorkerRuntime(o.rt, w.activity, o.counter),
-          workerId,
-          w.signal,
-          w.lane,
+        rt: w.grace.wrap(
+          withWorkerIdentity(observeWorkerRuntime(o.rt, w.activity, o.counter), workerId, w.signal, w.lane),
         ),
         llm: this.meteredLlm(w),
         board: o.board,
@@ -649,6 +653,7 @@ export class SwarmWorkerPool {
           assertNever(disposition, 'ChildFailureDisposition')
       }
     } finally {
+      w.grace.dispose()
       try {
         await workspace?.release()
       } catch (err) {

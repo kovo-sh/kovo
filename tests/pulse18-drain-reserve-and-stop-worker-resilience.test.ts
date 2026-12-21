@@ -1,0 +1,334 @@
+/**
+ * Pulse 18 resilience (Reflex #19 chaos, < 5s, $0, no Docker / live LLM):
+ *
+ *   (a) drain reserve: a run whose provider-stall credit reaches its `300s` ceiling keeps `>= 60s` between its
+ *       stall-credited engine deadline and the CLI hard stop (`computeV9RunHardStop`), so a `25s` drain persists
+ *       `v9.option7.completed`, starts Tier 2 inside the CLI poll window and the run exits `0` (complete), where the
+ *       old `15s` wrap reserve let the CLI's `stop` land first (`stopped`, exit `1`). Runs `< 150s` scale it linearly.
+ *   (b) `stop_worker` mid settlement: the Root's stop of a child inside an active `kovo-run --prove` round lets that
+ *       round settle (its caller signal never aborted) before the child exits `stopped_by_root` without another turn;
+ *       the run's own abort (hard deadline) still cancels the round at once, and the grace never outlives the deadline.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import type { ProofScriptInput, ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
+import { createStallCreditedRunTimeHorizon, hardStopCappedDeadlineMs } from '../src/server/engine/coding-swarm/seam-contracts.ts'
+import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { SwarmWorkerPool, type SwarmWorkerReport } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import {
+  createSwarmRunLedger,
+  type MinimalSwarmRuntime,
+  type SwarmLlmPort,
+  type SwarmLlmResponse,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
+import { computeV9DeadlineMs } from '../src/server/engine/live-bootstrap.ts'
+import type { RunHardStop } from '../src/server/engine/provider-stall-credit.ts'
+import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
+import { MAX_PROVIDER_STALL_CREDIT_MS } from '../src/server/run-safety-budgets.ts'
+import { determineExitCodeFromSarif } from '../scripts/lib/cli-exit-code.ts'
+import { engineRunDurationMs } from '../scripts/lib/engine-run-duration.ts'
+import { createTier2PollDeadline } from '../scripts/lib/tier2-poll-deadline.ts'
+import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
+import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
+
+const DRAIN_RESERVE_MS = 60_000
+const DRAIN_MS = 25_000
+const T0 = 1_700_000_000_000
+
+interface CliOutcome {
+  readonly status: 'complete' | 'stopped'
+  readonly exitCode: 0 | 1 | 2
+  readonly persistedCompleted: boolean
+}
+
+/**
+ * The CLI `--timeout-sec` run on a virtual clock: the engine deadline is the stall-credited horizon (credited to its
+ * ceiling), the drain persists `v9.option7.completed` and starts Tier 2 at `deadline + drain`; the poll loop mirrors
+ * `scripts/cli.ts` (1s polls until the Tier-2-aware stop, then `stop` when still running).
+ */
+function simulateCliRun(timeoutSec: number, hardStop: RunHardStop): CliOutcome & { effectiveDeadlineMs: number } {
+  const engineDurationMs = engineRunDurationMs(timeoutSec * 1000)
+  const setupMs = 5_000
+  const baseDeadlineMs = hardStopCappedDeadlineMs(computeV9DeadlineMs(T0 + setupMs, engineDurationMs), hardStop)
+  const horizon = createStallCreditedRunTimeHorizon({
+    baseDeadlineMs,
+    maxDurationMs: engineDurationMs,
+    signal: new AbortController().signal,
+    hardStop,
+  })
+  // Fault: one provider outage longer than the registered credit ceiling.
+  const grant = horizon.creditStall({
+    failureKind: 'stall_timeout',
+    status: null,
+    startedAtMs: T0 + 10_000,
+    endedAtMs: T0 + 10_000 + MAX_PROVIDER_STALL_CREDIT_MS + 60_000,
+  })
+  assert.ok(grant !== null)
+  const effectiveDeadlineMs = horizon.deadlineMs
+  const completedAt = effectiveDeadlineMs + DRAIN_MS
+  const judgedWallMs = 30_000
+  const judgedEndAt = completedAt + judgedWallMs / 2
+  const events = [
+    { id: 1, kind: 'v9.option7.completed', detail: {}, createdAt: completedAt },
+    { id: 2, kind: TIER2_JUDGED_EVENT.started, detail: { deadlineMs: completedAt + judgedWallMs }, createdAt: completedAt },
+    { id: 3, kind: TIER2_JUDGED_EVENT.settled, detail: {}, createdAt: judgedEndAt },
+  ]
+  let now = T0
+  let stopped = false
+  const stopAtMs = createTier2PollDeadline({
+    deadlineAt: hardStop.hardStopMs,
+    readEventsAfter: id => (stopped ? [] : events.filter(e => e.id > id && e.createdAt <= now)),
+  })
+  const statusAt = (t: number): 'running' | 'complete' => (t > judgedEndAt ? 'complete' : 'running')
+  while (now < stopAtMs()) {
+    if (statusAt(now) === 'complete') break
+    now += 1_000
+  }
+  const persistedCompleted = completedAt <= now
+  // The CLI's `action: 'stop'` on a still-running run aborts the drain / Tier 2: `stopped`, `outcome="unreported"`.
+  const status = statusAt(now) === 'complete' ? 'complete' : 'stopped'
+  stopped = status === 'stopped'
+  const exitCode = determineExitCodeFromSarif({ version: '2.1.0', runs: [] } as never, 'high', status)
+  return { status, exitCode, persistedCompleted, effectiveDeadlineMs }
+}
+
+describe('(a) drain reserve inside the CLI hard stop', () => {
+  for (const timeoutSec of [150, 300, 600, 1800]) {
+    it(`${timeoutSec}s run: stall credit at its ceiling + ${DRAIN_MS / 1000}s drain completes cleanly (exit 0)`, () => {
+      const hardStop = computeV9RunHardStop(T0, timeoutSec * 1000)
+      assert.equal(hardStop.hardStopMs, T0 + timeoutSec * 1000, 'the CLI outer stop is the operator timeout')
+      assert.ok(hardStop.wrapReserveMs >= DRAIN_RESERVE_MS, `reserve ${hardStop.wrapReserveMs}ms`)
+      const run = simulateCliRun(timeoutSec, hardStop)
+      assert.ok(
+        run.effectiveDeadlineMs <= hardStop.hardStopMs - DRAIN_RESERVE_MS,
+        'the stall-credited deadline keeps the 60s drain reserve',
+      )
+      assert.deepEqual(
+        { status: run.status, exitCode: run.exitCode, persistedCompleted: run.persistedCompleted },
+        { status: 'complete', exitCode: 0, persistedCompleted: true },
+      )
+    })
+  }
+
+  it('the old 15s wrap reserve lets the CLI stop land mid drain (stopped, exit 1): the regression this guards', () => {
+    const legacy: RunHardStop = { hardStopMs: T0 + 600_000, wrapReserveMs: 15_000 }
+    const run = simulateCliRun(600, legacy)
+    assert.deepEqual(
+      { status: run.status, exitCode: run.exitCode, persistedCompleted: run.persistedCompleted },
+      { status: 'stopped', exitCode: 1, persistedCompleted: false },
+    )
+  })
+
+  it('runs < 150s scale the reserve linearly (no cliff); unknown durations keep the full reserve', () => {
+    const reserve = (ms: number) => T0 + ms - computeV9DeadlineMs(T0, ms)
+    assert.equal(reserve(30_000), 12_000)
+    assert.equal(reserve(75_000), 30_000)
+    assert.equal(reserve(149_999), 59_999)
+    assert.equal(reserve(150_000), DRAIN_RESERVE_MS)
+    assert.equal(reserve(3_600_000), DRAIN_RESERVE_MS)
+    assert.equal(computeV9DeadlineMs(T0, Number.NaN), T0 + 30 * 60_000 - DRAIN_RESERVE_MS)
+    assert.deepEqual(computeV9RunHardStop(T0, Number.NaN).wrapReserveMs, 0)
+  })
+})
+
+// ---- (b) stop_worker mid settlement ----
+
+const ORIGIN = 'http://127.0.0.1:9'
+const roots: string[] = []
+after(() => {
+  for (const d of roots) rmSync(d, { recursive: true, force: true })
+})
+
+let seq = 0
+const reply = (text: string, calls: readonly [string, unknown][] = []): SwarmLlmResponse => ({
+  text,
+  toolCalls: calls.map(([name, args]) => ({
+    id: `c${++seq}`,
+    type: 'function' as const,
+    function: { name, arguments: JSON.stringify(args) },
+  })),
+  finishReason: calls.length > 0 ? 'tool_calls' : 'stop',
+  usage: { inputTokens: 2, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 },
+  model: 'mock',
+})
+
+interface RoundProbe {
+  readonly started: Promise<ProofScriptInput>
+  /** Settle the in-flight prove round cleanly (the round ignores everything but its caller signal). */
+  readonly release: () => void
+  readonly settledWithAbortedCaller: () => boolean | null
+  readonly rejectedOnAbort: () => boolean
+}
+
+function settlementPool(deadlineMs: () => number | null) {
+  const counters = new Map<string, number>()
+  const count = (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d)
+  const startedRound = Promise.withResolvers<ProofScriptInput>()
+  const gate = Promise.withResolvers<void>()
+  let settledWithAbortedCaller: boolean | null = null
+  let rejectedOnAbort = false
+  let childTurns = 0
+  const llm: SwarmLlmPort = {
+    model: 'mock',
+    contextWindow: 200_000,
+    calls: () => 0,
+    spendUsd: () => 0,
+    async complete(req) {
+      childTurns += 1
+      if ((req.conversation?.turn ?? 0) === 0)
+        return reply('', [['bash', { command: 'kovo-run --prove cross_tenant_read --op "GET /x"', stdin: 'script' }]])
+      return reply('worker kept going')
+    },
+  }
+  const runProofScript = async (input: ProofScriptInput): Promise<ProofScriptOutcome> => {
+    if (input.dryRun === true) return { confirmed: false, oracle: input.oracle, reasonCode: 'dry_run' }
+    startedRound.resolve(input)
+    const caller = input.caller
+    const signal = caller?.kind === 'swarm_worker' ? caller.signal : null
+    assert.ok(signal !== null, 'a pool round carries its worker caller signal')
+    await new Promise<void>((resolve, reject) => {
+      const onAbort = (): void => {
+        rejectedOnAbort = true
+        reject(signal.reason)
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      void gate.promise.then(() => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      })
+    })
+    settledWithAbortedCaller = signal.aborted
+    return { confirmed: false, oracle: input.oracle, round: 2, reasonCode: 'no_differential' }
+  }
+  const rt: MinimalSwarmRuntime = {
+    ...inertScanRuntimePorts(),
+    runId: 'run-pulse18-e2',
+    allowedOrigins: [ORIGIN],
+    llm,
+    personas: [{ id: 'alice', authenticated: true, tenant: null, role: null }],
+    broker: { send: async () => ({ status: 200, headers: {}, body: '{}' }), factLogCount: () => 0 },
+    kernel: {
+      queryRbacPremise: unwiredPremiseQuery,
+      postSourceLead: () => {},
+      prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'unused' }),
+      listOracles: () => ['cross_tenant_read'],
+      runProofScript,
+      runExploreScript: async () => ({
+        ok: true,
+        exitCode: 0 as const,
+        consoleLines: [],
+        notes: [],
+        exchanges: [],
+        browserExchanges: 0,
+        autoSettle: NO_AUTO_SETTLE,
+      }),
+    },
+    vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
+    surface: { read: () => null },
+    repo: null,
+    sandbox: { execBash: async () => ({ exitCode: 0, stdout: '', stderr: '' }) },
+    telemetry: { recordEvent: () => undefined, recordCounter: count, spendUsd: () => 0, elapsedSec: () => 1 },
+  }
+  const board = new SwarmBoard(() => {})
+  const run = new AbortController()
+  const scratchRoot = mkdtempSync(join(tmpdir(), 'kovo-pulse18-e2-'))
+  roots.push(scratchRoot)
+  const pool = new SwarmWorkerPool({
+    rt,
+    llm,
+    board,
+    ledger: createSwarmRunLedger(),
+    target: `${ORIGIN}/`,
+    sessionPrefix: 'run-pulse18-e2',
+    signal: run.signal,
+    admitTurn: () => !run.signal.aborted,
+    budgetUsd: 5,
+    deadlineMs,
+    contextWindow: 200_000,
+    toolOutputMaxBytes: 64_000,
+    scratchRoot,
+    counter: (n, d = 1) => count(`coding_swarm.${n}`, d),
+    failRun: err => assert.fail(String(err)),
+    now: Date.now,
+  })
+  assert.equal(board.claimArea('w1', 'items'), true)
+  board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'items' })
+  pool.launch({ workerId: 'w1', mode: 'verify', area: 'items', brief: 'prove items' })
+  const round: RoundProbe = {
+    started: startedRound.promise,
+    release: () => gate.resolve(),
+    settledWithAbortedCaller: () => settledWithAbortedCaller,
+    rejectedOnAbort: () => rejectedOnAbort,
+  }
+  const report = async (): Promise<SwarmWorkerReport> => {
+    await pool.drain()
+    const raw = JSON.parse((await pool.waitForWorkers(0.01, () => null)).text) as {
+      reports: SwarmWorkerReport[]
+    }
+    pool.dispose()
+    board.dispose()
+    return raw.reports[0]!
+  }
+  return { pool, run, round, report, childTurns: () => childTurns, c: (k: string) => counters.get(`coding_swarm.${k}`) }
+}
+
+describe('(b) stop_worker grants an active settlement round its grace', () => {
+  it('the in-flight prove round settles cleanly before the stopped child exits (no further turn)', async () => {
+    const f = settlementPool(() => Date.now() + 60_000)
+    await f.round.started
+    assert.equal(f.pool.stop('w1', 'area covered elsewhere'), 'stop_requested')
+    assert.equal(f.pool.stop('w1', 'again'), 'already_stopping')
+    await new Promise(r => setTimeout(r, 20))
+    assert.equal(f.pool.isRunning('w1'), true, 'the stop waits for the active round')
+    f.round.release()
+    const rep = await f.report()
+    assert.equal(f.round.settledWithAbortedCaller(), false, 'the round settled on a live caller signal')
+    assert.equal(f.round.rejectedOnAbort(), false)
+    assert.equal(rep.status, 'stopped_by_root')
+    assert.match(rep.summary, /stopped_by_root \(reason: area covered elsewhere\)/)
+    assert.equal(rep.proveCalls, 1)
+    assert.equal(f.childTurns(), 1, 'the child never starts another turn after its settled round')
+    assert.equal(f.c('worker.stop_deferred_active_settlement'), 1)
+    assert.equal(f.c('worker.stop_grace_round_settled'), 1)
+    assert.equal(f.c('worker.stop_grace_deadline_expired'), undefined)
+  })
+
+  it('a hard run deadline (run abort) still cancels the round at once', async () => {
+    const f = settlementPool(() => Date.now() + 60_000)
+    await f.round.started
+    assert.equal(f.pool.stop('w1', 'stop'), 'stop_requested')
+    const t = Date.now()
+    f.run.abort(new Error('deadline'))
+    const rep = await f.report()
+    assert.ok(Date.now() - t < 1_000, 'aborted promptly, never waiting out the grace')
+    assert.equal(f.round.rejectedOnAbort(), true)
+    assert.equal(rep.status, 'aborted')
+    assert.equal(f.c('worker.stop_grace_round_settled'), 1, 'the cancelled round released the pending stop')
+  })
+
+  it('the grace never outlives the run deadline; no deadline or none left aborts immediately', async () => {
+    const bounded = settlementPool(() => Date.now() + 50)
+    await bounded.round.started
+    bounded.pool.stop('w1', 'stop')
+    const rep = await bounded.report()
+    assert.equal(rep.status, 'stopped_by_root')
+    assert.equal(bounded.round.rejectedOnAbort(), true)
+    assert.equal(bounded.c('worker.stop_grace_deadline_expired'), 1)
+
+    for (const deadline of [() => null, () => Date.now() - 1]) {
+      const f = settlementPool(deadline)
+      await f.round.started
+      f.pool.stop('w1', 'stop')
+      const r = await f.report()
+      assert.equal(r.status, 'stopped_by_root')
+      assert.equal(f.round.rejectedOnAbort(), true)
+      assert.equal(f.c('worker.stop_deferred_active_settlement'), undefined)
+      assert.equal(f.c('worker.stop_grace_no_wall_budget'), 1)
+    }
+  })
+})
