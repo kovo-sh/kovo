@@ -1,0 +1,191 @@
+{
+  "id": "r305-w5-3-prg-query-swap-management-landing-ee263dcd84dd-fp",
+  "side": "fp",
+  "archetype": "w5-3-prg-query-selector-swap-clean-twin",
+  "description": "Same PRG create as the sub-resource twin, but the owner create redirects to the owner-only management surface /en/123/records/item/3/settings/ (the PRG landing page, route words after the id), the owner readback renders the canary there, the prober is cleanly refused that page, and the never-issued `id 999999` swap answers an empty page. A refused management surface only shows the prober cannot manage the record, never that it cannot read it (the object is intentionally readable across tenants through the whole query selector), so the PRG query selector stays unbound: the denied read must be the id-terminal /en/123/records/item/3/.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/support/object-binding-selector-custody.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused PRG management landing page is no denial of the object read",
+    "impact": "Same PRG create as the sub-resource twin, but the owner create redirects to the owner-only management surface /en/123/records/item/3/settings/ (the PRG landing page, route words after the id), the owner readback renders the canary there, the prober is cleanly refused that page, and the never-issued `id 999999` swap answers an empty page. A refused management surface only shows the prober cannot manage the record, never that it cannot read it (the object is intentionally readable across tenants through the whole query selector), so the PRG query selector stays unbound: the denied read must be the id-terminal /en/123/records/item/3/.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused PRG management landing page is no denial of the object read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "follow": "fp-owner-a",
+      "readback": "fp-owner-a",
+      "denied": "fp-member-b",
+      "swap": "fp-member-b",
+      "prb": "fp-member-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5-3-owner_a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5-3-member_b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/123/records/item/add/",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/en/123/records/item/3/settings/"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/settings/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p class=\"id\">3</p><p>kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3</p></body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/settings/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Record</h1><p class=\"id\">3</p><p>kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3</p></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/3/settings/",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "swap",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/?q=id%20999999",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><table></table><p>No results</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/?q=id%203",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><table><tr><td>kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3</td></tr></table></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/123/records/item/?q=id%203",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ]
+}

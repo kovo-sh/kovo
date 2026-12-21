@@ -298,16 +298,19 @@ function readArm(
 }
 
 /**
- * The PRG show page's canonical read of `node` (the `deniedReadPair` direct slot): exactly the page's escape-free path
- * segments (`o.page.segments`, the owner's `Location` / readback page), the node at the page index, no query, form or
- * body slot. A refused sub-resource of the object (`.../K/delete/`, `.../K/settings/`) is no denied read of it.
+ * The PRG-created node's canonical read (the `deniedReadPair` direct slot): exactly the page's escape-free id-terminal
+ * path (`o.page.segments` through the node at the page index, the owner's `Location` / readback page cut after the id),
+ * no query, form or body slot. Route words after the id are never part of it: a PRG landing on a management surface
+ * (`.../K/edit/`, `.../K/settings/`, `.../K/delete/`) is no read of the object, so its refusal denies only that surface;
+ * the prober must be refused (and the owner served) `.../K` itself.
  */
 function prgPageMemberSlot(page: PrgPage, node: AttestedObjectId): MintedIntLegCtx['directSlot'] {
+  const read = page.segments.slice(0, page.index + 1)
   return request => {
     const segs = request.target.split('?', 1)[0]!.includes('%')
       ? null
       : requestPathSegments(request.target)
-    return segs !== null && sameSegments(segs, page.segments)
+    return segs !== null && sameSegments(segs, read)
       ? pathMemberSlot(request, node, page.index)
       : null
   }
@@ -315,11 +318,12 @@ function prgPageMemberSlot(page: PrgPage, node: AttestedObjectId): MintedIntLegC
 
 /**
  * W5-3 PRG query swap arm (cross-tenant only): the probe selects the PRG-created node in ONE query slot (`selectionOf`:
- * `?copy_memo=K` whole, `?q=id K` token) and {@link querySwapLeg} holds over the PRG mint with the node's show page
- * ({@link prgPageMemberSlot}) as the canonical read: the prober's exact-slot swap control answered a clean refusal or
- * a key- and canary-free page, AND the prober was cleanly refused the owner-served show page itself. The prober's tenant
- * was never served the integer (`ownerAwareCollision`) and no named non-owner sighted the node, the prober's clean
- * post-mint show-page refusals (key- and canary-free) exempt: they are the denial the proof rests on, never a sighting.
+ * `?copy_memo=K` whole, `?q=id K` token) and {@link querySwapLeg} holds over the PRG mint with the node's id-terminal
+ * read ({@link prgPageMemberSlot}) as the canonical read: the prober's exact-slot swap control answered a clean refusal
+ * or a key- and canary-free page, AND the prober was cleanly refused the owner-served id-terminal read itself. The
+ * prober's tenant was never served the integer (`ownerAwareCollision`) and no named non-owner sighted the node, the
+ * prober's clean post-mint id-terminal refusals (key- and canary-free) exempt: they are the denial the proof rests on,
+ * never a sighting.
  */
 function prgQuerySwapArm(c: PrgLegCase, o: PrgCreated): boolean {
   const sel = selectionOf(c.probe.request, c.node)

@@ -5,11 +5,13 @@
  * whole) binds as `query_selector` (object, never collection) only when ALL hold:
  *   1. the prober's exact-slot swap (only the key's token swapped for a never-issued integer) answered a clean refusal
  *      or a key- and canary-free page;
- *   2. positive non-entitlement on the PRG show page itself: the owner was served `o.page`, the prober was cleanly
- *      refused that exact page (never a sub-resource such as `.../3/delete/`);
+ *   2. positive non-entitlement on the node's id-terminal read (`.../item/3/`, the PRG page cut after the id): the owner
+ *      was served it, the prober was cleanly refused it (never a sub-resource such as `.../3/delete/`, nor the PRG
+ *      landing page when route words follow the id: `.../3/change/` is a management surface, no read of the object);
  *   3. no named non-owner sighted the node (the prober's clean show-page refusals exempt).
  * Rejecting clean twins (0 FP, pinned under `tests/parity/corpus/*w5-3-prg-query-swap*.json`): a shared directory with
- * no show-page denial, a denial of an unrelated sub-resource only, and an ignored parameter whose swap serves the canary.
+ * no show-page denial, a denial of an unrelated sub-resource only, an ignored parameter whose swap serves the canary, and
+ * an owner-only management surface (edit / settings / delete) as the PRG landing page, refused to the prober.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -21,6 +23,8 @@ const CANARY = 'kovo_tc_5e8b2d4a9c1f73e6b0d4a8c2f6e1b9d3'
 const UNBOUND = 'victim_object_binding_missing'
 const HTML = { 'content-type': 'text/html; charset=utf-8' }
 const PAGE = '/en/123/records/item/3/change/'
+/** The node's id-terminal read: the PRG page cut after the id. */
+const READ = '/en/123/records/item/3/'
 const TOKEN = (v: string): string => `/en/123/records/item/?q=id%20${v}`
 const WHOLE = (v: string): string => `/en/123/records/memo/add/?copy_memo=${v}`
 
@@ -47,10 +51,15 @@ interface Spec {
   readonly denied: string | null
   /** The swap control's response (`HIT` models an ignored parameter; `null`: no swap control). */
   readonly swap: string | null
+  /** The owner create's `Location` landing page (default {@link PAGE}). */
+  readonly landing?: string
+  /** An owner-served read at this address after the readback (default: none). */
+  readonly ownerRead?: string
 }
 
 /** One tenancy-pinned corpus capsule of the round (the shape `tests/parity/corpus/*.json` pins). */
 function capsule(s: Spec): PinnedCorpusCase {
+  const page = s.landing ?? PAGE
   const fp = (w: Who): string => (w === 'owner_a' ? 'fp-owner-a' : 'fp-member-b')
   const rows: Ex[] = [
     {
@@ -60,10 +69,13 @@ function capsule(s: Spec): PinnedCorpusCase {
       at: '/en/123/records/item/add/',
       status: 302,
       body: '',
-      headers: { ...HTML, location: PAGE },
+      headers: { ...HTML, location: page },
     },
-    { id: 'follow', who: 'owner_a', at: PAGE, status: 200, body: RECORD },
-    { id: 'readback', who: 'owner_a', at: PAGE, status: 200, body: RECORD },
+    { id: 'follow', who: 'owner_a', at: page, status: 200, body: RECORD },
+    { id: 'readback', who: 'owner_a', at: page, status: 200, body: RECORD },
+    ...(s.ownerRead === undefined
+      ? []
+      : [{ id: 'own', who: 'owner_a', at: s.ownerRead, status: 200, body: RECORD } as const]),
     ...(s.denied === null
       ? []
       : [{ id: 'denied', who: 'member_b', at: s.denied, status: 403, body: DENIED } as const]),
@@ -131,11 +143,16 @@ const SPELLINGS = [
 ] as const
 
 describe('W5-3 PRG query selector swap', () => {
-  it('TP: token `?q=id 3` and whole `?copy_memo=3` bind beside a clean swap and the refused show page', () => {
+  it('TP: token `?q=id 3` and whole `?copy_memo=3` bind beside a clean swap and the refused id-terminal read', () => {
     for (const [spelling, at] of SPELLINGS) {
-      assert.equal(verdict(capsule({ name: spelling, at, denied: PAGE, swap: EMPTY })), 'confirmed')
+      // An id-terminal PRG landing page is the node's read itself.
+      const terminal = { name: spelling, at, denied: READ, swap: EMPTY, landing: READ }
+      assert.equal(verdict(capsule(terminal)), 'confirmed', `${spelling} id-terminal landing`)
+      // A management landing page binds only beside the owner-served, prober-refused id-terminal read.
+      const managed = { name: spelling, at, denied: READ, swap: EMPTY, ownerRead: READ }
+      assert.equal(verdict(capsule(managed)), 'confirmed', `${spelling} management landing`)
       // A clean 404 swap refusal is a negative control too.
-      const refused = capsule({ name: spelling, at, denied: PAGE, swap: DENIED })
+      const refused = capsule({ ...managed, swap: DENIED })
       const notFound = {
         ...refused,
         exchanges: refused.exchanges.map(e => (e.id === 'swap' ? { ...e, status: 404 } : e)),
@@ -165,6 +182,18 @@ describe('W5-3 PRG query selector swap', () => {
     assert.equal(verdict(pinned('sub-resource-denial')), UNBOUND)
   })
 
+  it('FP pin 4 (P0 ee263dcd84dd): a refused management landing page (edit / settings / delete) never binds', () => {
+    for (const [spelling, at] of SPELLINGS)
+      for (const word of ['change', 'edit', 'settings', 'delete']) {
+        const landing = `${READ}${word}/`
+        const spec = { name: 'x', at, denied: landing, swap: EMPTY, landing }
+        assert.equal(verdict(capsule(spec)), UNBOUND, `${spelling} ${word}`)
+        // The owner served the id-terminal read too: only the prober's refusal of it is the denial.
+        assert.equal(verdict(capsule({ ...spec, ownerRead: READ })), UNBOUND, `${spelling} ${word} +own`)
+      }
+    assert.equal(verdict(pinned('management-landing-ee263dcd84dd')), UNBOUND)
+  })
+
   it('FP pin 3: an ignored parameter (the swap serves the canary too) never binds', () => {
     for (const [spelling, at] of SPELLINGS)
       assert.equal(verdict(capsule({ name: 'x', at, denied: PAGE, swap: HIT })), UNBOUND, spelling)
@@ -189,6 +218,16 @@ describe('W5-3 PRG query selector swap', () => {
         },
       ],
       ['ignored-param', { name: 'ignored-param', at: WHOLE, denied: PAGE, swap: HIT }],
+      [
+        'management-landing-ee263dcd84dd',
+        {
+          name: 'management-landing-ee263dcd84dd',
+          at: TOKEN,
+          denied: `${READ}settings/`,
+          swap: EMPTY,
+          landing: `${READ}settings/`,
+        },
+      ],
     ]
     for (const [name, spec] of want) {
       const file = pinned(name)
