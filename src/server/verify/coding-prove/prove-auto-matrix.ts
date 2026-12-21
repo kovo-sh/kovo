@@ -62,6 +62,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
+import { ProveSettlementPhaseEndedError } from './prove-settlement-clock.ts'
 import type { AnonControlCall } from './auto-armer/plan.ts'
 import { endpointKey, matrixRowCost, plantedRowsOf, type PlantedRow } from './auto-matrix-rows.ts'
 
@@ -100,10 +101,26 @@ type AutoMatrixSkipReason =
   | 'no_planted_readback'
   | 'no_probe_persona'
 
-/** Why the sweep stopped early: the allowance reached, or the first send failure / abort. */
+/**
+ * Why the sweep stopped early: the allowance reached, the first send failure / abort (or the settlement phase ending
+ * after a group already confirmed), or the caller's commit predicate accepting a confirmation (`AutoMatrixCommit`).
+ */
 type SweepHalt =
   | { readonly kind: 'allowance_exhausted' }
   | { readonly kind: 'send_failed'; readonly code: string }
+  | { readonly kind: 'adoption_committed' }
+
+/**
+ * When the sweep stops settling: every open leak group (`settle_every_group`), or the first kernel confirmation the
+ * caller would adopt (`commit_first_adoptable`: a same-endpoint read), so later groups never spend the round's
+ * settlement phase after the round's verdict is already decided.
+ */
+export type AutoMatrixCommit =
+  | { readonly kind: 'settle_every_group' }
+  | {
+      readonly kind: 'commit_first_adoptable'
+      readonly adoptable: (r: RoundExecutionResult) => boolean
+    }
 
 /** How a sweep ended: every row run, or a halt with the rows it left unswept. */
 type AutoMatrixStop = { readonly kind: 'complete' } | (SweepHalt & { readonly unsweptRows: number })
@@ -118,7 +135,7 @@ export type AutoMatrixSweep =
       readonly reading: ProveAutoMatrixReading
     }
 
-interface SweepCell {
+export interface SweepCell {
   readonly persona: string
   readonly rowUrl: string
   readonly outcome: CellOutcome
@@ -131,16 +148,16 @@ interface SweepCell {
  * A root-cause group's settlement: no leak (summary only), a leak awaiting its representative, the kernel's verdict on
  * it, or the host halt that left it unsettled (counted as a rejection with the halt as its reason).
  */
-type GroupVerdict =
+export type GroupVerdict =
   | { readonly kind: 'not_leaked' }
   | { readonly kind: 'open' }
   | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
   | { readonly kind: 'unsettled'; readonly halt: string }
 
 /** A probe persona's declared rank relation to the row owner (`proberRelationOf`). */
-type ProberRelation = 'outranking' | 'non_outranking'
+export type ProberRelation = 'outranking' | 'non_outranking'
 
-interface RootCauseGroup {
+export interface RootCauseGroup {
   readonly key: string
   readonly relation: ProberRelation
   readonly cells: SweepCell[]
@@ -242,10 +259,7 @@ async function settleRepresentative(
   state: RoundState,
   cell: SweepCell,
   settleRead: AutoMatrixReadSettle,
-): Promise<
-  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
-  | { readonly kind: 'failed'; readonly code: string }
-> {
+): Promise<RepresentativeOutcome> {
   const plan = representativePlanOf(core, cell)
   const hops = (sub: RoundState): Promise<void> =>
     plan.kind === 'peer_isolation'
@@ -377,26 +391,52 @@ function representativeOf(
   }
 }
 
-/** Settle the representative of every open leak group (group order); the halt that ended it early, else `null`. */
-async function settleOpenGroups(
-  core: ProveHostCore,
-  state: RoundState,
+/** One representative's settlement on its isolated transcript, or the host send failure that ended it. */
+export type RepresentativeOutcome =
+  | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
+  | { readonly kind: 'failed'; readonly code: string }
+
+/** What settling the open groups reads: the round's signal + sweep spend, the per-cell settlement, the commit rule. */
+export interface OpenGroupSettlement {
+  readonly core: ProveHostCore
+  readonly signal: AbortSignal
+  readonly sent: () => number
+  readonly settleOne: (cell: SweepCell) => Promise<RepresentativeOutcome>
+  readonly commit: AutoMatrixCommit
+}
+
+/**
+ * Settle the representative of every open leak group (group order); the halt that ended it early, else `null`. A
+ * confirmation the commit rule adopts halts at once (`adoption_committed`). The settlement phase ending
+ * (`ProveSettlementPhaseEndedError`) after a group already confirmed halts with the groups settled so far (every
+ * confirmed one kept in `confirmed`); before any confirmation it propagates (the round's one settlement mapping).
+ */
+export async function settleOpenGroups(
+  s: OpenGroupSettlement,
   groups: ReadonlyMap<string, RootCauseGroup>,
-  settleRead: AutoMatrixReadSettle,
-  sent: () => number,
   confirmed: RoundExecutionResult[],
 ): Promise<SweepHalt | null> {
   for (const group of groups.values()) {
     if (group.verdict.kind !== 'open') continue
-    const representative = representativeOf(core, groups, group)
+    const representative = representativeOf(s.core, groups, group)
     if (representative === null) continue
-    if (sent() >= AUTO_MATRIX_ROUND_MAX_REQUESTS) return { kind: 'allowance_exhausted' }
-    if (effectiveRoundSignal(state.signal).aborted)
+    if (s.sent() >= AUTO_MATRIX_ROUND_MAX_REQUESTS) return { kind: 'allowance_exhausted' }
+    if (effectiveRoundSignal(s.signal).aborted)
       return { kind: 'send_failed', code: 'round_aborted' }
-    const settled = await settleRepresentative(core, state, representative, settleRead)
+    let settled: RepresentativeOutcome
+    try {
+      settled = await s.settleOne(representative)
+    } catch (err) {
+      if (!(err instanceof ProveSettlementPhaseEndedError) || confirmed.length === 0) throw err
+      s.core.onCounter?.('coding_prove.auto_matrix.phase_ended_after_confirmation')
+      return { kind: 'send_failed', code: err.reasonCode }
+    }
     if (settled.kind === 'failed') return { kind: 'send_failed', code: settled.code }
     group.verdict = { kind: 'settled', result: settled.result }
-    if (settled.result.confirmed) confirmed.push(settled.result)
+    if (!settled.result.confirmed) continue
+    confirmed.push(settled.result)
+    if (s.commit.kind === 'commit_first_adoptable' && s.commit.adoptable(settled.result))
+      return { kind: 'adoption_committed' }
   }
   return null
 }
@@ -478,13 +518,22 @@ function summaryOf(groups: readonly RootCauseGroup[], stop: AutoMatrixStop, sent
     const personas = [...new Set(g.cells.map(c => c.persona))].join(',')
     return `${g.key} rows=${rows} probes=${personas} kernel=${verdictTokenOf(g.verdict)}`
   })
-  const tail =
-    stop.kind === 'complete'
-      ? ''
-      : stop.kind === 'allowance_exhausted'
-        ? ` | truncated: ${stop.unsweptRows} row(s) unswept (allowance ${AUTO_MATRIX_ROUND_MAX_REQUESTS} requests)`
-        : ` | stopped: ${stop.code} with ${stop.unsweptRows} row(s) unswept`
-  return `${sent} read-only request(s); ${lines.join(' | ') || 'no admitted planted row'}${tail}`
+  return `${sent} read-only request(s); ${lines.join(' | ') || 'no admitted planted row'}${stopTailOf(stop)}`
+}
+
+function stopTailOf(stop: AutoMatrixStop): string {
+  switch (stop.kind) {
+    case 'complete':
+      return ''
+    case 'allowance_exhausted':
+      return ` | truncated: ${stop.unsweptRows} row(s) unswept (allowance ${AUTO_MATRIX_ROUND_MAX_REQUESTS} requests)`
+    case 'send_failed':
+      return ` | stopped: ${stop.code} with ${stop.unsweptRows} row(s) unswept`
+    case 'adoption_committed':
+      return ` | committed: an adoptable confirmation landed with ${stop.unsweptRows} row(s) unswept`
+    default:
+      return assertNever(stop, 'AutoMatrixStop')
+  }
 }
 
 const skipped = (core: ProveHostCore, reason: AutoMatrixSkipReason): AutoMatrixSweep => {
@@ -537,6 +586,7 @@ export async function runAutoMatrixSweep(
   call: AnonControlCall,
   settled: RoundExecutionResult,
   settleRead: AutoMatrixReadSettle,
+  commit: AutoMatrixCommit,
 ): Promise<AutoMatrixSweep> {
   // A confirmed round is never touched: no extra wire, and no sweep fact lands before its replay round.
   if (settled.confirmed) return skipped(core, 'round_confirmed')
@@ -560,6 +610,13 @@ export async function runAutoMatrixSweep(
   let cellsProbed = 0
   const start = state.exchanges.length
   const sent = () => state.exchanges.length - start
+  const settlement: OpenGroupSettlement = {
+    core,
+    signal: state.signal,
+    sent,
+    settleOne: cell => settleRepresentative(core, state, cell, settleRead),
+    commit,
+  }
   let stop: AutoMatrixStop = { kind: 'complete' }
   for (const [i, row] of rows.entries()) {
     const unsweptRows = rows.length - i
@@ -579,7 +636,7 @@ export async function runAutoMatrixSweep(
     cellsProbed += swept.cells.length
     groupCells(core, groups, swept.cells)
     // The row's new leak groups settle before the next row spends the allowance (no later row starves a leak).
-    const halt = await settleOpenGroups(core, state, groups, settleRead, sent, confirmed)
+    const halt = await settleOpenGroups(settlement, groups, confirmed)
     if (halt !== null) {
       stop = { ...halt, unsweptRows: unsweptRows - 1 }
       break

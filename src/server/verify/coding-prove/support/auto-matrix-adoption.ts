@@ -3,13 +3,16 @@
  * unconfirmed access-control round, after its own settlement, runs the host's read-only planted-row auto-matrix
  * (`prove-auto-matrix.ts`). A confirmed round stays exactly as settled; a rejected one is replaced only by a
  * same-endpoint representative the untouched kernel confirmed (or, for a host-authored owner readback, typed
- * `settlementSource` `explore_auto_matrix`, its own settlement rejected only for a missing owner anchor, by the sweep's
- * real rejection / clean `auto_matrix_no_wire_leak`). Never a confirmation of its own.
+ * `settlementSource` `explore_auto_matrix`, its own settlement rejected only because its owner anchor never bound, by
+ * the sweep's one-endpoint kernel confirmation under that confirmation's own `pathTemplate`, else the sweep's real
+ * rejection / clean `auto_matrix_no_wire_leak`). Never a confirmation of its own: a same-endpoint read adoption stops
+ * the sweep at its first adoptable confirmation (`commit_first_adoptable`).
  */
 import { assertNever } from '../../../run-status.ts'
 import type { AnonControlCall } from '../auto-armer/plan.ts'
 import { AUTO_MATRIX_NO_WIRE_LEAK } from '../../../core/ports/explore-auto-matrix.ts'
 import {
+  type AutoMatrixCommit,
   type AutoMatrixReadSettle,
   type AutoMatrixSweep,
   NO_VICTIM_ANCHOR,
@@ -17,6 +20,7 @@ import {
 } from '../prove-auto-matrix.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from '../prove-round-state.ts'
+import type { MissingOwnerCanaryCode } from '../prove-tenant-choreography.ts'
 import { rejectedSettlement } from '../prove-terminal-evidence.ts'
 
 /**
@@ -38,7 +42,14 @@ export async function settleWithAutoMatrix(
 ): Promise<RoundExecutionResult> {
   // Typed host provenance: only an explore auto-matrix row proof is a host-authored owner readback (no own probe).
   const ownerReadbackOnly = state.settlementSource === 'explore_auto_matrix'
-  const sweep = await runAutoMatrixSweep(core, state, call, settled, settleRead)
+  const sweep = await runAutoMatrixSweep(
+    core,
+    state,
+    call,
+    settled,
+    settleRead,
+    commitOf(settled, adoption),
+  )
   switch (sweep.kind) {
     case 'skipped':
       return settled
@@ -53,8 +64,26 @@ export async function settleWithAutoMatrix(
   }
 }
 
+/** A kernel-confirmed representative on the endpoint template the round itself was proving. */
+const sameEndpointOf =
+  (settled: RoundExecutionResult) =>
+  (r: RoundExecutionResult): boolean =>
+    settled.pathTemplate !== undefined && r.pathTemplate === settled.pathTemplate
+
+/** A same-endpoint read adoption commits at its first adoptable confirmation; a summary sweeps every group. */
+function commitOf(settled: RoundExecutionResult, adoption: AutoMatrixAdoption): AutoMatrixCommit {
+  switch (adoption) {
+    case 'adopt_same_endpoint_read':
+      return { kind: 'commit_first_adoptable', adoptable: sameEndpointOf(settled) }
+    case 'summary_only':
+      return { kind: 'settle_every_group' }
+    default:
+      return assertNever(adoption, 'AutoMatrixAdoption')
+  }
+}
+
 /** The verdict a swept round settles on: an adopted same-endpoint confirmation, else its own (or unanchored) verdict. */
-function sweptVerdictOf(
+export function sweptVerdictOf(
   core: ProveHostCore,
   settled: RoundExecutionResult,
   sweep: Extract<AutoMatrixSweep, { kind: 'swept' }>,
@@ -63,14 +92,15 @@ function sweptVerdictOf(
 ): RoundExecutionResult {
   switch (adoption) {
     case 'adopt_same_endpoint_read': {
-      const sameEndpoint = (r: RoundExecutionResult) =>
-        settled.pathTemplate !== undefined && r.pathTemplate === settled.pathTemplate
+      const sameEndpoint = sameEndpointOf(settled)
       const same = sweep.confirmed.find(sameEndpoint)
       if (same !== undefined) {
         core.onCounter?.('coding_prove.auto_matrix.adopted')
         return same
       }
       if (!ownerReadbackOnly) return settled
+      const own = ownEndpointConfirmationOf(core, settled, sweep.confirmed)
+      if (own !== null) return own
       const rejection = sweep.rejected.find(sameEndpoint)
       return unanchoredSweepVerdict(core, settled, rejection, sweep.reading.wire)
     }
@@ -79,6 +109,39 @@ function sweptVerdictOf(
     default:
       return assertNever(adoption, 'AutoMatrixAdoption')
   }
+}
+
+/**
+ * The own-settlement rejections of a host-authored owner-readback round whose owner anchor never bound (no owner
+ * readback carried a planted marker, or the app refused it non-2xx, e.g. a malformed path segment): the round's own
+ * verdict judged no claim at all.
+ */
+const OWNER_ANCHOR_UNBOUND: ReadonlySet<string> = new Set<MissingOwnerCanaryCode>([
+  NO_VICTIM_ANCHOR,
+  'setup_rejected_non2xx',
+])
+
+/**
+ * An owner-anchor-unbound host-authored round's sweep confirmation, adopted under its OWN host-verified
+ * `pathTemplate` (the representative's kernel receipt verbatim: never re-labelled onto the round's route), only when
+ * every sweep confirmation names that one endpoint; confirmations on two or more endpoints (or one with no template)
+ * adopt nothing (fail closed: the round keeps its own verdict). The receipt keeps its own kernel identity, so a
+ * universal set still rejects a second kernel identity `ambiguous_multi_oracle`.
+ */
+function ownEndpointConfirmationOf(
+  core: ProveHostCore,
+  settled: RoundExecutionResult,
+  confirmed: readonly RoundExecutionResult[],
+): RoundExecutionResult | null {
+  if (!OWNER_ANCHOR_UNBOUND.has(settled.reasonCode) || confirmed.length === 0) return null
+  const endpoints = new Set(confirmed.map(r => r.pathTemplate))
+  const [first] = confirmed
+  if (endpoints.size !== 1 || first?.pathTemplate === undefined) {
+    core.onCounter?.('coding_prove.auto_matrix.own_endpoint_adoption_ambiguous')
+    return null
+  }
+  core.onCounter?.(`coding_prove.auto_matrix.own_endpoint_adopted.${settled.reasonCode}`)
+  return first
 }
 
 /**
