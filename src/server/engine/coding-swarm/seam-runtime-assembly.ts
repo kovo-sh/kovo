@@ -72,7 +72,7 @@ import {
   type RunWorkspaceUnavailableReason,
 } from './seam-contracts.ts'
 import type { SeamProveSend } from './seam-kernel-port.ts'
-import { createSeamSandbox, type SeamSandbox } from './seam-workspace.ts'
+import { createSeamSandbox, type SeamSandbox, type SeamSandboxDeps } from './seam-workspace.ts'
 import { personaLabelOf } from './seam-surface.ts'
 import { personaSignInSurfaceOf } from './host-signin-seed-read.ts'
 import { EXCHANGE_ID_HEADER, type SwarmFloorPersona } from './swarm-floor.ts'
@@ -581,7 +581,7 @@ export type SeamWorkspaceBinding =
 export function bindSeamWorkspace(
   st: SeamBridgeState,
   port: RunWorkspacePort,
-  seedSharedPlane: (sharedDir: string) => void,
+  seedSharedPlane: SeamSandboxDeps['seedSharedPlane'],
 ): SeamWorkspaceBinding {
   st.bump(runWorkspaceCounter(port))
   switch (port.kind) {
