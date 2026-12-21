@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PKG_SRC = join(ROOT, 'packages', 'cli', 'src')
@@ -85,7 +86,7 @@ function fakeEngine(m: unknown, compose: (rest: string[]) => Res | undefined = (
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }
-  return { engine, calls, tars }
+  return { engine: withEgressFakes(engine), calls, tars }
 }
 
 function boot(
@@ -414,7 +415,8 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
     '**Last resort: the real service in test mode.**',
     '`.kovo/lab.json`',
     '`data.externalServices`',
-    'Kovo does not yet limit lab traffic to the listed hosts',
+    '`kovo-egress` service, an HTTP proxy that is the only way out',
+    '`data.blockedHosts`',
     'Ask, and never commit for them',
     'Point the build at the fakes too',
     'never encode a real Clerk host',

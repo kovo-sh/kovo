@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PKG_SRC = join(ROOT, 'packages', 'cli', 'src')
@@ -100,7 +101,7 @@ function boot(f: { repo: string; home: string }, m: unknown) {
       composeFile: lab.LAB_COMPOSE_FILE,
       service: null,
       port: null,
-      engine: fakeEngine(m),
+      engine: withEgressFakes(fakeEngine(m)),
       rpc: async (name: string) =>
         name === 'createProject'
           ? { id: PROJECT_ID }
