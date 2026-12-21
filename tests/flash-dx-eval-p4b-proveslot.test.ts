@@ -133,8 +133,12 @@ describe('flash-dx-eval kovo-next-p4b-proveslot spec (real CLI over a loopback p
       const res = await spawnAsync(
         t,
         process.execPath,
-        [CLI, '--spec', SPEC, '--trials', '1', '--base-url', server.url]
-          .concat(['--credential-id', CREDENTIAL_ID, '--dump-dir', dump]),
+        [CLI, '--spec', SPEC, '--trials', '1', '--base-url', server.url].concat([
+          '--credential-id',
+          CREDENTIAL_ID,
+          '--dump-dir',
+          dump,
+        ]),
         {
           cwd: REPO_ROOT,
           env: { ...process.env, KOVO_DATA_DIR: dataDirWithKey(root) },

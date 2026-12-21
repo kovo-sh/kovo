@@ -14,7 +14,11 @@ import { describe, it } from 'node:test'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { scriptCallsKovoProve } from '../src/server/verify/coding-prove/kovo-run-unified-route.ts'
 import { errorCardinality } from '../src/server/verify/coding-prove/prove-slot-and-baseline-solver.ts'
-import { PREVIEW_PERSONAS, previewApp, type PreviewTwin } from './helpers/proveslot-preview-twins.ts'
+import {
+  PREVIEW_PERSONAS,
+  previewApp,
+  type PreviewTwin,
+} from './helpers/proveslot-preview-twins.ts'
 import { loopbackProveHost, startJsonFixture } from './helpers/universal-prove-loopback.ts'
 
 type T = Parameters<typeof loopbackProveHost>[0]
@@ -31,10 +35,9 @@ async function explore(t: T, script: string): Promise<Record<string, unknown>> {
   assert.equal(out.ok, true, JSON.stringify(out.error))
   const line = out.consoleLines.at(-1)
   assert.ok(line !== undefined, 'the script logged its receipt')
-  return JSON.parse(typeof line === 'string' ? line : String((line as { text?: unknown }).text)) as Record<
-    string,
-    unknown
-  >
+  return JSON.parse(
+    typeof line === 'string' ? line : String((line as { text?: unknown }).text),
+  ) as Record<string, unknown>
 }
 
 describe('kovo.solveBaseline: 400 / 422 error-cardinality coordinate descent', () => {
@@ -152,7 +155,10 @@ describe('kovo.proveSlot: one-slot differential through the universal kovo.prove
         oracle: 'egress_exfil' })`,
     )
     assert.equal(out.confirmed, false)
-    assert.match(String(out.hint), /kovo\.proveSlot: oracle must be one of compute_expr, query_differential/)
+    assert.match(
+      String(out.hint),
+      /kovo\.proveSlot: oracle must be one of compute_expr, query_differential/,
+    )
   })
 
   it('names the request data slots when the slot is not one of them', async t => {

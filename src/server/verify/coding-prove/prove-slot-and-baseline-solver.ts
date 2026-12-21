@@ -29,6 +29,8 @@ import {
   type SlotTree,
   type SlotValue,
 } from '../../protocol/slot-codec.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import { assertNever } from '../../run-status.ts'
 import { countPrimitiveCall, primitiveOptions } from './prove-exchange-scope.ts'
 import {
   normalizeProveHttpCall,
@@ -121,16 +123,15 @@ const slotMisuse = (problem: string): ProveSandboxApiMisuseError =>
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
-function parseJson(text: string): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
-  try {
-    return { ok: true, value: JSON.parse(text) as unknown }
-  } catch {
-    return { ok: false } // A non-JSON body is counted by its lines (`errorCardinality`), never dropped.
-  }
-}
+/** The unambiguous reading of a JSON body (`null`: not JSON, truncated, or a repeated key: never a reused value). */
+const uniqueJsonOf = (text: string): { readonly value: unknown } | null =>
+  creditReading(parseWireJsonText(text))
 
 /** Every scalar leaf of a parsed JSON value, with its nearest object key (`null` at the root / in a bare array). */
-function scalarLeaves(v: unknown, key: string | null = null): Array<{ key: string | null; value: SlotValue }> {
+function scalarLeaves(
+  v: unknown,
+  key: string | null = null,
+): Array<{ key: string | null; value: SlotValue }> {
   if (Array.isArray(v)) return v.flatMap(x => scalarLeaves(x, key))
   if (isRecord(v)) return Object.entries(v).flatMap(([k, x]) => scalarLeaves(x, k))
   if (v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')
@@ -146,16 +147,32 @@ function objectKeys(v: unknown): string[] {
 }
 
 /** Structural error cardinality: scalar leaves of a JSON body, else its distinct non-empty lines. */
-export function errorCardinality(body: string): { readonly count: number; readonly parsed: unknown } {
-  const json = parseJson(body)
-  if (json.ok) return { count: scalarLeaves(json.value).length, parsed: json.value }
-  const lines = new Set(
-    body
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => l.length > 0),
-  )
-  return { count: lines.size, parsed: body }
+export function errorCardinality(body: string): {
+  readonly count: number
+  readonly parsed: unknown
+} {
+  const wire = parseWireJsonText(body)
+  switch (wire.kind) {
+    case 'unique':
+      return { count: scalarLeaves(wire.value).length, parsed: wire.value }
+    // Every repeated key is one more wire error node beside the first-wins reading's leaves.
+    case 'duplicate_key':
+      return {
+        count: scalarLeaves(wire.firstWins).length + wire.duplicatePaths.length,
+        parsed: wire.firstWins,
+      }
+    case 'invalid_or_truncated': {
+      const lines = new Set(
+        body
+          .split('\n')
+          .map(l => l.trim())
+          .filter(l => l.length > 0),
+      )
+      return { count: lines.size, parsed: body }
+    }
+    default:
+      return assertNever(wire)
+  }
 }
 
 // @syntactic-regex: the identifier-token grammar (letters, digits, `_`), never a vocabulary
@@ -197,23 +214,27 @@ function solverRequestOf(args: readonly unknown[], misuse: typeof solveMisuse): 
     throw err instanceof ProveSandboxApiMisuseError ? misuse(err.message) : err
   }
   if (call.followRedirects) throw misuse('followRedirects is not a baseline option')
-  const req = call.req as unknown as Readonly<Record<string, unknown>>
-  const unsupported = Object.keys(req).find(k => req[k] !== undefined && solverFieldOf(k) === null)
+  const req = call.req
+  const unsupported = Object.entries(req).find(
+    ([k, v]) => v !== undefined && solverFieldOf(k) === null,
+  )?.[0]
   if (unsupported !== undefined)
     throw misuse(`"${unsupported}" requests are repaired by hand: send json, form, body or query`)
-  const method = String(req['method'] ?? 'GET').toUpperCase()
-  const url = String(req['url'])
-  const absolute = URL.canParse(url) ? new URL(url) : null
+  const method = (req.method ?? 'GET').toUpperCase()
+  const absolute = URL.canParse(req.url) ? new URL(req.url) : null
   const prefix = absolute === null ? '' : absolute.origin
-  const path = absolute === null ? url : `${absolute.pathname}${absolute.search}`
-  const headers: Record<string, string> = {}
-  for (const [k, v] of Object.entries((req['headers'] ?? {}) as Record<string, unknown>))
-    if (k.toLowerCase() !== 'content-length') headers[k] = String(v)
-  const json = req['json']
+  const path = absolute === null ? req.url : `${absolute.pathname}${absolute.search}`
+  // The script's own headers, re-sent verbatim (the host re-frames the body length on every send).
+  const headers: Readonly<Record<string, string>> = Object.fromEntries(
+    Object.entries(req.headers ?? {})
+      .filter(([k]) => k.toLowerCase() !== 'content-length')
+      .map(([k, v]) => [k, String(v)]),
+  )
   const hasType = Object.keys(headers).some(k => k.toLowerCase() === 'content-type')
   // A `json` carrier is decoded as the JSON envelope it rides on the wire (the template keeps it a `json` carrier).
-  const body = json !== undefined ? JSON.stringify(json) : (req['body'] as string | undefined)
-  const wireHeaders = json !== undefined && !hasType ? { ...headers, 'content-type': 'application/json' } : headers
+  const body = req.json !== undefined ? JSON.stringify(req.json) : req.body
+  const wireHeaders =
+    req.json !== undefined && !hasType ? { ...headers, 'content-type': 'application/json' } : headers
   const extra = Object.fromEntries(
     Object.entries(req).filter(([k, v]) => v !== undefined && solverFieldOf(k) === 'passthrough'),
   )
@@ -222,26 +243,37 @@ function solverRequestOf(args: readonly unknown[], misuse: typeof solveMisuse): 
     prefix,
     headers,
     extra,
-    tree: decodeWireEnvelope({ method, path, headers: wireHeaders, ...(body === undefined ? {} : { body }) }),
+    tree: decodeWireEnvelope({
+      method,
+      path,
+      headers: wireHeaders,
+      ...(body === undefined ? {} : { body }),
+    }),
   }
 }
 
 /** The `kovo.http` request object of a slot tree (JSON bodies ride `json`, every other carrier its encoded body). */
 function requestObjectOf(r: SolverRequest, tree: SlotTree): Readonly<Record<string, unknown>> {
   const out = encodeWireEnvelope(tree)
+  // A JSON envelope stays a `json` carrier; any other (or a reading the lossless decoder refuses) its exact body text.
+  const json = out.body !== undefined && tree.format === 'json' ? uniqueJsonOf(out.body) : null
   const carrier =
-    out.body === undefined
-      ? {}
-      : tree.format === 'json'
-        ? { json: JSON.parse(out.body) as unknown }
-        : { body: out.body }
+    out.body === undefined ? {} : json !== null ? { json: json.value } : { body: out.body }
   const headers = Object.keys(r.headers).length > 0 ? { headers: r.headers } : {}
-  return Object.freeze({ url: `${r.prefix}${out.path}`, method: tree.method, ...headers, ...carrier, ...r.extra })
+  return Object.freeze({
+    url: `${r.prefix}${out.path}`,
+    method: tree.method,
+    ...headers,
+    ...carrier,
+    ...r.extra,
+  })
 }
 
 /** The patchable data slots of a tree (body / query scalars: the route path and headers are never a coordinate). */
 const dataLeaves = (tree: SlotTree): SlotNode[] =>
-  tree.leaves.filter(l => l.mutable && l.kind === 'scalar' && (l.location === 'body' || l.location === 'query'))
+  tree.leaves.filter(
+    l => l.mutable && l.kind === 'scalar' && (l.location === 'body' || l.location === 'query'),
+  )
 
 /** One coordinate of the descent: an existing data slot, or a top-level body field the error body names. */
 interface Coordinate {
@@ -251,10 +283,16 @@ interface Coordinate {
 }
 
 /** The coordinates the error body names (structurally: its keys, identifier leaves, and request-slot tokens). */
-function coordinatesOf(tree: SlotTree, errorBody: unknown, committed: ReadonlySet<string>): Coordinate[] {
+function coordinatesOf(
+  tree: SlotTree,
+  errorBody: unknown,
+  committed: ReadonlySet<string>,
+): Coordinate[] {
   const leaves = dataLeaves(tree)
   const leafNames = new Set(leaves.map(l => l.name))
-  const strings = scalarLeaves(errorBody).flatMap(l => (typeof l.value === 'string' ? [l.value] : []))
+  const strings = scalarLeaves(errorBody).flatMap(l =>
+    typeof l.value === 'string' ? [l.value] : [],
+  )
   const named = [
     ...objectKeys(errorBody),
     ...strings.filter(isIdentifier),
@@ -277,7 +315,11 @@ function coordinatesOf(tree: SlotTree, errorBody: unknown, committed: ReadonlySe
  * Candidate values of one coordinate: the scalars the persona itself received under a key naming the same field in
  * its own `2xx` responses this round (most recent first; scrubbed of every host mint), then the benign generic scalars.
  */
-function candidateValuesOf(c: Coordinate, observed: readonly unknown[], fresh: string): SlotValue[] {
+function candidateValuesOf(
+  c: Coordinate,
+  observed: readonly unknown[],
+  fresh: string,
+): SlotValue[] {
   const seen = new Set<string>()
   const out: SlotValue[] = []
   const push = (v: SlotValue) => {
@@ -288,7 +330,8 @@ function candidateValuesOf(c: Coordinate, observed: readonly unknown[], fresh: s
   }
   for (const body of observed)
     for (const leaf of scalarLeaves(body))
-      if (leaf.key !== null && leaf.value !== null && keyNamesField(leaf.key, c.name)) push(leaf.value)
+      if (leaf.key !== null && leaf.value !== null && keyNamesField(leaf.key, c.name))
+        push(leaf.value)
   for (const v of [fresh, 1, true]) push(v)
   return out
 }
@@ -309,18 +352,22 @@ export type SolveBaselineReceipt =
 
 function statusOf(response: unknown): number {
   const status = isRecord(response) ? response['status'] : undefined
-  if (typeof status !== 'number') throw new TypeError('kovo.solveBaseline: the round http port returned no status')
+  if (typeof status !== 'number')
+    throw new TypeError('kovo.solveBaseline: the round http port returned no status')
   return status
 }
 
 function exchangeIdOfView(response: unknown): string {
   const id = isRecord(response) ? response['exchangeId'] : undefined
-  if (typeof id !== 'string') throw new TypeError('kovo.solveBaseline: the round http port returned no exchangeId')
+  if (typeof id !== 'string')
+    throw new TypeError('kovo.solveBaseline: the round http port returned no exchangeId')
   return id
 }
 
 /** `kovo.solveBaseline(...)`: see the module doc. */
-export function kovoSolveBaselineApi(deps: SlotSolverDeps): (...args: unknown[]) => Promise<SolveBaselineReceipt> {
+export function kovoSolveBaselineApi(
+  deps: SlotSolverDeps,
+): (...args: unknown[]) => Promise<SolveBaselineReceipt> {
   return async (...args) => {
     const req = solverRequestOf(args, solveMisuse)
     countPrimitiveCall(deps, 'solveBaseline')
@@ -340,8 +387,8 @@ export function kovoSolveBaselineApi(deps: SlotSolverDeps): (...args: unknown[])
       deps
         .exchanges()
         .filter(e => e.actorPersona === req.persona && isBaselineStatus(e.status))
-        .map(e => parseJson(deps.scrub(e.responseBody)))
-        .flatMap(p => (p.ok ? [p.value] : []))
+        .map(e => uniqueJsonOf(deps.scrub(e.responseBody)))
+        .flatMap(p => (p === null ? [] : [p.value]))
         .reverse()
     let tree = req.tree
     let last = await send(tree)
@@ -352,7 +399,8 @@ export function kovoSolveBaselineApi(deps: SlotSolverDeps): (...args: unknown[])
           const next = patchWireSlot(tree, c.path, value)
           const got = await send(next)
           const kept =
-            isBaselineStatus(got.status) || (VALIDATION_STATUSES.has(got.status) && got.errors < last.errors)
+            isBaselineStatus(got.status) ||
+            (VALIDATION_STATUSES.has(got.status) && got.errors < last.errors)
           if (!kept) continue
           deps.onCounter?.('coding_prove.solve_baseline.step_kept')
           tree = next
@@ -402,7 +450,8 @@ export function kovoProveSlotApi(deps: SlotSolverDeps): (raw: unknown) => Promis
     const actor = isRecord(actorRaw) ? actorRaw['id'] : actorRaw
     if (typeof actor !== 'string' || actor.length === 0)
       throw slotMisuse("actor must be a persona id or a kovo.user('<id>') user")
-    if (!isRecord(opts['request'])) throw slotMisuse('request must be a kovo.http request object ({ url, ... })')
+    if (!isRecord(opts['request']))
+      throw slotMisuse('request must be a kovo.http request object ({ url, ... })')
     const oracle = opts['oracle']
     if (!isProveSlotOracle(oracle))
       throw slotMisuse(
@@ -410,22 +459,35 @@ export function kovoProveSlotApi(deps: SlotSolverDeps): (raw: unknown) => Promis
           'slot value is a hand-written kovo.prove)',
       )
     const mintOpts = opts['mint']
-    if (mintOpts !== undefined && !isRecord(mintOpts)) throw slotMisuse("mint must be the oracle mint's options object")
+    if (mintOpts !== undefined && !isRecord(mintOpts))
+      throw slotMisuse("mint must be the oracle mint's options object")
     const req = solverRequestOf([actor, opts['request']], slotMisuse)
     const slot = opts['slot']
     const leaf = dataLeaves(req.tree).find(l => l.path === slot)
     if (typeof slot !== 'string' || leaf === undefined)
-      throw slotMisuse(`slot must be one of the request's data slots: ${dataLeaves(req.tree).map(l => l.path).join(', ')}`)
+      throw slotMisuse(
+        `slot must be one of the request's data slots: ${dataLeaves(req.tree)
+          .map(l => l.path)
+          .join(', ')}`,
+      )
     countPrimitiveCall(deps, 'proveSlot')
     const send = (value: unknown) => () =>
       deps.http(req.persona, requestObjectOf(req, patchWireSlot(req.tree, slot, String(value))))
     if (oracle === 'compute_expr') {
-      const m = (mintOpts === undefined ? deps.mint('mathChallenge') : deps.mint('mathChallenge', mintOpts)) as Record<string, unknown>
-      const arms = (await deps.prove({ control: send(m['benign']), probe: send(m['expr']) })) as Record<string, unknown>
+      const m = (
+        mintOpts === undefined ? deps.mint('mathChallenge') : deps.mint('mathChallenge', mintOpts)
+      ) as Record<string, unknown>
+      const arms = (await deps.prove({
+        control: send(m['benign']),
+        probe: send(m['expr']),
+      })) as Record<string, unknown>
       return Object.freeze({ oracle, control: arms['control'], probe: arms['probe'] })
     }
     // The boolean base is the slot's own baseline value unless the script names another real one.
-    const m = deps.mint('booleanPair', { baseValue: String(leaf.value), ...(mintOpts ?? {}) }) as Record<string, unknown>
+    const m = deps.mint('booleanPair', {
+      baseValue: String(leaf.value),
+      ...(mintOpts ?? {}),
+    }) as Record<string, unknown>
     const baseline = await send(m['base'])()
     deps.bind({ baseline })
     const falseArm = await send(m['falseArm'])()

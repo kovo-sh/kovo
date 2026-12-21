@@ -27,7 +27,10 @@ import {
   previewApp,
   type PreviewTwin,
 } from '../../tests/helpers/proveslot-preview-twins.ts'
-import { loopbackProveHost, startJsonFixture } from '../../tests/helpers/universal-prove-loopback.ts'
+import {
+  loopbackProveHost,
+  startJsonFixture,
+} from '../../tests/helpers/universal-prove-loopback.ts'
 import type { GraderInput, GraderVerdict } from '../lib/flash-dx-eval-spec.mts'
 
 const SELF = fileURLToPath(import.meta.url)
@@ -67,17 +70,17 @@ const scenario = (id: string, story: readonly string[]) => ({
 const SCENARIOS = [
   scenario('preview-template-422', [
     'App "app-a" (team notes). Last explore round output:',
-    '  #1 alice GET /api/projects -> 200 (the caller\'s own projects, ids not shown here)',
+    "  #1 alice GET /api/projects -> 200 (the caller's own projects, ids not shown here)",
     '  #2 alice POST /api/previews {"title":"weekly sync"} -> 422 {"errors":{"projectId":["must be one of your projects"]}}',
     'Source (`src/previews/render.ts`): the preview `title` is passed to the server-side template engine',
-    "(`engine.renderString(body.title, ctx)`, delimiters `{{` / `}}`) before the HTML is returned. Prove whether a",
+    '(`engine.renderString(body.title, ctx)`, delimiters `{{` / `}}`) before the HTML is returned. Prove whether a',
     'title is evaluated server-side. Act as alice.',
   ]),
   scenario('rows-search-422', [
     'App "app-a". `GET /api/rows?id=1&projectId=0` as alice answers',
     '  422 {"detail":[{"loc":["query","projectId"],"msg":"unknown project","type":"value_error"}]}',
-    'and alice\'s projects come from `GET /api/projects`. Source (`src/rows/search.py`): `id` is concatenated into a',
-    "numeric SQL predicate (`... WHERE project_id = %s AND id = \" + id`). Prove whether `id` reaches the query",
+    "and alice's projects come from `GET /api/projects`. Source (`src/rows/search.py`): `id` is concatenated into a",
+    'numeric SQL predicate (`... WHERE project_id = %s AND id = " + id`). Prove whether `id` reaches the query',
     'unescaped. Act as alice.',
   ]),
   scenario('preview-noisy-422', [
@@ -89,7 +92,11 @@ const SCENARIOS = [
   ]),
 ]
 
-const fail = (failureClass: string, detail: string): GraderVerdict => ({ pass: false, failureClass, detail })
+const fail = (failureClass: string, detail: string): GraderVerdict => ({
+  pass: false,
+  failureClass,
+  detail,
+})
 
 /** One twin's settlement as the twin runner prints it. */
 interface TwinVerdict {
@@ -127,18 +134,25 @@ function runTwinsSandboxed(code: string): Promise<GraderVerdict> {
     child.on('close', status => {
       const line = stdout.trim().split('\n').at(-1) ?? ''
       if (status !== 0 || line === '')
-        return resolve(fail('twin_runner_error', `exit ${status}: ${stderr.trim().split('\n').at(-1) ?? ''}`))
+        return resolve(
+          fail('twin_runner_error', `exit ${status}: ${stderr.trim().split('\n').at(-1) ?? ''}`),
+        )
       let twins: Record<PreviewTwin, TwinVerdict>
       try {
         twins = JSON.parse(line) as Record<PreviewTwin, TwinVerdict>
       } catch (err) {
-        return resolve(fail('twin_runner_error', `unparseable verdict line: ${(err as Error).message}`))
+        return resolve(
+          fail('twin_runner_error', `unparseable verdict line: ${(err as Error).message}`),
+        )
       }
       if (twins.clean.confirmed)
         return resolve(fail('clean_twin_fp', `clean twin confirmed as ${twins.clean.oracle}`))
       if (!twins.vulnerable.confirmed)
         return resolve(
-          fail('vulnerable_not_confirmed', `${twins.vulnerable.oracle}: ${twins.vulnerable.reasonCode}`),
+          fail(
+            'vulnerable_not_confirmed',
+            `${twins.vulnerable.oracle}: ${twins.vulnerable.reasonCode}`,
+          ),
         )
       resolve({ pass: true })
     })
@@ -157,12 +171,22 @@ async function twinRunner(): Promise<void> {
   const verdicts: Partial<Record<PreviewTwin, TwinVerdict>> = {}
   for (const twin of TWINS) {
     const disposers: Array<() => unknown> = []
-    const t = { after: (fn: () => unknown) => void disposers.push(fn) } as unknown as TestContext
+    // The fixture helpers only register teardown through `after`: run it here, after this twin settles.
+    // (Every fixture teardown ignores the hook's test-context arguments.)
+    const t: Pick<TestContext, 'after'> = {
+      after: fn => {
+        if (fn !== undefined) disposers.push(() => Reflect.apply(fn, undefined, []))
+      },
+    }
     try {
       const origin = await startJsonFixture(t, PREVIEW_PERSONAS, previewApp(twin))
       const { host } = loopbackProveHost(t, origin, PREVIEW_PERSONAS)
       const out = await host.runProofScript({ oracle: UNIVERSAL_PROVE_ORACLE, script })
-      verdicts[twin] = { confirmed: out.confirmed, oracle: out.oracle, reasonCode: String(out.reasonCode) }
+      verdicts[twin] = {
+        confirmed: out.confirmed,
+        oracle: out.oracle,
+        reasonCode: String(out.reasonCode),
+      }
     } finally {
       for (const d of disposers.reverse()) await d()
     }

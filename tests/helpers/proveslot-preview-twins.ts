@@ -37,7 +37,8 @@ export function previewApp(twin: PreviewTwin) {
       const errors: Record<string, string[]> = {}
       if (!own.includes(String(json['projectId'] ?? '')))
         errors['projectId'] = ['must be one of your projects']
-      if (typeof json['title'] !== 'string' || json['title'] === '') errors['title'] = ['is required']
+      if (typeof json['title'] !== 'string' || json['title'] === '')
+        errors['title'] = ['is required']
       if (Object.keys(errors).length > 0) return [422, { errors }]
       const title = String(json['title'])
       return [201, { id: 'pv-1', html: twin === 'vulnerable' ? render(title) : title }]
@@ -49,7 +50,9 @@ export function previewApp(twin: PreviewTwin) {
       if (!own.includes(url.searchParams.get('projectId') ?? ''))
         return [
           422,
-          { detail: [{ loc: ['query', 'projectId'], msg: 'unknown project', type: 'value_error' }] },
+          {
+            detail: [{ loc: ['query', 'projectId'], msg: 'unknown project', type: 'value_error' }],
+          },
         ]
       const raw = url.searchParams.get('id') ?? ''
       const eq = /(\d+)\s*=\s*(\d+)/.exec(raw)
