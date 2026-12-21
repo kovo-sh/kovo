@@ -170,7 +170,8 @@ export function replayRequests(
   if (!settles(p, arm, of, how)) return null
   const cookies = cookieNames(p, arm)
   if (cookies === null || cookies !== cookieNames(p, of)) return null
-  if (!sameOperation(arm, of) || a.origin !== b.origin || a.method !== b.method) return null
+  const sameTarget = sameOperation(arm, of) && a.origin === b.origin && a.method === b.method
+  if (!sameTarget) return null
   const [bodyA, bodyB] = [bodyText(p, arm, 'request'), bodyText(p, of, 'request')]
   if (bodyA === null || bodyB === null) return null
   const [ha, hb] = [shapingHeaders(arm), shapingHeaders(of)]
