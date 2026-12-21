@@ -86,7 +86,7 @@ function priorRunGrantsOf(hop: BrokerExchangeResult): readonly TenancyCanaryExch
     count: () => undefined,
     factLog,
     persist: () => 'warmup_root',
-    recordLedger: () => {},
+    roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
     pageExclusive: () => false,
   })
   recorder.record(hop)

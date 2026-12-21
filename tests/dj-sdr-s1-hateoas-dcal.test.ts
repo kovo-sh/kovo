@@ -52,6 +52,7 @@ import {
   classifyKernelRejectCode,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const O = 'http://127.0.0.1'
 const TENANT = 'org-a'
@@ -875,6 +876,7 @@ function liveChain(run: readonly Ex[]) {
           ? { role: 'member', roleRank: 1, tenant: TENANT }
           : undefined,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: TENANT,
   }
   const vis = resolveLiveVisibilityItemCollectionPremise(live)

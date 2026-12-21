@@ -31,6 +31,7 @@ import {
 import { resolveLiveReadFramingPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'
 import { sequentialTestDispatchOrder } from './helpers/prove-host-test-ports.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4410'
 const V1 = 'application/json'
@@ -127,6 +128,7 @@ const premiseInput = (
   witnesses,
   roleOf,
   probeRank: 0,
+  sameOriginExchanges: noSameOriginHops,
   tenant: 'org-a',
 })
 const forbidden = { error: 'forbidden' }

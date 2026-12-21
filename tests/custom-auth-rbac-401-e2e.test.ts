@@ -28,6 +28,7 @@ import {
   resolveLiveDynamicRolePremise,
   type LiveDynamicDenialWitness,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4310'
 const TENANT = 'acct-1'
@@ -157,6 +158,7 @@ function resolveAndEvaluate(witnesses: readonly LiveDynamicDenialWitness[]) {
     witnesses,
     roleOf,
     probeRank: 1,
+    sameOriginExchanges: noSameOriginHops,
     tenant: TENANT,
   })
   if (!resolved.premise) return { resolved, verdict: null }

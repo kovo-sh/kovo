@@ -7,6 +7,8 @@
  * (`LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxTranscriptExchanges`) dropped one of its hops: no soft verdict rests on a
  * transcript that may be missing the template's refuting receipt. A Phase-0 backfilled hop (fed without a fact-log
  * `seq`: the round's fact log never sequenced it) is recorded but named `backfilled`, so it vetoes and never credits.
+ * A feeder that drops a hop before recording it (unattested, truncated, or superseded) marks its origin cut
+ * ({@link SameOriginTranscriptLog.markOriginTruncated}): a hop never silently vanishes from the veto transcript.
  */
 import {
   ANONYMOUS_PERSONA,
@@ -62,6 +64,11 @@ export class SameOriginTranscriptLog {
     entries.push({ snapshot, seq, arrival: this.size })
     this.byOrigin.set(origin, entries)
     this.size += 1
+  }
+
+  /** An upstream feeder dropped or truncated a hop of `origin` before recording it: the origin reads `truncated`. */
+  markOriginTruncated(origin: string): void {
+    this.cut.add(normOrigin(origin))
   }
 
   /** Every recorded exchange of `origin` in host order, or `truncated` (fail closed). */

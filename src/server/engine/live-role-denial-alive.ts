@@ -136,24 +136,42 @@ export interface BrowserVisitEvidence {
   readonly factLogSeq: number | undefined
 }
 
+/** The run ledger surface the attested browser feed writes to (`LiveRoleDenialLedger`). */
+export interface BrowserLedgerSink {
+  recordExchange(ex: LiveRoleDenialExchange): void
+  markOriginTruncated(origin: string): void
+}
+
 /**
  * Attested browser feed: a persona visit reaches the ledger only with a wire-tap-attested credential fingerprint and a
- * host fact-log stamp (its generation is that fingerprint); otherwise it is dropped and counted. Anonymous visits are
- * never ledger evidence (neither fed nor counted).
+ * host fact-log stamp (its generation is that fingerprint); otherwise it is dropped, counted, and its origin's
+ * same-origin veto transcript is cut (DJ-SDR S2: no browser hop silently vanishes from it). An anonymous visit is never
+ * pair evidence: fact-log stamped, it rides the ledger's veto transcript (anonymous hops never classify); unstamped (an
+ * absent or clipped request plane) it cuts its origin as well.
  */
-export function createAttestedBrowserLedgerFeed(record: (ex: LiveRoleDenialExchange) => void): {
+export function createAttestedBrowserLedgerFeed(ledger: BrowserLedgerSink): {
   feed(visit: BrowserVisitEvidence): boolean
   readonly dropped: number
 } {
   let dropped = 0
+  const sequenced = (seq: number | undefined): seq is number =>
+    seq !== undefined && Number.isFinite(seq)
   return {
     feed: ({ exchange, credentialFingerprint, factLogSeq }) => {
-      if (!exchange.credKey) return false
-      if (!credentialFingerprint || factLogSeq === undefined || !Number.isFinite(factLogSeq)) {
-        dropped += 1
+      if (!exchange.credKey) {
+        if (sequenced(factLogSeq)) ledger.recordExchange({ ...exchange, factLogSeq })
+        else {
+          dropped += 1
+          ledger.markOriginTruncated(exchange.origin)
+        }
         return false
       }
-      record({ ...exchange, factLogSeq, sessionGeneration: credentialFingerprint })
+      if (!credentialFingerprint || !sequenced(factLogSeq)) {
+        dropped += 1
+        ledger.markOriginTruncated(exchange.origin)
+        return false
+      }
+      ledger.recordExchange({ ...exchange, factLogSeq, sessionGeneration: credentialFingerprint })
       return true
     },
     get dropped() {

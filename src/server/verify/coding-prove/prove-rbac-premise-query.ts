@@ -58,10 +58,18 @@ export function ledgerWitnessesOf(
 ): {
   readonly list: readonly LiveDynamicDenialWitness[]
   readonly dispatchOrderOf: Extract<ProveRoleWitnessPort, { kind: 'bound' }>['dispatchOrderOf']
+  readonly sameOriginExchanges: Extract<
+    ProveRoleWitnessPort,
+    { kind: 'bound' }
+  >['sameOriginExchanges']
 } | null {
   switch (port.kind) {
     case 'bound':
-      return { list: port.witnesses(filter), dispatchOrderOf: port.dispatchOrderOf }
+      return {
+        list: port.witnesses(filter),
+        dispatchOrderOf: port.dispatchOrderOf,
+        sameOriginExchanges: port.sameOriginExchanges,
+      }
     case 'unavailable':
       return null
     default:
@@ -264,7 +272,14 @@ function queryOperationPremise(
   if (ledger !== null && tenant) {
     denialWitnessCount = ledger.list.filter(isDenialWitness).length
     const order = settlementPersonaOrder(q)
-    const resolved = resolveProbeLivePremise(probe, [probe], ledger.list, tenant, q, order.outranks)
+    const resolved = resolveProbeLivePremise(
+      probe,
+      [probe],
+      { witnesses: ledger.list, sameOriginExchanges: ledger.sameOriginExchanges },
+      tenant,
+      q,
+      order.outranks,
+    )
     unresolved = resolved.unresolved
     live = resolved.premise !== null
   }

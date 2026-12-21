@@ -33,6 +33,7 @@ import {
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { inputWithWireText, withWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1'
 const CORPUS_DIR = join(import.meta.dirname, 'parity', 'corpus')
@@ -405,6 +406,7 @@ function hostResolve(
           ? { role: 'member', roleRank: 0, tenant: 'tenant-a' }
           : undefined,
     probeRank: 0,
+    sameOriginExchanges: noSameOriginHops,
     tenant: 'tenant-a',
   })
 }

@@ -35,7 +35,7 @@ test('recorded browser visits are host wall-clock windowed and placed on the sea
     count: () => undefined,
     factLog,
     persist: () => `ex_${(n += 1)}`,
-    recordLedger: () => {},
+    roleDenialLedger: { recordExchange: () => {}, markOriginTruncated: () => {} },
     pageExclusive: () => false,
   })
   const before = Date.now()

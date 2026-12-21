@@ -363,7 +363,7 @@ export function resolveLiveDynamicRolePremise(
   // P0-1: a soft-200 candidate is a denial only once its differential witness holds (proved once per witness).
   const softMemo = new Map<LiveDynamicDenialWitness, SoftProof>()
   const softProof = (w: LiveDynamicDenialWitness): SoftProof => {
-    const hit = softMemo.get(w) ?? provenSoftDenial(w, input, tenant)
+    const hit = softMemo.get(w) ?? provenSoftDenial(w, input)
     softMemo.set(w, hit)
     return hit
   }

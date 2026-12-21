@@ -202,6 +202,20 @@ export class LiveRoleDenialLedger {
     return this.transcript.transcript(origin)
   }
 
+  /** A feeder dropped or truncated a hop of `origin` before `recordExchange`: its veto transcript reads `truncated`. */
+  markOriginTruncated(origin: string): void {
+    this.transcript.markOriginTruncated(origin)
+  }
+
+  /**
+   * Record a hop into the same-origin veto transcript ONLY (never classified, paired, or observed for identity /
+   * liveness) and without a fact-log `seq`, so it reads `backfilled`: it vetoes a soft-200 template, never credits.
+   */
+  recordVetoOnly(ex: LiveRoleDenialExchange): void {
+    const { factLogSeq: _unsequenced, ...vetoOnly } = ex
+    this.transcript.record(vetoOnly)
+  }
+
   /** Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). */
   aliveProbeTarget(credKey: string, origin: string): string | null {
     return this.windows.target(credKey.trim(), origin.trim().toLowerCase().replace(/\/+$/, ''))

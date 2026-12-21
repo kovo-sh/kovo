@@ -26,6 +26,7 @@ import {
   type LiveDynamicDenialWitness,
 } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
+import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 
@@ -240,6 +241,7 @@ describe('3. live dynamic premise: deepest shape miss, self-read liveness', () =
             ? { role: 'member', roleRank: 1, tenant: 'tenant-a' }
             : undefined,
       probeRank: 1,
+      sameOriginExchanges: noSameOriginHops,
       tenant: 'tenant-a',
     })
 
