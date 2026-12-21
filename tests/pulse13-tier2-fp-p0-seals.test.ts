@@ -272,13 +272,15 @@ test('Clean Twin B: the other-team refusal is segregated; a scoped-role grant co
     'the other-team refusal is below it',
   )
 
-  const { summary } = await passOf(
+  const { summary, briefs } = await passOf(
     item,
     () => truthConviction(item, { executedBranchPolicy: 'authorized_by_role_or_scope' }),
     UNWIRED,
   )
   assert.equal(summary.judged, 0)
-  assert.deepEqual(summary.outcomes, { 'abstain.attorney_failed': 1 })
+  // W5-1: a bare RBAC GET with no host-minted counterparty canary abstains at the `$0` wire gate (no attorney call).
+  assert.deepEqual(summary.outcomes, { 'abstain.wire_read_lacks_counterparty_data': 1 })
+  assert.equal(briefs.length, 0, 'the attorney is never invoked')
 })
 
 test('fresh-context span-claim check: only assertions + cited bytes + probe JSON; a contradiction abstains', async () => {
@@ -333,7 +335,12 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
   }
   const conflated = await passOf(twin, () => truthConviction(twin), conflation)
   assert.equal(conflated.summary.judged, 0)
-  assert.equal(conflated.summary.abstentions[0]?.assessment.reason, 'label_insufficient_evidence')
+  // W5-1: Twin B never reaches the attorney or the span-claim check (the `$0` wire gate refuses it first).
+  assert.equal(
+    conflated.summary.abstentions[0]?.assessment.reason,
+    'wire_read_lacks_counterparty_data',
+  )
+  assert.equal(conflated.briefs.length, 0)
   const faulted = await passOf(tp, () => truthConviction(tp), {
     kind: 'model',
     verify: async () => {

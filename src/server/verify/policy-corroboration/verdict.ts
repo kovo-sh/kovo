@@ -7,11 +7,13 @@
  *   - the reply chose `EXPLICIT_RESTRICTION_VIOLATED` from the per-call label permutation it was offered;
  *   - its `steelmanDefense` (written before the label) is non-empty after trimming;
  *   - it cites >= 1 span and EVERY cited span resolved at the run's pinned intake commit (`git show`) onto executable
- *     source (span-attestor).
+ *     source (span-attestor);
+ *   - the `$0` host wire gate (`wire-gate.ts`) passed on the witness snapshot.
  * Anything else settles `abstain` with the exact reason (fail closed; no partial credit for some verified spans).
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
+import type { Tier2WireGateResult } from './wire-gate.ts'
 
 /** The three labels the Defense-Attorney chooses from (offered in a per-call host-drawn permutation). */
 export const DEFENSE_ATTORNEY_LABELS = Object.freeze([
@@ -69,6 +71,8 @@ export type AbstainReason =
   | 'empty_steelman'
   | 'no_citation'
   | 'span_unverified'
+  | 'wire_read_lacks_counterparty_data'
+  | 'control_operation_mismatch'
 
 export interface AbstainAssessment {
   readonly tier: 'abstain'
@@ -98,6 +102,8 @@ export interface SettleInput {
   readonly operation: string
   readonly packetSha256: string
   readonly outcome: AttorneyOutcome
+  /** The `$0` host wire gate over the witness snapshot (`wire-gate.ts`): a refusal can never settle `judged`. */
+  readonly wireGate: Tier2WireGateResult
 }
 
 /** The deterministic host gate (pure): `judged` only on the full conjunction in the module comment. */
@@ -132,6 +138,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     default:
       return assertNever(reply.label, 'DefenseAttorneyLabel')
   }
+  if (!input.wireGate.ok) return abstain(input.wireGate.reason, input.wireGate.detail)
   if (reply.steelmanDefense.trim().length === 0)
     return abstain('empty_steelman', 'steelmanDefense is blank')
   if (checks.length === 0 || checks.length !== reply.citations.length)

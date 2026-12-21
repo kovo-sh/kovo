@@ -75,6 +75,8 @@ function spanRetryTextOf(
     operation: brief.leadId,
     packetSha256: '',
     outcome: { kind: 'replied', reply: parse.reply, checks },
+    // The runner never opens a conversation for a wire-gate refusal: every submission here already passed it.
+    wireGate: { ok: true },
   })
   if (settled.tier !== 'abstain' || settled.reason !== 'span_unverified') return null
   const rejected = checks.flatMap(c => (c.kind === 'rejected' ? [c] : []))

@@ -62,6 +62,7 @@ import {
   type JudgedAssessment,
   type LabelPermutation,
 } from './verdict.ts'
+import { checkTier2WireGate, type Tier2WireGateResult } from './wire-gate.ts'
 
 /** The attorney's ENTIRE input: the shared system prompt, the case file, and this call's verdict tool. */
 export interface AttorneyBrief {
@@ -197,6 +198,8 @@ export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly st
 interface WitnessBrief {
   readonly brief: AttorneyBrief
   readonly probe: SpanClaimProbe | null
+  /** The `$0` host wire gate over this witness snapshot: a refusal abstains before any attorney call. */
+  readonly wireGate: Tier2WireGateResult
 }
 
 type PreparedLead =
@@ -243,6 +246,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
           labels,
         },
         probe: spanClaimProbeOf(doc),
+        wireGate: checkTier2WireGate(witness),
       }
     }
     const [first, ...rest] = ranked.map(w => briefOf(w.s))
@@ -330,6 +334,20 @@ async function judge(
 ): Promise<LeadJudgedOutcome> {
   const { brief } = witness
   const packetSha256 = createHash('sha256').update(JSON.stringify(brief)).digest('hex')
+  const operation = `${lead.method.toUpperCase()} ${lead.pathTemplate}`
+  const { wireGate } = witness
+  if (!wireGate.ok) {
+    // `$0`: the recorded wire cannot carry the restriction claim, so no attorney conversation is opened.
+    const assessment: AbstainAssessment = {
+      tier: 'abstain',
+      ciExitPolicy: 0,
+      operation,
+      reason: wireGate.reason,
+      detail: wireGate.detail,
+      packetSha256,
+    }
+    return { kind: 'abstain', abstention: { lead, assessment, reply: null } }
+  }
   let invocation: AttorneyInvocation
   try {
     invocation = await pass.attorney.argue(brief, pass.signal)
@@ -360,8 +378,7 @@ async function judge(
         return assertNever(parse, 'SubmitVerdictDecode')
     }
   }
-  const operation = `${lead.method.toUpperCase()} ${lead.pathTemplate}`
-  const settled = settleTier2Assessment({ operation, packetSha256, outcome })
+  const settled = settleTier2Assessment({ operation, packetSha256, outcome, wireGate })
   const verdict =
     settled.tier === 'judged' && outcome.kind === 'replied'
       ? await spanClaimGated(
