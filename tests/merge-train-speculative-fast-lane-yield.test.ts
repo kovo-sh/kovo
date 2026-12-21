@@ -86,6 +86,7 @@ function rig(
       specGates.push([...req.branches])
       return { ok: true }
     },
+    selectMember: async () => ({ kind: 'unavailable', reason: 'single-member rig' }),
     buildTip: (_repo, onSha, branches) => ({
       tip: `${onSha}+${branches.map(b => b.name).join('+')}`,
       included: branches,
