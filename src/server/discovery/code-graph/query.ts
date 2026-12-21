@@ -376,7 +376,9 @@ const sqlAt =
         code === 'ETIMEDOUT'
           ? `time ceiling ${budgets.timeoutMs} ms`
           : `output ceiling ${budgets.maxOutputBytes} bytes`
-      s.err.push(`kovo-graph sql aborted: query exceeded the ${ceiling}; add LIMIT or narrow the query`)
+      s.err.push(
+        `kovo-graph sql aborted: query exceeded the ${ceiling}; add LIMIT or narrow the query`,
+      )
       return 1
     }
     if (r.error) throw r.error

@@ -15,7 +15,8 @@ interface SqlChildRequest {
 
 function parseRequest(raw: string): SqlChildRequest {
   const v: unknown = JSON.parse(raw)
-  if (typeof v !== 'object' || v === null) throw new Error('kovo-graph sql child: request is not an object')
+  if (typeof v !== 'object' || v === null)
+    throw new Error('kovo-graph sql child: request is not an object')
   const { dbPath, query, json } = v as Record<string, unknown>
   if (typeof dbPath !== 'string' || typeof query !== 'string' || typeof json !== 'boolean')
     throw new Error('kovo-graph sql child: malformed request')

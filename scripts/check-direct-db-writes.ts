@@ -89,8 +89,9 @@ export const BASELINE_RAW_SQL_WRITES: Readonly<Record<string, number>> = Object.
 export const BASELINE_DYNAMIC_SQL_CALLS: Readonly<Record<string, number>> = Object.freeze({
   // Code-graph artifact: `exec(CODE_GRAPH_SCHEMA_SQL / CODE_GRAPH_INDEX_SQL)` DDL constants on its own temp file.
   'src/server/discovery/code-graph/builder.ts': 2,
-  // `kovo-graph sql "<SELECT>"` passthrough on a `{ readOnly: true }` + `PRAGMA query_only=1` handle (writes fail).
-  'src/server/discovery/code-graph/query.ts': 1,
+  // `kovo-graph sql "<SELECT>"` passthrough (moved out of process from `query.ts`) on a `{ readOnly: true }` +
+  // `PRAGMA query_only=1` handle (writes fail), SIGKILLed at the registered time / output ceilings.
+  'src/server/discovery/code-graph/sql-child.ts': 1,
   'src/server/run-snapshot.ts': 4,
   'src/server/storage/storage-maintenance.ts': 2,
 })
