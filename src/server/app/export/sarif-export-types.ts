@@ -1,7 +1,7 @@
 /**
  * SARIF 2.1.0 export input/output shapes, re-exported verbatim by the `sarif-export.ts` facade.
  */
-import type { Finding, OwaspCategory } from '../../../domain.ts'
+import type { Finding, OwaspCategory, SecondaryEndpointAnchor } from '../../../domain.ts'
 import type { OperatorTriageOverlay } from '../../../findings-view.ts'
 import type { CompositeProofReceipt } from '../../composite-receipt.ts'
 import type {
@@ -20,6 +20,9 @@ export interface SarifCodeLocation {
   snippet?: string
   label?: string
 }
+
+/** A result's host-attested secondary endpoint, exported under `properties.kovo.secondaryEndpoints`. */
+export type SarifSecondaryEndpoint = SecondaryEndpointAnchor
 
 export type SarifCompositeReceiptInput =
   | CompositeProofReceipt

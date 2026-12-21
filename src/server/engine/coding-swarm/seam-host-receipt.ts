@@ -20,7 +20,7 @@
  * refused unless every chain hop / control exchange is cited and recorded and the persisted class IS the kernel-verified
  * terminal class.
  */
-import { httpMethods, type HttpMethod } from '../../../domain.ts'
+import { httpMethods, type HttpMethod, type SecondaryEndpointAnchor } from '../../../domain.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
@@ -387,6 +387,27 @@ function compositeIsBound(r: HostConfirmedProofReceipt, cited: ReadonlySet<strin
   )
 }
 
+/**
+ * The planting write of a stored `browser_exec` confirmation: an `executing_page` receipt's cited exchanges are only
+ * the rounds' host-recorded planting writes (a reflected / DOM round cites none), so the latest recorded one (whose
+ * actor the page attribution already carries) is the planting write. Read from the fact log, never a model-claimed URL.
+ */
+function plantingWriteAnchorOf(
+  r: HostConfirmedProofReceipt,
+  recorded: readonly Readonly<HostExchangeFact>[],
+  secrets: readonly NamedSecret[],
+): SecondaryEndpointAnchor | null {
+  const write = r.target.kind === 'executing_page' ? recorded.at(-1) : undefined
+  if (!write) return null
+  return {
+    origin: write.origin,
+    method: write.method.toUpperCase(),
+    endpoint: redact(write.pathAndQuery, secrets),
+    role: 'planting_write',
+    exchangeId: write.exchangeId,
+  }
+}
+
 function persistHostConfirmedReceipt(
   deps: {
     readonly sink: FindingSink
@@ -450,6 +471,7 @@ function persistHostConfirmedReceipt(
   // Host-stamped operation identity (shared decoder): distinct operations on one multiplexed URL never collapse.
   const opId = resolveConfirmedOpId({ endpoint: target.operationKey })
   const chain = r.target.kind === 'chain_composite' ? r.target.chain : null
+  const plantingWrite = plantingWriteAnchorOf(r, recorded, secrets)
   const ref = deps.sink.confirm({
     kind: 'kernel',
     ...(chain ? { composite: chain.grade } : {}),
@@ -472,6 +494,7 @@ function persistHostConfirmedReceipt(
         ...(chain
           ? { composite: { receipt: chain.receipt, verification: chain.verification } }
           : {}),
+        ...(plantingWrite ? { plantingWrite } : {}),
       },
     },
     replaySpec,
@@ -490,6 +513,7 @@ function persistHostConfirmedReceipt(
       verificationTier: 'runtime_confirmed',
       verification: reason,
       exchangeIds,
+      ...(plantingWrite ? { secondaryEndpoints: [plantingWrite] } : {}),
     },
   })
   const calibration: HostReceiptCalibration = {

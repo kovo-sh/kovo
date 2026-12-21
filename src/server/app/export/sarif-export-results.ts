@@ -32,6 +32,7 @@ import type {
   SarifPatchInput,
   SarifReportingDescriptor,
   SarifResult,
+  SarifSecondaryEndpoint,
   SarifSuppression,
 } from './sarif-export-types.ts'
 
@@ -142,11 +143,45 @@ function buildFindingAnchors(
   }
 }
 
+/**
+ * Host-attested secondary endpoints (stored `browser_exec`: the planting write) of a result, secret-redacted; an
+ * anchor whose exchange the export's approved-exchange set excludes is dropped like the result's own `exchangeIds`.
+ */
+function buildSecondaryEndpoints(
+  ctx: SarifResultContext,
+  finding: SarifFindingInput,
+): SarifSecondaryEndpoint[] {
+  return (finding.secondaryEndpoints ?? [])
+    .filter(a => !ctx.approvedExchangeIds || ctx.approvedExchangeIds.has(a.exchangeId))
+    .map(a => ({
+      origin: redact(a.origin, ctx.secrets),
+      method: a.method.toUpperCase(),
+      endpoint: redact(a.endpoint, ctx.secrets),
+      role: a.role,
+      exchangeId: a.exchangeId,
+    }))
+}
+
+/** One `endpoint` logical location per secondary endpoint, named like the primary endpoint's logical location. */
+function secondaryLogicalLocations(
+  secondary: readonly SarifSecondaryEndpoint[],
+): NonNullable<SarifLocation['logicalLocations']> {
+  return secondary.map(a => {
+    const path = a.endpoint.startsWith('/') ? a.endpoint : `/${a.endpoint}`
+    return {
+      name: `${a.origin}${path}`,
+      fullyQualifiedName: `${a.origin}::${a.role}::${a.method} ${path}`,
+      kind: 'endpoint',
+    }
+  })
+}
+
 function buildFindingLocations(
   finding: SarifFindingInput,
   ruleMeta: SarifRuleMeta,
   endpoint: string,
   secrets: readonly NamedSecret[],
+  secondary: readonly SarifSecondaryEndpoint[],
 ): SarifLocation[] {
   const logicalName = `${finding.origin}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`
   const logicalLoc = {
@@ -157,6 +192,7 @@ function buildFindingLocations(
     ),
     kind: 'endpoint',
   }
+  const logicalLocations = [logicalLoc, ...secondaryLogicalLocations(secondary)]
 
   const locations: SarifLocation[] = []
   const codeLocs = finding.codeLocations ?? []
@@ -171,11 +207,11 @@ function buildFindingLocations(
             ...(loc.snippet ? { snippet: { text: redact(loc.snippet, secrets) } } : {}),
           },
         },
-        logicalLocations: [logicalLoc],
+        logicalLocations,
       })
     }
   } else {
-    locations.push({ logicalLocations: [logicalLoc] })
+    locations.push({ logicalLocations })
   }
   return locations
 }
@@ -286,7 +322,8 @@ export function buildFindingSarifResult(
   const ruleIndex = ensureFindingRule(ctx, finding, ruleMeta, level, secScore, isStaticVerified)
 
   const endpoint = finding.endpoint || '/'
-  const locations = buildFindingLocations(finding, ruleMeta, endpoint, secrets)
+  const secondaryEndpoints = buildSecondaryEndpoints(ctx, finding)
+  const locations = buildFindingLocations(finding, ruleMeta, endpoint, secrets, secondaryEndpoints)
 
   const fp =
     finding.fingerprintHash ||
@@ -371,6 +408,7 @@ export function buildFindingSarifResult(
         ...buildFindingAnchors(finding, secrets),
         ...(runtimeProofGap ? { runtimeProofGap } : {}),
         exchangeIds: approvedExchanges,
+        ...(secondaryEndpoints.length > 0 ? { secondaryEndpoints } : {}),
         ...(replaySpecSha256 ? { replaySpecSha256 } : {}),
         ...(matchedComposites.length > 0
           ? {
