@@ -33,7 +33,13 @@ function rerun(git: GitRun) {
     scheduler: () => Promise.reject(new Error('pool scheduler must not be reached')),
     say: () => {},
   })
-  const verdict = run({ repo: '/nonexistent', baseSha: BASE, files: [FILE], scope: { kind: 'any' }, ranOn: h => ran.push(h) })
+  const verdict = run({
+    repo: '/nonexistent',
+    baseSha: BASE,
+    files: [FILE],
+    scope: { kind: 'any' },
+    ranOn: h => ran.push(h),
+  })
   return { verdict, ran }
 }
 
@@ -41,7 +47,13 @@ describe('makeRerunTestsOnBase base probe', () => {
   const faults: Record<string, GitRunResult> = {
     'null status (signal)': { status: null, signal: 'SIGKILL', stdout: '', stderr: '' },
     'null status, no signal': { status: null, signal: null, stdout: '', stderr: '' },
-    'spawn error': { status: null, signal: null, stdout: '', stderr: '', error: new Error('spawn git ENOENT') },
+    'spawn error': {
+      status: null,
+      signal: null,
+      stdout: '',
+      stderr: '',
+      error: new Error('spawn git ENOENT'),
+    },
     'exit 128': { status: 128, signal: null, stdout: '', stderr: 'fatal: not a git repository' },
     'exit 0, short reply': ok(''),
     'exit 0, garbage reply': ok('warning: something odd\n'),
@@ -75,7 +87,11 @@ describe('makeRerunTestsOnBase base probe', () => {
       const v = await verdict
       assert.deepEqual(ran, ['local'])
       assert.ok(calls.some(c => c[0] === 'worktree' && c[1] === 'add' && c.includes(BASE)))
-      assert.equal(v.kind === 'inconclusive' && v.detail.startsWith('worktree add rc=1'), true, JSON.stringify(v))
+      assert.equal(
+        v.kind === 'inconclusive' && v.detail.startsWith('worktree add rc=1'),
+        true,
+        JSON.stringify(v),
+      )
     } finally {
       if (prev === undefined) delete process.env.KOVO_POOL_OFF
       else process.env.KOVO_POOL_OFF = prev
@@ -83,9 +99,13 @@ describe('makeRerunTestsOnBase base probe', () => {
   })
 
   it('the real git probe tells present from absent at a real commit', async () => {
-    const { probeFilesOnBase, spawnGit } = await import('../scripts/lib/merge-batch-base-rerun-io.mts')
+    const { probeFilesOnBase, spawnGit } =
+      await import('../scripts/lib/merge-batch-base-rerun-io.mts')
     const head = spawnGit(process.cwd(), ['rev-parse', 'HEAD'], '').stdout.trim()
-    const v = probeFilesOnBase(spawnGit, process.cwd(), head, ['package.json', 'no/such/file.test.ts'])
+    const v = probeFilesOnBase(spawnGit, process.cwd(), head, [
+      'package.json',
+      'no/such/file.test.ts',
+    ])
     assert.deepEqual(v, { kind: 'conclusive', value: ['package.json'] })
   })
 })

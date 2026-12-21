@@ -52,7 +52,8 @@ export function probeFilesOnBase(
 ): InfraVerdict<readonly string[]> {
   if (!files.length) return conclusive([])
   const bad = files.find(f => f.includes('\n'))
-  if (bad !== undefined) return inconclusive('setup', `base probe: unprobeable path ${JSON.stringify(bad)}`)
+  if (bad !== undefined)
+    return inconclusive('setup', `base probe: unprobeable path ${JSON.stringify(bad)}`)
   const queries = files.map(f => `${baseSha}:${f}`)
   const r = git(repo, ['cat-file', '--batch-check'], `${queries.join('\n')}\n`)
   const exit = spawnSyncExit(r)

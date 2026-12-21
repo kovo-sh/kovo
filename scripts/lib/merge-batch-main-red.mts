@@ -42,12 +42,7 @@ import {
 } from './merge-batch-base-rerun-io.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { stampRedLock } from './main-red-lock-ownership.mts'
-import {
-  type InfraVerdict,
-  assertNever,
-  conclusive,
-  inconclusive,
-} from './merge-infra-verdict.mts'
+import { type InfraVerdict, assertNever, conclusive, inconclusive } from './merge-infra-verdict.mts'
 import { gateFailFile, redLockFields } from './merge-train-red-lock.mts'
 import type { PoolOutcome, SchedulerSpawn } from './post-job-remote-offload.mts'
 import { foldFlakyLedger, readFlakyRows } from './flaky-test-ledger.mts'
@@ -188,7 +183,6 @@ export function scopedRerunCases(
   if (code !== 0 && files.some(f => !named.has(f))) return null
   return reproducedOf(scopedOutput, files)
 }
-
 
 /** Where a base re-run executes: this host's detached worktree, or one pool node when the registry parks `local`. */
 type RerunPlace =
