@@ -5,19 +5,19 @@ import test from 'node:test'
 
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import {
+  captureCustodyManifest,
   createCustodyExchangeRecorder,
   deriveObservedAuthCustodyFacts,
 } from '../src/server/boundary/auth/observed-custody-manifest.ts'
-import {
-  deriveSignInOperation,
-  signInCustodyManifest,
-} from '../src/server/boundary/auth/observed-sign-in-operation.ts'
+import * as signInModule from '../src/server/boundary/auth/observed-sign-in-operation.ts'
 import {
   deriveVaultAuthCustodyFacts,
   mergeAuthCustodyFacts,
 } from '../src/server/boundary/auth/vault-auth-custody-facts.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+
+const { deriveSignInOperation } = signInModule
 
 const SECRET = 'correct-horse-battery-staple'
 const FORM_TOKEN = 'f0rmT0k3n9a8b7c6d5e4f3a2b1c0d9e8'
@@ -111,30 +111,17 @@ async function formTranscript(origin: string, token = FORM_TOKEN): Promise<Captu
   return [page, post, home]
 }
 
-test('HTML form sign-in: value-flow target, secret slot, refreshable form token, cookie carrier, readback', async t => {
+test('HTML form sign-in: value-flow target through a refreshable form token and cookie carrier', async t => {
   const origin = await startApp(t)
   const transcript = await formTranscript(origin)
   assert.equal(transcript[1]!.status, 302)
-  const result = deriveSignInOperation(transcript, SECRET, 'owner')
-  assert.equal(result.kind, 'ok')
-  if (result.kind !== 'ok') return
-  const { op } = result
-  assert.equal(op.persona, 'owner')
-  assert.deepEqual(op.target, { origin, method: 'POST', path: '/session' })
-  assert.equal(op.template, transcript[1])
-  assert.equal(op.readbackTemplate, transcript[2])
-  assert.deepEqual(op.secretSlot, { kind: 'form_field', name: 'pass' })
-  assert.deepEqual(op.carrier, { kind: 'cookie', cookieName: 'sid' })
-  assert.deepEqual(op.refreshables, [
-    {
-      fromExchangeIndex: 0,
-      source: { kind: 'html_form_input', inputName: 'authenticity' },
-      sink: { kind: 'form_field', name: 'authenticity' },
-    },
-  ])
+  assert.deepEqual(deriveSignInOperation(transcript, SECRET), {
+    kind: 'ok',
+    target: { origin, method: 'POST', path: '/session' },
+  })
 })
 
-test('JSON sign-in: secret JSON pointer, bearer carrier minted by the body, readback consumer', async t => {
+test('JSON sign-in: secret in a JSON leaf, bearer minted by the body', async t => {
   const origin = await startApp(t)
   const login = await exchange(`${origin}/api/tokens`, {
     method: 'POST',
@@ -143,25 +130,37 @@ test('JSON sign-in: secret JSON pointer, bearer carrier minted by the body, read
   })
   const me = await exchange(`${origin}/api/me`, { headers: { authorization: `Bearer ${BEARER}` } })
   assert.equal(me.status, 200)
-  const result = deriveSignInOperation([login, me], SECRET, 'owner')
+  assert.deepEqual(deriveSignInOperation([login, me], SECRET), {
+    kind: 'ok',
+    target: { origin, method: 'POST', path: '/api/tokens' },
+  })
+})
+
+// pmr-cd137e3bdd04: a sign-in target is by construction a traced minter, so the capture manifest already carries it;
+// a merge wrapper over `captureCustodyManifest` was an identity function whose refusals gated nothing.
+test('sign-in target is already a capture-manifest refresh tuple; no hollow merge wrapper exists', async t => {
+  const origin = await startApp(t)
+  const transcript = await formTranscript(origin)
+  const result = deriveSignInOperation(transcript, SECRET)
   assert.equal(result.kind, 'ok')
   if (result.kind !== 'ok') return
-  assert.deepEqual(result.op.target, { origin, method: 'POST', path: '/api/tokens' })
-  assert.deepEqual(result.op.secretSlot, { kind: 'json_pointer', pointer: '/credentials/password' })
-  assert.deepEqual(result.op.carrier, { kind: 'authorization', headerName: 'authorization' })
-  assert.equal(result.op.readbackTemplate, me)
-  assert.deepEqual(result.op.refreshables, [])
+  assert.deepEqual(Object.keys(result).sort(), ['kind', 'target'])
+  const manifest = captureCustodyManifest({ exchanges: transcript, truncated: false })
+  assert.ok(
+    manifest.refreshTuples.some(tuple => JSON.stringify(tuple) === JSON.stringify(result.target)),
+  )
+  assert.deepEqual(Object.keys(signInModule).sort(), ['deriveSignInOperation'])
 })
 
 test('fail-closed refusals: no match, ambiguous, unrefreshable', async t => {
   const origin = await startApp(t)
   const transcript = await formTranscript(origin)
   // The secret never rode a request body.
-  assert.deepEqual(deriveSignInOperation(transcript, 'some-other-secret', 'owner'), {
+  assert.deepEqual(deriveSignInOperation(transcript, 'some-other-secret'), {
     kind: 'refused',
     reason: 'no_match',
   })
-  assert.deepEqual(deriveSignInOperation(transcript, '', 'owner'), {
+  assert.deepEqual(deriveSignInOperation(transcript, ''), {
     kind: 'refused',
     reason: 'no_match',
   })
@@ -171,7 +170,7 @@ test('fail-closed refusals: no match, ambiguous, unrefreshable', async t => {
     headers: FORM_CT,
     body: new URLSearchParams({ authenticity: 'stale', user: 'owner', pass: SECRET }).toString(),
   })
-  assert.deepEqual(deriveSignInOperation([transcript[0]!, rejected], SECRET, 'owner'), {
+  assert.deepEqual(deriveSignInOperation([transcript[0]!, rejected], SECRET), {
     kind: 'refused',
     reason: 'no_match',
   })
@@ -186,25 +185,22 @@ test('fail-closed refusals: no match, ambiguous, unrefreshable', async t => {
     }).toString(),
   })
   const home = await exchange(`${origin}/home`, { headers: { cookie: `sid=${SESSION}` } })
-  assert.deepEqual(deriveSignInOperation([transcript[0]!, doubled, home], SECRET, 'owner'), {
+  assert.deepEqual(deriveSignInOperation([transcript[0]!, doubled, home], SECRET), {
     kind: 'refused',
     reason: 'ambiguous',
   })
   // Two exchanges both sign in.
-  assert.deepEqual(
-    deriveSignInOperation([...transcript, ...transcript.slice(1)], SECRET, 'owner'),
-    {
-      kind: 'refused',
-      reason: 'ambiguous',
-    },
-  )
+  assert.deepEqual(deriveSignInOperation([...transcript, ...transcript.slice(1)], SECRET), {
+    kind: 'refused',
+    reason: 'ambiguous',
+  })
   // A per-load credential-shaped field no earlier response handed the browser cannot be re-read.
   const page = transcript[0]!
   const nonced: CapturedExchange = {
     ...transcript[1]!,
     requestBody: `${transcript[1]!.requestBody}&nonce=${NONCE}`,
   }
-  assert.deepEqual(deriveSignInOperation([page, nonced, transcript[2]!], SECRET, 'owner'), {
+  assert.deepEqual(deriveSignInOperation([page, nonced, transcript[2]!], SECRET), {
     kind: 'refused',
     reason: 'unrefreshable',
   })
@@ -231,9 +227,7 @@ test('custody recorder captures the request body the sign-in observer follows', 
 test('browser login custody reaches the run fact log through createHostFactLog custody wiring', async t => {
   const origin = await startApp(t)
   const transcript = await formTranscript(origin)
-  const signIn = deriveSignInOperation(transcript, SECRET, 'owner')
-  const manifest = signInCustodyManifest({ exchanges: transcript, truncated: false }, signIn)
-  assert.equal(signIn.kind, 'ok')
+  const manifest = captureCustodyManifest({ exchanges: transcript, truncated: false })
   assert.ok(!JSON.stringify(manifest).includes(SECRET), 'manifest never persists the secret')
   const persona = {
     id: 'p1',

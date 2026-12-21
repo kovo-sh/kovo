@@ -6,13 +6,12 @@
  * 1. a candidate is an exchange whose request body (urlencoded form field or JSON leaf) carries the vault secret by
  *    exact value equality;
  * 2. it signed in only if its own response minted a credential the app later sent (`traceCredentialProvenance`);
- *    the earliest such consumption (causal host order) fixes the `carrier` and the `readbackTemplate`;
- * 3. every other credential-shaped body slot / header of the sign-in request must trace to an earlier response (a
- *    `<form>` input, `Set-Cookie`, response header, or JSON leaf) so a replay can re-read it; else `unrefreshable`.
+ * 3. every other credential-shaped body slot of the sign-in request must trace to an earlier response (a `<form>`
+ *    input, `Set-Cookie`, response header, or JSON leaf) so a replay could re-read it; else `unrefreshable`.
  *
  * Fail-closed refusals: no candidate signed in (`no_match`), more than one exchange or slot did (`ambiguous`), or a
- * per-load value cannot be re-read (`unrefreshable`). The operation holds the secret-bearing template in memory only;
- * `signInCustodyManifest` persists the sign-in target route, never a value.
+ * per-load value cannot be re-read (`unrefreshable`). The custody manifest needs no merge step: rule 2 makes the
+ * target a traced minter, which `captureCustodyManifest` already records as a refresh tuple.
  */
 import {
   htmlFormScopes,
@@ -22,49 +21,22 @@ import {
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
-import type { ObservedCustodyManifest } from '../custody/vault-types.ts'
 import {
   credentialShape,
   exchangeCredentialMints,
   traceCredentialProvenance,
   type CapturedExchange,
-  type CredentialProvenance,
-  type CredentialSink,
-  type CredentialSource,
 } from './credential-provenance.ts'
-import { captureCustodyManifest } from './observed-custody-manifest.ts'
 
-/** One value slot of a request: an urlencoded form field, a JSON leaf (RFC 6901 pointer), or a request header. */
-export type RequestSlot =
+/** One value slot of a request body: an urlencoded form field or a JSON leaf (RFC 6901 pointer). */
+type RequestSlot =
   | { readonly kind: 'form_field'; readonly name: string }
   | { readonly kind: 'json_pointer'; readonly pointer: string }
-  | { readonly kind: 'header'; readonly headerName: string }
-
-/** Where an earlier response handed the browser a value: a credential mint or a `<form>` input it rendered. */
-export type SignInValueSource =
-  | CredentialSource
-  | { readonly kind: 'html_form_input'; readonly inputName: string }
-
-export interface RefreshableRequestSlot {
-  readonly fromExchangeIndex: number
-  readonly source: SignInValueSource
-  readonly sink: RequestSlot
-}
-
-export interface ObservedSignInOperation {
-  readonly persona: string
-  readonly target: AuthCustodyRoute
-  readonly template: CapturedExchange
-  readonly readbackTemplate: CapturedExchange
-  readonly secretSlot: RequestSlot
-  readonly refreshables: readonly RefreshableRequestSlot[]
-  readonly carrier: CredentialSink
-}
 
 export type SignInRefusal = 'no_match' | 'ambiguous' | 'unrefreshable'
 
 export type SignInOperationResult =
-  | { readonly kind: 'ok'; readonly op: ObservedSignInOperation }
+  | { readonly kind: 'ok'; readonly target: AuthCustodyRoute }
   | { readonly kind: 'refused'; readonly reason: SignInRefusal }
 
 const escapePointerToken = (token: string): string =>
@@ -111,28 +83,30 @@ function isHtmlResponse(exchange: CapturedExchange): boolean {
   return hasMediaType(value === undefined ? {} : { 'content-type': value }, 'text/html')
 }
 
-/** The most recent earlier response that handed the browser `value`, or `null`. */
-function earlierSource(
+/** Some earlier response handed the browser `value` (a credential mint or a rendered `<form>` input). */
+function hasEarlierSource(
   transcript: readonly CapturedExchange[],
   beforeIndex: number,
   value: string,
-): { readonly fromExchangeIndex: number; readonly source: SignInValueSource } | null {
+): boolean {
   for (let i = beforeIndex - 1; i >= 0; i--) {
     const exchange = transcript[i]!
-    const mint = exchangeCredentialMints(exchange).mints.find(m => m.value === value)
-    if (mint) return { fromExchangeIndex: i, source: mint.source }
+    if (exchangeCredentialMints(exchange).mints.some(m => m.value === value)) return true
     if (!exchange.responseBody || !isHtmlResponse(exchange)) continue
     for (const scope of htmlFormScopes(exchange.responseBody)) {
       for (const token of scope.contents) {
         if (token.name !== 'input') continue
-        const inputName = htmlAttributeOf(token, 'name')
         const raw = htmlAttributeOf(token, 'value')
-        if (inputName && raw !== undefined && decodeHtmlWireCharRefs(raw) === value)
-          return { fromExchangeIndex: i, source: { kind: 'html_form_input', inputName } }
+        if (
+          htmlAttributeOf(token, 'name') &&
+          raw !== undefined &&
+          decodeHtmlWireCharRefs(raw) === value
+        )
+          return true
       }
     }
   }
-  return null
+  return false
 }
 
 function routeOf(exchange: CapturedExchange): AuthCustodyRoute | null {
@@ -143,24 +117,21 @@ function routeOf(exchange: CapturedExchange): AuthCustodyRoute | null {
   return { origin, method: (exchange.method || 'GET').toUpperCase(), path: url.pathname }
 }
 
-/** Derive the persona's sign-in operation from one login capture by following `vaultSecret` (see module doc). */
+/** Derive the sign-in target from one login capture by following `vaultSecret` (see module doc). */
 export function deriveSignInOperation(
   transcript: readonly CapturedExchange[],
   vaultSecret: string,
-  persona: string,
 ): SignInOperationResult {
   if (!vaultSecret) return { kind: 'refused', reason: 'no_match' }
   const trace = traceCredentialProvenance(transcript)
-  const signIns: Array<{ index: number; slots: RequestSlot[]; carrier: CredentialProvenance }> = []
+  const signIns: Array<{ index: number; slots: RequestSlot[] }> = []
   transcript.forEach((exchange, index) => {
     const slots = bodySlots(exchange)
       .filter(([, value]) => value === vaultSecret)
       .map(([slot]) => slot)
     if (slots.length === 0) return
-    const minted = trace.links
-      .filter(link => link.minter.exchangeIndex === index)
-      .sort((a, b) => a.consumer.exchangeIndex - b.consumer.exchangeIndex)
-    if (minted[0]) signIns.push({ index, slots, carrier: minted[0] })
+    if (trace.links.some(link => link.minter.exchangeIndex === index))
+      signIns.push({ index, slots })
   })
   if (signIns.length === 0) return { kind: 'refused', reason: 'no_match' }
   const [signIn] = signIns
@@ -169,50 +140,10 @@ export function deriveSignInOperation(
   const template = transcript[signIn.index]!
   const target = routeOf(template)
   if (!target) return { kind: 'refused', reason: 'no_match' }
-  const refreshables: RefreshableRequestSlot[] = []
-  for (const [sink, value] of bodySlots(template)) {
+  for (const [, value] of bodySlots(template)) {
     if (value === vaultSecret || credentialShape(value) === null) continue
-    const from = earlierSource(transcript, signIn.index, value)
-    if (!from) return { kind: 'refused', reason: 'unrefreshable' }
-    refreshables.push({ ...from, sink })
+    if (!hasEarlierSource(transcript, signIn.index, value))
+      return { kind: 'refused', reason: 'unrefreshable' }
   }
-  for (const link of trace.links) {
-    if (link.consumer.exchangeIndex !== signIn.index || link.sink.kind === 'cookie') continue
-    refreshables.push({
-      fromExchangeIndex: link.minter.exchangeIndex,
-      source: link.source,
-      sink: { kind: 'header', headerName: link.sink.headerName },
-    })
-  }
-  return {
-    kind: 'ok',
-    op: {
-      persona,
-      target,
-      template,
-      readbackTemplate: transcript[signIn.carrier.consumer.exchangeIndex]!,
-      secretSlot: signIn.slots[0]!,
-      refreshables,
-      carrier: signIn.carrier.sink,
-    },
-  }
-}
-
-/**
- * The custody manifest of a host-driven credential login: the capture's traced minters plus the value-flow sign-in
- * target (the exchange that carried the vault secret into a consumed credential). A refused derivation adds nothing.
- */
-export function signInCustodyManifest(
-  capture: { readonly exchanges: readonly CapturedExchange[]; readonly truncated: boolean },
-  signIn: SignInOperationResult,
-): ObservedCustodyManifest {
-  const manifest = captureCustodyManifest(capture)
-  if (signIn.kind !== 'ok') return manifest
-  const { origin, method, path } = signIn.op.target
-  const known = manifest.refreshTuples.some(
-    t => t.origin === origin && t.method === method && t.path === path,
-  )
-  return known
-    ? manifest
-    : { ...manifest, refreshTuples: [...manifest.refreshTuples, { origin, method, path }] }
+  return { kind: 'ok', target }
 }
