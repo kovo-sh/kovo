@@ -87,6 +87,7 @@ import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
 import { openWorkerExecSession, parseSessionMarker, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
+import { QUEUE_WAIT_TIMEOUT_REASON, ledgerNodeWaitFailures, recordDispatchParkFailure } from './lib/kovo-dispatch-queue-timeout-ledger.mts'
 import { checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
 import { fileInLease } from './lib/kovo-dispatch-greening.mjs'
 import { retryLeaseWiden } from './lib/kovo-dispatch-lease-widen.mts'
@@ -2235,6 +2236,11 @@ export async function runKovoDispatch(argv, deps = {}) {
   const park = (signal) => awaitDispatchQueue(opts, queueCtx, signal) // --after-branch / --wait-leases ($0 park)
   const failedExit = QUEUE_WAIT_TIMEOUT_EXIT_CODE
   const queued = opts.dryRun ? 0 : await failFastDispatchQueue(opts.afterBranches ?? [], { ...producers, failedExit }, park)
+  // QUEUE_WAIT_TIMEOUT: a failed park / node wait never spawns a worker; its ledger row surfaces in --status silent_failures
+  const recordQueueWait = (streams, message) =>
+    rejected(QUEUE_WAIT_TIMEOUT_REASON, { jobs: opts.jobs.filter((j) => streams.includes(j.stream)), message })
+  const jobStreams = opts.jobs.map((j) => j.stream)
+  if (queued === QUEUE_WAIT_TIMEOUT_EXIT_CODE) recordDispatchParkFailure(jobStreams, opts.afterBranches ?? [], queued, recordQueueWait)
   if (queued !== 0) return queued
   // The single-job plan was cut before the park: its baseSha is the pre-landing HEAD (DAG nodes plan after it).
   const queueGated = Boolean(opts.afterBranches?.length) || opts.waitLeases === true
@@ -2248,6 +2254,7 @@ export async function runKovoDispatch(argv, deps = {}) {
     const host = { planFor, executePlan: executor, poolOk, env, stdout, stderr, cmdSpawn: deps.cmdSpawn }
     host.queueWait = failFastQueueWaiter(nodeQueueWaiter(opts, queueCtx), producers) // per-node "afterBranches"
     host.exclusiveWait = nodeExclusiveWaiter(opts, queueCtx) // per-node "exclusive" claim (released at terminal state)
+    ledgerNodeWaitFailures(host, opts.dag, recordQueueWait)
     if (opts.jobs.length > 1) host.onPlan = (p) => logDispatchStart(p, say)
     dagDeps.labelsLogged = opts.jobs.length > 1 // per-node start lines skip the title/why already printed
     for (const k of ['signalTarget', 'redLockFile', 'redLockPollMs', 'sleep', 'now', 'exists', 'leaseTouchedFiles']) if (deps[k] !== undefined) host[k] = deps[k]
