@@ -173,6 +173,21 @@ describe('QA-365D135ED: missing / unobserved reject codes never map to refuted',
     }
   })
 
+  it('DJ-SDR G1: an unobserved R-unique leak-leaf walk is premise_gap; only the observed absence refutes', () => {
+    const pin = JSON.parse(
+      readFileSync(
+        join(ROOT, 'tests/parity/pin-signatures/r305-dj-sdr-g1-unobserved-leak-leaf-fp.json'),
+        'utf8',
+      ),
+    ) as { signature: string }
+    assert.equal(pin.signature, 'intra_tenant_rbac_bfla/visibility_leak_leaf_unobserved')
+    const refutedKeys = new Set(refutedCodes().map(c => c.code))
+    assert.ok(!refutedKeys.has('visibility_leak_leaf_unobserved'))
+    assert.equal(classifyKernelRejectCode('visibility_leak_leaf_unobserved'), 'premise_gap')
+    assert.equal(isKernelRefutation('visibility_leak_leaf_unobserved'), false)
+    assert.equal(classifyKernelRejectCode('visibility_no_r_unique_leak_leaf'), 'refuted')
+  })
+
   it('n11: the unrecorded privileged-control role still rejects under missing_principal_role', () => {
     const pin = JSON.parse(
       readFileSync(
