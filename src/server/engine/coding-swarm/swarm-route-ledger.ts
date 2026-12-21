@@ -22,8 +22,8 @@
  * (`route_ledger.status_split_role_partitioned`): same-role / cross-tenant splits, anonymous 2xx and unproved 2xx
  * writes keep the board.
  */
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
-import { join, posix } from 'node:path'
+import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
+import { join } from 'node:path'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
@@ -32,7 +32,6 @@ import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-f
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
-import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
@@ -42,7 +41,7 @@ import { methodClassFamilyOf, observedReadOnlyIdRoutesOf } from './route-write-s
 import { unsentWriteSiblingsOf, type ObservedReadOnlyIdRouteGap } from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
-import { servedSpecRoutesOf } from './served-openapi-ops.ts'
+import { servedSpecOpsOf, type ServedSpecFold, type ServedSpecScan } from './served-openapi-ops.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
 
@@ -144,15 +143,6 @@ export interface RouteLedgerRoundFold {
   readonly wireIndexFile: string | null
 }
 
-/** One explore round's archived exchanges to scan for served OpenAPI / Swagger documents (`foldServedSpecs`). */
-export interface ServedSpecFold {
-  readonly exchanges: readonly ProveExploreExchange[]
-  /** Host directory the round's exchange bodies are archived in (`<scratchDir>/exchanges`). */
-  readonly exchangesDir: string
-  /** Host directory of the run-shared plane (`/kovo-shared`): its `openapi-routes.jsonl` always grows. */
-  readonly plane: string
-}
-
 export type RouteLedgerFactKind = 'status_split' | 'multi_persona_write'
 
 /** One cross-round differential on one exact `(method, pathTemplate)`; `sightings` in first-seen order. */
@@ -222,8 +212,8 @@ export class SwarmRouteLedger {
   private readonly discovered = new Set<string>()
   /** Shape keys (`routeShapeKeyOf`) of the seeded repo declared-spec routes: the only possibly mount-stripped ones. */
   private readonly declaredShapes = new Set<string>()
-  /** Body digests of the served OpenAPI / Swagger documents already folded (one read per distinct document). */
-  private readonly servedSpecDigests = new Set<string>()
+  /** Served OpenAPI / Swagger scan state: folded document digests + in-scope wire origins (`servedSpecOpsOf`). */
+  private readonly servedSpecs: ServedSpecScan
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
   private wireIndexOffset = 0
   private readonly target: string
@@ -234,6 +224,8 @@ export class SwarmRouteLedger {
 
   constructor(o: SwarmRouteLedgerOptions) {
     this.target = o.target
+    const wireOrigins = new Set([new URL(o.target).origin])
+    this.servedSpecs = { target: o.target, wireOrigins, digests: new Set(), counter: o.counter }
     this.counter = o.counter
     this.authenticated = new Set(o.personas.filter(p => p.authenticated).map(p => p.id))
     this.roster = new Map(o.personas.map(p => [p.id, p]))
@@ -330,35 +322,11 @@ export class SwarmRouteLedger {
    */
   foldServedSpecs(f: ServedSpecFold): void {
     const rows: OpenapiRouteRow[] = []
-    for (const ex of f.exchanges) {
-      if (statusBucketOf(ex.status) !== '2xx') continue
-      if (this.servedSpecDigests.has(ex.bodyDigest)) continue
-      if (ex.archive === undefined || ex.archive.bodyTruncated) {
-        this.counter(
-          `route_ledger.served_body_${ex.archive === undefined ? 'unarchived' : 'truncated'}`,
-        )
-        continue
-      }
-      let body: string
-      try {
-        body = readFileSync(join(f.exchangesDir, posix.basename(ex.archive.artifact)), 'utf8')
-      } catch {
-        this.counter('route_ledger.served_body_read_error')
-        continue
-      }
-      const spec = servedSpecRoutesOf(body, ex.archive.artifact, this.target)
-      for (const t of spec.truncated)
-        this.counter(`route_ledger.served_spec_truncated.${t.budget}`, t.dropped)
-      if (spec.parseFailures > 0)
-        this.counter('route_ledger.served_spec_parse_failures', spec.parseFailures)
-      if (spec.rows.length === 0) continue
-      this.servedSpecDigests.add(ex.bodyDigest)
-      this.counter('route_ledger.served_spec_documents')
-      for (const { op, row } of spec.rows) {
-        if (this.discovered.has(op)) continue
-        this.discovered.add(op)
-        rows.push(row)
-      }
+    for (const { op, row } of servedSpecOpsOf(f, this.servedSpecs)) {
+      // A served op is a live mounted spelling, never a map shape: it drives the declared-mount projection.
+      if (this.discovered.has(op)) continue
+      this.discovered.add(op)
+      rows.push(row)
     }
     if (rows.length === 0) return
     this.counter('route_ledger.served_spec_ops', rows.length)

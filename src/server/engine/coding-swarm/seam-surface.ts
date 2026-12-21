@@ -30,6 +30,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { KovoScanRuntime, RuntimeSurfaceSnapshot } from '../../core/ports/kovo-scan-runtime.ts'
 import {
+  appendLineShared,
   mkdirShared,
   SHARED_FILE_MODE,
   writeFileAtomic,
@@ -170,6 +171,8 @@ export interface SeamSurfaceDeps {
   readonly externalReport: ExternalReportIntake | null
   /** The run's lab seed manifest (host-side shape; absent / `null` = the run was not lab-seeded). */
   readonly seedManifest?: SeedManifest | null
+  /** Phase-0 runtime-spec discovery's persisted `openapi` operations (`phase0OpenapiRowsOf`; `[]` = none found). */
+  readonly runtimeSpecRows: readonly OpenapiRouteRow[]
 }
 
 export interface SeamSurfaceBinding {
@@ -227,8 +230,9 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
         publishSeedManifest(sharedDir, deps.seedManifest)
         deps.bump('seam.shared_plane.seed_manifest_published')
       }
+      if (topology !== null) writeSurfaceTopologyDocs(topology, sharedDir, row => row)
+      seedRuntimeSpecRows(sharedDir, deps.runtimeSpecRows, deps.bump) // black- and white-box, before turn 1
       if (topology === null || index === null) return
-      writeSurfaceTopologyDocs(topology, sharedDir, row => row)
       writeStage1StructuralIndex(index, sharedDir)
       deps.bump('surface.mounted')
       if (deps.repoRoot === null) return
@@ -242,6 +246,29 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
       await Promise.all([...builds])
     },
   }
+}
+
+/**
+ * Append the Phase-0 runtime-spec rows whose `opKey` the plane's `openapi-routes.jsonl` does not hold yet (the repo
+ * walk's rows win), so the Root's turn 1 and `seedDeclaredRoutes` already see the live-served operations.
+ */
+function seedRuntimeSpecRows(
+  sharedDir: string,
+  rows: readonly OpenapiRouteRow[],
+  bump: (name: string, delta?: number) => void,
+): void {
+  if (rows.length === 0) return
+  const held = new Set(planeOpenapiRoutesOf(sharedDir).map(r => r.opKey))
+  const fresh: OpenapiRouteRow[] = []
+  for (const r of rows) {
+    if (held.has(r.opKey)) continue
+    held.add(r.opKey)
+    fresh.push(r)
+  }
+  bump('surface.openapi_routes.runtime_spec_rows', fresh.length)
+  if (fresh.length === 0) return
+  mkdirShared(sharedDir)
+  appendLineShared(join(sharedDir, OPENAPI_ROUTES_DOC), fresh.map(r => JSON.stringify(r)).join('\n'))
 }
 
 type CodeGraphStageWait = 'settled' | 'timeout' | 'aborted'

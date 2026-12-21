@@ -82,6 +82,23 @@ describe('servedSpecRoutesOf (one declared-spec codec)', () => {
     assert.equal(r!.row.pathTemplate, 'http://127.0.0.2:8080/api/items/:id')
   })
 
+  it('rebinds an out-of-scope server origin to the target, keeping its mounted pathname', () => {
+    const doc = { ...SPEC, servers: [{ url: 'https://placeholder.invalid/app-context/api' }] }
+    const served = servedSpecRoutesOf(JSON.stringify(doc), ARTIFACT, TARGET, new Set([TARGET]))
+    assert.equal(served.rebound, true)
+    assert.equal(served.rows[0]!.op, 'PATCH /app-context/api/items/:id')
+    assert.equal(served.rows[0]!.row.pathTemplate, '/app-context/api/items/:id')
+    assert.equal(served.rows[0]!.row.opKey, 'http:PATCH /app-context/api/items/:id')
+  })
+
+  it('keeps an in-scope cross-origin server origin when allowedOrigins names it', () => {
+    const doc = { ...SPEC, servers: [{ url: 'http://127.0.0.2:8080/api' }] }
+    const scope = new Set([TARGET, 'http://127.0.0.2:8080'])
+    const served = servedSpecRoutesOf(JSON.stringify(doc), ARTIFACT, TARGET, scope)
+    assert.equal(served.rebound, false)
+    assert.equal(served.rows[0]!.op, 'PATCH http://127.0.0.2:8080/api/items/:id')
+  })
+
   it('a body over the registered per-file ceiling is a truncation row, never parsed', () => {
     const pad = ' '.repeat(DECLARED_SPEC_MAX_FILE_BYTES)
     const served = servedSpecRoutesOf(`${JSON.stringify(SPEC)}${pad}`, ARTIFACT, TARGET)
