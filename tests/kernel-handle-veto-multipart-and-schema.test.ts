@@ -1,9 +1,9 @@
 /**
  * COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: the `victimIssuedHandle` issuer plane drops RFC 7578 file-part bytes (a shared
- * fixture upload) and binary file-media response bodies, and the key plane drops body keys principal_b itself sent in a write
- * (an export column header is schema). Every real share token — a JSON-issued value, a non-file multipart text part, a token
- * redeemed inside an uploaded file, and a key principal_b never sent — still vetoes `intervening_share_or_grant`. Rung-1 (<5s,
- * zero LLM) through the real `evaluateTenancyCanary` entry point (principal_b = `owner_b`, principal_a = `member_a`).
+ * fixture upload) and byte-exact file-media re-downloads of bytes principal_b sent earlier (QA c60-42b6b6753b), and the key
+ * plane drops body keys principal_b itself sent in a write (an export column header is schema). Every real share token — a
+ * JSON-issued value, a non-file multipart text part, a token redeemed inside an uploaded file, and a key principal_b never
+ * sent — still vetoes `intervening_share_or_grant`. Rung-1 (<5s, zero LLM) through the real `evaluateTenancyCanary` entry point (principal_b = `owner_b`, principal_a = `member_a`).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -162,16 +162,18 @@ describe('handle veto: shared file bytes and principal_b schema keys are not iss
     confirms('two file parts', [ownerUpload(2, two), mpHop(3, two)])
   })
 
-  it('a principal_b download served as a binary file media type is stored file bytes', () => {
+  it('a principal_b re-download of file bytes it uploaded earlier is stored file bytes', () => {
+    // QA c60-42b6b6753b: only a byte-exact echo of earlier principal_b-sent bytes is skipped (a server-made file is scanned).
     for (const ct of ['application/pdf', 'image/png']) {
-      const dl = ex('owner_dl', 2, 'owner_b', {
+      const dl = ex('owner_dl', 3, 'owner_b', {
         path: `${DOC_PATH}/attachments/att_1`,
         responseHeaders: { 'content-type': ct },
         responseBody: PDF,
       })
       confirms(`download as ${ct}`, [
+        ownerUpload(2, multipart([{ name: 'file', file: 'report.pdf', body: PDF }])),
         dl,
-        mpHop(3, multipart([{ name: 'f', file: 'a.pdf', body: PDF }])),
+        mpHop(4, multipart([{ name: 'f', file: 'a.pdf', body: PDF }])),
       ])
     }
   })

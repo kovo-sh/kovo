@@ -160,11 +160,11 @@ describe('C60 handle veto: bodies come only from the sealed view', () => {
     confirms('complete json', verdict([feed(bytes(line)), join(3, CODE)]))
   })
 
-  it('a stored-file download is read only when tokenized: a cut PDF issues nothing', () => {
+  it('a cut stored-file download is blind: its unseen tail may mint any handle (QA c60-42b6b6753b)', () => {
     const pdf = roster(2, '%PDF-1.7 cut', 4096, {
       responseHeaders: { 'content-type': 'application/pdf', 'content-length': '4096' },
     })
-    confirms('cut pdf', verdict([pdf, join(3, CODE)]))
+    vetoes('cut pdf', verdict([pdf, join(3, CODE)]))
   })
 })
 
