@@ -93,6 +93,7 @@ function rejectedView(fact: RoundRejectFacts, reasonCode: string): ProveTextView
       persona: 'alice',
       method: 'GET',
       path: `/api/items/${i + 1}`,
+      wireRoute: `/api/items/${i + 1}`,
       status: 200,
     })),
     savedSeq: 3,
