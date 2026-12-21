@@ -131,7 +131,10 @@ describe('G5a fix 2: a small integer key binds the deepest key slot of a sub-vie
       target: { s2: marked, s3: marked },
     })
     assertConfirmed(write('/v1/widgets/1/settings'))
-    assert.equal(reasonOf(settle(write('/v1/widgets/1/rev/2'))), 'db_row_diff_small_int_slot_unbound')
+    assert.equal(
+      reasonOf(settle(write('/v1/widgets/1/rev/2'))),
+      'db_row_diff_small_int_slot_unbound',
+    )
   })
 
   test('clean twin: the key is a parent of a deeper numeric segment, or rides two slots', () => {
@@ -143,13 +146,25 @@ describe('G5a fix 2: a small integer key binds the deepest key slot of a sub-vie
   })
 
   test('clean twin: a public sub-view the anon or a third tenant is served', () => {
-    const served = (who: typeof PEER | null): BracketScenario['timeline'] => p => [
-      snap('sPre'),
-      ex('anon', who === null ? wire(null, 'GET', p.pathAndQuery!, 200, { id: 1 }) : deniedReplay(null, p, 401)),
-      ex('outsider', who === null ? deniedReplay(PEER, p, 403) : wire(who, 'GET', p.pathAndQuery!, 200, { id: 1 })),
-      ex('probe', p),
-      snap('sPost'),
-    ]
+    const served =
+      (who: typeof PEER | null): BracketScenario['timeline'] =>
+      p => [
+        snap('sPre'),
+        ex(
+          'anon',
+          who === null
+            ? wire(null, 'GET', p.pathAndQuery!, 200, { id: 1 })
+            : deniedReplay(null, p, 401),
+        ),
+        ex(
+          'outsider',
+          who === null
+            ? deniedReplay(PEER, p, 403)
+            : wire(who, 'GET', p.pathAndQuery!, 200, { id: 1 }),
+        ),
+        ex('probe', p),
+        snap('sPost'),
+      ]
     assert.equal(
       reasonOf(settle(note('/groups/6/notes/1/edit', { timeline: served(null) }))),
       'db_row_diff_anon_not_denied',
@@ -169,9 +184,22 @@ describe('G5a fix 2: a small integer key binds the deepest key slot of a sub-vie
         attestedAuthHeaders: [],
         body: null,
       })
-    const yes = ['/notes/1', '/notes/1/view', '/notes/1/history', '/people/1/household/edit', '/x/1/a_b-c']
+    const yes = [
+      '/notes/1',
+      '/notes/1/view',
+      '/notes/1/history',
+      '/people/1/household/edit',
+      '/x/1/a_b-c',
+    ]
     for (const t of yes) assert.equal(isDeepestSmallIntPathSlot(at(t), '1'), true, t)
-    const no = ['/orgs/1/items/2', '/notes/1/v2', '/notes/1/-edit', '/notes/1/_x', '/notes?id=1', '/notes/7']
+    const no = [
+      '/orgs/1/items/2',
+      '/notes/1/v2',
+      '/notes/1/-edit',
+      '/notes/1/_x',
+      '/notes?id=1',
+      '/notes/7',
+    ]
     for (const t of no) assert.equal(isDeepestSmallIntPathSlot(at(t), '1'), false, t)
   })
 })
