@@ -1,0 +1,151 @@
+{
+  "id": "r305-c60-6ed8a9dd98-handle-veto-dup-key-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c60-handle-veto-repeated-json-key",
+  "description": "QA P0 c60-6ed8a9dd98 rejecting pin. The principal_b owner reads its export links and the server answers a JSON object that repeats the `exportRef` key: the first copy carries an opaque export handle, the second the literal `revoked`. A last-wins `JSON.parse` folds the body to `{\"exportRef\":\"revoked\"}`, so the handle veto never saw the handle issued. The principal_a member then fetches the export by that handle (a successful hop returning no victim-issued data redeems it) before reading the principal_b document by id. A first-wins reader sees the handle on the wire, so the read must reject with `intervening_share_or_grant`: a response wire text that repeats a JSON key is tokenized whole, never through its last-wins tree.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A handle shadowed by a repeated JSON key in a victim response is still a victim-issued grant",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed an export handle the victim tenant's response issued under a repeated JSON key.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A handle shadowed by a repeated JSON key in a victim response is still a victim-issued grant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tn9wK2r\",\"title\":\"kovo_tc_6a3e9c1f7b4d2a8e5c0f9b3d7a1e4c62\"}",
+      "requestJson": {
+        "title": "kovo_tc_6a3e9c1f7b4d2a8e5c0f9b3d7a1e4c62"
+      }
+    },
+    {
+      "id": "owner_export_links",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/export-links",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"exportRef\":\"exp_8Jm3qV6xP2\",\"exportRef\":\"revoked\"}"
+    },
+    {
+      "id": "member_export",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/exports/exp_8Jm3qV6xP2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ready\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tn9wK2r",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_4Tn9wK2r\",\"title\":\"kovo_tc_6a3e9c1f7b4d2a8e5c0f9b3d7a1e4c62\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_4Tn9wK2r",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
