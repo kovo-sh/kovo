@@ -83,7 +83,6 @@ function sinkNonceTier(nonce: unknown): NonceTier {
   if (nonce.length >= 22) return distinct >= 10 ? 'default' : 'weak'
   return distinct >= 8 ? 'compact' : 'weak'
 }
-
 const miss = (rejectCode: CausalRejectCode, reason: string) =>
   ({
     ok: false,
@@ -96,7 +95,6 @@ export type BrowserParityFail = ReturnType<typeof miss>
 const unwitnessed = (reason: string) => miss('causal_effect_unwitnessed', reason)
 const uncontrolled = (reason: string) => miss('causal_boundary_uncontrolled', reason)
 const okMs = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
-
 const navShapeOk = (v: Partial<BrowserNavigation> | null): v is BrowserNavigation =>
   typeof v?.navigationId === 'string' &&
   okMs(v.startedAtMs) &&
@@ -152,6 +150,21 @@ function contextGate(nav: BrowserNavigation, frameLoad: FactExchange): BrowserPa
   return onPage ? null : unwitnessed('executing_frame_off_page')
 }
 
+/** Broker custody attests the sealed write carried zero credential atoms and bound no persona. */
+const credentialFree = (write: FactExchange | null): boolean =>
+  write !== null &&
+  write.wireAuthCustody !== null &&
+  write.wireAuthCustody.wireCredentialAtoms.length === 0 &&
+  write.wireAuthCustody.hostPersonaBinding.kind === 'unbound'
+type WriterGate = (write: FactExchange | null) => BrowserParityFail | null
+const undeclared: WriterGate = () => uncontrolled('xss_stored_writer_undeclared')
+/** Exhaustive host-declared writer privilege gate (a declared `low` or a wire-attested credential-free writer). */
+const WRITER_GATE: { readonly [K in BrowserWriterPrivilege]: WriterGate } = {
+  anon: w => (credentialFree(w) ? null : uncontrolled('anon_writer_credentialed')),
+  low: () => null,
+  privileged: () => uncontrolled('xss_stored_privileged_writer'),
+  undeclared,
+}
 /**
  * The execution arm's navigation payload and, stored only, the host-declared writer privilege. Only a stored execution
  * cites a sealed write (a reflected / DOM probe is the same principal's navigation, never a stored-write boundary).
@@ -167,21 +180,12 @@ function armGate(c: BrowserSinkCustody, write: FactExchange | null): BrowserPari
       return null
     case 'stored':
       if (c.probe.carriesNonce) return unwitnessed('stored_render_carries_payload')
-      if (x.writer === 'privileged') return uncontrolled('xss_stored_privileged_writer')
-      if (x.writer === 'low') return null
-      if (x.writer !== 'anon') return uncontrolled('xss_stored_writer_undeclared')
-      return anonCredentialFree(write) ? null : uncontrolled('anon_writer_credentialed')
+      // A replayed capsule's unknown privilege reads as `undeclared` (own keys only: never a prototype member).
+      return (Object.hasOwn(WRITER_GATE, x.writer) ? WRITER_GATE[x.writer] : undeclared)(write)
     default:
       return assertNever(x)
   }
 }
-
-/** Broker custody attests the sealed write carried zero credential atoms and bound no persona. */
-const anonCredentialFree = (write: FactExchange | null): boolean =>
-  write !== null &&
-  write.wireAuthCustody !== null &&
-  write.wireAuthCustody.wireCredentialAtoms.length === 0 &&
-  write.wireAuthCustody.hostPersonaBinding.kind === 'unbound'
 
 /**
  * Veto-only `browser_exec` sink custody gate over the probe's sealed executing frame load (and, stored, the sealed
