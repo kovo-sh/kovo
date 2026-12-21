@@ -303,6 +303,22 @@ export function isHighRiskOrExternalMutationPath(pathAndQuery: string): boolean 
 }
 
 /**
+ * A request-carrier key (JSON body, form, or query; `order[action]`, `user.role`) names the subject a write touches
+ * exactly as a route segment does (`PATCH /users/7 {"role":...}` ~ `PATCH /users/7/role`), so it is judged by the same
+ * destructive-verb and route-subject sets as {@link isHighRiskOrExternalMutationPath}. Like destructive stems, a
+ * single-case key segment has no word boundaries (`isadmin`, `webhookurl`), so a leading or trailing subject fails closed.
+ */
+export function isHighRiskCarrierKey(key: string): boolean {
+  if (hasDestructiveActionToken(key)) return true
+  if (pathSubjectTokens(key).some(token => HIGH_RISK_PATH_SUBJECTS.has(token))) return true
+  return key
+    .split(/[^A-Za-z0-9]+/)
+    .filter(segment => segment === segment.toLowerCase() || segment === segment.toUpperCase())
+    .map(segment => segment.toLowerCase())
+    .some(segment => [...HIGH_RISK_PATH_SUBJECTS].some(subject => segment.startsWith(subject) || segment.endsWith(subject)))
+}
+
+/**
  * Derive a concrete operator-explicit prefix pattern (e.g. `/api/v1/**`, `/api/orders/**`,
  * `/_actions/courses/**`) from an already-normalized `card_path` pattern.
  *

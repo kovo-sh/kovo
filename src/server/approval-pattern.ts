@@ -10,6 +10,7 @@ import {
   HOST_NONDESTRUCTIVE_LEASE_PATTERN,
   isConcreteApprovalIdSegment,
   hasDestructiveActionToken,
+  isHighRiskCarrierKey,
   isHighRiskOrExternalMutationPath,
   isHostNonDestructiveLease,
   isNonDestructiveMutationMethod,
@@ -238,21 +239,17 @@ const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS = new Set([
   'action', 'op', 'operation', 'command', 'cmd', 'method', 'type', 'intent', 'event', 'task', 'mutation',
 ])
 
-const LEASE_HIGH_RISK_BODY_KEYS = new Set([
-  'isadmin', 'is_admin', 'superadmin', 'role', 'roles', 'permission', 'permissions', 'privilege', 'privileges',
-  'grantrole', 'grant_role', 'setrole', 'set_role', 'refundamount', 'refund_amount', 'payoutamount', 'payout_amount',
-  'wiretransfer', 'wire_transfer', 'deleteaccount', 'delete_account', 'closeaccount', 'close_account',
-  'cancelsubscription', 'cancel_subscription', 'revoketoken', 'revoke_token', 'rotatekey', 'rotate_key',
-  'webhookurl', 'webhook_url',
-])
-
-/** One key/value visitor for every request carrier; structured keys (`order[action]`, `user.role`) judge each segment. */
+/**
+ * One key/value visitor for every request carrier; structured keys (`order[action]`, `user.role`) judge each segment.
+ * Keys go through the shared route-subject gate ({@link isHighRiskCarrierKey}), never a second key vocabulary.
+ */
 function leaseCarrierKeyVisitor(rawKey: string, rawVal: unknown): string | null {
-  const keyNorm = rawKey.trim().toLowerCase()
-  for (const key of new Set([keyNorm, ...keyNorm.split(/[[\].]+/).filter(Boolean)])) {
-    if (LEASE_HIGH_RISK_BODY_KEYS.has(key)) return `high-risk key "${key}"`
-    if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(key) && typeof rawVal === 'string' && hasDestructiveActionToken(rawVal)) {
-      return `destructive action value under "${key}"`
+  const key = rawKey.trim()
+  for (const segment of new Set([key, ...key.split(/[[\].]+/).filter(Boolean)])) {
+    const norm = segment.toLowerCase()
+    if (isHighRiskCarrierKey(segment)) return `high-risk key "${norm}"`
+    if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(norm) && typeof rawVal === 'string' && hasDestructiveActionToken(rawVal)) {
+      return `destructive action value under "${norm}"`
     }
   }
   return null
