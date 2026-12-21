@@ -34,6 +34,7 @@ import {
 import type { LiveNavCustody } from './scoped-browser-live-page-types.ts'
 import type { BrowserInputFile } from './scoped-browser-types.ts'
 import { readBeforeAbort } from './page-read-deadline.ts'
+import { documentHopOf } from './wire-tap-document-load.ts'
 
 /** One script-surface channel that carried (or could rewrite requests to carry) an armed nonce into the lease. */
 export type LiveScriptTaint =
@@ -249,14 +250,17 @@ export class LiveExecAttestation {
     this.#committed.push(this.#scrub(url))
   }
 
-  /** The WireTap brokered a root document Chromium commits. */
-  noteRootDocument(rawUrl: string, status: number): void {
+  /**
+   * The WireTap brokered a root document Chromium commits, recorded under `exchangeRef` (`null` = no run recorder: the
+   * hop then carries no exchange id, never a fabricated one).
+   */
+  noteRootDocument(rawUrl: string, status: number, exchangeRef: string | null): void {
     const url = this.#scrub(rawUrl)
     this.#documentLoad = Object.freeze({
       url,
       finalUrl: url,
       status,
-      hops: Object.freeze([Object.freeze({ url, status })]),
+      hops: Object.freeze([Object.freeze(documentHopOf(url, status, exchangeRef))]),
     })
   }
 

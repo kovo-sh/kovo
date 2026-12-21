@@ -444,7 +444,7 @@ export async function openIsolatedLivePage(
           if (committed !== null && chromium !== undefined) committedHops.set(chromium, committed)
         }
         if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {
-          witness.noteRootDocument(event.url.href, exchange.status)
+          witness.noteRootDocument(event.url.href, exchange.status, exchangeRef)
           navLedger.noteRootDocumentResponse()
           entry.noteBrokeredEntry(exchangeRef, exchange)
         }
