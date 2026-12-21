@@ -43,6 +43,7 @@ import { createSuiteBMockRepo } from './v3-fullstack-lab/mock-repo.ts'
 import { validateSarif21 } from './v3-fullstack-lab/sarif-validate.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 
 const exec = promisify(execFile)
 const repoRootDir = new URL('..', import.meta.url).pathname
@@ -566,7 +567,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     await assert.rejects(
       broker.executeHttp(
         { origin: lab.origin, method: 'DELETE', pathAndQuery: '/api/orgs/org-a/members/mem_a_2', persona: 'user_a' },
-        makeLabGrant(lab.origin, { tier: 3, personas, isStateChangeApproved: () => false }),
+        makeLabGrant(lab.origin, { tier: 3, personas, isStateChangeApproved: tier3ApprovalRequired }),
         sig,
       ),
       BrokerApprovalRequired,
@@ -575,7 +576,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     // DELETE succeeds at Tier 3 when approved
     const delRes = await broker.executeHttp(
       { origin: lab.origin, method: 'DELETE', pathAndQuery: '/api/orgs/org-a/members/mem_a_2', persona: 'user_a' },
-      makeLabGrant(lab.origin, { tier: 3, personas, isStateChangeApproved: () => true }),
+      makeLabGrant(lab.origin, { tier: 3, personas, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
       sig,
     )
     assert.equal(delRes.status, 200)
@@ -591,7 +592,11 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
       )
     }
     await assert.rejects(
-      broker.executeHttp({ origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart }, makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => false }), sig),
+      broker.executeHttp(
+        { origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart },
+        makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
+        sig,
+      ),
       BrokerApprovalRequired,
     )
 
@@ -600,7 +605,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     await assert.rejects(
       broker.executeHttp(
         { origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'x.txt', contentType: 'text/plain', content: blockedMarker }] },
-        makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => true }),
+        makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         sig,
       ),
       BrokerDenied,
@@ -608,7 +613,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     await assert.rejects(
       broker.executeHttp(
         { origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: [{ name: 'file', filename: 'big.txt', contentType: 'text/plain', content: 'A'.repeat(260 * 1024) }] },
-        makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => true }),
+        makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         sig,
       ),
       BrokerDenied,
@@ -617,7 +622,7 @@ test('B2 RequestBroker v3: DELETE & multipart/form-data hard-blocked at Tiers 0-
     // Benign Tier-3 approved multipart upload succeeds
     const upRes = await broker.executeHttp(
       { origin: lab.origin, method: 'POST', pathAndQuery: '/api/uploads', multipartParts: benignPart },
-      makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => true }),
+      makeLabGrant(lab.origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
       sig,
     )
     assert.equal(upRes.status, 201)

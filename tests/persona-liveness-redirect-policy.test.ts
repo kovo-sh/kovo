@@ -50,7 +50,7 @@ function harness() {
     maxRpsPerOrigin: 50,
     canRead: o => o === APP_ORIGIN,
     audit: () => {},
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([['owner', owner]]),
   }
   const wire: string[] = []

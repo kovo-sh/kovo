@@ -31,7 +31,7 @@ import type { Finding } from '../src/domain.ts'
 import { matchesApprovedEndpointPattern, normalizeApprovalPathPattern } from '../src/server/approval-pattern.ts'
 import { BrokerApprovalRequired, BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse, Transport } from '../src/server/boundary/transport/broker.ts'
-import { RequestAdmissionEngine, validateCallerHeaders } from '../src/server/boundary/transport/request-admission.ts'
+import { RequestAdmissionEngine, validateCallerHeaders, tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import {
   createHttpTransport,
@@ -160,9 +160,9 @@ describe('admission, broker, and transport audit fixes', () => {
         contexts.push({ source: 'lease', pathAndQuery })
         return false
       },
-      isStateChangeApproved: (_origin, _method, pathAndQuery) => {
+      isStateChangeApproved: (origin, method, pathAndQuery, c) => {
         contexts.push({ source: 'approval', pathAndQuery })
-        return false
+        return tier3ApprovalRequired(origin, method, pathAndQuery, c)
       },
     })
     const engine = new RequestAdmissionEngine({
@@ -516,15 +516,15 @@ describe('admission, broker, and transport audit fixes', () => {
     try {
       const grant = brokerGrant({
         scopePolicy: scopePolicy({ mode: 'ephemeral_lab' }),
-        isStateChangeApproved: (_origin, _method, pathAndQuery) => {
+        isStateChangeApproved: (origin, method, pathAndQuery, c) => {
           approvals.push(pathAndQuery)
-          return true
+          return { kind: 'approved' as const }
         },
       })
       await assert.rejects(broker.executeHttp({
         origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/start', body: '{}',
         headers: { 'Content-Type': 'application/json' },
-      }, { ...grant, isStateChangeApproved: () => false }, AbortSignal.timeout(5_000)), BrokerApprovalRequired)
+      }, { ...grant, isStateChangeApproved: tier3ApprovalRequired }, AbortSignal.timeout(5_000)), BrokerApprovalRequired)
       assert.deepEqual(calls, [])
 
       const result = await broker.executeHttp({

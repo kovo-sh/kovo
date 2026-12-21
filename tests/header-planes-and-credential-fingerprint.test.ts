@@ -236,7 +236,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
       maxRpsPerOrigin: 300,
       allowLocalLab: true,
       canRead: o => o === origin,
-      isStateChangeApproved: () => true,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
       audit: () => {},
       personas: new Map([[persona.handle, persona]]),
     }

@@ -188,7 +188,7 @@ function labGrant(): Grant {
     tier: 3,
     allowLocalLab: true,
     maxRpsPerOrigin: 100,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === labOrigin,
     audit: () => {},
   }

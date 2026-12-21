@@ -304,7 +304,7 @@ function makeBrokerGrant(
     approvalPolicy: 'yolo',
     allowLocalLab: true,
     canRead: o => allowedSet.has(o),
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => undefined,
     ...overrides,
   }

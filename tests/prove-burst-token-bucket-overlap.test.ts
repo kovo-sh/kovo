@@ -48,7 +48,7 @@ function grantFor(origin: string): Grant {
     maxRpsPerOrigin: RPS,
     allowLocalLab: true,
     canRead: o => o === origin,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
   }
 }

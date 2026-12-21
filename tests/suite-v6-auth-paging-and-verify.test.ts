@@ -898,7 +898,7 @@ describe('v6-verifier-harden', () => {
       allowLocalLab: true,
       maxRpsPerOrigin: 100,
       canRead: candidate => candidate === origin,
-      isStateChangeApproved: () => true,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
       personas,
       audit: () => undefined,
     }
@@ -1460,7 +1460,7 @@ describe('v6-verify-loop', () => {
       maxRpsPerOrigin: 100,
       personas,
       canRead: candidate => candidate === origin,
-      isStateChangeApproved: () => true,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
       audit: () => undefined,
     }
   }

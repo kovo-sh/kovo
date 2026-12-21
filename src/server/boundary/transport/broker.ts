@@ -37,7 +37,7 @@ import {
   resolveExternalIpConcurrencyCap, resolveExternalIpRpsCap, type TargetClass,
 } from '../../target-load-policy.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
-import { RequestAdmissionEngine } from './request-admission.ts'
+import { RequestAdmissionEngine, type StateChangeDecision } from './request-admission.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { extractTlsMetadata, type TransportConfig } from './transport.ts'
 import { requireExchangeResult } from './pipeline.ts'
@@ -155,14 +155,14 @@ export type Grant = {
   /**
    * Exact-fingerprint Tier-3 authorization. The optional context carries the bytes/flags of the
    * precise request so auto-approvals cannot be replayed against a different path, persona, body,
-   * or multipart/race/rce shape. Callers must not return true without matching that fingerprint.
+   * or multipart/race/rce shape. Callers must not return `approved` without matching that fingerprint.
    */
   isStateChangeApproved?: (
     origin: string,
     method: string,
     pathAndQuery: string,
     context?: StateChangeApprovalContext,
-  ) => boolean
+  ) => StateChangeDecision
   audit: (
     outcome: 'allowed' | 'denied' | 'observed' | 'circuit_open',
     origin: string,

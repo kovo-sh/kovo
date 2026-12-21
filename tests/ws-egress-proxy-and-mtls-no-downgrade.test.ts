@@ -323,7 +323,7 @@ test('the broker stages its TransportConfig proxy + mTLS on every WebSocket wire
     origin,
     tier: 3,
     allowLocalLab: false,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === origin,
     audit: () => {},
   }

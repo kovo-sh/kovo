@@ -66,7 +66,7 @@ const grant: Grant = {
   maxRpsPerOrigin: 10_000,
   allowLocalLab: false,
   canRead: o => o === ORIGIN,
-  isStateChangeApproved: () => true,
+  isStateChangeApproved: () => ({ kind: 'approved' as const }),
   audit: () => {},
   personas: new Map(),
 }

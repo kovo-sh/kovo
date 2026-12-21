@@ -809,7 +809,7 @@ function breakerModel(
       })
       const grant: Grant = {
         ...{ origin: LAB_ORIGIN, tier: 3, allowLocalLab: true, maxRpsPerOrigin: 200 },
-        ...{ canRead: o => o === LAB_ORIGIN, audit: () => {}, isStateChangeApproved: () => true },
+        ...{ canRead: o => o === LAB_ORIGIN, audit: () => {}, isStateChangeApproved: () => ({ kind: 'approved' as const }) },
       }
       world = {
         ...{

@@ -60,15 +60,17 @@ describe('v9 local-lab grant enforces the shared-explore recon refusal', () => {
       body,
       headers: body !== null ? { 'content-type': 'application/json' } : {},
     })
-    assert.equal(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore')), false)
+    const refused = approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore'))
+    assert.equal(refused.kind, 'denied')
+    assert.equal(refused.kind === 'denied' ? refused.reason : null, 'shared_recon_destructive_refused')
     assert.equal(events.length, 1)
     assert.equal(events[0]?.kind, 'v9.state_change_denied')
     assert.equal(events[0]?.meta.code, 'shared_recon_destructive_refused')
     assert.equal(events[0]?.meta.eligibilityCode, 'structural_mutation')
-    assert.equal(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove')), true)
-    assert.equal(
+    assert.deepEqual(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove')), { kind: 'approved' })
+    assert.deepEqual(
       approve(LAB_ORIGIN, 'POST', '/api/entries', ctx('shared_explore', '{"title":"recon"}')),
-      true,
+      { kind: 'approved' },
     )
     assert.equal(events.length, 1)
   })

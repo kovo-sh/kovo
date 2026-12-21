@@ -127,7 +127,7 @@ test('broker loopback: the shared persona own POST 201 row reaches the app; its 
     ...{ origin: ORIGIN, tier: 3, allowLocalLab: false, maxRpsPerOrigin: 50 },
     canRead: o => o === ORIGIN,
     audit: () => {},
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([
       ['owner', persona('owner', 'owner_tok_aaaa')],
       ['member', persona('member', 'member_tok_cccc')],

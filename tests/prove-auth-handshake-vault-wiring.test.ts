@@ -113,7 +113,7 @@ function harness(runId: string, opts: { readonly vault: boolean; readonly mintDe
     allowLocalLab: false,
     maxRpsPerOrigin: 100,
     canRead: o => o === ORIGIN,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     personas: vault,
   }

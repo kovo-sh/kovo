@@ -117,7 +117,7 @@ function grantFor(origin: string, events: CustodyEvent[]): Grant {
     tier: 1,
     allowLocalLab: true,
     maxRpsPerOrigin: 100,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === origin,
     audit: () => {},
     storage: {

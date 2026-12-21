@@ -83,7 +83,7 @@ function grantFor(allowLocalLab: boolean, tier: 1 | 3 = 3): Grant {
     allowLocalLab,
     maxRpsPerOrigin: 500,
     tier,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     secrets: [],
   }
 }

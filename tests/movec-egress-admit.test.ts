@@ -34,6 +34,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   classifyRequestMutation,
   RequestAdmissionEngine,
+  tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import {
@@ -229,7 +230,7 @@ test('R2-H-1: derived staging_isolated never auto-approves override carriers or 
   const derivedGrant = makeAdmissionGrant({
     scopePolicy: scope,
     approvalPolicy: 'auto_review',
-    isStateChangeApproved: () => false,
+    isStateChangeApproved: tier3ApprovalRequired,
   })
 
   // 1. Host-injected tag header alone MUST escalate (require_approval), not auto-approve

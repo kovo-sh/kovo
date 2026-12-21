@@ -22,6 +22,7 @@ import {
   classifyRequestMutation,
   isDurableRouteLeaseEligible,
   RequestAdmissionEngine,
+  tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import {
@@ -182,9 +183,9 @@ test('R4-H-14: classifyRequestMutation & detectMethodOverride scale linearly on 
           leaseCalls += 1
           return true
         },
-        isStateChangeApproved: () => {
+        isStateChangeApproved: (o, m, p, c) => {
           approvalCalls += 1
-          return false
+          return tier3ApprovalRequired(o, m, p, c)
         },
       }),
     ),

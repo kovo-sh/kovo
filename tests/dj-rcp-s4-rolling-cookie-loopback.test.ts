@@ -297,7 +297,7 @@ async function drive(twin: Twin, steps: readonly Step[]): Promise<Hop[]> {
     tier: 2,
     allowLocalLab: true,
     maxRpsPerOrigin: 1_000,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === origin,
     audit: () => {},
     personas: personas(),

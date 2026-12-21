@@ -9,6 +9,11 @@ import { listMountedRepos, projectReposDir } from '../remediation/github-connect
 import { BrokerDenied, type Grant } from '../boundary/transport/broker.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import {
+  sharedReconDestructiveRefused,
+  STATE_CHANGE_APPROVED,
+  tier3ApprovalRequired,
+} from '../boundary/transport/request-admission.ts'
+import {
   authorizeStateChange,
   isLocalLabAutoApprovalOrigin,
 } from '../boundary/transport/approval-judge.ts'
@@ -162,7 +167,9 @@ export function grantStateChangeApprover(
         secrets: currentSecrets(),
       })
     }
-    if (verdict.approved) return true
+    if (verdict.approved) return STATE_CHANGE_APPROVED
+    // A local-lab shared explore/recon hop's destructive write is a typed refusal, never an approval prompt.
+    if (verdict.refusal) return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal)
     // A synchronized burst of identical requests registers one single-use instance per request
     // under the same exact fingerprint; each retry consumes exactly one, never more.
     if (
@@ -187,8 +194,8 @@ export function grantStateChangeApprover(
         assignmentId: context.assignmentId,
       })
     )
-      return true
-    return false
+      return STATE_CHANGE_APPROVED
+    return tier3ApprovalRequired(origin, method, pathAndQuery, context)
   }
 }
 

@@ -12,6 +12,7 @@ import { describe, test } from 'node:test'
 import { runCommand } from '../src/domain.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
+import type { StateChangeDecision } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -76,40 +77,41 @@ function labGrant(t: { after(fn: () => void): void }) {
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json' }
+const reasonOf = (d: StateChangeDecision) => (d.kind === 'approved' ? 'approved' : d.reason)
 
 describe('buildV9Grant local-lab state changes honour hopCustody', () => {
   test('shared explore DELETE and JSON-RPC delete are refused; isolated prove sends both', t => {
     const { approve, storage, runId } = labGrant(t)
     const rpcBody = '{"id":"org_1"}'
     assert.equal(
-      approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', {
+      reasonOf(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', {
         headers: {},
         hopCustody: 'shared_explore',
-      }),
-      false,
+      })),
+      'shared_recon_destructive_refused',
     )
     assert.equal(
-      approve(LAB_ORIGIN, 'POST', '/api/rpc/organisation.delete', {
+      reasonOf(approve(LAB_ORIGIN, 'POST', '/api/rpc/organisation.delete', {
         body: rpcBody,
         headers: JSON_HEADERS,
         hopCustody: 'shared_explore',
-      }),
-      false,
+      })),
+      'shared_recon_destructive_refused',
     )
     assert.equal(
-      approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', {
+      reasonOf(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', {
         headers: {},
         hopCustody: 'isolated_prove',
-      }),
-      true,
+      })),
+      'approved',
     )
     assert.equal(
-      approve(LAB_ORIGIN, 'POST', '/api/rpc/organisation.delete', {
+      reasonOf(approve(LAB_ORIGIN, 'POST', '/api/rpc/organisation.delete', {
         body: rpcBody,
         headers: JSON_HEADERS,
         hopCustody: 'isolated_prove',
-      }),
-      true,
+      })),
+      'approved',
     )
     const denials = storage.listApprovalRequests(runId).filter(a => a.status === 'denied')
     assert.ok(denials.length >= 2, 'each refused recon write is audited')
@@ -118,12 +120,12 @@ describe('buildV9Grant local-lab state changes honour hopCustody', () => {
   test('a benign shared explore create stays approved', t => {
     const { approve } = labGrant(t)
     assert.equal(
-      approve(LAB_ORIGIN, 'POST', '/api/entries', {
+      reasonOf(approve(LAB_ORIGIN, 'POST', '/api/entries', {
         body: '{"title":"canary"}',
         headers: JSON_HEADERS,
         hopCustody: 'shared_explore',
-      }),
-      true,
+      })),
+      'approved',
     )
   })
 })

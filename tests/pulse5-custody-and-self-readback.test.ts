@@ -286,7 +286,7 @@ test('broker loopback: the lazy GET /api/users/3 admits unrelated rows 3 and kee
     ...{ origin: ORIGIN, tier: 3, allowLocalLab: false, maxRpsPerOrigin: 50 },
     canRead: o => o === ORIGIN,
     audit: () => {},
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([
       ['owner', persona('owner', 'owner_tok_aaaa')],
       ['member', persona('member', 'member_tok_cccc')],

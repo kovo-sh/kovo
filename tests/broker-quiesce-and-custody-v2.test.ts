@@ -38,7 +38,7 @@ function grantFor(origin: string, personas: readonly ResolvedPersona[] = []): Gr
     maxRpsPerOrigin: 50,
     allowLocalLab: origin.startsWith('http://127.0.0.1'),
     canRead: o => o === origin,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     personas: new Map(personas.map(p => [p.handle, p])),
   }

@@ -32,7 +32,7 @@ const grant = (): Grant => ({
   origin: ORIGIN,
   tier: 3,
   allowLocalLab: false,
-  isStateChangeApproved: () => true,
+  isStateChangeApproved: () => ({ kind: 'approved' as const }),
   canRead: origin => origin === ORIGIN,
   audit: () => {},
 })

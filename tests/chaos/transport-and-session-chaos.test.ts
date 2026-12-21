@@ -119,7 +119,7 @@ function makeMultiOriginGrant(origins: readonly string[], ports: readonly number
     allowedPorts: [...ports],
     maxRpsPerOrigin: 500,
     canRead: o => allowed.has(o),
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
   }
 }
