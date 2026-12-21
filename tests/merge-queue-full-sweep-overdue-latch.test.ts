@@ -2,13 +2,14 @@
  * QA 6552abd0b: the gate unit cache consult latch follows the full-sweep state instead of sticking. Real process:
  * `merge-queue-daemon.mjs --status` on a temp repo + gate state dir + custody dir, driven ok -> overdue -> ok, and an
  * unreadable sweep ledger (typed `FULL_SWEEP_STATUS_UNREADABLE fault=ledger` line, latch closes once readable). The
- * daemon tick path (`withFullSweepLatchSync`, wrapped around every consume cycle) runs the same sequence in process.
+ * daemon tick path (`withFullSweepLatchSync`, wrapped around every consume cycle) runs the same sequence in process,
+ * and memoizes the owed read: a steady ledger + base re-walks nothing, a ledger write or a base move is seen next cycle.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { latchConsult, readConsultLatch } from '../scripts/lib/gate-unit-cache-latch.mts'
@@ -66,7 +67,7 @@ function fixture(t: TestContext) {
     return { stdout: r.stdout, stderr: r.stderr }
   }
   const latch = () => readConsultLatch(env)
-  return { repo, state, env, writeLedger, breakLedger, status, latch }
+  return { dir, repo, state, env, git, sha, ledger, writeLedger, breakLedger, status, latch }
 }
 
 test('--status: ok -> overdue -> ok latches the consult off, then closes the latch', t => {
@@ -148,4 +149,64 @@ test('daemon tick: each consume cycle re-syncs the latch (ok -> overdue -> ok, u
   await tick(1)
   assert.deepEqual(f.latch(), { kind: 'open' })
   assert.equal(cycles, 5, 'every wrapped cycle still runs')
+})
+
+test('daemon tick: the owed read is memoized on the ledger stamp and the owed bases\' heads', async t => {
+  const f = fixture(t)
+  const shim = join(f.dir, 'shim')
+  const calls = join(f.dir, 'git-calls.log')
+  mkdirSync(shim)
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  writeFileSync(join(shim, 'git'), `#!/bin/sh\necho "$1" >> '${calls}'\nexec '${realGit}' "$@"\n`)
+  chmodSync(join(shim, 'git'), 0o755)
+  const savedPath = process.env.PATH
+  t.after(() => {
+    process.env.PATH = savedPath
+  })
+  const lines: string[] = []
+  const tick = withFullSweepLatchSync(async () => {}, {
+    repo: f.repo,
+    stateDir: f.state,
+    env: f.env,
+    log: l => lines.push(l),
+  })
+  const counted = async () => {
+    writeFileSync(calls, '')
+    process.env.PATH = `${shim}${delimiter}${savedPath ?? ''}`
+    try {
+      await tick()
+    } finally {
+      process.env.PATH = savedPath
+    }
+    return readFileSync(calls, 'utf8').split('\n').filter(Boolean)
+  }
+
+  f.writeLedger(2 * HOUR_MS, false)
+  assert.ok((await counted()).includes('rev-list'), 'first cycle reads the ledger')
+  assert.equal(f.latch().kind, 'latched')
+  const steady = await counted()
+  assert.deepEqual(steady, ['for-each-ref'], 'steady ledger + base: no walk, only the head stamp')
+  assert.equal(lines.filter(l => l.startsWith('FULL_SWEEP_OVERDUE sha=')).length, 2)
+
+  // A ledger append (the conclusive row) is seen on the next cycle.
+  appendFileSync(
+    f.ledger,
+    `${JSON.stringify({ at: new Date().toISOString(), sha: f.sha, event: 'passed', logPath: '/dev/null' })}\n`,
+  )
+  await counted()
+  assert.deepEqual(f.latch(), { kind: 'open' })
+  assert.deepEqual(await counted(), [], 'nothing owed: no git at all')
+
+  // A scheduled tip that has not landed owes nothing until its base head moves onto it.
+  f.git('checkout', '-q', '-b', 'side')
+  f.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'tip')
+  const tip = f.git('rev-parse', 'HEAD')
+  const old = new Date(Date.now() - 2 * HOUR_MS).toISOString()
+  appendFileSync(f.ledger, `${JSON.stringify({ at: old, sha: tip, event: 'scheduled', base: 'main' })}\n`)
+  await counted()
+  assert.deepEqual(f.latch(), { kind: 'open' }, 'an unlanded tip is not overdue')
+  f.git('update-ref', 'refs/heads/main', tip)
+  assert.ok((await counted()).includes('rev-list'), 'a base move re-walks the landed filter')
+  const held = f.latch()
+  assert.ok(held.kind === 'latched' && held.reason === 'full_sweep_overdue')
 })

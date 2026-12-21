@@ -6,6 +6,8 @@
  *       one `retired` row, and `merge-queue-daemon.mjs --status` stays readable (real process);
  *   (c) the runner's conclusive row compacts the ledger (real `post-merge-full-sweep.mts run` process) and keeps every
  *       still-owed row;
+ *   (e) infra-692136334d: compaction also drops conclusive rows a descendant conclusive row subsumes (regressions
+ *       stay) and the history of settled shas, so the covered set — and the owed read — is unchanged;
  *   (d) GATE-CACHE-S2b-2: the swept command runs with `KOVO_GATE_UNIT_CACHE=off` under an ambient `enforce`.
  */
 import assert from 'node:assert/strict'
@@ -179,10 +181,9 @@ test('(c) a conclusive sweep compacts covered + retired rows and keeps every sti
     fx.ledger().map(r => [r.event, r.sha]),
     [
       ['scheduled', offBase],
-      ['started', tip2],
       ['passed', tip2],
     ],
-    'covered ancestors and the retired row are compacted; the still-owed off-base row survives',
+    'covered ancestors, the retired row and the settled head history are compacted; the off-base row survives',
   )
   assert.deepEqual(
     owedFullSweeps(fx.repo, fx.stateDir).map(r => r.sha),
@@ -206,4 +207,49 @@ test('(d) the backstop sweep never consumes the gate unit cache: an ambient enfo
   assert.equal(run.status, 0, run.stderr)
   assert.match(run.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/)
   assert.equal(readFileSync(seen, 'utf8'), 'off')
+})
+
+test('(e) compaction drops subsumed conclusive rows and settled history; regression rows and owed history stay', t => {
+  const fx = fixture(t)
+  const c1 = fx.commit('1.txt', '')
+  const c2 = fx.commit('2.txt', '')
+  const c3 = fx.commit('3.txt', '')
+  const c4 = fx.commit('4.txt', '')
+  fx.git('checkout', '-q', '-b', 'side', c2)
+  const offBase = fx.commit('side.txt', '')
+  fx.git('checkout', '-q', '--detach', c4)
+  fx.git('update-ref', 'refs/heads/main', c4)
+  const conclusive = { event: 'passed', logPath: '/x.log' }
+  const rows = [
+    { sha: c1, ...conclusive },
+    { sha: c2, event: 'regression', tests: ['tests/a.test.ts'], lockFile: '/l', note: 'n' },
+    { sha: c2, event: 'started', logPath: '/x.log' },
+    { sha: c3, event: 'not_reproduced', tests: ['tests/a.test.ts'], note: 'n' },
+    { sha: c3, ...conclusive }, // a later conclusive row for the same sha supersedes the first
+    { sha: '', event: 'coalesced', holder: 'pid 1' },
+    { sha: offBase, event: 'scheduled', base: 'main' },
+    { sha: offBase, event: 'inconclusive', detail: 'infra' },
+    { sha: c4, event: 'scheduled', base: 'main' },
+  ]
+  fx.writeLedger(rows)
+  const owedBefore = owedFullSweeps(fx.repo, fx.stateDir).map(r => r.sha)
+  assert.deepEqual(owedBefore, [offBase, c4])
+
+  const run = fx.spawn([RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir])
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/)
+  assert.deepEqual(
+    fx.ledger().map(r => [r.event, r.sha]),
+    [
+      ['regression', c2],
+      ['scheduled', offBase],
+      ['inconclusive', offBase],
+      ['passed', c4],
+    ],
+  )
+  assert.deepEqual(
+    owedFullSweeps(fx.repo, fx.stateDir).map(r => r.sha),
+    [offBase],
+  )
+
 })

@@ -12,10 +12,24 @@
  * and unreadable latch it off (fail closed, typed reason); on time closes a sweep-state latch again (a regression
  * latch stays for the operator). It runs on `--status` and, via `withFullSweepLatchSync`, before every consume cycle
  * of the daemon, so the latch is current whenever a dispatched gate could consult. The sweep itself stays hourly.
+ *
+ * Per-cycle cost: the owed read (a `rev-list` walk over every covering head) is a pure function of the ledger bytes,
+ * and the landed filter of the owed rows' base heads, so the daemon wrapper memoizes both on the ledger file stamp
+ * (inode, size, mtime, ctime) and the owed bases' head shas (one `for-each-ref`). A steady ledger and base cost one
+ * `stat` and at most one `for-each-ref` per cycle; the age verdict is still recomputed against the clock every cycle.
  */
+import { spawnSync } from 'node:child_process'
+import { statSync } from 'node:fs'
 import { latchConsult, releaseSweepStateLatch } from './gate-unit-cache-latch.mts'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { assertNever } from './merge-infra-verdict.mts'
-import { landedOwedFullSweeps } from './post-merge-full-sweep.mts'
+import {
+  landedOf,
+  landedOwedFullSweeps,
+  owedFullSweeps,
+  type ScheduledSweep,
+} from './post-merge-full-sweep.mts'
+import { sweepLedgerPath } from './post-merge-full-sweep-ledger.mts'
 
 /** An owed sweep older than this means the hourly timer missed a tick (60 min cadence + jitter + sweep runtime). */
 const FULL_SWEEP_OVERDUE_MS = 90 * 60_000
@@ -40,9 +54,13 @@ export function readFullSweepOverdue(
   stateDir: string,
   nowMs: number,
 ): FullSweepOverdue {
-  let owed: ReturnType<typeof landedOwedFullSweeps>
+  return overdueOf(() => landedOwedFullSweeps(repo, stateDir), nowMs)
+}
+
+function overdueOf(read: () => readonly ScheduledSweep[], nowMs: number): FullSweepOverdue {
+  let owed: readonly ScheduledSweep[]
   try {
-    owed = landedOwedFullSweeps(repo, stateDir)
+    owed = read()
   } catch (err) {
     return { kind: 'unreadable', fault: 'ledger', detail: (err as Error)?.message ?? String(err) }
   }
@@ -98,12 +116,70 @@ export function withFullSweepLatchSync<A extends unknown[], R>(
     readonly log: (line: string) => void
   },
 ): (...args: A) => Promise<R> {
+  const read = memoLandedOwed(o.repo, o.stateDir)
   return (...args: A) => {
-    const s = readFullSweepOverdue(o.repo, o.stateDir, Date.now())
+    const s = overdueOf(read, Date.now())
     const line = fullSweepOverdueLine(s)
     if (line) o.log(line.trim())
     syncConsultLatch(s, o.env, o.log)
     return runCycle(...args)
+  }
+}
+
+/** The ledger file's identity + content stamp; `absent` when there is no ledger. Any other stat fault throws. */
+function ledgerStamp(stateDir: string): string {
+  try {
+    const st = statSync(sweepLedgerPath(stateDir), { bigint: true })
+    return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return 'absent'
+    throw err
+  }
+}
+
+/** `<sha> <ref>` for the local and origin head of every base the owed rows name, in one `for-each-ref`. */
+function baseHeadsStamp(repo: string, owed: readonly ScheduledSweep[]): string {
+  const bases = [...new Set(owed.map(r => r.base))].sort()
+  if (!bases.length) return ''
+  const r = spawnSync(
+    'git',
+    [
+      'for-each-ref',
+      '--format=%(objectname) %(refname)',
+      ...bases.flatMap(b => [`refs/heads/${b}`, `refs/remotes/origin/${b}`]),
+    ],
+    { cwd: repo, encoding: 'utf8', env: ensureKovoTmpEnv({ ...process.env }) },
+  )
+  if (r.error || r.status !== 0)
+    throw new Error(
+      `for-each-ref: ${r.error?.message ?? `exit ${r.status} ${r.signal ?? ''}`} ${(r.stderr || '').trim()}`,
+    )
+  return r.stdout
+}
+
+type OwedMemo = {
+  readonly ledger: string
+  readonly owed: readonly ScheduledSweep[]
+  readonly heads: string
+  readonly landed: readonly ScheduledSweep[]
+}
+
+/**
+ * `landedOwedFullSweeps`, memoized for one daemon: the owed rows are reused while the ledger stamp holds, the landed
+ * filter while the owed bases' heads hold too. Stamps are taken before the reads they key, so a write racing a read
+ * only ever forces a recompute next cycle. A fault throws and leaves the memo as it was.
+ */
+function memoLandedOwed(repo: string, stateDir: string): () => readonly ScheduledSweep[] {
+  let memo: OwedMemo | null = null
+  return () => {
+    const ledger = ledgerStamp(stateDir)
+    const sameLedger = memo?.ledger === ledger
+    const owed = memo && sameLedger ? memo.owed : owedFullSweeps(repo, stateDir)
+    const heads = baseHeadsStamp(repo, owed)
+    const landed =
+      memo && sameLedger && memo.heads === heads ? memo.landed : landedOf(repo, owed)
+    memo = { ledger, owed, heads, landed }
+    return landed
   }
 }
 
