@@ -35,7 +35,7 @@ import type {
   SealedResponseBody,
 } from '../evidence-view/custody-view.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
-import { extractWireLeafSet } from '../wire-leaves.ts'
+import { decodeComponentOrNull, extractWireLeafSet } from '../wire-leaves.ts'
 
 /** Where on an exchange a value rode. */
 export type WirePlane =
@@ -313,16 +313,6 @@ function sealedBodyValues(
   }
 }
 
-/** A percent-decoded path segment (`null` on a malformed escape: the raw segment is then the only reading). */
-function percentDecoded(raw: string): string | null {
-  try {
-    return decodeURIComponent(raw)
-  } catch (err) {
-    if (err instanceof URIError) return null
-    throw err
-  }
-}
-
 /** `scheme token68` / `scheme params` header values also read past the scheme (RFC 9110 §11.4 credentials). */
 function headerReadings(value: string): readonly string[] {
   const space = value.indexOf(' ')
@@ -334,7 +324,7 @@ function requestSide(view: FactCustodyView, f: FactExchange): WireSidePlanes {
   const q = f.pathAndQuery.indexOf('?')
   const path = q < 0 ? f.pathAndQuery : f.pathAndQuery.slice(0, q)
   for (const [i, seg] of path.split('/').entries()) {
-    const decoded = percentDecoded(seg)
+    const decoded = decodeComponentOrNull(seg)
     if (decoded === null) markBlind(s, 'percent_malformed')
     for (const reading of new Set([seg, decoded ?? seg])) push(s, 'path', `${i}`, 'value', reading)
   }

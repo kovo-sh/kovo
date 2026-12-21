@@ -26,7 +26,7 @@ import { requestContainsLiteral } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, isNamedTenant, normStr } from './tenant-identity.ts'
 import { exchangeIsPostRedirectGet, readRequestWireBody } from './typed-outcome.ts'
 import { isLossyWireJson } from './wire-collision.ts'
-import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
+import { MAX_WIRE_BODY_CHARS, sealedBodyText } from '../wire-leaves.ts'
 
 /** The oracle exchange fields the control reads (structural: the RBAC oracle's exchange type satisfies it). */
 export interface PrivControlExchange {
@@ -156,10 +156,7 @@ function hostMarkerTokens(text: string): string[] {
 /** Whole sealed request text of `f` (`''` when it has no body; `null` when unsealed, cut or pre-parsed only). */
 function requestText(view: EvidenceView, f: FactExchange): string | null {
   const ref = view.ref(f.exchangeId)
-  if ('kind' in ref) return null
-  const t = view.rawBodyText(ref, 'request')
-  if ('kind' in t) return t.suffix === 'envelope_absent' ? '' : null
-  return view.read(t)
+  return 'kind' in ref ? null : sealedBodyText(view, ref, 'request')
 }
 
 /** Exact JSON equality once every `field`-keyed value is masked (the key's presence still compares). */
@@ -201,10 +198,7 @@ export function isReadbackFieldReset(
 /** Whole sealed response text of `f` (`''` when it has no body; `null` when unsealed, cut or pre-parsed only). */
 function responseText(view: EvidenceView, f: FactExchange): string | null {
   const ref = view.ref(f.exchangeId)
-  if ('kind' in ref) return null
-  const t = view.rawBodyText(ref, 'response')
-  if ('kind' in t) return t.suffix === 'envelope_absent' ? '' : null
-  return view.read(t)
+  return 'kind' in ref ? null : sealedBodyText(view, ref, 'response')
 }
 
 /**
