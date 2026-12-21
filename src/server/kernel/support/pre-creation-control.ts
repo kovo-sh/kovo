@@ -45,10 +45,24 @@ const idSegsFromRaw = (raw: string): string[] => {
 }
 export const idSegsOf = (e: HEntry): string[] => idSegsFromRaw(stepPq(e))
 /**
- * Whether `root` carries `id` as a JSON leaf. Walks the WHOLE parsed value (iterative, visited-guarded): a bulk or deeply
- * nested creation is as much a creation as a flat one, so no element / depth cutoff may hide it (c60-d2899156fe).
+ * How far a body read may reach. `creation` (creation detection only): the WHOLE parsed value and body, since a bulk or
+ * deeply nested creation is as much a creation as a flat one (c60-d2899156fe). `reference` (non-creation shadow /
+ * sighting / route-reference readers): the original bounded reach (depth 5, 64 elements, 64 KiB token fallback). A wider
+ * reference set shadows real creations and loosens the pre-creation veto, so only the creation side may widen
+ * (P0 e698bcc361ff: the veto stays monotone-tightening).
  */
-const jsonHasLeaf = (root: unknown, id: string): boolean => {
+type LeafReach = 'creation' | 'reference'
+const walksKey = (k: string): boolean => !JSON_ECHO_KEY_RE.test(k)
+const jsonHasLeafWithin = (v: unknown, id: string, d = 0): boolean => {
+  if (d > 5 || v == null) return false
+  if (typeof v !== 'object') return String(v).trim().toLowerCase() === id
+  if (Array.isArray(v)) return v.slice(0, 64).some(x => jsonHasLeafWithin(x, id, d + 1))
+  if (!isObj(v) || isErrorOrDeniedBatchObj(v)) return false
+  if (ownVal(v, 'found') === false || ownVal(v, 'exists') === false) return false
+  return ownEntries(v).some(([k, x]) => walksKey(k) && jsonHasLeafWithin(x, id, d + 1))
+}
+/** Whether `root` carries `id` as a JSON leaf anywhere (iterative, visited-guarded): the `creation` reach. */
+const jsonHasLeafAnywhere = (root: unknown, id: string): boolean => {
   const stack: unknown[] = [root]
   const seen = new Set<object>()
   while (stack.length > 0) {
@@ -66,7 +80,7 @@ const jsonHasLeaf = (root: unknown, id: string): boolean => {
     }
     if (!isObj(v) || isErrorOrDeniedBatchObj(v)) continue
     if (ownVal(v, 'found') === false || ownVal(v, 'exists') === false) continue
-    for (const [k, x] of ownEntries(v)) if (!JSON_ECHO_KEY_RE.test(k)) stack.push(x)
+    for (const [k, x] of ownEntries(v)) if (walksKey(k)) stack.push(x)
   }
   return false
 }
@@ -76,9 +90,10 @@ const unreadableJsonBody = (e: HEntry): boolean => {
   const t = e.step.body.trimStart()
   return (t.startsWith('{') || t.startsWith('[')) && parseJsonOrBody(undefined, t) === undefined
 }
-export const respRefsEntity = (e: HEntry, id: string, anyLoc = false): boolean => {
+const respRefsEntityAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean => {
   const parsed = parseJsonOrBody(e.step.json, e.step.body)
-  if (jsonHasLeaf(parsed, id)) return true
+  if (reach === 'creation' ? jsonHasLeafAnywhere(parsed, id) : jsonHasLeafWithin(parsed, id))
+    return true
   const h = anyLoc ? null : singleHeader(e.step.responseHeaders, 'location')
   const locs = anyLoc
     ? allHeaderStrings(e.step.responseHeaders, 'location')
@@ -92,14 +107,18 @@ export const respRefsEntity = (e: HEntry, id: string, anyLoc = false): boolean =
   return (
     parsed === undefined &&
     typeof e.step.body === 'string' &&
-    e.step.body
+    (reach === 'creation' ? e.step.body : e.step.body.slice(0, 65536))
       .toLowerCase()
       .split(/[^a-z0-9_.:-]+/)
       .includes(id)
   )
 }
+export const respRefsEntity = (e: HEntry, id: string, anyLoc = false): boolean =>
+  respRefsEntityAt(e, id, anyLoc, 'reference')
+const entityRefsAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean =>
+  normKey(e.entityId) === id || idSegsOf(e).includes(id) || respRefsEntityAt(e, id, anyLoc, reach)
 export const entityRefs = (e: HEntry, id: string, anyLoc = false): boolean =>
-  normKey(e.entityId) === id || idSegsOf(e).includes(id) || respRefsEntity(e, id, anyLoc)
+  entityRefsAt(e, id, anyLoc, 'reference')
 export const entryRefsEntity = (e: HEntry, id: string): boolean => entityRefs(e, id)
 const lastSeg = (e: HEntry): string =>
   splitPq(stepPq(e))[0].split('/').filter(Boolean).pop()?.trim().toLowerCase() ?? ''
@@ -151,8 +170,8 @@ export function creationExchangeIn<T extends HydratableEntry>(
   }
   const isCr = (e: T): boolean => {
     if (stepReadsState(e.step)) return false
-    if (e.step.status === 201) return entityRefs(e, nid, true)
-    if (!respRefsEntity(e, nid, true)) return false
+    if (e.step.status === 201) return entityRefsAt(e, nid, true, 'creation')
+    if (!respRefsEntityAt(e, nid, true, 'creation')) return false
     if (!idSegsOf(e).includes(nid)) return true
     const laterW = pool.some(
       o =>
@@ -160,7 +179,7 @@ export function creationExchangeIn<T extends HydratableEntry>(
         isOk(o.step.status) &&
         !stepReadsState(o.step) &&
         before(e, o) &&
-        entityRefs(o, nid, true),
+        entityRefsAt(o, nid, true, 'creation'),
     )
     return e.step.method.toUpperCase() === 'PUT' && lastSeg(e) === nid && (hasCrFlag(e) || laterW)
   }
