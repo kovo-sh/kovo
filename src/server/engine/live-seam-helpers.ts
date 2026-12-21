@@ -9,11 +9,12 @@ import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { authorizeStateChange, type StateChangeApprovalContext } from '../boundary/transport/approval-judge.ts'
 import type { BrokerAuditMeta, Grant } from '../boundary/transport/broker.ts'
 import {
-  sharedReconDestructiveRefused, STATE_CHANGE_APPROVED, tier3ApprovalRequired, type StateChangeDecision,
+  type ReconIsolatedAlternative, sharedReconDestructiveRefused, STATE_CHANGE_APPROVED, tier3ApprovalRequired, type StateChangeDecision,
 } from '../boundary/transport/request-admission.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
+import type { ProveForkUniversePort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { CrownJewelAsset } from './engine-types.ts'
 import { findDeterministicHeaderViolation, normalizeOriginAllowlist, personaAllowsOrigin, V9BrokerPolicyRejection } from './broker-policy.ts'
 import { hostCoverageOutcome, normalizeBreakerOrigin, type OriginBudgetBreaker } from '../boundary/transport/origin-budget-breaker.ts'
@@ -78,7 +79,8 @@ function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: st
 /** Local-lab Tier-3 state change through the shared `authorizeStateChange` (as v8), so a shared explore/recon hop's
  * destructive write (`hopCustody: 'shared_explore'`) is refused and audited; an isolated prove round stays approved. */
 function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[],
-  origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): StateChangeDecision {
+  reconAlternative: ReconIsolatedAlternative, origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext,
+): StateChangeDecision {
   if (!isLocalLabAllowed() || f.capabilityTier < 3 || (f.approvalPolicy ?? 'auto_review') === 'strict')
     return tier3ApprovalRequired(origin, method, pathAndQuery, c)
   const verdict = authorizeStateChange({
@@ -94,7 +96,7 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
     { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
       reason: verdict.refusal.code, code: verdict.refusal.code, eligibilityCode: verdict.refusal.eligibilityCode,
       detail: verdict.refusal.reason })
-  return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal)
+  return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal, reconAlternative)
 }
 
 /**
@@ -108,8 +110,21 @@ export function v9ApprovedOriginPorts(origins: Iterable<string>): number[] {
   return [...new Set(urls.map(u => Number(u.port || (u.protocol === 'http:' ? 80 : 443))))].sort((a, b) => a - b)
 }
 
+/** A shared-explore refusal recommends `kovo.fork()` only when the run binds a lab fork universe. */
+export function reconIsolatedAlternativeOf(forkUniverse: ProveForkUniversePort): ReconIsolatedAlternative {
+  switch (forkUniverse.kind) {
+    case 'bound':
+      return 'prove_or_fork'
+    case 'unavailable':
+      return 'prove_only'
+    default:
+      return assertNever(forkUniverse)
+  }
+}
+
 export function buildV9Grant(
   host: LiveRunGraph, run: Run, assignmentId: string, personas: Map<string, ResolvedPersona>, secrets: NamedSecret[],
+  reconAlternative: ReconIsolatedAlternative,
 ): Grant {
   const project = host.storage.project(run.projectId)
   const allowLocalLab = project.environment === 'local-lab'
@@ -135,7 +150,7 @@ export function buildV9Grant(
       try {
         const f = host.storage.run(run.id)
         if (f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return failClosed()
-        if (allowLocalLab) return authorizeLocalLabStateChange(host, f, assignmentId, secrets, origin, method, pathAndQuery, context)
+        if (allowLocalLab) return authorizeLocalLabStateChange(host, f, assignmentId, secrets, reconAlternative, origin, method, pathAndQuery, context)
         return authorizePublicStateChange(host, f, assignmentId, secrets, deniedStateChanges, origin, method, pathAndQuery, context)
       } catch { return failClosed() }
     },

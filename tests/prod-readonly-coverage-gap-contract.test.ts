@@ -128,7 +128,7 @@ const SINKS: readonly Sink[] = [
         permitted: () => true,
       } as unknown as LiveRunGraph
       return {
-        grant: buildV9Grant(host, storage.run(runId), assignment.id, new Map(), []),
+        grant: buildV9Grant(host, storage.run(runId), assignment.id, new Map(), [], 'prove_only'),
         broker: makeBroker(),
       }
     },
