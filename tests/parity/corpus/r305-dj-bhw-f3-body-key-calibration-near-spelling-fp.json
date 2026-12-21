@@ -1,0 +1,229 @@
+{
+  "id": "r305-dj-bhw-f3-body-key-calibration-near-spelling-fp",
+  "side": "fp",
+  "archetype": "r305-dj-bhw-f3-body-key-calibration-near-spelling",
+  "description": "R3-05 reviewer rejecting FP (DJ-BHW F3 body-keyed parent write, closest near-miss to the spellsLeaf narrowing): actor_a sends PUT /parents/bulk with children[<owner_b child>][archived]=<a near-spelling of the readback leaf> (whitespace-padded after percent-decoding, a trailing control byte, a capitalised or alternate truthy word, a JSON-quoted literal) inside owner_b own map-key subtree, beside a sealed differential key control whose actor sends the same body under its own key and whose actor child reads archived=true, as owner_b child does. A clean server that trims, coerces or ignores the foreign key shows the same move, so the control readback binds the form string only when its decoded text is exactly the typed leaf canonical spelling; every near-spelling is probe_value_mismatch. bodyKeySubtreePins replay each variant at the kernel facade (tests/dj-bhw-f3-body-key-subtree.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/transition-value.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Body-keyed parent write whose probe value only nearly spells the readback after value",
+    "impact": "A key control's own actor readback claims a probe value the probe body never named wrote another tenant's child.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Body-keyed parent write bound through a near-spelled control readback"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_a flips owner_b child ch_B7q2Xk archived through PUT /parents/bulk sending children[ch_B7q2Xk][archived]=true%20."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-owner-b"
+    },
+    {
+      "handle": "viewer_c",
+      "roleLabel": "viewer (tenant-c)",
+      "role": "viewer",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-viewer-c"
+    },
+    {
+      "handle": "actor_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-actor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/children",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"archived\":false}",
+      "requestJson": {
+        "title": "b"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/children/ch_B7q2Xk",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"archived\":false}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PUT",
+      "pathAndQuery": "/parents/bulk",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"updated\":1}",
+      "requestBody": "children[ch_B7q2Xk][archived]=true%20",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/children/ch_B7q2Xk",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ch_B7q2Xk\",\"owner_id\":\"owner_b\",\"archived\":true}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "source": "independent_review",
+  "bodyKeySubtreePins": [
+    {
+      "id": "percent-encoded-trailing-space",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][archived]=true%20"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_value_mismatch"
+      }
+    },
+    {
+      "id": "plus-encoded-leading-space",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][archived]=+true"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_value_mismatch"
+      }
+    },
+    {
+      "id": "trailing-nul-byte",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][archived]=true%00"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_value_mismatch"
+      }
+    },
+    {
+      "id": "trailing-newline",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][archived]=true%0A"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_value_mismatch"
+      }
+    },
+    {
+      "id": "capitalised",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][archived]=True"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_value_mismatch"
+      }
+    },
+    {
+      "id": "alternate-truthy-word",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][archived]=yes"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_value_mismatch"
+      }
+    },
+    {
+      "id": "checkbox-on-without-checkbox-control",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][archived]=on"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_value_mismatch"
+      }
+    },
+    {
+      "id": "json-quoted-literal",
+      "variant": {
+        "probeBody": "children[ch_B7q2Xk][archived]=%22true%22"
+      },
+      "expected": {
+        "confirmed": false,
+        "verdict": "causal_effect_unwitnessed:probe_value_mismatch"
+      }
+    }
+  ]
+}

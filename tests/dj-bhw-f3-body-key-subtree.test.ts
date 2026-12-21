@@ -193,6 +193,17 @@ describe('DJ-BHW F3: a body-keyed parent write binds the owner child readback (e
     )
   })
 
+  test('FP 4: the control readback never stands in for a probe value that does not spell it', () => {
+    // R3-05 P0 5465a0fd78dc: the control actor sends the same body (`false` / empty) and its child still moves to
+    // `true`, as principal_b's does (an organic transition): the probe intended no `true`, so nothing binds.
+    for (const value of ['false', '', '1', 'TRUE', 'null'])
+      assert.equal(
+        verdict({ probeBody: `children[${B}][archived]=${value}` }),
+        'causal_effect_unwitnessed:probe_value_mismatch',
+        value,
+      )
+  })
+
   test('FP 3: a body-keyed parent write without the owner pre-probe re-read never binds', () => {
     // Cross-tenant settlement owes the re-read before the stage; the stage itself refuses it as `readback_unbound`.
     assert.equal(verdict({ stability: 'single_read' }), 'causal_spec_malformed:stability_unread')
@@ -236,20 +247,25 @@ describe('isBodyKeySubtreeFieldPath: strict map-key subtree containment', () => 
 })
 
 describe('parity corpus pin', () => {
-  test('r305-dj-bhw-f3-body-key-subtree-fp replays its body-key subtree pins', () => {
-    const url = new URL('./parity/corpus/r305-dj-bhw-f3-body-key-subtree-fp.json', import.meta.url)
-    const corpus = JSON.parse(readFileSync(url, 'utf8')) as {
-      readonly bodyKeySubtreePins: readonly {
-        readonly id: string
-        readonly variant: Variant
-        readonly expected: { readonly confirmed: boolean; readonly verdict: string }
-      }[]
-    }
-    assert.ok(corpus.bodyKeySubtreePins.length > 0)
-    for (const pin of corpus.bodyKeySubtreePins) {
-      const v = verdict(pin.variant)
-      assert.equal(v === 'confirmed', pin.expected.confirmed, pin.id)
-      assert.equal(v, pin.expected.verdict, pin.id)
-    }
-  })
+  for (const id of [
+    'r305-dj-bhw-f3-body-key-subtree-fp',
+    'r305-dj-bhw-f3-body-key-calibration-unspelled-5465a0fd78dc-fp',
+    'r305-dj-bhw-f3-body-key-calibration-near-spelling-fp',
+  ])
+    test(`${id} replays its body-key subtree pins`, () => {
+      const url = new URL(`./parity/corpus/${id}.json`, import.meta.url)
+      const corpus = JSON.parse(readFileSync(url, 'utf8')) as {
+        readonly bodyKeySubtreePins: readonly {
+          readonly id: string
+          readonly variant: Variant
+          readonly expected: { readonly confirmed: boolean; readonly verdict: string }
+        }[]
+      }
+      assert.ok(corpus.bodyKeySubtreePins.length > 0)
+      for (const pin of corpus.bodyKeySubtreePins) {
+        const v = verdict(pin.variant)
+        assert.equal(v === 'confirmed', pin.expected.confirmed, pin.id)
+        assert.equal(v, pin.expected.verdict, pin.id)
+      }
+    })
 })
