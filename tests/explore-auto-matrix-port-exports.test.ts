@@ -13,8 +13,9 @@ const ROOT = join(import.meta.dirname, '..')
 const PORT = 'src/server/core/ports/explore-auto-matrix.ts'
 
 function exportedNames(file: string): string[] {
-  const decl = /^export\s+(?:declare\s+)?(?:const|let|function|interface|type|class|enum)\s+([A-Za-z_$][\w$]*)/gm
-  return [...readFileSync(join(ROOT, file), 'utf8').matchAll(decl)].map((m) => m[1] as string)
+  const decl =
+    /^export\s+(?:declare\s+)?(?:const|let|function|interface|type|class|enum)\s+([A-Za-z_$][\w$]*)/gm
+  return [...readFileSync(join(ROOT, file), 'utf8').matchAll(decl)].map(m => m[1] as string)
 }
 
 function* sourceFiles(dir: string): Generator<string> {
