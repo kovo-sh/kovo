@@ -170,10 +170,14 @@ function techniqueGap(
   }
 }
 
-/** An arm's sealed planes as an `unauthControlDenied` exchange (`null`: a lossy, truncated or unobserved body). */
+/**
+ * An arm's sealed planes as an `unauthControlDenied` exchange (`null`: a lossy, truncated or unobserved body). `rank`
+ * is its position in that two-arm re-seal (the control is cited before the probe), never the raw exchange `seq`.
+ */
 function sealExchangeOf(
   p: FactEvidenceProjection,
   arm: CustodyArm,
+  rank: number,
 ): ProtocolStateSealExchange | null {
   const requestBody = sealedBodyText(p.view, arm.ref, 'request')
   const responseBody = sealedBodyText(p.view, arm.ref, 'response')
@@ -181,7 +185,7 @@ function sealExchangeOf(
   const f = arm.fact
   return {
     exchangeId: f.exchangeId,
-    seq: f.seq,
+    seq: rank,
     origin: f.origin,
     method: f.method,
     pathAndQuery: f.pathAndQuery,
@@ -197,7 +201,7 @@ function sealExchangeOf(
 function deniedLeakFree(p: FactEvidenceProjection, ctl: CustodyArm, probe: CustodyArm): boolean {
   if (!deniedOnWire(p, ctl)) return false
   if (outcomeIsAuthDenial(foldStatus(ctl.fact.status))) return true
-  const [c, r] = [sealExchangeOf(p, ctl), sealExchangeOf(p, probe)]
+  const [c, r] = [sealExchangeOf(p, ctl, 0), sealExchangeOf(p, probe, 1)]
   return c !== null && r !== null && unauthControlDenied(c, r, null, 'invalid_credential')
 }
 

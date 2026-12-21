@@ -244,5 +244,8 @@ describe('jwt_oauth_bypass loopback: a genuine issued key in the query or body i
     assert.equal((vuln.hint ?? '').includes(FORGED_ARM_CUSTODY_GAP), false, summary(vuln))
     const clean = await prove(s, 'clean')
     assert.equal(clean.confirmed, false, 'strict twin rejects the never-issued key')
+    // Same named refusal as the vulnerable twin: a query-carried key is no representable JWS carrier.
+    assert.equal(clean.reasonCode, 'missing_protocol_state_custody', summary(clean))
+    assert.match(clean.hint ?? '', /request is unarmed \(carrier_unrepresentable\)/, summary(clean))
   })
 })
