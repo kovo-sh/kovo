@@ -483,7 +483,7 @@ function settleDeclaredChain(
   }
   const judged = { ...verification, confirmed: res.confirmed && verification.confirmed }
   const grade = compositeGradeOf(core, runLog, {
-    ...{ state, chain, hops, edges, admissions, pivot },
+    ...{ state, chain, hops, edges, pivot },
     hopSurfaces: receipt.hops.map(h => h.surface),
     verification: judged,
   })

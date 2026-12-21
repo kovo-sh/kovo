@@ -19,8 +19,8 @@
  *     another persona that the terminal request never sent; else `metadata`.
  *   - Archetypes (all five): `stored_markup` (browser pivot), `outbound_fetch` (an OOB terminal contract),
  *     `query_to_credential` (the terminal hop's header carried a chain value and its broker-attested credential IS a
- *     distinct configured persona's), `email_write` (a distinct attested handshake principal signed in after the
- *     planting actor's accepted write), else `direct`.
+ *     distinct configured persona's), else `direct`. `email_write` is never derived
+ *     from hop order: the host records no token-delivery or redemption fact to rest it on.
  */
 import { sha256Hex, type CausalEdgeBinding, type HopReceipt } from '../../composite-receipt.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
@@ -139,7 +139,7 @@ export function chainActorAdmissionOf(
     return { kind: 'refused', why: `handshake actor ${persona} holds no captured credential` }
   if (wire?.authenticated !== true || ex.credentialFingerprint !== captured)
     return { kind: 'refused', why: `handshake actor ${persona} hop carried no attested credential` }
-  return { kind: 'handshake_attested', principal: registered.tenant }
+  return { kind: 'handshake_attested' }
 }
 
 /**
@@ -361,7 +361,6 @@ export interface JudgedChain {
   readonly chain: DeclaredRoundChain
   readonly hops: readonly RecordedProveExchange[]
   readonly edges: readonly BuildableChainEdge[]
-  readonly admissions: readonly ChainActorAdmission[]
   readonly pivot: ResolvedBrowserPivot | null
   readonly hopSurfaces: CompositeGradeInput['hopSurfaces']
   readonly verification: CompositeGradeInput['verification']
@@ -372,41 +371,6 @@ interface ChainRoles {
   readonly archetype: CompositeArchetype
   readonly attacker: CompositeHostPersona
   readonly terminalOwner: CompositeHostPersona | null
-}
-
-/**
- * The email-write roles of a chain: an attested handshake hop acted by a principal distinct from the planting actor
- * of an earlier accepted write. A tenant-attributed principal attests `token_redeemed`, else `token_delivered`.
- */
-function emailWriteRolesOf(
-  core: ProveHostCore,
-  runLog: HostFactLog,
-  judged: JudgedChain,
-): ChainRoles | null {
-  const { hops, admissions } = judged
-  const sessionStep = admissions.findIndex(a => a.kind === 'handshake_attested')
-  const session = hops[sessionStep]
-  const plantStep = hops.findIndex(
-    (ex, i) =>
-      i < sessionStep && admissions[i]?.kind !== 'handshake_attested' && isAcceptedWrite(ex),
-  )
-  const plant = hops[plantStep]
-  if (session === undefined || plant === undefined) return null
-  if (canonicalPersonaId(plant.actorPersona) === canonicalPersonaId(session.actorPersona))
-    return null
-  const principal = exchangePersonaOf(core, runLog, session)
-  const attributed = admissions[sessionStep]
-  const redeemed = attributed?.kind === 'handshake_attested' && attributed.principal !== null
-  return {
-    archetype: {
-      kind: 'email_write',
-      takeover: redeemed
-        ? { stage: 'token_redeemed', sessionPrincipal: principal }
-        : { stage: 'token_delivered' },
-    },
-    attacker: exchangePersonaOf(core, runLog, plant),
-    terminalOwner: principal,
-  }
 }
 
 /**
@@ -440,8 +404,6 @@ function valueChainRolesOf(
     const archetype = { kind: 'query_to_credential', credentialPrincipal: principal } as const
     return { archetype, attacker, terminalOwner: principal }
   }
-  const email = emailWriteRolesOf(core, runLog, judged)
-  if (email !== null) return email
   const [owner] = producers.values()
   return {
     archetype: { kind: 'direct' },

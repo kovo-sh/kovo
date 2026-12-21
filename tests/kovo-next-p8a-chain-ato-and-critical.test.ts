@@ -37,10 +37,7 @@ import {
   confirmedChainCompositeOf,
   settleChainReceipt,
 } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
-import type {
-  BuildableChainEdge,
-  ChainActorAdmission,
-} from '../src/server/verify/coding-prove/prove-chain-types.ts'
+import type { BuildableChainEdge } from '../src/server/verify/coding-prove/prove-chain-types.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   buildProveHostCore,
@@ -492,7 +489,6 @@ describe('P8A terminal data class + Critical archetypes', () => {
   /** A judged chain over the harness core: `hops` acted as given, confirmed under `cls`. */
   function judged(
     hops: readonly RecordedProveExchange[],
-    admissions: readonly ChainActorAdmission[],
     cls: string,
     extra: Partial<JudgedChain> = {},
   ): JudgedChain {
@@ -506,7 +502,6 @@ describe('P8A terminal data class + Critical archetypes', () => {
       } as never,
       hops,
       edges: [],
-      admissions,
       pivot: null,
       hopSurfaces: hops.map(() => 'http' as const),
       verification: { confirmed: true, terminalVulnClass: cls },
@@ -517,7 +512,7 @@ describe('P8A terminal data class + Critical archetypes', () => {
   it('direct + host-attested sensitive data class (no hardcoded metadata ceiling)', () => {
     const h = harness('denied')
     const terminal = ex({ exchangeId: 'g1', responseBody: canary.plaintext })
-    const input = compositeGradeOf(h.core, h.factLog, judged([terminal], [{ kind: 'low' }], 'bfla'))
+    const input = compositeGradeOf(h.core, h.factLog, judged([terminal], 'bfla'))
     assert.equal(input.archetype.kind, 'direct')
     assert.equal(input.terminalDataClass, 'sensitive')
   })
@@ -534,7 +529,7 @@ describe('P8A terminal data class + Critical archetypes', () => {
     const input = compositeGradeOf(
       h.core,
       h.factLog,
-      judged([plant], [{ kind: 'low' }], 'xss_stored', { pivot, hopSurfaces: ['http', 'browser'] }),
+      judged([plant], 'xss_stored', { pivot, hopSurfaces: ['http', 'browser'] }),
     )
     assert.equal(input.archetype.kind, 'stored_markup')
     assert.equal(input.terminalMethod, 'GET')
@@ -543,13 +538,9 @@ describe('P8A terminal data class + Critical archetypes', () => {
   it('outbound_fetch: an OOB terminal contract; secret readback only with a host-attested leak', () => {
     const h = harness('denied')
     const leak = ex({ exchangeId: 'g3', responseBody: canary.plaintext })
-    const read = compositeGradeOf(h.core, h.factLog, judged([leak], [{ kind: 'low' }], 'oob'))
+    const read = compositeGradeOf(h.core, h.factLog, judged([leak], 'oob'))
     assert.deepEqual(read.archetype, { kind: 'outbound_fetch', effect: 'secret_readback' })
-    const blind = compositeGradeOf(
-      h.core,
-      h.factLog,
-      judged([ex({ exchangeId: 'g4' })], [{ kind: 'low' }], 'oob'),
-    )
+    const blind = compositeGradeOf(h.core, h.factLog, judged([ex({ exchangeId: 'g4' })], 'oob'))
     assert.deepEqual(blind.archetype, { kind: 'outbound_fetch', effect: 'callback_only' })
     const veto = gradeComposite(blind)
     assert.equal(veto.kind, 'not_critical')
@@ -574,7 +565,7 @@ describe('P8A terminal data class + Critical archetypes', () => {
     const input = compositeGradeOf(
       h.core,
       h.factLog,
-      judged([producer, terminal], [{ kind: 'low' }, { kind: 'low' }], 'bfla', { chain, edges }),
+      judged([producer, terminal], 'bfla', { chain, edges }),
     )
     assert.equal(input.archetype.kind, 'query_to_credential')
     assert.ok(input.archetype.kind === 'query_to_credential')
@@ -584,41 +575,26 @@ describe('P8A terminal data class + Critical archetypes', () => {
     const plain = compositeGradeOf(
       h.core,
       h.factLog,
-      judged([producer, own], [{ kind: 'low' }, { kind: 'low' }], 'bfla', { chain, edges }),
+      judged([producer, own], 'bfla', { chain, edges }),
     )
     assert.notEqual(plain.archetype.kind, 'query_to_credential')
   })
 
-  it('email_write: a distinct attested handshake principal signs in after the planting write', () => {
+  it('clean twin: a write then a distinct handshake session never grades as an email-write takeover (0 FP)', () => {
+    // Hop order alone (an accepted POST, then any attested handshake hop by another persona) carries no host fact
+    // of an email/recovery write, token delivery or redemption: the grade must not claim `email_write`.
     const h = harness('denied')
     const plant = ex({ exchangeId: 'e1', actorPersona: 'alice', method: 'POST', status: 200 })
     const session = ex({ exchangeId: 'e2', actorPersona: HANDSHAKE })
-    const redeemed = compositeGradeOf(
-      h.core,
-      h.factLog,
-      judged(
-        [plant, session],
-        [{ kind: 'low' }, { kind: 'handshake_attested', principal: 't-v' }],
-        'bfla',
-      ),
+    const input = compositeGradeOf(h.core, h.factLog, judged([plant, session], 'bfla'))
+    assert.equal(input.archetype.kind, 'direct')
+    assert.equal(
+      input.attacker.personaId,
+      HANDSHAKE,
+      'the terminal hop actor is the acting principal',
     )
-    assert.equal(redeemed.archetype.kind, 'email_write')
-    assert.ok(redeemed.archetype.kind === 'email_write')
-    assert.equal(redeemed.archetype.takeover.stage, 'token_redeemed')
-    assert.equal(redeemed.attacker.personaId, 'alice')
-    const delivered = compositeGradeOf(
-      h.core,
-      h.factLog,
-      judged(
-        [plant, session],
-        [{ kind: 'low' }, { kind: 'handshake_attested', principal: null }],
-        'bfla',
-      ),
-    )
-    assert.ok(delivered.archetype.kind === 'email_write')
-    assert.equal(delivered.archetype.takeover.stage, 'token_delivered')
-    const grade = gradeComposite(delivered)
-    assert.ok(grade.kind === 'not_critical' && grade.veto.kind === 'email_write_takeover_unproven')
+    assert.equal(input.terminalOwner, null, 'no causal edge binds the planting hop to the session')
+    assert.notEqual(gradeComposite(input).kind, 'critical')
   })
 })
 
