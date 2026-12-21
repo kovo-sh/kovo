@@ -15,6 +15,10 @@
  * strictly isolated from every anonymous control: the decoy rides the hop's own persona on the wire, but the round
  * records it under the ledger actor {@link chainAblationActorOf} (`chain_ablation:<persona>`), so no settlement that
  * selects anonymous controls by persona ever reads a decoy the target denied as one; only chain settlement pairs it.
+ *
+ * Inside `kovo.fork()` the decoy runs on its own sibling fork of the probe fork's current state (`sendInAblationFork`):
+ * same state minus the chain value, and the probe's universe never sees the decoy; a sibling that cannot be checked
+ * out leaves the hop `not_sent` (`fork_unavailable`), so its chain refuses.
  */
 import { randomInt } from 'node:crypto'
 import type { AblationNotSentReason, ChainValueHandle } from './prove-chain-types.ts'
@@ -23,6 +27,7 @@ import {
   substituteBodyHandles,
   substituteUrlHandles,
 } from './prove-handle-subst.ts'
+import { sendInAblationFork } from './prove-fork-chain.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -193,11 +198,14 @@ export async function sendChainDecoyFirst(
   const raw = { url: rawReq.url, headers: rawHeaders, wireBody, body: rawBody }
   const resolved = resolveProveWire(targetOrigin, state.mints, raw)
   try {
-    await send({
-      ...resolved,
-      ...{ rawReq, rawHeaders, rawBody, wireBody, usedHandles: new Set(swaps.values()) },
-      ledgerActor: chainAblationActorOf(hop.persona, hop.authenticated),
-    })
+    const sent = await sendInAblationFork(state, () =>
+      send({
+        ...resolved,
+        ...{ rawReq, rawHeaders, rawBody, wireBody, usedHandles: new Set(swaps.values()) },
+        ledgerActor: chainAblationActorOf(hop.persona, hop.authenticated),
+      }),
+    )
+    if (sent.kind === 'fork_unavailable') return notSent('fork_unavailable')
   } catch (err) {
     if (!(err instanceof ProveHttpTransportError)) throw err
     return notSent(

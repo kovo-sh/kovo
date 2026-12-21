@@ -143,6 +143,31 @@ export function chainActorAdmissionOf(
 }
 
 /**
+ * Why `persona` may not be the observer of a cross-plane chain value (`null`: a declared anonymous / low persona that
+ * itself acted a chain hop, i.e. the attacker side). Any other observer refuses: a value only a victim's or an admin's
+ * mailbox or browser saw, or one a persona without a declared tier saw, was never in the attacker's reach.
+ */
+export function planeObserverRefusalOf(
+  core: ProveHostCore,
+  persona: string,
+  hopActors: readonly string[],
+): string | null {
+  if (!hopActors.some(a => canonicalPersonaId(a) === canonicalPersonaId(persona)))
+    return `plane observer ${persona} acted no chain hop`
+  const privilege = declaredPersonaPrivilege(personaInfoOf(core, persona))
+  switch (privilege) {
+    case 'anon':
+    case 'low':
+      return null
+    case 'privileged':
+    case 'undeclared':
+      return `plane observer ${persona} is ${privilege}`
+    default:
+      return assertNever(privilege, 'plane observer privilege')
+  }
+}
+
+/**
  * CVSS tier of a chain persona from its declared privilege. A declared-anonymous actor is `unauthenticated` only when
  * its recorded exchange's broker wire record proves no credential; missing provenance fails closed to `low_privilege`
  * (an attested handshake persona is `undeclared`: `low_privilege`).
@@ -208,20 +233,35 @@ export function pivotHopOf(
 /**
  * The causal edge of one buildable chain edge: a `state_transition_binding` when its value is the created-object
  * `Location` a 2xx write answered (the decoy is its ablation on a sibling entity), else a digest-only `value_binding`
- * (`valueDigest` = sha256 of the target-produced value; NEVER a capability handle).
+ * (`valueDigest` = sha256 of the target-produced value; NEVER a capability handle). A cross-plane value
+ * (`planeHopIdOf` names its SMTP / DOM receipt hop) binds from that plane hop, whose cited OOB event / browser trace
+ * carries the digest, never from the hop that caused it.
  */
 export function chainValueEdgeOf(
   state: Pick<RoundState, 'mints'>,
   chain: DeclaredRoundChain,
   hops: readonly RecordedProveExchange[],
   edge: BuildableChainEdge,
+  planeHopIdOf: ReadonlyMap<string, string>,
 ): CausalEdgeBinding {
   const fromStep = chain.hops.indexOf(edge.intent.producer)
   const plaintext = state.mints.get(edge.intent.value)!.plaintext
   const record = chain.values.find(v => v.handle === edge.intent.value)
   const producer = hops[fromStep]
-  const ends = { fromHopId: hopIdOf(fromStep), toHopId: hopIdOf(edge.intent.consumerStep) }
-  if (record?.source === 'location' && producer !== undefined && isAcceptedWrite(producer)) {
+  const toHopId = hopIdOf(edge.intent.consumerStep)
+  const planeHop = planeHopIdOf.get(String(edge.intent.value))
+  if (planeHop !== undefined) {
+    return {
+      kind: 'value_binding',
+      fromHopId: planeHop,
+      toHopId,
+      valueDigest: sha256Hex(plaintext),
+      targetExchangeId: edge.consumer,
+    }
+  }
+  const ends = { fromHopId: hopIdOf(fromStep), toHopId }
+  const location = record?.plane.kind === 'http_response' && record.plane.from === 'location'
+  if (location && producer !== undefined && isAcceptedWrite(producer)) {
     return {
       kind: 'state_transition_binding',
       ...ends,
@@ -396,7 +436,9 @@ function valueChainRolesOf(
     const producer = hops[chain.hops.indexOf(intent.producer)]
     if (intent.consumerStep !== hops.length - 1 || producer === undefined) continue
     consumed.add(String(intent.value))
-    if (producer.actorPersona !== terminal.actorPersona)
+    // A cross-plane value's owner is not its causing hop's actor (an envelope / DOM capture names no owner).
+    const plane = chain.values.find(v => v.handle === intent.value)?.plane.kind
+    if (plane === 'http_response' && producer.actorPersona !== terminal.actorPersona)
       producers.set(producer.actorPersona, producer)
   }
   const principal = credentialPrincipalOf(core, runLog, terminal, consumed)

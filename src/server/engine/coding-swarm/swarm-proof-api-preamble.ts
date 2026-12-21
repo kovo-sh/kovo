@@ -40,7 +40,7 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   await alice.fetch(url, { method, json }) returns a Response.
 - ${SCRIPT_MEMBERS_LINE}
 - Mints: kovo.mint(${mintKinds(false)}); with a second options argument: ${mintKinds(true)}.
-  Send kovo.mint values verbatim in the target slot (never wrap or invent them);
+  Send kovo.mint values verbatim in the target slot (never wrap or invent);
   keep other bytes identical across arms.
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).
