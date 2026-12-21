@@ -41,7 +41,14 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { createLockFile, pidSignalable, removeLockIf } from './file-lock.mts'
+import {
+  currentOwner,
+  ownerAlive,
+  ownerTag,
+  ownerTagAlive,
+  parseOwnerRecord,
+} from './boot-safe-lock.mts'
+import { createLockFile, removeLockIf } from './file-lock.mts'
 import type { GatePriorityLane } from './gate-priority-lane.mts'
 import type { GateToolchain } from './gate-toolchain.mts'
 import type { UnitEntry } from './gate-unit-cache.mts'
@@ -381,9 +388,9 @@ function custodyKey(dir: string): Buffer {
   return Buffer.from(hex, 'hex')
 }
 
-/** tmp (`<name>.<pid>.<hex>.tmp`) + rename; a failed write removes its tmp. */
+/** tmp (`<name>.<ownerTag>.<hex>.tmp`) + rename; a failed write removes its tmp. */
 function writeAtomic(path: string, text: string, mode: number): void {
-  const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
+  const tmp = `${path}.${ownerTag()}.${randomBytes(4).toString('hex')}.tmp`
   try {
     writeFileSync(tmp, text, { mode })
     renameSync(tmp, path)
@@ -393,12 +400,11 @@ function writeAtomic(path: string, text: string, mode: number): void {
   }
 }
 
-/** The writer pid of a `writeAtomic` tmp name, or null for any other name. */
-function tmpWriter(name: string): number | null {
+/** The writer `ownerTag` of a `writeAtomic` tmp name, or null for any other name. */
+function tmpWriter(name: string): string | null {
   const parts = name.split('.')
   if (parts.at(-1) !== 'tmp' || parts.length < 4) return null
-  const pid = Number(parts.at(-3))
-  return Number.isInteger(pid) && pid > 0 ? pid : null
+  return parts.at(-3) ?? null
 }
 
 /** Remove every dead writer's orphan tmp under `root`'s index dirs, holding `<root>/.maintain.lock`. */
@@ -406,14 +412,12 @@ function maintainStore(root: string, log: (line: string) => void): void {
   if (!existsSync(root)) return
   const lock = join(root, '.maintain.lock')
   const holderDead = (text: string) => {
-    const pid = Number(text)
-    return !(Number.isInteger(pid) && pid > 0 && pidSignalable(pid))
+    const rec = parseOwnerRecord(text)
+    return rec === null || !ownerAlive(rec.pid, rec.owner)
   }
-  if (!createLockFile(lock, String(process.pid))) {
-    if (
-      removeLockIf(lock, cur => holderDead(cur.text)) === null ||
-      !createLockFile(lock, String(process.pid))
-    ) {
+  const token = JSON.stringify({ pid: process.pid, owner: currentOwner() })
+  if (!createLockFile(lock, token)) {
+    if (removeLockIf(lock, cur => holderDead(cur.text)) === null || !createLockFile(lock, token)) {
       log('GATE_UNIT_MAINTAIN skipped=lock_held')
       return
     }
@@ -424,15 +428,15 @@ function maintainStore(root: string, log: (line: string) => void): void {
       const dir = join(root, index)
       if (!unlessVanished(() => statSync(dir))?.isDirectory()) continue
       for (const name of unlessVanished(() => readdirSync(dir)) ?? []) {
-        const pid = tmpWriter(name)
-        if (pid === null || pidSignalable(pid)) continue
+        const writer = tmpWriter(name)
+        if (writer === null || ownerTagAlive(writer)) continue
         rmSync(join(dir, name), { force: true })
         removed += 1
       }
     }
     if (removed > 0) log(`GATE_UNIT_MAINTAIN orphan_tmp_removed=${removed}`)
   } finally {
-    removeLockIf(lock, cur => cur.text === String(process.pid))
+    removeLockIf(lock, cur => cur.text === token)
   }
 }
 

@@ -119,6 +119,42 @@ export function sameOwner(pid: number, id: BootIdentity | null): boolean {
   return id.pidStart === null || start === null || id.pidStart === start
 }
 
+/** An owner-stamped lock record: `{ pid, owner }` plus whatever token fields its writer adds. */
+export interface OwnerRecord {
+  readonly pid: number
+  readonly owner: BootIdentity | null
+}
+
+/** A lock text written as JSON `{ pid, owner, ... }`; null when torn, foreign or not a positive-pid record. */
+export function parseOwnerRecord(text: string): OwnerRecord | null {
+  let rec: unknown
+  try {
+    rec = JSON.parse(text)
+  } catch {
+    return null // a torn / foreign write names no owner: callers treat it as a dead holder
+  }
+  if (typeof rec !== 'object' || rec === null) return null
+  const { pid, owner } = rec as { pid?: unknown; owner?: unknown }
+  if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return null
+  return { pid, owner: parseBootIdentity(owner) }
+}
+
+/**
+ * A dot-free file-name token `<pid>-<pidStart|x>` naming this process (tmp files whose name is their only record).
+ * `ownerTagAlive` judges it on this host: a reused PID (another start time) reads dead.
+ */
+export function ownerTag(): string {
+  return `${process.pid}-${currentOwner().pidStart ?? 'x'}`
+}
+
+/** Is the writer named by an `ownerTag` token still alive here? False for a malformed token. */
+export function ownerTagAlive(tag: string): boolean {
+  const [pidText, start] = tag.split('-')
+  if (!pidText || !/^\d+$/.test(pidText) || start === undefined) return false
+  const pidStart = start === 'x' ? null : start
+  return ownerAlive(Number(pidText), { host: hostname(), bootId: null, pidStart })
+}
+
 // ── Heartbeat run lock ──────────────────────────────────────────────────────────────────────────────────────────
 
 export interface RunLockOptions {

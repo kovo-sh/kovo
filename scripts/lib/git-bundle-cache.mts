@@ -14,8 +14,9 @@
  *   an old-value check) by exactly one creator, so concurrent creators of the same sha (different prereqs, or a
  *   different cacheDir/lock) never delete each other's ref mid-bundle.
  * - Single flight across processes: `<key>.lock` through the repo's one lock-file primitive (`file-lock.mts`
- *   create-only publish, dead-holder reclaim under the reclaim guard) with a short exponential poll backoff.
- * - Atomic publish: `<key>.bundle.tmp.<pid>` + `renameSync`, so a reader never sees a half-written bundle.
+ *   create-only publish of `{ pid, owner, nonce }`, boot-safe dead-holder reclaim (`ownerAlive`) under the reclaim
+ *   guard) with a short exponential poll backoff.
+ * - Atomic publish: `<key>.bundle.tmp.<ownerTag>` + `renameSync`, so a reader never sees a half-written bundle.
  * - Disk bound: after a create, only the newest `keep` bundles by mtime are retained (a cache hit refreshes mtime);
  *   pruned names are returned for caller telemetry. Orphan temp files of dead creators are removed too.
  */
@@ -34,7 +35,14 @@ import {
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { createLockFile, pidSignalable, removeLockIf } from './file-lock.mts'
+import {
+  currentOwner,
+  ownerAlive,
+  ownerTag,
+  ownerTagAlive,
+  parseOwnerRecord,
+} from './boot-safe-lock.mts'
+import { createLockFile, removeLockIf } from './file-lock.mts'
 import { execFilePromise } from './pool-remote-run.mts'
 
 export interface BundleExecResult {
@@ -97,13 +105,14 @@ function mtimeOrNull(path: string): number | null {
 }
 
 function deadHolder(text: string): boolean {
-  const pid = Number.parseInt(text.split(':')[0] ?? '', 10)
-  return !(pid > 0 && pidSignalable(pid))
+  const rec = parseOwnerRecord(text)
+  return rec === null || !ownerAlive(rec.pid, rec.owner)
 }
 
-/** Wait for and take `<lock>` (`pid:nonce`); a lock whose holder PID is gone is reclaimed. Returns the release fn. */
+/** Wait for and take `<lock>` (`{ pid, owner, nonce }`); a lock whose owner is proven dead is reclaimed. */
 async function acquire(lock: string): Promise<() => void> {
-  const token = `${process.pid}:${randomBytes(6).toString('hex')}`
+  const nonce = randomBytes(6).toString('hex')
+  const token = JSON.stringify({ pid: process.pid, owner: currentOwner(), nonce })
   let pollMs = LOCK_POLL_START_MS
   while (!createLockFile(lock, token)) {
     if (removeLockIf(lock, cur => deadHolder(cur.text)) !== null) continue
@@ -118,9 +127,9 @@ function prune(cacheDir: string, keep: number, keepPath: string): string[] {
   const bundles: { path: string; mtimeMs: number }[] = []
   for (const name of readdirSync(cacheDir)) {
     const path = join(cacheDir, name)
-    const tmp = /\.bundle\.tmp\.(\d+)$/.exec(name)
+    const tmp = /\.bundle\.tmp\.([^.]+)$/.exec(name)
     if (tmp) {
-      if (!pidSignalable(Number(tmp[1]))) rmSync(path, { force: true })
+      if (!ownerTagAlive(tmp[1]!)) rmSync(path, { force: true })
     } else if (name.endsWith('.bundle') && path !== keepPath) {
       const mtimeMs = mtimeOrNull(path) // a concurrent prune (another key's lock) may have removed it
       if (mtimeMs !== null) bundles.push({ path, mtimeMs })
@@ -238,7 +247,7 @@ export async function ensureCachedGitBundle(
   try {
     const cached = hit()
     if (cached) return cached
-    const tmp = `${path}.tmp.${process.pid}`
+    const tmp = `${path}.tmp.${ownerTag()}`
     const ref = creatorRef(sha, prereq)
     const err = await createBundle(
       repoDir,

@@ -74,7 +74,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { createLockFile, pidSignalable, readLockFile, removeLockIf } from './file-lock.mts'
+import { currentOwner, ownerAlive, parseOwnerRecord } from './boot-safe-lock.mts'
+import { createLockFile, readLockFile, removeLockIf } from './file-lock.mts'
 import { runPoolFuzz } from './fuzz-failure-verdict.mts'
 import {
   BACKSTOP_SEC,
@@ -245,14 +246,14 @@ export async function dispatchKernelPostReviews(
     return [{ kind: 'error', id: null, detail: scan.violations.join(' | ') }]
   if (scan.open.length === 0) return []
   const lock = join(o.stateDir, LOCK_FILE)
-  const token = `${process.pid}:${Date.now()}`
+  const token = JSON.stringify({ pid: process.pid, owner: currentOwner(), at: Date.now() })
   if (!o.dryRun) {
     mkdirSync(o.stateDir, { recursive: true })
     while (!createLockFile(lock, token)) {
       const cur = readLockFile(lock)
       if (cur === null) continue
-      const holder = Number.parseInt(cur.text.split(':')[0] ?? '', 10)
-      if (holder > 0 && pidSignalable(holder)) return [{ kind: 'busy' }]
+      const holder = parseOwnerRecord(cur.text)
+      if (holder !== null && ownerAlive(holder.pid, holder.owner)) return [{ kind: 'busy' }]
       removeLockIf(lock, c => c.text === cur.text)
     }
   }

@@ -32,6 +32,7 @@ import {
   renderFixBrief,
   triageDiscoveries,
 } from '../scripts/lib/c103-recall-fuzzer-triage.mts'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { type BacklogItem, readBacklog } from '../scripts/lib/coord-backlog.mts'
 import {
   passingCandidates,
@@ -405,19 +406,32 @@ describe('c103-recall-fuzzer-daemon (real process)', () => {
     assert.equal(daemon(b, ['--mutator', 'x', '--sample', '3']).code, 2)
   })
 
-  test('lock contention: a live holder makes the tick a no-op; a dead holder is reclaimed', t => {
+  test('lock contention: a live or foreign holder makes the tick a no-op; a dead or recycled holder is reclaimed', t => {
     const b = box(t)
     const report = writeReport(b, 'report.json', [disc('m_a', 'code_a', ['s1'])])
     mkdirSync(b.state, { recursive: true })
     const lock = join(b.state, 'c103-fuzzer-daemon.lock')
-    writeFileSync(lock, `${hostname()}:${process.pid}`)
-    const busy = daemon(b, ['--json', '--from-report', report])
-    assert.equal(busy.code, 0, busy.err)
-    assert.equal(JSON.parse(busy.out).status, 'busy')
+    const holder = (pid: number, owner: object) => JSON.stringify({ pid, owner })
+    const busyWith = (text: string): void => {
+      writeFileSync(lock, text)
+      const busy = daemon(b, ['--json', '--from-report', report])
+      assert.equal(busy.code, 0, busy.err)
+      assert.equal(JSON.parse(busy.out).status, 'busy')
+    }
+    busyWith(holder(process.pid, bootIdentity(process.pid)))
+    busyWith(holder(1, { host: `${hostname()}-other`, bootId: null, pidStart: null }))
     assert.ok(!existsSync(join(b.state, 'coord-backlog.jsonl')))
+    if (bootIdentity(process.pid).pidStart !== null) {
+      // Power cut: the recorded PID is live again but names another process (another start time): reclaimed.
+      writeFileSync(lock, holder(process.pid, { ...bootIdentity(process.pid), pidStart: '1' }))
+      const ran = daemon(b, ['--json', '--from-report', report, '--force'])
+      assert.equal(ran.code, 0, ran.err)
+      assert.equal(JSON.parse(ran.out).status, 'clean')
+      assert.ok(!existsSync(lock))
+    }
     const dead = spawnSync(process.execPath, ['-e', 'process.pid'])
-    writeFileSync(lock, `${hostname()}:${dead.pid}`)
-    const ran = daemon(b, ['--json', '--from-report', report])
+    writeFileSync(lock, holder(dead.pid!, bootIdentity(process.pid)))
+    const ran = daemon(b, ['--json', '--from-report', report, '--force'])
     assert.equal(ran.code, 0, ran.err)
     assert.equal(JSON.parse(ran.out).status, 'clean')
     assert.ok(!existsSync(lock))

@@ -20,7 +20,16 @@ import { hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { acquireRunLock, bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
+import {
+  acquireRunLock,
+  bootIdentity,
+  currentOwner,
+  ownerAlive,
+  ownerTag,
+  ownerTagAlive,
+  parseOwnerRecord,
+} from '../scripts/lib/boot-safe-lock.mts'
+import { type BundleExec, ensureCachedGitBundle } from '../scripts/lib/git-bundle-cache.mts'
 import { readLiveDag } from '../scripts/lib/coord-backlog-drainer-live-dag.mts'
 import { scanCriticalPathStragglers } from '../scripts/lib/velocity-watchdog-straggler.mts'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
@@ -971,5 +980,55 @@ test(
     assert.equal(parkedRedispatchPid(stateDir, 's1', deps), null, 'a reused PID holds nothing')
     assert.ok(!existsSync(file), 'and its entry is pruned')
     assert.deepEqual(undecodable, [])
+  },
+)
+
+// ── G9 S2: owner records + tags (cache / review / fuzzer locks) ──────────────────────────────────────────────────
+
+test(
+  'G9 S2: owner records and tmp-name tags judge live, dead, recycled and torn owners',
+  onLinux,
+  () => {
+    const me = currentOwner()
+    const rec = parseOwnerRecord(JSON.stringify({ pid: process.pid, owner: me, nonce: 'n' }))
+    assert.deepEqual(rec, { pid: process.pid, owner: me })
+    assert.equal(parseOwnerRecord('4242:nonce'), null, 'a torn / pre-owner text names no owner')
+    assert.equal(parseOwnerRecord(JSON.stringify({ pid: 0, owner: me })), null)
+    assert.equal(ownerTagAlive(ownerTag()), true)
+    assert.equal(ownerTagAlive(`${process.pid}-1`), false, 'same PID, another start time: recycled')
+    assert.equal(ownerTagAlive(`${deadPid()}-x`), false)
+    assert.equal(ownerTagAlive('garbage'), false)
+  },
+)
+
+test(
+  "G9 S2: a recycled-PID bundle lock is reclaimed and dead creators' tmp files pruned",
+  onLinux,
+  async t => {
+    const cacheDir = tmp(t, 'bundle')
+    const sha = 'a'.repeat(40)
+    // The git boundary: `bundle create -q <tmp> <ref>` writes a minimal header naming <ref> at sha.
+    const exec: BundleExec = async (_cmd, args) => {
+      const at = args.indexOf('create')
+      if (at >= 0) writeFileSync(args[at + 2]!, `# v2 git bundle\n${sha} ${args.at(-1)}\n\nPACK`)
+      return { code: 0, stdout: '', stderr: '' }
+    }
+    const recycled = { ...currentOwner(), pidStart: '1' }
+    writeFileSync(
+      join(cacheDir, `${sha}.lock`),
+      JSON.stringify({ pid: process.pid, owner: recycled }),
+    )
+    const orphan = join(cacheDir, `old.bundle.tmp.${process.pid}-1`)
+    const dead = join(cacheDir, `older.bundle.tmp.${deadPid()}-x`)
+    const live = join(cacheDir, `mine.bundle.tmp.${ownerTag()}`)
+    for (const f of [orphan, dead, live]) writeFileSync(f, '')
+    const r = await ensureCachedGitBundle('/repo', sha, { cacheDir, exec, keep: 4 })
+    assert.equal(r.kind === 'ok' && r.created, true, JSON.stringify(r))
+    assert.ok(!existsSync(join(cacheDir, `${sha}.lock`)), 'the lock is released after the create')
+    assert.ok(
+      !existsSync(orphan) && !existsSync(dead),
+      'dead / recycled creators leave no tmp behind',
+    )
+    assert.ok(existsSync(live), "a live creator's tmp is kept")
   },
 )
