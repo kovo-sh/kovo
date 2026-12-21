@@ -7,6 +7,7 @@ import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -15,7 +16,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -24,6 +25,7 @@ import {
   awaitRepairOwnedLanding,
   repairClaimPath,
 } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const roots: string[] = []
@@ -128,6 +130,57 @@ describe('repair-owned waiter probe is read-only', () => {
     const r = await awaitRepairOwnedLanding(
       'n3',
       { stream, branch: 'agents/probe-free' },
+      waitDeps(env, root, []),
+    )
+    assert.equal(r.detail, REPAIR_NO_LANDING_DETAIL)
+  })
+
+  it('a holder record naming a reused live pid from another boot is owner-done', async () => {
+    const stream = 'probe-reused'
+    const { root, env, lock } = setup(stream)
+    writeFileSync(lock, '')
+    const owner = { host: hostname(), bootId: 'boot-before-power-cut', pidStart: null }
+    writeFileSync(`${lock}.holder`, `pid=${process.pid}\nowner=${JSON.stringify(owner)}\n`)
+    const r = await awaitRepairOwnedLanding(
+      'n4',
+      { stream, branch: 'agents/probe-reused' },
+      waitDeps(env, root, []),
+    )
+    assert.equal(r.detail, REPAIR_NO_LANDING_DETAIL)
+  })
+
+  it('a live same-boot owner (or a legacy pid-only record) with a free flock keeps waiting', async () => {
+    for (const [i, owner] of [bootIdentity(process.pid), null].entries()) {
+      const stream = `probe-live-${i}`
+      const { root, env, lock } = setup(stream)
+      writeFileSync(lock, '')
+      const rec = owner ? `owner=${JSON.stringify(owner)}\n` : ''
+      writeFileSync(`${lock}.holder`, `pid=${process.pid}\n${rec}`)
+      const lines: string[] = []
+      const r = await awaitRepairOwnedLanding(
+        `n5-${i}`,
+        { stream, branch: `agents/${stream}` },
+        waitDeps(env, root, lines),
+      )
+      assert.equal(r.status, 'failed')
+      assert.notEqual(r.detail, REPAIR_NO_LANDING_DETAIL, lines.join('\n'))
+    }
+  })
+
+  it('a claim records a boot-safe holder and removes it on release (then owner-done)', async () => {
+    const stream = 'probe-release'
+    const { root, env, lock } = setup(stream)
+    const claim = acquireRepairClaim(stream, { env })
+    assert.ok(claim)
+    const text = readFileSync(`${lock}.holder`, 'utf8')
+    assert.match(text, new RegExp(`^pid=${process.pid}$`, 'm'))
+    const owner = JSON.parse(/^owner=(.*)$/m.exec(text)?.[1] ?? 'null')
+    assert.deepEqual(owner, bootIdentity(process.pid))
+    claim.release()
+    assert.equal(existsSync(`${lock}.holder`), false)
+    const r = await awaitRepairOwnedLanding(
+      'n6',
+      { stream, branch: 'agents/probe-release' },
       waitDeps(env, root, []),
     )
     assert.equal(r.detail, REPAIR_NO_LANDING_DETAIL)

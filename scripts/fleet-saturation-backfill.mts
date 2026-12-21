@@ -41,7 +41,7 @@ import type { BacklogInput, BacklogItem } from './lib/coord-backlog.mts'
 import { signalDrainerWake } from './lib/drainer-wake.mts'
 import { readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
 import { readQueue } from './lib/merge-train-queue.mjs'
-import { pidAlive } from './lib/pid-claim.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
 
 const { readUsageQuota } = (await import(
   new URL('./lib/pool-disk-quota.mjs', import.meta.url).href
@@ -264,7 +264,7 @@ function readLiveDagLeases(dir: string): string[] {
       if (read.why === 'no meta.json' && !existsSync(path)) continue // pruned during the scan
       throw new Error(`${path}: ${read.why}`)
     }
-    if (read.meta.closed || !pidAlive(read.meta.pid)) continue
+    if (read.meta.closed || !ownerAlive(read.meta.pid, read.meta.owner)) continue
     for (const node of read.meta.nodes)
       if (DAG_BUSY.has(node.status) && !DAG_READ_ONLY_MODES.has(node.mode ?? ''))
         leases.push(...(node.lease ?? []))

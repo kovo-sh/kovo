@@ -15,8 +15,13 @@ import {
 import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { fromTest } from './helpers/disposable.ts'
 
-/** Proxy + sidecar join every lab bridge beside the compose services. */
-const INFRA_CONTAINERS = 2
+/** Proxy + `kovo-ext` sidecar + `kovo-net-sinkhole` join every lab bridge beside the compose services. */
+const INFRA_CONTAINERS = 3
+
+/** Bridge containers of an `services`-service stack: each non-primary service may sit behind a `kovo-db-tap`. */
+function bridgeContainers(services: number): number {
+  return services + (services - 1) + INFRA_CONTAINERS
+}
 
 function recordingDocker(): {
   runner: (args: string[]) => Promise<string>
@@ -46,22 +51,22 @@ function shortBase(t: TestContext): string {
   return base
 }
 
-test('stack size derives the bridge prefix: /28 small, /27 at 14 containers, /26 at 32', async () => {
+test('stack size derives the bridge prefix: /28 to 5 services, /27 to 13, /26 from 14', async () => {
   const docker = recordingDocker()
   const cases = [
-    { name: 'kovo-lab-net-small', containers: 3, prefix: 28 },
-    { name: 'kovo-lab-net-edge', containers: 13, prefix: 28 },
-    { name: 'kovo-lab-net-14', containers: 14, prefix: 27 },
-    { name: 'kovo-lab-net-29', containers: 29, prefix: 27 },
-    { name: 'kovo-lab-net-32', containers: 32, prefix: 26 },
-  ]
+    { name: 'kovo-lab-net-small', services: 1, prefix: 28 },
+    { name: 'kovo-lab-net-edge', services: 5, prefix: 28 },
+    { name: 'kovo-lab-net-6', services: 6, prefix: 27 },
+    { name: 'kovo-lab-net-13', services: 13, prefix: 27 },
+    { name: 'kovo-lab-net-14', services: 14, prefix: 26 },
+  ].map(c => ({ ...c, containers: bridgeContainers(c.services) }))
   const allocations = []
   for (const c of cases) {
     const a = await createLabNetworkOnSubnetSlot({
       docker: docker.runner,
       runId: 'run-size',
       networkName: c.name,
-      serviceCount: c.containers - INFRA_CONTAINERS,
+      serviceCount: c.services,
     })
     assert.equal(a.prefix, c.prefix, `${c.containers} containers -> /${c.prefix}`)
     assert.ok(a.subnet.endsWith(`/${c.prefix}`))

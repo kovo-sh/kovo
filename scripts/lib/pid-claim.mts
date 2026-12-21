@@ -61,13 +61,25 @@ export function readPidLockHolder(pidFile: string): number {
   return parseHolder(readLockFile(pidFile)?.text ?? null).pid
 }
 
+/** The holder still names the live process that claimed it (`isAlive` probe + boot-safe owner when recorded). */
+const holderLive = (h: Holder, isAlive: IsAlive): boolean =>
+  Number.isInteger(h.pid) && h.pid > 0 && isAlive(h.pid) && sameOwner(h.pid, h.owner)
+
+/**
+ * The current holder pid when it is still the live process that claimed it, else null (missing, unparsable, dead,
+ * or a pid reused after a reboot / on this boot): the same liveness `acquirePidLock` reclaims by.
+ */
+export function readLivePidLockHolder(pidFile: string, isAlive: IsAlive = pidAlive): number | null {
+  const holder = parseHolder(readLockFile(pidFile)?.text ?? null)
+  return holderLive(holder, isAlive) ? holder.pid : null
+}
+
 export function acquirePidLock(
   paths: PidLockPaths,
   { pid = process.pid, isAlive = pidAlive }: { pid?: number; isAlive?: IsAlive } = {},
 ): boolean {
   mkdirSync(paths.stateDir, { recursive: true })
-  const live = (h: Holder) =>
-    Number.isInteger(h.pid) && h.pid > 0 && isAlive(h.pid) && sameOwner(h.pid, h.owner)
+  const live = (h: Holder) => holderLive(h, isAlive)
   for (let attempt = 0; attempt < 2; attempt++) {
     if (createLockFile(paths.pidFile, claimText(pid))) return true
     const holder = parseHolder(readLockFile(paths.pidFile)?.text ?? null)

@@ -4,11 +4,14 @@
  * - `listenDisposable`: loopback HTTP (or host Unix-socket) listener with `keepAliveTimeout = 0`; every raw socket (including ones
  *   detached by an `upgrade`, which `closeAllConnections()` never sees) is tracked and destroyed at teardown,
  *   and `close()` must finish inside a short unref'd deadline or teardown fails loudly.
+ * - `listenDisposableStream`: the same contract for a raw (non-HTTP) TCP or Unix-socket stream server, e.g. a lab
+ *   sensor's host stream: live streams are destroyed at teardown before `close()` (which unlinks a socket path).
  * - `spawnDisposable`: child spawned as its own process-group leader (`detached: true`); teardown signals the
  *   whole group (`SIGTERM`, grace, then `SIGKILL`) so grandchildren are reaped too. `ESRCH` means clean.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
 import { createServer, Server, type RequestListener } from 'node:http'
+import { createServer as createStreamServer } from 'node:net'
 import type { AddressInfo, Socket } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { TeardownHost } from '../core/fx/run-scope.ts'
@@ -94,7 +97,58 @@ export async function listenDisposable(
   return { server, port, origin: `http://${bindHost}:${port}`, close }
 }
 
-function portOf(server: Server): number {
+/** A raw stream listener: `port` for TCP, `socketPath` for a Unix socket. */
+export type DisposableStreamListener =
+  | { readonly kind: 'tcp'; readonly port: number; close(): Promise<void> }
+  | { readonly kind: 'unix'; readonly socketPath: string; close(): Promise<void> }
+
+/** Bind a raw stream server (TCP on `host`/`port`, or a Unix `socketPath`); `onConnection` owns each stream. */
+export async function listenDisposableStream(
+  host: TeardownHost,
+  onConnection: (socket: Socket) => void,
+  opts: ListenDisposableOptions | ListenDisposableUnixOptions,
+): Promise<DisposableStreamListener> {
+  const server = createStreamServer(onConnection)
+  const deadlineMs = opts.closeDeadlineMs ?? LISTENER_CLOSE_DEADLINE_MS
+  const sockets = new Set<Socket>()
+  server.on('connection', (socket: Socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    const onListening = (): void => {
+      server.off('error', reject)
+      resolve()
+    }
+    if ('socketPath' in opts) server.listen(opts.socketPath, onListening)
+    else server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', onListening)
+  })
+  const label =
+    'socketPath' in opts ? opts.socketPath : `${opts.host ?? '127.0.0.1'}:${portOf(server)}`
+  let closing: Promise<void> | null = null
+  const close = (): Promise<void> =>
+    (closing ??= (async () => {
+      for (const socket of sockets) socket.destroy()
+      sockets.clear()
+      if (!server.listening) return
+      const closed = new Promise<void>((resolve, reject) =>
+        server.close(e => (e ? reject(e) : resolve())),
+      )
+      const timedOut = await Promise.race([
+        closed.then(() => false),
+        delay(deadlineMs, true, { ref: false }),
+      ])
+      if (timedOut)
+        throw new Error(`listenDisposableStream: ${label} did not close within ${deadlineMs}ms`)
+    })())
+  host.defer(close)
+  return 'socketPath' in opts
+    ? { kind: 'unix', socketPath: opts.socketPath, close }
+    : { kind: 'tcp', port: portOf(server), close }
+}
+
+function portOf(server: { address(): AddressInfo | string | null }): number {
   return (server.address() as AddressInfo).port
 }
 

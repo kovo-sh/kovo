@@ -18,6 +18,7 @@
 import { spawnSync } from 'node:child_process'
 import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { sameOwner } from './boot-safe-lock.mts'
 import { readDagRunMeta } from './kovo-dispatch-dag-inbox.mts'
 import { branchCandidates } from './kovo-dispatch-lease-queue.mts'
 
@@ -216,7 +217,7 @@ export function scanCriticalPathStragglers(o: StragglerScanOptions): CriticalPat
       throw new Error(`dag run ${name}: ${read.why}`)
     }
     const { meta } = read
-    if (meta.closed || !o.isAlive(meta.pid)) continue
+    if (meta.closed || !o.isAlive(meta.pid) || !sameOwner(meta.pid, meta.owner)) continue // boot-safe
     const nodes = meta.nodes.map(n => {
       const row = n.status === RUNNING && n.stream ? rowByStream.get(n.stream) : undefined
       if (!row) return n

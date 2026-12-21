@@ -158,7 +158,9 @@ test('compose stack: every service container receives the run sentinel mounts', 
     signal: AbortSignal.timeout(15_000),
   })
   try {
-    const services = fake.runs.filter(a => !(a[a.indexOf('--name') + 1] ?? '').includes('-proxy-'))
+    const services = fake.runs.filter(
+      a => !a.includes('dev.kovo.role=proxy') && !a.includes('dev.kovo.role=net-sinkhole'),
+    )
     assert.equal(services.length, 2, 'primary + sidecar launched')
     for (const args of services) {
       assert.ok(

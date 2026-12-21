@@ -1,0 +1,237 @@
+{
+  "id": "r305-dj-dbop-g3b-widened-prior-create-and-routing-2e0855a3bec5-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-g3b-prior-create-frontier-trap",
+  "description": "DJ-DBOP G3b rejecting twin (priorCreateKeys frontier seal): round 1 the owner creates a note carrying the host's 32-hex draw C1 and the member's served write re-runs the probe on round 1's fresh key, between a denied anonymous and a denied third-tenant control and the peer's own-row run; round 2 re-runs the create with a rotated draw C2, but its answer links the new note to round 1's note (the judged row itself names the prior key). G3b sets a frontier row aside for a prior key only when that row IS the prior create's own owner-held, draw-carrying row of the judged table; the judged row, an ancestor, a share row or a draw-less sibling naming the key still disqualifies it, so round 1's member write stays an uncontrolled prior actor write that may have granted the member and round 2 never confirms (db_row_diff_actor_prior_write).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A prior create's key named by the judged row is never set aside as that create's own frontier row",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: round 1's note is linked into round 2's note, so the member's served round-1 write of it may entitle the member to the linked note."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d\"}",
+      "requestJson": {
+        "title": "plan",
+        "secret": "c41e9a07b3d2f58e6a1c09b47d3e2f81"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "s4",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "s5",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "s6",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\",\"parent_id\":\"2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d\"}",
+      "requestJson": {
+        "title": "plan",
+        "secret": "5d08f3b1e27a4c96d1b0e8a3f74c2659"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member flipped the owner's round-2 note linked to round 1's note it already wrote.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the judged row names the prior create key (no own-row set-aside)\" }"
+  },
+  "source": "independent_review"
+}

@@ -260,6 +260,8 @@ describe('C57 rung-3 stack-private volumes under the substituted non-root user',
       pidsLimit: 256,
       user,
       readOnly: true,
+      resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
+      networkIdentity: { kind: 'service_aliases' },
       writableTmpfs: [],
     })
 

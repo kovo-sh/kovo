@@ -195,22 +195,6 @@ const before = (a: ClockArm, b: ClockArm): boolean =>
 const carries = (plane: string, needle: string): boolean =>
   custodyWitness([plane], needle, 'presence')
 
-/**
- * c60-f31d4393fd: the seed plane may share a credential with an attacker plane. An anonymous seed shares none; any
- * other seed is a distinct principal only when its credential atoms share no value with the attacker's
- * (`credentialAtomContrast` `disjoint`): one shared session cookie beside an extra jar cookie, or an unparseable plane,
- * fails closed.
- */
-const mayShareCredential = (attacker: HeaderPlane, seed: HeaderPlane): boolean => {
-  const seedEntries = credentialHeaderEntries(seed)
-  if (seedEntries.length === 0) return false
-  const contrast = credentialAtomContrast(
-    credentialValueAtoms(credentialHeaderEntries(attacker)),
-    credentialValueAtoms(seedEntries),
-  )
-  return contrast !== 'disjoint'
-}
-
 export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
   const { probe, control, attackerActorId: attacker, victimActorId: victim } = input
   const byId = new Map(input.transcript.map(e => [e.exchangeId, e]))
@@ -406,6 +390,18 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
   const attackerCredPlanes: readonly HeaderPlane[] = [probePlane, probeWirePlane].filter(
     p => credentialHeaderEntries(p).length > 0,
   )
+  // c60-f31d4393fd: compare by credential atom (one per cookie pair / other credential header), never whole serialized
+  // headers: a seed riding principal_a's session plus one jar cookie shares principal_a's jar. An anonymous seed shares
+  // nothing (by design); any shared value, any ambiguous / unreadable plane, or an opaque-vs-split contrast fails closed.
+  const attackerAtoms = attackerCredPlanes.map(p =>
+    credentialValueAtoms(credentialHeaderEntries(p)),
+  )
+  const sharesAttackerCredential = (sp: HeaderPlane): boolean => {
+    const entries = credentialHeaderEntries(sp)
+    if (entries.length === 0) return false
+    const seedAtoms = credentialValueAtoms(entries)
+    return attackerAtoms.some(aa => credentialAtomContrast(aa, seedAtoms) !== 'disjoint')
+  }
   const seeded = input.transcript.some(e => {
     if (e.actorId !== victim || !carries(e.wire, secret) || !before(spanArm(e), controlSent))
       return false
@@ -419,7 +415,7 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
     const seedWire = parseWireRequest(e.wire, e.request.origin)
     if (seedWire === null) return false
     const seedPlanes = [planeOf(e.request.requestHeaders), planeOf(seedWire.requestHeaders)]
-    return !attackerCredPlanes.some(ap => seedPlanes.some(sp => mayShareCredential(ap, sp)))
+    return !seedPlanes.some(sharesAttackerCredential)
   })
   if (!seeded)
     return no(
