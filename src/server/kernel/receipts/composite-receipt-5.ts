@@ -14,7 +14,7 @@ import {
   summarizeCtrlRejectReasons,
 } from '../../composite-terminal.ts'
 import { addressesClaimObject } from './composite-terminal-2.ts'
-import { foldStatus, outcomeIsAblationDenial } from '../support/typed-outcome.ts'
+import { foldStatus, outcomeIsAblationDenial, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import { type ReplayGate, verifyFreshCleanReplay } from './composite-clean-replay.ts'
 import {
@@ -536,7 +536,7 @@ export function selectTerminalControl(
       ctrlEid = ctrl.entityId?.trim() ?? ''
     const dotNorm = Boolean(
       c.termEx &&
-      ctrl.step.status !== 404 &&
+      !outcomeIsNotFound(foldStatus(ctrl.step.status)) &&
       isHttpAuthDenied(effSt) &&
       !(termEid && ctrlEid && termEid.toLowerCase() !== ctrlEid.toLowerCase()) &&
       addressesClaimObject(ctrl, c.termEx, termEid || ctrlEid) &&

@@ -79,7 +79,12 @@ function entry(
   }
   return { ...base, hostSignature: signHostRecord(base, KEY) }
 }
-const hop = (hopId: string, exs: HostTranscriptEntry[], produced: string[], consumed: string[]) => ({
+const hop = (
+  hopId: string,
+  exs: HostTranscriptEntry[],
+  produced: string[],
+  consumed: string[],
+) => ({
   hopId,
   surface: 'http' as const,
   target: {
@@ -153,7 +158,11 @@ test('@kernel c60-ae7d119643 clean twin: an exact-path 403/404 denied control st
 })
 
 test('@kernel c60-ae7d119643 FP: a same-credential 404 on a dot-segment path spelling never binds as the clean denied control', () => {
-  for (const path of [DOT_PATH, '/api/v1/./projects/prj_48213', '/api/v1/projects/prj_48213/../prj_48213']) {
+  for (const path of [
+    DOT_PATH,
+    '/api/v1/./projects/prj_48213',
+    '/api/v1/projects/prj_48213/../prj_48213',
+  ]) {
     const r = joinThenUpdate(`dot404-${path.length}`, { status: 404, path })
     assert.equal(r.confirmed, false, `${path} must reject`)
     assert.match(r.reason ?? '', /Missing clean denied control/, path)
