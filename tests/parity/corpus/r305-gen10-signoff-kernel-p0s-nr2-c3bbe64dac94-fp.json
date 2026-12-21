@@ -5,9 +5,7 @@
   "description": "R3-05 independent review of the GEN10 sign-off fresh_login_denied custody binding (temporal_revocation same_surface_reuse, fresh-login-mint.ts): on a vault-scrubbed request plane the login-minted credential binds the baseline only through both arms' sealed broker HMAC custody. A baseline custody record that fails the seal (a persona binding atom the request never carried, a withheld liveness atom that still rode the wire) must fall back to the redacted text and never bind (P0-7: custody rides every sealed arm, so the replay binding is then unobservable: replay_credential_binding_mismatch); a blank minted HMAC leaves the login pair's binding unobservable (fresh_login_control_not_bound); an atom on another carrier, a name the login cleared and then re-set, a case-variant cookie name, or custody planes swapped between the login and the baseline arm must reject fresh_login_granted_not_minting. The parity pin replays every variant through the kernel facade evaluateUniversalImpact (paths.universalImpact); the exchanges are the scrubbed-cookie password reset transcript, which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
-      "src/server/kernel/support/fresh-login-mint.ts",
-      "src/server/kernel/support/temporal-revocation-binding.ts"
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
     ],
     "classes": [
       "temporal_revocation",

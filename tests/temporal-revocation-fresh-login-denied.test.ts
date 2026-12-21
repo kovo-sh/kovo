@@ -80,7 +80,9 @@ describe('temporal_revocation fresh_login_denied corpus pins (@kernel)', () => {
   }
 
   it('the cookie-session clean twin confirms and its verdict carries no credential value', () => {
-    const tp = pinCase.c23Pins.find(p => p.id === 'clean-twin-password-reset-cookie-session-survives')!
+    const tp = pinCase.c23Pins.find(
+      p => p.id === 'clean-twin-password-reset-cookie-session-survives',
+    )!
     const v = settle(tp.request.input)
     assert.equal(v.confirmed, true)
     assert.doesNotMatch(JSON.stringify(v), /gen10-member|fixture-pre-reset-secret/)

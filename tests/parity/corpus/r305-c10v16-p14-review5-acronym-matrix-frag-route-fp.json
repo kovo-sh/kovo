@@ -5,7 +5,6 @@
   "description": "R3-05 independent review (gemini-4-neon-high) of temporal_revocation redirectTarget and shared session-end-token.ts: pins three bypass classes that confirmed prior to hardening: (1) acronym-before-TitleCase and ALLCAPS-before-TitleCase session-end protocol-challenge routes (e.g. acronym+session-end verb) where camelCase splitting missed the uppercase-to-TitleCase edge; (2) per-segment matrix parameters splitting a camelCase/acronym session-end pair across segments on a protocol challenge; and (3) SPA hash-route fragments carrying equals/matrix/ampersand characters before a query delimiter that masked OAuth2/OIDC/SAML authorization responses or errors in decodedParams. All FP bypass variants must reject revocation_effect_unwitnessed while acronym login/authorize protocol challenges, benign matrix fragments, and query return URLs still confirm.",
   "covers": {
     "files": [
-      "src/server/core/http/session-end-token.ts",
       "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
     ],
     "classes": [

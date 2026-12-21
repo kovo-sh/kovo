@@ -283,19 +283,20 @@ const xch = (
   stamp: Stamp,
   o: Partial<WitnessedWireExchange> = {},
 ): WitnessedWireExchange => ({
-    witness: id,
-    seq,
-    origin: T,
-    method: 'GET',
-    path,
-    status,
-    principal: 'anonymous',
-    credentialFingerprint: '',
-    ...(stamp ? { sentOrder: stamp[0], doneOrder: stamp[1] } : {}),
-    ...o,
-  })
+  witness: id,
+  seq,
+  origin: T,
+  method: 'GET',
+  path,
+  status,
+  principal: 'anonymous',
+  credentialFingerprint: '',
+  ...(stamp ? { sentOrder: stamp[0], doneOrder: stamp[1] } : {}),
+  ...o,
+})
 /** The causal kernel verdict of a temporal pin (2B-4: the legacy oracle is deleted). */
-const evaluateTemporalRevocation = (i: TemporalRevocationInput) => settleLegacyTemporalPin('c60-s4b', i)
+const evaluateTemporalRevocation = (i: TemporalRevocationInput) =>
+  settleLegacyTemporalPin('c60-s4b', i)
 function revocation(anonSeq: number, anonStamp: Stamp): TemporalRevocationInput {
   return {
     mode: 'same_surface_reuse',

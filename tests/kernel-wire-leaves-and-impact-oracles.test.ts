@@ -981,7 +981,11 @@ describe('witnessed exchange hardening (BH6-C23)', () => {
       ['password_reset', 'fresh_login_denied_missing'],
     ] as const) {
       const legacy = { ...base, revocationKind: kind, revocationWitness: attestation }
-      assert.equal(evaluateTemporalRevocation(legacy as TemporalRevocationInput).rejectedBy, code, kind)
+      assert.equal(
+        evaluateTemporalRevocation(legacy as TemporalRevocationInput).rejectedBy,
+        code,
+        kind,
+      )
     }
   })
 })

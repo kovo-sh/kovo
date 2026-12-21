@@ -51,12 +51,11 @@ const reseal = (
   ex: WitnessedWireExchange,
   id: string,
   over: Partial<WitnessedWireExchange>,
-): WitnessedWireExchange =>
-  ({
-    ...ex,
-    witness: id,
-    ...over,
-  })
+): WitnessedWireExchange => ({
+  ...ex,
+  witness: id,
+  ...over,
+})
 
 describe('R3-05 review 3: temporal_revocation target-path fabrication, auth sub-routes, and protocol response hardening (@kernel)', () => {
   it('corpus case is a rejecting FP case covering temporal-revocation.ts', () => {

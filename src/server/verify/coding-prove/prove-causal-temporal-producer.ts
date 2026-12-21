@@ -185,7 +185,11 @@ export function temporalRevocationScopeOf(
     case 'token_revoke':
       return {
         kind: 'scoped',
-        scope: { kind: 'credential_revoke', revocation: kind, loginRepeat: id('loginRepeat') ?? null },
+        scope: {
+          kind: 'credential_revoke',
+          revocation: kind,
+          loginRepeat: id('loginRepeat') ?? null,
+        },
       }
     case 'password_reset':
     case 'account_disable': {
@@ -196,7 +200,12 @@ export function temporalRevocationScopeOf(
           `a ${kind} needs the identical login granted before the baseline and denied after the revocation: ` +
             'kovo.bind({ freshLoginGranted, freshLoginDenied }).',
         )
-      const scope = { kind: 'credential_revoke', revocation: kind, freshLoginGranted, freshLoginRejection } as const
+      const scope = {
+        kind: 'credential_revoke',
+        revocation: kind,
+        freshLoginGranted,
+        freshLoginRejection,
+      } as const
       return { kind: 'scoped', scope }
     }
     case 'grant_revoke':

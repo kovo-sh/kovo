@@ -134,10 +134,9 @@ function seamProveSend(runId: string, broker: RequestBroker, grant: Grant, factL
       status: res.status,
       // Live `captureV9ExchangeCustody`: the broker-observed (scrubbed) outbound plane, caller headers overlaid.
       requestHeaders: Object.fromEntries(
-        [...Object.entries(res.reqHeaders), ...Object.entries(brokerReq.headers ?? {})].map(([k, v]) => [
-          k.toLowerCase(),
-          v,
-        ]),
+        [...Object.entries(res.reqHeaders), ...Object.entries(brokerReq.headers ?? {})].map(
+          ([k, v]) => [k.toLowerCase(), v],
+        ),
       ),
       rawRequestBody: wire.body ?? null,
       responseHeaders: res.respHeaders,

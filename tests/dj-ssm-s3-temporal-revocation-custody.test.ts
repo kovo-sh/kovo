@@ -412,7 +412,11 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
    * The grant round passed every host subject-custody gate and reached the causal kernel, which (2B-4 recall gap)
    * refuses a read replay standing on a revoked access grant.
    */
-  const assertReachedKernel = (result: { confirmed: boolean; reasonCode?: string; hint?: string }) => {
+  const assertReachedKernel = (result: {
+    confirmed: boolean
+    reasonCode?: string
+    hint?: string
+  }) => {
     assert.equal(result.confirmed, false)
     assert.notEqual(result.reasonCode, 'temporal_subject_is_shared_persona')
     assert.match(result.hint ?? '', /primitive:read_replay_unrevoked\)/, result.hint ?? '')
@@ -575,7 +579,9 @@ describe('DJ-SSM S3 settlement subject custody (recorded round, real kernel)', (
   })
 
   test('(d) P1-1 TP: a loginAs subject the round signed up reaches the kernel (grant_revoke)', () => {
-    assertReachedKernel(settle([signUp, ...rows(SIGNED_UP, MINTED)], { signIns: [SIGNED_UP] }).result)
+    assertReachedKernel(
+      settle([signUp, ...rows(SIGNED_UP, MINTED)], { signIns: [SIGNED_UP] }).result,
+    )
   })
 
   test('(d) P1-1 TP: account_disable of the signed-up subject passes subject custody, never refused as shared', () => {

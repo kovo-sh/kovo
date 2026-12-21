@@ -106,9 +106,15 @@ function apiKeyRevocation(opts: { replayKey?: string; custody?: boolean } = {}) 
     revocationKind: 'token_revoke',
     revokedCredentialFingerprint: 'fp-member',
     anonControl: arm('w-key-anon', 1, '/api/me', 401, { responseBody: DENIED }),
-    baselineAuthRead: arm('w-key-base', 2, '/api/me', 200, { ...keyed('k'), responseBody: PROFILE }),
+    baselineAuthRead: arm('w-key-base', 2, '/api/me', 200, {
+      ...keyed('k'),
+      responseBody: PROFILE,
+    }),
     revocationEffect: {
-      before: arm('w-key-eb', 3, '/api/settings', 200, { ...keyed('k'), responseBody: '{"theme":"dark"}' }),
+      before: arm('w-key-eb', 3, '/api/settings', 200, {
+        ...keyed('k'),
+        responseBody: '{"theme":"dark"}',
+      }),
       after: arm('w-key-ea', 5, '/api/settings', 401, { ...keyed('k'), responseBody: DENIED }),
     },
     revocationEvent: arm('w-key-rev', 4, '/api/keys/current/revoke', 204, {

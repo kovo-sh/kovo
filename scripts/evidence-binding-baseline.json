@@ -141,7 +141,6 @@
     "src/server/kernel/oracles/protocol-state-helpers.ts",
     "src/server/kernel/oracles/sca-corroborated-cve.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
-    "src/server/kernel/oracles/temporal-revocation.ts",
     "src/server/kernel/oracles/tenancy-context-swap.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
     "src/server/kernel/oracles/tenancy-server-defaults.ts",

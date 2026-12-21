@@ -53,7 +53,10 @@ const pin = (id: string): Pin => pinCase.c23Pins.find(p => p.id === id)!
 const confirming = pinCase.c23Pins.filter(p => p.expected.confirmed)
 
 /** `input` with every arm's `wireAuthCustody` under a JSON path `drop` selects removed. */
-function withoutCustody(input: TemporalRevocationInput, drop: (at: string) => boolean): TemporalRevocationInput {
+function withoutCustody(
+  input: TemporalRevocationInput,
+  drop: (at: string) => boolean,
+): TemporalRevocationInput {
   const strip = (v: unknown, at: string): unknown =>
     Array.isArray(v)
       ? v.map((x, i) => strip(x, `${at}/${i}`))
@@ -93,14 +96,19 @@ describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', (
       assert.equal(all.confirmed, false, p.id)
       assert.equal(all.rejectedBy, 'effect_witness_unbound', p.id)
       // Only the login pair unprojected: the redacted baseline cookie never binds the login's mint.
-      const login = settle(withoutCustody(p.request.input, at => at.startsWith('/freshLoginDenied/')))
+      const login = settle(
+        withoutCustody(p.request.input, at => at.startsWith('/freshLoginDenied/')),
+      )
       assert.equal(login.confirmed, false, p.id)
       assert.equal(login.rejectedBy, 'fresh_login_granted_not_minting', p.id)
     }
   })
 
   it('a custody confirmation never carries an HMAC or credential value', () => {
-    const t = legacyTemporalCausalRequest(CASE_ID, pin('scrubbed-plane-custody-minted-disable').request.input)
+    const t = legacyTemporalCausalRequest(
+      CASE_ID,
+      pin('scrubbed-plane-custody-minted-disable').request.input,
+    )
     assert.equal(t.kind, 'request')
     if (t.kind !== 'request') return
     const r = createKernel().evaluateCausalProof(t.request)
@@ -172,7 +180,11 @@ describe('R3-05 GEN10 sign-off custody bypass variants reject at a custody stage
       assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
       // P0-7: an unsealable custody record already leaves the replay / login-pair binding unobservable.
       assert.ok(CUSTODY_STAGE_CODES.has(v.rejectedBy ?? ''), `${p.id}: ${v.rejectedBy}`)
-      assert.match(p.description, /reject/i, `${p.id}: an FP pin must not be described as confirming`)
+      assert.match(
+        p.description,
+        /reject/i,
+        `${p.id}: an FP pin must not be described as confirming`,
+      )
     })
   }
 })

@@ -306,7 +306,10 @@ describe('prove-causal-temporal-producer', () => {
       kind: 'read_replay_post_revoke',
       ownBefore: 'ex-2',
       replay: 'ex-8',
-      otherWrites: arming.request.effect.kind === 'read_replay_post_revoke' ? arming.request.effect.otherWrites : [],
+      otherWrites:
+        arming.request.effect.kind === 'read_replay_post_revoke'
+          ? arming.request.effect.otherWrites
+          : [],
     })
     // The effect witness denied G0 the very read it replays (ex-4 / ex-8 on one surface): the kernel refuses it.
     const v = kernel.evaluateCausalProof(arming.request)

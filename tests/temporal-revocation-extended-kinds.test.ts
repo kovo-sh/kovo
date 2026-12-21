@@ -41,17 +41,17 @@ const xch = (
   path: string,
   status: number,
   o: Partial<WitnessedWireExchange> = {},
-): WitnessedWireExchange =>
-  ({ witness: id,
-    seq,
-    origin: T,
-    method: 'GET',
-    path,
-    status,
-    principal: 'anonymous',
-    credentialFingerprint: '',
-    ...o,
-  })
+): WitnessedWireExchange => ({
+  witness: id,
+  seq,
+  origin: T,
+  method: 'GET',
+  path,
+  status,
+  principal: 'anonymous',
+  credentialFingerprint: '',
+  ...o,
+})
 
 const member = {
   principal: 'member',
@@ -128,9 +128,16 @@ const verdictOf = (input: TemporalRevocationInput) => settle(input)
 /** The causal evaluator refuses a read replay standing on a revoked access grant (2B-4 recall gap). */
 const GRANT_READ_REPLAY_REFUSED = 'read_replay_unrevoked'
 /** A grant/share FP rejects at its own gate, or (gate passed) at the structural read-replay refusal. */
-function grantRejects(v: { confirmed: boolean; rejectedBy: string | null }, gate: string, msg = gate) {
+function grantRejects(
+  v: { confirmed: boolean; rejectedBy: string | null },
+  gate: string,
+  msg = gate,
+) {
   assert.equal(v.confirmed, false, msg)
-  assert.ok(v.rejectedBy === gate || v.rejectedBy === GRANT_READ_REPLAY_REFUSED, `${msg}: ${v.rejectedBy}`)
+  assert.ok(
+    v.rejectedBy === gate || v.rejectedBy === GRANT_READ_REPLAY_REFUSED,
+    `${msg}: ${v.rejectedBy}`,
+  )
 }
 
 // GEN10-W2: the identical login minted the member session before the baseline and is refused after the disable.
@@ -175,7 +182,10 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
 
   it('clean twin: revocation enforced on the replayed surface -> rejected', () => {
     const replay = xch('replay', 8, L, 404, { ...member, responseBody: DENIED })
-    grantRejects(verdictOf(grantInput({ postRevokeReplay: replay })), 'replay_denied_revocation_enforced')
+    grantRejects(
+      verdictOf(grantInput({ postRevokeReplay: replay })),
+      'replay_denied_revocation_enforced',
+    )
   })
 
   it('FP: account_disable whose effect is a 403 (role downgrade) or missing -> effect unwitnessed', () => {
@@ -256,9 +266,15 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
 
   it('FP: a pre-grant refusal manufactured by a different request plane or order -> not bound', () => {
     const variants: [Partial<WitnessedWireExchange>, string][] = [
-      [{ requestHeaders: { ...member.requestHeaders, 'x-requested-with': 'none' } }, 'pre_grant_control_not_bound'],
+      [
+        { requestHeaders: { ...member.requestHeaders, 'x-requested-with': 'none' } },
+        'pre_grant_control_not_bound',
+      ],
       [{ path: '/api/links?collection=8' }, 'pre_grant_control_not_bound'],
-      [{ principal: 'outsider', credentialFingerprint: 'fp-outsider' }, 'pre_grant_control_not_bound'],
+      [
+        { principal: 'outsider', credentialFingerprint: 'fp-outsider' },
+        'pre_grant_control_not_bound',
+      ],
       [{ seq: 9 }, 'pre_grant_control_after_grant'], // sent after the grant
     ]
     for (const [o, gate] of variants) {
@@ -276,7 +292,11 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
     ]
     for (const o of variants) {
       const g = xch('grant', 3, `${C}/members`, 201, { ...owner, method: 'POST', ...o })
-      grantRejects(verdictOf(grantInput({ grantEvent: g })), 'grant_event_not_bound', JSON.stringify(o))
+      grantRejects(
+        verdictOf(grantInput({ grantEvent: g })),
+        'grant_event_not_bound',
+        JSON.stringify(o),
+      )
     }
   })
 
@@ -291,7 +311,11 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
         revocationKind: 'share_revoke',
         preGrantControl: xch('pre', 1, P, 403, { ...member, responseBody: DENIED }),
         anonControl: xch('anon', 2, P, 401, { responseBody: DENIED }),
-        grantEvent: xch('grant', 3, `${D}/shares`, 201, { ...owner, method: 'POST', responseBody: '{"ok":true}' }),
+        grantEvent: xch('grant', 3, `${D}/shares`, 201, {
+          ...owner,
+          method: 'POST',
+          responseBody: '{"ok":true}',
+        }),
         baselineAuthRead: xch('base', 4, P, 200, {
           ...member,
           responseBody: `{"project":{"name":"Apollo",${shared}}}`,
@@ -338,7 +362,11 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
         grantInput({
           preGrantControl: xch('pre', 1, c.base, 403, { ...member, responseBody: DENIED }),
           anonControl: xch('anon', 2, c.base, 401, { responseBody: DENIED }),
-          grantEvent: xch('grant', 3, c.grant, 201, { ...owner, method: 'POST', responseBody: '{"ok":true}' }),
+          grantEvent: xch('grant', 3, c.grant, 201, {
+            ...owner,
+            method: 'POST',
+            responseBody: '{"ok":true}',
+          }),
           baselineAuthRead: xch('base', 4, c.base, 200, { ...member, responseBody: body }),
           revocationEffect: {
             before: xch('eb', 5, c.target, 200, { ...member, responseBody: `{"doc":{${shared}}}` }),
@@ -354,7 +382,10 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
 
   it('FP (round 2): the owner deleting the target is a deletion, not a revoked grant', () => {
     const del = xch('rev', 6, C, 204, { ...owner, method: 'DELETE' })
-    grantRejects(verdictOf(grantInput({ revocationEvent: del })), 'revocation_deleted_revoked_target')
+    grantRejects(
+      verdictOf(grantInput({ revocationEvent: del })),
+      'revocation_deleted_revoked_target',
+    )
   })
 
   it('FP (B2/B3): the retained data is the member’s own, not the revoked target’s', () => {

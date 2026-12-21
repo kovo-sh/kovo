@@ -24,17 +24,17 @@ const xch = (
   path: string,
   status: number,
   o: Partial<WitnessedWireExchange> = {},
-): WitnessedWireExchange =>
-  ({ witness: id,
-    seq,
-    origin: T,
-    method: 'GET',
-    path,
-    status,
-    principal: 'anonymous',
-    credentialFingerprint: '',
-    ...o,
-  })
+): WitnessedWireExchange => ({
+  witness: id,
+  seq,
+  origin: T,
+  method: 'GET',
+  path,
+  status,
+  principal: 'anonymous',
+  credentialFingerprint: '',
+  ...o,
+})
 
 const notes = '{"notes":[{"body":"private plan v7"}]}'
 const bound = {

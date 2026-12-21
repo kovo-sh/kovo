@@ -345,18 +345,19 @@ describe('temporal_revocation: the pre-grant refusal is typed and differs in kin
     status: number,
     o: Partial<WitnessedWireExchange> = {},
   ): WitnessedWireExchange => ({
-      witness: id,
-      seq,
-      origin: T,
-      method: 'GET',
-      path,
-      status,
-      principal: 'anonymous',
-      credentialFingerprint: '',
-      ...o,
-    })
+    witness: id,
+    seq,
+    origin: T,
+    method: 'GET',
+    path,
+    status,
+    principal: 'anonymous',
+    credentialFingerprint: '',
+    ...o,
+  })
   /** 2B-4: the causal kernel settles the pin (the legacy oracle is deleted). */
-  const evaluateTemporalRevocation = (i: TemporalRevocationInput) => settleLegacyTemporalPin('rbac-rls-typed', i)
+  const evaluateTemporalRevocation = (i: TemporalRevocationInput) =>
+    settleLegacyTemporalPin('rbac-rls-typed', i)
   const member = {
     principal: 'member',
     credentialFingerprint: 'fp-member',

@@ -55,12 +55,11 @@ const reseal = (
   ex: WitnessedWireExchange,
   id: string,
   over: Partial<WitnessedWireExchange>,
-): WitnessedWireExchange =>
-  ({
-    ...ex,
-    witness: id,
-    ...over,
-  })
+): WitnessedWireExchange => ({
+  ...ex,
+  witness: id,
+  ...over,
+})
 
 describe('temporal_revocation total non-enforcement + cookie-auth redirect refusal (@kernel)', () => {
   it('the corpus case is a rejecting FP case covering only manifest kernel files', () => {

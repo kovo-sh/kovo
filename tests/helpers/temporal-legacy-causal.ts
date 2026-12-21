@@ -94,8 +94,7 @@ function ledgerOf(runKey: string, arms: readonly LegacyTemporalArm[]): RawFactEx
     const sent = { ...(a.requestHeaders ?? {}) }
     const fp = a.credentialFingerprint ?? ''
     const bare = !headerOf(sent, 'authorization') && !headerOf(sent, 'cookie') && !scrubbed(sent)
-    if (!anonymous(a) && fp !== '' && bare)
-      sent.authorization = `Bearer ${fp}`
+    if (!anonymous(a) && fp !== '' && bare) sent.authorization = `Bearer ${fp}`
     // The legacy recording kept no framing header: a JSON body is `application/json`, any other a form body.
     if (a.requestBody && !headerOf(sent, 'content-type'))
       sent['content-type'] = a.requestBody.trim().startsWith('{')
@@ -109,14 +108,14 @@ function ledgerOf(runKey: string, arms: readonly LegacyTemporalArm[]): RawFactEx
       (scrubbed(sent)
         ? { kind: 'unprojected', reason: 'broker_unprojected' }
         : {
-        kind: 'projected',
-        custody: custodyOf({
-          persona: anonymous(a) ? null : a.principal,
-          headers: sent,
-          setCookie,
-          url: new URL(a.path, a.origin),
-        }),
-      })
+            kind: 'projected',
+            custody: custodyOf({
+              persona: anonymous(a) ? null : a.principal,
+              headers: sent,
+              setCookie,
+              url: new URL(a.path, a.origin),
+            }),
+          })
     out.push({
       exchangeId: a.witness,
       seq: a.seq,
@@ -227,7 +226,10 @@ const missOf = (u: object): string =>
     : String((u as { readonly reason?: unknown }).reason)
 
 /** Settle one legacy pin on the causal kernel path (`runKey` scopes its broker custody HMACs). */
-export function settleLegacyTemporalPin(runKey: string, i: LegacyTemporalInput): LegacyTemporalVerdict {
+export function settleLegacyTemporalPin(
+  runKey: string,
+  i: LegacyTemporalInput,
+): LegacyTemporalVerdict {
   const t = legacyTemporalCausalRequest(runKey, i)
   if (t.kind === 'refused') return { confirmed: false, rejectedBy: t.reason }
   const r = kernel.evaluateCausalProof(t.request)
@@ -252,7 +254,8 @@ export interface LegacyTemporalPinCase {
 }
 
 /** The causal adapter every migrated `temporal_revocation` corpus case covers. */
-export const TEMPORAL_CAUSAL_ADAPTER = 'src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'
+export const TEMPORAL_CAUSAL_ADAPTER =
+  'src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'
 
 /** A corpus case by id (`tests/parity/corpus/<id>.json`), its `temporal_revocation` pins only. */
 export function loadTemporalPinCase(caseId: string): LegacyTemporalPinCase {
@@ -275,7 +278,9 @@ export function temporalPinDrift(c: LegacyTemporalPinCase): readonly string[] {
     const v = settleLegacyTemporalPin(c.id, p.request.input)
     return v.confirmed === p.expected.confirmed && v.rejectedBy === p.expected.rejectedBy
       ? []
-      : [`${p.id}: expected ${p.expected.confirmed}/${p.expected.rejectedBy}, got ${v.confirmed}/${v.rejectedBy}`]
+      : [
+          `${p.id}: expected ${p.expected.confirmed}/${p.expected.rejectedBy}, got ${v.confirmed}/${v.rejectedBy}`,
+        ]
   })
 }
 

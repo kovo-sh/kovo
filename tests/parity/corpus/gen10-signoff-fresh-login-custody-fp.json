@@ -5,9 +5,7 @@
   "description": "GEN10 sign-off P0: the fresh-login control proves the login minted the baseline credential through broker run-scoped HMAC custody (Set-Cookie minted atom vs. baseline cookie atom), never through redacted plaintext. Vault-scrubbed password-reset / account-disable twins confirm only when custody on both arms binds one unambiguous cookie name and value; missing, one-sided, malformed, mismatched, cleared, duplicated or cross-carrier custody rejects fresh_login_granted_not_minting.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
-      "src/server/kernel/support/fresh-login-mint.ts",
-      "src/server/kernel/support/temporal-revocation-binding.ts"
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
     ],
     "classes": [
       "temporal_revocation",

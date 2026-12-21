@@ -51,12 +51,11 @@ const reseal = (
   ex: WitnessedWireExchange,
   id: string,
   over: Partial<WitnessedWireExchange>,
-): WitnessedWireExchange =>
-  ({
-    ...ex,
-    witness: id,
-    ...over,
-  })
+): WitnessedWireExchange => ({
+  ...ex,
+  witness: id,
+  ...over,
+})
 
 describe('R3-05 review 4: temporal_revocation protocol-response shadowing and duplicate-param fail-closed hardening (@kernel)', () => {
   it('corpus case is a rejecting FP case covering temporal-revocation.ts', () => {

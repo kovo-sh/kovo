@@ -87,7 +87,9 @@ describe('R3-05 merge-2 delta: camelCase session-end targets read case-preserved
   const base = pinCase.c23Pins.find(p => p.id === 'oauth2-authorize-grammar-on-bare-logout-path')
   assert.ok(base, 'missing bare-logout pin')
   const swap = (path: string): TemporalRevocationInput =>
-    JSON.parse(JSON.stringify(base.request.input).replaceAll('/logout', path)) as TemporalRevocationInput
+    JSON.parse(
+      JSON.stringify(base.request.input).replaceAll('/logout', path),
+    ) as TemporalRevocationInput
   for (const path of ['/doLogout', '/user/forceLogout', '/signOutAll', '/LogoutAll'])
     it(`FP protocol challenge on ${path} never confirms`, () => {
       const v = settle(swap(path))

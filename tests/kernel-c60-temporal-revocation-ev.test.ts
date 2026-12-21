@@ -78,17 +78,17 @@ const xch = (
   path: string,
   status: number,
   o: Partial<WitnessedWireExchange> = {},
-): WitnessedWireExchange =>
-  ({ witness: `c60tr-${id}`,
-    seq,
-    origin: T,
-    method: 'GET',
-    path,
-    status,
-    principal: 'anonymous',
-    credentialFingerprint: '',
-    ...o,
-  })
+): WitnessedWireExchange => ({
+  witness: `c60tr-${id}`,
+  seq,
+  origin: T,
+  method: 'GET',
+  path,
+  status,
+  principal: 'anonymous',
+  credentialFingerprint: '',
+  ...o,
+})
 const member = {
   principal: 'member',
   credentialFingerprint: 'fp-member',

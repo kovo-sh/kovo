@@ -5,8 +5,7 @@
   "description": "R3-05 independent review (claude-opus-5-5) of the merge of main (P0 pmr-d19ffda24976, fa7ba36b4: kernel-local auth path word list deleted, redirect classification routed through the shared positional authSinkPathKind + hasNonChallengeAuthSegment) into FIX-C10V16-P1-4 temporal_revocation cookie-auth 3xx redirectTarget. The resolution drops the branch logout / sign-out veto: an OAuth2 authorization-request or SAML-request grammar target whose path is a logout / sign-out route outside a login/auth-prefixed position (bare, nested, locale + file extension, uppercase, percent-encoded, matrix-parameterized, /auth/sign_out) reads authSinkPathKind null with no shared non_challenge segment and is accepted as an unauthenticated SSO challenge, so a logout-flow redirect would witness revocation effect without a 401-equivalent. FP sub-cases must reject; main shared-table vetoes (forbidden / session / callback segments, /login/sign_out page) are conserved; genuine OAuth2 / SAML / locale login challenges confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
-      "src/server/core/http/session-end-token.ts"
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
     ],
     "classes": [
       "temporal_revocation",

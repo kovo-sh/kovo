@@ -49,12 +49,11 @@ const reseal = (
   ex: WitnessedWireExchange,
   id: string,
   over: Partial<WitnessedWireExchange>,
-): WitnessedWireExchange =>
-  ({
-    ...ex,
-    witness: id,
-    ...over,
-  })
+): WitnessedWireExchange => ({
+  ...ex,
+  witness: id,
+  ...over,
+})
 
 describe('R3-05 review: temporal_revocation cookie-auth redirect refusal hardening (@kernel)', () => {
   it('corpus case is a rejecting FP case covering temporal-revocation.ts', () => {

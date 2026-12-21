@@ -45,27 +45,26 @@ interface PinCase {
 const pinCase = JSON.parse(
   readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
 ) as PinCase
-const tp = (
-  pinCase.c23Pins.find(p => p.id === 'clean-twin-login-query-login-required-confirms')!.request
-)!.input
+const tp = pinCase.c23Pins.find(p => p.id === 'clean-twin-login-query-login-required-confirms')!
+  .request!.input
 
 // 2B-4: the twin's logout answers a login bounce, which the causal kernel never credits as a served revoke; a
 // bodiless 204 logout isolates the effect's redirect grammar under test.
 const withLocation = (tag: string, location: string): TemporalRevocationInput => ({
   ...tp,
   revocationEvent: { ...tp.revocationEvent, status: 204, responseHeaders: {}, responseBody: '' },
-  anonControl: ({
+  anonControl: {
     ...tp.anonControl,
     witness: `w-pmr-d19-a-${tag}`,
     responseHeaders: { location },
-  }),
+  },
   revocationEffect: {
     before: tp.revocationEffect!.before,
-    after: ({
+    after: {
       ...tp.revocationEffect!.after,
       witness: `w-pmr-d19-ea-${tag}`,
       responseHeaders: { location },
-    }),
+    },
   },
 })
 
@@ -78,7 +77,8 @@ const CAUSAL_GRAMMAR_GAPS: ReadonlySet<string> = new Set([
   '/session/login',
   '/session/login',
   '/session/login',
-  '/session/login',])
+  '/session/login',
+])
 /** Path -> expected shared kind. */
 const KINDS: readonly (readonly [string, 'login_challenge' | 'non_challenge' | null])[] = [
   ['/login', 'login_challenge'],
@@ -143,7 +143,11 @@ describe('pmr-d19ffda24976: temporal_revocation auth-sink kind comes from the sh
     for (const [path, kind] of KINDS) {
       assert.equal(isAuthRedirectTarget(path), kind !== null, `fold: ${path}`)
       const v = settle(withLocation(path.replace(/\W+/g, '-'), path))
-      assert.equal(v.confirmed, kind === 'login_challenge' && !CAUSAL_GRAMMAR_GAPS.has(path), `oracle: ${path} (${v.rejectedBy})`)
+      assert.equal(
+        v.confirmed,
+        kind === 'login_challenge' && !CAUSAL_GRAMMAR_GAPS.has(path),
+        `oracle: ${path} (${v.rejectedBy})`,
+      )
       if (!v.confirmed) assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy), path)
     }
   })

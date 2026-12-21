@@ -5,7 +5,7 @@
   "description": "R3-05 independent review of the temporal_revocation opaque-body digest arm (wire-leaves.ts opaqueBytesPrivate, temporal-revocation-binding.ts retainedPrivateEvidence): the request-echo exclusion read the opaque bytes as UTF-8 and UTF-16LE only, so a stateless endpoint reflecting the presented cookie as big-endian UTF-16 inside a binary frame (a non-zero trailer byte, or the echo ending the body, so no little-endian alignment matches) confirmed on opaque:sha256 behind a 401 anonymous refusal. Both variants must reject; identical echo-free private bytes behind the 401 refusal still confirm. The exchanges are the scrubbed-cookie password reset transcript, which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/support/temporal-revocation-binding.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/wire-leaves.ts"
     ],
     "classes": [

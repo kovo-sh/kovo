@@ -6,7 +6,6 @@
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
-      "src/server/kernel/support/temporal-revocation-binding.ts",
       "src/server/kernel/wire-leaves.ts"
     ],
     "classes": [

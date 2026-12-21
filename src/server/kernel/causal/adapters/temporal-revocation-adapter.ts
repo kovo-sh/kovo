@@ -69,7 +69,10 @@ import {
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
 import { matchAuthWireSink } from '../../../core/http/auth-custody-facts.ts'
-import { isSingleLocationUri, normalizedRedirectPath } from '../../support/redirect-target-grammar.ts'
+import {
+  isSingleLocationUri,
+  normalizedRedirectPath,
+} from '../../support/redirect-target-grammar.ts'
 import { idTokens } from '../../support/object-binding-id-plane.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 
@@ -332,7 +335,11 @@ const SURFACE_AXES = ['origin', 'object', 'operation'] as const
  * OAuth2 authorization / SAML request) or both a page. A non-redirect anonymous control (`401`) binds no target and
  * leaves a `3xx` effect to `loginChallengeRedirect`; any non-redirect effect passes through.
  */
-function redirectLikeAnon(p: FactEvidenceProjection, effect: CustodyArm, anon: CustodyArm): boolean {
+function redirectLikeAnon(
+  p: FactEvidenceProjection,
+  effect: CustodyArm,
+  anon: CustodyArm,
+): boolean {
   const redirected = (arm: CustodyArm) => {
     const o = foldSealedOutcome(p.view, arm.ref)
     return o.kind === 'denied' && o.outcome.kind === 'redirect'
