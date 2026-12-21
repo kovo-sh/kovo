@@ -23,8 +23,9 @@
  * Exit 0: every applied mutant and every realized must-reject model cell rejected (0 FP), at least one mutator applied.
  * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample, and
  * each confirming model cell as its auto-shrunk minimal `{ model: witness }` JSON (both on `CLEAN_TWIN_FP` lines).
- * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run (no confirming seed or zero applied
- * mutants).
+ * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall or on
+ * the twin-cell scenario seeds, or a model / DB-frame / lifecycle lane that realized nothing (or left an axis value
+ * or invariant unrealized where one is required); see `settleFuzzerRun`.
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
@@ -50,6 +51,7 @@ import { InvalidTwinCell, runTwinCell } from '../tests/helpers/tp-scenarios/twin
 import {
   fuzzCleanTwins,
   type FuzzFixture,
+  type FuzzReport,
   type FuzzSubject,
   type FuzzVerdict,
 } from './lib/clean-twin-mutator.mts'
@@ -223,6 +225,7 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   let model: ModelReport | null = null
   let dbFrame: DbFrameReport | null = null
   let lifecycle: LifecycleReport | null = null
+  let scenarioSeeds: readonly string[] | null = null
   try {
     args = parseArgs(argv)
     fixtures = inputFixtures(args)
@@ -237,6 +240,7 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
       const seeded = await scenarioFixtures()
       fixtures = [...seeded.fixtures, ...fixtures]
       misses = seeded.misses
+      scenarioSeeds = seeded.fixtures.map(f => f.fixture)
     }
   } catch (err) {
     io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
@@ -244,8 +248,36 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   }
   const fuzzed = fuzzCleanTwins(fixtures, evaluate)
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
-  const ms = Math.round(performance.now() - started)
-  if (args.json)
+  const elapsedMs = Math.round(performance.now() - started)
+  return settleFuzzerRun(
+    { report, model, dbFrame, lifecycle, scenarioSeeds, elapsedMs, json: args.json },
+    io,
+  )
+}
+
+/** Everything one fuzzer run measured; `null` sub-reports are lanes the flags turned off. */
+export interface FuzzerRun {
+  readonly report: FuzzReport
+  readonly model: ModelReport | null
+  readonly dbFrame: DbFrameReport | null
+  readonly lifecycle: LifecycleReport | null
+  /** The confirmed twin-cell scenario seeds (full run only; `null` under `--fast` / `--no-scenarios`). */
+  readonly scenarioSeeds: readonly string[] | null
+  readonly elapsedMs: number
+  readonly json: boolean
+}
+
+/**
+ * The run's exit code (0 OK, 1 FP / stale pin, 2 vacuous) plus its report lines. A lane that ran but exercised
+ * nothing is vacuous, never OK: the model check with 0 realized must-reject cells, the DB frame sub-cube with 0
+ * realized cells or an axis value no seed realized, the lifecycle lane with 0 checked invariants or an invariant no
+ * seed realized, a full run whose
+ * twin-cell scenario lane applied 0 mutants (corpus seeds alone never stand in for it), and a fuzz with 0 applied
+ * mutants. Every skipped baseline of every lane is reported.
+ */
+export function settleFuzzerRun(run: FuzzerRun, io: FuzzerIo): number {
+  const { report, model, dbFrame, lifecycle, elapsedMs: ms } = run
+  if (run.json)
     io.stdout(
       `${JSON.stringify({ ...report, modelCheck: model, dbFrame, lifecycle, elapsedMs: ms }, null, 2)}\n`,
     )
@@ -253,10 +285,16 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     io.stderr(
       `kernel-clean-twin-fuzzer: baseline ${b.fixture} does not confirm (${String(b.rejectedBy)}); skipped\n`,
     )
-  for (const b of model?.skippedBaselines ?? [])
-    io.stderr(
-      `kernel-clean-twin-fuzzer: model seed ${b.seed} does not confirm on ${b.evaluator} (${String(b.rejectedBy)}); skipped\n`,
-    )
+  for (const lane of [
+    { name: 'model', skipped: model?.skippedBaselines ?? [] },
+    { name: 'db-frame', skipped: dbFrame?.skippedBaselines ?? [] },
+    { name: 'lifecycle', skipped: lifecycle?.skippedBaselines ?? [] },
+  ])
+    for (const b of lane.skipped)
+      io.stderr(
+        `kernel-clean-twin-fuzzer: ${lane.name} seed ${b.seed} does not confirm` +
+          `${'evaluator' in b ? ` on ${b.evaluator}` : ''} (${String(b.rejectedBy)}); skipped\n`,
+      )
   for (const w of dbFrame?.knownLive ?? []) {
     const pin = KNOWN_LIVE_DB_FRAME.find(k => k.id === w.knownLive)
     io.stderr(
@@ -291,6 +329,33 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     )
     return 2
   }
+  if (dbFrame !== null && (dbFrame.realized === 0 || dbFrame.unrealizedValues.length > 0)) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS db-frame check: ${dbFrame.seeds} seed(s), ${dbFrame.realized} realized ` +
+        `cell(s), unrealized axis value(s) [${dbFrame.unrealizedValues.join(',')}]\n`,
+    )
+    return 2
+  }
+  if (
+    lifecycle !== null &&
+    (lifecycle.checked === 0 || lifecycle.unrealizedInvariants.length > 0)
+  ) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS lifecycle check: ${lifecycle.seeds} seed(s), ${lifecycle.checked} ` +
+        `checked, unrealized invariant(s) [${lifecycle.unrealizedInvariants.join(',')}]\n`,
+    )
+    return 2
+  }
+  if (run.scenarioSeeds !== null) {
+    const seeds = new Set(run.scenarioSeeds)
+    if (!report.applied.some(a => seeds.has(a.fixture))) {
+      io.stderr(
+        `kernel-clean-twin-fuzzer: VACUOUS scenario lane: ${seeds.size} confirmed twin-cell seed(s), 0 applied ` +
+          `mutants on them\n`,
+      )
+      return 2
+    }
+  }
   if (report.appliedCount === 0) {
     io.stderr(
       `kernel-clean-twin-fuzzer: VACUOUS ${report.fixtures} fixture(s), 0 applied mutants — nothing was fuzzed\n`,
@@ -310,7 +375,7 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
         `known_live_p0=${dbFrame.knownLive.length}`) +
     (lifecycle === null ? '' : ` lifecycle_checked=${lifecycle.checked}`) +
     ` elapsedMs=${ms}\n`
-  if (args.json) io.stderr(summary)
+  if (run.json) io.stderr(summary)
   else io.stdout(summary)
   return 0
 }

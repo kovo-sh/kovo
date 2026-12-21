@@ -630,6 +630,8 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
       elapsedMs: number
       applied: { fixture: string; mutator: MutatorName }[]
       modelCheck: { checked: number; counterexamples: unknown[]; skippedBaselines: unknown[] }
+      dbFrame: { realized: number; unrealizedValues: string[]; skippedBaselines: unknown[] }
+      lifecycle: { checked: number; unrealizedInvariants: string[]; skippedBaselines: unknown[] }
     }
     assert.ok(report.appliedCount > 0, 'vacuous fuzz run')
     assert.deepEqual(report.counterexamples, [])
@@ -653,6 +655,12 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
     assert.ok(report.modelCheck.checked > 0, 'vacuous relational model check')
     assert.deepEqual(report.modelCheck.counterexamples, [])
     assert.deepEqual(report.modelCheck.skippedBaselines, [])
+    assert.ok(report.dbFrame.realized > 0, 'vacuous DB-frame sub-cube')
+    assert.deepEqual(report.dbFrame.unrealizedValues, [])
+    assert.deepEqual(report.dbFrame.skippedBaselines, [])
+    assert.ok(report.lifecycle.checked > 0, 'vacuous lifecycle invariants')
+    assert.deepEqual(report.lifecycle.unrealizedInvariants, [])
+    assert.deepEqual(report.lifecycle.skippedBaselines, [])
     assert.ok(
       new Set(report.applied.map(a => a.mutator)).size >= 4,
       'most mutator classes reach the kernel',
