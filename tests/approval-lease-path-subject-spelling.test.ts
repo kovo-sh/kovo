@@ -19,7 +19,12 @@ const RESPELLED = [
   '/api/api-keys',
   '/oauth2/clients',
 ]
-const BENIGN = ['/api/projects/notes', '/_actions/redeemReferralAwardAction', '/api/items/42', '/api/profile']
+const BENIGN = [
+  '/api/projects/notes',
+  '/_actions/redeemReferralAwardAction',
+  '/api/items/42',
+  '/api/profile',
+]
 
 for (const path of [...CANONICAL, ...RESPELLED]) {
   test(`high-risk subject spelling ${path} is excluded from broad approval leases`, () => {
