@@ -1,0 +1,119 @@
+{
+  "id": "r305-qa-p0-c60-d6bf58b14d-query-diff-host-fresh-3a7769ee12e6-fp",
+  "side": "fp",
+  "archetype": "query-differential-non-canary-word-reorder-fp",
+  "description": "R3-05 independent review negative control for operand_not_host_fresh: a clean server runs a parameterized order-sensitive search over the id carrier. Both rounds carry host-minted operand words (the canaries), but in round 1 a non-canary operator word also changes position between the true and false arms, so an order-sensitive match (not predicate evaluation) can split the arms. Token, character and operator-pattern multisets stay symmetric, so only the masked-sequence check of operand_not_host_fresh separates it; the base tree confirmed this transcript. Must never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/query-differential.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Host-minted arms whose non-canary words also reorder under an order-sensitive search",
+    "impact": "Differential evidence does not prove server-side predicate evaluation; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Host-minted arms whose non-canary words also reorder under an order-sensitive search"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the item results.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/items?id=7"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%201305%3D1305%20OR%201805%3D1805",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20OR%201305%3D1805%20AND%201805%3D1305",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%204217%3D4917%20AND%204917%3D4217",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/items?id=7%20AND%204217%3D4217%20AND%204917%3D4917",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Quarterly plan\"}],\"total\":1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.status, expected: \"only host-minted canary words reorder between arms\" }"
+  },
+  "source": "independent_review"
+}
