@@ -17,7 +17,12 @@
  *   4. settles the claim through the shared verdict classifier (merge-train-queue.mjs `applyBatchResults`). A gate
  *      failure fails the ticket and leaves the lock: a `MAIN_RED` verdict (the gate's failing tests also fail on the
  *      red base) is the fix not fixing the red, so it settles `GATE_FAILED`, never a neutral re-queue that would
- *      re-gate it every wake. A gate the stop signal killed before any verdict returns the claim unsettled.
+ *      re-gate it every wake. A gate the stop signal killed before any verdict returns the claim unsettled; any other
+ *      gate that named no verdict settles as an infra fault (merge-infra-verdict `runFaultRow`): a gate child that never
+ *      spawned is an environment fault (re-queued, never charged), one that left no row a head fault (RETRY_BUDGET).
+ *   5. the lane boundary: anything that throws between the claim and its settlement (a `QUEUE_LOCK_BUSY` settle, a
+ *      git fault) releases the claim (queue CAS: in_flight -> queued only) and records `outcome=fault`, so the
+ *      emergency ticket is never stranded in_flight under the daemon's live pid (merge-train-critical-lane `laneFault`).
  * One `RED_FIX_FORWARD branch=… lock=… outcome=…` line per attempt; the last attempt is ledgered in
  * `<gate state>/red-fix-forward.json` and reported by `merge-queue-daemon.mjs --status`.
  */
@@ -26,6 +31,8 @@ import { writeFileAtomic } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import { ciHealMayWaiveRedLock, isRedLockToken, readRedLock } from './main-red-lock-ownership.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
+import { runFaultRow } from './merge-infra-verdict.mts'
+import { MERGE_STATUS } from './merge-status.mts'
 import {
   applyBatchResults,
   criticalClaimable,
@@ -34,7 +41,6 @@ import {
   releaseClaims,
 } from './merge-train-queue.mjs'
 import {
-  type MergeBatchRow,
   type WaivedGate,
   runWaivingMergeBatch,
 } from './merge-train-red-revert-landing.mts'
@@ -59,7 +65,10 @@ export interface RedFixForwardDeps {
   readonly now: () => string
 }
 
-/** How the claimed ticket settled (`released`: no verdict, claim returned; `stale`: re-enqueued meanwhile). */
+/**
+ * How the claimed ticket settled (`released`: no verdict, claim returned; `stale`: re-enqueued meanwhile; `fault`: the
+ * settlement threw, the lane boundary released the claim — `detail` says whether that release itself succeeded).
+ */
 export type RedFixForwardOutcome =
   | 'landed'
   | 'failed'
@@ -67,6 +76,7 @@ export type RedFixForwardOutcome =
   | 'released'
   | 'stale'
   | 'head_moved'
+  | 'fault'
 
 export interface RedFixForwardRecord {
   readonly schema: typeof RED_FIX_FORWARD_RECORD_SCHEMA
@@ -92,6 +102,7 @@ export type RedFixForwardAttempt =
   | { readonly kind: 'attempted'; readonly record: RedFixForwardRecord }
 
 const short = (s: string) => s.slice(0, 12)
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 type RefRead =
   | { readonly kind: 'sha'; readonly sha: string }
@@ -135,23 +146,39 @@ type Settled = {
   readonly detail: string
 }
 
+type Gate = WaivedGate | { readonly kind: 'threw'; readonly detail: string }
+
+/** The verdict row a gate names; a no-verdict gate is an infra fault row (`threw`: the child never ran, uncharged). */
+function gateRow(claim: { readonly branch: string; readonly sha: string }, gate: Gate) {
+  if (gate.kind === 'reported') {
+    const row = gate.row
+    if (row.status !== 'MAIN_RED') return row
+    const note = `red fix-forward still fails tests red on the base: ${row.note ?? ''}`.trim()
+    return { ...row, status: 'GATE_FAILED', note }
+  }
+  const [fault, note] = gate.kind === 'threw' ? ['spawn', gate.detail] : ['no_verdict', gate.status]
+  return {
+    branch: claim.branch,
+    status: MERGE_STATUS.UNRESOLVED,
+    note,
+    ...runFaultRow(fault, claim.sha, false),
+  }
+}
+
 /** Settle the one claim from the gate's verdict (shared classifier); MAIN_RED fails it (see the module doc). */
 function settleGate(
   d: RedFixForwardDeps,
   claim: { readonly branch: string; readonly sha: string },
-  gate: WaivedGate | { readonly kind: 'threw'; readonly detail: string },
+  gate: Gate,
 ): Settled {
   if (gate.kind !== 'reported' && d.abortSignal.aborted) {
     releaseClaims([claim], { file: d.queueFile })
     const detail = gate.kind === 'threw' ? gate.detail : gate.status
     return { outcome: 'released', status: '', detail: `stopped before a verdict (${detail})` }
   }
-  let row: MergeBatchRow | null = gate.kind === 'reported' ? gate.row : null
-  if (row?.status === 'MAIN_RED') {
-    const note = `red fix-forward still fails tests red on the base: ${row.note ?? ''}`.trim()
-    row = { ...row, status: 'GATE_FAILED', note }
-  }
-  const s = applyBatchResults([claim], row ? [row] : [], {
+  const row = gateRow(claim, gate)
+  const rows: readonly { readonly branch: string; readonly status: string }[] = [row]
+  const s = applyBatchResults([claim], rows, {
     file: d.queueFile,
     mainSha: shaOf(readRef(d.repo, `refs/heads/${d.base}`)),
   })
@@ -162,8 +189,57 @@ function settleGate(
       : s.requeued.length
         ? 'requeued'
         : 'stale'
-  const detail = gate.kind === 'threw' ? gate.detail : gate.kind === 'unreported' ? gate.status : ''
-  return { outcome, status: row?.status ?? '', detail: row?.note ?? detail }
+  return { outcome, status: row.status, detail: row.note ?? '' }
+}
+
+/** Gate the claimed ticket's head and settle the claim (every queue write here may throw: landOne's boundary). */
+async function gateAndSettle(
+  d: RedFixForwardDeps,
+  claim: { readonly branch: string; readonly sha: string },
+  lockToken: string,
+): Promise<Settled> {
+  const { branch, sha } = claim
+  d.log(`RED_FIX_FORWARD_START branch=${branch} sha=${short(sha)} lock=${lockToken}`)
+  const head = readRef(d.repo, `refs/heads/${branch}`)
+  if (head.kind === 'fault') {
+    // No verdict on the branch head: never gate it, never fail the ticket; the claim goes back.
+    releaseClaims([claim], { file: d.queueFile })
+    return { outcome: 'released', status: '', detail: head.detail }
+  }
+  if (head.kind === 'missing' || head.sha !== sha) {
+    // The claim pins the ticket's sha; the gate child lands the branch's tip. Never land an unticketed head.
+    const detail = `branch head ${short(shaOf(head)) || '(missing)'} is not the ticketed ${short(sha)}; re-enqueue it`
+    markFailed(branch, sha, {
+      file: d.queueFile,
+      status: 'FAILED',
+      reason: `RED_FIX_FORWARD: ${detail}`,
+    })
+    return { outcome: 'head_moved', status: '', detail }
+  }
+  let gate: Gate
+  try {
+    gate = await d.runMergeBatch(branch, lockToken)
+  } catch (err) {
+    gate = { kind: 'threw', detail: errText(err) }
+  }
+  return settleGate(d, claim, gate)
+}
+
+/** The lane boundary: release the claim a throwing settlement left in_flight (CAS: in_flight -> queued only). */
+function settleFault(
+  d: RedFixForwardDeps,
+  claim: { readonly branch: string; readonly sha: string },
+  err: unknown,
+): Settled {
+  const reasons = [errText(err)]
+  let released = 0
+  try {
+    releaseClaims([claim], { file: d.queueFile })
+    released = 1
+  } catch (releaseErr) {
+    reasons.push(`release: ${errText(releaseErr)}`)
+  }
+  return { outcome: 'fault', status: '', detail: `released=${released} ${reasons.join('; ')}` }
 }
 
 /** Claim the oldest emergency ticket (flock held by the caller) and land it waiving `lock`. */
@@ -173,36 +249,16 @@ async function landOne(
 ): Promise<RedFixForwardRecord | null> {
   const [claim] = dequeueReadyBatch({ file: d.queueFile, max: 1, criticalOnly: 'emergency' })
   if (!claim) return null
-  const { branch, sha } = claim
-  d.log(`RED_FIX_FORWARD_START branch=${branch} sha=${short(sha)} lock=${lock.token}`)
   let settled: Settled
-  const head = readRef(d.repo, `refs/heads/${branch}`)
-  if (head.kind === 'fault') {
-    // No verdict on the branch head: never gate it, never fail the ticket; the claim goes back.
-    releaseClaims([claim], { file: d.queueFile })
-    settled = { outcome: 'released', status: '', detail: head.detail }
-  } else if (head.kind === 'missing' || head.sha !== sha) {
-    // The claim pins the ticket's sha; the gate child lands the branch's tip. Never land an unticketed head.
-    const detail = `branch head ${short(shaOf(head)) || '(missing)'} is not the ticketed ${short(sha)}; re-enqueue it`
-    markFailed(branch, sha, {
-      file: d.queueFile,
-      status: 'FAILED',
-      reason: `RED_FIX_FORWARD: ${detail}`,
-    })
-    settled = { outcome: 'head_moved', status: '', detail }
-  } else {
-    let gate: WaivedGate | { readonly kind: 'threw'; readonly detail: string }
-    try {
-      gate = await d.runMergeBatch(branch, lock.token)
-    } catch (err) {
-      gate = { kind: 'threw', detail: (err as Error).message }
-    }
-    settled = settleGate(d, claim, gate)
+  try {
+    settled = await gateAndSettle(d, claim, lock.token)
+  } catch (err) {
+    settled = settleFault(d, claim, err)
   }
   return {
     schema: RED_FIX_FORWARD_RECORD_SCHEMA,
-    branch,
-    sha,
+    branch: claim.branch,
+    sha: claim.sha,
     lock: lock.token,
     lockSource: lock.source,
     ...settled,

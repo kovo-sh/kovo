@@ -8,11 +8,16 @@
  *   - a gate failure (GATE_FAILED, or MAIN_RED: the fix does not fix the red) fails the ticket and keeps the lock;
  *   - an operator hold lock is never waived; a moved branch head is never landed;
  *   - the standing consumer (`runQueuedDaemon`) lands the fix-forward under the lock, then resumes the train;
- *   - the real `merge-queue-daemon.mjs --status` process reports the RED_FIX_FORWARD line.
+ *   - the real `merge-queue-daemon.mjs --status` process reports the RED_FIX_FORWARD line;
+ *   - a settle that throws (QUEUE_LOCK_BUSY) releases the claim: the ticket is claimable again, never stranded;
+ *   - a no-verdict gate settles as infra: a gate that never spawned is never charged, a rowless one is RETRY_BUDGET-bound;
+ *   - the real `merge-queue-daemon.mjs --drain` drives a real `merge-batch.mjs` child (hermetic gate command) under
+ *     the lock: it lands the fix and clears the lock, and a SIGTERM mid-gate returns the claim unsettled.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -21,8 +26,16 @@ import {
   readRedLock,
   stampRedLock,
 } from '../scripts/lib/main-red-lock-ownership.mts'
+import { spawnExitSettled } from '../scripts/lib/exit-settled-spawn.mts'
+import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
 import { runQueuedDaemon } from '../scripts/lib/merge-queue-consumer.mts'
-import { enqueueBranch, queuePath, readQueue } from '../scripts/lib/merge-train-queue.mjs'
+import {
+  QUEUE_LOCK_BUSY,
+  criticalClaimable,
+  enqueueBranch,
+  queuePath,
+  readQueue,
+} from '../scripts/lib/merge-train-queue.mjs'
 import {
   attemptRedFixForward,
   readRedFixForwardRecord,
@@ -102,7 +115,7 @@ function fixture(t: TestContext) {
     assert.equal(r.outcome, 'created')
     return readRedLock(lockFile)!.token
   }
-  return { root, repo, state, file, lockFile, git, branch, enqueue, ticket, lock }
+  return { root, repo, state, file, lockFile, env, git, branch, enqueue, ticket, lock }
 }
 
 type F = ReturnType<typeof fixture>
@@ -287,4 +300,116 @@ test('the real merge-queue-daemon.mjs --status reports the last RED_FIX_FORWARD 
     r.stdout,
     /^ {2}RED_FIX_FORWARD branch=agents\/fix-a .*outcome=failed status=GATE_FAILED/m,
   )
+})
+
+test('a settle that throws QUEUE_LOCK_BUSY releases the claim: the emergency ticket is claimable again', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d } = deps(f)
+  const busy = Object.assign(new Error('merge-train queue lock busy for 15s'), {
+    code: QUEUE_LOCK_BUSY,
+  })
+  // The settle (applyBatchResults' verdict read inside the queue flock) throws, as a busy flock past LOCK_WAIT_SEC does.
+  const row = {
+    branch: 'agents/fix-a',
+    status: 'GATE_FAILED',
+    sha: '',
+    get note(): string {
+      throw busy
+    },
+  }
+  const r = await attemptRedFixForward({
+    ...d,
+    runMergeBatch: async () => ({ kind: 'reported', row }),
+  })
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'fault')
+  assert.match(r.kind === 'attempted' ? r.record.detail : '', /^released=1 .*lock busy/)
+  const e = f.ticket('agents/fix-a')
+  assert.deepEqual([e.state, e.attempts, e.claimedBy], ['queued', 0, null], 'never stranded in_flight')
+  assert.equal(criticalClaimable(f.file, 'emergency'), true, 'the next wake re-offers the fix')
+  assert.equal(readRedLock(f.lockFile)?.token, token)
+  const again = await attemptRedFixForward(d)
+  assert.equal(again.kind === 'attempted' && again.record.outcome, 'landed')
+})
+
+test('a gate that never spawned is an uncharged infra fault; a rowless gate is RETRY_BUDGET-bound', async t => {
+  const f = fixture(t)
+  f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d } = deps(f)
+  const threw = {
+    ...d,
+    runMergeBatch: async (): Promise<WaivedGate> => {
+      throw new Error('spawn merge-batch: EAGAIN')
+    },
+  }
+  for (let i = 0; i <= RETRY_BUDGET + 1; i++) {
+    const r = await attemptRedFixForward(threw)
+    assert.equal(r.kind === 'attempted' && r.record.outcome, 'requeued')
+    const e = f.ticket('agents/fix-a') as ReturnType<typeof f.ticket> & { infraFaults?: number }
+    assert.deepEqual([e.state, e.attempts, e.infraFaults ?? 0], ['queued', 0, 0], `wake ${i}`)
+  }
+  const rowless = {
+    ...d,
+    runMergeBatch: async (): Promise<WaivedGate> => ({
+      kind: 'unreported',
+      status: 'INVALID_SUMMARY rc=137 no json',
+    }),
+  }
+  for (let n = 1; n < RETRY_BUDGET; n++) {
+    const r = await attemptRedFixForward(rowless)
+    assert.equal(r.kind === 'attempted' && r.record.outcome, 'requeued')
+    const e = f.ticket('agents/fix-a') as ReturnType<typeof f.ticket> & { infraFaults?: number }
+    assert.deepEqual([e.state, e.attempts, e.infraFaults], ['queued', 0, n])
+  }
+  const last = await attemptRedFixForward(rowless)
+  assert.equal(last.kind === 'attempted' && last.record.outcome, 'failed')
+  assert.match(f.ticket('agents/fix-a').reason ?? '', /infra retry budget exhausted/)
+})
+
+/** The real daemon `--drain` over the fixture: its real merge-batch child runs `gateCmd` as the hermetic gate. */
+function spawnDrain(f: F, gateCmd: string) {
+  const args = [DAEMON, '--drain', '--json', '--no-push', '--repo', f.repo, '--remote-gate', 'local']
+  const env = { ...f.env, KOVO_MERGE_BATCH_GATE_CMD: gateCmd }
+  return spawnExitSettled(process.execPath, args, {
+    cwd: f.repo,
+    env,
+    detached: false,
+    stderr: 'capture',
+  })
+}
+
+test('the real --drain lands the emergency fix through a real merge-batch child under the lock', async t => {
+  const f = fixture(t)
+  f.enqueue('agents/high-a', 'high')
+  const token = f.lock()
+  const sha = f.enqueue('agents/fix-a', 'critical')
+  const r = await spawnDrain(f, 'true').settled
+  const ctx = `exit=${JSON.stringify(r.exit)}\n${r.output}`
+  assert.match(r.output, new RegExp(`RED_FIX_FORWARD branch=agents/fix-a .*lock=${token} .*outcome=landed`), ctx)
+  assert.equal(f.ticket('agents/fix-a').state, 'landed', ctx)
+  f.git('merge-base', '--is-ancestor', sha, 'main') // merge-batch landed the ticketed head
+  assert.equal(existsSync(f.lockFile), false, 'merge-batch cleared the waived lock id')
+  assert.equal(readRedFixForwardRecord(f.state)?.outcome, 'landed')
+  assert.equal(f.ticket('agents/high-a').state, 'landed', `the lock cleared: the drain landed the rest\n${ctx}`)
+})
+
+test('a SIGTERM to the real --drain mid-gate kills the gate and returns the claim unsettled', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const mark = join(f.root, 'gate-started')
+  const { child, settled } = spawnDrain(f, `touch ${JSON.stringify(mark)}; exec sleep 30`)
+  let exited = false
+  void settled.then(() => (exited = true))
+  while (!existsSync(mark) && !exited) await delay(20)
+  child.kill('SIGTERM')
+  const r = await settled
+  const ctx = `exit=${JSON.stringify(r.exit)}\n${r.output}`
+  assert.ok(existsSync(mark), `the gate started:\n${ctx}`)
+  assert.match(r.output, /RED_FIX_FORWARD branch=agents\/fix-a .*outcome=released/, ctx)
+  const e = f.ticket('agents/fix-a')
+  assert.deepEqual([e.state, e.attempts, e.claimedBy], ['queued', 0, null], ctx)
+  assert.equal(readRedLock(f.lockFile)?.token, token, 'no verdict: the lock stays')
 })
