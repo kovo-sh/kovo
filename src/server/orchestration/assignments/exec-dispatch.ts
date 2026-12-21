@@ -21,7 +21,7 @@ export type {
   AssignmentThroughputMetrics, PhaseRequestBudgets, StructuredStepTarget, TurnLatencySummary,
 } from './exec-dispatch-types.ts'
 export {
-  PROVIDER_STALL_TURN_MS, classifyWorkerErrorToStepStatus, collectAllPages, percentile, summarizeTurnLatencies,
+  PROVIDER_STALL_TURN_MS, classifyWorkerErrorToStepStatus, percentile, summarizeTurnLatencies,
 } from './exec-dispatch-helpers.ts'
 export {
   createRunOrchestrationState,
@@ -80,7 +80,7 @@ export function parseEnvPhaseBConcurrencyOverride(env: NodeJS.ProcessEnv = proce
 }
 
 /**
- * Cohesive per-run state store backing `Execution` and `ExecReconPlanner`.
+ * Cohesive per-run state store backing `Execution`.
  * Exposes live `Map`/`Set` projection views for legacy external adapters while guaranteeing that
  * a single `disposeRun(runId)` call cancels timers/controllers and reclaims every field atomically.
  */

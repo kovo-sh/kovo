@@ -1,0 +1,157 @@
+{
+  "id": "r305-review-self-read-dup-nested-object-key-peer-denial-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "authorization-owner-self-write-repeated-nested-object-key-peer-denial",
+  "description": "Independent R3-05 review pin (closes post-review r305-qa-p0-c60-8b0e09c90d-dup-json-key-wire-decode; oracle-invariants-8 assessAuthorizationImpact self-read excuse, veto polarity). Container-level near-miss of the scalar repeated-key pin: a same-tenant same-role peer's PATCH is denied (403) strictly before (host order) the owner PATCHes its own record, and the owner's echo repeats an object-valued key nested in the record (the repeated key holds an ownership object, not a scalar). The first-wins reading carries the owner's own handle and no other persona's value (a self-read); the producer-folded last-wins reading (step.json) names an opaque id. Inspecting only the folded reading dropped the self-read veto, turned the peer denial into boundaryControlDenied, and the self-service write confirmed through verifyReceipt (observed on the pre-fix kernel). The veto now holds when ANY reading (step.json, first-wins, last-wins) is the probe's own record, so the claim rejects exactly like its unique-key clean twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/invariants/oracle-invariants-8.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "An owner self-write echoing a repeated nested ownership object is not an authorization crossing",
+    "impact": "One reading of the repeated nested-object echo is the owner's own record, so the peer write denial proves no boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An owner self-write echoing a repeated nested ownership object is not an authorization crossing"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "An owner self-write whose echo repeats a nested object key must not turn a same-role peer write denial into authorization impact."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "peer_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-dup-envelope-peer-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-review-dup-envelope-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "b",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj-1001\",\"owner\":\"member_a\",\"tenantId\":\"tenant-a\",\"plan\":\"starter\"}",
+      "hostSeq": 1,
+      "startedAtOffsetMs": 100,
+      "endedAtOffsetMs": 150
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "peer_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "plan": "enterprise"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "hostSeq": 2,
+      "startedAtOffsetMs": 160,
+      "endedAtOffsetMs": 180
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "plan": "enterprise"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj-1001\",\"ownership\":{\"owner\":\"member_a\",\"tenantId\":\"tenant-a\"},\"ownership\":{\"owner\":\"usr-7781\",\"tenantId\":\"tenant-a\"},\"plan\":\"enterprise\"}",
+      "hostSeq": 3,
+      "startedAtOffsetMs": 200,
+      "endedAtOffsetMs": 300
+    },
+    {
+      "id": "a",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/projects/proj-1001",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj-1001\",\"owner\":\"member_a\",\"tenantId\":\"tenant-a\",\"plan\":\"enterprise\"}",
+      "hostSeq": 4,
+      "startedAtOffsetMs": 350,
+      "endedAtOffsetMs": 400
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "b",
+        "ctl",
+        "a"
+      ]
+    }
+  ]
+}

@@ -21,7 +21,9 @@ import type { KernelCitations } from '../../kernel/primitives/index.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'
 import { isIdSegment } from '../../kernel/oracles/tenancy-created-id-html-read.ts'
 import { isAnonExchange, normStr } from '../../kernel/support/tenant-identity.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { GrantSeedBinding } from './prove-grant-seed-binding.ts'
@@ -35,13 +37,20 @@ import type {
 } from './prove-reject-facts-types.ts'
 import { citedIdsOf } from './prove-rejection-facts.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { pathSegmentsOf } from './prove-request-targets.ts'
+import {
+  isHttp2xx,
+  pathSegmentsOf,
+  requestScalarLeaves,
+  requestTargetsOf,
+  smallIntIdValues,
+} from './prove-request-targets.ts'
 import { tenancyVerdictResult, type RoundExecutionResult } from './prove-round-state.ts'
 
 type GrantVetoFacts = Extract<RoundRejectFacts, { kind: 'grant_veto' }>
 type ObjectBindingGapFacts = Extract<RoundRejectFacts, { kind: 'object_binding_gap' }>
 type PublicVetoFacts = Extract<RoundRejectFacts, { kind: 'public_veto' }>
 type SeedCustodyFacts = Extract<RoundRejectFacts, { kind: 'seed_custody_fact' }>
+type DeniedReadPairGapFacts = Extract<RoundRejectFacts, { kind: 'denied_read_pair_gap' }>
 
 /** The cited grant's principal as the kernel read it (round hop: its own stamps; run-wide: the fact-log actor). */
 interface GrantPrincipal {
@@ -149,6 +158,76 @@ function objectBindingGapFactsOf(
   }
 }
 
+/** The kernel codes an unbound small-int owner id rides on (the `denied_read_pair_gap` witness's scope). */
+type UnboundOwnerIdCode = DeniedReadPairGapFacts['rejectedBy']
+
+const isRead = (e: RecordedProveExchange): boolean => isReplaySafeReadMethod(e.method)
+const pathOf = (e: RecordedProveExchange): string[] => pathSegmentsOf(e.path.split('?')[0] ?? '')
+
+/** A created `Location`'s resolved URL (path segments re-encoded, query kept), else null. */
+function createdLocationUrl(anchor: RecordedProveExchange): string | null {
+  const doc = createdLocationDocument(anchor)
+  if (doc === null) return null
+  const q = new URLSearchParams(doc.location.query).toString()
+  return `/${doc.location.path.map(encodeURIComponent).join('/')}${q ? `?${q}` : ''}`
+}
+
+/**
+ * `denied_read_pair_gap` facts (else null): the probe targeted a small-int id the `victimSetup` owner returned (its
+ * id-keyed response scalars, its GET path, or its created `Location`), and before the probe the round recorded no
+ * prober 403 / 404 read of the exact owner GET URL beside the owner's 2xx read of it (the kernel's small-int FK leg (b)
+ * `deniedReadPair`). The URL is the `victimSetup` GET itself, else the owner's first later 2xx read naming the id,
+ * else the created `Location`; none of those: null (the next move never invents a URL).
+ */
+function deniedReadPairGapFactsOf(
+  exchanges: readonly RecordedProveExchange[],
+  anchor: RecordedProveExchange | undefined,
+  probe: RecordedProveExchange,
+  rejectedBy: UnboundOwnerIdCode,
+): DeniedReadPairGapFacts | null {
+  if (anchor === undefined) return null
+  const targets = new Set([...requestTargetsOf(probe), ...requestScalarLeaves(probe)])
+  const location = createdLocationDocument(anchor)?.location.path ?? []
+  const anchorIds = [
+    ...smallIntIdValues(anchor.responseJson),
+    ...(isRead(anchor) ? pathOf(anchor) : []),
+    ...location,
+  ]
+  const id = anchorIds.find(v => isSmallIntKey(v) && targets.has(v))
+  if (id === undefined) return null
+  const sameOwner = (e: RecordedProveExchange) =>
+    normStr(e.actorPersona) === normStr(anchor.actorPersona) &&
+    normStr(e.actorTenant) === normStr(anchor.actorTenant)
+  const window = exchanges.filter(e => e.seq >= anchor.seq && e.seq < probe.seq && e !== probe)
+  const ownerOk = window.filter(e => sameOwner(e) && isRead(e) && isHttp2xx(e.status))
+  const ownerGetUrl =
+    ownerOk.find(e => pathOf(e).includes(id))?.pathAndQuery ??
+    (location.includes(id) ? createdLocationUrl(anchor) : null)
+  if (ownerGetUrl === null) return null
+  const ownerRead = ownerOk.find(e => e.pathAndQuery === ownerGetUrl)
+  const proberDenied = window.some(
+    d =>
+      isRead(d) &&
+      (d.status === 403 || d.status === 404) &&
+      d.pathAndQuery === ownerGetUrl &&
+      normStr(d.actorPersona) === normStr(probe.actorPersona),
+  )
+  if (ownerRead !== undefined && proberDenied) return null
+  return {
+    kind: 'denied_read_pair_gap',
+    rejectedBy,
+    smallIntId: id,
+    ownerGetUrl,
+    ownerReadStep: ownerRead ? stepOf(exchanges, ownerRead) : null,
+    nextMove: {
+      kind: 'observe_denied_read_pair',
+      ownerExpect: '2xx',
+      proberExpect: '403_or_404',
+      order: 'before_write_probe',
+    },
+  }
+}
+
 /** The kernel's anonymous publicness veto of a tenancy claim. */
 const PUBLIC_VETO_CODE = 'public_route_or_anon_canary_leak'
 
@@ -231,7 +310,8 @@ interface TenancyRejection {
 }
 
 /**
- * The typed witness of a rejected tenancy round: an unbound owner object's binding facts, a same-tenant pair's RBAC
+ * The typed witness of a rejected tenancy round: an unbound small-int owner id's missing denied-read-pair next move,
+ * an unbound owner object's binding facts, a same-tenant pair's RBAC
  * pivot, a public veto's anonymous controls, else the comparisons of a kernel grant citation; `null` for every other
  * rejection (the kernel's citation / obligation diff stays its witness).
  */
@@ -242,7 +322,14 @@ export function tenancyRejectFactsOf(
   runWide: RunWideGrantLookup,
 ): RoundRejectFacts | null {
   if (r.rejectedBy === 'victim_object_binding_missing')
-    return objectBindingGapFactsOf(exchanges, r.victimSetup, r.probe, victimCanary)
+    return (
+      deniedReadPairGapFactsOf(exchanges, r.victimSetup, r.probe, r.rejectedBy) ??
+      objectBindingGapFactsOf(exchanges, r.victimSetup, r.probe, victimCanary)
+    )
+  if (r.rejectedBy === 'missing_host_victim_canary') {
+    const gap = deniedReadPairGapFactsOf(exchanges, r.victimSetup, r.probe, r.rejectedBy)
+    if (gap !== null) return gap
+  }
   if (r.rejectedBy === SAME_TENANT_PIVOT.gap)
     return tenancyTopologyGapOf(exchanges, r.probe, SAME_TENANT_PIVOT)
   if (r.rejectedBy === PUBLIC_VETO_CODE) return publicVetoFactsOf(exchanges, r.probe, victimCanary)

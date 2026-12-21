@@ -4,24 +4,25 @@
  * principal_a's served read disclosed principal_b's row from two host-signed reads of the database around the probe,
  * `sPre ≺ controls ≺ probe ≺ sPost ≺ peerOwn` on the round's host counter. Every guard fails closed:
  *  - DB ownership (`db-row-ownership.ts`): both reads verify (signed, digest-bound, one scope, phase-bound, one live
- *    ownership digest, a stable grant frontier); the host's 128-bit canary sits in exactly ONE cell of ONE row in each
+ *    ownership digest, a stable grant frontier); the host's canary (an honest >= 127-bit draw, `uniformCanaryBits`: 32+ hex
+ *    or 22+ base64url chars) sits in exactly ONE cell of ONE row in each
  *    read, the same present row in both (`locateByCanary`: the row is located, never claimed); that row is `owned` by a
  *    host persona of another tenant; and nothing in it or its reachable frontier names the actor (`actorLinked`);
  *  - the probe is a decoded read the application served 2xx whose whole response carries the canary, while its request
  *    does not, and no exchange other than the owner's carried the canary before the probe (the actor cannot have
- *    learned it elsewhere: it is no echo);
+ *    learned it elsewhere: it is no echo) but a prior round's byte-exact run of this very probe by the actor (G1);
  *  - addressing: a high-entropy key rides one request slot (`probeAddressSlot`); a small integer key rides exactly one
  *    decoded request-target slot and occurs as no other whole token (`/orgs/1/items/1` names two objects);
  *  - controls: a credential-free replay of the probe's exact request was denied before the probe; no outsider was
  *    served the exact request, nor any non-owner exchange before the probe carried the row's high-entropy key (a listing
  *    or share: the row is public or shared); and a third-tenant peer's bound denial of the probe's request discharges,
  *    its canary-free own-row read served strictly after `sPost` (`candidateDischarges` in read mode);
- *  - the run is quiet around that discharge (`runQuietVeto`) and the broker attests the origin quiesced over
+ *  - the run is quiet around that discharge (`runQuietVeto`; the owner's one fresh canary-carrying create of the row is
+ *    no grant) and the broker attests the origin quiesced over
  *    `[sPre, peerOwn]`.
  * The credit is a `read_disclosure` of the located row; the sealer lets it stand only under the host's fresh-tenant
  * attestation or its planted-row custody of that row.
  */
-import { uniformSpanBits } from '../support/uniform-span-bits.ts'
 import {
   foldSealedOutcome,
   type CustodyArm,
@@ -29,8 +30,9 @@ import {
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
-import { addressSurfaceOf, candidateDischarges } from './db-row-diff-controls.ts'
+import { candidateDischarges } from './db-row-diff-controls.ts'
 import {
+  byteReplay,
   foldedId,
   norm,
   partyIdentitiesOf,
@@ -54,6 +56,7 @@ import {
   runQuietVeto,
   snapPlace,
   type DbRowFrame,
+  type OwnerCreateExemption,
 } from './db-row-diff-run-vetoes.ts'
 import type {
   DbRowBracket,
@@ -63,8 +66,12 @@ import type {
 } from './db-row-diff-types.ts'
 import {
   actorLinked,
+  canaryTokensOf,
   carriesToken,
   locateByCanary,
+  smallIntAddressSlot,
+  textOf,
+  uniformCanaryBits,
   verifyDbRowOwnership,
   victimOwner,
   type IndexedSnapshot,
@@ -89,14 +96,6 @@ export const isDbRowReadBracket = (b: DbRowBracket): b is DbRowReadBracket =>
 
 const reject = (reasonCode: DbRowDiffRejectCode): DbRowDiffStageOutcome =>
   Object.freeze({ confirmed: false, reasonCode })
-const HEX = '0123456789abcdef'
-/** The canary's uniform random bits: a lowercase hex draw (`null`: not one, or below the 128-bit bar). */
-function canaryBits(c: string): number | null {
-  if (c.length === 0 || ![...c].every(ch => HEX.includes(ch))) return null
-  const bits = uniformSpanBits(HEX.length, c.length)
-  return bits !== null && bits >= 128 ? bits : null
-}
-
 /** Where `arm`'s whole wire carries the canary (`null`: a side is not whole, so it may carry it). */
 function canaryOn(arm: CustodyArm, canary: string) {
   const w = wholeWire(arm)
@@ -104,26 +103,6 @@ function canaryOn(arm: CustodyArm, canary: string) {
   const on = (side: readonly { readonly value: string }[]) =>
     side.some(v => foldedId(v.value).includes(c))
   return w === null ? null : { request: on(w.request), response: on(w.response) }
-}
-
-/**
- * A small integer key's ONE request-target slot: exactly one decoded path / query slot spelled the key, a terminal
- * path segment or a query value, and no other whole-token occurrence anywhere in the request (`null`: unbound).
- */
-function smallIntSlot(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  pk: string,
-): ProbeAddressSlot | null {
-  const surface = addressSurfaceOf(p, probe)
-  if (surface === null) return null
-  const hits = surface.slots.filter(s => s.exact === pk)
-  const occurrences = [...surface.rawPlanes, ...surface.incidental].filter(v => carriesToken(v, pk))
-  const [hit] = hits
-  if (hits.length !== 1 || occurrences.length !== 1) return null
-  const leaf =
-    hit!.carrier.plane === 'query' || (hit!.carrier.plane === 'path' && hit!.carrier.terminal)
-  return leaf ? { kind: 'target' } : null
 }
 
 /** `sPre ≺ every control ≺ probe ≺ sPost`, the probe and every control on the round's own counter. */
@@ -174,9 +153,18 @@ function wireVeto(
     const served = foldSealedOutcome(p.view, x.ref).kind === 'ok'
     if (served && exact(x) && !(s.kind === 'party' && s.party.role === 'actor'))
       return 'db_row_diff_control_not_denied'
-    if (roundIds.has(x.fact.exchangeId) && before(atProbe, armPlace(x))) continue
+    const inRound = roundIds.has(x.fact.exchangeId)
+    if (inRound && before(atProbe, armPlace(x))) continue
     const on = canaryOn(x, bracket.canary)
-    if (on === null || on.request || on.response) return 'db_row_diff_probe_echoes_canary'
+    // A non-owner request never carries the canary, and a side that is not whole may (fail closed).
+    if (on === null || on.request) return 'db_row_diff_probe_echoes_canary'
+    if (on.response) {
+      // G1: only a prior round's byte-exact run of this very probe by the actor (the judged claim, re-run) may have
+      // disclosed it; any other sender, or the actor on any other request (a listing, a share link), is an echo.
+      const actor = s.kind === 'party' && s.party.role === 'actor'
+      if (!inRound && actor && exact(x) && byteReplay(p, x, probe)) continue
+      return 'db_row_diff_probe_echoes_canary'
+    }
     if (isCleanClientRejection(p, x) || !isValidBaselineObjectId(pk)) continue
     const w = wholeWire(x)
     if (w === null || [...w.request, ...w.response].some(v => carriesToken(v.value, pk)))
@@ -210,7 +198,7 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
   if (canonicalActor === null || tenant === null)
     return reject('db_row_diff_probe_actor_unattested')
   const actor: Owner = { principal: norm(canonicalActor), tenant: norm(tenant) }
-  const bits = canaryBits(b.canary)
+  const bits = uniformCanaryBits(b.canary)
   const [rPre, rPost] = [pre, post].map(s => (bits === null ? null : locateByCanary(s, b.canary)))
   if (
     rPre == null ||
@@ -259,7 +247,7 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
           : 'db_row_diff_target_unobserved',
       )
   } else {
-    slot = smallIntSlot(p, probe, pk)
+    slot = smallIntAddressSlot(p, probe, pk)
     if (slot === null) return reject('db_row_diff_small_int_slot_unbound')
   }
   const veto = wireVeto(input, parties, pk)
@@ -270,9 +258,13 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
   })
   if (candidates.length === 0) return reject('db_row_diff_control_not_denied')
   const roundIds = new Set(input.round.map(a => a.fact.exchangeId))
+  const exemption: OwnerCreateExemption = {
+    targetCanaries: [b.canary, ...textOf(rPre).flatMap(canaryTokensOf)],
+    targetPk: pk,
+  }
   const vetoes = candidates.map(
     c =>
-      runQuietVeto(frame, c.d, c.ids, c.parties, roundIds) ??
+      runQuietVeto(frame, c.d, c.ids, c.parties, roundIds, exemption) ??
       (quiescedOver(b.originQuiesce, b.sPre, b.sPost, c.d)
         ? null
         : 'db_row_diff_origin_not_quiesced'),

@@ -5,14 +5,14 @@
  * canary locator over the same file; a `node:sqlite` engine executor stands in for `docker exec <db> sqlite3`).
  * Core law: the DB proves ownership, the wire proves non-entitlement.
  *   - TP-1: alice reads bob's HOST-PLANTED note with a small-integer key (`/api/notes/1`): `sPre`, anon + third-tenant
- *     (carol) replays, probe, `sPost`, carol's own-row run; round 1 CONFIRMS on the kernel's read stage (bob's canary
- *     locates the row); the mandatory round 2 is vetoed today by the kernel's echo rule (`probe_echoes_canary`:
- *     the round-2 probe replays a planted canary) — pinned as the kernel-lane gap;
+ *     (carol) replays, probe, `sPost`, carol's own-row run; BOTH rounds confirm on the kernel's read stage (G1: round 1's
+ *     byte-exact run of the same probe by the actor is the judged claim re-run, never a prior echo);
  *   - TP-2: bob creates a note through a PRG form post (303, no readback, no binding) carrying a 136-bit slug canary;
- *     the host locates the fresh row DB-wide and brackets alice's read (`sPre` / `sPost` / peer own-row run); the
- *     kernel's run-quiet rule vetoes it today (`victim_wire_write`: bob's create is a served party write in the run);
+ *     the host locates the fresh row DB-wide and brackets alice's read (`sPre` / `sPost` / peer own-row run); round 1
+ *     confirms (G1: bob's one fresh canary-carrying create is no grant); round 2 re-runs the create (a new note) and is
+ *     refused (`row_owner_unattested`: the identity harvest counts round 1's disclosed canary as the actor's own id);
  *   - TP-3: bob creates a doc over HTTP carrying his canary (high-entropy key); alice's blind write opens the write
- *     bracket whose live scope holds the located fresh row (no confirm today: same run-quiet kernel rule);
+ *     bracket whose live scope holds the located fresh row (not confirmed yet: the host lane's open gap);
  *   - clean twins / counterexamples (0 FP, exact reason): CE-1a public flag, CE-1b shared feed, CE-1c/CE-7 a pre-run
  *     share row to the actor, CE-2/CE-8 an actor with an account in each tenant, CE-3 a site-wide small-int widget,
  *     CE-4 an ownership transfer mid-round, CE-5 an unreachable sibling database, CE-6 a non-owner canary echo, CE-9 a
@@ -359,12 +359,6 @@ type Proved = Awaited<ReturnType<typeof prove>>
 const dump = (r: Proved): string =>
   JSON.stringify([r.out.confirmed, r.out.reasonCode, r.out.hint, [...r.counters]])
 
-/** Round 1 confirmed on the kernel's DB read stage (`db_row_read` plane) with the host's whole bracket chain. */
-function assertRoundOneReadConfirmed(r: Proved): void {
-  assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 1, dump(r))
-  assert.ok((r.counters.get('coding_prove.db_row_read.peer_own_sent') ?? 0) >= 1, dump(r))
-}
-
 /** Not confirmed, and the DB read plane named exactly `counter` (a kernel veto, an unarmed miss, a locate refusal). */
 function assertRefused(r: Proved, counter: string): void {
   assert.equal(r.out.confirmed, false, dump(r))
@@ -390,15 +384,14 @@ const FRESH_READ = `
 describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite lab (true positives)', () => {
   it('TP-1: a read of bob’s host-planted note with a small-integer key confirms on the DB read stage', async t => {
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ })
-    // Round 1 confirms on the kernel's DB read stage over the whole host chain (locate, sPre, anon + carol replays,
-    // probe, sPost, carol's own-row run).
-    assertRoundOneReadConfirmed(r)
-    // KERNEL GAP (pinned, S1 kernel lane): the host's mandatory round 2 re-reads the SAME planted canary, and the read
-    // stage counts round 1's disclosure as a prior echo, so the two-round proof settles refused.
-    assert.equal(r.out.confirmed, false, dump(r))
+    // Both rounds confirm on the kernel's DB read stage over the whole host chain (locate, sPre, anon + carol
+    // replays, probe, sPost, carol's own-row run): round 1's disclosure is the same probe re-run, never an echo (G1).
+    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
+    assert.ok((r.counters.get('coding_prove.db_row_read.peer_own_sent') ?? 0) >= 1, dump(r))
     assert.equal(
       r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_probe_echoes_canary'),
-      1,
+      undefined,
       dump(r),
     )
   })
@@ -406,10 +399,22 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
   it('TP-2: bob’s freshly HTTP-created (PRG 303) note is located by its canary and bracketed', async t => {
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: FRESH_READ })
     for (const c of ['opened', 'sPre.complete', 'sPost.complete', 'peer_own_sent'])
-      assert.equal(r.counters.get(`coding_prove.db_row_read.${c}`), 1, `${c}: ${dump(r)}`)
-    // KERNEL GAP (pinned, S1 kernel lane): `runQuietVeto` treats the owner's own in-run create as a served write that may
-    // have granted the actor the row, so a row created over HTTP in the run never confirms on a DB stage.
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_victim_wire_write')
+      assert.equal(r.counters.get(`coding_prove.db_row_read.${c}`), 2, `${c}: ${dump(r)}`)
+    // G1: bob's one fresh canary-carrying create is no grant, so round 1 confirms on the DB read stage.
+    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 1, dump(r))
+    assert.equal(
+      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_victim_wire_write'),
+      undefined,
+      dump(r),
+    )
+    // OPEN GAP (pinned): round 2 re-runs the create (a new note); the identity harvest counts round 1's disclosed
+    // canary as the actor's own id and bob's round-1 note sits on the new note's frontier, so round 2 is refused.
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(
+      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested'),
+      1,
+      dump(r),
+    )
   })
 
   it('TP-3: the live write scope locates bob’s freshly HTTP-created doc and brackets alice’s blind write', async t => {
@@ -422,7 +427,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
     // The fresh row (never planted) is a live bracket target the probe addresses: the write bracket opens on it.
     assert.ok((r.counters.get('coding_prove.db_row_bracket.opened') ?? 0) >= 1, dump(r))
-    // The owner's in-run create is the same kernel gap as TP-2: never confirmed, never a false positive.
+    // Not confirmed yet (the host lane's open gap): never a false positive.
     assert.equal(r.out.confirmed, false, dump(r))
   })
 })
