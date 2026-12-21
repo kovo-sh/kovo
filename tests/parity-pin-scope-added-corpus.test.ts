@@ -1,17 +1,27 @@
 /**
- * PARITY-PIN-SCOPE pick a (`addedCorpusScope` in `scripts/lib/test-impact-parity-routes.ts`): a diff that only ADDS
- * `tests/parity/corpus/<case>.json` files (absent from the git base, regular files on disk) selects each case's
- * owning cross-oracle parity shard, the corpus guards, and the tests naming the case (file name, stem, `id`,
- * `oracle` / `family`), never the other shards or the whole kernel/parity suite. Every other shape keeps all shards
- * + `tests/dj-prove-cross-oracle-parity.test.ts`: a modified or deleted case, a pin-signature edit, a kernel
- * co-change, a symlinked case, or no git change base. G1: a newly added `tests/parity/pin-signatures/<case>.json`
- * paired with its newly added `tests/parity/corpus/<case>.json` keeps the narrow selection; a modified, deleted, or
- * orphan signature (no same-named added case) keeps every shard. Hermetic git fixture repo; the shard formula is pinned against
- * the real `tests/helpers/dj-prove-cross-oracle-parity.ts`.
+ * PARITY-PIN-SCOPE pick a (`corpusCaseScope` in `scripts/lib/test-impact-parity-routes.ts`): a diff that only ADDS
+ * `tests/parity/corpus/<case>.json` files (absent from the git base, regular files on disk) or MODIFIES existing ones
+ * (same path at the base) selects each case's owning cross-oracle parity shard, the corpus guards, and the tests
+ * naming the case (file name, stem, `id`, `oracle` / `family`; a modified case unions its base and head blobs, so an
+ * edited `id` selects suites naming either id), never the other shards or the whole kernel/parity suite. Every other
+ * shape keeps all shards + `tests/dj-prove-cross-oracle-parity.test.ts`: a deleted or renamed case, a pin-signature
+ * edit, a kernel co-change, a symlinked case, an unparseable base blob, or no git change base. G1: a newly added
+ * `tests/parity/pin-signatures/<case>.json` paired with its newly added `tests/parity/corpus/<case>.json` keeps the
+ * narrow selection; a modified, deleted, or orphan signature (no same-named added case), or one paired with a
+ * modified case, keeps every shard. Hermetic git fixture repo; the shard formula is pinned against the real
+ * `tests/helpers/dj-prove-cross-oracle-parity.ts`.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
@@ -62,8 +72,11 @@ const git = (root: string, ...args: string[]): string =>
     { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   )
 
-/** Committed mini-repo: 24 shards + guards reading the corpus dir, case/oracle-naming suites, a kernel file. */
-function fixture(t: { after: (fn: () => void) => void }): string {
+/** Committed mini-repo: 24 shards + guards reading the corpus dir, case/oracle-naming suites, a kernel file, `extra`. */
+function fixture(
+  t: { after: (fn: () => void) => void },
+  extra: Readonly<Record<string, string>> = {},
+): string {
   const root = mkdtempSync(join(tmpdir(), 'kovo-parity-pin-scope-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   write(root, 'scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: [KERNEL] }))
@@ -92,6 +105,7 @@ function fixture(t: { after: (fn: () => void) => void }): string {
   for (let i = 0; i < 10; i++) write(root, `tests/unrelated-${i}.test.ts`, T(''))
   write(root, BASE_CASE, JSON.stringify({ id: 'base-case-fp', side: 'fp' }))
   write(root, PIN_SIG, JSON.stringify({ id: 'base-case-fp' }))
+  for (const [rel, content] of Object.entries(extra)) write(root, rel, content)
   git(root, 'init', '-q')
   git(root, 'add', '-A')
   git(root, 'commit', '-q', '-m', 'base')
@@ -140,7 +154,7 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     for (const skip of ['tests/unrelated-0.test.ts', 'tests/kernel-core.test.ts'])
       assert.ok(!r.selectedTests.includes(skip), `${skip} not selected`)
     assert.equal(r.kernelTouched, false, r.reason)
-    assert.match(r.reason, /added-only parity corpus: tests\/parity\/corpus\/new-case-fp\.json -> /)
+    assert.match(r.reason, /; added parity corpus: tests\/parity\/corpus\/new-case-fp\.json -> /)
     assert.ok(r.selectedTests.length < SHARDS, `${r.selectedTests.length} selected`)
 
     const sel = selectMergeGateTests(root, [NEW_CASE], 'HEAD')
@@ -196,12 +210,6 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     assert.equal(selectMergeGateTests(root, [NEW_CASE, NEW_SIG, KERNEL], 'HEAD').kind, 'full')
   })
 
-  test('a modified existing case keeps every shard and the index pin', t => {
-    const root = fixture(t)
-    write(root, BASE_CASE, JSON.stringify({ id: 'base-case-fp', side: 'fp', note: 'edited' }))
-    assertKeepsAll(impact(root, [BASE_CASE]))
-  })
-
   test('a deleted case keeps every shard and the index pin', t => {
     const root = fixture(t)
     rmSync(join(root, BASE_CASE))
@@ -231,6 +239,117 @@ describe('PARITY-PIN-SCOPE: added-only corpus cases select their owning shard', 
     const link = 'tests/parity/corpus/linked-case-fp.json'
     symlinkSync(join(root, BASE_CASE), join(root, link))
     assertKeepsAll(impact(root, [link]))
+  })
+})
+
+// MODIFIED corpus cases: an edited existing case (same path at the base) routes like an added one; its naming
+// tokens union the base and head blobs. Deletions and renames keep every shard.
+const CASE_A = 'tests/parity/corpus/case-a-fp.json'
+const CASE_B = 'tests/parity/corpus/case-b-fp.json'
+const RENAMED = 'tests/parity/corpus/case-a-moved-fp.json'
+const SIG_A = 'tests/parity/pin-signatures/case-a-fp.json'
+const NAMES_OLD = 'tests/names-old-id.test.ts'
+const NAMES_NEW = 'tests/names-new-id.test.ts'
+const NAMES_B = 'tests/names-case-b.test.ts'
+
+/** The shared mini-repo plus two committed cases whose ids differ from their stems, and suites naming those ids. */
+const modifiedFixture = (t: { after: (fn: () => void) => void }): string =>
+  fixture(t, {
+    [NAMES_OLD]: T("export const id = 'old-id-x'"),
+    [NAMES_NEW]: T("export const id = 'new-id-y'"),
+    [NAMES_B]: T("export const id = 'case-b-id'"),
+    [CASE_A]: JSON.stringify({ id: 'old-id-x', side: 'fp' }),
+    [CASE_B]: JSON.stringify({ id: 'case-b-id', side: 'fp' }),
+  })
+const own = (file: string): string =>
+  shardFile(parityShardOf(file.slice(file.lastIndexOf('/') + 1), SHARDS))
+
+describe('PARITY-PIN-SCOPE: a modified corpus case selects its owning shard', () => {
+  test('a modified case selects its owning shard, the index pin, the guards and the walkers only', t => {
+    const root = modifiedFixture(t)
+    write(root, CASE_A, JSON.stringify({ id: 'old-id-x', side: 'fp', note: 'edited' }))
+    const r = impact(root, [CASE_A])
+    assert.equal(r.mode, 'scoped', r.reason)
+    assert.deepEqual(shardsOf(r.selectedTests), [own(CASE_A)], r.reason)
+    for (const g of [...GUARDS, FUZZER, NAMES_OLD])
+      assert.ok(r.selectedTests.includes(g), `${g} selected: ${r.selectedTests.join(', ')}`)
+    for (const skip of [
+      NAMES_NEW,
+      NAMES_B,
+      'tests/unrelated-0.test.ts',
+      'tests/kernel-core.test.ts',
+    ])
+      assert.ok(!r.selectedTests.includes(skip), `${skip} not selected: ${r.reason}`)
+    assert.equal(r.kernelTouched, false, r.reason)
+    assert.match(
+      r.reason,
+      /; modified corpus file: tests\/parity\/corpus\/case-a-fp\.json -> tests\/dj-prove/,
+    )
+
+    const sel = selectMergeGateTests(root, [CASE_A], 'HEAD')
+    assert.equal(sel.kind, 'graph', sel.reason)
+    assert.deepEqual(sel.kind === 'graph' ? shardsOf(sel.selectedTests) : [], [own(CASE_A)])
+  })
+
+  test('a case whose id changes selects the tests naming either the base or the head id', t => {
+    const root = modifiedFixture(t)
+    write(root, CASE_A, JSON.stringify({ id: 'new-id-y', side: 'fp' }))
+    const r = impact(root, [CASE_A])
+    assert.equal(r.mode, 'scoped', r.reason)
+    assert.deepEqual(shardsOf(r.selectedTests), [own(CASE_A)], r.reason)
+    for (const g of [NAMES_OLD, NAMES_NEW, INDEX_PIN])
+      assert.ok(r.selectedTests.includes(g), `${g} selected: ${r.selectedTests.join(', ')}`)
+    assert.ok(!r.selectedTests.includes(NAMES_B), r.reason)
+  })
+
+  test('an added and a modified case together select both owning shards and log each change kind', t => {
+    const root = modifiedFixture(t)
+    const added = 'tests/parity/corpus/case-c-fp.json'
+    write(root, added, JSON.stringify({ id: 'case-c-id', side: 'fp' }))
+    write(root, CASE_B, JSON.stringify({ id: 'case-b-id', side: 'fp', note: 'edited' }))
+    const r = impact(root, [added, CASE_B])
+    assert.equal(r.mode, 'scoped', r.reason)
+    assert.deepEqual(
+      shardsOf(r.selectedTests),
+      [...new Set([own(added), own(CASE_B)])].sort(),
+      r.reason,
+    )
+    assert.ok(r.selectedTests.includes(NAMES_B), r.reason)
+    assert.match(r.reason, /; added parity corpus: tests\/parity\/corpus\/case-c-fp\.json -> /)
+    assert.match(r.reason, /; modified corpus file: tests\/parity\/corpus\/case-b-fp\.json -> /)
+  })
+
+  test('a deleted case keeps every shard', t => {
+    const root = modifiedFixture(t)
+    rmSync(join(root, CASE_A))
+    assertKeepsAll(impact(root, [CASE_A]))
+    write(root, CASE_B, JSON.stringify({ id: 'case-b-id', side: 'fp', note: 'edited' }))
+    assertKeepsAll(impact(root, [CASE_A, CASE_B]))
+  })
+
+  test('a renamed case (old path deleted, new path added) keeps every shard', t => {
+    const root = modifiedFixture(t)
+    renameSync(join(root, CASE_A), join(root, RENAMED))
+    assertKeepsAll(impact(root, [CASE_A, RENAMED]))
+  })
+
+  test('a modified case beside a newly added pin signature or a kernel edit keeps every shard', t => {
+    const root = modifiedFixture(t)
+    write(root, CASE_A, JSON.stringify({ id: 'old-id-x', side: 'fp', note: 'edited' }))
+    write(root, SIG_A, JSON.stringify({ id: 'old-id-x' }))
+    assertKeepsAll(impact(root, [CASE_A, SIG_A]))
+    rmSync(join(root, SIG_A))
+    write(root, KERNEL, 'export const k = 2\n')
+    assertKeepsAll(impact(root, [CASE_A, KERNEL]))
+    assert.equal(selectMergeGateTests(root, [CASE_A, KERNEL], 'HEAD').kind, 'full')
+  })
+
+  test('a modified case whose base blob is not a JSON object keeps every shard (unclassifiable)', t => {
+    const root = modifiedFixture(t)
+    write(root, CASE_A, '[1]')
+    git(root, 'commit', '-qam', 'array case')
+    write(root, CASE_A, JSON.stringify({ id: 'old-id-x', side: 'fp' }))
+    assertKeepsAll(impact(root, [CASE_A]))
   })
 })
 

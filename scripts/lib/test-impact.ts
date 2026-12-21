@@ -70,7 +70,11 @@ import {
   type ImportGraph,
 } from './test-impact-graph.ts'
 import { shellEntries, shellEntrySeeds, type ShellEntry } from './test-impact-shell-entries.ts'
-import { addedCorpusScope, isTpScenarioRecord } from './test-impact-parity-routes.ts'
+import {
+  corpusCaseScope,
+  corpusScopeReason,
+  isTpScenarioRecord,
+} from './test-impact-parity-routes.ts'
 
 export {
   buildImportGraph,
@@ -368,10 +372,11 @@ export function computeImpactedTests(
     /** Shell/npm entrypoints running a changed file: seeds traced like changed files (their spawning suites). */
     const shellSeeds = new Set<string>()
     const shellRunners = new Map<string, string[]>()
-    // PARITY-PIN-SCOPE: an added-only corpus diff (vs a git base) routes each case to its owning shard + guards.
-    const addedCorpus =
+    // PARITY-PIN-SCOPE: a corpus-only diff of added / modified cases (vs a git base) routes each case to its owning
+    // shard + guards.
+    const corpusScope =
       kernelClosure && opts.changeBase
-        ? addedCorpusScope(
+        ? corpusCaseScope(
             root,
             changed,
             opts.changeBase,
@@ -382,9 +387,9 @@ export function computeImpactedTests(
             },
           )
         : undefined
-    const addedRoutes = addedCorpus?.kind === 'added-only' ? addedCorpus.routes : undefined
+    const corpusRoutes = corpusScope?.kind === 'case-scoped' ? corpusScope.routes : undefined
     for (const f of changed) {
-      const route = kernelClosure ? (addedRoutes?.get(f) ?? dataFileRoute(f)) : undefined
+      const route = kernelClosure ? (corpusRoutes?.get(f)?.route ?? dataFileRoute(f)) : undefined
       if (route?.mode === 'full')
         return full(`touches full-suite config JSON (${route.reason}): ${f}`)
       if (route?.mode === 'referrers') {
@@ -541,9 +546,9 @@ export function computeImpactedTests(
         dirRootTests.add(r)
       }
     }
-    // An added corpus case or a TP scenario record is observed by every walker of its directory (corpus-wide fuzzers,
+    // A changed corpus case or a TP scenario record is observed by every walker of its directory (corpus-wide fuzzers,
     // shadow-parity and recall-stack suites name no case): seed them all; only non-owning parity shards drop below.
-    for (const f of [...(addedRoutes?.keys() ?? []), ...scopedJson.filter(isTpScenarioRecord)])
+    for (const f of [...(corpusRoutes?.keys() ?? []), ...scopedJson.filter(isTpScenarioRecord)])
       for (const refs of [graph.preciseDirRefs, graph.dirRefs, graph.runtimeDirRefs])
         for (const r of dirObservers(f, refs)) {
           seeds.add(r)
@@ -584,7 +589,7 @@ export function computeImpactedTests(
       reverseReach(reachScope, s),
     )
     const partitioned =
-      addedCorpus?.kind === 'added-only' ? addedCorpus.partitionedShards : new Set<string>()
+      corpusScope?.kind === 'case-scoped' ? corpusScope.partitionedShards : new Set<string>()
     const closureTests = [...hit].filter(f => universeSet.has(f) && !partitioned.has(f)).sort() // symbol-level barrels
     const { tests: opaqueTests, sources: opaqueSources } = opaqueSelection(reachScope, graph)
     const impacted = new Set([...closureTests, ...opaqueTests].filter(t => !alwaysOnSet.has(t)))
@@ -618,9 +623,7 @@ export function computeImpactedTests(
         (shellSeeds.size > 0
           ? `; via shell/npm entrypoint(s): ${[...shellSeeds].join(', ')}`
           : '') +
-        (addedRoutes
-          ? `; added-only parity corpus: ${[...addedRoutes].map(([f, r]) => `${f} -> ${r.tests[0]}`).join(', ')}`
-          : ''),
+        corpusScopeReason(corpusRoutes),
       selectedTests,
       alwaysOnTests,
       closureTests,
