@@ -498,11 +498,18 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
     }
   })
 
-  it('auto-brokers a missing inert control by swapping the live handle for an inert mint', async () => {
+  it('auto-brokers a missing inert control by swapping the live handle for an inert mint, then re-runs the probe', async () => {
     const f = fakePort({ verdicts: [rejected('oob_missing_inert_control'), attested] })
     assert.deepEqual(await attestOobRoundWithHostArms(f.port), attested)
-    assert.equal(f.mints.at(-1)?.carrier, 'inert')
-    assert.equal(JSON.parse(f.sent[0]?.body ?? '{}').url, f.mints.at(-1)?.value)
+    // P2-2B-Pre-5k5: control-first for the causal TWIN_FIRST order too (the inert hop, then a fresh live probe hop).
+    assert.deepEqual(
+      f.mints.slice(1).map(m => m.carrier),
+      ['inert', 'live'],
+    )
+    assert.equal(f.sent.length, 2)
+    assert.equal(JSON.parse(f.sent[0]?.body ?? '{}').url, f.mints[1]?.value)
+    assert.equal(JSON.parse(f.sent[1]?.body ?? '{}').url, f.mints[2]?.value)
+    assert.ok(f.counters.includes('coding_prove.oob.inert_autobroker.single_hop_probe_rerun'))
     assert.ok(f.counters.includes('coding_prove.oob.inert_control_brokered'))
   })
 
@@ -680,6 +687,11 @@ describe('host OOB arms over the real broker (loopback)', () => {
     assert.ok(counters.includes('coding_prove.oob.inert_control_brokered'), counters.join())
     for (const e of factLog.listOobEvents())
       assert.match(JSON.stringify(e), /"tier":"response_secret_readback"/)
+    // P2-2B-Pre-5k5: the settled round's causal twin is control-first and served (the blank relay the target's failed
+    // `.invalid` fetch left): its causal settlement is no longer `causal_boundary_uncontrolled`.
+    const causal = counters.filter(c => c.startsWith('coding_prove.oob.causal.'))
+    assert.ok(causal.length > 0, counters.join())
+    assert.ok(!causal.at(-1)!.includes('causal_boundary_uncontrolled'), causal.join())
   })
 
   it('a stored-flow probe-only round brokers the inert create + trigger, re-runs the probe, and settles', async () => {

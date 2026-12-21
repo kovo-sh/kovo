@@ -46,8 +46,14 @@ type Answer =
   | { readonly kind: 'ok' }
   | { readonly kind: 'status'; readonly status: number | null }
   | { readonly kind: 'cut'; readonly status: number }
+  /** P2-2B-Pre-5k5: a 2xx whose body is `body` (`{"fetched":""}`: the relay a swallowed fetch error left blank). */
+  | { readonly kind: 'relay'; readonly status: number; readonly body: unknown }
+  /** P2-2B-Pre-5k5: a status the host recorded with no response body at all (body-absent envelope). */
+  | { readonly kind: 'bodiless'; readonly status: number }
 const answer = (a: Answer, okStatus: number, okBody: unknown): Partial<Raw> => {
   if (a.kind === 'ok') return json(okStatus, okBody)
+  if (a.kind === 'relay') return json(a.status, a.body)
+  if (a.kind === 'bodiless') return { status: a.status }
   const failed = { error: 'upstream fetch failed' }
   if (a.kind === 'status') return a.status === null ? { status: null } : json(a.status, failed)
   const prefix = JSON.stringify(failed).slice(0, 8)
@@ -300,5 +306,64 @@ describe('P2-2B-Pre-5k: the fetch-failure admission stays narrow', () => {
   test('a stored control whose STORE arm failed upstream stays unserved (only the trigger arm fetches)', () => {
     const req = stored({ ctrlStore: { kind: 'status', status: 502 }, ctrlTrigger: { kind: 'ok' } })
     assert.equal(reasonOf(settleCausalProofRequest(req)), UNSERVED)
+  })
+})
+
+const BLANK_RELAY = { fetched: '' }
+
+describe('P2-2B-Pre-5k5: inert control fetch-error scope (complete envelopes only)', () => {
+  test('a sealed 2xx whose relay the swallowed inert fetch failure left blank is a served control', () => {
+    for (const status of [200, 201]) {
+      const r = settleCausalProofRequest(
+        direct({ ctrl: { kind: 'relay', status, body: BLANK_RELAY } }),
+      )
+      assert.equal(r.ok, true, `status ${status}: ${JSON.stringify(r)}`)
+    }
+    const req = stored({ ctrlTrigger: { kind: 'relay', status: 200, body: BLANK_RELAY } })
+    assert.equal(settleCausalProofRequest(req).ok, true)
+  })
+
+  test('a body-absent fetch failure is no complete envelope and stays unserved', () => {
+    for (const status of [400, 422, 502, 503]) {
+      const r = settleCausalProofRequest(direct({ ctrl: { kind: 'bodiless', status } }))
+      assert.equal(reasonOf(r), UNSERVED, `status ${status}`)
+    }
+  })
+
+  test('a blank 2xx relay naming a routable control URL stays unserved', () => {
+    const ctrl = { kind: 'relay', status: 200, body: BLANK_RELAY } as const
+    const req = direct({ ctrl, ctrlUrls: [`${LISTENER}/cb/${CONTROL_TOKEN}`] })
+    assert.equal(reasonOf(settleCausalProofRequest(req)), UNSERVED)
+  })
+
+  test('a stored control whose STORE arm answered a blank relay stays unserved (only the trigger arm fetches)', () => {
+    const ctrlStore = { kind: 'relay', status: 201, body: BLANK_RELAY } as const
+    const req = stored({ ctrlStore, ctrlTrigger: { kind: 'ok' } })
+    assert.equal(reasonOf(settleCausalProofRequest(req)), UNSERVED)
+  })
+
+  test('refused (401/403/404/405), fired, self-echoed and untriggered controls still reject under a blank relay', () => {
+    for (const status of [401, 403, 404, 405]) {
+      const r = settleCausalProofRequest(direct({ ctrl: { kind: 'status', status } }))
+      assert.equal(reasonOf(r), UNSERVED, `status ${status}`)
+    }
+    const relay = { kind: 'relay', status: 200, body: BLANK_RELAY } as const
+    const fired = direct({ ctrl: relay, hits: [hit(CONTROL_TOKEN, 150), probeHit] })
+    assert.equal(
+      reasonOf(settleCausalProofRequest(fired)),
+      'causal_boundary_uncontrolled:oob_benign_control_fired',
+    )
+    const echo = direct({ ctrl: relay, ctrlUrls: [INERT_URL, `${LISTENER}/cb/${PROBE_TOKEN}`] })
+    assert.equal(
+      reasonOf(settleCausalProofRequest(echo)).split(':')[0],
+      'causal_boundary_uncontrolled',
+    )
+    const untriggered = stored({ untriggered: true })
+    assert.equal(settleCausalProofRequest(untriggered).ok, false)
+    const late = direct({ ctrl: relay, ctrlStamps: [250, 260] })
+    assert.equal(
+      reasonOf(settleCausalProofRequest(late)),
+      'causal_boundary_uncontrolled:control_twin_unordered',
+    )
   })
 })
