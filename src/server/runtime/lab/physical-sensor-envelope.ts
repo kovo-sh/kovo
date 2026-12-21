@@ -70,7 +70,9 @@ export type LabPhysicalSensorRecord =
 export type LabPhysicalSensorKind = LabPhysicalSensorRecord['kind']
 
 type HostSealedField = keyof SensorRecordBase
-type DraftOf<R> = R extends LabPhysicalSensorRecord ? Omit<R, Exclude<HostSealedField, 'peer'>> : never
+type DraftOf<R> = R extends LabPhysicalSensorRecord
+  ? Omit<R, Exclude<HostSealedField, 'peer'>>
+  : never
 /** The sensor-specific part of a record; the journal seals order, time, content digest and secret digests. */
 export type LabPhysicalSensorDraft = DraftOf<LabPhysicalSensorRecord>
 
@@ -106,14 +108,18 @@ export class LabPhysicalSensorJournal {
 
   /** Host-only: watch a secret's exact bytes in every later observation; returns its SHA-256 digest. */
   watchSecret(secret: string): string {
-    if (secret.length === 0) throw new Error('physical sensor journal: a watched secret must be non-empty')
+    if (secret.length === 0)
+      throw new Error('physical sensor journal: a watched secret must be non-empty')
     const digest = sha256Hex(secret)
     this.#watched.set(digest, Buffer.from(secret, 'utf8'))
     return digest
   }
 
   /** Seal and append one observation; `null` (counted) when the record alone exceeds the capture budget. */
-  record(draft: LabPhysicalSensorDraft, observed: LabSensorObservation): LabPhysicalSensorRecord | null {
+  record(
+    draft: LabPhysicalSensorDraft,
+    observed: LabSensorObservation,
+  ): LabPhysicalSensorRecord | null {
     const timestampMs = this.#nowMs()
     const content: LabSensorContent =
       observed.kind === 'bytes'
@@ -139,9 +145,12 @@ export class LabPhysicalSensorJournal {
   }
 
   /** Host-only: retained records of one sensor kind in host order; a possibly evicted match raises drift. */
-  records<K extends LabPhysicalSensorKind>(kind: K): Array<Extract<LabPhysicalSensorRecord, { kind: K }>> {
-    const isKind = (r: LabPhysicalSensorRecord): r is Extract<LabPhysicalSensorRecord, { kind: K }> =>
-      r.kind === kind
+  records<K extends LabPhysicalSensorKind>(
+    kind: K,
+  ): Array<Extract<LabPhysicalSensorRecord, { kind: K }>> {
+    const isKind = (
+      r: LabPhysicalSensorRecord,
+    ): r is Extract<LabPhysicalSensorRecord, { kind: K }> => r.kind === kind
     return this.#ring.query(isKind, kind).filter(isKind)
   }
 

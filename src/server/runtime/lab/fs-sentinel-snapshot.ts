@@ -280,17 +280,24 @@ export const LAB_FS_SENTINEL_DUAL_SLOTS = {
 export type LabFsSentinelDualSlot = keyof typeof LAB_FS_SENTINEL_DUAL_SLOTS
 
 /** Fresh per-run 256-bit hex content of every file slot (read-only + sacrificial). */
-export type FsSentinelDualSlotSecrets = Readonly<Record<'read_a' | 'read_b' | 'del_a' | 'del_b', string>>
+export type FsSentinelDualSlotSecrets = Readonly<
+  Record<'read_a' | 'read_b' | 'del_a' | 'del_b', string>
+>
 
 const DUAL_SECRET_SLOTS = ['read_a', 'read_b', 'del_a', 'del_b'] as const
-const LOWER_HEX_SECRET = /^[0-9a-f]{64}$/
+
+/** A 256-bit secret in canonical lowercase hex (round-trips through the hex codec byte-for-byte). */
+function isHexSecret(value: string): boolean {
+  const bytes = Buffer.from(value, 'hex')
+  return bytes.length === LAB_FS_SENTINEL_HEX_BYTES / 2 && bytes.toString('hex') === value
+}
 
 /** Plant the dual slots into a freshly minted host sentinel dir; every file slot gets its own fresh 256-bit secret. */
 export function plantFsSentinelDualSlots(hostDir: string, random: (bytes: number) => Buffer): void {
   const seen = new Set<string>()
   for (const slot of DUAL_SECRET_SLOTS) {
     const secret = random(LAB_FS_SENTINEL_HEX_BYTES / 2).toString('hex')
-    if (!LOWER_HEX_SECRET.test(secret) || seen.has(secret))
+    if (!isHexSecret(secret) || seen.has(secret))
       throw new Error(`FS sentinel dual slot ${slot} needs a fresh distinct 256-bit secret.`)
     seen.add(secret)
     const path = join(hostDir, slot)
@@ -309,9 +316,14 @@ export function readFsSentinelDualSlots(hostDir: string): FsSentinelDualSlotSecr
   const maxBytes = LAB_FS_SENTINEL_HEX_BYTES + Buffer.byteLength('\n')
   const read = (slot: (typeof DUAL_SECRET_SLOTS)[number]): string => {
     const secret = readFsSentinelFile(join(hostDir, slot), maxBytes).toString('utf8').trim()
-    if (!LOWER_HEX_SECRET.test(secret))
+    if (!isHexSecret(secret))
       throw new Error(`FS sentinel dual slot ${slot} must hold a 256-bit lowercase hex secret.`)
     return secret
   }
-  return { read_a: read('read_a'), read_b: read('read_b'), del_a: read('del_a'), del_b: read('del_b') }
+  return {
+    read_a: read('read_a'),
+    read_b: read('read_b'),
+    del_a: read('del_a'),
+    del_b: read('del_b'),
+  }
 }

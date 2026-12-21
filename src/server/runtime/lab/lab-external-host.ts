@@ -31,7 +31,11 @@ import { MockHttpSink } from './ext-mock-http.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
-import { LabPhysicalSensorJournal, type LabSensorPeer, sensorPeerOf } from './physical-sensor-envelope.ts'
+import {
+  LabPhysicalSensorJournal,
+  type LabSensorPeer,
+  sensorPeerOf,
+} from './physical-sensor-envelope.ts'
 
 /** `sun_path` is 108 bytes on Linux including the NUL terminator (unix(7)). */
 const UNIX_SOCKET_PATH_BYTES = 107
@@ -361,7 +365,12 @@ export class LabExternalServicesHost {
         headers.push([req.rawHeaders[i] ?? '', req.rawHeaders[i + 1] ?? ''])
       let reply: ExtHttpReply
       try {
-        const extReq = { method: req.method ?? 'GET', path: req.url ?? '/', headers, body: Buffer.concat(chunks) }
+        const extReq = {
+          method: req.method ?? 'GET',
+          path: req.url ?? '/',
+          headers,
+          body: Buffer.concat(chunks),
+        }
         reply = handler(extReq, sensorPeerOf(req.socket))
       } catch (err) {
         this.#fault(service, err)

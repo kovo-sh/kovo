@@ -45,11 +45,22 @@ export type VfsInotifyWatch =
       events(): VfsSensorEvent[]
       close(): void
     }
-  | { readonly kind: 'unavailable'; readonly reason: 'vfs_inotify_unavailable'; readonly detail: string }
+  | {
+      readonly kind: 'unavailable'
+      readonly reason: 'vfs_inotify_unavailable'
+      readonly detail: string
+    }
 
 /** Last observed identity of an entry; `pending` = its create event arrived after the entry was already gone. */
 type EntrySig =
-  | { readonly kind: 'seen'; readonly ino: bigint; readonly size: bigint; readonly mtimeNs: bigint; readonly ctimeNs: bigint; readonly atimeNs: bigint }
+  | {
+      readonly kind: 'seen'
+      readonly ino: bigint
+      readonly size: bigint
+      readonly mtimeNs: bigint
+      readonly ctimeNs: bigint
+      readonly atimeNs: bigint
+    }
   | { readonly kind: 'pending' }
 
 /** One watched directory: which slot each entry name belongs to, and the entries' last observed identities. */
@@ -66,7 +77,14 @@ const unavailable = (detail: string): VfsInotifyWatch => ({
 })
 
 function sigOf(st: BigIntStats): EntrySig {
-  return { kind: 'seen', ino: st.ino, size: st.size, mtimeNs: st.mtimeNs, ctimeNs: st.ctimeNs, atimeNs: st.atimeNs }
+  return {
+    kind: 'seen',
+    ino: st.ino,
+    size: st.size,
+    mtimeNs: st.mtimeNs,
+    ctimeNs: st.ctimeNs,
+    atimeNs: st.atimeNs,
+  }
 }
 
 function isDualSlot(name: string): name is LabFsSentinelDualSlot {
@@ -78,7 +96,11 @@ function lstatEntry(path: string): BigIntStats | undefined {
 }
 
 /** Bounded, descriptor-validated read of the entry's content at observation time. */
-function observe(path: string, st: BigIntStats | undefined, maxBytes: number): LabSensorObservation {
+function observe(
+  path: string,
+  st: BigIntStats | undefined,
+  maxBytes: number,
+): LabSensorObservation {
   if (st === undefined) return { kind: 'absent' }
   if (!st.isFile()) return { kind: 'unread', reason: 'non_regular' }
   if (st.size > BigInt(maxBytes)) return { kind: 'unread', reason: 'oversized' }
@@ -92,7 +114,11 @@ function observe(path: string, st: BigIntStats | undefined, maxBytes: number): L
 }
 
 /** Ops implied by one `fs.watch` event, refined against the entry's current `lstat` and last observed identity. */
-function refine(event: string, known: EntrySig | undefined, st: BigIntStats | undefined): VfsSensorOp[] {
+function refine(
+  event: string,
+  known: EntrySig | undefined,
+  st: BigIntStats | undefined,
+): VfsSensorOp[] {
   if (event === 'rename') {
     if (known === undefined) return ['create']
     if (st === undefined) return ['unlink']
@@ -102,7 +128,8 @@ function refine(event: string, known: EntrySig | undefined, st: BigIntStats | un
   if (st === undefined) return [] // the matching `rename` event reports the unlink
   if (known === undefined || known.kind === 'pending') return ['modify']
   if (st.ino !== known.ino) return ['rename']
-  if (st.mtimeNs !== known.mtimeNs || st.ctimeNs !== known.ctimeNs || st.size !== known.size) return ['modify']
+  if (st.mtimeNs !== known.mtimeNs || st.ctimeNs !== known.ctimeNs || st.size !== known.size)
+    return ['modify']
   return st.atimeNs > known.atimeNs ? ['open_read'] : []
 }
 
@@ -114,7 +141,9 @@ export function startVfsInotifyWatcher(input: {
 }): VfsInotifyWatch {
   const { hostDir, sensors } = input
   if (input.profile.vmBacked)
-    return unavailable('VM-backed container engine: bind-mount writes are invisible to host inotify')
+    return unavailable(
+      'VM-backed container engine: bind-mount writes are invisible to host inotify',
+    )
   const peer: LabSensorPeer = { kind: 'bind_mount', hostDir }
   const watchers: FSWatcher[] = []
   let fault: string | null = null
@@ -128,7 +157,8 @@ export function startVfsInotifyWatcher(input: {
 
   const handle = (wd: WatchedDir, event: string, name: string | Buffer | null): void => {
     if (fault !== null) return
-    if (typeof name !== 'string') return failWatch(`inotify event without an entry name in ${wd.dir}`)
+    if (typeof name !== 'string')
+      return failWatch(`inotify event without an entry name in ${wd.dir}`)
     const target = wd.attribute(name)
     if (target === null) return
     const path = join(wd.dir, name)
@@ -147,9 +177,14 @@ export function startVfsInotifyWatcher(input: {
   }
 
   try {
-    for (const secret of Object.values(readFsSentinelDualSlots(hostDir))) sensors.watchSecret(secret)
+    for (const secret of Object.values(readFsSentinelDualSlots(hostDir)))
+      sensors.watchSecret(secret)
     const dirs: WatchedDir[] = [
-      { dir: hostDir, attribute: name => (isDualSlot(name) ? { slot: name, entry: name } : null), entries: new Map() },
+      {
+        dir: hostDir,
+        attribute: name => (isDualSlot(name) ? { slot: name, entry: name } : null),
+        entries: new Map(),
+      },
       ...(['write_a', 'write_b'] as const).map(slot => ({
         dir: join(hostDir, slot),
         attribute: (name: string) => ({ slot, entry: name }),
@@ -158,7 +193,9 @@ export function startVfsInotifyWatcher(input: {
     ]
     for (const wd of dirs) {
       if (!lstatEntry(wd.dir)?.isDirectory()) throw new Error(`${wd.dir} is not a directory`)
-      const w = watch(wd.dir, { persistent: false, encoding: 'utf8' }, (event, name) => handle(wd, event, name))
+      const w = watch(wd.dir, { persistent: false, encoding: 'utf8' }, (event, name) =>
+        handle(wd, event, name),
+      )
       w.on('error', err => failWatch(`inotify watch on ${wd.dir} failed: ${err.message}`))
       watchers.push(w)
       for (const name of readdirSync(wd.dir)) {
@@ -168,14 +205,18 @@ export function startVfsInotifyWatcher(input: {
     }
   } catch (err) {
     closeAll()
-    return unavailable(`inotify watch setup failed: ${err instanceof Error ? err.message : String(err)}`)
+    return unavailable(
+      `inotify watch setup failed: ${err instanceof Error ? err.message : String(err)}`,
+    )
   }
 
   return {
     kind: 'watching',
     events: () => {
       if (fault !== null) throw new Error(`vfs_inotify_faulted: ${fault}`)
-      return sensors.records('vfs_access').filter(e => e.peer.kind === 'bind_mount' && e.peer.hostDir === hostDir)
+      return sensors
+        .records('vfs_access')
+        .filter(e => e.peer.kind === 'bind_mount' && e.peer.hostDir === hostDir)
     },
     close: closeAll,
   }

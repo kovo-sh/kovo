@@ -225,7 +225,11 @@ export function acquireScanFsSentinel(input: {
     },
     watchVfs: ({ profile, sensors }) => {
       if (!mount)
-        return { kind: 'unavailable', reason: 'vfs_inotify_unavailable', detail: 'no FS sentinel mount' }
+        return {
+          kind: 'unavailable',
+          reason: 'vfs_inotify_unavailable',
+          detail: 'no FS sentinel mount',
+        }
       const watch = startVfsInotifyWatcher({ hostDir: mount.hostDir, profile, sensors })
       if (watch.kind === 'watching') watches.push(watch.close)
       return watch

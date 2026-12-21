@@ -329,11 +329,19 @@ export class MockHttpSink {
     nowMs: () => number,
     sensors: LabPhysicalSensorJournal,
   ): MockHttpSink {
-    const journal = new CaptureRing<CapturedHttpExchange>('http_sink', captureBudgetBytes, sinkBuckets)
+    const journal = new CaptureRing<CapturedHttpExchange>(
+      'http_sink',
+      captureBudgetBytes,
+      sinkBuckets,
+    )
     return new MockHttpSink(journal, nowMs, sensors)
   }
 
-  static restore(raw: unknown, nowMs: () => number, sensors: LabPhysicalSensorJournal): MockHttpSink {
+  static restore(
+    raw: unknown,
+    nowMs: () => number,
+    sensors: LabPhysicalSensorJournal,
+  ): MockHttpSink {
     const state = httpSinkStateSchema.parse(raw)
     const sink = new MockHttpSink(
       CaptureRing.restore('http_sink', state.journal, exchangeSchema, sinkBuckets),
