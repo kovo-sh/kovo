@@ -295,15 +295,14 @@ function respToks(
   f: FactExchange,
   out: Set<string> | null,
   ctl = false,
-  issuer = false,
+  reDownload = false,
   dot = !ctl,
 ): Set<string> | null {
   if (!out) return null
   const json = f.responseJson !== undefined,
     vals: string[] = []
-  if (!(issuer && isFileMediaResponse(f))) {
-    // The body is read only when it is tokenized: a stored-file download stays readable even when its envelope is cut. A
-    // cut JSON envelope whose captured prefix still parses is blind too (R3-05 review: its tail may issue any handle).
+  if (!reDownload) {
+    // A cut body (QA c60-42b6b6753b: a file download too) or JSON envelope (prefix parsing or not) is blind (R3-05 review).
     const raw = cx.resp(f)
     if (raw === null) return null
     const parsed = json && !repeatsJsonKey(raw),
@@ -438,15 +437,16 @@ function issuerArgText(cx: Custody, f: FactExchange): readonly string[] | null {
       ]
     : argText(cx, f)
 }
-/** COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA: a response body of ONE declared binary file media type (`application/pdf` or a
- * non-`+xml` image / audio / video / font type) is stored file bytes (a download of an upload), not an issued handle. Issuer plane
- * only: its header values (incl. `Content-Disposition` filenames) stay issued, and a body that parsed as JSON stays issued under any
- * label. The untyped `application/octet-stream` fallback declares no format (a plain-text invite file downloads under it), so its
- * body stays issued (R3-05 review, `r305-handle-veto-octet-stream-text-invite-fp`). */
-function isFileMediaResponse(f: FactExchange): boolean {
-  const ct = respHdr(f, 'content-type')
-  return f.responseJson === undefined && ct.length === 1 && isFileMediaType(ct[0]!)
-}
+/** COHORT-B-N1-HANDLE-VETO-MULTIPART-SCHEMA + QA c60-42b6b6753b (R3-05): a body of ONE binary file media type (`application/pdf`,
+ * non-`+xml` image / audio / video / font) skips the issuer plane ONLY as a byte-exact echo of client-known bytes (`sentBytes`) a
+ * victim-side hop host-provably sent before it; any other (a server-made PDF minting a share link) is scanned. Headers and a JSON-parsed
+ * body stay issued; `application/octet-stream` declares no format (`r305-handle-veto-octet-stream-text-invite-fp`). */
+const isFileMediaResponse = (f: FactExchange, ct = respHdr(f, 'content-type')): boolean =>
+  f.responseJson === undefined && ct.length === 1 && isFileMediaType(ct[0]!)
+const sentBytes = (cx: Custody, f: FactExchange, r = cx.req(f)): string[] =>
+  !r
+    ? []
+    : [r.text, ...(decodeMultipartEnvelope(reqCt(f)?.[1], r.text)?.parts.map(p => p.rawBody) ?? [])]
 const isFileMediaType = (ct: string): boolean => {
   if (ct.includes(',')) return false
   const media = mediaOf(ct),
@@ -1281,6 +1281,10 @@ export function victimIssuedHandle(
     ...prior.map(ex => [ex, fact(priorG)(ex)] as const),
   ]
   const exOf = new Map(seen.flatMap(([ex, f]) => (f ? [[f, ex] as const] : [])))
+  // QA c60-42b6b6753b: raw request / multipart part bodies a victim-side hop sent (`at` holds every `vs` fact).
+  const sent = vs.flatMap(g => sentBytes(cx, g).map(b => [at.get(g)!, b] as const))
+  const reDownload = (f: FactExchange, z = at.get(f)!, w = cx.resp(f)): boolean =>
+    isFileMediaResponse(f) && sent.some(([a, b]) => b === w && hostPrecedes(cx, a, z, 'fact_log'))
   // A blind issuer (`got` / `data` null) may have issued any handle. EP-W0 (R3-05): a complete clean wire refusal issued its
   // response only (every header incl. each Set-Cookie value, whole body), never its refused request arguments; a cut one is blind.
   // DJ-GFT-S1: a refused safe read's echo of its own non-handle-grade URL tokens is subtracted (`refusalIssuerReading`).
@@ -1306,9 +1310,9 @@ export function victimIssuedHandle(
         )
       }
       // FIX-C10V14-P0-2: the value plane keeps dotted code identifiers whole, like the key plane (`data`).
-      const got =
-          standing === 'blind' ? null : strip(respToks(cx, f, free(false), false, true, false)),
-        data = standing === 'blind' ? null : strip(respToks(cx, f, free(false), true, true))
+      const re = reDownload(f),
+        got = standing === 'blind' ? null : strip(respToks(cx, f, free(false), false, re, false)),
+        data = standing === 'blind' ? null : strip(respToks(cx, f, free(false), true, re))
       return { f, at: at.get(f)!, got, data }
     }),
     // Only what an issuer was SEEN to issue makes a hop's response "victim-issued data" (a blind issuer never exempts a hop).
