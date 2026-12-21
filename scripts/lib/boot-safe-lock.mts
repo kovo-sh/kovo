@@ -18,13 +18,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
-import {
-  createLockFile,
-  pidSignalable,
-  readLockFile,
-  removeLockIf,
-  replaceLockIf,
-} from './file-lock.mts'
+import { createLockFile, readLockFile, removeLockIf, replaceLockIf } from './file-lock.mts'
 
 /** Where (host), on which boot, and with which start time an owner PID was recorded. */
 export interface BootIdentity {
@@ -96,6 +90,27 @@ export function parseBootIdentityText(text: string | undefined): BootIdentity | 
 }
 
 /**
+ * `process.kill(target, 0)` succeeds or reports EPERM (exists, owned by someone else); a negative target probes the
+ * process group `-target`. Module-private: a bare PID is no owner identity, so callers judge PIDs by `ownerAlive`.
+ */
+function signalable(target: number): boolean {
+  try {
+    process.kill(target, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code !== 'ESRCH'
+  }
+}
+
+/**
+ * Does the process group `pgid` still have a member (`kill(-pgid, 0)`)? A group carries no start time to pin, so a
+ * record's `pgid` is judged by this group probe alone; its owner PID goes through `ownerAlive`.
+ */
+export function processGroupAlive(pgid: number): boolean {
+  return Number.isSafeInteger(pgid) && pgid > 1 && signalable(-pgid)
+}
+
+/**
  * Is the owner `pid` (recorded with `id`) still the live process it was? False when the PID is gone, the record
  * names another boot of this host, or the PID now carries another start time (reused). A record of another host
  * cannot be judged from here: it keeps the local PID probe (the pre-boot-id behaviour; callers that must never take over
@@ -103,7 +118,7 @@ export function parseBootIdentityText(text: string | undefined): BootIdentity | 
  */
 export function ownerAlive(pid: unknown, id: BootIdentity | null): boolean {
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
-  return pidSignalable(pid) && sameOwner(pid, id)
+  return signalable(pid) && sameOwner(pid, id)
 }
 
 /**

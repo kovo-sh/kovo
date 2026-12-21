@@ -38,8 +38,13 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
-import { pidSignalable, withFileLockSync } from './file-lock.mts'
+import {
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+  processGroupAlive,
+} from './boot-safe-lock.mts'
+import { withFileLockSync } from './file-lock.mts'
 import { resolveLocalPath } from './kovo-paths.mts'
 import { appendPoolEvent } from './pool-events.mjs'
 import {
@@ -116,12 +121,12 @@ export function createMemoryLeaseStore() {
 
 /**
  * `lease`'s owner-tree probes: the owner PID through boot-safe `ownerAlive` (a PID recycled after a power cut, or
- * reused on this boot, is dead), a `-pgid` through `kill(-pgid, 0)` (succeeds or EPERM). A lease written before the
+ * reused on this boot, is dead), a `-pgid` through `processGroupAlive(pgid)` (`kill(-pgid, 0)` succeeds or EPERM). A lease written before the
  * `owner` field keeps the PID probe plus its `pidStart` check in `leaseOwnerTreeAlive`.
  */
 function leaseOwnerProbes(lease) {
   const owner = parseBootIdentity(lease.owner)
-  return { signalable: t => (t > 0 ? ownerAlive(t, owner) : pidSignalable(t)), pidStartTime }
+  return { signalable: t => (t > 0 ? ownerAlive(t, owner) : processGroupAlive(-t)), pidStartTime }
 }
 
 /** Linux /proc start time (clock ticks since boot) of `pid`, or null when unavailable. */

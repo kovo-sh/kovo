@@ -32,7 +32,8 @@ import { defaultPsProbe, scanHungTestProcesses } from './lib/velocity-watchdog-h
 import { scanCriticalPathStragglers } from './lib/velocity-watchdog-straggler.mts'
 import { parseTriageReport, redactFields, triageThrew } from './lib/velocity-watchdog-triage.mts'
 import { CELL_TICK_THRESHOLDS, classifyCellTick, redactLine } from './run-babysitter.mjs'
-import { kovoStateDir, pidAlive, reconcileRegistry } from './sync-priorities.mjs'
+import { ownerAlive, parseBootIdentity } from './lib/boot-safe-lock.mts'
+import { kovoStateDir, reconcileRegistry } from './sync-priorities.mjs'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const SCAN_SCHEMA = 'kovo.velocity-watchdog/v1'
@@ -174,10 +175,13 @@ export function resolveGitCommonDir(gitDir) {
   return common == null ? dir : isAbsolute(common) ? common : resolve(dir, common)
 }
 
-/** Merge-lock holder from `owner.json` (`{ pid, host, at }`); null when the lock is free. */
+/** A record's owner PID is live on the boot it recorded with the same start time (boot-safe-lock.mts). */
+const recordOwnerAlive = (pid, owner) => ownerAlive(pid, parseBootIdentity(owner))
+
+/** Merge-lock holder from `owner.json` (`{ pid, host, at, bootId, pidStart }`); null when the lock is free. */
 export function readMergeLock(
   lockDir,
-  { now = Date.now(), isAlive = pidAlive, host = hostname() } = {},
+  { now = Date.now(), isAlive = recordOwnerAlive, host = hostname() } = {},
 ) {
   const st = unlessMissing(() => fs.statSync(lockDir), null)
   if (!st) return null
@@ -196,7 +200,7 @@ export function readMergeLock(
     ownerPid: pid,
     ownerHost: typeof owner?.host === 'string' ? owner.host : null,
     ageSec: Math.max(0, Math.round((now - (Number.isFinite(at) ? at : st.mtimeMs)) / 1000)),
-    ownerAlive: pid != null && owner?.host === host ? isAlive(pid) : null,
+    ownerAlive: pid != null && owner?.host === host ? isAlive(pid, owner) : null,
   }
 }
 
@@ -398,7 +402,7 @@ function scanCellTicks({ logs, thresholds }) {
  */
 export function scanClusterVelocity(opts = {}) {
   const env = opts.env ?? process.env
-  const { now = Date.now(), isAlive = pidAlive, host = hostname() } = opts
+  const { now = Date.now(), isAlive = recordOwnerAlive, host = hostname() } = opts
   const thresholds = { ...WATCHDOG_THRESHOLDS, ...opts.thresholds }
   const stateDir = opts.stateDir ?? kovoStateDir(env)
   const workerLogDir =

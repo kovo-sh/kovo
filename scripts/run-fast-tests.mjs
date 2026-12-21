@@ -23,12 +23,8 @@ import { availableParallelism, cpus, homedir, loadavg, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createLiveSlotGovernor, hostCpuProbe } from './lib/dynamic-test-slots.mts'
-import {
-  acquirePidLock,
-  pidAlive,
-  readLivePidLockHolder,
-  releasePidLock,
-} from './lib/pid-claim.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
+import { acquirePidLock, readLivePidLockHolder, releasePidLock } from './lib/pid-claim.mts'
 import { createTestSlotCustody } from './lib/test-slot-custody.mts'
 import { readFlakeRowHost, writeFlakeRows } from './lib/flake-ledger-sink.mts'
 
@@ -339,7 +335,7 @@ export function createTestSlotPool({
   dir,
   slots,
   pid = process.pid,
-  isAlive = pidAlive,
+  isAlive = p => ownerAlive(p, null),
   now = () => Date.now(),
   sleep = ms => new Promise(res => setTimeout(res, ms)),
   watchDir = watchSlotDir,
