@@ -307,24 +307,59 @@ export function isHighRiskOrExternalMutationPath(pathAndQuery: string): boolean 
   return false
 }
 
+const isLowerOrDigit = (ch: string) => (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
+const isUpper = (ch: string) => ch >= 'A' && ch <= 'Z'
+
+/**
+ * A key's lowercased letters with separators stripped, plus every word-boundary offset in that text: the ends,
+ * each separator, and both camel splits {@link pathSubjectTokens} uses (lower->Upper, ABBR+Pascal).
+ */
+function carrierKeyWords(key: string): { text: string; boundaries: readonly number[] } {
+  let text = ''
+  const boundaries = new Set<number>([0])
+  const chars = [...key]
+  chars.forEach((ch, i) => {
+    if (!isLowerOrDigit(ch) && !isUpper(ch)) {
+      boundaries.add(text.length)
+      return
+    }
+    const prev = chars[i - 1] ?? ''
+    const next = chars[i + 1] ?? ''
+    if (isUpper(ch) && (isLowerOrDigit(prev) || (isUpper(prev) && next >= 'a' && next <= 'z'))) {
+      boundaries.add(text.length)
+    }
+    text += ch.toLowerCase()
+  })
+  boundaries.add(text.length)
+  return { text, boundaries: [...boundaries] }
+}
+
 /**
  * A request-carrier key (JSON body, form, or query; `order[action]`, `user.role`) that names a destructive verb or an
  * authority subject (`PATCH /users/7 {"role":...}` ~ `PATCH /users/7/role`), judged by the same verb set and the
- * carrier subset of the route subjects ({@link HIGH_RISK_SUBJECT_GROUPS}). Like destructive stems, a single-case key
- * segment has no word boundaries (`isadmin`, `webhookurl`), so a leading or trailing subject fails closed.
+ * carrier subset of the route subjects ({@link HIGH_RISK_SUBJECT_GROUPS}). The key is read as ONE lowercased,
+ * separator-stripped text so no spelling splits a risk word out of reach (`webHookUrl`, `web_hook_url`, `payOutAmount`):
+ * - a carrier subject anchored at a word boundary on either side fails closed (`isAdmin`, `isadmin`, `webhookurl`);
+ * - a destructive stem starting at a boundary fails closed when a boundary falls strictly inside it (`pay|Out`); a stem
+ *   that is only the prefix of one camel word (`dropdownOptions`) stays with {@link hasDestructiveActionToken}.
  */
 export function isHighRiskCarrierKey(key: string): boolean {
   if (hasDestructiveActionToken(key)) return true
-  if (pathSubjectTokens(key).some(token => HIGH_RISK_CARRIER_KEY_SUBJECTS.has(token))) return true
-  return key
-    .split(/[^A-Za-z0-9]+/)
-    .filter(segment => segment === segment.toLowerCase() || segment === segment.toUpperCase())
-    .map(segment => segment.toLowerCase())
-    .some(segment =>
-      [...HIGH_RISK_CARRIER_KEY_SUBJECTS].some(
-        subject => segment.startsWith(subject) || segment.endsWith(subject),
-      ),
-    )
+  const { text, boundaries } = carrierKeyWords(key)
+  const subjectAnchored = [...HIGH_RISK_CARRIER_KEY_SUBJECTS].some(subject =>
+    boundaries.some(
+      b =>
+        text.startsWith(subject, b) ||
+        (b >= subject.length && text.slice(b - subject.length, b) === subject),
+    ),
+  )
+  if (subjectAnchored) return true
+  return DESTRUCTIVE_STEMS.some(stem =>
+    boundaries.some(
+      start =>
+        text.startsWith(stem, start) && boundaries.some(b => b > start && b < start + stem.length),
+    ),
+  )
 }
 
 /**

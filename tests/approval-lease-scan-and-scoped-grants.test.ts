@@ -210,6 +210,70 @@ describe('lease carrier keys share the route-subject gate (no second key vocabul
     assert.equal(query.code, 'body_destructive_mutation')
   })
 
+  test('a word boundary inside a risk word never splits it out of the gate (pmr-0d997b581356)', () => {
+    for (const key of [
+      'webHookUrl',
+      'WebHookURL',
+      'isWebHookUrl',
+      'web_hook_url',
+      'payOutAmount',
+      'pay_out_amount',
+    ]) {
+      const res = hostLease(JSON.stringify({ [key]: 'x' }))
+      assert.equal(res.code, 'body_destructive_mutation', key)
+    }
+    const callbackQuery = evaluateLeaseEligibility({
+      scope: 'host_nondestructive',
+      origin: ORIGIN,
+      method: 'POST',
+      pathAndQuery: '/api/v1/notes/42?webHookUrl=https%3A%2F%2Fapp-b.test',
+      body: '{"title":"hello"}',
+      headers: JSON_CT,
+    })
+    assert.equal(callbackQuery.code, 'body_destructive_mutation')
+    // Every key the removed exact lowercase key list refused stays refused when a camel capital or a separator
+    // lands strictly inside its risk word (the verb or the authority subject).
+    const riskWords: ReadonlyArray<readonly [string, string]> = [
+      ['is', 'admin'],
+      ['', 'superadmin'],
+      ['grant', 'role'],
+      ['set', 'role'],
+      ['', 'permissions'],
+      ['', 'privileges'],
+      ['', 'refund', 'amount'],
+      ['', 'payout', 'amount'],
+      ['', 'wire', 'transfer'],
+      ['', 'delete', 'account'],
+      ['', 'close', 'account'],
+      ['', 'cancel', 'subscription'],
+      ['', 'revoke', 'token'],
+      ['', 'rotate', 'key'],
+      ['', 'webhook', 'url'],
+    ].map(([head, word, tail = '']) => [head + word + tail, word] as const)
+    for (const [flat, word] of riskWords) {
+      const at = flat.indexOf(word)
+      for (let i = at + 1; i < at + word.length; i++) {
+        for (const key of [
+          flat.slice(0, i) + flat[i].toUpperCase() + flat.slice(i + 1),
+          `${flat.slice(0, i)}_${flat.slice(i)}`,
+        ]) {
+          assert.equal(
+            hostLease(JSON.stringify({ [key]: 'x' })).code,
+            'body_destructive_mutation',
+            key,
+          )
+        }
+      }
+    }
+  })
+
+  test('clean twin: a verb that only prefixes one camel word stays lease-eligible', () => {
+    const res = hostLease(
+      '{"dropdownOptions":["a"],"createdAt":"2026-01-01","userId":7,"description":"d"}',
+    )
+    assert.equal(res.eligible, true, res.reason ?? '')
+  })
+
   test('clean twin: ordinary content keys stay lease-eligible', () => {
     const clean = hostLease('{"title":"hello","body":"text","tags":["a"],"meta":{"color":"red"}}')
     assert.equal(clean.eligible, true, clean.reason ?? '')
