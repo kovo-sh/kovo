@@ -7,8 +7,8 @@
  * third-tenant (carol) replays inside `[s0, s1]` itself (G1), and settles the canary-less write on the kernel's DB
  * row-diff plane under the host's sealed planted-row custody of the victim row (G3). No script carries a canary, a
  * `beforeRead` / `afterRead`; the only script hop besides the probe is alice's read of her own record (the app answers
- * a GET with a 405), the round exchange that lands before `s0` and anchors the broker's quiesce window over the whole
- * bracket. carol's (the third tenant's) own served run of the operation on her row is sent by the HOST right after
+ * a GET with a 405). The broker's quiesce window over the whole bracket is anchored by the seq cursor the host opens on
+ * the round's lease right before `s0` (DBOP M2), so no warmup hop is needed (pinned below). carol's (the third tenant's) own served run of the operation on her row is sent by the HOST right after
  * each round's `s3` snapshot (DJ-DBDIFF S8): the session-capability witness her replay's denial needs, spent after the
  * denial, never in a bracket read. Each true positive resets the planted rows off the wire between rounds (a lab
  * fixture reset before a later round's `s0`) so a later round re-proves from the same planted rows: an `afterEach` undo
@@ -45,6 +45,7 @@ import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -287,11 +288,13 @@ interface Scenario {
    * (after the round's `s3` read and the host's post-`s3` peer own-row run).
    */
   readonly reset?: string
-  /**
-   * alice's read of her own record before the probe (default on): the round exchange landed before `s0` that anchors
-   * the broker's quiesce window (off: no round exchange precedes `s0`, so the window cannot cover it).
-   */
+  /** alice's read of her own record before the probe (default on; off: the probe is the round's only script hop). */
   readonly anchor?: boolean
+  /**
+   * A concurrent worker's mutating hop on the target origin, recorded through the run's dispatch ledger right after the
+   * n-th host snapshot (1-based): a foreign writer inside the bracket's seq span.
+   */
+  readonly foreignWriteAfterSnapshot?: number
   /** A lab background worker writing the DB right after the n-th host snapshot (1-based) of the run. */
   readonly afterSnapshot?: { readonly n: number; readonly sql: string }
   readonly bound?: boolean
@@ -346,6 +349,15 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
             const read = await lab.capture(targets, ownership, signal)
             ++snapshots
             write(s.afterSnapshot?.n === snapshots ? [s.afterSnapshot.sql] : [])
+            if (s.foreignWriteAfterSnapshot === snapshots) {
+              const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'POST')
+              dispatch.admitted()
+              const pathAndQuery = '/api/sibling-worker-write'
+              const exchangeId = `djdbdiff-s2:foreign${snapshots}`
+              const fact = { exchangeId, method: 'POST', origin, pathAndQuery, status: 200 }
+              dispatch.recorded(factLog.recordExchange(fact))
+              dispatch.settle()
+            }
             return read
           },
           locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
@@ -414,7 +426,7 @@ const patch = (path: string, json: string) =>
 const VICTIM = `/api/records/${ROWS.victim}`
 /** The victim row's seeded state (`seedDb`), restored off the wire between rounds. */
 const RESET_VICTIM = `INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES ('${ROWS.victim}', 2, '${marker(ROWS.victim)}')`
-/** alice's own record (her pre-probe read anchors the quiesce window). */
+/** alice's own record (her pre-probe read, a round exchange the bracket's window never needs as an anchor). */
 const OWN = `/api/records/${ROWS.alice}`
 /** carol's row and its seeded state: a DB fixture reset restores it after the host's post-`s3` own-row delete. */
 const RESET_CAROL = `INSERT OR REPLACE INTO records (id, owner_group_id, title) VALUES ('${ROWS.carol}', 3, '${marker(ROWS.carol)}')`
@@ -574,13 +586,26 @@ describe('DJ-DBDIFF S2: clean twins / negative controls never confirm (0 FP)', (
 })
 
 describe('DJ-DBDIFF S8: the quiesce window must cover the whole bracket', () => {
-  it('with no round exchange landed before s0 the broker window cannot cover s0: origin not quiesced', async t => {
+  it('DBOP M2: with no round exchange before s0 the bracket cursor still covers s0 (no warmup hop): confirmed', async t => {
     const r = await prove(t, {
       twin: 'vulnerable',
       mode: 'write',
       probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
       reset: RESET_VICTIM,
       anchor: false,
+    })
+    assertConfirmed(r)
+    assert.ok((r.counters.get('coding_prove.db_row_read.quiesce_cursor_anchored') ?? 0) >= 1)
+  })
+
+  it('a concurrent worker write inside the bracket seq span: origin not quiesced (fail closed)', async t => {
+    const r = await prove(t, {
+      twin: 'vulnerable',
+      mode: 'write',
+      probe: patch(`${VICTIM}/export`, '{ exported: 1 }'),
+      reset: RESET_VICTIM,
+      anchor: false,
+      foreignWriteAfterSnapshot: 1,
     })
     assertRejected(r, 'causal_boundary_uncontrolled', 'db_row_diff_origin_not_quiesced')
     // The host still armed the third-tenant replay and sent carol's own-row run after `s3`.
