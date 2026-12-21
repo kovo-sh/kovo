@@ -40,7 +40,12 @@ import {
   foldInfraVerdict,
   inconclusive,
 } from './merge-infra-verdict.mts'
-import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import type { WaitTicket } from './merge-train-dag-wait.mts'
 import { followFreshMergeWait } from './merge-train-fresh-wait.mts'
 
@@ -156,7 +161,10 @@ function recordedHolder(lockPath: string): InfraVerdict<HolderRecord | null> {
   try {
     owner = parseBootIdentity(JSON.parse(ownerText))
   } catch (err) {
-    return inconclusive('no_verdict', `claim holder owner identity unparsable (${(err as Error).message})`)
+    return inconclusive(
+      'no_verdict',
+      `claim holder owner identity unparsable (${(err as Error).message})`,
+    )
   }
   return owner === null
     ? inconclusive('no_verdict', 'claim released with a malformed holder owner identity')
