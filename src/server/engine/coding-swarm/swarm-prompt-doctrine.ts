@@ -20,6 +20,7 @@ import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { personaCapabilityVerdicts } from '../../verify/coding-prove/prove-host.ts'
+import { exploreReconPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import type { SwarmSessionRole } from './root-session.ts'
 import { renderRootProgressLegend, renderWorkerProgressLegend } from './host-facts.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -99,18 +100,36 @@ class WorkerPromptRuntimeError extends Error {
 }
 
 /**
- * `id (tenant=T, role=R) [origins: ...]`: the persona's host-attested (tenant, role) topology (null parts omitted, an
- * unauthenticated mark instead for the anonymous persona) and the origins it is scoped to (the broker refuses it
- * elsewhere).
+ * A persona's host custody lane: `explore-only` (a dedicated `recon_only` seat, never a prove actor), `prove-only`
+ * (outside the explore recon lane `exploreReconPersonasOf`: an explore send as it throws `persona_reserved_for_prove`)
+ * or `any` (both rounds send as it).
  */
-export function personaPromptLabel(p: SwarmFloorPersona): string {
+export type PersonaPromptLane = 'explore-only' | 'prove-only' | 'any'
+
+/** One persona's custody lane, given the roster's explore recon lane ids. */
+const personaLaneOf = (p: SwarmFloorPersona, explore: ReadonlySet<string>): PersonaPromptLane =>
+  !explore.has(p.id) ? 'prove-only' : p.custody === 'recon_only' ? 'explore-only' : 'any'
+
+/** Every persona's roster label, lane-tagged over the whole roster (the recon lane is a roster-relative rule). */
+export function personaPromptLabels(personas: readonly SwarmFloorPersona[]): string[] {
+  const explore = new Set(exploreReconPersonasOf(personas).map(p => p.id))
+  return personas.map(p => personaPromptLabel(p, personaLaneOf(p, explore)))
+}
+
+/**
+ * `id (tenant=T, role=R) [origins: ...] [explore-only|prove-only]`: the persona's host-attested (tenant, role) topology
+ * (null parts omitted, an unauthenticated mark instead for the anonymous persona), the origins it is scoped to (the
+ * broker refuses it elsewhere) and its custody lane when restricted (`any` renders no tag).
+ */
+export function personaPromptLabel(p: SwarmFloorPersona, lane: PersonaPromptLane): string {
   const attrs = [
     p.authenticated ? '' : 'unauthenticated',
     p.tenant !== null ? `tenant=${p.tenant}` : '',
     p.role !== null ? `role=${p.role}` : '',
   ].filter(Boolean)
   const scope = p.originAllowlist ? ` [origins: ${p.originAllowlist.join(' ') || 'none'}]` : ''
-  return `${p.id}${attrs.length > 0 ? ` (${attrs.join(', ')})` : ''}${scope}`
+  const tag = lane === 'any' ? '' : ` [${lane}]`
+  return `${p.id}${attrs.length > 0 ? ` (${attrs.join(', ')})` : ''}${scope}${tag}`
 }
 
 /** Live-trace counter: configured personas a prompt render attributed a tenant and / or role to. */
@@ -300,7 +319,7 @@ export function buildWorkerSystemPrompt(
     `Target: ${target}`,
     `In-scope origins: ${origins.join(', ')}`,
     'Configured personas (never invent credentials): ' +
-      (personas.length > 0 ? personas.map(personaPromptLabel).join(', ') : ANONYMOUS_PERSONA),
+      (personas.length > 0 ? personaPromptLabels(personas).join(', ') : ANONYMOUS_PERSONA),
     rt.repo
       ? `A read-only source checkout is mounted at /repos. ${UNSCOPED_TWIN_LINE}`
       : 'Black-box run: no source checkout is mounted.',

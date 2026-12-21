@@ -81,7 +81,10 @@ export function countPrimitiveCall(deps: Pick<ChoreographyDeps, 'onCounter'>, na
   deps.onCounter?.(`coding_prove.sdk.primitive_calls.${name}`)
 }
 
-/** An options object with exactly the `known` keys (unknown keys are misuse, never ignored). */
+/**
+ * An options object with exactly the `known` keys (unknown keys are misuse, never ignored); the refusal lists the
+ * sorted allowed keys so the caller self-corrects in one turn.
+ */
 export function primitiveOptions(
   raw: unknown,
   primitive: string,
@@ -94,7 +97,11 @@ export function primitiveOptions(
   const opts = raw as Record<string, unknown>
   const unknownKey = Object.keys(opts).find(k => !known.includes(k))
   if (unknownKey !== undefined) {
-    throw new ProveSandboxApiMisuseError(`kovo.${primitive}: unknown option "${unknownKey}"`, usage)
+    const allowed = [...known].sort().join(', ')
+    throw new ProveSandboxApiMisuseError(
+      `kovo.${primitive}: unknown option "${unknownKey}" (allowed: ${allowed})`,
+      usage,
+    )
   }
   return opts
 }

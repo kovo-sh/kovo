@@ -34,7 +34,10 @@ export interface RootIdleSlotSurface {
   /** Seconds to the run deadline (`null`: no deadline). */
   readonly remainingWallSec: number | null
   readonly tier0Open: readonly string[]
-  /** Operations an anonymous or >= 2 strata `2xx` answered that no settled prove named (`unproved_2xx_ops`). */
+  /**
+   * Operations an anonymous or >= 2 strata `2xx` answered, or one stratum's `2xx` on a state-changing id-bearing op
+   * (a live write / delete foothold, radar `V_QED = 1`), that no settled prove named (`unproved_2xx_ops`).
+   */
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
   /** Unprobed state-changing `METHOD /template` rows, risk-first (`unprobedWriteRoutesOf`), complete. */
   readonly unprobedWriteRoutes: readonly string[]

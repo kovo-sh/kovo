@@ -20,6 +20,9 @@ export const isStateChangingOp = (op: string): boolean => isStateChangingMethod(
 /** The `/shape` of one `METHOD /template[ oracle]` op. */
 export const opShapeOf = (op: string): string => normalizeRouteShape(templateOf(op))
 
+/** `true` when the op's `/shape` carries an object-id segment (`{id}`, the canonical route normalizer's fold). */
+export const isIdBearingOp = (op: string): boolean => opShapeOf(op).split('/').includes('{id}')
+
 /**
  * Method-class route family key (`read /x` / `write /x`): a read prove or read thrash on a family never retires or
  * outweighs the unsent state-changing methods on the same resource.

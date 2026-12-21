@@ -74,7 +74,7 @@ describe('personaPromptLabel: id (tenant=T, role=R) [origins: ...]', () => {
   test('renders every present part and omits null parts cleanly', () => {
     const origins = ['https://a.example', 'https://b.example']
     const label = (p: Partial<SwarmFloorPersona>) =>
-      personaPromptLabel({ id: 'p', authenticated: true, tenant: null, role: null, ...p })
+      personaPromptLabel({ id: 'p', authenticated: true, tenant: null, role: null, ...p }, 'any')
     assert.equal(
       label({ tenant: 't1', role: 'admin', originAllowlist: origins }),
       'p (tenant=t1, role=admin) [origins: https://a.example https://b.example]',
@@ -82,7 +82,7 @@ describe('personaPromptLabel: id (tenant=T, role=R) [origins: ...]', () => {
     assert.equal(label({ tenant: 't1' }), 'p (tenant=t1)')
     assert.equal(label({ role: 'member' }), 'p (role=member)')
     assert.equal(label({}), 'p')
-    assert.equal(personaPromptLabel(ANON), 'anonymous (unauthenticated)')
+    assert.equal(personaPromptLabel(ANON, 'any'), 'anonymous (unauthenticated)')
   })
 })
 
