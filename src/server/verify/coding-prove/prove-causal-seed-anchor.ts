@@ -21,7 +21,11 @@ import {
   toCodecDocument,
   type SealedCodecResponse,
 } from './prove-causal-codec-paths.ts'
-import { addressedHandlesOf, handleReadings } from './prove-addressed-handles.ts'
+import {
+  addressedHandlesOf,
+  handleReadings,
+  type HostAddressCarrier,
+} from './prove-addressed-handles.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { proveCausalRunLedger } from './prove-prior-run-grants.ts'
@@ -52,6 +56,12 @@ function sealedRawOf(x: RawFactExchangeInput): SealedCodecResponse | null {
         ? ({ kind: 'truncated' } as const)
         : ({ kind: 'complete', text: x.responseBody } as const)
   return { status: x.status, headers, body }
+}
+
+/** A raw run fact's sealed response document (`null`: no observed status). */
+export function rawDocOf(x: RawFactExchangeInput): CodecDocument | null {
+  const sealed = sealedRawOf(x)
+  return sealed === null ? null : toCodecDocument(sealed)
 }
 
 /** The typed reading of `segment` the document holds at `path` (`null`: no reading matches the leaf there). */
@@ -112,19 +122,26 @@ export function siblingEntityReadsOf(
   })
 }
 
+/** The probe's ONE bound owner entity: its create position, the probe's typed handle and where the probe carries it. */
+export interface BoundProbeEntity {
+  readonly entityPath: CodecPath
+  readonly handle: EntityHandle
+  readonly carrier: HostAddressCarrier
+}
+
 /**
  * The UNIQUE (probe handle, create position) the owner entity binds at, held by every owner read. The probe's handles
  * are its decoded path segments and isolated map keys (`addressedHandlesOf`). DJ-3 S4: the round's sibling reads of the
- * scope target (`siblingEntityReadsOf`) narrow each handle's typed readings. DJ-BHW S3: an entity the probe names only
- * at a body map KEY needs the sealed differential key control the causal requests do not carry yet:
- * `body_address_control_missing` (never armed on a CE-01 path slot it does not hold).
+ * scope target (`siblingEntityReadsOf`) narrow each handle's typed readings. DJ-BHW F2b: an entity the probe names only
+ * at a body map KEY binds with its `KeyAddressCarrier`; the caller cites its differential key control
+ * (`prove-body-key-control.ts`), or the kernel refuses the key (CE-01).
  */
-export function entityPathOf(
+export function boundProbeEntityOf(
   probe: RecordedProveExchange,
   createDoc: CodecDocument,
   reads: readonly CodecDocument[],
   scope: SiblingScope,
-): CodecPath | string {
+): BoundProbeEntity | string {
   const handles = addressedHandlesOf(probe)
   if (handles === 'request_undecodable') return 'entity_path_request_undecodable'
   const bound = handles.flatMap(({ handle, carrier }) => {
@@ -133,12 +150,26 @@ export function entityPathOf(
       handleReadings(s.segment).map(sibling => ({ handle: sibling, doc: s.doc })),
     )
     const r = deriveEntityPath(createDoc, handle, reads, siblings)
-    return r.ok ? [{ entityPath: r.entityPath, carrier }] : []
+    return r.ok ? [{ entityPath: r.entityPath, handle, carrier }] : []
   })
   const [only] = bound
   if (only === undefined) return 'entity_path_unbound'
-  if (bound.length > 1) return 'entity_path_ambiguous'
-  return only.carrier.plane === 'path' ? only.entityPath : 'body_address_control_missing'
+  return bound.length > 1 ? 'entity_path_ambiguous' : only
+}
+
+/**
+ * {@link boundProbeEntityOf} for a consumer that cites no key control (a seed create's first sight, the temporal
+ * round): an entity named only at a body map key is `body_address_control_missing` (never a CE-01 path slot).
+ */
+export function entityPathOf(
+  probe: RecordedProveExchange,
+  createDoc: CodecDocument,
+  reads: readonly CodecDocument[],
+  scope: SiblingScope,
+): CodecPath | string {
+  const bound = boundProbeEntityOf(probe, createDoc, reads, scope)
+  if (typeof bound === 'string') return bound
+  return bound.carrier.plane === 'path' ? bound.entityPath : 'body_address_control_missing'
 }
 
 /** The create a request cites: its host exchange id and its sealed response document. */
