@@ -348,16 +348,22 @@ export function unreachableHint(reach, what) {
 }
 
 /**
+ * @typedef {{ reports: EgressReport[], runtime: { lab: import('./lab-egress.mjs').LabCompose, override: string } | null }}
+ *   EgressSink filled with the build gate's report, and the compose binding plus the `compose up` override (which
+ *   defines the runtime gate service) once each gate ran
+ */
+
+/**
  * Validate, boot, connect, probe and register the repo's lab; no `.kovo/.env` value ever leaves in the result.
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
 export async function labBoot(ctx, input) {
   const secrets = []
-  /** @type {{ reports: EgressReport[], lab: ((args: string[]) => Promise<RunResult>) | null }} */
-  const egress = { reports: [], lab: null }
+  /** @type {EgressSink} */
+  const egress = { reports: [], runtime: null }
   const result = await bootLab(ctx, input, secrets, egress)
   if (result.kind === 'needs_human' || result.kind === 'vendor_choice') return result
-  if (egress.lab !== null) egress.reports.push(await runtimeEgressReport(egress.lab))
+  if (egress.runtime !== null) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
   const { blockedHosts, warnings } = mergeEgressReports(egress.reports)
   const reported =
     result.kind === 'ready'
@@ -369,8 +375,7 @@ export async function labBoot(ctx, input) {
 /**
  * @param {LabCtx} ctx @param {LabBootInput} input
  * @param {import('./lab-repo-config.mjs').LabSecret[]} secrets filled with the `.kovo/.env` values once read
- * @param {{ reports: EgressReport[], lab: ((args: string[]) => Promise<RunResult>) | null }} egress filled with the
- *   build gate's report, and the compose binding to read the runtime gate's, once each gate ran
+ * @param {EgressSink} egress
  * @returns {Promise<LabBootResult>}
  */
 async function bootLab(ctx, input, secrets, egress) {
@@ -509,7 +514,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const override = egressOverride(aliasesOverride(targets), model, externalServices)
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
-  egress.lab = lab
+  egress.runtime = { lab, override }
   const up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], {
     input: Buffer.from(override),
   })

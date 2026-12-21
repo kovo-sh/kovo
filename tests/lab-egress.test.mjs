@@ -23,6 +23,7 @@ const gate = await import(pathToFileURL(GATE_FILE).href)
 const egress = await import(pathToFileURL(join(CLI, 'src', 'lab-egress.mjs')).href)
 const lab = await import(pathToFileURL(join(CLI, 'src', 'lab-boot.mjs')).href)
 const jobs = await import(pathToFileURL(join(CLI, 'src', 'setup-jobs.mjs')).href)
+const restore = await import(pathToFileURL(join(CLI, 'src', 'lab-restore.mjs')).href)
 
 const PROJECT_ID = '00000000-0000-4000-8000-0000000000e9'
 const KOVO_ID = 'kovo0000e9e9'
@@ -105,6 +106,19 @@ test('the gate forwards an allowed host and refuses, with 403, every other one, 
       { kovoEgress: 'blocked', phase: 'runtime', host: 'api.vendor.example' },
       { kovoEgress: 'blocked', phase: 'runtime', host: 'api.vendor.example' },
     ],
+  )
+})
+
+test('the gate parses a CONNECT target host:port itself, so a default port such as 80 is not lost', async t => {
+  const g = await realGate(t, { phase: 'runtime', allow: [] })
+  // A URL parser drops `:80` for http; the gate must still see a port and judge the host (403, not 400).
+  assert.equal(await connectVia(g.port, 'plain.example:80'), 'HTTP/1.1 403 Forbidden')
+  assert.equal(await connectVia(g.port, '[::2]:443'), 'HTTP/1.1 403 Forbidden')
+  for (const bad of ['plain.example', 'plain.example:', 'plain.example:0', 'a:80:443', 'user@h:443', 'h/x:443'])
+    assert.equal(await connectVia(g.port, bad), 'HTTP/1.1 400 Bad Request', bad)
+  assert.deepEqual(
+    g.lines.filter(l => l.kovoEgress === 'blocked').map(l => l.host),
+    ['plain.example', '::2'],
   )
 })
 
@@ -337,6 +351,7 @@ test('boot: builds go through the build gate (registries and listed hosts only),
   const proxy = `http://${BUILD_GATE_IP}:3128`
   for (const v of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
     assert.ok(build.includes(`${v}=${proxy}`), `build arg ${v}`)
+  assert.ok(build.includes('NODE_USE_ENV_PROXY=1'), 'Node build steps honour the proxy build args')
   assert.equal(build.at(-1), 'web')
   assert.ok(
     gateCalls.findIndex(c => c.join(' ') === 'rm -f egressbuild0001') >
@@ -344,12 +359,36 @@ test('boot: builds go through the build gate (registries and listed hosts only),
     'the build gate is removed after the builds',
   )
 
+  assert.deepEqual(result.warnings, [], 'the runtime gate log was read (no egress_log_unread)')
+  const logRead = gateCalls.find(c => c.at(-1) === 'kovo-egress' && c.includes('logs'))
+  assert.ok(logRead?.includes('-'), 'the runtime gate log is read with the up override on stdin')
+
   const data = jobs.labData({ ...result, hostPorts: { kind: 'ports', ports: [] } })
   assert.deepEqual(
     data.blockedHosts,
     result.blockedHosts,
     'the ready envelope carries blockedHosts',
   )
+})
+
+test('restore: the restarted lab reads its runtime gate log with the recorded up override, so blocked hosts come back', async t => {
+  const f = fixture(t)
+  const { engine } = baseEngine(f)
+  const gateCalls = []
+  const wrapped = withEgressFakes(engine, {
+    calls: gateCalls,
+    runtimeLog: blockedLine('runtime', 'api.stripe.com'),
+  })
+  assert.equal((await boot(f, wrapped)).kind, 'ready')
+  gateCalls.length = 0
+  const result = await restore.labRestore(
+    { now: () => 0, sleep: async () => {} },
+    { repo: f.repo, engine: wrapped, home: f.home, onProgress: () => {} },
+  )
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+  assert.deepEqual(result.warnings, [], 'no egress_log_unread')
+  assert.deepEqual(result.blockedHosts, [{ host: 'api.stripe.com', phase: 'runtime', count: 1 }])
+  assert.ok(gateCalls.some(c => c.at(-1) === 'kovo-egress' && c.includes('-')))
 })
 
 test('boot: a failed build still reports what the build gate blocked in the lab_boot_failed data', async t => {

@@ -485,10 +485,12 @@ hosts someone allowed: its own services, Kovo's fakes, the hosts listed here, an
 crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine mirrors) while images build. Kovo makes the lab networks
 internal and adds its own `kovo-egress` service, an HTTP proxy that is the only way out; every app service gets
 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` (and `NODE_USE_ENV_PROXY=1` for Node), and ports the lab publishes are
-served by `kovo-egress`. A call to any other host fails, and `kovo lab boot --json` lists it in `data.blockedHosts`
+served by `kovo-egress`. At runtime the app has no route out except that proxy. Tools that honour the proxy
+variables reach only allowed hosts, and `kovo lab boot --json` lists each refused host in `data.blockedHosts`
 (`[{ "host", "phase": "build" | "runtime", "count" }]`) without failing the boot: point the app at a fake, or list
-the host here if the app really needs it. An app that ignores the proxy variables cannot reach any outside host.
-Kovo's own probes only ever target the app.
+the host here if the app really needs it. SDKs with their own HTTP agent (for example stripe-node) are blocked too,
+but not yet reported by host name. Build steps get the same proxy settings, but a build step that ignores them can
+still reach outside hosts. Kovo's own probes only ever target the app.
 
 ### Boot the lab
 

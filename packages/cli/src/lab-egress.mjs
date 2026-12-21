@@ -257,7 +257,12 @@ export async function startBuildGate(ctx, engine, { project, externalServices, d
     return { kind: 'failed', reason: "Kovo could not read its build egress gate's address on the default bridge." }
   }
   const proxy = `http://${ip}:${GATE_PORT}`
-  const vars = [...PROXY_VARS.map(v => `${v}=${proxy}`), ...NO_PROXY_VARS.map(v => `${v}=${LOOPBACK_NAMES.join(',')}`)]
+  const vars = [
+    ...PROXY_VARS.map(v => `${v}=${proxy}`),
+    ...NO_PROXY_VARS.map(v => `${v}=${LOOPBACK_NAMES.join(',')}`),
+    // Node's built-in http, https and fetch honour the proxy variables only with this set (Node 22.21+, 24.5+).
+    'NODE_USE_ENV_PROXY=1',
+  ]
   return { kind: 'started', id, buildArgs: vars.flatMap(v => ['--build-arg', v]) }
 }
 
@@ -272,11 +277,17 @@ export async function stopBuildGate(engine, gate) {
 }
 
 /**
- * What the runtime gate has blocked since it started (`compose logs` of the gate service).
- * @param {LabCompose} lab @returns {Promise<EgressReport>}
+ * What the runtime gate has blocked since it started (`compose logs` of the gate service). The gate service exists
+ * only in the `compose up` override, so the read passes that same override on stdin: without it compose knows no
+ * `kovo-egress` service.
+ * @param {LabCompose} lab @param {string} override the `egressOverride` text `compose up` ran with
+ * @returns {Promise<EgressReport>}
  */
-export async function runtimeEgressReport(lab) {
-  return egressReport(await lab(['logs', '--no-color', '--no-log-prefix', EGRESS_SERVICE]), 'runtime')
+export async function runtimeEgressReport(lab, override) {
+  const logs = await lab(['-f', '-', 'logs', '--no-color', '--no-log-prefix', EGRESS_SERVICE], {
+    input: Buffer.from(override),
+  })
+  return egressReport(logs, 'runtime')
 }
 
 /** @param {RunResult} logs @param {EgressPhase} phase @returns {EgressReport} */

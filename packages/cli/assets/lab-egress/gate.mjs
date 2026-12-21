@@ -34,12 +34,25 @@ export function gateHost(raw) {
 /** @param {GateConfig} config @param {string} host */
 export const gateAllows = (config, host) => config.allow.includes(gateHost(host))
 
-/** Host and port of a CONNECT request target (`host:port`), null when it is not one. @param {string | undefined} target */
+/**
+ * Host and port of a CONNECT request target (`host:port`), null when it is not one. The port is split off by hand: a
+ * URL parser drops a scheme's default port (`host:80` would come back with no port at all).
+ * @param {string | undefined} target
+ */
 function connectTarget(target) {
+  const text = String(target ?? '')
+  const colon = text.lastIndexOf(':')
+  const rawHost = text.slice(0, colon)
+  const rawPort = text.slice(colon + 1)
+  const port = Number(rawPort)
+  const digits = rawPort.length > 0 && [...rawPort].every(c => c >= '0' && c <= '9')
+  if (colon <= 0 || !digits || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  // Only a bracketed IPv6 literal may hold a colon; `host:80:443` is not a target.
+  if (rawHost.includes(':') && !(rawHost.startsWith('[') && rawHost.endsWith(']'))) return null
   try {
-    const url = new URL('http://' + target)
-    const bare = url.pathname === '/' && url.search === '' && url.username === '' && url.port !== ''
-    return bare ? { host: gateHost(url.hostname), port: Number(url.port) } : null
+    const url = new URL('http://' + rawHost)
+    const bare = url.pathname === '/' && url.search === '' && url.hash === '' && url.username === '' && url.port === ''
+    return bare && url.hostname !== '' ? { host: gateHost(url.hostname), port } : null
   } catch {
     return null
   }
