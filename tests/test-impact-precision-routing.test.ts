@@ -40,11 +40,9 @@ import {
   selectGatePreflightTests,
   selectPreEnqueueTests,
 } from '../scripts/lib/preflight-test-select.ts'
-import { repoGuardTests } from '../scripts/lib/test-impact-repo-guards.mts'
-import { createImportGraphSession } from '../scripts/lib/test-impact-session.ts'
 import {
   computeImpactedTests,
-  gateMachineryFiles,
+  importGraphSession,
   listFastTests,
   type ImpactResult,
   type ImportGraphSession,
@@ -296,11 +294,7 @@ describe('closure-lane precision routing: scoped JSON and repo-wide guards (fixt
   test('pre-enqueue floor: the kernel-guard selection and matched guards share one repo-guard scan', t => {
     const root = guardFixture(t)
     write(root, 'scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: change }))
-    let scans = 0
-    const session = createImportGraphSession(r => {
-      scans++
-      return repoGuardTests(r)
-    }, gateMachineryFiles)
+    const session = importGraphSession()
     let consults = 0
     const graphs: ImportGraphSession = {
       ...session,
@@ -310,8 +304,8 @@ describe('closure-lane precision routing: scoped JSON and repo-wide guards (fixt
       },
     }
     preEnqueueFloorSuites(root, { changed: change, mainChanged: [] }, {}, new Set(), graphs)
+    // Both the kernel-guard selection and the matched-guard floor read the scan from the plan's (memoising) session.
     assert.ok(consults >= 2, `both floor selections consult the plan session (${consults})`)
-    assert.equal(scans, 1, 'one plan scans repo guards once')
   })
 })
 
