@@ -1,0 +1,393 @@
+/**
+ * RECALL-UNLOCK S2 (hermetic, < 5s, fake engine): `kovo.fork()` and host eBPF sensors on an ATTACHED target
+ * (`--local-lab --origin <url>`), where the run booted no lab stack.
+ *
+ * - `LabAttachForkRouter` reads the fork template from the running primary (the container publishing the origin's
+ *   port), forks SQLite (shared named volume) and Postgres (attached DB container) universes, and launches each fork
+ *   hardened: `--cap-drop ALL`, `no-new-privileges`, non-root numeric user, the compose network (never `host`),
+ *   `--publish 127.0.0.1:0:<port>`, no `docker.sock`, admitted by `assertSandboxRuleArgv`.
+ * - An unforkable engine is `engine_unforkable` (the engine never runs a container); teardown reaps the container
+ *   through `ContainerSupervisor`, drops the DB fork and universe, and clears the write-ahead record.
+ * - `LabRunner.forkPortFor(runId, attach scope)` rides the attach router (never `no_lab_target` for a resolvable
+ *   origin); `bindExternalServices` binds the eBPF sensors to the attached origin's container id.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import type { DockerRunner } from '../src/server/lab-proxy.ts'
+import { ContainerSupervisor, LabRunner, readLabRunRecord } from '../src/server/lab-runner.ts'
+import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  LabAttachForkRouter,
+  labRunAttachScope,
+} from '../src/server/runtime/lab/lab-attach-fork.ts'
+import type { LabRunSensorContainers } from '../src/server/runtime/lab/lab-run-ext-services.ts'
+import type {
+  LabUniverseForkHandle,
+  LabUniversePort,
+} from '../src/server/runtime/lab/lab-runner-types.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+
+const ORIGIN = 'http://127.0.0.1:18080'
+const PRIMARY_ID = 'a'.repeat(64)
+const DB_ID = 'b'.repeat(64)
+const LIVE_PG: DbConnection = {
+  engine: 'postgres',
+  container: DB_ID,
+  user: 'app',
+  database: 'appdb',
+  auth: { kind: 'container_local' },
+}
+const FORK_PG: DbConnection = { ...LIVE_PG, database: 'kovo_fork_00112233aabbccdd' }
+const LIVE_SQLITE: DbConnection = { engine: 'sqlite', container: PRIMARY_ID, file: '/data/app.db' }
+const FORK_SQLITE: DbConnection = {
+  ...LIVE_SQLITE,
+  file: '/data/kovo-fork-00112233aabbccdd.sqlite',
+}
+
+interface PrimaryShape {
+  readonly env: readonly string[]
+  readonly user: string
+  readonly mounts: readonly Record<string, unknown>[]
+  readonly networks: readonly string[]
+}
+
+async function healthServer(t: TestContext): Promise<number> {
+  return (await listenDisposable(t, (_req, res) => res.end('ok'))).port
+}
+
+/** A fake engine serving the attach resolver, the primary inspect, `run`, the fork's port inspect and `rm`. */
+function fakeEngine(primary: PrimaryShape, forkHostPort: number) {
+  const calls: string[][] = []
+  const docker: DockerRunner = async args => {
+    calls.push([...args])
+    const [verb] = args
+    if (verb === 'ps') return `${PRIMARY_ID}\n${DB_ID}\n`
+    if (verb === 'inspect' && args[2]?.startsWith('[{{json .Id}}')) {
+      const ports = { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] }
+      const labels = { 'com.docker.compose.project': 'app-a' }
+      return [
+        JSON.stringify([PRIMARY_ID, ports, labels]),
+        JSON.stringify([DB_ID, { '5432/tcp': null }, labels]),
+      ].join('\n')
+    }
+    if (verb === 'inspect' && args[2] === '{{json .}}') {
+      return JSON.stringify({
+        Id: PRIMARY_ID,
+        Name: '/app-a-web-1',
+        Image: `sha256:${'c'.repeat(64)}`,
+        Config: {
+          Env: primary.env,
+          Cmd: ['node', 'server.js'],
+          Entrypoint: ['docker-entrypoint.sh'],
+          User: primary.user,
+          WorkingDir: '/srv/app',
+        },
+        Mounts: primary.mounts,
+        NetworkSettings: {
+          Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] },
+          Networks: Object.fromEntries(primary.networks.map(n => [n, {}])),
+        },
+      })
+    }
+    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Ports}}')
+      return JSON.stringify({
+        '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(forkHostPort) }],
+      })
+    if (verb === 'inspect' && args[2] === '{{json .NetworkSettings.Networks}}')
+      return JSON.stringify({ 'app-a_backend': {} })
+    if (verb === 'exec' && args.at(-1) === '-u') return '0\n'
+    if (verb === 'exec' && args.at(-1) === '-g') return '0\n'
+    if (verb === 'run') return `${'d'.repeat(64)}\n`
+    return ''
+  }
+  return { calls, docker }
+}
+
+function fakeUniverse(
+  fork: DbConnection,
+  start: 'warm' | 'engine_unforkable' = 'warm',
+): {
+  port: Pick<LabUniversePort, 'start' | 'checkout' | 'disposeRun'>
+  drops: string[]
+  disposedRuns: string[]
+} {
+  const drops: string[] = []
+  const disposedRuns: string[] = []
+  const backend = fork.engine === 'sqlite' ? 'sqlite_tmpfs' : 'postgres_template'
+  const handle: LabUniverseForkHandle = {
+    forkId: 'fork-00112233aabbccdd',
+    backend,
+    connection: fork,
+    dispose: async () => {
+      drops.push(handle.forkId)
+    },
+  }
+  return {
+    drops,
+    disposedRuns,
+    port: {
+      start: async () =>
+        start === 'warm'
+          ? { kind: 'warm', backend, standby: 1 }
+          : { kind: 'unsupported', reason: 'engine_unforkable' },
+      checkout: () => ({ kind: 'forked', handle, checkoutMs: 0, backend }),
+      disposeRun: async runId => {
+        disposedRuns.push(runId)
+      },
+    },
+  }
+}
+
+function harness(
+  t: TestContext,
+  engine: ReturnType<typeof fakeEngine>,
+  live: DbConnection,
+  universe: ReturnType<typeof fakeUniverse>,
+) {
+  const stateDir = mkdtempSync(join(tmpdir(), 'ks2-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const supervisor = new ContainerSupervisor({
+    docker: engine.docker,
+    stateDir,
+    ownerPid: process.pid,
+  })
+  const router = new LabAttachForkRouter({
+    exec: { run: (argv, signal) => engine.docker([...argv], signal) },
+    discover: async () => [live],
+    supervisor,
+    universe: universe.port,
+    healthTimeoutMs: 3_000,
+  })
+  return { router, stateDir }
+}
+
+function assertHardened(run: readonly string[]): void {
+  assertSandboxRuleArgv(run, 'lab')
+  const at = (flag: string): string | undefined => run[run.indexOf(flag) + 1]
+  assert.equal(at('--cap-drop'), 'ALL')
+  assert.equal(at('--security-opt'), 'no-new-privileges:true')
+  assert.match(at('--publish') ?? '', /^127\.0\.0\.1:0:3000$/)
+  assert.notEqual(at('--network'), 'host')
+  assert.ok(!run.some(a => a.includes('docker.sock')), 'no docker.sock mount')
+  assert.ok(!run.includes('--network=host'))
+  assert.ok(run.includes('dev.kovo.role=fork'))
+  assert.ok(!run.some(a => a.startsWith('com.docker.compose')), 'no compose labels')
+}
+
+test('attach fork (Postgres): hardened loopback-published fork against the forked DB, torn down via supervisor', async t => {
+  const engine = fakeEngine(
+    {
+      env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb', 'NODE_ENV=production'],
+      user: 'node',
+      mounts: [{ Type: 'bind', Source: '/srv/checkout/app-a', Destination: '/srv/app', RW: true }],
+      networks: ['app-a_frontend', 'app-a_backend'],
+    },
+    await healthServer(t),
+  )
+  const universe = fakeUniverse(FORK_PG)
+  const h = harness(t, engine, LIVE_PG, universe)
+  const outcome = await h.router.portFor('run-attach-pg', ORIGIN).fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  if (outcome.kind !== 'forked') return
+  const { fork } = outcome
+  assert.deepEqual(fork.connection, FORK_PG)
+  assert.match(fork.origin, /^http:\/\/127\.0\.0\.1:\d+$/)
+  const run = engine.calls.find(argv => argv[0] === 'run')
+  assert.ok(run)
+  assertHardened(run)
+  // A root primary (`id -u` = 0) forks as the unprivileged lab user; the network is the one shared with the DB.
+  assert.equal(run[run.indexOf('--user') + 1], '65534:65534')
+  assert.equal(run[run.indexOf('--network') + 1], 'app-a_backend')
+  assert.ok(run.includes(`DATABASE_URL=postgres://app:pw@db:5432/${FORK_PG.database}`))
+  assert.ok(
+    !run.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'),
+    'the live DB is never named',
+  )
+  assert.deepEqual(run.slice(-3), [`sha256:${'c'.repeat(64)}`, 'node', 'server.js'])
+  assert.ok(
+    readLabRunRecord(h.stateDir, 'run-attach-pg')?.containerNames.includes(fork.containerName),
+  )
+  assert.equal(
+    readLabRunRecord(h.stateDir, 'run-attach-pg')?.networkName,
+    '',
+    'the operator network is never owned',
+  )
+
+  await h.router.disposeRun('run-attach-pg')
+  assert.ok(
+    engine.calls.some(a => a[0] === 'container' && a[1] === 'rm' && a.includes(fork.containerName)),
+    'the fork container is reaped through ContainerSupervisor',
+  )
+  assert.equal(readLabRunRecord(h.stateDir, 'run-attach-pg'), null)
+  assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
+  assert.deepEqual(universe.disposedRuns, ['run-attach-pg'])
+})
+
+test('attach fork (SQLite): VACUUM INTO sibling on the shared named volume, only the DB path rewritten', async t => {
+  const engine = fakeEngine(
+    {
+      env: ['DATABASE_URL=file:/data/app.db'],
+      user: '1000:1000',
+      mounts: [{ Type: 'volume', Name: 'app-a_data', Destination: '/data', RW: true }],
+      networks: ['app-a_default'],
+    },
+    await healthServer(t),
+  )
+  const universe = fakeUniverse(FORK_SQLITE)
+  const h = harness(t, engine, LIVE_SQLITE, universe)
+  const outcome = await h.router
+    .portFor('run-attach-sqlite', ORIGIN)
+    .fork(AbortSignal.timeout(4_000))
+  assert.equal(outcome.kind, 'forked', JSON.stringify(outcome))
+  const run = engine.calls.find(argv => argv[0] === 'run')
+  assert.ok(run)
+  assertHardened(run)
+  assert.equal(run[run.indexOf('--user') + 1], '1000:1000')
+  assert.ok(run.includes('type=volume,source=app-a_data,target=/data'))
+  assert.ok(run.includes(`DATABASE_URL=file:${FORK_SQLITE.file}`))
+  assert.ok(!engine.calls.some(a => a[0] === 'exec'), 'a numeric Config.User needs no exec')
+  await h.router.disposeAll()
+  assert.equal(readLabRunRecord(h.stateDir, 'run-attach-sqlite'), null)
+})
+
+test('attach fork fails closed: engine_unforkable, root-owned SQLite, and a primary docker.sock bind', async t => {
+  const port = await healthServer(t)
+  const pgShape = {
+    env: ['DATABASE_URL=mysql://app:pw@db:3306/appdb'],
+    user: '1000:1000',
+    mounts: [],
+    networks: ['app-a_default'],
+  }
+  const mysql: DbConnection = { ...LIVE_PG, engine: 'mysql' }
+  const unforkable = fakeEngine(pgShape, port)
+  const h1 = harness(t, unforkable, mysql, fakeUniverse(FORK_PG, 'engine_unforkable'))
+  assert.deepEqual(await h1.router.portFor('run-u', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'engine_unforkable',
+  })
+  assert.ok(!unforkable.calls.some(a => a[0] === 'run'), 'no container for an unforkable engine')
+
+  const rootSqlite = fakeEngine(
+    { ...pgShape, user: '', env: ['DATABASE_URL=file:/data/app.db'] },
+    port,
+  )
+  const h2 = harness(t, rootSqlite, LIVE_SQLITE, fakeUniverse(FORK_SQLITE))
+  assert.deepEqual(await h2.router.portFor('run-r', ORIGIN).fork(AbortSignal.timeout(2_000)), {
+    kind: 'unavailable',
+    reason: 'sqlite_root_owned',
+  })
+
+  const sock = fakeEngine(
+    {
+      ...pgShape,
+      env: ['DATABASE_URL=postgres://app:pw@db:5432/appdb'],
+      mounts: [
+        {
+          Type: 'bind',
+          Source: '/var/run/docker.sock',
+          Destination: '/var/run/docker.sock',
+          RW: true,
+        },
+      ],
+    },
+    port,
+  )
+  const universe = fakeUniverse(FORK_PG)
+  const h3 = harness(t, sock, LIVE_PG, universe)
+  await assert.rejects(
+    h3.router.portFor('run-s', ORIGIN).fork(AbortSignal.timeout(2_000)),
+    /docker\.sock|bind/i,
+  )
+  assert.ok(
+    !sock.calls.some(a => a[0] === 'run'),
+    'a docker.sock bind is refused before docker run',
+  )
+  assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'], 'the DB fork is dropped')
+  assert.equal(readLabRunRecord(h3.stateDir, 'run-s'), null)
+})
+
+test('sandbox rule admits only an ephemeral loopback --publish on run', () => {
+  const base = [
+    'run',
+    '--detach',
+    '--cap-drop',
+    'ALL',
+    '--security-opt',
+    'no-new-privileges',
+    '--user',
+    '1000:1000',
+  ]
+  const run = (publish: string): string[] => [
+    ...base,
+    '--network',
+    'n',
+    '--publish',
+    publish,
+    'img',
+  ]
+  assertSandboxRuleArgv(run('127.0.0.1:0:3000'), 'lab')
+  assertSandboxRuleArgv(run('127.0.0.1:0:3000/tcp'), 'lab')
+  for (const bad of [
+    '0.0.0.0:0:3000',
+    '127.0.0.1:8080:3000',
+    '3000',
+    ':0:3000',
+    '127.0.0.1:0:3000-3001',
+    '127.0.0.1:0:3000/udp',
+  ])
+    assert.throws(() => assertSandboxRuleArgv(run(bad), 'lab'), /publish/, bad)
+})
+
+test('LabRunner: attach scope rides the attach fork router and binds eBPF sensors to the attached container', async t => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'ks2r-'))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const engine = fakeEngine(
+    { env: [], user: '1000:1000', mounts: [], networks: ['app-a_default'] },
+    1,
+  )
+  const runner = new LabRunner({ docker: engine.docker, stateDir })
+  t.after(() => runner.stopAll())
+  assert.deepEqual(labRunAttachScope(false, ORIGIN), { kind: 'attach_origin', origin: ORIGIN })
+  assert.deepEqual(labRunAttachScope(true, ORIGIN), { kind: 'lab' })
+  assert.deepEqual(labRunAttachScope(false, 'https://app.example.test'), { kind: 'lab' })
+
+  assert.deepEqual(
+    await runner.forkPortFor('run-a', { kind: 'lab' }).fork(AbortSignal.timeout(2_000)),
+    {
+      kind: 'unavailable',
+      reason: 'no_lab_target',
+    },
+  )
+  // The fake engine answers no compose DB listing: the attach path reached the live `attach_origin` DB discovery
+  // (resolver + primary inspect ran), never the booted-lab `no_lab_target` refusal.
+  await assert.rejects(
+    runner.forkPortFor('run-a', labRunAttachScope(false, ORIGIN)).fork(AbortSignal.timeout(2_000)),
+    /lab db discovery/,
+  )
+  assert.ok(
+    engine.calls.some(a => a[0] === 'inspect' && a[2] === '{{json .}}' && a[3] === PRIMARY_ID),
+  )
+  await runner.disposeAttachForks('run-a')
+
+  let sensed: LabRunSensorContainers | undefined
+  const endpoint = { socketPath: '/nonexistent.sock', loopback: null }
+  await runner.bindExternalServices(
+    'run-a',
+    {
+      endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
+      canonical: [],
+      planeCaptures: {} as never,
+      attachSensors: async targets => {
+        sensed = targets
+      },
+      close: async () => undefined,
+    },
+    labRunAttachScope(false, ORIGIN),
+  )
+  assert.deepEqual(sensed?.containers, [PRIMARY_ID])
+})

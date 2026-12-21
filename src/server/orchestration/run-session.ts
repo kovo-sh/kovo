@@ -73,6 +73,7 @@ import { buildSessionStaticSurface, type SessionStaticSurface } from './session-
 import { pinRepoIntake, type RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
 import { emitLabFsSentinelAvailability } from '../runtime/lab/lab-fs-sentinel-handoff.ts'
 import { peekSharedLabRunner } from '../lab-runner.ts'
+import { labRunAttachScope, type LabRunAttachScope } from '../runtime/lab/lab-attach-fork.ts'
 import type { LabRunner } from '../lab-runner.ts'
 import { LabExtResolverMap } from '../runtime/lab/lab-ext-resolver.ts'
 import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-port.ts'
@@ -224,9 +225,10 @@ export function runPlaneCaptureBinding(
 export function runForkUniverseBinding(
   labRunner: Pick<LabRunner, 'forkPortFor'> | undefined,
   runId: string,
+  scope: LabRunAttachScope,
 ): ProveForkUniversePort {
   if (labRunner === undefined) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
-  return { kind: 'bound', port: labRunner.forkPortFor(runId) }
+  return { kind: 'bound', port: labRunner.forkPortFor(runId, scope) }
 }
 
 interface SessionPersonas {
@@ -323,7 +325,6 @@ export function openRunSession(
   const oobTarget = runOobTargetScope(labRunner?.oobPeerTopologyFor(run.id))
   const labExtResolverMap = runLabExtResolverMap(labRunner, run.id)
   const planeCaptures = runPlaneCaptureBinding(labRunner, run.id)
-  const forkUniverse = runForkUniverseBinding(labRunner, run.id)
   const approvedCandidateOrigins = [
     ...new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
   ]
@@ -423,6 +424,12 @@ export function openRunSession(
   const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
   const dbPrewarm = new AbortController()
+  // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself.
+  const forkScope = labRunAttachScope(
+    labRunner?.oobPeerTopologyFor(run.id) !== undefined,
+    primaryOrigin,
+  )
+  const forkUniverse = runForkUniverseBinding(labRunner, run.id, forkScope)
   const dbSnapshot = runDbSnapshotBinding(
     labRunner?.oobPeerTopologyFor(run.id),
     run.id,
@@ -540,6 +547,7 @@ export function openRunSession(
         adjudicator: { kind: 'unavailable', reason: 'session_disposed' },
       })
       if (closing !== null) await closing
+      await labRunner?.disposeAttachForks(run.id) // attach-mode forks + DB universe (a booted lab drops them on stop)
       return graph.scope.drainAndDispose()
     },
   }

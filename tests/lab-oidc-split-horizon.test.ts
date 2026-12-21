@@ -348,24 +348,28 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
     const runner = new LabRunner({ docker: async () => '', stateDir: join(runDir, 'state') })
     try {
       let closes = 0
-      const bound = await runner.bindExternalServices('run-ext-a', {
-        endpoints: runEndpoints,
-        canonical: [
-          { service: 'oidc', origin: ISSUER },
-          { service: 'http', origin: EXT_ORIGIN },
-        ],
-        planeCaptures: { smtp: runHost.smtp, http: runHost.http, sensors: runHost.sensors },
-        attachSensors: targets =>
-          runHost.attachEbpfSensors({
-            ...targets,
-            socketPath: join(runDir, 'kovo-sensor-bpf.sock'),
-            signal: AbortSignal.abort(),
-          }),
-        close: async () => {
-          closes += 1
-          await runHost.close()
+      const bound = await runner.bindExternalServices(
+        'run-ext-a',
+        {
+          endpoints: runEndpoints,
+          canonical: [
+            { service: 'oidc', origin: ISSUER },
+            { service: 'http', origin: EXT_ORIGIN },
+          ],
+          planeCaptures: { smtp: runHost.smtp, http: runHost.http, sensors: runHost.sensors },
+          attachSensors: targets =>
+            runHost.attachEbpfSensors({
+              ...targets,
+              socketPath: join(runDir, 'kovo-sensor-bpf.sock'),
+              signal: AbortSignal.abort(),
+            }),
+          close: async () => {
+            closes += 1
+            await runHost.close()
+          },
         },
-      })
+        { kind: 'lab' },
+      )
       // No lab booted under the run: the eBPF sensor reports an unmapped cgroup, never a fabricated watch.
       const ebpf = runHost.ebpfSensorStatus()
       assert.equal(ebpf.kind === 'unavailable' ? ebpf.reason : ebpf.kind, 'cgroup_unmapped')
@@ -428,14 +432,18 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
     const runner = new LabRunner({ docker: async () => '', stateDir: join(runDir, 'state') })
     try {
       await assert.rejects(
-        runner.bindExternalServices('run-ext-b', {
-          endpoints: runEndpoints,
-          canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
-          planeCaptures: { smtp: runHost.smtp, http: runHost.http, sensors: runHost.sensors },
-          attachSensors: () =>
-            Promise.reject(new Error('a refused binding never attaches sensors')),
-          close: () => runHost.close(),
-        }),
+        runner.bindExternalServices(
+          'run-ext-b',
+          {
+            endpoints: runEndpoints,
+            canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
+            planeCaptures: { smtp: runHost.smtp, http: runHost.http, sensors: runHost.sensors },
+            attachSensors: () =>
+              Promise.reject(new Error('a refused binding never attaches sensors')),
+            close: () => runHost.close(),
+          },
+          { kind: 'lab' },
+        ),
         /not an allowlisted lab external alias/,
       )
       assert.deepEqual([...runner.extResolverFor('run-ext-b').virtualUpstreams()], [])

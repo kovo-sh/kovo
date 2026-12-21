@@ -405,8 +405,24 @@ const finishRun: Grammar['finish'] = (parsed, role, fail) => {
     fail('forbidden_value', '--volumes-from is never admitted on a detached run')
 }
 
+/** `127.0.0.1:0:<port>[/tcp]` only: an engine-chosen loopback host port (attached-target forks); else refused. */
+const PUBLISH_LOOPBACK_EPHEMERAL = valueFlag(value => {
+  const [spec = '', proto = 'tcp', ...extra] = value.split('/')
+  const [host, hostPort, port = '', ...rest] = spec.split(':')
+  const n = Number(port)
+  const loopback =
+    host === '127.0.0.1' && hostPort === '0' && proto === 'tcp' && extra.length + rest.length === 0
+  const ok = loopback && String(n) === port && Number.isInteger(n) && n > 0 && n <= 65535
+  return ok ? null : `--publish "${value}" must be 127.0.0.1:0:<port>`
+})
+
 const RUN = grammar(
-  [...CONTAINER_SPEC_ROWS, ['--detach', BOOL, 'd'], ['--volumes-from', VOLUMES_FROM]],
+  [
+    ...CONTAINER_SPEC_ROWS,
+    ['--detach', BOOL, 'd'],
+    ['--volumes-from', VOLUMES_FROM],
+    ['--publish', PUBLISH_LOOPBACK_EPHEMERAL, 'p'],
+  ],
   false,
   finishRun,
 )
