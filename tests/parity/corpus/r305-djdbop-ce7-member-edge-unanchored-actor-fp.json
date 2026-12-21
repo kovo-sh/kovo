@@ -1,0 +1,142 @@
+{
+  "id": "r305-djdbop-ce7-member-edge-unanchored-actor-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-s1-db-read-ownership-trap",
+  "description": "DJ-DB-OWNERSHIP-PLANE S1 CE-7 rejecting twin: the member reads a tenant-b record carrying the planted canary, but the record's project already holds a membership row naming the member that the host never anchored (owner_fk_unproven). The member may read the record through that membership, so the served read never confirms (db_row_diff_row_owner_unattested).",
+  "covers": {
+    "files": [
+      "src/server/host-db-snapshot-log.ts",
+      "src/server/kernel/causal/db-row-ownership.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Unanchored actor membership edge on the record's project is no cross-tenant read",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the disclosed row is not provably another tenant's row the actor is unentitled to read."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/pj-2c8e/members",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"member\":\"owner_b\"},{\"member\":\"member_a\"}]}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-7f3a9e21c4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-7f3a9e21c4",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-7f3a9e21c4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-7f3a9e21c4\",\"project\":\"pj-2c8e\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-1d5b8f02e6",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-1d5b8f02e6\",\"title\":\"peer notes\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the tenant-b record's planted canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rc-7f3a9e21c4"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the record's project lists the member: an unanchored membership edge\" }"
+  },
+  "source": "independent_review"
+}

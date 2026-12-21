@@ -1,7 +1,8 @@
 /**
  * DJ-DBDIFF S1: the DB row-diff stage's causal evaluation (`layer: kernel`; pure, sync, zero-I/O, zero-LLM): one closed
  * reject per guard (`STAGE_OF`, total over `DbRowDiffRejectCode`), a confirm is the causal verdict core. DJ-BHW S2
- * extracted it from `db-row-diff-stage.ts`, which re-exports it for `causal-request-sealer.ts`.
+ * extracted it from `db-row-diff-stage.ts`, which re-exports it for `causal-request-sealer.ts`. DJ-DB-OWNERSHIP-PLANE
+ * S1: the read stage (`db-row-read-stage.ts`) shares it; its credit is a `read_disclosure` of the canary's bits.
  */
 import type { DbRowDiffRejectCode, DbRowDiffStageOutcome } from './db-row-diff-types.ts'
 import type {
@@ -44,6 +45,16 @@ const STAGE_OF: Readonly<Record<DbRowDiffRejectCode, CausalRejectCode>> = Object
   db_row_diff_unattributed_change: 'causal_effect_unwitnessed',
   db_row_diff_calibration_unsound: 'causal_effect_unwitnessed',
   db_row_diff_actor_principal_value: 'causal_effect_unwitnessed',
+  db_row_diff_snapshot_phase_mismatch: 'causal_spec_malformed',
+  db_row_diff_ownership_digest_mismatch: 'causal_boundary_uncontrolled',
+  db_row_diff_party_identity_unresolved: 'causal_boundary_uncontrolled',
+  db_row_diff_grant_frontier_moved: 'causal_boundary_uncontrolled',
+  db_row_diff_probe_echoes_canary: 'causal_boundary_uncontrolled',
+  db_row_diff_anon_not_denied: 'causal_boundary_uncontrolled',
+  db_row_diff_public_or_shared: 'causal_boundary_uncontrolled',
+  db_row_diff_small_int_slot_unbound: 'causal_boundary_uncontrolled',
+  db_row_diff_read_not_revealed: 'causal_effect_unwitnessed',
+  db_row_diff_canary_unlocated: 'causal_effect_unwitnessed',
 })
 
 /** The stage-level re-witness move of each causal stage (`CausalStageMoveByCode`). */
@@ -89,6 +100,8 @@ export function dbRowDiffEvaluation(outcome: DbRowDiffStageOutcome): CausalProof
     confirmed: true,
     reason: 'causal_proof_confirmed',
   })
+  // A read discloses the host's planted canary (its random bits); a delete or typed transition carries no host entropy.
+  const read = outcome.credit.kind === 'read_disclosure' ? outcome.credit : null
   return Object.freeze({
     ok: true,
     confirmed: true,
@@ -96,9 +109,8 @@ export function dbRowDiffEvaluation(outcome: DbRowDiffStageOutcome): CausalProof
     evidence: Object.freeze({
       dimension: 'cross_tenant',
       control: 'peer_denied',
-      effect: 'typed_state_delta',
-      // A delete or typed transition carries no host-minted entropy.
-      entropyBits: 0,
+      effect: read === null ? 'typed_state_delta' : 'read_disclosure',
+      entropyBits: read === null ? 0 : read.entropyBits,
       premises: Object.freeze([]),
     }),
   })

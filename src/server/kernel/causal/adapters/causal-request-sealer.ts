@@ -51,7 +51,8 @@ import {
 } from './authz-causal-bridge.ts'
 import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
 import { actorReadsRow, dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
-import type { DbRowDiffBracket } from '../db-row-diff-types.ts'
+import type { DbRowBracket } from '../db-row-diff-types.ts'
+import { evaluateDbRowReadStage, isDbRowReadBracket } from '../db-row-read-stage.ts'
 import {
   isHostFreshTenantAttestation,
   isHostPlantedRowCustody,
@@ -556,19 +557,21 @@ function settleSealed(
 }
 
 /**
- * DJ-DBDIFF S1: a cross-tenant request carrying a DB row-diff bracket settles through `evaluateDbRowDiffStage` over the
- * whole sealed run (prior rounds and the round); the bracket's probe must be the request's own probe and every cited
- * control exchange a sealed arm. The kernel holds no host key, so a replay checks signature shape.
+ * DJ-DBDIFF S1: a cross-tenant request carrying a DB row-diff bracket settles through `evaluateDbRowDiffStage` (a read
+ * bracket, DJ-DB-OWNERSHIP-PLANE S1: `evaluateDbRowReadStage`) over the whole sealed run (prior rounds and the round);
+ * the bracket's probe must be the request's own probe and every cited control a sealed arm. The kernel holds no host
+ * key, so a replay checks signature shape.
  * pmr-9e3a10416070: the bracket never relaxes the cross-tenant request's own fail-closed premises. Like
  * `settleCrossTenantDeltaRequest` it refuses a request naming no host canary custody (Gap 2A Blocker 2), and a stage
  * credit stands only under the host's fresh-tenant attestation (CE-03) or, row-scoped, the host's sealed planted-row
- * custody of the judged row (row-bound: its table, key and the bracket's `s0` epoch) with no actor exchange that reached
- * the row on the sealed wire (DJ-DBDIFF G3 / S8): the stage's on-wire victim-write guard sees in-run grants only, never
- * a pre-run share / membership the actor may hold on the row (`causal_prior_grant_unproven`).
+ * custody of the judged row (row-bound: its table, key and the bracket's first-read epoch; a read bracket's row is the
+ * canary-located one) with no actor exchange that reached the row on the sealed wire (DJ-DBDIFF G3 / S8): the stage's
+ * on-wire victim-write guard sees in-run grants only, never a pre-run share / membership the actor may hold on the row
+ * (`causal_prior_grant_unproven`).
  */
 function settleDbRowDiff(
   req: CrossTenantDeltaRequest,
-  bracket: DbRowDiffBracket,
+  bracket: DbRowBracket,
 ): CausalSealedEvaluation {
   if (req.runWide === undefined) return malformed(req.family, 'run_wide_unattested')
   const custody: { readonly kind?: unknown } | undefined = req.canaryCustody
@@ -586,34 +589,36 @@ function settleDbRowDiff(
     !round.every((a): a is CustodyArm => a !== undefined)
   )
     return malformed(req.family, 'arm_uncited')
-  const input = {
-    p: sealed.p,
-    bracket,
-    probe,
-    controls,
-    round,
-    run: [...sealed.arms.values()],
-    victimTenancy: req.victimTenancy,
-    // In-kernel `null` checks each snapshot's signature for its canonical 64-hex shape and re-derives its row digest
-    // (`indexSnapshot`); the HMAC itself is verified at the host boundary before sealing (`buildDbRowDiffBracket`
-    // drops a bracket whose snapshot fails it), the raw exchange ledger's own trust model.
-    signingKey: null,
-  }
-  const outcome = evaluateDbRowDiffStage(input)
+  const common = { p: sealed.p, probe, controls, round, run: [...sealed.arms.values()] }
+  // In-kernel `null` checks each snapshot's signature for its canonical 64-hex shape and re-derives its row digest
+  // (`verifyDbRowOwnership`); the HMAC itself is verified at the host boundary before sealing (`buildDbRowDiffBracket`
+  // drops a bracket whose snapshot fails it), the raw exchange ledger's own trust model.
+  const judged = { ...common, victimTenancy: req.victimTenancy, signingKey: null }
+  const read = isDbRowReadBracket(bracket)
+  const outcome = read
+    ? evaluateDbRowReadStage({ ...judged, bracket })
+    : evaluateDbRowDiffStage({ ...judged, bracket })
+  const credit = outcome.confirmed ? outcome.credit : null
+  const row =
+    credit?.kind === 'read_disclosure'
+      ? credit
+      : read
+        ? null
+        : { table: bracket.targetTable, pk: bracket.targetPk }
   // DJ-DBDIFF S8: the planted-row seal speaks only for the bracket's own row, on the bracket's own snapshot epoch.
   const g = bracket.grantPremise
   const rowBound =
+    row !== null &&
     isHostPlantedRowCustody(g) &&
-    g.table === bracket.targetTable &&
-    g.pk === bracket.targetPk &&
-    g.epochId === bracket.s0PreControl.epochId
-  const premise = !outcome.confirmed
-    ? null
-    : isHostFreshTenantAttestation(req.runWide.freshTenant)
+    g.table === row.table &&
+    g.pk === row.pk &&
+    g.epochId === (read ? bracket.sPre : bracket.s0PreControl).epochId
+  const premise =
+    credit === null || isHostFreshTenantAttestation(req.runWide.freshTenant)
       ? null
       : !rowBound
         ? 'fresh_tenant_unattested'
-        : actorReadsRow(input)
+        : actorReadsRow(common, row!.pk)
           ? 'actor_reads_row'
           : null
   if (premise !== null)

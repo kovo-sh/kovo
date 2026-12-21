@@ -25,7 +25,7 @@ import {
 import type { SealedBodyKeyAddressControl } from '../entity-slot-codec.ts'
 import type { ActorEntitlement, CausalEffect, CausalProofEvaluation } from '../evaluator.ts'
 import type { CanaryCustody, PeerDeniedControl } from '../cross-tenant-control.ts'
-import type { DbRowDiffBracket } from '../db-row-diff-types.ts'
+import type { DbRowBracket } from '../db-row-diff-types.ts'
 import { armOrderOf, freshControls } from '../evaluator-stage-kit.ts'
 import { codecDocumentOf } from '../sealed-owner-read.ts'
 import type { NegControl, PersonaTenancy } from '../neg-control.ts'
@@ -370,9 +370,10 @@ export interface CrossTenantDeltaRequest extends CitedTypedStateDelta {
   readonly canaryCustody: CanaryCustody
   /**
    * DJ-DBDIFF S1: the host's signed DB row-diff bracket around `probe` (absent: the wire delta judges alone). Present,
-   * the request settles ONLY through `evaluateDbRowDiffStage` (`db-row-diff-stage.ts`) over the same sealed run.
+   * the request settles ONLY through `evaluateDbRowDiffStage` (`db-row-diff-stage.ts`), or for a read bracket
+   * `evaluateDbRowReadStage` (`db-row-read-stage.ts`), over the same sealed run.
    */
-  readonly dbRowDiff?: DbRowDiffBracket
+  readonly dbRowDiff?: DbRowBracket
 }
 
 type CrossTenantInput = Extract<AuthzCausalInput, { readonly dimension: 'cross_tenant' }>

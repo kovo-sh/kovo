@@ -13,6 +13,7 @@ export type {
   DbRowObservation,
   DbRowValueClass,
   DbSnapshotCapture,
+  DbSnapshotPhase,
   HostDbRowSnapshotFact,
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
@@ -68,6 +69,29 @@ export interface DbRowDiffBracket {
   readonly grantPremise: DbRowGrantPremise
 }
 
+/**
+ * DJ-DB-OWNERSHIP-PLANE S1: the host's DB read bracket around one cross-tenant read probe (`db-row-read-stage.ts`).
+ * The host planted a 128-bit `canary` in ONE cell of the owner's row; `sPre` and `sPost` are host-signed reads of the
+ * database around the probe (`sPre ≺ controls ≺ probe ≺ sPost ≺ peerOwn` on the round's counter). The judged row is
+ * never claimed: the stage locates it as the one row carrying the canary in both reads (the DB proves ownership); the
+ * wire proves non-entitlement (a pre-probe anonymous denial and a third-tenant peer's bound denial of the same request).
+ */
+export interface DbRowReadBracket {
+  readonly kind: 'db_row_read'
+  readonly canary: string
+  readonly sPre: HostDbRowSnapshotFact
+  readonly sPost: HostDbRowSnapshotFact
+  /** Cited exchange ids of the controls the host ran between `sPre` and the probe (anonymous and peer denials). */
+  readonly controlsInPreWindow: readonly string[]
+  readonly probeExchangeId: string
+  /** The broker's quiescence: its window must cover `[sPre.start, sPost.end]` and the discharging `peerOwn`. */
+  readonly originQuiesce: DbRowDiffOriginQuiesce
+  readonly grantPremise: DbRowGrantPremise
+}
+
+/** The DB bracket a cross-tenant request carries: a write's four-read diff, or a read's canary-located pair. */
+export type DbRowBracket = DbRowDiffBracket | DbRowReadBracket
+
 /** Every closed reject the stage emits (registered in `verify/leads/reject-codes/db-row-diff.ts`). */
 export type DbRowDiffRejectCode =
   | 'db_row_diff_snapshot_truncated'
@@ -98,11 +122,30 @@ export type DbRowDiffRejectCode =
   | 'db_row_diff_unattributed_change'
   | 'db_row_diff_calibration_unsound'
   | 'db_row_diff_actor_principal_value'
+  | 'db_row_diff_snapshot_phase_mismatch'
+  | 'db_row_diff_ownership_digest_mismatch'
+  | 'db_row_diff_party_identity_unresolved'
+  | 'db_row_diff_grant_frontier_moved'
+  | 'db_row_diff_canary_unlocated'
+  | 'db_row_diff_read_not_revealed'
+  | 'db_row_diff_probe_echoes_canary'
+  | 'db_row_diff_anon_not_denied'
+  | 'db_row_diff_public_or_shared'
+  | 'db_row_diff_small_int_slot_unbound'
 
-/** Which credit path confirmed the victim row's change. */
+/**
+ * Which credit path confirmed the victim row's change, or (read bracket) the canary-located row the probe disclosed
+ * (`entropyBits`: the planted canary's uniform random bits).
+ */
 export type DbRowDiffCredit =
   | { readonly kind: 'delete' }
   | { readonly kind: 'typed_intent'; readonly column: string }
+  | {
+      readonly kind: 'read_disclosure'
+      readonly table: string
+      readonly pk: string
+      readonly entropyBits: number
+    }
 
 /** A discharging peer control: its denied replay, its served own-row run of the probe's request and that row's key. */
 export interface PeerDischarge {
