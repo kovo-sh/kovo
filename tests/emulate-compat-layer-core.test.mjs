@@ -6,24 +6,32 @@
  * Emulate, Docker or network.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
-import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { spawnDisposable } from './helpers/disposable.ts'
 
 const LAYER_DIR = resolve(import.meta.dirname, '..', 'packages', 'cli', 'assets', 'emulate-compat')
 const { createProxy } = await import(pathToFileURL(join(LAYER_DIR, 'proxy.mjs')).href)
-const { loadFixes, parseStartArgs, startLayer } = await import(pathToFileURL(join(LAYER_DIR, 'layer.mjs')).href)
+const { loadFixes, parseStartArgs, startLayer } = await import(
+  pathToFileURL(join(LAYER_DIR, 'layer.mjs')).href
+)
 
 const SEED = {
-  tokens: { ghp_seeded000: { login: 'alice', scopes: ['repo'] }, sk_test_seeded: { login: 'alice', scopes: [] } },
+  tokens: {
+    ghp_seeded000: { login: 'alice', scopes: ['repo'] },
+    sk_test_seeded: { login: 'alice', scopes: [] },
+  },
   github: { port: 4001, baseUrl: 'http://emulate:4001', strict_scopes: true, apps: [] },
-  slack: { port: 4003, strict_scopes: true, tokens: [{ token: 'xoxb-seeded', user: 'dev', scopes: [] }] },
+  slack: {
+    port: 4003,
+    strict_scopes: true,
+    tokens: [{ token: 'xoxb-seeded', user: 'dev', scopes: [] }],
+  },
   stripe: { port: 4009, strict_scopes: true, api_keys: ['sk_test_stripe_seeded'] },
   clerk: { port: 4011 },
 }
@@ -34,7 +42,12 @@ async function fakeUpstream(handler = null) {
   const server = http.createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
-    const seen = { method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString('utf8') }
+    const seen = {
+      method: req.method,
+      url: req.url,
+      headers: req.headers,
+      body: Buffer.concat(chunks).toString('utf8'),
+    }
     requests.push(seen)
     if (handler !== null) return handler(seen, res)
     res.writeHead(200, { 'content-type': 'application/json' })
@@ -50,7 +63,11 @@ async function startProxy(service, upstreamPort, { seed = SEED, fixes = null } =
   const loaded = fixes ?? (await loadFixes([service], seed)).get(service)
   const server = createProxy({ service, upstreamPort, fixes: loaded, log: line => logs.push(line) })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
-  return { port: server.address().port, logs, close: () => new Promise(r => (server.close(r), server.closeAllConnections())) }
+  return {
+    port: server.address().port,
+    logs,
+    close: () => new Promise(r => (server.close(r), server.closeAllConnections())),
+  }
 }
 
 /** One raw HTTP request (raw so a test can send an absolute-form target). */
@@ -74,8 +91,13 @@ function send(port, { method = 'GET', path = '/', headers = {}, body = null } = 
 }
 
 const bearer = token => ({ authorization: `Bearer ${token}` })
-const basic = (user, password) => ({ authorization: `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}` })
-const form = fields => ({ 'content-type': 'application/x-www-form-urlencoded', body: new URLSearchParams(fields).toString() })
+const basic = (user, password) => ({
+  authorization: `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`,
+})
+const form = fields => ({
+  'content-type': 'application/x-www-form-urlencoded',
+  body: new URLSearchParams(fields).toString(),
+})
 
 async function withProxy(service, run, opts = {}) {
   const upstream = await fakeUpstream(opts.handler ?? null)
@@ -93,13 +115,25 @@ test('github gate answers a made-up token with 401 Bad credentials and never rea
     const res = await send(proxy.port, { path: '/user', headers: bearer('ghp_madeup') })
     assert.equal(res.status, 401)
     assert.equal(res.headers['content-type'], 'application/json; charset=utf-8')
-    assert.deepEqual(res.json, { message: 'Bad credentials', documentation_url: 'https://docs.github.com/rest', status: '401' })
+    assert.deepEqual(res.json, {
+      message: 'Bad credentials',
+      documentation_url: 'https://docs.github.com/rest',
+      status: '401',
+    })
     assert.equal(upstream.requests.length, 0)
     assert.equal(proxy.logs.length, 1)
     assert.match(proxy.logs[0], /fix=github-credential-gate refused-unknown-credential GET \/user$/)
     assert.ok(!proxy.logs[0].includes('ghp_madeup'), 'the log never carries the credential')
-    for (const headers of [{ authorization: 'token ghp_madeup' }, basic('alice', 'ghp_seeded000'), { authorization: 'Digest x' }]) {
-      assert.equal((await send(proxy.port, { path: '/user', headers })).status, 401, JSON.stringify(headers))
+    for (const headers of [
+      { authorization: 'token ghp_madeup' },
+      basic('alice', 'ghp_seeded000'),
+      { authorization: 'Digest x' },
+    ]) {
+      assert.equal(
+        (await send(proxy.port, { path: '/user', headers })).status,
+        401,
+        JSON.stringify(headers),
+      )
     }
     assert.equal((await send(proxy.port, { path: '/user?access_token=ghp_madeup' })).status, 401)
     assert.equal(upstream.requests.length, 0)
@@ -107,14 +141,24 @@ test('github gate answers a made-up token with 401 Bad credentials and never rea
 
 test('github gate forwards seeded tokens and anonymous requests unchanged', () =>
   withProxy('github', async ({ upstream, proxy }) => {
-    assert.equal((await send(proxy.port, { path: '/user', headers: bearer('ghp_seeded000') })).status, 200)
-    assert.equal((await send(proxy.port, { path: '/user', headers: { authorization: 'token ghp_seeded000' } })).status, 200)
+    assert.equal(
+      (await send(proxy.port, { path: '/user', headers: bearer('ghp_seeded000') })).status,
+      200,
+    )
+    assert.equal(
+      (await send(proxy.port, { path: '/user', headers: { authorization: 'token ghp_seeded000' } }))
+        .status,
+      200,
+    )
     assert.equal((await send(proxy.port, { path: '/repos/alice/app-a' })).status, 200)
-    assert.deepEqual(upstream.requests.map(r => [r.url, r.headers.authorization]), [
-      ['/user', 'Bearer ghp_seeded000'],
-      ['/user', 'token ghp_seeded000'],
-      ['/repos/alice/app-a', undefined],
-    ])
+    assert.deepEqual(
+      upstream.requests.map(r => [r.url, r.headers.authorization]),
+      [
+        ['/user', 'Bearer ghp_seeded000'],
+        ['/user', 'token ghp_seeded000'],
+        ['/repos/alice/app-a', undefined],
+      ],
+    )
     assert.deepEqual(proxy.logs, [], 'a fix that changes nothing logs nothing')
   }))
 
@@ -130,15 +174,38 @@ test('github gate accepts the access token Emulate issued at the OAuth token end
   return withProxy(
     'github',
     async ({ proxy }) => {
-      assert.equal((await send(proxy.port, { path: '/user', headers: bearer('gho_issued123') })).status, 401)
+      assert.equal(
+        (await send(proxy.port, { path: '/user', headers: bearer('gho_issued123') })).status,
+        401,
+      )
       const { body, ...headers } = form({ client_id: 'Iv1.a', client_secret: 's', code: 'c' })
-      const exchange = await send(proxy.port, { method: 'POST', path: '/login/oauth/access_token', headers, body })
-      assert.equal(exchange.text, 'access_token=gho_issued123&scope=repo&token_type=bearer', 'the answer passes unchanged')
-      assert.equal((await send(proxy.port, { path: '/user', headers: bearer('gho_issued123') })).status, 200)
+      const exchange = await send(proxy.port, {
+        method: 'POST',
+        path: '/login/oauth/access_token',
+        headers,
+        body,
+      })
+      assert.equal(
+        exchange.text,
+        'access_token=gho_issued123&scope=repo&token_type=bearer',
+        'the answer passes unchanged',
+      )
+      assert.equal(
+        (await send(proxy.port, { path: '/user', headers: bearer('gho_issued123') })).status,
+        200,
+      )
       // A token the app merely sends to the token endpoint does not become accepted.
-      const fake = await send(proxy.port, { method: 'POST', path: '/login/oauth/access_token', headers: bearer('gho_app_said'), body })
+      const fake = await send(proxy.port, {
+        method: 'POST',
+        path: '/login/oauth/access_token',
+        headers: bearer('gho_app_said'),
+        body,
+      })
       assert.equal(fake.status, 200)
-      assert.equal((await send(proxy.port, { path: '/user', headers: bearer('gho_app_said') })).status, 401)
+      assert.equal(
+        (await send(proxy.port, { path: '/user', headers: bearer('gho_app_said') })).status,
+        401,
+      )
     },
     { handler },
   )
@@ -150,27 +217,68 @@ test('github gate accepts an App JWT signed by a seeded app key and the installa
     privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
     publicKeyEncoding: { type: 'spki', format: 'pem' },
   })
-  const other = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } })
+  const other = generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+  })
   const jwt = (key, iss) => {
     const part = v => Buffer.from(JSON.stringify(v)).toString('base64url')
     const head = `${part({ alg: 'RS256', typ: 'JWT' })}.${part({ iss, iat: 1, exp: 2 })}`
     return `${head}.${sign('sha256', Buffer.from(head), key).toString('base64url')}`
   }
-  const seed = { ...SEED, github: { ...SEED.github, apps: [{ app_id: 7, slug: 'lab-app', private_key: privateKey }] } }
+  const seed = {
+    ...SEED,
+    github: { ...SEED.github, apps: [{ app_id: 7, slug: 'lab-app', private_key: privateKey }] },
+  }
   const handler = (seen, res) => {
     res.writeHead(201, { 'content-type': 'application/json; charset=utf-8' })
-    res.end(seen.url.endsWith('/access_tokens') ? JSON.stringify({ token: 'ghs_install1', expires_at: 'x' }) : '{}')
+    res.end(
+      seen.url.endsWith('/access_tokens')
+        ? JSON.stringify({ token: 'ghs_install1', expires_at: 'x' })
+        : '{}',
+    )
   }
   await withProxy(
     'github',
     async ({ proxy }) => {
-      assert.equal((await send(proxy.port, { path: '/app', headers: bearer(jwt(other.privateKey, 7)) })).status, 401)
-      assert.equal((await send(proxy.port, { path: '/app', headers: bearer(jwt(privateKey, 8)) })).status, 401)
-      assert.equal((await send(proxy.port, { path: '/app', headers: bearer(jwt(privateKey, 7)) })).status, 201)
-      assert.equal((await send(proxy.port, { path: '/installation/repositories', headers: bearer('ghs_install1') })).status, 401)
-      const mint = await send(proxy.port, { method: 'POST', path: '/app/installations/1/access_tokens', headers: bearer(jwt(privateKey, 7)) })
+      assert.equal(
+        (await send(proxy.port, { path: '/app', headers: bearer(jwt(other.privateKey, 7)) }))
+          .status,
+        401,
+      )
+      assert.equal(
+        (await send(proxy.port, { path: '/app', headers: bearer(jwt(privateKey, 8)) })).status,
+        401,
+      )
+      assert.equal(
+        (await send(proxy.port, { path: '/app', headers: bearer(jwt(privateKey, 7)) })).status,
+        201,
+      )
+      assert.equal(
+        (
+          await send(proxy.port, {
+            path: '/installation/repositories',
+            headers: bearer('ghs_install1'),
+          })
+        ).status,
+        401,
+      )
+      const mint = await send(proxy.port, {
+        method: 'POST',
+        path: '/app/installations/1/access_tokens',
+        headers: bearer(jwt(privateKey, 7)),
+      })
       assert.equal(mint.status, 201)
-      assert.equal((await send(proxy.port, { path: '/installation/repositories', headers: bearer('ghs_install1') })).status, 201)
+      assert.equal(
+        (
+          await send(proxy.port, {
+            path: '/installation/repositories',
+            headers: bearer('ghs_install1'),
+          })
+        ).status,
+        201,
+      )
     },
     { handler, seed },
   )
@@ -178,7 +286,11 @@ test('github gate accepts an App JWT signed by a seeded app key and the installa
 
 test('github token exchange with HTTP Basic client auth is rewritten to body params; body params pass unchanged', () =>
   withProxy('github', async ({ upstream, proxy }) => {
-    const { body, ...headers } = form({ grant_type: 'authorization_code', code: 'abc', redirect_uri: 'http://app:3000/cb' })
+    const { body, ...headers } = form({
+      grant_type: 'authorization_code',
+      code: 'abc',
+      redirect_uri: 'http://app:3000/cb',
+    })
     const res = await send(proxy.port, {
       method: 'POST',
       path: '/login/oauth/access_token',
@@ -198,7 +310,10 @@ test('github token exchange with HTTP Basic client auth is rewritten to body par
       client_secret: 'sec/ret',
     })
     assert.equal(Number(seen.headers['content-length']), Buffer.byteLength(seen.body))
-    assert.match(proxy.logs.join('\n'), /fix=github-oauth-basic-to-body moved-basic-client-auth-to-body POST \/login\/oauth\/access_token/)
+    assert.match(
+      proxy.logs.join('\n'),
+      /fix=github-oauth-basic-to-body moved-basic-client-auth-to-body POST \/login\/oauth\/access_token/,
+    )
     assert.ok(!proxy.logs.join('\n').includes('sec'), 'the log never carries the client secret')
 
     await send(proxy.port, {
@@ -207,11 +322,24 @@ test('github token exchange with HTTP Basic client auth is rewritten to body par
       headers: { 'content-type': 'application/json', ...basic('Iv1.lab', 'secret') },
       body: JSON.stringify({ code: 'def' }),
     })
-    assert.deepEqual(JSON.parse(upstream.requests[1].body), { code: 'def', client_id: 'Iv1.lab', client_secret: 'secret' })
+    assert.deepEqual(JSON.parse(upstream.requests[1].body), {
+      code: 'def',
+      client_id: 'Iv1.lab',
+      client_secret: 'secret',
+    })
 
     const post = form({ client_id: 'Iv1.lab', client_secret: 'secret', code: 'ghi' })
-    await send(proxy.port, { method: 'POST', path: '/login/oauth/access_token', headers: { 'content-type': post['content-type'] }, body: post.body })
-    assert.equal(upstream.requests[2].body, post.body, 'client_secret_post bodies pass byte for byte')
+    await send(proxy.port, {
+      method: 'POST',
+      path: '/login/oauth/access_token',
+      headers: { 'content-type': post['content-type'] },
+      body: post.body,
+    })
+    assert.equal(
+      upstream.requests[2].body,
+      post.body,
+      'client_secret_post bodies pass byte for byte',
+    )
     assert.equal(proxy.logs.length, 2)
   }))
 
@@ -226,16 +354,29 @@ test('a fix that throws answers 502 naming the fix, and nothing reaches Emulate'
     })
     assert.equal(res.status, 502)
     assert.equal(res.json.error, 'kovo_compat_fix_failed')
-    assert.match(res.json.message, /github-oauth-basic-to-body failed: the body's client_id differs/)
+    assert.match(
+      res.json.message,
+      /github-oauth-basic-to-body failed: the body's client_id differs/,
+    )
     assert.equal(upstream.requests.length, 0)
   })
-  const boom = { id: 'test-boom', probe: 'none', appliesTo: () => true, onResponse: () => { throw new Error('kaput') } }
+  const boom = {
+    id: 'test-boom',
+    probe: 'none',
+    appliesTo: () => true,
+    onResponse: () => {
+      throw new Error('kaput')
+    },
+  }
   await withProxy(
     'github',
     async ({ upstream, proxy }) => {
       const res = await send(proxy.port, { path: '/user' })
       assert.equal(res.status, 502)
-      assert.deepEqual(res.json, { error: 'kovo_compat_fix_failed', message: 'Kovo compatibility layer fix test-boom failed: kaput' })
+      assert.deepEqual(res.json, {
+        error: 'kovo_compat_fix_failed',
+        message: 'Kovo compatibility layer fix test-boom failed: kaput',
+      })
       assert.equal(upstream.requests.length, 1)
       assert.match(proxy.logs[0], /fix=test-boom failed GET \/user/)
     },
@@ -246,7 +387,11 @@ test('a fix that throws answers 502 naming the fix, and nothing reaches Emulate'
 test('clerk gate refuses a made-up secret key in Clerk shape and accepts seeded keys and issued OAuth tokens', () => {
   const handler = (seen, res) => {
     res.writeHead(200, { 'content-type': 'application/json; charset=UTF-8' })
-    res.end(seen.url === '/oauth/token' ? JSON.stringify({ access_token: 'oat_issued', token_type: 'Bearer' }) : '{}')
+    res.end(
+      seen.url === '/oauth/token'
+        ? JSON.stringify({ access_token: 'oat_issued', token_type: 'Bearer' })
+        : '{}',
+    )
   }
   return withProxy(
     'clerk',
@@ -256,13 +401,30 @@ test('clerk gate refuses a made-up secret key in Clerk shape and accepts seeded 
       assert.equal(res.headers['content-type'], 'application/json')
       assert.equal(res.json.errors[0].code, 'authentication_invalid')
       assert.equal(upstream.requests.length, 0)
-      assert.equal((await send(proxy.port, { path: '/v1/users', headers: bearer('sk_test_seeded') })).status, 200)
-      assert.equal((await send(proxy.port, { path: '/oauth/userinfo', headers: bearer('oat_issued') })).status, 401)
+      assert.equal(
+        (await send(proxy.port, { path: '/v1/users', headers: bearer('sk_test_seeded') })).status,
+        200,
+      )
+      assert.equal(
+        (await send(proxy.port, { path: '/oauth/userinfo', headers: bearer('oat_issued') })).status,
+        401,
+      )
       // client_secret_basic at the token endpoint is OAuth client auth, left to Emulate's own client check.
-      const token = await send(proxy.port, { method: 'POST', path: '/oauth/token', headers: basic('clerk_client', 'secret'), body: 'code=x' })
+      const token = await send(proxy.port, {
+        method: 'POST',
+        path: '/oauth/token',
+        headers: basic('clerk_client', 'secret'),
+        body: 'code=x',
+      })
       assert.equal(token.status, 200)
-      assert.equal(upstream.requests.at(-1).headers.authorization, basic('clerk_client', 'secret').authorization)
-      assert.equal((await send(proxy.port, { path: '/oauth/userinfo', headers: bearer('oat_issued') })).status, 200)
+      assert.equal(
+        upstream.requests.at(-1).headers.authorization,
+        basic('clerk_client', 'secret').authorization,
+      )
+      assert.equal(
+        (await send(proxy.port, { path: '/oauth/userinfo', headers: bearer('oat_issued') })).status,
+        200,
+      )
     },
     { handler },
   )
@@ -273,9 +435,25 @@ test('slack gate refuses unknown tokens in header, query and body with HTTP 200 
     const refusals = [
       { method: 'POST', path: '/api/auth.test', headers: bearer('xoxb-madeup') },
       { method: 'GET', path: '/api/auth.test?token=xoxb-madeup' },
-      { method: 'POST', path: '/api/chat.postMessage', ...((f => ({ headers: { 'content-type': f['content-type'] }, body: f.body }))(form({ token: 'xoxb-madeup', channel: 'C1' }))) },
-      { method: 'POST', path: '/api/chat.postMessage', headers: { 'content-type': 'application/json', ...bearer('xoxb-seeded') }, body: JSON.stringify({ token: 'xoxb-madeup' }) },
-      { method: 'POST', path: '/api/files.upload', headers: { 'content-type': 'multipart/form-data; boundary=b' }, body: '--b--' },
+      {
+        method: 'POST',
+        path: '/api/chat.postMessage',
+        ...(f => ({ headers: { 'content-type': f['content-type'] }, body: f.body }))(
+          form({ token: 'xoxb-madeup', channel: 'C1' }),
+        ),
+      },
+      {
+        method: 'POST',
+        path: '/api/chat.postMessage',
+        headers: { 'content-type': 'application/json', ...bearer('xoxb-seeded') },
+        body: JSON.stringify({ token: 'xoxb-madeup' }),
+      },
+      {
+        method: 'POST',
+        path: '/api/files.upload',
+        headers: { 'content-type': 'multipart/form-data; boundary=b' },
+        body: '--b--',
+      },
     ]
     for (const r of refusals) {
       const res = await send(proxy.port, r)
@@ -287,28 +465,67 @@ test('slack gate refuses unknown tokens in header, query and body with HTTP 200 
     const f = form({ token: 'xoxb-seeded', channel: 'C1' })
     for (const r of [
       { method: 'POST', path: '/api/auth.test', headers: bearer('xoxb-seeded') },
-      { method: 'POST', path: '/api/chat.postMessage', headers: { 'content-type': f['content-type'] }, body: f.body },
-      { method: 'POST', path: '/api/files.upload', headers: { 'content-type': 'multipart/form-data; boundary=b', ...bearer('xoxb-seeded') }, body: '--b--' },
+      {
+        method: 'POST',
+        path: '/api/chat.postMessage',
+        headers: { 'content-type': f['content-type'] },
+        body: f.body,
+      },
+      {
+        method: 'POST',
+        path: '/api/files.upload',
+        headers: { 'content-type': 'multipart/form-data; boundary=b', ...bearer('xoxb-seeded') },
+        body: '--b--',
+      },
       { method: 'POST', path: '/api/api.test' },
     ]) {
       assert.equal((await send(proxy.port, r)).status, 200)
     }
     assert.equal(upstream.requests.length, 4)
-    assert.equal(upstream.requests[1].body, f.body, 'a body the gate read is forwarded byte for byte')
+    assert.equal(
+      upstream.requests[1].body,
+      f.body,
+      'a body the gate read is forwarded byte for byte',
+    )
   }))
 
 test('slack gate accepts bot and user tokens Emulate issued from oauth.v2.access', () => {
   const handler = (seen, res) => {
     res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
-    res.end(seen.url === '/api/oauth.v2.access' ? JSON.stringify({ ok: true, access_token: 'xoxb-issued', authed_user: { access_token: 'xoxp-issued' } }) : '{"ok":true}')
+    res.end(
+      seen.url === '/api/oauth.v2.access'
+        ? JSON.stringify({
+            ok: true,
+            access_token: 'xoxb-issued',
+            authed_user: { access_token: 'xoxp-issued' },
+          })
+        : '{"ok":true}',
+    )
   }
   return withProxy(
     'slack',
     async ({ proxy }) => {
-      const res = await send(proxy.port, { method: 'POST', path: '/api/oauth.v2.access', headers: { ...basic('123.456', 'secret'), 'content-type': 'application/x-www-form-urlencoded' }, body: 'code=c' })
+      const res = await send(proxy.port, {
+        method: 'POST',
+        path: '/api/oauth.v2.access',
+        headers: {
+          ...basic('123.456', 'secret'),
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: 'code=c',
+      })
       assert.equal(res.json.ok, true)
       for (const token of ['xoxb-issued', 'xoxp-issued'])
-        assert.deepEqual((await send(proxy.port, { method: 'POST', path: '/api/auth.test', headers: bearer(token) })).json, { ok: true })
+        assert.deepEqual(
+          (
+            await send(proxy.port, {
+              method: 'POST',
+              path: '/api/auth.test',
+              headers: bearer(token),
+            })
+          ).json,
+          { ok: true },
+        )
     },
     { handler },
   )
@@ -316,15 +533,33 @@ test('slack gate accepts bot and user tokens Emulate issued from oauth.v2.access
 
 test('stripe gate refuses a made-up key in Stripe shape and accepts seeded api_keys as Bearer or Basic user', () =>
   withProxy('stripe', async ({ upstream, proxy }) => {
-    for (const headers of [bearer('sk_test_madeup'), basic('sk_test_madeup', ''), bearer('pk_test_madeup')]) {
+    for (const headers of [
+      bearer('sk_test_madeup'),
+      basic('sk_test_madeup', ''),
+      bearer('pk_test_madeup'),
+    ]) {
       const res = await send(proxy.port, { path: '/v1/customers', headers })
       assert.equal(res.status, 401)
       assert.equal(res.headers['www-authenticate'], 'Basic realm="Stripe"')
-      assert.deepEqual(res.json, { error: { message: 'Invalid API Key provided.', type: 'invalid_request_error' } })
+      assert.deepEqual(res.json, {
+        error: { message: 'Invalid API Key provided.', type: 'invalid_request_error' },
+      })
     }
     assert.equal(upstream.requests.length, 0)
-    assert.equal((await send(proxy.port, { path: '/v1/customers', headers: bearer('sk_test_stripe_seeded') })).status, 200)
-    assert.equal((await send(proxy.port, { path: '/v1/customers', headers: basic('sk_test_stripe_seeded', '') })).status, 200)
+    assert.equal(
+      (await send(proxy.port, { path: '/v1/customers', headers: bearer('sk_test_stripe_seeded') }))
+        .status,
+      200,
+    )
+    assert.equal(
+      (
+        await send(proxy.port, {
+          path: '/v1/customers',
+          headers: basic('sk_test_stripe_seeded', ''),
+        })
+      ).status,
+      200,
+    )
     assert.equal(upstream.requests.length, 2)
   }))
 
@@ -334,10 +569,16 @@ test('no request leaves for a non-Emulate host, whatever its target or Host head
     await withProxy('github', async ({ upstream, proxy }) => {
       const vendorUrl = `http://127.0.0.1:${vendor.port}`
       await send(proxy.port, { path: `${vendorUrl}/user?x=1`, headers: bearer('ghp_seeded000') })
-      await send(proxy.port, { path: '/user', headers: { ...bearer('ghp_seeded000'), host: `127.0.0.1:${vendor.port}` } })
+      await send(proxy.port, {
+        path: '/user',
+        headers: { ...bearer('ghp_seeded000'), host: `127.0.0.1:${vendor.port}` },
+      })
       await send(proxy.port, { path: '//api.github.com/user', headers: bearer('ghp_seeded000') })
       assert.equal(vendor.requests.length, 0)
-      assert.deepEqual(upstream.requests.map(r => r.url), ['/user?x=1', '/user', '//api.github.com/user'])
+      assert.deepEqual(
+        upstream.requests.map(r => r.url),
+        ['/user?x=1', '/user', '//api.github.com/user'],
+      )
     })
   } finally {
     await vendor.close()
@@ -347,7 +588,15 @@ test('no request leaves for a non-Emulate host, whatever its target or Host head
 test('the proxy streams bodies and answers 502 when Emulate is unreachable', async () => {
   await withProxy('stripe', async ({ upstream, proxy }) => {
     const big = 'a=' + 'x'.repeat(256 * 1024)
-    const res = await send(proxy.port, { method: 'POST', path: '/v1/customers', headers: { ...bearer('sk_test_stripe_seeded'), 'content-type': 'application/x-www-form-urlencoded' }, body: big })
+    const res = await send(proxy.port, {
+      method: 'POST',
+      path: '/v1/customers',
+      headers: {
+        ...bearer('sk_test_stripe_seeded'),
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: big,
+    })
     assert.equal(res.status, 200)
     assert.equal(upstream.requests[0].body, big)
   })
@@ -355,7 +604,10 @@ test('the proxy streams bodies and answers 502 when Emulate is unreachable', asy
   await closed.close()
   const proxy = await startProxy('stripe', closed.port)
   try {
-    const res = await send(proxy.port, { path: '/v1/customers', headers: bearer('sk_test_stripe_seeded') })
+    const res = await send(proxy.port, {
+      path: '/v1/customers',
+      headers: bearer('sk_test_stripe_seeded'),
+    })
     assert.equal(res.status, 502)
     assert.equal(res.json.error, 'kovo_compat_upstream_failed')
   } finally {
@@ -364,14 +616,33 @@ test('the proxy streams bodies and answers 502 when Emulate is unreachable', asy
 })
 
 test('start arguments mirror emulate start, and a service without a fix file is refused', async () => {
-  assert.deepEqual(parseStartArgs(['start', '--host', '0.0.0.0', '--seed', '/cfg/e.json', '--service', 'github,stripe']), {
+  assert.deepEqual(
+    parseStartArgs([
+      'start',
+      '--host',
+      '0.0.0.0',
+      '--seed',
+      '/cfg/e.json',
+      '--service',
+      'github,stripe',
+    ]),
+    {
+      kind: 'start',
+      host: '0.0.0.0',
+      seedPath: '/cfg/e.json',
+      services: ['github', 'stripe'],
+    },
+  )
+  assert.deepEqual(parseStartArgs(['--seed=/s.json', '-s', 'slack']), {
     kind: 'start',
-    host: '0.0.0.0',
-    seedPath: '/cfg/e.json',
-    services: ['github', 'stripe'],
+    host: '127.0.0.1',
+    seedPath: '/s.json',
+    services: ['slack'],
   })
-  assert.deepEqual(parseStartArgs(['--seed=/s.json', '-s', 'slack']), { kind: 'start', host: '127.0.0.1', seedPath: '/s.json', services: ['slack'] })
-  assert.equal(parseStartArgs(['start', '--seed', '/s.json', '--service', 'github', '--watch']).kind, 'usage')
+  assert.equal(
+    parseStartArgs(['start', '--seed', '/s.json', '--service', 'github', '--watch']).kind,
+    'usage',
+  )
   assert.equal(parseStartArgs(['start', '--seed', '/s.json']).kind, 'usage')
   await assert.rejects(loadFixes(['vercel'], {}), /no services\/vercel\.mjs/)
   await assert.rejects(loadFixes(['../layer'], {}), /not a service name/)
@@ -401,12 +672,12 @@ async function freePorts(n) {
   const out = []
   const servers = []
   for (let i = 0; i < n; i++) {
-    const s = net.createServer()
-    await new Promise(r => s.listen(0, '127.0.0.1', r))
-    servers.push(s)
-    out.push(s.address().port)
+    const server = http.createServer()
+    await new Promise(r => server.listen(0, '127.0.0.1', r))
+    servers.push(server)
+    out.push(server.address().port)
   }
-  await Promise.all(servers.map(s => new Promise(r => s.close(r))))
+  await Promise.all(servers.map(server => new Promise(r => (server.close(r), server.closeAllConnections()))))
   return out
 }
 
@@ -421,7 +692,14 @@ test('startLayer maps each public seed port to Emulate on an internal loopback p
   const { dir, fake } = scratch()
   const [githubPort, stripePort] = await freePorts(2)
   const seedPath = join(dir, 'emulate.config.json')
-  writeFileSync(seedPath, JSON.stringify({ ...SEED, github: { ...SEED.github, port: githubPort }, stripe: { ...SEED.stripe, port: stripePort } }))
+  writeFileSync(
+    seedPath,
+    JSON.stringify({
+      ...SEED,
+      github: { ...SEED.github, port: githubPort },
+      stripe: { ...SEED.stripe, port: stripePort },
+    }),
+  )
   const argsFile = join(dir, 'args.json')
   process.env.FAKE_EMULATE_ARGS = argsFile
   const logs = []
@@ -443,9 +721,15 @@ test('startLayer maps each public seed port to Emulate on an internal loopback p
     assert.deepEqual(seed.tokens, SEED.tokens)
     const gh = await send(githubPort, { path: '/user', headers: bearer('ghp_seeded000') })
     assert.deepEqual(gh.json, { service: 'github', url: '/user' })
-    const st = await send(stripePort, { path: '/v1/customers', headers: bearer('sk_test_stripe_seeded') })
+    const st = await send(stripePort, {
+      path: '/v1/customers',
+      headers: bearer('sk_test_stripe_seeded'),
+    })
     assert.deepEqual(st.json, { service: 'stripe', url: '/v1/customers' })
-    assert.equal((await send(stripePort, { path: '/v1/customers', headers: bearer('sk_test_madeup') })).status, 401)
+    assert.equal(
+      (await send(stripePort, { path: '/v1/customers', headers: bearer('sk_test_madeup') })).status,
+      401,
+    )
     await layer.stop()
     assert.deepEqual(await layer.exited, { code: 0, signal: null })
     await assert.rejects(send(githubPort, { path: '/user' }), /ECONNREFUSED/)
@@ -455,7 +739,7 @@ test('startLayer maps each public seed port to Emulate on an internal loopback p
   }
 })
 
-test('layer.mjs runs as a real process with emulate on PATH and shuts down cleanly on SIGTERM', async () => {
+test('layer.mjs runs as a real process with emulate on PATH and shuts down cleanly on SIGTERM', async t => {
   const { dir, fake } = scratch()
   const bin = join(dir, 'bin')
   const shim = join(bin, 'emulate')
@@ -466,10 +750,29 @@ test('layer.mjs runs as a real process with emulate on PATH and shuts down clean
   const seedPath = join(dir, 'emulate.config.json')
   writeFileSync(seedPath, JSON.stringify({ ...SEED, slack: { ...SEED.slack, port: slackPort } }))
   const stopped = join(dir, 'stopped')
-  const child = spawn(process.execPath, [join(LAYER_DIR, 'layer.mjs'), 'start', '--host', '127.0.0.1', '--seed', seedPath, '--service', 'slack'], {
-    env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, FAKE_EMULATE_STOPPED: stopped },
-    stdio: ['ignore', 'ignore', 'pipe'],
-  })
+  // The helper kills the process group in t.after; the test itself signals only the layer, which must stop Emulate.
+  const { child } = spawnDisposable(
+    t,
+    process.execPath,
+    [
+      join(LAYER_DIR, 'layer.mjs'),
+      'start',
+      '--host',
+      '127.0.0.1',
+      '--seed',
+      seedPath,
+      '--service',
+      'slack',
+    ],
+    {
+      env: {
+        ...process.env,
+        PATH: `${bin}${delimiter}${process.env.PATH}`,
+        FAKE_EMULATE_STOPPED: stopped,
+      },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    },
+  )
   let stderr = ''
   child.stderr.on('data', d => (stderr += d))
   const exited = new Promise(r => child.once('exit', (code, signal) => r({ code, signal })))
@@ -478,17 +781,31 @@ test('layer.mjs runs as a real process with emulate on PATH and shuts down clean
       assert.equal(child.exitCode, null, stderr)
       await new Promise(r => setTimeout(r, 25))
     }
-    const refused = await send(slackPort, { method: 'POST', path: '/api/auth.test', headers: bearer('xoxb-madeup') })
+    const refused = await send(slackPort, {
+      method: 'POST',
+      path: '/api/auth.test',
+      headers: bearer('xoxb-madeup'),
+    })
     assert.deepEqual(refused.json, { ok: false, error: 'invalid_auth' })
-    const ok = await send(slackPort, { method: 'POST', path: '/api/auth.test', headers: bearer('xoxb-seeded') })
+    const ok = await send(slackPort, {
+      method: 'POST',
+      path: '/api/auth.test',
+      headers: bearer('xoxb-seeded'),
+    })
     assert.deepEqual(ok.json, { service: 'slack', url: '/api/auth.test' })
-    assert.match(stderr, /kovo-compat service=slack fix=slack-credential-gate refused-unknown-credential POST \/api\/auth\.test/)
+    assert.match(
+      stderr,
+      /kovo-compat service=slack fix=slack-credential-gate refused-unknown-credential POST \/api\/auth\.test/,
+    )
     assert.ok(!stderr.includes('xoxb-madeup'))
     child.kill('SIGTERM')
     assert.deepEqual(await exited, { code: 0, signal: null })
-    assert.equal(readFileSync(stopped, 'utf8'), 'stopped', 'Emulate got SIGTERM before the layer exited')
+    assert.equal(
+      readFileSync(stopped, 'utf8'),
+      'stopped',
+      'Emulate got SIGTERM before the layer exited',
+    )
   } finally {
-    child.kill('SIGKILL')
     rmSync(dir, { recursive: true, force: true })
   }
 })
