@@ -140,7 +140,10 @@ export function scoreExercise(
  * A shard's streamed record, re-scored here from its cell facts against the planned exercise: the remote
  * `truePositive` / `falsePositive` / `onTarget` booleans (older or divergent code) are never trusted.
  */
-export function rescoredShardRecord(line: string, planned: readonly MicroExercise[]): MicroExerciseScore | null {
+export function rescoredShardRecord(
+  line: string,
+  planned: readonly MicroExercise[],
+): MicroExerciseScore | null {
   if (!line.startsWith('{')) return null
   try {
     const s = (JSON.parse(line) as { score?: Partial<MicroExerciseScore> }).score

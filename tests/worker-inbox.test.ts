@@ -12,7 +12,6 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -395,13 +394,15 @@ describe('kovo-steer resolution + delivery', () => {
     mkdirSync(join(dir, 'wt'))
     writeFileSync(inbox, serial(rec('a')) + serial(rec('b')))
     writeFileSync(cursorPathFor(inbox), `${Buffer.byteLength(serial(rec('a')))}\n`)
-    // The ssh shim runs the remote command through a real local `sh`, so its exact stdout is under test.
+    // The ssh stub answers with the exact bytes `cat <cursor>; printf '\000'; cat <inbox>` writes (the cursor file
+    // keeps its own trailing newline).
     const shell: SteerPorts = {
       ...ports(),
-      spawnSync: ((_cmd: string, args: readonly string[]) =>
-        spawnSync('sh', ['-c', String(args.at(-1))], {
-          encoding: 'utf8',
-        })) as unknown as SteerPorts['spawnSync'],
+      spawnSync: ((_cmd: string, args: readonly string[]) => {
+        assert.match(String(args.at(-1)), /; printf '\\000'; cat /)
+        const stdout = `${readFileSync(cursorPathFor(inbox), 'utf8')}\0${readFileSync(inbox, 'utf8')}`
+        return { status: 0, stdout, stderr: '' }
+      }) as unknown as SteerPorts['spawnSync'],
     }
     assert.deepEqual(
       listSteers('s1', inbox, shell).map(r => r.delivery),

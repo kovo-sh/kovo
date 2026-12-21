@@ -281,7 +281,10 @@ describe('WireTap B4/B5 bedrock', () => {
     const typed = { 'content-type': 'application/json' }
     assert.equal(tappedBodyOf('POST', H({ ...typed, 'Content-Length': '0' }), empty).kind, 'none')
     assert.equal(tappedBodyOf('POST', H(typed), empty).kind, 'unavailable')
-    assert.equal(tappedBodyOf('POST', H({ ...typed, 'content-length': 'x' }), empty).kind, 'unavailable')
+    assert.equal(
+      tappedBodyOf('POST', H({ ...typed, 'content-length': 'x' }), empty).kind,
+      'unavailable',
+    )
     assert.equal(tappedBodyOf('POST', H({ 'content-length': '5' }), empty).kind, 'unavailable')
   })
 
