@@ -623,13 +623,14 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
 
   test('anon stored writer: only a broker-attested credential-free sealed write plants content', () => {
     const { e } = browser({})
-    assert.ok(e.frame.kind === 'app_origin_frame')
+    const frame = e.frame
+    assert.ok(frame.kind === 'app_origin_frame')
     const anon = seal(
       [patchNote('owner', 200), { ...patchNote('owner', 200), requestHeaders: plane(null) }],
       sid => sid,
     )
     const custody: Custody = { ...e.sinkCustody, execution: { kind: 'stored', writer: 'anon' } }
-    const gate = (write: CustodyArm) => browserSinkGate(custody, e.frame.frameLoad.fact, write.fact)
+    const gate = (write: CustodyArm) => browserSinkGate(custody, frame.frameLoad.fact, write.fact)
     assert.deepEqual(verdictOf(gate(anon.arms[0]!)), {
       confirmed: false,
       reason: 'causal_boundary_uncontrolled:anon_writer_credentialed',

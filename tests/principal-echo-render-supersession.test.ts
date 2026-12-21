@@ -24,6 +24,7 @@ import {
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
+import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
@@ -194,6 +195,19 @@ const verdictOf = (r: CausalProofFacadeResult): string => {
   return `${r.rejectCode}:${'cause' in u ? `obligation:${u.code}` : u.reason}`
 }
 
+/**
+ * P2-2B-Pre-3k: these pins judge principal-echo custody, so each carries the canonical attested Playwright sink custody
+ * (`low` writer, silent clean twin) of its cited executing frame load's page.
+ */
+function withSinkCustody(req: CausalProofRequest): CausalProofRequest {
+  if (req.family !== 'browser_exec' || req.frame.kind !== 'app_origin_frame') return req
+  const id = req.frame.frameLoad
+  const row = req.ledger.find(x => x.exchangeId === id)
+  assert.ok(row?.origin, `frame load ${id} is not a ledger row`)
+  const path = new URL(row.pathAndQuery ?? '/', row.origin).pathname
+  return { ...req, sinkCustody: browserSinkCustody(row.origin, path) }
+}
+
 const kernel = createKernel()
 for (const CASE of CASES) {
   const corpus = JSON.parse(
@@ -212,7 +226,7 @@ for (const CASE of CASES) {
     })
     for (const pin of corpus.causalSealerPins)
       test(`${pin.side} ${pin.id}`, () => {
-        const r = kernel.evaluateCausalProof(pin.request)
+        const r = kernel.evaluateCausalProof(withSinkCustody(pin.request))
         assert.equal(r.confirmed, pin.expected.confirmed, verdictOf(r))
         if (!pin.expected.confirmed) assert.equal(verdictOf(r), pin.expected.reason)
       })
