@@ -398,10 +398,39 @@ export function addressSurfaceOf(
   return surface.kind === 'decoded' ? surface : null
 }
 
+/** A static sub-view literal (`view`, `edit`, `household`): ASCII letters, then letters / `_` / `-`, zero digits. */
+function isStaticLiteralSegment(seg: string): boolean {
+  if (seg === '') return false
+  for (let i = 0; i < seg.length; i += 1) {
+    const c = seg.charCodeAt(i)
+    const letter = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+    if (!letter && (i === 0 || (c !== 95 && c !== 45))) return false
+  }
+  return true
+}
+
+/**
+ * G5a: `pk`'s ONE path slot is the deepest key of the path: the terminal segment, or one followed only by static
+ * sub-view literals (`/notes/1/edit`, `/people/1/household/edit`); a trailing segment with any digit (`/orgs/1/items/2`
+ * targeting `1`) names a deeper object, so `1` is a parent (`false`). The caller holds the one-occurrence guard.
+ */
+export function isDeepestSmallIntPathSlot(surface: RequestAddressSurface, pk: string): boolean {
+  if (surface.kind !== 'decoded') return false
+  const hits = surface.slots.filter(s => s.exact === pk)
+  if (hits.length !== 1) return false
+  const c = hits[0]!.carrier
+  if (c.plane !== 'path') return false
+  if (c.terminal) return true
+  const trailing = surface.slots.flatMap(s =>
+    s.carrier.plane === 'path' && s.carrier.index > c.index ? [s.exact] : [],
+  )
+  return trailing.length > 0 && trailing.every(isStaticLiteralSegment)
+}
+
 /**
  * A small integer key's ONE request-target slot (read and write stages alike): exactly one decoded path / query slot
- * spelled the key, a terminal path segment or a query value, and no other whole-token occurrence anywhere in the
- * request (`null`: unbound; `/orgs/1/items/1` names two objects).
+ * spelled the key, the deepest key of the path (`isDeepestSmallIntPathSlot`) or a query value, and no other whole-token
+ * occurrence anywhere in the request (`null`: unbound; `/orgs/1/items/1` names two objects).
  */
 export function smallIntAddressSlot(
   p: FactEvidenceProjection,
@@ -414,7 +443,6 @@ export function smallIntAddressSlot(
   const occurrences = [...surface.rawPlanes, ...surface.incidental].filter(v => carriesToken(v, pk))
   const [hit] = hits
   if (hits.length !== 1 || occurrences.length !== 1) return null
-  const leaf =
-    hit!.carrier.plane === 'query' || (hit!.carrier.plane === 'path' && hit!.carrier.terminal)
+  const leaf = hit!.carrier.plane === 'query' || isDeepestSmallIntPathSlot(surface, pk)
   return leaf ? Object.freeze({ kind: 'target' }) : null
 }

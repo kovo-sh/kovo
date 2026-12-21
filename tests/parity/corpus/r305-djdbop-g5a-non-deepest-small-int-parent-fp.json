@@ -1,0 +1,128 @@
+{
+  "id": "r305-djdbop-g5a-non-deepest-small-int-parent-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-g5a-subview-slot-trap",
+  "description": "DJ-DB-OWNERSHIP-PLANE G5a rejecting twin: the member reads /orgs/1/items/2 and the canary-bearing row is org 1. The small integer 1 rides a non-deepest path segment (the numeric item segment 2 follows it), so it is a parent of the addressed object, not the read's target; only a key followed by static sub-view literals (/notes/1/edit) binds its slot. The served read never confirms (db_row_diff_small_int_slot_unbound).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-ownership.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Small integer parent of a deeper numeric segment is no bound read target",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the disclosed row is not provably the object the request addressed."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/1/items/2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/1/items/2",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/orgs/1/items/2",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":2,\"org\":{\"id\":1,\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"},\"title\":\"status board\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/orgs/3/items/2",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":2,\"org\":{\"id\":3},\"title\":\"peer board\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read org 1's planted canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/orgs/1/items/2"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the small key is a parent of a deeper numeric segment\" }"
+  },
+  "source": "independent_review"
+}

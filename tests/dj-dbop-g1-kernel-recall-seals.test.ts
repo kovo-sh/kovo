@@ -325,8 +325,8 @@ describe('G1 fix 4: a small-integer write credits only its own mutation canary o
       assert.equal(reasonOf(settle(smallWrite(o))), 'db_row_diff_unattributed_change')
   })
 
-  test('clean twin: the small key rides two slots or a non-terminal segment', () => {
-    for (const path of ['/v1/orgs/1/widgets/1', '/v1/widgets/1/preview', '/v1/widgets/1?page=1']) {
+  test('clean twin: the small key rides two slots or a non-deepest segment', () => {
+    for (const path of ['/v1/orgs/1/widgets/1', '/v1/widgets/1/rev/2', '/v1/widgets/1?page=1']) {
       const probe = wire(ACTOR, 'PATCH', path, 200, undefined, { title: MUT })
       assert.equal(
         reasonOf(settle(smallWrite({ probe }))),

@@ -61,10 +61,10 @@ describe('CE-3: a small-integer key binds through ONE decoded request-target slo
     assert.equal(reasonOf(r), 'causal_prior_grant_unproven:actor_reads_row')
   })
 
-  test('clean twin: the key rides two slots, a non-terminal segment, or a second whole token', () => {
+  test('clean twin: the key rides two slots, a non-deepest segment, or a second whole token', () => {
     const code = 'db_row_diff_small_int_slot_unbound'
     assert.equal(reasonOf(settle(widget('/v1/orgs/1/widgets/1'))), code)
-    assert.equal(reasonOf(settle(widget('/v1/widgets/1/preview'))), code)
+    assert.equal(reasonOf(settle(widget('/v1/widgets/1/rev/2'))), code)
     assert.equal(reasonOf(settle(widget('/v1/widgets/1?page=1'))), code)
   })
 
