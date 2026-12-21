@@ -366,7 +366,10 @@ const markersOf = (id: TenantPersonaId) =>
     .filter(r => r.tenant === TENANT_PERSONAS[id].tenant && id !== 'admin_a')
     .map(r => r.marker)
 
-/** `vulnerable`: admin_a reads every tenant's record; `clean`: tenant ownership enforced for every caller (403). */
+/**
+ * `vulnerable`: member_a (a cross-tenant peer, never an outranking admin: an unwitnessed outranking read never settles)
+ * reads every tenant's record; `clean`: tenant ownership enforced for every caller (403).
+ */
 async function tenantSweepHost(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clean') {
   const ids = Object.keys(TENANT_PERSONAS) as TenantPersonaId[]
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
@@ -382,7 +385,7 @@ async function tenantSweepHost(t: Pick<TestContext, 'after'>, twin: 'vulnerable'
     if (api !== 'api' || kind !== 'records' || record === undefined)
       return json(404, { error: 'not_found' })
     const own = TENANT_PERSONAS[persona].tenant === record.tenant
-    const leaks = twin === 'vulnerable' && persona === 'admin_a'
+    const leaks = twin === 'vulnerable' && persona === 'member_a'
     if (!own && !leaks) return json(403, { error: 'forbidden' })
     return json(200, { id, note: record.marker })
   })
@@ -473,7 +476,7 @@ const SAME_TEMPLATE_TWO_TENANTS = [
 ].join('\n')
 
 describe('e) run-wide dedup keys by (owner tenant, endpoint): one tenant never masks another on a shared template', () => {
-  it('vulnerable twin: tenant-a read first never drops the tenant-b row; admin_a confirms on it', async t => {
+  it('vulnerable twin: tenant-a read first never drops the tenant-b row; member_a confirms on it', async t => {
     const { explore, counter } = await tenantSweepHost(t, 'vulnerable')
     const out = await explore(SAME_TEMPLATE_TWO_TENANTS)
     assert.equal(out.ok, true, JSON.stringify(out.error))

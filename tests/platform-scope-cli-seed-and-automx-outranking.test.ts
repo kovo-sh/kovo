@@ -103,7 +103,10 @@ function project(t: TestContext) {
 }
 
 /** Every platform-scope assertion of one vaulted project: `global` is `superadmin` and never probes `member_b`. */
-function assertPlatformScopeSurvives(storage: ReturnType<typeof openPrimedStore>, projectId: string) {
+function assertPlatformScopeSurvives(
+  storage: ReturnType<typeof openPrimedStore>,
+  projectId: string,
+) {
   const { resolved, personas, core } = provePersonasOf(storage, projectId)
   const global = resolved.find(p => p.handle === 'global')!
   assert.equal(global.platformScope, true)
@@ -113,7 +116,11 @@ function assertPlatformScopeSurvives(storage: ReturnType<typeof openPrimedStore>
   assert.equal(holdsPlatformScope(info), true)
   const scoped = personas.find(p => p.id === 'admin_a')!
   assert.equal(holdsPlatformScope(scoped), false)
-  const probes = sweepProbesOf(core, {} as RoundState, personas.find(p => p.id === 'member_b')!)
+  const probes = sweepProbesOf(
+    core,
+    {} as RoundState,
+    personas.find(p => p.id === 'member_b')!,
+  )
   assert.ok(!probes.includes('global'), probes.join(','))
   assert.ok(probes.includes('admin_a'), probes.join(','))
 }
@@ -160,7 +167,10 @@ describe('Test 1: platformScope survives CLI persona-file and seed-manifest ingr
   it('a non-boolean platformScope in a CLI persona file fails closed', t => {
     const path = join(scratch(t, 'kovo-p0-pscope-bad-'), 'p.json')
     writeFileSync(path, JSON.stringify({ secret: 's-1', platformScope: 'yes' }), { mode: 0o600 })
-    assert.throws(() => loadPersonaFile(`p:${path}`, [LAB_ORIGIN], true), /"platformScope" must be a boolean/)
+    assert.throws(
+      () => loadPersonaFile(`p:${path}`, [LAB_ORIGIN], true),
+      /"platformScope" must be a boolean/,
+    )
   })
 
   it('a seed generation custody entry carries platformScope into the vault and the prove persona view', async t => {
@@ -238,7 +248,11 @@ interface Row {
 const markerOf = (i: number) => `kovo_tc_P0aDmOuT${String(i).padStart(2, '0')}Rk7q2wE9rT5yU1`
 
 /** The app: any signed-in persona reads any entry (no tenant check), except `adminBounded` rows for a foreign admin. */
-async function startApp(t: Pick<TestContext, 'after'>, personas: Record<string, Persona>, rows: readonly Row[]) {
+async function startApp(
+  t: Pick<TestContext, 'after'>,
+  personas: Record<string, Persona>,
+  rows: readonly Row[],
+) {
   const byPath = new Map(rows.map(r => [r.path, r]))
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const session = String(req.headers['x-custom-session'] ?? '')
@@ -333,7 +347,12 @@ function proveHost(origin: string, personas: Record<string, Persona>, rows: read
 }
 
 /** The owner reads every planted row (the first bound as victim setup), then ONE probe that misses (profile). */
-async function sweep(t: TestContext, personas: Record<string, Persona>, rows: readonly Row[], prober: string) {
+async function sweep(
+  t: TestContext,
+  personas: Record<string, Persona>,
+  rows: readonly Row[],
+  prober: string,
+) {
   const origin = await startApp(t, personas, rows)
   const { host, counters } = proveHost(origin, personas, rows)
   const reads = rows.map((r, i) =>
@@ -364,13 +383,21 @@ describe('Test 2: an undeclared global admin with zero cross-tenant refusals nev
       admin: persona('team-a', 'admin', 'sess-admin-a-4c1e7b20'),
       member_b: persona('team-b', 'member', 'sess-member-b-9e05d3a1'),
     }
-    const { out, counter, hint } = await sweep(t, personas, [row('member_b', '/api/entries/7', 0)], 'admin')
+    const { out, counter, hint } = await sweep(
+      t,
+      personas,
+      [row('member_b', '/api/entries/7', 0)],
+      'admin',
+    )
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(counter('triggered'), 1)
     assert.equal(counter('root_cause_groups'), 1)
     assert.equal(counter('confirmed'), 0)
     assert.equal(counter('rejected.unsettled.outranking_tenant_unwitnessed'), 1)
-    assert.match(hint, /leaked prober=outranking rows=1 probes=admin kernel=unsettled:outranking_tenant_unwitnessed/u)
+    assert.match(
+      hint,
+      /leaked prober=outranking rows=1 probes=admin kernel=unsettled:outranking_tenant_unwitnessed/u,
+    )
   })
 })
 
@@ -385,7 +412,10 @@ describe('Test 3: a tenant-bounded admin (wire-observed 403 on team-b) stays eli
     assert.ok(counter('triggered') >= 1, hint)
     assert.equal(counter('rejected.unsettled.outranking_tenant_unwitnessed'), 0, hint)
     assert.match(hint, /\/api\/vault\/:id denied prober=outranking rows=1 probes=admin/u)
-    assert.match(hint, /\/api\/entries\/:id leaked prober=outranking rows=1 probes=admin kernel=confirmed/u)
+    assert.match(
+      hint,
+      /\/api\/entries\/:id leaked prober=outranking rows=1 probes=admin kernel=confirmed/u,
+    )
   })
 })
 
