@@ -123,7 +123,8 @@ export const WAIT_FOR_WORKERS_PI_TOOL: Tool = {
     'live facts of every running worker. openLeadCount counts every board lead no verify worker covers now; ' +
     'openLeads lists only the uncovered leads opened or changed since your previous call. idleSurface (null while ' +
     'every slot is busy) names the untouched surface: idleWorkerSlots, remainingWallSec, tier0Open, ' +
-    'unprobedRouteFamilies, unprobedRoutes, notFoundOnlyRoutes and thrashRoutes. ' +
+    'unprobedWriteRoutes (unprobed METHOD /template writes, live-2xx collection siblings first), noWriteSiblingOps ' +
+    '(live-2xx GET collections with no write sibling sent), unprobedRouteFamilies, unprobedRoutes, notFoundOnlyRoutes and thrashRoutes. ' +
     'waitSec requests an earlier heartbeat.',
   parameters: {
     type: 'object',

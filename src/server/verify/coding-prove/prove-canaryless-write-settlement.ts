@@ -93,13 +93,8 @@ export async function settleCanarylessCausalWrite(
       e.actorPersona !== probe.actorPersona &&
       !isBodilessReadMethod(e.method.toUpperCase()),
   )
-  const unarmed = (reason: string): CanarylessWriteSettlement => {
-    core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
-    const hint = `Host custody could not arm the canary-less causal write: ${reason}.`
-    const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
-    const facts = causalTransitionGapOf(state.exchanges, probe, reason)
-    return { kind: 'settled', result: withRejectFacts(rejected, facts) }
-  }
+  const unarmed = (reason: string): CanarylessWriteSettlement =>
+    unarmedSettlement(core, state, probe, pathTemplate, reason)
   // PULSE4: an unbound `mutationCanary` is the canary-write lane's own claim (its binding gap is the actionable fault),
   // and so is an owner `victimCanary` whose setup the app refused (non-2xx: the legacy `setup_rejected_non2xx`); an
   // owner `victimCanary` minted into a served HTTP `victimSetup` alone is still a canary-less causal claim on it.
@@ -112,20 +107,7 @@ export async function settleCanarylessCausalWrite(
   const unusedDeleteMint = mode === 'delete' && mutationMints.length > 0 && !probeCarriedMint
   // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
   // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
-  const dbRowDiff = async (): Promise<CanarylessWriteSettlement | null> => {
-    const arming = await armDbRowDiffRequest(core, state, probe)
-    if (arming.kind === 'not_applicable') return null
-    if (arming.kind === 'unarmed') return unarmed(arming.reason)
-    const dbRowDiff = buildDbRowDiffBracket(state, arming.bracket)
-    if (dbRowDiff === null) return unarmed('db_bracket_incomplete')
-    return relayDbRowDiff(
-      core,
-      { ...arming.request, dbRowDiff },
-      arming.exchangeIds,
-      pathTemplate,
-      mode,
-    )
-  }
+  const dbRowDiff = () => settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
   if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
   if (unusedDeleteMint && setups.length > 0) return (await dbRowDiff()) ?? NOT_APPLICABLE
   if (setups.length > 1) return unarmed('victim_setup_ambiguous')
@@ -220,6 +202,57 @@ export async function settleCanarylessCausalWrite(
     }
   }
 }
+
+/** A host producer miss: `causal_write_unarmed` naming the missing arm (with the round's causal transition gap facts). */
+function unarmedSettlement(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  pathTemplate: string | undefined,
+  reason: string,
+): CanarylessWriteSettlement {
+  core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
+  const hint = `Host custody could not arm the canary-less causal write: ${reason}.`
+  const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
+  const facts = causalTransitionGapOf(state.exchanges, probe, reason)
+  return { kind: 'settled', result: withRejectFacts(rejected, facts) }
+}
+
+/**
+ * DJ-DBDIFF: settles `probe` on the kernel's DB row-diff plane when the host bracketed it with lab DB row snapshots
+ * (`null`: no bracket, so the caller's own exit stands; a bracket the host cannot complete is `causal_write_unarmed`).
+ * PULSE9: the legacy tenancy settlement also calls this after the HTTP canary kernel refuses an empty or
+ * command-envelope write response (`isCommandEnvelopeWriteMiss`): the DB row, not the response body, witnesses it.
+ */
+export async function settleBracketedDbRowDiff(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  pathTemplate: string | undefined,
+  mode: CanarylessWriteMode,
+): Promise<CanarylessWriteSettlement | null> {
+  const arming = await armDbRowDiffRequest(core, state, probe)
+  if (arming.kind === 'not_applicable') return null
+  if (arming.kind === 'unarmed')
+    return unarmedSettlement(core, state, probe, pathTemplate, arming.reason)
+  const dbRowDiff = buildDbRowDiffBracket(state, arming.bracket)
+  if (dbRowDiff === null)
+    return unarmedSettlement(core, state, probe, pathTemplate, 'db_bracket_incomplete')
+  return relayDbRowDiff(
+    core,
+    { ...arming.request, dbRowDiff },
+    arming.exchangeIds,
+    pathTemplate,
+    mode,
+  )
+}
+
+/**
+ * The legacy HTTP canary kernel's write-response misses a bracketed DB row diff still settles: an empty / non-2xx-data
+ * probe body or one whose payload omits the baseline object (a `{ ok: true }` command envelope answering a PUT / POST).
+ */
+export const isCommandEnvelopeWriteMiss = (rejectedBy: string | null | undefined): boolean =>
+  rejectedBy === 'probe_not_ok_or_empty_data' || rejectedBy === 'canary_absent_from_probe_data'
 
 /** The kernel's DB row-diff verdict on a sealed bracket, relayed (a miss verbatim; a confirm with its cited arms). */
 function relayDbRowDiff(

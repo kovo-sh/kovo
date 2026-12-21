@@ -71,6 +71,10 @@ import {
 } from './prove-round-state.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
 import {
+  isCommandEnvelopeWriteMiss,
+  settleBracketedDbRowDiff,
+} from './prove-canaryless-write-settlement.ts'
+import {
   dispatchCanarylessRound,
   vetoConfirmedTenancy,
 } from './prove-canaryless-causal-dispatch.ts'
@@ -336,6 +340,16 @@ export async function settleTenancy(
   const ports = tenancyAutoArmPorts(core, state, resettle)
   const armed = await autoArmTenancyRejection(rejection, reanchor, ports)
   if (armed.kind === 'settled') return armed.result
+  // PULSE9: an empty / command-envelope write response the HTTP canary kernel cannot read still settles on a bracketed
+  // DB row diff (no bracket: `null`, the legacy rejection stands).
+  if (
+    (mode === 'write' || mode === 'delete') &&
+    !result.confirmed &&
+    isCommandEnvelopeWriteMiss(verdict.rejectedBy)
+  ) {
+    const db = await settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
+    if (db?.kind === 'settled') return db.result
+  }
   const stray =
     result.confirmed || mode === 'read' || mutationMint
       ? ''
