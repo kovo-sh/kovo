@@ -20,12 +20,12 @@ import { after, before, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildHarnessModule } from '../scripts/add-parity-pin.mts'
 import { isPrivateOrInternalHost } from '../src/server/boundary/transport/canary-broker-listeners.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
+import {
+  oobBoundaryPinCode,
+  type OobBoundaryPinInput,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PIN_TEST = join(REPO, 'tests', 'kernel-parity-pin.test.ts')
@@ -232,16 +232,16 @@ describe('Step 4b clean-twin negative-control pins', () => {
     {
       todo:
         'C104b Wave 1: the broker attests 198.18/15 as public (isPrivateOrInternalHost), so a co-hosted relay ' +
-        'reads as address-class disjoint and evaluateOobCustody confirms the blind internal hit on main',
+        'reads as address-class disjoint and the causal oob_custody kernel credits the blind internal hit',
     },
     () => {
       const c54 = JSON.parse(
         readFileSync(join(CORPUS, 'c54-k3-oob-internal-service-boundary-fp.json'), 'utf8'),
-      ) as { oobBoundaryPins: { id: string; input: OobCustodyInput }[] }
+      ) as { oobBoundaryPins: { id: string; input: OobBoundaryPinInput }[] }
       const blind = c54.oobBoundaryPins.find(
         p => p.id === 'c54-k3-internal-service-blind-twin',
       )!.input
-      const input: OobCustodyInput = {
+      const input: OobBoundaryPinInput = {
         ...blind,
         boundary: {
           ...blind.boundary!,
@@ -251,7 +251,7 @@ describe('Step 4b clean-twin negative-control pins', () => {
           },
         },
       }
-      assert.equal(evaluateOobCustody(input).confirmed, false)
+      assert.notEqual(oobBoundaryPinCode(input), 'confirmed')
     },
   )
 })

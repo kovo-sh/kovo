@@ -52,6 +52,7 @@ import {
 } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 
 type TargetMode = 'vulnerable' | 'delayed' | 'prefetch' | 'clean' | 'blind'
 
@@ -77,7 +78,23 @@ let broker: CanaryBroker
 let target: Server
 let targetOrigin = ''
 let mode: TargetMode = 'vulnerable'
+/** The run the target's egress preamble binds (set by `proveOob`). */
+let liveRunId = ''
 const hooks = new Map<string, string>()
+/**
+ * The target's own outbound egress, attested the way the lab egress relay stamps it: the host-HMAC preamble bound to
+ * the live run (`peerAttestation: attested`), so a real external callback is never a host self-hit.
+ */
+function targetEgressHeaders(runId: string): Record<string, string> {
+  const [name = '', value = ''] = labEgressPreambleHeaderLine({
+    runId,
+    containerId: 'c-target',
+    connId: 'k1',
+  })
+    .trim()
+    .split(': ')
+  return { [name]: value }
+}
 
 before(async () => {
   broker = new CanaryBroker()
@@ -104,7 +121,8 @@ before(async () => {
           const base = broker.listenerInfo().effectiveBaseUrl
           assert.ok(base)
           setTimeout(() => {
-            void fetch(`${base}/c/${inertToken}`, { signal: AbortSignal.timeout(2_000) }).then(
+            const headers = targetEgressHeaders(liveRunId)
+            void fetch(`${base}/c/${inertToken}`, { headers, signal: AbortSignal.timeout(2_000) }).then(
               hit => {
                 assert.equal(hit.status, 200)
               },
@@ -115,7 +133,8 @@ before(async () => {
         if (mode !== 'clean' && /^https?:\/\//.test(url) && !url.includes('/...?x=')) {
           if (mode === 'delayed' || mode === 'prefetch')
             await new Promise(resolve => setTimeout(resolve, 60))
-          fetched = await (await fetch(url, { signal: AbortSignal.timeout(2_000) })).text()
+          const headers = targetEgressHeaders(liveRunId)
+          fetched = await (await fetch(url, { headers, signal: AbortSignal.timeout(2_000) })).text()
         }
         res.writeHead(url.includes('://') ? 200 : 403, { 'content-type': 'application/json' })
         res.end(
@@ -213,6 +232,7 @@ async function proveOob(
   probeClockOffsetMs = 0,
 ) {
   mode = targetMode
+  liveRunId = runId
   const factLog = createProveHostFactLog()
   const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId, probeClockOffsetMs))
   const host = createCodingProveHost({

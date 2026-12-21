@@ -16,6 +16,7 @@ import {
   type OobCustodyInput,
 } from '../src/server/kernel/oracles/oob-custody.ts'
 import { evaluateTerminalOracle } from '../src/server/terminal-oracle-registry.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -65,9 +66,7 @@ describe('oob_custody Tier A address-class gate: public-webhook decoy corpus pin
 
   for (const p of corpus.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
-      assert.equal(v.boundaryTier, v.confirmed ? 'response_secret_readback' : null)
+      assertOobBoundaryPinCausal(p)
     })
   }
 

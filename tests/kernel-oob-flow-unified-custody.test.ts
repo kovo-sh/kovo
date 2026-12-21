@@ -14,6 +14,7 @@ import {
   type OobCustodyInput,
 } from '../src/server/kernel/oracles/oob-custody.ts'
 import { custodyWitness } from '../src/server/kernel/support/custody-token.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c84-w3-custody-oob-flow-fp'
@@ -100,11 +101,8 @@ describe('oob custody on the unified k2 custody leaves (@kernel)', () => {
   })
 
   for (const p of corpus.oobBoundaryPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      assert.deepEqual(evaluateOobCustody(structuredClone(p.input)), v, `${p.id}: deterministic`)
+    it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+      assertOobBoundaryPinCausal(p)
     })
   }
 })
@@ -142,10 +140,8 @@ describe('oob custody unified matcher: R3-05 review pin (@kernel)', () => {
   })
 
   for (const p of review.oobBoundaryPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
+    it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+      assertOobBoundaryPinCausal(p)
     })
   }
 })

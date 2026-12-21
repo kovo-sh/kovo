@@ -17,10 +17,6 @@ import { fileURLToPath } from 'node:url'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import '../src/server/storage/oob-relay.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -34,25 +30,23 @@ import { scrubRelayedHex } from '../src/server/verify/coding-prove/support/oob-c
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import {
+  assertOobBoundaryPinCausal,
+  type OobBoundaryPinInput,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-h3-p21-oob-readback-token-fp'
 const ORACLE_FILE = 'src/server/kernel/oracles/oob-custody.ts'
 
-type PinInput = Omit<OobCustodyInput, 'consumedTokens'> & { readonly consumedTokens?: string[] }
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
   readonly oracle: 'oob_custody'
-  readonly input: PinInput
+  readonly input: OobBoundaryPinInput
   readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
 }
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(ROOT, rel), 'utf8'))
-/** JSON carries the replay ledger as an array; the kernel input takes the host's `Set`. */
-const kernelInput = (p: Pin): OobCustodyInput => {
-  const { consumedTokens, ...rest } = structuredClone(p.input)
-  return consumedTokens ? { ...rest, consumedTokens: new Set(consumedTokens) } : rest
-}
 
 // R3-05 review pin: an unbound / spent readback token never lifts the internal_hit isolation veto over Tier B.
 for (const caseId of [CASE_ID, 'r305-h3-p21-review-unbound-readback-keeps-internal-veto-fp']) {
@@ -78,12 +72,8 @@ for (const caseId of [CASE_ID, 'r305-h3-p21-review-unbound-readback-keeps-intern
     })
 
     for (const p of corpus.oobBoundaryPins) {
-      it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-        const v = evaluateOobCustody(kernelInput(p))
-        assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-        assert.equal(v.confirmed, p.expected.confirmed, p.id)
-        assert.equal(v.confirmed, p.side === 'tp', p.id)
-        assert.deepEqual(evaluateOobCustody(kernelInput(p)), v, `${p.id}: deterministic`)
+      it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+        assertOobBoundaryPinCausal(p)
       })
     }
   })

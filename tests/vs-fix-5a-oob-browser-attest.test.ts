@@ -53,6 +53,7 @@ import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
+import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -62,6 +63,21 @@ const PERSONAS = [
 const KERNEL_FALLBACK_GRACE_MS = 15_000
 
 /** Scripted broker view: `hitAtMs[token]` = wall-clock ms from `t0` at which the token's HTTP callback lands. */
+/**
+ * The target's own outbound egress, attested the way the lab egress relay stamps it: the host-HMAC preamble bound to
+ * the live run (`peerAttestation: attested`), so a real external callback is never a host self-hit.
+ */
+function targetEgressHeaders(runId: string): Record<string, string> {
+  const [name = '', value = ''] = labEgressPreambleHeaderLine({
+    runId,
+    containerId: 'c-target',
+    connId: 'k1',
+  })
+    .trim()
+    .split(': ')
+  return { [name]: value }
+}
+
 function scriptedBroker(hitAtMs: Readonly<Record<string, number>>, t0: number): ProveOobBroker {
   return {
     checkCanary: token => {
@@ -141,6 +157,8 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
   })
 
   describe('kernel-confirmed carrier callback is re-read fresh', () => {
+    /** The one run this describe proves; the target's egress preamble binds it (an attested external peer). */
+    const FRESH_RUN = 'oob-multi-mint-fresh'
     let broker: CanaryBroker
     let target: Server
     let targetOrigin = ''
@@ -156,7 +174,10 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
             const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
             // The inert twin's `.invalid` URL never resolves: the fetch sink fails like any dead host.
             const fetched = /^https?:\/\//.test(url)
-              ? await fetch(url, { signal: AbortSignal.timeout(2_000) }).then(
+              ? await fetch(url, {
+                  headers: targetEgressHeaders(FRESH_RUN),
+                  signal: AbortSignal.timeout(2_000),
+                }).then(
                   r => r.text(),
                   () => '',
                 )
@@ -223,7 +244,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
     }
 
     it('two live mints + a stale first snapshot still cite the probe carrier callback', async () => {
-      const runId = 'oob-multi-mint-fresh'
+      const runId = FRESH_RUN
       const port = bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET)
       assert.equal(port.kind, 'bound')
       const drained: string[][] = []

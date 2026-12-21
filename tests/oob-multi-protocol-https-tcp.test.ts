@@ -46,6 +46,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-oob-multi-protocol-tcp-public-fp'
@@ -124,10 +125,8 @@ describe('FEAT-MULTI-PROTOCOL-OOB corpus pins (@kernel)', () => {
   })
 
   for (const p of corpus.oobBoundaryPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
+    it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+      assertOobBoundaryPinCausal(p)
     })
   }
 
@@ -168,11 +167,8 @@ describe('R3-05 independent review TCP-IMDS boundary bypass pins (@kernel)', () 
   })
 
   for (const p of reviewCorpus.oobBoundaryPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      assert.equal(v.boundaryTier, p.expected.confirmed ? 'internal_imds_boundary' : null, p.id)
+    it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+      assertOobBoundaryPinCausal(p)
     })
   }
 })

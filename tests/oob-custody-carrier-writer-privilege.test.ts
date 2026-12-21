@@ -35,6 +35,7 @@ import {
   sealOobCustodyMacCustody,
 } from '../src/server/verify/replay/kis-oob-custody-capsule.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r3-05-oob-custody-admin-by-design-webhook-fp'
@@ -76,9 +77,7 @@ describe('oob_custody carrier-writer privilege gate corpus pins (@kernel)', () =
 
   for (const p of corpus.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
-      assert.equal(v.boundaryTier, v.confirmed ? 'internal_service_boundary' : null)
+      assertOobBoundaryPinCausal(p)
     })
   }
 

@@ -29,6 +29,7 @@ import {
   type KisStoreLike,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 
 const ORIGIN = 'https://app.product.example'
@@ -201,7 +202,7 @@ test('E9: every corpus oob_custody pin round-trips through the live KIS tap to a
   assert.ok(PINS.some(p => p.expected.confirmed) && PINS.some(p => !p.expected.confirmed))
   for (const p of PINS) {
     const { v, parsed } = assertKeySafeReplay(structuredClone(p.input), p.id)
-    assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, p.id)
+    assertOobBoundaryPinCausal(p)
     const signed = parsed.oobCustody!.macCustody.verdicts.filter(x => x.kind === 'signed')
     assert.ok(
       signed.some(x => x.token === p.input.probe.token),

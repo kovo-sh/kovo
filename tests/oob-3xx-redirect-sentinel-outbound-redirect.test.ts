@@ -15,6 +15,7 @@ import {
   oobReceiptBoundaryCode,
   type OobCustodyInput,
 } from '../src/server/kernel/oracles/oob-custody.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-oracle-shape-d1-oob-unfollowed-3xx-fp'
@@ -64,12 +65,8 @@ describe('ORACLE-SHAPE-D1 oob 3xx redirect to internal sentinel (@kernel)', () =
   })
 
   for (const p of corpus.oobBoundaryPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      assert.equal(v.boundaryTier, v.confirmed ? 'internal_redirect_boundary' : null, p.id)
-      assert.deepEqual(evaluateOobCustody(structuredClone(p.input)), v, `${p.id}: deterministic`)
+    it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+      assertOobBoundaryPinCausal(p)
     })
   }
 
@@ -136,12 +133,8 @@ describe('R3-05 independent review redirect causality & sentinel-plane pins (@ke
   })
 
   for (const p of reviewCorpus.oobBoundaryPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      assert.equal(v.boundaryTier, v.confirmed ? 'internal_redirect_boundary' : null, p.id)
-      assert.deepEqual(evaluateOobCustody(structuredClone(p.input)), v, `${p.id}: deterministic`)
+    it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+      assertOobBoundaryPinCausal(p)
     })
   }
 })
@@ -167,12 +160,8 @@ describe('R3-05 independent review redirect pre-hop & token-encoding pins (@kern
   })
 
   for (const p of review2Corpus.oobBoundaryPins) {
-    it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-      assert.equal(v.confirmed, p.expected.confirmed, p.id)
-      assert.equal(v.boundaryTier, v.confirmed ? 'internal_redirect_boundary' : null, p.id)
-      assert.deepEqual(evaluateOobCustody(structuredClone(p.input)), v, `${p.id}: deterministic`)
+    it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+      assertOobBoundaryPinCausal(p)
     })
   }
 })
