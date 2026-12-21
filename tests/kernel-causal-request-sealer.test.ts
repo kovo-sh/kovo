@@ -221,7 +221,10 @@ const browserExec = (frameBy = 'owner') =>
       runtimeOrigin: ORIGIN,
       cleanTwin: { kind: 'silent', frameLoad: CLEAN_TWIN },
     },
-    sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', { frameLoad: id(6), twinLoad: CLEAN_TWIN }),
+    sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1', {
+      frameLoad: id(6),
+      twinLoad: CLEAN_TWIN,
+    }),
     premises: [],
   }) satisfies CausalProofRequest
 const intraBoundary = {

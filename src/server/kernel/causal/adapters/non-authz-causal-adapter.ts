@@ -404,7 +404,9 @@ export function adaptBrowserExec<D extends BoundaryDimension>(
   const exec = executionGate(p, probe, load, e.nonce)
   if (!('twin' in exec)) return exec
   const write = { fact: probe.fact, carries: (t: string) => requestCarries(p, probe, t) }
-  return browserSinkGate(e.sinkCustody, { frameLoad: load.fact, twinLoad: exec.twin.fact, write }) ?? r
+  return (
+    browserSinkGate(e.sinkCustody, { frameLoad: load.fact, twinLoad: exec.twin.fact, write }) ?? r
+  )
 }
 
 // ---- oob_custody ----

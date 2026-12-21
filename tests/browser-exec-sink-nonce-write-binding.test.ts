@@ -159,10 +159,10 @@ describe('browser_exec: the witnessed sink nonce must be the one the sealed prob
     )
     // c60-79499b0bb3: the evaluator discharges the inert delta; the sink gate's write binding is what vetoes.
     assert.ok(!r.ok && 'reason' in r.unsat)
-    assert.deepEqual([r.rejectCode, r.unsat.reason], [
-      'causal_effect_unwitnessed',
-      'stored_write_lacks_sink_nonce',
-    ])
+    assert.deepEqual(
+      [r.rejectCode, r.unsat.reason],
+      ['causal_effect_unwitnessed', 'stored_write_lacks_sink_nonce'],
+    )
   })
 })
 
@@ -177,7 +177,9 @@ describe('browser_exec: the Playwright twin / probe navigations are the visits o
     twin: { ...c.twin, frameLoad },
   })
   /** Each route's world (the probe write's stored value) and its custody patch over the bound `world()` custody. */
-  const ROUTES: Readonly<Record<string, { readonly written: string; readonly custody: (c: Custody) => Custody }>> = {
+  const ROUTES: Readonly<
+    Record<string, { readonly written: string; readonly custody: (c: Custody) => Custody }>
+  > = {
     tp_bound: { written: SINK_NONCE, custody: c => c },
     fp_sink_nonce_unbound: { written: OTHER_MINT, custody: c => c },
     // The silent twin navigation loaded the executing frame (`ex-7`), not the cited clean-twin arm (`ex-3`).
@@ -229,7 +231,10 @@ describe('browser_exec: the Playwright twin / probe navigations are the visits o
     assert.equal(e.nonce.cleanTwin.frameLoad, 'ex-3')
     assert.ok(e.frame.kind === 'app_origin_frame')
     assert.equal(e.frame.frameLoad.fact.exchangeId, 'ex-7')
-    assert.deepEqual([e.sinkCustody.probe.frameLoad, e.sinkCustody.twin.frameLoad], ['ex-7', 'ex-3'])
+    assert.deepEqual(
+      [e.sinkCustody.probe.frameLoad, e.sinkCustody.twin.frameLoad],
+      ['ex-7', 'ex-3'],
+    )
   })
 
   for (const pin of corpus.sealedControlPins) {

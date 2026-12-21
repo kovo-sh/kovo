@@ -212,7 +212,10 @@ function armGate(c: BrowserSinkCustody, write: SealedSinkWrite | null): BrowserP
  * (and, stored, the sealed write). `null` only when every legacy witness-model guard holds; the evaluator discharge still
  * decides.
  */
-export function browserSinkGate(c: BrowserSinkCustody, arms: SealedSinkArms): BrowserParityFail | null {
+export function browserSinkGate(
+  c: BrowserSinkCustody,
+  arms: SealedSinkArms,
+): BrowserParityFail | null {
   const { frameLoad, twinLoad, write } = arms
   if (typeof c !== 'object' || c === null || typeof c.mint !== 'object' || c.mint === null)
     return unwitnessed('sink_custody_malformed')
