@@ -31,10 +31,7 @@ import {
 } from '../../src/server/verify/replay/kis-oob-custody-capsule.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import { legacyBrowserPinRequest } from '../../tests/helpers/browser-exec-legacy-pin.ts'
-import {
-  type OobBoundaryPinInput,
-  oobBoundaryPinCausalRequest,
-} from '../../tests/helpers/oob-boundary-causal-replay.ts'
+import { oobBoundaryPinCausalRequest } from '../../tests/helpers/oob-boundary-causal-replay.ts'
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -76,7 +73,7 @@ function causalRequestOf(family: LegacyV1Family, v: Rec): KisCausalProofInput | 
   }
   if (!isKisOobCustodyCapsule(v.oobCustody)) return null
   const input = hydrateOobCustodyMacCustody(v.oobCustody)
-  return oobBoundaryPinCausalRequest(input as unknown as OobBoundaryPinInput)
+  return oobBoundaryPinCausalRequest(input)
 }
 
 function recordedVerdictOf(v: Rec): KisKernelResult | null {
@@ -84,7 +81,12 @@ function recordedVerdictOf(v: Rec): KisKernelResult | null {
   if (!isRec(r) || typeof r.confirmed !== 'boolean' || typeof r.reason !== 'string') return null
   const optStr = (x: unknown): x is string | null => x === null || typeof x === 'string'
   if (!optStr(r.reasonCode) || !optStr(r.rejectedBy)) return null
-  return { confirmed: r.confirmed, reasonCode: r.reasonCode, rejectedBy: r.rejectedBy, reason: r.reason }
+  return {
+    confirmed: r.confirmed,
+    reasonCode: r.reasonCode,
+    rejectedBy: r.rejectedBy,
+    reason: r.reason,
+  }
 }
 
 function personasOf(v: Rec): KisPersona[] | null {

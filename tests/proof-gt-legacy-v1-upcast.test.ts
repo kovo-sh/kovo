@@ -99,7 +99,13 @@ function legacyBrowserCapsule(be: unknown, confirmed: boolean): Record<string, u
     failedStage: null,
     facts: [],
     personas: [],
-    claims: { probe: 's1:nav:2', anchor: null, controls: ['s1:nav:1'], anonControls: [], transcript: null },
+    claims: {
+      probe: 's1:nav:2',
+      anchor: null,
+      controls: ['s1:nav:1'],
+      anonControls: [],
+      transcript: null,
+    },
     canaries: [],
     policyPremise: null,
     verdict: { confirmed, reasonCode, rejectedBy: reasonCode, reason: 'recorded' },
@@ -107,7 +113,8 @@ function legacyBrowserCapsule(be: unknown, confirmed: boolean): Record<string, u
   }
 }
 
-const tagged = (v: Record<string, unknown>): unknown => recordKernelCall({ ...v, codec: KIS_RECORD_CODEC })
+const tagged = (v: Record<string, unknown>): unknown =>
+  recordKernelCall({ ...v, codec: KIS_RECORD_CODEC })
 
 function readUpcast(raw: unknown) {
   const up = upcastLegacyV1SnapshotForOfflineReplay(raw)
@@ -122,7 +129,10 @@ function readUpcast(raw: unknown) {
 }
 
 test('production reader still refuses a raw v1 browserExec capsule (plain and tagged)', () => {
-  for (const raw of [legacyBrowserCapsule(browserExec(false), true), tagged(legacyBrowserCapsule(browserExec(false), true))]) {
+  for (const raw of [
+    legacyBrowserCapsule(browserExec(false), true),
+    tagged(legacyBrowserCapsule(browserExec(false), true)),
+  ]) {
     assert.deepEqual(readKernelInputSnapshot(JSON.stringify(raw), KIS_INLINE_ONLY), {
       ok: false,
       reason: 'invalid_capsule',
@@ -135,7 +145,11 @@ test('v1 browserExec TP upcasts to a v3 causal capsule that confirms; its clean-
     const tp = readUpcast(wrap(legacyBrowserCapsule(browserExec(false), true)))
     const causal = (tp.snapshot as { causal?: { family: string } }).causal
     assert.equal(causal?.family, 'browser_exec')
-    assert.equal(tp.snapshot.verdict.confirmed, true, 'the recorded verdict is kept as the baseline')
+    assert.equal(
+      tp.snapshot.verdict.confirmed,
+      true,
+      'the recorded verdict is kept as the baseline',
+    )
     assert.equal(tp.after.confirmed, true)
     const decoy = readUpcast(wrap(legacyBrowserCapsule(browserExec(true), false)))
     assert.equal(decoy.after.confirmed, false, 'decoy must reject (0 FP)')
@@ -158,11 +172,17 @@ test('malformed or unarmable v1 records fail closed (null), never fabricated', (
     { ...legacyBrowserCapsule(be, true), oracle: 'tenancy_canary' },
     { ...legacyBrowserCapsule(be, true), oobCustody: {} },
     { ...legacyBrowserCapsule(be, true), codec: 'kis-unknown/v9' },
-    { ...legacyBrowserCapsule(be, true), oracle: 'oob_custody', browserExec: undefined, oobCustody: { probe: 1 } },
+    {
+      ...legacyBrowserCapsule(be, true),
+      oracle: 'oob_custody',
+      browserExec: undefined,
+      oobCustody: { probe: 1 },
+    },
     null,
     [],
   ]
-  for (const raw of cases) assert.equal(upcastLegacyV1SnapshotForOfflineReplay(raw), null, JSON.stringify(raw))
+  for (const raw of cases)
+    assert.equal(upcastLegacyV1SnapshotForOfflineReplay(raw), null, JSON.stringify(raw))
 })
 
 interface OobPin {
@@ -194,7 +214,11 @@ test('v1 oobCustody capsules upcast to v3 causal capsules: every FP pin rejects,
     tps++
     if (!after.confirmed) {
       const delta = oobBoundaryPinCausalDelta(structuredClone(pin.input) as never)
-      assert.notEqual(delta, null, `${pin.id}: TP rejected outside its causal-contract delta (${after.reasonCode})`)
+      assert.notEqual(
+        delta,
+        null,
+        `${pin.id}: TP rejected outside its causal-contract delta (${after.reasonCode})`,
+      )
     }
   }
   assert.ok(tps > 0 && tps < oobPins.length, 'corpus carries both polarities')
@@ -222,16 +246,29 @@ function cassette(caseId: string, isDecoy: boolean, snapshot: unknown): Record<s
 }
 
 test('replayCassette upcasts only the retired legacy family; a malformed v1 record stays invalid_capsule', () => {
-  const tp = parseProofGtCassette(cassette('app-a-vuln-1', false, tagged(legacyBrowserCapsule(browserExec(false), true))), 't')
+  const tp = parseProofGtCassette(
+    cassette('app-a-vuln-1', false, tagged(legacyBrowserCapsule(browserExec(false), true))),
+    't',
+  )
   assert.deepEqual(replayCassette(tp).verdict, { kind: 'confirmed' })
-  const decoy = parseProofGtCassette(cassette('app-a-decoy-1', true, tagged(legacyBrowserCapsule(browserExec(true), false))), 'd')
+  const decoy = parseProofGtCassette(
+    cassette('app-a-decoy-1', true, tagged(legacyBrowserCapsule(browserExec(true), false))),
+    'd',
+  )
   assert.equal(replayCassette(decoy).verdict.kind, 'rejected')
   const bad = parseProofGtCassette(
-    cassette('app-a-vuln-2', false, legacyBrowserCapsule({ ...browserExec(false), cleanTwin: null }, true)),
+    cassette(
+      'app-a-vuln-2',
+      false,
+      legacyBrowserCapsule({ ...browserExec(false), cleanTwin: null }, true),
+    ),
     'b',
   )
   assert.throws(() => replayCassette(bad), /invalid_capsule/)
-  const other = parseProofGtCassette(cassette('app-a-vuln-3', false, { schemaVersion: 1, oracle: 'tenancy_canary' }), 'o')
+  const other = parseProofGtCassette(
+    cassette('app-a-vuln-3', false, { schemaVersion: 1, oracle: 'tenancy_canary' }),
+    'o',
+  )
   assert.throws(() => replayCassette(other), /invalid_capsule/)
 })
 
@@ -244,10 +281,14 @@ test('proof-gt-replay CLI replays legacy v1 browserExec cassettes end to end (ex
       cassette('app-a-decoy-1', true, tagged(legacyBrowserCapsule(browserExec(true), false))),
     ]
     writeFileSync(file, `${rows.map(r => JSON.stringify(r)).join('\n')}\n`)
-    const run = spawnSync(process.execPath, ['scripts/proof-gt-replay.mts', '--cassettes', file, '--jobs', '1'], {
-      cwd: ROOT,
-      encoding: 'utf8',
-    })
+    const run = spawnSync(
+      process.execPath,
+      ['scripts/proof-gt-replay.mts', '--cassettes', file, '--jobs', '1'],
+      {
+        cwd: ROOT,
+        encoding: 'utf8',
+      },
+    )
     assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`)
     const out = `${run.stdout}\n${run.stderr}`
     assert.match(out, /fpP0=0\b/)
