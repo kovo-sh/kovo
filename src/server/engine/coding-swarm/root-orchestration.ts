@@ -29,6 +29,8 @@
  *     is the model's advisory
  *     label, recorded with the receipt-derived `hostVerified` and every raw list (unclipped) in
  *     `/kovo-shared/finish-facts.json` (`root-finish-telemetry.ts`) once the run plane is bound (`bindSharedPlane`).
+ *     The accepted finish ends the WAVE: the outer search (`multi-wave-search.ts`, `OuterWaveHost`) may open the next
+ *     Root wave with one raw-fact reflection in its opening turn (`openNextWave` re-arms `finish_scan`).
  *   - `hostFacts()`: the raw per-turn `[host progress]` footer (`renderRootFooter`), appended to the Root's turn
  *     (never a prefix rewrite).
  *   - `narrationOnly()`: a tool-less Root turn is NEVER terminal: it yields one `[host notice]` fact line to append.
@@ -40,7 +42,6 @@ import {
   resolveMaxSubWorkers,
   resolveSwarmAgentHostCeiling,
   type LiveMaxSubWorkers,
-  type RealizedAgentBurn,
   type ResolvedMaxSubWorkers,
 } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type {
@@ -107,6 +108,21 @@ import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
 import { renderWorkerActivity, type RootActiveWorkerFacts } from './root-worker-activity.ts'
 import { renderTopThrash } from './root-route-probe-coverage.ts'
+import { AgentBurnMeter } from './root-burn-meter.ts'
+import {
+  InfoGainWindow,
+  proofProximityFactsOf,
+  proofProximityRadar,
+  resolvedMassOf,
+  type ProofProximityFacts,
+} from './proof-proximity.ts'
+import {
+  residualFrontierOf,
+  type AcceptedFinish,
+  type OuterWaveHost,
+  type WaveSnapshot,
+} from './multi-wave-search.ts'
+import { forkBranchFactor } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
 
@@ -225,46 +241,6 @@ export interface SourceModulesProgress {
   readonly dirsTotal: number
 }
 
-/**
- * Realized USD per agent-second since the Root started (Harness Law #2 live burn): agent-seconds integrate
- * `1 + active_children` over host-clock samples taken at every Root tool call and footer. Two numbers, no buffers.
- * The burn stays `unmeasured` until `warmupAgentSec` agent-seconds were integrated, so the Root's cold Turn 0 alone
- * (one agent, a full uncached prefix) never extrapolates into an under-sized opening wave.
- */
-class AgentBurnMeter {
-  private readonly host: Pick<RootOrchestrationHost, 'spendUsd' | 'elapsedSec' | 'activeChildren'>
-  private readonly warmupAgentSec: number
-  private readonly spend0: number
-  private lastSec: number
-  private lastAgents = 1
-  private agentSec = 0
-
-  constructor(
-    host: Pick<RootOrchestrationHost, 'spendUsd' | 'elapsedSec' | 'activeChildren'>,
-    warmupAgentSec: number,
-  ) {
-    this.host = host
-    this.warmupAgentSec = warmupAgentSec
-    this.spend0 = host.spendUsd()
-    this.lastSec = host.elapsedSec()
-  }
-
-  /** Fold the wall clock since the previous sample at the previous agent count, then re-read the agent count. */
-  sample(): void {
-    const sec = this.host.elapsedSec()
-    if (sec > this.lastSec) this.agentSec += (sec - this.lastSec) * this.lastAgents
-    this.lastSec = Math.max(this.lastSec, sec)
-    this.lastAgents = 1 + this.host.activeChildren()
-  }
-
-  burn(): RealizedAgentBurn {
-    const spent = this.host.spendUsd() - this.spend0
-    if (!(spent > 0) || !(this.agentSec > 0) || this.agentSec < this.warmupAgentSec)
-      return { kind: 'unmeasured' }
-    return { kind: 'measured', usdPerAgentSec: spent / this.agentSec }
-  }
-}
-
 export interface RootOrchestratorOptions {
   /** The engine config: its `deadlineMs` is re-read on every fact (a live, stall-credited read on the live seam). */
   readonly cfg: Pick<KovoEngineConfig, 'budgetUsd' | 'deadlineMs' | 'concurrencyTopology'>
@@ -316,7 +292,7 @@ const nonEmpty = (v: unknown): string | null =>
 const isWorkerMode = (v: unknown): v is RootWorkerMode => ROOT_WORKER_MODES.some(m => m === v)
 
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
-export class RootOrchestrator {
+export class RootOrchestrator implements OuterWaveHost {
   private readonly o: RootOrchestratorOptions
   private readonly topologyResolved: ResolvedMaxSubWorkers
   private readonly burnMeter: AgentBurnMeter
@@ -324,6 +300,13 @@ export class RootOrchestrator {
   /** Board leads already counted `board.lead_settled_structural` (settled is final, so a count suffices). */
   private settledLeads = 0
   private finished: TerminalDisposition | null = null
+  /** The current wave's accepted finish, and the latest one any wave accepted (the run's disposition fallback). */
+  private accepted: AcceptedFinish | null = null
+  private lastAccepted: AcceptedFinish | null = null
+  /** Resolved-mass samples, one per Root turn (`info_gain_5t`). */
+  private readonly infoGain = new InfoGainWindow()
+  /** Path of the latest `finish-facts.json` spill (`null` until the first). */
+  private finishFactsPath: string | null = null
   /** Results `wait_for_workers` delivered since the Root's current turn began (`beginTurn`). */
   private turnDelivery: TurnDelivery = NO_TURN_DELIVERY
   /** The run-shared plane `finish-facts.json` is spilled into (`null` until `bindSharedPlane`). */
@@ -360,7 +343,37 @@ export class RootOrchestrator {
 
   /** Accepted terminal disposition (`null` while the scan is still running). */
   get disposition(): TerminalDisposition | null {
-    return this.finished
+    return this.finished ?? this.lastAccepted?.disposition ?? null
+  }
+
+  /** `OuterWaveHost`: the current wave's accepted finish (`multi-wave-search.ts`). */
+  acceptedFinish(): AcceptedFinish | null {
+    return this.accepted
+  }
+
+  finishFactsFile(): string | null {
+    return this.finishFactsPath
+  }
+
+  /** Run state at a wave boundary: residual frontier, confirmations, runway and the radar facts. */
+  waveSnapshot(): WaveSnapshot {
+    const { host, cfg } = this.o
+    const routes = host.routeCoverage()
+    const budget = cfg.budgetUsd
+    return {
+      residual: residualFrontierOf(routes, host.openFrontier().tier0Open.length),
+      confirmed: this.o.board.confirmedCount,
+      budgetLeftUsd: budget > 0 && Number.isFinite(budget) ? Math.max(0, budget - host.spendUsd()) : null,
+      secondsLeft: this.secondsLeft(),
+      proximity: this.proximity(routes),
+    }
+  }
+
+  /** Re-arm `finish_scan` for the next outer wave (the accepted disposition stays the fallback). */
+  openNextWave(): void {
+    this.finished = null
+    this.accepted = null
+    this.o.host.counter('root.wave.opened')
   }
 
   /** Bind the run-shared plane (known once the Root's workspace opens) every later `finish_scan` spills into. */
@@ -380,6 +393,14 @@ export class RootOrchestrator {
    */
   beginTurn(): void {
     this.turnDelivery = NO_TURN_DELIVERY
+    const rows = proofProximityRadar(this.o.host.routeCoverage())
+    this.infoGain.observe(resolvedMassOf(rows, this.o.board.confirmedCount))
+  }
+
+  /** The proof-proximity radar facts over `routes` (`proof-proximity.ts`). */
+  private proximity(routes: RouteCoverageFacts): ProofProximityFacts {
+    const rows = proofProximityRadar(routes)
+    return proofProximityFactsOf(rows, this.o.board.confirmedBySeverity, this.infoGain.gain())
   }
 
   /** Dispatch one Root control-tool call (`bash` and every other tool stay with the caller's tool surface). */
@@ -487,6 +508,7 @@ export class RootOrchestrator {
       unprobedRouteFamilies: () => host.unprobedRouteFamilies(),
       routes: host.routeCoverage(),
       routeCoverageFile: this.routeCoverageFile,
+      proofProximity: routes => this.proximity(routes),
     })
   }
 
@@ -528,11 +550,13 @@ export class RootOrchestrator {
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
     if (active >= this.topologyResolved.maxChildren) host.counter('root.spawn.burn_widened')
     if (focus.lens !== null) host.counter(`root.spawn.lens_${focus.lens}`)
+    const forkRoom =
+      focus.attempt === null ? '' : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
     return (
       `spawned ${workerId} mode=${mode} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
-      `active_children=${active + 1} max_children=${live.maxChildren}`
+      `active_children=${active + 1} max_children=${live.maxChildren}${forkRoom}`
     )
   }
 
@@ -637,6 +661,7 @@ export class RootOrchestrator {
     if (held !== null)
       return output(spill === null ? held : `${held}\n[host facts] finish_facts=${spill}`)
     this.finished = disposition
+    this.accepted = this.lastAccepted = { disposition, summary }
     host.counter(`root.finish.${disposition}`)
     return { kind: 'finished', disposition, summary }
   }
@@ -665,6 +690,7 @@ export class RootOrchestrator {
       tier0Open: host.openFrontier().tier0Open,
     })
     host.counter('root.finish.facts_spilled')
+    this.finishFactsPath = path
     return path
   }
 

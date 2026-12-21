@@ -29,6 +29,12 @@ export type WorkerProgressKey =
   | 'unproved_signals'
   | 'last_reject'
 
+/**
+ * The proof-proximity radar's compact facts (`proof-proximity.ts`): rendered on the `wait_for_workers` idle surface
+ * and the outer-wave handoff only (tool results / opening turns), never in a static legend or the per-turn footer.
+ */
+export type ProofProximityKey = 'confirmed_by_sev' | 'unescalated_footholds' | 'info_gain_5t'
+
 /** One raw host-measured fact: a stable key and its native-unit value. */
 export interface HostFact<Key extends string = string> {
   readonly key: Key
