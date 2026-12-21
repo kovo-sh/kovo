@@ -46,6 +46,7 @@ import {
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
 import { isLoginBounce } from '../support/login-bounce.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import {
   AUTH_DENIED,
   authorityOf,
@@ -90,6 +91,33 @@ function provablyBetween(open: FactExchange, x: FactExchange, close: FactExchang
     [ro, rx, rc] = [open, x, close].map(f => refIn(v, f))
   return !!v && !!ro && !!rx && !!rc && v.placeIn(rx, { open: ro, close: rc }) === 'inside'
 }
+/** Every recorded value of response header `n` (any case), on the raw exchange and its sealed fact alike. */
+const resHdr = (ex: Ex, f: FactExchange, n: string): string[] =>
+  [...Object.entries(ex.responseHeaders ?? {}), ...Object.entries(f.responseHeaders)].flatMap(
+    ([k, v]) => (k.trim().toLowerCase() === n ? [String(v)] : []),
+  )
+/** RFC 9110 15.3.7: the one status a 2xx class fold would admit although it serves only a slice. */
+const HTTP_PARTIAL_CONTENT = 206
+/** An `X-Total-Count` value that is exactly the decimal integer `rows` (never blank, signed, padded or fractional). */
+const totalIs = (v: string, rows: number): boolean => {
+  const s = v.trim(),
+    n = Number(s)
+  return s !== '' && Number.isSafeInteger(n) && String(n) === s && n === rows
+}
+/**
+ * C60 (c60-5e1726cbbb, R3-05): the wire itself marks the served rows as a slice or a cut capture, whatever the body
+ * shape: a `206 Partial Content`, any `Content-Range` or `Link` header, the broker's cut mark (`x-kovo-truncated`, any
+ * value) or a cut binary custody, or any `X-Total-Count` that is not exactly the bare row array's length (an envelope
+ * body never matches a header total: fail closed). `rows` is the bare JSON array's length, else `null`.
+ */
+function wireSlice(ex: Ex, f: FactExchange, rows: number | null): boolean {
+  if ([f.status, ex.status].includes(HTTP_PARTIAL_CONTENT) || f.responseBinary?.truncated)
+    return true
+  if (['link', 'content-range', BROKER_CUT_MARK_HEADER].some(n => resHdr(ex, f, n).length > 0))
+    return true
+  const totals = resHdr(ex, f, 'x-total-count')
+  return totals.length > 0 && (rows === null || !totals.every(t => totalIs(t, rows)))
+}
 /**
  * BH91 (R3-05): a peer baseline proves the object is absent from the peer's collection only when the response is provably
  * the whole collection. Decided structurally, never by paging-key names: a cursor, next/prev link, has-more flag of
@@ -98,14 +126,15 @@ function provablyBetween(open: FactExchange, x: FactExchange, close: FactExchang
  * single row array is never descended; an exhausted bounded walk is unseen, so incomplete. REST baseline requests
  * already carry no query or body (`isCanonical`), so page/limit parameters never reach here. C62: a non-JSON (HTML /
  * text) or scalar body is never proven whole (its pager is markup), so only a bare JSON row array or object qualifies.
- * C62 H1: a non-JSON body is `markup` (never whole; the peer claim then needs the same-object denial witness instead),
- * a JSON scalar stays `partial`.
+ * C60: any wire slice / cut signal ({@link wireSlice}) is `partial` before the body is read. C62 H1: a non-JSON body
+ * is `markup` (never whole; the peer claim then needs the same-object denial witness instead), a JSON scalar stays
+ * `partial`.
  */
 function baselineShape(ex: Ex, f: FactExchange): 'whole' | 'markup' | 'partial' {
-  if (Object.keys(ex.responseHeaders ?? {}).some(k => k.trim().toLowerCase() === 'link'))
-    return 'partial'
+  const rows = Array.isArray(f.responseJson) ? f.responseJson.length : null
+  if (wireSlice(ex, f, rows)) return 'partial'
   if (f.responseJson == null) return 'markup'
-  if (!isRec(f.responseJson)) return Array.isArray(f.responseJson) ? 'whole' : 'partial'
+  if (!isRec(f.responseJson)) return rows === null ? 'partial' : 'whole'
   const self = objPath(f)
   let arrays = 0,
     open = false
