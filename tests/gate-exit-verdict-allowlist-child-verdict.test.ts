@@ -86,7 +86,8 @@ test('a gate-exit predicate grading a shell status is flagged; a parse that read
 })
 
 test('a closed predicate grading a ChildExit-typed parameter is flagged; a tool probe local is not', () => {
-  const head = "import { childVerdict, closeExit, type ChildExit } from './merge-infra-verdict.mts'\n"
+  const head =
+    "import { childVerdict, closeExit, type ChildExit } from './merge-infra-verdict.mts'\n"
   const flagged = (body: string) => check(exitAllowlist, { 'scripts/lib/x.mts': head + body })
   // QA 0c835546a: the replay child's crash exit 1 / 2 graded as a review outcome.
   assert.equal(
