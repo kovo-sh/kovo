@@ -89,18 +89,12 @@ function writeReplayScriptOf(url: string, replay: ExploreWriteReplay): string {
   const q = JSON.stringify
   const send = (init: string): string =>
     `await kovo.diff({ probe: () => kovo.http(${q(replay.prober)}, { method: ${q(replay.method)}, url: ${q(url)}${init} }) })`
-  switch (replay.body.kind) {
-    case 'canary_swap': {
-      const { contentType, before, after } = replay.body
-      const headers = contentType === null ? '' : `, headers: { 'content-type': ${q(contentType)} }`
-      return [
-        `const canary = kovo.mint.canary({ kind: 'mutation' })`,
-        send(`${headers}, body: ${q(before)} + canary + ${q(after)}`),
-      ].join('\n')
-    }
-    default:
-      return assertNever(replay.body, 'ExploreWriteReplay.body')
-  }
+  const { contentType, before, after } = replay.body
+  const headers = contentType === null ? '' : `, headers: { 'content-type': ${q(contentType)} }`
+  return [
+    `const canary = kovo.mint.canary({ kind: 'mutation' })`,
+    send(`${headers}, body: ${q(before)} + canary + ${q(after)}`),
+  ].join('\n')
 }
 
 /**
