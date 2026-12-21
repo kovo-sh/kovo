@@ -485,6 +485,18 @@ function readIdToken(token: string, issuerOrigin: string): IdTokenClaims | 'unsi
   return { issuerOrigin, sub, emailVerified: claims?.['email_verified'] === true }
 }
 
+/**
+ * One broker jar per flow ATTEMPT: a failed attempt's jar (and the cookies it holds) lives until round teardown, so a
+ * same-label retry never rides it; the fresh `FlowJar` ledger then reads exactly the entries its broker jar holds.
+ * Unambiguous: the attempt ordinal carries no `#`, so `(label, ordinal)` parses back from the right.
+ */
+function freshFlowJarKey(session: AuthHandshakeSession, label: string): string {
+  const base = `${session.port.jarNamespace}:auth-handshake:external:${label}`
+  let attempt = 0
+  while (session.jars.has(`${base}#${attempt}`)) attempt += 1
+  return `${base}#${attempt}`
+}
+
 async function runExternalFlow(
   session: AuthHandshakeSession,
   label: string,
@@ -492,7 +504,7 @@ async function runExternalFlow(
   signal: AbortSignal,
 ): Promise<AuthHandshakeResult> {
   const { port } = session
-  const jarKey = `${port.jarNamespace}:auth-handshake:external:${label}`
+  const jarKey = freshFlowJarKey(session, label)
   session.jars.add(jarKey)
   const jar: FlowJar = { cookies: new Map(), targetHeaders: new Map(), facts: [] }
   const target = new URL(port.targetOrigin)

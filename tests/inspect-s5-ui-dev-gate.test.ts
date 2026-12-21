@@ -1,174 +1,139 @@
 /**
- * INSPECT-W12 S5/S6: inspect dev mode lives only on the read-only page `kovo inspect serve` serves at `/`, and turns on
- * solely through that page's same-origin `/api/inspect/capabilities` probe; the same page script against a real
- * `kovo serve` (`createKovoLocalServer`, owner session, no inspect route -> 404) stays off. (The former React
- * `dev-mode.tsx` / `src/actions-inspect.ts` surface was unreachable from any served page and was removed; see
- * `tests/dev-mode-inspect-ui-reachability.test.ts`.)
+ * INSPECT-S5 React host: `kovo inspect serve` mounts the built read-only React UI (`inspect-ui-host.ts`) on the same
+ * origin as `/api/inspect/*`, so the UI's dev-mode probe (`src/components/run/dev-mode.tsx`: same-origin
+ * `/api/inspect/capabilities`, `devMode: true`) turns on there and only there.
+ *
+ * - SSR renders through the bundle's `inspectEntry` over the bound read-only runtime: the page reads the run through the
+ *   real `getAppRuntime()` / `store()` registries, a write fails with SQLITE_READONLY, and the DB stays SHA-256-identical
+ *   with no `-wal` / `-shm` / `oob-relay.sqlite`.
+ * - Only `GET` / `HEAD` pass (`POST` / `PUT` to pages and `/_serverFn` -> `405`); `set-cookie` never leaves SSR.
+ * - Closing unbinds the runtime and restores `KOVO_DATA_DIR`; a process that already holds a runtime for the dir fails
+ *   closed; a missing or stale bundle keeps the JSON API and answers UI routes `503` with the rebuild command.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
-import { newRun } from '../src/domain.ts'
-import { Store } from '../src/server/store.ts'
-import { parseHTML } from 'linkedom'
 import { resolveInspectScratch, startInspectServer } from '../scripts/lib/inspect-serve.ts'
-import { createKovoLocalServer } from '../scripts/serve.ts'
-import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
-import { listenOnFreePort } from './helpers/kovo-server.ts'
+import { getAppRuntime } from '../src/server/app-runtime.ts'
+import {
+  dataDirEntries,
+  FIXTURE_CLIENT_JS,
+  seedInspectDataDir,
+  sqliteDigests,
+  writeInspectUiBuild,
+  type InspectUiDataDir,
+} from './helpers/inspect-ui-fixture.ts'
 
-type TestHost = { after(fn: () => void | Promise<void>): void }
-
-function fixture(t: TestHost): { dir: string; dataDir: string; runId: string; sessionId: string } {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-inspect-s5-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const dataDir = join(dir, 'data')
-  const store = new Store(dataDir)
-  let runId: string, sessionId: string
-  try {
-    const project = store.createProject({
-      requestId: randomUUID(),
-      name: 'inspect',
-      seeds: ['https://app-a.inspect-s5.example'],
-      environment: 'public',
-    })
-    const run = store.run(
-      store.createRun(
-        newRun.parse({
-          requestId: randomUUID(),
-          projectId: project.id,
-          goal: 'inspect',
-          capabilityTier: 2,
-        }),
-      ).id,
-    )
-    const worker = store.makeWorker(run, 'investigation', run.candidates[0], 'inspect', 'test')
-    store.event(run.id, 'inspect.fixture', 'fixture event', { n: 1 })
-    runId = run.id
-    sessionId = worker.sessionId
-  } finally {
-    store.close()
-  }
-  mkdirSync(join(dataDir, 'agent-sessions'), { recursive: true })
-  const sdb = new DatabaseSync(join(dataDir, 'agent-sessions', `${sessionId}.sqlite`))
-  sdb.exec(
-    'CREATE TABLE entries (id TEXT PRIMARY KEY, commit_seq INTEGER NOT NULL, record TEXT NOT NULL)',
-  )
-  const longText = 'x'.repeat(20_000)
-  const assistant = {
-    role: 'assistant',
-    timestamp: 1000,
-    model: 'm',
-    content: [{ type: 'text', text: longText }],
-  }
-  sdb
-    .prepare('INSERT INTO entries (id, commit_seq, record) VALUES (?, ?, ?)')
-    .run('e1', 1, JSON.stringify({ model: [assistant] }))
-  sdb.close()
-  return { dir, dataDir, runId, sessionId }
-}
-
-interface PageRun {
-  readonly mode: string | undefined
-  readonly banner: string
-  readonly fetched: readonly string[]
-  readonly out: string
-}
-
-/**
- * Run a served page's inline script over a linkedom DOM whose `fetch` resolves against `origin` (the page's own
- * origin), recording every path it requests; `extraHeaders` stands in for the browser's cookie jar.
- */
-async function runPage(
-  html: string,
-  origin: string,
-  extraHeaders: Record<string, string> = {},
-): Promise<PageRun> {
-  const { document } = parseHTML(html)
-  const scripts = [...document.querySelectorAll('script')]
-  assert.equal(scripts.length, 1, 'one inline script')
-  const fetched: string[] = []
-  const pageFetch = (path: string, init: { headers?: Record<string, string> } = {}) => {
-    fetched.push(path)
-    assert.ok(path.startsWith('/') && !path.startsWith('//'), `same-origin path only: ${path}`)
-    return fetch(new URL(path, origin), { headers: { ...init.headers, ...extraHeaders } })
-  }
-  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
-    ...args: string[]
-  ) => (...values: unknown[]) => Promise<void>
-  await new AsyncFunction('document', 'fetch', `${scripts[0]!.textContent}\nawait boot`)(
-    document,
-    pageFetch,
-  )
-  return {
-    mode: document.documentElement.dataset.inspectDevMode,
-    banner: document.getElementById('mode')?.textContent ?? '',
-    fetched,
-    out: document.getElementById('out')?.textContent ?? '',
-  }
-}
-
-test('the page kovo inspect serve serves turns dev mode on via same-origin capabilities; kovo serve stays off', async t => {
-  const f = fixture(t)
-  const inspect = await startInspectServer({
+const start = (f: InspectUiDataDir, uiBuildDir: string) =>
+  startInspectServer({
     dataDir: f.dataDir,
     host: '127.0.0.1',
     port: 0,
     overlay: { kind: 'none' },
     scratch: resolveInspectScratch(f.dataDir, undefined),
+    uiBuildDir,
   })
-  t.after(() => inspect.close())
-  const pageRes = await fetch(`${inspect.url}/`)
-  assert.equal(pageRes.status, 200)
-  assert.match(pageRes.headers.get('content-type') ?? '', /^text\/html/)
-  const csp = pageRes.headers.get('content-security-policy') ?? ''
-  assert.match(csp, /default-src 'none'/)
-  assert.match(csp, /script-src 'sha256-[A-Za-z0-9+/=]+'/)
-  assert.match(csp, /connect-src 'self'/)
-  const html = await pageRes.text()
-  assert.equal(parseHTML(html).document.documentElement.dataset.inspectDevMode, 'pending')
 
-  const onPage = await runPage(html, inspect.url)
-  assert.equal(onPage.mode, 'on', onPage.banner)
-  assert.equal(onPage.fetched[0], '/api/inspect/capabilities', 'the first request is the probe')
-  assert.match(onPage.banner, /read-only · 127\.0\.0\.1/)
-  assert.match(onPage.out, /GET \/api\/inspect\/workspace -> 200/)
+test('inspect serve: React UI + /api/inspect on one origin over the read-only runtime; non-GET -> 405', async t => {
+  const f = seedInspectDataDir(t)
+  const buildDir = writeInspectUiBuild(f.dir)
+  const digests = sqliteDigests(f.dataDir)
+  const entries = dataDirEntries(f.dataDir)
+  const envBefore = process.env.KOVO_DATA_DIR
+  const server = await start(f, buildDir)
+  let closed = false
+  t.after(() => (closed ? undefined : server.close()))
+  assert.deepEqual(server.ui, { kind: 'react', buildDir })
 
-  // Real `kovo serve`: an owner session reaches the app, which has no inspect route.
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-inspect-s5-serve-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const appHits: string[] = []
-  const { local, origin } = await listenOnFreePort(port =>
-    createKovoLocalServer({
-      app: {
-        fetch: request => {
-          appHits.push(new URL(request.url).pathname)
-          return new Response('{"error":"not_found"}', { status: 404 })
-        },
-      },
-      directory: join(dir, 'srv'),
-      port,
-      killSwitch: new GlobalKillSwitch(),
-    }),
+  const page = await fetch(`${server.url}/runs/${f.runId}`)
+  assert.equal(page.status, 200)
+  assert.match(page.headers.get('content-type') ?? '', /^text\/html/)
+  assert.equal(page.headers.get('set-cookie'), null, 'no cookie ever leaves inspect serve')
+  const html = await page.text()
+  assert.ok(html.includes(`<main data-run-id="${f.runId}">${f.goal}</main>`), html)
+
+  const caps = await fetch(`${server.url}/api/inspect/capabilities`)
+  assert.equal(caps.status, 200)
+  const body = await caps.json()
+  assert.equal(body.devMode, true)
+  assert.equal(body.mode, 'inspect-serve')
+  assert.equal(body.readOnly, true)
+  assert.deepEqual(body.ui, { kind: 'react', buildDir })
+
+  const asset = await fetch(`${server.url}/assets/app.js`)
+  assert.equal(asset.status, 200)
+  assert.match(asset.headers.get('content-type') ?? '', /^text\/javascript/)
+  assert.equal(await asset.text(), FIXTURE_CLIENT_JS)
+  assert.equal((await fetch(`${server.url}/assets/missing.js`)).status, 404)
+  const escape = await (await fetch(`${server.url}/assets/..%2F..%2Fserver%2Fserver.js`)).text()
+  assert.equal(
+    escape.includes('inspectEntry'),
+    false,
+    'an encoded traversal never reads outside build/client',
   )
-  t.after(
-    () =>
-      new Promise<void>(resolve => {
-        local.server.close(() => resolve())
-        local.server.closeAllConnections()
-      }),
+
+  const state = await (await fetch(`${server.url}/_serverFn/state`)).json()
+  assert.deepEqual(state, { readOnly: true, sameStore: true, dataDir: f.dataDir })
+  const write = await fetch(`${server.url}/_serverFn/write`)
+  assert.equal(write.status, 500)
+  assert.match(
+    (await write.json()).message,
+    /readonly/i,
+    'an SSR write fails closed on the read-only Store',
   )
-  const owner = { cookie: `kovo_local=${local.token}` }
-  const offPage = await runPage(html, origin, owner)
-  assert.equal(offPage.mode, 'off')
-  assert.match(offPage.banner, /\/api\/inspect\/capabilities returned 404/)
-  assert.deepEqual(
-    offPage.fetched,
-    ['/api/inspect/capabilities'],
-    'nothing else is requested while off',
-  )
-  assert.deepEqual(appHits, ['/api/inspect/capabilities'])
+
+  for (const [method, path] of [
+    ['POST', `/runs/${f.runId}`],
+    ['POST', '/_serverFn/state'],
+    ['PUT', '/_serverFn/write'],
+    ['DELETE', '/api/inspect/capabilities'],
+  ] as const) {
+    const res = await fetch(`${server.url}${path}`, { method })
+    assert.equal(res.status, 405, `${method} ${path}`)
+    assert.equal(res.headers.get('allow'), 'GET, HEAD')
+  }
+
+  await server.close()
+  closed = true
+  assert.equal(process.env.KOVO_DATA_DIR, envBefore, 'KOVO_DATA_DIR restored on close')
+  const fresh = getAppRuntime({ dataDir: f.dataDir })
+  assert.equal(fresh.hasStore(), false, 'the read-only runtime is unbound on close')
+  await fresh.dispose()
+  assert.deepEqual(sqliteDigests(f.dataDir), digests, 'SQLite SHA-256 unchanged, no -wal / -shm')
+  assert.deepEqual(dataDirEntries(f.dataDir), entries, 'no new file in the data dir')
+})
+
+test('inspect serve fails closed when the process already holds a runtime for the data dir', async t => {
+  const f = seedInspectDataDir(t)
+  const other = getAppRuntime({ dataDir: f.dataDir })
+  t.after(() => other.dispose())
+  await assert.rejects(start(f, writeInspectUiBuild(f.dir)), /already holds a runtime or Store/)
+})
+
+test('a missing or stale UI bundle keeps the JSON API and answers UI routes 503 with the rebuild command', async t => {
+  const f = seedInspectDataDir(t)
+  const stale = join(f.dir, 'stale')
+  mkdirSync(join(stale, 'client'), { recursive: true })
+  mkdirSync(join(stale, 'server'), { recursive: true })
+  writeFileSync(join(stale, 'server', 'server.js'), 'export default { fetch() {} }\n')
+  for (const [buildDir, detail] of [
+    [join(f.dir, 'no-build'), /server\.js not found/],
+    [stale, /no inspectEntry export \(stale build\)/],
+  ] as const) {
+    const server = await start(f, buildDir)
+    try {
+      assert.equal(server.ui.kind, 'missing_bundle')
+      const ui = await fetch(`${server.url}/runs/${f.runId}`)
+      assert.equal(ui.status, 503)
+      const text = await ui.text()
+      assert.match(text, detail)
+      assert.match(text, /npm run build/)
+      const caps = await (await fetch(`${server.url}/api/inspect/capabilities`)).json()
+      assert.equal(caps.ui.kind, 'missing_bundle')
+      assert.equal((await fetch(`${server.url}/api/inspect/runs`)).status, 200)
+    } finally {
+      await server.close()
+    }
+  }
 })

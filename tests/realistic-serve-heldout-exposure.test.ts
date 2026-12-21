@@ -3,6 +3,8 @@
  * - `run.ts serve` (real process) on a held-out seed records the seed in the exposure registry BEFORE the lab
  *   boots, so a later `--certify --seeds <served seed>` is refused.
  * - An explicit `--exposed-seeds` path ADDS to the host-wide store instead of replacing it.
+ * - QA d69101ac3: explicit-path writes also land in the host-wide store, so a sibling worktree's default
+ *   `--certify` reader sees the exposure and the certify cursor.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
@@ -107,21 +109,30 @@ test('an explicit --exposed-seeds path adds to the host-wide store, never replac
       /--certify refuses held-out seeds already exposed by an earlier run: 1000123/,
     )
 
-    recordExposedHeldoutSeeds(
+    const written = recordExposedHeldoutSeeds(
       {
         certificateId: 'explicit-run',
-        domain: 'smoke',
-        startIndex: 0,
-        endIndex: 0,
+        domain: 'certify',
+        startIndex: 5,
+        endIndex: 9,
         seeds: [SEED + 1],
         overlap: 'dedupe',
       },
       fresh,
     )
+    assert.deepEqual(
+      written.records.map(r => r.certificateId).sort(),
+      ['explicit-run', 'host-run'],
+      'returned view lists the record once',
+    )
+    // A sibling worktree reads only the host-wide store (no --exposed-seeds).
     const host = loadExposedSeedState()
-    assert.ok(
-      !host.exposedSeeds.has(SEED + 1),
-      'explicit-path writes stay in the explicit registry',
+    assert.ok(host.exposedSeeds.has(SEED + 1), 'explicit-path writes also land in the host store')
+    assert.equal(host.highestIndex, 9, 'explicit-path certify cursor advances the host store')
+    assert.throws(
+      () =>
+        parseMatrixArgs(['--certify', '--seeds', String(SEED + 1)], { KOVO_RB_HELDOUT_SALT: SALT }),
+      /--certify refuses held-out seeds already exposed by an earlier run: 1000124/,
     )
     assert.deepEqual(
       loadExposedSeedState(fresh)

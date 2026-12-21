@@ -223,6 +223,35 @@ describe('shared-network DSN-alias discovery', () => {
     )
   })
 
+  for (const dsn of [
+    `postgres://postgres:${SECRET}@db/app`,
+    `mysql://app:${SECRET}@db:3306/postgres`,
+    `jdbc:postgresql://db:5432/app?user=postgres`,
+  ])
+    test(`only the DSN host anchors: ${dsn.replace(SECRET, '<pw>')} never anchors an outside "postgres"`, async () => {
+      const log: string[][] = []
+      const outcome = await plant(
+        {
+          'app-1': app([`DATABASE_URL=${dsn}`]),
+          'pg-unrelated': externalPg(),
+        },
+        log,
+      )
+      assert.notEqual(outcome.kind, 'planted', JSON.stringify(outcome))
+      assert.ok(
+        !log.some(a => a.includes('pg-unrelated') && !a[2]!.startsWith('[{{json .Id}}')),
+        'pg-unrelated is never fully inspected or exec-ed',
+      )
+    })
+
+  test('a multi-host URL authority anchors its listed host', async () => {
+    const outcome = await plant({
+      'app-1': app([`DATABASE_URL=postgresql://app:${SECRET}@replica:5432,postgres:5432/app`]),
+      'pg-ext': externalPg(),
+    })
+    assert.equal(outcome.kind, 'planted', JSON.stringify(outcome))
+  })
+
   test('an alias a project container answers anchors nothing outside the project', async () => {
     const log: string[][] = []
     const outcome = await plant(

@@ -61,14 +61,15 @@ export async function run({ seed, tokens }) {
       // Real Resend answers 403 validation_error for a `from` domain the account has not verified.
       resend.emails
         .send({ from: 'app@unverified.test', to: 'user@example.com', subject: 'x', text: 'x' })
-        .then(r =>
-          r.error
-            ? works()
-            : differs(
-                'sent from a domain that is not seeded or verified (vendor answers 403 validation_error)',
-                'yes',
-              ),
-        ),
+        .then(r => {
+          if (r.error?.statusCode === 403 && r.error.name === 'validation_error') return works()
+          return differs(
+            r.error
+              ? `answered ${r.error.statusCode} ${r.error.name}, not the vendor's 403 validation_error`
+              : 'sent from a domain that is not seeded or verified (vendor answers 403 validation_error)',
+            'yes',
+          )
+        }),
     ),
   )
   out.push(

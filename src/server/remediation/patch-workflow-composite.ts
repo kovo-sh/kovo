@@ -6,6 +6,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { BrokerExchangeResult } from '../boundary/transport/broker.ts'
+import { readCompleteBrokerBody } from '../boundary/transport/broker-captured-body.ts'
 import type {
   CompositeProofReceipt,
   CompositeVerifyOptions,
@@ -146,6 +147,19 @@ async function replayTerminalRead(
         httpStatus: res.status,
         errorCode: 'SESSION_DRIFTED',
         reason: `Authenticated ${label.toLowerCase()} returned HTTP 401 (session drifted).`,
+      },
+    }
+  }
+  // A broker-cut capture is a prefix: signing it as the terminal-state body would hand the kernel partial wire facts.
+  if (readCompleteBrokerBody(res).kind === 'truncated') {
+    return {
+      fail: {
+        status: 'inconclusive',
+        httpStatus: res.status,
+        errorCode: 'RESPONSE_BODY_TRUNCATED',
+        reason:
+          `${label} "${rbId}" response body was cut during broker capture (${res.bodyBytes} bytes); ` +
+          'terminal state is unproven, replay is inconclusive.',
       },
     }
   }

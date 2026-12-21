@@ -80,21 +80,17 @@ export async function probeFleetNodes(env: Record<string, string | undefined>) {
   return nodes
 }
 
-/**
- * Place `demands` in order against the probed nodes plus live leases. `reserved` (dispatched by this drainer, not yet
- * leased) is placed first so a starting wave holds its headroom. `room` is the operator's optional `--max-wip`
- * remainder (Infinity when unset). Returns the placed node per admitted demand index and each pool's wait reason.
- */
-export function admitByHeadroom(
-  demands: readonly CapacityDemand[],
-  live: {
-    nodes: readonly ProbedNode[]
-    snapshot: LeaseSnapshot
-    reserved: readonly CapacityDemand[]
-    room: number
-    now: number
-  },
-): { placed: Map<number, string>; waits: Partial<Record<PoolTarget, string>> } {
+/** The live pool state admission folds placements into: lease inflight, container reservations, spread stamps. */
+interface LivePool {
+  readonly nodes: readonly ProbedNode[]
+  readonly snapshot: LeaseSnapshot
+  /** Starting jobs (dispatched by this drainer, not yet leased): placed first so they hold their headroom. */
+  readonly reserved: readonly CapacityDemand[]
+  readonly now: number
+}
+
+/** Place `live.reserved` through `selectNode`, folding each placed job into the returned inflight map. */
+function foldReserved(live: LivePool) {
   const { snapshot, now } = live
   const nodes = withContainerReservations(live.nodes, snapshot.leases, now)
   const inflight = leaseInflight(snapshot.leases, now)
@@ -116,7 +112,27 @@ export function admitByHeadroom(
     return decision
   }
   for (const demand of live.reserved) place(demand)
+  return { inflight, place }
+}
 
+/**
+ * Per-node inflight load of every live lease plus every starting (unleased) job, placed exactly as `admitByHeadroom`
+ * places them: the drainer's cluster-headroom view of the fleet after the waves it already dispatched this tick.
+ */
+export function liveInflight(live: LivePool): Inflight {
+  return foldReserved(live).inflight
+}
+
+/**
+ * Place `demands` in order against the probed nodes plus live leases. `reserved` (dispatched by this drainer, not yet
+ * leased) is placed first so a starting wave holds its headroom. `room` is the operator's optional `--max-wip`
+ * remainder (Infinity when unset). Returns the placed node per admitted demand index and each pool's wait reason.
+ */
+export function admitByHeadroom(
+  demands: readonly CapacityDemand[],
+  live: LivePool & { readonly room: number },
+): { placed: Map<number, string>; waits: Partial<Record<PoolTarget, string>> } {
+  const { place } = foldReserved(live)
   const placed = new Map<number, string>()
   const waits: Partial<Record<PoolTarget, string>> = {}
   demands.forEach((demand, index) => {

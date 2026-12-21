@@ -16,7 +16,7 @@ console.log(JSON.stringify({runningWorkers:r.length,mergeReady:q,mainRed:red,p0O
 ```
 
 - **Busy** = any of: `runningWorkers > 0` on a P0 or release stream, `mergeReady > 0`, `mainRed`, or an open P0 / release item in the curated (non-AUTO) part of `priorities.md`. When busy, **defer Playbook B, deep lenses, and fix dispatch to the next 06:00**. Always run the nightly `$0` A–G checks and write their log lines. Never queue hygiene branches ahead of P0 merges or consume P0 merge bandwidth.
-- **Never touch** `src/server/kernel/*`, any confirmation-kernel file (`scripts/kernel-manifest.json` / `CONFIRMATION_KERNEL_FILE_RE`), or the telemetry privacy surface (`src/server/orchestration/telemetry/*`, `tests/telemetry-privacy.test.ts`). Record flagged items in the ledger as `kernel-review-needed` or `telemetry-owner-needed` and leave the code alone (Playbook I kernel splits ARE the R3-05 lane: `--kernel-review`).
+- **Never touch** `src/server/kernel/*`, any confirmation-kernel file (`scripts/kernel-manifest.json`), or the telemetry privacy surface (`src/server/orchestration/telemetry/*`, `tests/telemetry-privacy.test.ts`). Record flagged items in the ledger as `kernel-review-needed` or `telemetry-owner-needed` and leave the code alone (Playbook I kernel splits ARE the R3-05 lane: `--kernel-review`).
 - Every change lands through the merge train (`kovo-dispatch.mjs` auto-merge, lane P3); never push, never touch `main` directly.
 
 ## Playbook A — Telemetry-grounded velocity retro (daily)
@@ -77,12 +77,12 @@ JS
 
 - `exit42Pct` (handoffs / finished workers): **green** `< 5%`; lens: `workers/stragglers`.
 - `flakePct` (fast-test FAIL → same-branch PASS ≤20 min, no static fail / gate runs): **green** `< 2%`; lens: `merge/flakes`.
-- `p90p50` (worker wall-clock p90 / p50): **green** `< 2.5x`; lens: `workers/stragglers` + `coordinator/kovo-worker-1`.
+- `p90p50` (worker wall-clock p90 / p50): **green** `< 2.5x`; lens: `workers/stragglers` + `coord`.
 - `postReviewPending` (`check-kernel-review.ts --list-pending`): report-only count (a pending review is the normal state after every kernel landing; R3-05 rule 6). **Red** only on `postReviewOpenP0 > 0` (`check-post-merge-review.mts --list-open --json`), `reviewerOutage` (`post-merge-review-health.json` status `auth_outage`), or `-1` (a check failed).
 - `unwiredBaselineDelta` (`scripts/unwired-baseline.json` entries vs `main` `RETRO_HOURS` ago): **green** `<= 0`; lens: Playbook B (`scripts/skills` + owning slice).
-- `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coordinator/kovo-worker-1` + card lists `unjustifiedGeminiWorkers`.
+- `unjustified_gemini_spawns` (room-transcript `swarm` `add` with `model` `gemini-*` excluding read-only `c*-carbon`/`c*-neon` seats, agent-docs workers carrying `Agent-docs-author: gemini-4-neon`, and briefs citing `exit=42` + `worker-logs/…log` + `.kovo-handoff.json`; `null` = no transcript): **green** `0` (`> 0` trips the morning anomaly card); lens: `coord` + card lists `unjustifiedGeminiWorkers`.
 
-Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count them in `staticFails`; recurring guards go to `coordinator/kovo-worker-1`. `unjustified_gemini_spawns` enforces [`gemini-workers.md`](../room-manager/rules/gemini-workers.md): agent-docs-only Gemini Neon spawns ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)) and read-only `consult-neon` stay uncounted. Always set `KOVO_ROOM_TRANSCRIPT` on nightly runs.
+Static `FAIL-FAST` guards are deterministic worker errors, not flakes: count them in `staticFails`; recurring guards go to `coord`. `unjustified_gemini_spawns` enforces [`gemini-workers.md`](../room-manager/rules/gemini-workers.md): agent-docs-only Gemini Neon spawns ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)) and read-only `consult-neon` stay uncounted. Always set `KOVO_ROOM_TRANSCRIPT` on nightly runs.
 
 ### A2b. `$0` 5-tripwire velocity gate (daily 06:00 retro + 6h Velocity Kaizen cron)
 
@@ -115,7 +115,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 1. **Dispatch the lenses in parallel** as one background batch (`node scripts/kovo-dispatch.mjs --pool auto --dag retro-lenses.json`, 3 read-only `--mode research` jobs: `retro-stragglers`, `retro-flakes`, `retro-coord`; pass metrics JSON + lens brief only, never raw logs; ≤30-line structured return):
    - `workers/stragglers`: `{branch, durMin, cause class, fix lease}`
    - `merge/flakes`: `{test file, failure class, root-cause file:line, proposed deterministic fix}`
-   - `coordinator/kovo-worker-1`: `{waste class, minutes lost, rule or skill edit to propose}`
+   - `coord`: `{waste class, minutes lost, rule or skill edit to propose}`
 2. **Auto-fix concrete gate flakes.** Each `merge/flakes` row with a concrete root cause gets one implement worker on `agents/fix-gate-flake-<slug>` (`fix(gate):` / `test(worker-gate):`). Fix the mechanism (deterministic ordering, isolated state, injected clocks); never bump timeouts or add retries; quarantine (`tests/QUARANTINE.json`) only when intractable. Gate-repair commits are **`tests/` only** unless carrying `Kernel-change:` + `Reviewed-by:` (R3-05 §4). Stragglers and coordinator findings are **proposals**, not auto-fixes.
 3. **Surface exactly one morning card** (unfenced in the real message; set `supersedes` to yesterday's open retro card) and append the 6-line log entry (`ANOMALY` + `<letter>=RED`):
 
@@ -134,7 +134,7 @@ Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene r
 Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, last merge-gate PASS).
 
 1. **Dispatch 8–16 parallel read-only Opus slices** (`--mode research`, one `kovo-dispatch.mjs --dag`; split large slices; add `foundry` slice via `"targetMirror"`):
-   - `engine`: `src/server/engine*/`, planners, Lead Market / hunters
+   - `engine`: `src/server/engine*/`, planners, hunters
    - `verify`: `src/server/verify/`, oracles, choreography (kernel files **report-only**)
    - `core/discovery`: discovery, surface / route enrichment, protocol codecs
    - `orchestration/ui`: `src/server/orchestration/` (telemetry **excluded**), `src/components/`, RPC
@@ -162,7 +162,7 @@ Run only when Step 0 is not busy and `main` is green (`main-red.lock` clear, las
 
    Lens returns `{file, ms, cost class (real sleep | Chromium | cold tsc | serial fixture setup | fuzz iterations), proposed fix}`. Fix the mechanism (inject clocks, share fixtures, seeded corpus + full sweep in `sim-gate`), never the assertion.
 
-2. **C2 — Isolated vs batched census:** `node scripts/lib/fast-test-batches.mjs --json`; log `fastFiles`, `isolated`, `batched`, top 3 `byReason`. Flag increases in `isolated`; propose `agents/test-batch-<slug>` for `slow` / `global:*` files with self-restoring fixes.
+2. **C2 — Isolated vs batched census:** `node scripts/lib/fast-test-batches.mjs --json`; log `fastFiles`, `isolated`, `warm`, top 3 `byReason`. Flag increases in `isolated`; propose `agents/test-batch-<slug>` for `slow` / `global:*` files with self-restoring fixes.
 3. **C3 — New flakes within 24h (daily):**
 
    ```bash

@@ -10,7 +10,7 @@
  *   next [--track <t>] [--limit <n>] [--json] [--include-deferred] [--emit-dag <out.dag.json> ...]
  *   triage-c100 [--track <t>] [--json]
  *   claim <id...> [--by <name>]
- *   done  <id...> [--sha <sha>]   (the last open item of an `originRoom` closing prints SIGNOFF_DUE)
+ *   done  <id...> [--sha <sha>]   (the last open item of an origin room closing prints SIGNOFF_DUE)
  *   prune-stale-merge-noise [--dry-run | --apply] [--older-than-hours <n>]
  *
  * Global: `--file <path>` overrides the store (hermetic tests). Exit 0 ok, 1 store/IO failure, 2 usage/validation.
@@ -231,18 +231,24 @@ function latestGreenMain(cwd: string): { sha: string; committedAtMs: number } | 
   return { sha, committedAtMs: Number(seconds) * 1000 }
 }
 
-/** Each originRoom whose last open / claimed item just closed: its sign-off is due (pending-signoffs.mts). */
+/**
+ * Each origin room of a just-closed item whose owned items are now all done: its sign-off is due
+ * (pending-signoffs.mts room scope: records whose expected branches landed under `cwd`, else the room-wide record,
+ * re-marked even when already accepted because new owned work closed). `closed` holds only items this call moved
+ * to done, so a replayed `done` re-marks nothing.
+ */
 function markRoomSignoffsDue(
   closed: readonly BacklogItem[],
   items: readonly BacklogItem[],
-  io: { env: Record<string, string | undefined>; now: string; stdout: Writable },
+  io: { env: Record<string, string | undefined>; cwd: string; now: string; stdout: Writable },
 ): void {
-  const rooms = new Set(closed.flatMap(i => (i.originRoom === undefined ? [] : [i.originRoom])))
+  const rooms = new Set(closed.flatMap(i => i.originRooms ?? []))
   for (const room of rooms) {
-    const ofRoom = items.filter(i => i.originRoom === room)
+    const ofRoom = items.filter(i => i.originRooms?.includes(room))
     if (ofRoom.some(i => i.status !== 'done')) continue
     const landedShas = [...new Set(ofRoom.flatMap(i => (i.landedSha ? [i.landedSha] : [])))]
-    const input = { originRoom: room, milestoneId: null, landedShas, dagRunIds: [], now: io.now }
+    const scope = { kind: 'room', repoRoot: io.cwd } as const
+    const input = { originRoom: room, scope, landedShas, dagRunIds: [], now: io.now }
     for (const r of markSignoffDue(input, pendingSignoffsPath(io.env)))
       io.stdout.write(`${signoffDueLine(r)}\n`)
   }
@@ -289,16 +295,21 @@ export function main(
     }
     if (cmd === 'claim' || cmd === 'done') {
       const by = val(flags, '--by') ?? env.USER ?? 'coordinator'
-      const { changed, after } = mutateBacklog(file, items => {
+      const { changed, closed, after } = mutateBacklog(file, items => {
         const out =
           cmd === 'claim'
             ? claimItems(items, ids, by, now())
             : doneItems(items, ids, val(flags, '--sha') ?? null, now())
-        return { items: out.items, result: { changed: out.changed, after: out.items } }
+        // A replayed `done` hands back the stored row unchanged: only rows that moved to done count as closed.
+        const moved = out.changed.filter(i => i.status === 'done' && !items.includes(i))
+        return {
+          items: out.items,
+          result: { changed: out.changed, closed: moved, after: out.items },
+        }
       })
       for (const i of changed)
         stdout.write(`${i.status} ${i.id}${i.landedSha ? ` @${i.landedSha}` : ''}\n`)
-      if (cmd === 'done') markRoomSignoffsDue(changed, after, { env, now: now(), stdout })
+      if (cmd === 'done') markRoomSignoffsDue(closed, after, { env, cwd, now: now(), stdout })
       return 0
     }
     if (cmd === PRUNE) {

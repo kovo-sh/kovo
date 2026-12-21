@@ -8,7 +8,7 @@ Before parking on `swarm_wait` on every compaction resume and wakeup: run `node 
 
 Run `scripts/parallel-pulse.sh` while a batch is in flight and act on its signals:
 
-- `clean + ahead` → merge + push (except R3-05 kernel branches);
+- `clean + ahead` → `scripts/merge-stream.sh <branch>` (the merge train pushes; except R3-05 kernel branches);
 - unstarted P0 on free lease → launch; P0 lease-blocked → reclaim; unmeasured gate → start;
 - `ACTION LEASE_IDLE_VIOLATION` → pop `nextQueue` immediately (below);
 - `FOLLOW_THROUGH_DUE` → dispatch the next wave;

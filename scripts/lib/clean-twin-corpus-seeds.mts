@@ -122,13 +122,22 @@ export const MODEL_EVALUATORS: readonly ModelEvaluator[] = [
   { name: 'evaluateSnapshot', evaluate: evaluateKisSnapshot },
 ]
 
-/** Both kernel entrypoints must confirm; the first rejecting one names the verdict. */
-export function evaluateBoth(s: FuzzSubject): FuzzVerdict {
-  for (const e of MODEL_EVALUATORS) {
+/**
+ * A causal capsule confirms when EITHER kernel entrypoint confirms: a clean-twin mutant that confirms on
+ * `evaluateCausalProof` alone (or `evaluateSnapshot` alone) is a false positive, never a rejection. A rejection
+ * names every entrypoint's reject code.
+ */
+export function evaluateEither(
+  s: FuzzSubject,
+  evaluators: readonly ModelEvaluator[] = MODEL_EVALUATORS,
+): FuzzVerdict {
+  const rejected: string[] = []
+  for (const e of evaluators) {
     const v = e.evaluate(s)
-    if (!v.confirmed) return { confirmed: false, rejectedBy: `${e.name}:${String(v.rejectedBy)}` }
+    if (v.confirmed) return { confirmed: true, rejectedBy: null }
+    rejected.push(`${e.name}:${String(v.rejectedBy)}`)
   }
-  return { confirmed: true, rejectedBy: null }
+  return { confirmed: false, rejectedBy: rejected.join(',') }
 }
 
 /** Every confirming relational TP sealer pin of the corpus under `repo`, sorted by fixture id. */
@@ -274,9 +283,9 @@ const ORACLE_EVALUATORS: Readonly<Record<string, ModelEvaluator>> = {
       }),
   },
 }
-const BOTH: ModelEvaluator = {
-  name: 'evaluateCausalProof+evaluateSnapshot',
-  evaluate: evaluateBoth,
+const EITHER: ModelEvaluator = {
+  name: 'evaluateCausalProof|evaluateSnapshot',
+  evaluate: s => evaluateEither(s),
 }
 const LIFECYCLE_FAMILIES = new Set(['temporal_revocation'])
 
@@ -316,7 +325,7 @@ export function corpusLifecycleSeeds(repo: string): LifecycleSeed[] {
       out.push({
         seed: `${CORPUS_REL}/${file}#${pin.id}`,
         subject: { kind: 'kis', snapshot },
-        evaluator: BOTH,
+        evaluator: EITHER,
       })
     }
   }

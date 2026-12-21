@@ -470,3 +470,75 @@ describe('P2-2B-Pre-4k2: revocation scope + read replay through the sealer and t
     )
   })
 })
+
+// ---- R3-05 P0 41ef695507e5: a grant revoke's 403 / 404 leaves G0 authenticated; the replay must be the gated request ----
+
+describe('R3-05 P0 41ef695507e5: grant revocation replay bound to the pre-grant refused request', () => {
+  const sibling = sealerCorpus.causalSealerPins.filter(p =>
+    p.id.startsWith('p2-2bpre4k2-grant-sibling-route-replay-'),
+  )
+
+  test('the corpus pins a 403 and a 404 sibling-route replay as rejecting fp twins', () => {
+    assert.equal(sibling.length, 2)
+    for (const pin of sibling) {
+      assert.equal(pin.side, 'fp')
+      assert.equal(pin.expected.reason, 'pre_grant_control_not_bound')
+    }
+  })
+
+  for (const pin of sibling)
+    test(`fp ${pin.id}: a benign sibling-route write after an enforced revoke rejects (live == KIS)`, () => {
+      const { revocationScope: scope, postRevokeReplay } = pin.request
+      assert.equal(scope.kind, 'grant_or_share_revoke')
+      const pre = pin.request.ledger.find(x => x.exchangeId === scope.preGrantControl)
+      const replay = pin.request.ledger.find(x => x.exchangeId === postRevokeReplay)
+      assert.notEqual(pre?.pathAndQuery, replay?.pathAndQuery, 'the replay is a sibling route')
+      const { live, row } = settleWithKis(pin.request)
+      assert.equal(live.ok, false, JSON.stringify(live))
+      if (live.ok) return
+      assert.equal(live.rejectCode, 'causal_boundary_uncontrolled')
+      assert.equal(missOf(live.unsat), 'pre_grant_control_not_bound')
+      const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson(row))
+      assert.ok(snapshot)
+      const replayed = evaluateSnapshot(snapshot)
+      assert.equal(replayed?.confirmed, false)
+      assert.equal(replayed?.reasonCode, live.rejectCode)
+    })
+})
+
+// ---- R3-05 review: the pre-grant control binds the replay on every SAME_REQUEST axis (object, operation) ----
+
+describe('R3-05 review: grant revoke pre-grant control must be the replay request itself', () => {
+  const CASE = 'r305-p2-2bpre4k2-grant-replay-sibling-object-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly causalSealerPins: readonly SealerPin[]
+  }
+
+  test('the case is a rejecting fp corpus pin with a confirming anchor', () => {
+    assert.equal(corpus.id, CASE)
+    assert.equal(corpus.side, 'fp')
+    assert.deepEqual(
+      corpus.causalSealerPins.map(p => p.side),
+      ['tp', 'fp', 'fp'],
+    )
+  })
+
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
+      const { live, row } = settleWithKis(pin.request)
+      assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
+      if (!live.ok) {
+        assert.equal(live.rejectCode, pin.expected.rejectCode)
+        assert.equal(missOf(live.unsat), pin.expected.reason)
+      }
+      const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson(row))
+      assert.ok(snapshot)
+      const replayed = evaluateSnapshot(snapshot)
+      assert.equal(replayed?.confirmed, live.ok)
+      assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)
+    })
+})

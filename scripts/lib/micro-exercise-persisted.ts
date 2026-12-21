@@ -9,7 +9,8 @@
 import type { RunCellResult } from '../../src/server/app/run-cell.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 import type { ExerciseMode } from '../../tests/fixtures/micro-exercises/types.ts'
-import type { MicroCellScore, MicroTwinResult } from '../run-micro-exercises.ts'
+import type { MicroExercise } from '../../tests/fixtures/micro-exercises/types.ts'
+import type { MicroCellScore, MicroExerciseScore, MicroTwinResult } from '../run-micro-exercises.ts'
 import { persistedCellConfirmations } from './arena-graceful-stop.ts'
 
 /** Marker of a twin cell whose host-persisted confirmed-finding count is unknown (fail closed, not credited). */
@@ -110,4 +111,51 @@ export function engineCountMismatch(
   return (
     engineReported !== null && persisted.kind === 'measured' && engineReported !== persisted.count
   )
+}
+
+/** One exercise's verdicts, derived only from its two twins' measured cell facts (never a reported boolean). */
+export function scoreExercise(
+  ex: MicroExercise,
+  vuln: MicroCellScore,
+  clean: MicroCellScore,
+  elapsedSec: number,
+): MicroExerciseScore {
+  const fired = Object.entries(vuln.confirmedByOracle).filter(([, n]) => n > 0)
+  const truePositive = vulnTwinConfirmed(vuln)
+  const hit = truePositive && fired.some(([o]) => ex.expectedOracles.includes(o))
+  return {
+    id: ex.id,
+    shape: ex.shape,
+    expectedOracles: ex.expectedOracles,
+    vuln,
+    clean,
+    truePositive,
+    falsePositive: cleanTwinConfirmed(clean),
+    onTarget: ex.expectedOracles.length === 0 ? null : hit,
+    elapsedSec,
+  }
+}
+
+/**
+ * A shard's streamed record, re-scored here from its cell facts against the planned exercise: the remote
+ * `truePositive` / `falsePositive` / `onTarget` booleans (older or divergent code) are never trusted.
+ */
+export function rescoredShardRecord(
+  line: string,
+  planned: readonly MicroExercise[],
+): MicroExerciseScore | null {
+  if (!line.startsWith('{')) return null
+  try {
+    const s = (JSON.parse(line) as { score?: Partial<MicroExerciseScore> }).score
+    const ex = planned.find(e => e.id === s?.id)
+    if (!s || !ex || !s.vuln || !s.clean || typeof s.elapsedSec !== 'number') return null
+    return scoreExercise(ex, s.vuln, s.clean, s.elapsedSec)
+  } catch (err) {
+    // A malformed record (bad JSON, or cell facts with no valid persisted count) is dropped and counted missing.
+    process.stderr.write(
+      `run-micro-exercises: unscorable shard record dropped (${err instanceof Error ? err.message : String(err)}): ` +
+        `${line.slice(0, 120)}\n`,
+    )
+    return null
+  }
 }

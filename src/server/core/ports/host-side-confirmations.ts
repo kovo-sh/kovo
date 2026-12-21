@@ -68,3 +68,26 @@ export function accountHostSideConfirmations<T extends HostSideRows>(
     bump(`host_side_confirmations.${c.kind}.${verdictKindOf(c)}`)
   return out
 }
+
+/**
+ * The persisted receipt ids of an outcome's host-side confirmations (auto-matrix `confirmed` rows + auto
+ * refused-then-done `persisted` rows): the FindingSink row ids published to the run-shared confirmed board. Every
+ * kernel-port wrapper that tracks confirmed receipts (parent-receipt lineage, duplicate facts) reads them here, so a
+ * host-side confirmation never bypasses a wrapper the agent's own `--prove` passes through.
+ */
+export function confirmedHostSideReceiptIdsOf(out: HostSideRows): string[] {
+  const ids: string[] = []
+  for (const c of settledHostConfirmationsOf(out)) {
+    switch (c.kind) {
+      case 'auto_matrix':
+        if (c.proof.verdict.kind === 'confirmed') ids.push(c.proof.verdict.receiptId)
+        break
+      case 'auto_refused_then_done':
+        if (c.row.verdict.kind === 'persisted') ids.push(c.row.verdict.findingId)
+        break
+      default:
+        assertNever(c, 'HostSideConfirmation')
+    }
+  }
+  return ids
+}

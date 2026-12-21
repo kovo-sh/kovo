@@ -30,6 +30,12 @@ export interface RouteTemplateOptions {
    * tokens, prefixed IDs) to `:id`. Default `true`.
    */
   collapseConcreteIds?: boolean
+  /**
+   * Fold a `<word>[_-]<token>` prefixed ID only when its token is all digits (`org-1`, `usr_123`), so digit-bearing
+   * static route words (`search-v2`, `upload-s3`, `login-2fa`) stay literal. Lead operation identity mode, where a
+   * folded `:id` is a coverage wildcard. Default `false`.
+   */
+  literalDigitBearingWords?: boolean
 }
 
 const isLower = (ch: string): boolean => ch >= 'a' && ch <= 'z'
@@ -163,11 +169,15 @@ function isPrefixedOrBareHex(v: string): boolean {
   return hex.length >= 8 && every(hex, isHex)
 }
 
-/** `<1-12 letters>[_-]` then `[0-9a-z_-]*` whose first digit precedes its first separator (`inv_2024a`, `job-7`). */
-function isPrefixedDigitId(v: string): boolean {
+/**
+ * `<1-12 letters>[_-]` then `[0-9a-z_-]*` whose first digit precedes its first separator (`inv_2024a`, `job-7`);
+ * with `digitsOnly`, the token after the separator must be all digits (`job-7`, never `search-v2` / `login-2fa`).
+ */
+function isPrefixedDigitId(v: string, digitsOnly: boolean): boolean {
   const prefix = leadRun(v, isLetter)
   if (prefix < 1 || prefix > 12 || !isIdSep(v[prefix] ?? '')) return false
   const rest = v.slice(prefix + 1)
+  if (digitsOnly) return isDigits(rest)
   return every(rest, isAlnumOrSep) && leadRun(rest, isAlnum) > leadRun(rest, isLetter)
 }
 
@@ -249,14 +259,14 @@ function decodeSegmentSafe(segment: string): string {
   }
 }
 
-function isConcreteIdSegment(decoded: string): boolean {
+function isConcreteIdSegment(decoded: string, literalDigitBearingWords: boolean): boolean {
   if (isVersionOrProtocolSegment(decoded)) return false
   return (
     isUuidSegment(decoded) ||
     isUlidSegment(decoded) ||
     isNumericSegment(decoded) ||
     isPrefixedOrBareHex(decoded) ||
-    isPrefixedDigitId(decoded) ||
+    isPrefixedDigitId(decoded, literalDigitBearingWords) ||
     isPrefixedMixedCaseId(decoded) ||
     isPrefixedOpaqueId(decoded) ||
     isCompactPrefixNumId(decoded) ||
@@ -295,6 +305,7 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
   const preserveParamNames = options?.preserveParamNames === true
   const preserveColonParams = options?.preserveColonParams === true
   const collapseConcreteIds = options?.collapseConcreteIds !== false
+  const literalDigitBearingWords = options?.literalDigitBearingWords === true
 
   const raw = path.trim()
   if (!raw) return '/'
@@ -337,7 +348,7 @@ function canonicalRouteTemplateText(path: string, options?: RouteTemplateOptions
       return ':id'
     }
 
-    if (collapseConcreteIds && isConcreteIdSegment(decoded)) {
+    if (collapseConcreteIds && isConcreteIdSegment(decoded, literalDigitBearingWords)) {
       return ':id'
     }
 

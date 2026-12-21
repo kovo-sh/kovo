@@ -10,6 +10,11 @@ import {
   runBinarySplit,
   type SplitOutcome,
 } from '../scripts/lib/merge-batch-solo-fanout.mts'
+import {
+  formatGatePlacementLine,
+  planGatePlacement,
+  type GatePlacementCandidate,
+} from '../scripts/lib/merge-gate-load-placement.mts'
 
 const tick = (ms: number) => new Promise(r => setTimeout(r, ms))
 
@@ -95,4 +100,54 @@ test('nested turns of a nested turn queue on their own level (no deadlock), reje
       'a rejected nested turn never blocks its next sibling',
     )
   })
+})
+
+// Solo fan-out placement (merge-gate-load-placement `planGatePlacement`): a node is free only when
+// (dual-horizon CPU load + cores this plan already reserved on it + the gate being placed) / nproc <= 1. Judging the
+// measured load alone made nodes up to ~1.54 load1/core look free and stacked a fan-out gate on every picked node.
+
+const cand = (
+  name: string,
+  load1: number,
+  nproc: number,
+  freeRatio = 0.5,
+): GatePlacementCandidate => ({
+  name,
+  local: name === 'local',
+  probe: { load1, nproc, pressure: { cpuBusyRatio: 0 } },
+  freeRatio,
+})
+
+test('a node whose measured load fits but cannot absorb the gate is skipped while another fits', () => {
+  // busy: load1 6 on 4 cores -> floor min(6,4)*0.65 = 2.6 cores (0.65/core, "free" by measured load alone);
+  // with a 2-core gate 4.6/4 = 1.15 > 1.
+  const plan = planGatePlacement([cand('busy', 6, 4), cand('idle', 0, 4)], 2)
+  assert.deepEqual(plan.hosts, ['idle'])
+  const busy = plan.decisions.find(d => d.name === 'busy')
+  assert.equal(busy?.reason, 'skipped_overloaded')
+  assert.equal(busy?.loadPerCore, 0.65)
+  assert.ok(busy?.withGatePerCore !== null && busy!.withGatePerCore! > 1)
+  assert.match(formatGatePlacementLine(busy!), /with_gate=1\.15 reason=skipped_overloaded/)
+})
+
+test('slots on one node charge the plan reservation before the next slot is judged', () => {
+  // 8 cores idle, 3-core gate: slot 1 -> 3/8, slot 2 -> 6/8, slot 3 -> 9/8 skipped.
+  const plan = planGatePlacement([cand('n', 0, 8), cand('n', 0, 8), cand('n', 0, 8)], 3)
+  assert.deepEqual(plan.hosts, ['n', 'n'])
+  assert.deepEqual(
+    plan.decisions.map(d => d.reason),
+    ['picked', 'picked', 'skipped_overloaded'],
+  )
+})
+
+test('when no node can absorb the gate only the least-loaded one is picked (only_option)', () => {
+  const plan = planGatePlacement([cand('a', 8, 4), cand('b', 3.5, 4)], 2)
+  assert.deepEqual(plan.hosts, ['b'])
+  assert.deepEqual(
+    plan.decisions.map(d => [d.name, d.reason]),
+    [
+      ['b', 'only_option'],
+      ['a', 'skipped_overloaded'],
+    ],
+  )
 })

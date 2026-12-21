@@ -248,6 +248,34 @@ describe('KOVO-NEXT-P7A contrastive trajectory miner (real CLI)', () => {
     assert.equal(rep.nearMissClusters[0].buckets[0].code, 'no_differential')
   })
 
+  it('unions persona sets across DBs: alice in one DB + bob in another is a 2-persona near miss', () => {
+    const one = (stamp: string, run: string, persona: string): string =>
+      makeRunDb(`app-d-${stamp}`, {
+        verdicts: [
+          {
+            run,
+            oracle: 'cross_tenant_write',
+            method: 'PUT',
+            path: '/api/docs/3',
+            outcome: 'rejected',
+            failedStage: 'kernel',
+            reason: 'no_differential',
+          },
+        ],
+        exchanges: [{ run, method: 'PUT', path: '/api/docs/3', status: 200, persona }],
+      })
+    const r = run([
+      '--runs',
+      `${one('20261203T000000Z', 'rd1', 'alice')},${one('20261204T000000Z', 'rd2', 'bob')}`,
+      '--json',
+    ])
+    assert.equal(r.code, 0, r.stderr)
+    const clusters = JSON.parse(r.stdout).nearMissClusters
+    assert.equal(clusters.length, 1)
+    assert.equal(clusters[0].crossPrincipalPersonas, 2)
+    assert.equal(clusters[0].crossPrincipal2xx, 2)
+  })
+
   it('reads legacy KIS rows for runs without verify_result events', () => {
     const dir = makeRunDb('app-b', {
       verdicts: [],

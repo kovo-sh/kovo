@@ -21,7 +21,6 @@ import {
   type RawFindingRow,
   type TriagedFinding,
 } from '../../core/dedup/finding-codec.ts'
-import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import { normalizeFindingSeverityOverride } from '../../../findings-view.ts'
 import { redact, redactExactValues, type NamedSecret } from '../../redact.ts'
 import * as tables from '../schema.ts'
@@ -48,6 +47,22 @@ const operatorTriageStatusSet = new Set<string>(operatorTriageStatuses)
 const operatorSeverityOverrideSet = new Set<string>(operatorSeverityOverrides)
 
 const patchProposalReviewStatusSet = new Set<string>(patchProposalReviewStatuses)
+
+function parseStoredFindingObject(findingId: string, raw: string): Record<string, unknown> {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    throw new Error(
+      `Finding ${findingId} has unparseable stored JSON; refusing to triage: ${reason}`,
+    )
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Finding ${findingId} stored JSON is not an object; refusing to triage.`)
+  }
+  return parsed as Record<string, unknown>
+}
 
 export abstract class FindingsRemediationRepository extends FindingsUpsertRepository {
   recordRetestRun(
@@ -340,9 +355,11 @@ export abstract class FindingsRemediationRepository extends FindingsUpsertReposi
 
         // BH1-01: merge ONLY `operatorTriage` into the raw stored JSON. Re-encoding the decoded
         // finding would re-derive (and could rewrite) the machine verdict `status`/severity/class.
+        // Fail closed on an unparseable / non-object body: writing back `{operatorTriage}` alone
+        // would erase the finding body and its evidenceIds, letting evidence GC purge pinned rows.
         const rawJson =
           typeof existingRaw.finding === 'string'
-            ? safeJsonParse<Record<string, unknown>>(existingRaw.finding, {})
+            ? parseStoredFindingObject(existingRaw.id, existingRaw.finding)
             : { ...existingRaw.finding }
         const mergedJson = JSON.stringify({ ...rawJson, operatorTriage: nextTriage })
         this.session.client

@@ -13,9 +13,10 @@
  *   (`benchmarks/realistic-bench/EXPOSED_SEEDS.json`) and every held-out seed in the checkout's
  *   local bench ledgers (`benchmarks/results/ledger.jsonl`, `benchmarks/results/runs/*.jsonl`); the
  *   first write migrates legacy records into the store so no history is lost.
- * - An explicit registry path (`--exposed-seeds`) receives the writes, but its reads ADD to the
- *   host-wide history above (never replace it), so a fresh path cannot un-expose a seed. Hermetic
- *   tests isolate the host store with `KOVO_BENCH_STATE_DIR`.
+ * - An explicit registry path (`--exposed-seeds`) receives a copy of every write, which ALSO lands in
+ *   the host-wide store; its reads ADD to the host-wide history above (never replace it), so a fresh
+ *   path can neither un-expose a seed nor hide one from sibling worktrees. Hermetic tests isolate the
+ *   host store with `KOVO_BENCH_STATE_DIR`.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -211,7 +212,7 @@ export function loadExposedSeedState(
 }
 
 /**
- * What a write does with entry seeds the registry already holds, decided under the store lock:
+ * What a write does with entry seeds the registry already holds, decided under the host store lock:
  * - `'refuse'`: a fresh certify draw claims its seeds; any already-exposed seed means a concurrent run
  *   drew (and will score) the same held-out worlds, so the write throws and records nothing.
  * - `'dedupe'`: explicit `--seeds` and smoke re-records drop already-exposed seeds (no duplicate record).
@@ -229,28 +230,71 @@ export class HeldoutSeedOverlapError extends Error {
   }
 }
 
-/** Persist exposed held-out seeds and their highest HMAC index per certificate (locked, atomic). */
+/**
+ * Persist exposed held-out seeds and their highest HMAC index per certificate (locked, atomic).
+ * The host-wide store ALWAYS receives the record: an explicit `exposedPath` gets a copy in
+ * addition, never instead, so a sibling worktree's default reader still sees the exposure and the
+ * certify cursor (QA d69101ac3). Every writer takes the host store lock, so the overlap claim
+ * (`entry.overlap`) is checked and appended there in one critical section.
+ */
 export function recordExposedHeldoutSeeds(
   entry: Omit<ExposedSeedRecord, 'recordedAt'> & { recordedAt?: string; overlap: ExposureOverlap },
   exposedPath?: string,
   repoRoot: string = REPO_ROOT,
 ): ExposedSeedState {
-  const storePath =
-    exposedPath !== undefined ? resolveRepoPath(exposedPath, repoRoot) : defaultExposedSeedsPath()
+  const record: ExposedSeedRecord = {
+    certificateId: entry.certificateId,
+    recordedAt: entry.recordedAt ?? new Date().toISOString(),
+    domain: entry.domain,
+    startIndex: entry.startIndex,
+    endIndex: entry.endIndex,
+    seeds: [...entry.seeds],
+    ...(entry.gitSha ? { gitSha: entry.gitSha } : {}),
+  }
+  const explicitPath =
+    exposedPath === undefined ? undefined : resolveRepoPath(exposedPath, repoRoot)
+  const claim: Claim = { overlap: entry.overlap, viewPath: explicitPath }
+  // Host store first: if the explicit copy then fails, the authoritative exposure already landed.
+  const host = appendRecord(record, undefined, repoRoot, claim)
+  if (host.claimed === null || explicitPath === undefined) return host.state
+  if (explicitPath === defaultExposedSeedsPath()) return host.state
+  return appendRecord(host.claimed, explicitPath, repoRoot, null).state
+}
+
+/** Overlap claim checked under the host lock against the host view unioned with `viewPath`. */
+interface Claim {
+  readonly overlap: ExposureOverlap
+  readonly viewPath: string | undefined
+}
+
+function appendRecord(
+  candidate: ExposedSeedRecord,
+  explicitPath: string | undefined,
+  repoRoot: string,
+  claim: Claim | null,
+): { state: ExposedSeedState; claimed: ExposedSeedRecord | null } {
+  const storePath = explicitPath ?? defaultExposedSeedsPath()
   return withFileLockSync(
     storePath,
     () => {
-      const { state, persisted } = readStore(exposedPath, repoRoot)
-      // Check and append under one lock: an unlocked read before the write lets two runs claim one seed.
-      const overlapping = entry.seeds.filter(s => state.exposedSeeds.has(s))
-      if (overlapping.length > 0 && entry.overlap === 'refuse')
-        throw new HeldoutSeedOverlapError(overlapping)
-      const seeds = entry.seeds.filter(s => !state.exposedSeeds.has(s))
-      if (seeds.length === 0) return state
-      const recordedAt = entry.recordedAt ?? new Date().toISOString()
+      const { state, persisted } = readStore(explicitPath, repoRoot)
+      let record = candidate
+      if (claim !== null) {
+        // Check and append under one lock: an unlocked read before the write lets two runs claim one seed.
+        const exposed =
+          claim.viewPath === undefined
+            ? state.exposedSeeds
+            : readStore(claim.viewPath, repoRoot).state.exposedSeeds
+        const overlapping = candidate.seeds.filter(s => exposed.has(s))
+        if (overlapping.length > 0 && claim.overlap === 'refuse')
+          throw new HeldoutSeedOverlapError(overlapping)
+        const seeds = candidate.seeds.filter(s => !exposed.has(s))
+        if (seeds.length === 0) return { state, claimed: null }
+        record = { ...candidate, seeds }
+      }
       // Ledger-only legacy exposures migrate into the host store as a cursor-neutral record so they
       // survive the checkout (an explicit registry keeps only its own records; the union re-reads them).
-      if (exposedPath === undefined) {
+      if (explicitPath === undefined) {
         const recorded = new Set(state.records.flatMap(r => r.seeds))
         const ledgerOnly = [...state.exposedSeeds]
           .filter(s => !recorded.has(s))
@@ -258,7 +302,7 @@ export function recordExposedHeldoutSeeds(
         if (ledgerOnly.length > 0) {
           const migration: ExposedSeedRecord = {
             certificateId: 'legacy-ledger-migration',
-            recordedAt,
+            recordedAt: record.recordedAt,
             domain: 'certify',
             startIndex: -1,
             endIndex: -1,
@@ -268,17 +312,10 @@ export function recordExposedHeldoutSeeds(
           state.records.push(migration)
         }
       }
-      const record: ExposedSeedRecord = {
-        certificateId: entry.certificateId,
-        recordedAt,
-        domain: entry.domain,
-        startIndex: entry.startIndex,
-        endIndex: entry.endIndex,
-        seeds,
-        ...(entry.gitSha ? { gitSha: entry.gitSha } : {}),
-      }
       persisted.records.push(record)
-      state.records.push(record)
+      // The explicit view already unions the host copy written just before; never list it twice.
+      const key = recordKey(record)
+      if (!state.records.some(r => recordKey(r) === key)) state.records.push(record)
       if (record.domain === 'certify') {
         if (record.endIndex > persisted.highestIndex) persisted.highestIndex = record.endIndex
         if (record.endIndex > state.highestIndex) state.highestIndex = record.endIndex
@@ -289,7 +326,7 @@ export function recordExposedHeldoutSeeds(
         highestIndex: persisted.highestIndex,
         records: persisted.records,
       })
-      return state
+      return { state, claimed: record }
     },
     LOCK_OPTIONS,
   )

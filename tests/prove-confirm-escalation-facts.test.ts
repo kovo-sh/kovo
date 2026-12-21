@@ -54,6 +54,7 @@ function harness(verdict: (input: ProofScriptInput) => ProofScriptOutcome) {
       receiptId: 'finding-floor',
     }),
     runProofScript: async (input: ProofScriptInput) => verdict(input),
+    runExploreScript: async () => assert.fail('explore unused'),
   })
   return { kernel, counters }
 }

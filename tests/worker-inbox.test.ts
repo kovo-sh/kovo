@@ -389,6 +389,29 @@ describe('kovo-steer resolution + delivery', () => {
     )
   })
 
+  it('remote live worker --list: the cursor newline never shifts inbox offsets (last delivered stays delivered)', () => {
+    const inbox = live({ node: 'n1', host: 'n1.lan' })
+    mkdirSync(join(dir, 'wt'))
+    writeFileSync(inbox, serial(rec('a')) + serial(rec('b')))
+    writeFileSync(cursorPathFor(inbox), `${Buffer.byteLength(serial(rec('a')))}\n`)
+    // The ssh stub answers with the exact bytes `cat <cursor>; printf '\000'; cat <inbox>` writes (the cursor file
+    // keeps its own trailing newline).
+    const shell: SteerPorts = {
+      ...ports(),
+      spawnSync: ((_cmd: string, args: readonly string[]) => {
+        assert.match(String(args.at(-1)), /; printf '\\000'; cat /)
+        const stdout = `${readFileSync(cursorPathFor(inbox), 'utf8')}\0${readFileSync(inbox, 'utf8')}`
+        return { status: 0, stdout, stderr: '' }
+      }) as unknown as SteerPorts['spawnSync'],
+    }
+    assert.deepEqual(
+      listSteers('s1', inbox, shell).map(r => r.delivery),
+      ['delivered', 'pending'],
+    )
+    writeFileSync(cursorPathFor(inbox), 'x\n')
+    assert.throws(() => listSteers('s1', inbox, shell), /corrupt remote cursor/)
+  })
+
   it('remote live worker: one-shot ssh cat >> <quoted inbox> with the record on stdin', () => {
     const inbox = live({ node: 'n1', host: 'n1.lan' })
     const d = deliverSteer('s1', rec('go'), ports())

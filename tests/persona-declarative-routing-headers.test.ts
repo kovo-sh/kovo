@@ -13,7 +13,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 
-import { cliPersonaCreateInput, loadPersonaFile } from '../scripts/lib/cli-persona-file.ts'
+import {
+  cliPersonaCreateInput,
+  loadPersonaFile,
+  loadPersonaSpecs,
+} from '../scripts/lib/cli-persona-file.ts'
 import { normalizePersonaRoutingHeaders } from '../src/server/boundary/custody/persona-routing-headers.ts'
 import {
   buildPersonaHeader,
@@ -236,4 +240,69 @@ test('CLI routingHeaders persist in an owner-only sidecar and ride the persona w
     assert.ok(!needles(p).some(n => n.value === 'default'))
     assert.ok(needles(p).some(n => n.value === '1234'))
   }
+})
+
+test('CLI persona file and @bundle forward parentTenantRef into vault custody (HQ ancestry parity with UI/RPC)', t => {
+  const dir = tempDir(t, 'kovo-parent-tenant-')
+  const storage = new Store(dir)
+  t.after(() => storage.close())
+  const { id: projectId } = storage.createProject({
+    requestId: randomUUID(),
+    name: 'ParentTenant',
+    seeds: [ORIGIN],
+    environment: 'public',
+  })
+  const file = join(dir, 'hq_branch.json')
+  const secret = (): string => `tok_${randomBytes(16).toString('hex')}`
+  writeFileSync(
+    file,
+    JSON.stringify({ secret: secret(), tenantRef: 'branch-a', parentTenantRef: ' hq ' }),
+    { mode: 0o600 },
+  )
+  const bundle = join(dir, 'bundle.json')
+  writeFileSync(
+    bundle,
+    JSON.stringify({
+      version: 1,
+      personas: [
+        {
+          handle: 'bundle_branch',
+          authKind: 'bearer',
+          secret: secret(),
+          tenantRef: 'branch-b',
+          parentTenantRef: 'hq',
+          originAllowlist: [ORIGIN],
+        },
+        {
+          handle: 'bundle_root',
+          authKind: 'bearer',
+          secret: secret(),
+          tenantRef: 'hq',
+          originAllowlist: [ORIGIN],
+        },
+      ],
+    }),
+    { mode: 0o600 },
+  )
+  const parsed = [
+    loadPersonaFile(`file_branch:${file}`, [ORIGIN], false),
+    ...loadPersonaSpecs(`@${bundle}`, [ORIGIN], false),
+  ]
+  assert.deepEqual(
+    parsed.map(p => [p.handle, cliPersonaCreateInput(p, projectId).parentTenantRef ?? null]),
+    [
+      ['file_branch', 'hq'],
+      ['bundle_branch', 'hq'],
+      ['bundle_root', null],
+    ],
+  )
+  const ids = parsed.map(p => createProjectPersona(storage, cliPersonaCreateInput(p, projectId)).id)
+  const resolved = resolveRunPersonas(storage, projectId, ids)
+  assert.equal(resolved.get('file_branch')?.parentTenantRef, 'hq')
+  assert.equal(resolved.get('bundle_branch')?.parentTenantRef, 'hq')
+  assert.equal(resolved.get('bundle_root')?.parentTenantRef ?? null, null)
+
+  const bad = join(dir, 'bad.json')
+  writeFileSync(bad, JSON.stringify({ secret: secret(), parentTenantRef: 7 }), { mode: 0o600 })
+  assert.throws(() => loadPersonaFile(`bad:${bad}`, [ORIGIN], false), /"parentTenantRef" must be/)
 })

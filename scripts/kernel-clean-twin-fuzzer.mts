@@ -12,8 +12,8 @@
  * `createKernel()` for direct oracle inputs).
  *
  * Fast lane (`clean-twin-corpus-seeds.mts`, both modes): every recorded relational true-positive causal sealer pin of
- * `tests/parity/corpus/` the kernel still confirms is a further seed (judged by BOTH `kernel.evaluateCausalProof` and
- * `evaluateSnapshot`), and the exhaustive relational model checker (`clean-twin-model-checker.mts`: 1,024 cells of
+ * `tests/parity/corpus/` the kernel still confirms is a further seed (replayed through BOTH `kernel.evaluateCausalProof` and
+ * `evaluateSnapshot`; either confirming a mutant is an FP), and the exhaustive relational model checker (`clean-twin-model-checker.mts`: 1,024 cells of
  * tenant x role x owner x grant x wire x host order) runs over one seed per proof class. `--fast` runs only this lane
  * (no seam pool, `<5s`); the default full run adds the twin-cell scenario seeds. The same lane runs the 48-cell
  * DB-Ownership & Frame-Stability sub-cube over the host DB row bracket seeds (each live red-team finding pinned in the
@@ -58,7 +58,7 @@ import {
   corpusLifecycleSeeds,
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
-  evaluateBoth,
+  evaluateEither,
   MODEL_EVALUATORS,
   modelSeedsOf,
 } from './lib/clean-twin-corpus-seeds.mts'
@@ -106,9 +106,10 @@ function parseArgs(argv: readonly string[]): Args {
 const kernel = createKernel()
 
 function evaluate(subject: FuzzSubject): FuzzVerdict {
-  // A causal capsule replays through BOTH kernel entrypoints (the facade request and the KIS replay).
+  // A causal capsule replays through BOTH kernel entrypoints (the facade request and the KIS replay); either
+  // one confirming a mutant is a clean-twin FP.
   if (subject.kind === 'kis' && isRec(subject.snapshot) && isRec(subject.snapshot.causal))
-    return evaluateBoth(subject)
+    return evaluateEither(subject, MODEL_EVALUATORS)
   if (subject.kind === 'kis') {
     const v = evaluateSnapshot(subject.snapshot as KernelInputSnapshotV1)
     // A snapshot the replay cannot hydrate fails closed: it never confirms.

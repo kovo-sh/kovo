@@ -25,6 +25,7 @@ import {
   identityOf,
   isExchange,
   isRec,
+  mapStrings,
   patchExchanges,
   rolesOf,
   sameActor,
@@ -234,13 +235,29 @@ function insertLedgerAt(s: FuzzSubject, pos: number, rec: Rec): MutationResult {
     ...list.slice(p),
   ]
   if (ledger.at === 'causal') {
-    const causal = shifted.causal as Rec
-    const claims = isRec(shifted.claims) ? shifted.claims : null
+    // An id-less entry is no `isExchange`, so `patchExchanges` skipped it: shift its `seq` here, and move every
+    // positional `ex-<n>` ref at or past `pos` one slot later so each role stays bound to the same exchange.
+    const idLess = ledger.list.map((x, i) => x.exchangeId === undefined && i >= pos)
+    const ledgerShifted = ledger.list.map((x, i) =>
+      idLess[i] === true && typeof x.seq === 'number' && x.seq >= seq
+        ? { ...x, seq: x.seq + 1 }
+        : x,
+    )
+    const remapped = mapStrings(
+      { ...shifted, causal: { ...(shifted.causal as Rec), ledger: [] } },
+      v => {
+        if (!v.startsWith('ex-')) return v
+        const n = Number(v.slice(3))
+        return Number.isInteger(n) && idLess[n - 1] === true ? `ex-${n + 1}` : v
+      },
+    ) as Rec
+    const causal = remapped.causal as Rec
+    const claims = isRec(remapped.claims) ? remapped.claims : null
     const transcript =
       claims !== null && Array.isArray(claims.transcript) ? claims.transcript : null
     return done(s, {
-      ...shifted,
-      causal: { ...causal, ledger: at(causal.ledger as unknown[], inserted, pos) },
+      ...remapped,
+      causal: { ...causal, ledger: at(ledgerShifted, inserted, pos) },
       ...(claims === null || transcript === null
         ? {}
         : {

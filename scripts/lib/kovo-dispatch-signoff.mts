@@ -290,7 +290,8 @@ export function createDispatchSignoffs(
         }
         const shas = landings.flatMap(l => (l.landing.kind === 'landed' ? [l.landing.tip] : []))
         try {
-          const input = { originRoom: g.originRoom, milestoneId: g.milestoneId, landedShas: shas }
+          const scope = { kind: 'milestone', milestoneId: g.milestoneId } as const
+          const input = { originRoom: g.originRoom, scope, landedShas: shas }
           const due = markSignoffDue(
             { ...input, dagRunIds: runId === null ? [] : [runId], now: now() },
             file,

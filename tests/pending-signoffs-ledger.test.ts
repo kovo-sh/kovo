@@ -126,7 +126,13 @@ describe('pending-signoffs ledger CLI', () => {
       )
     const due = (m: string, at: string) =>
       markSignoffDue(
-        { originRoom: 'jam-b', milestoneId: m, landedShas: ['abc1234'], dagRunIds: [], now: at },
+        {
+          originRoom: 'jam-b',
+          scope: { kind: 'milestone', milestoneId: m },
+          landedShas: ['abc1234'],
+          dagRunIds: [],
+          now: at,
+        },
         file,
       )
     assert.equal(due('old', minutesAgo(20))[0]?.status, 'SIGNOFF_DUE')
@@ -331,6 +337,31 @@ describe('kovo-dispatch originRoom / milestoneId', () => {
   })
 })
 
+describe('pending-signoffs mark-due room scope', () => {
+  it('flips only records whose expected branches landed (real process, real git)', () => {
+    const dir = fresh()
+    const env = baseEnv(dir)
+    const repo = join(dir, 'repo')
+    mkdirSync(repo)
+    const g = gitRepo(repo)
+    const reg = (m: string, ...extra: string[]) =>
+      run(LEDGER_CLI, ['register', '--room', 'jam-r', '--milestone', m, ...extra], env)
+    assert.equal(reg('dispatch-m', '--branches', 'agents/jam-work', '--base', g.base).code, 0)
+    assert.equal(reg('hand-m').code, 0)
+    const markRoom = () =>
+      run(LEDGER_CLI, ['mark-due', '--room', 'jam-r', '--repo', repo, '--sha', 'ccccccc'], env)
+    const first = markRoom()
+    assert.equal(first.code, 0, first.stderr)
+    assert.equal(first.stdout, 'SIGNOFF_DUE room=jam-r milestone=hand-m shas=ccccccc\n')
+    const status = (m: string) =>
+      loadPendingSignoffs(env.KOVO_PENDING_SIGNOFFS_PATH).find(r => r.milestoneId === m)?.status
+    assert.equal(status('dispatch-m'), 'open') // its branch has not landed: no early ping
+    g.land()
+    assert.match(markRoom().stdout, /SIGNOFF_DUE room=jam-r milestone=dispatch-m shas=ccccccc/)
+    assert.equal(status('dispatch-m'), 'SIGNOFF_DUE')
+  })
+})
+
 describe('coord-backlog done -> SIGNOFF_DUE', () => {
   it('fires only when the last open item of an originRoom closes (real process)', () => {
     const dir = fresh()
@@ -364,7 +395,7 @@ describe('coord-backlog done -> SIGNOFF_DUE', () => {
       )
     assert.equal(add('jam-f-1', 'scripts/one.mts').code, 0)
     assert.equal(add('jam-f-2', 'scripts/two.mts').code, 0)
-    assert.match(readFileSync(store, 'utf8'), /"originRoom":"jam-f"/)
+    assert.match(readFileSync(store, 'utf8'), /"originRooms":\["jam-f"\]/)
     const first = run(BACKLOG_CLI, ['done', '--file', store, 'jam-f-1', '--sha', 'aaaaaaa'], env)
     assert.equal(first.code, 0, first.stderr)
     assert.equal(first.stdout, 'done jam-f-1 @aaaaaaa\n')
@@ -376,5 +407,111 @@ describe('coord-backlog done -> SIGNOFF_DUE', () => {
     )
     const [r] = loadPendingSignoffs(env.KOVO_PENDING_SIGNOFFS_PATH)
     assert.equal(r?.status, 'SIGNOFF_DUE')
+  })
+
+  const addFor =
+    (env: Record<string, string>, store: string) =>
+    (id: string, file: string, room: string, summary = `item ${id}`) =>
+      run(
+        BACKLOG_CLI,
+        [
+          'add',
+          '--file',
+          store,
+          '--id',
+          id,
+          '--source',
+          room,
+          '--track',
+          'systemic',
+          '--priority',
+          'p2',
+          '--urgency',
+          'pull',
+          '--files',
+          file,
+          '--summary',
+          summary,
+          '--origin-room',
+          room,
+        ],
+        env,
+      )
+
+  it('re-marks an accepted room when a new owned item closes without --sha; a replay prints nothing', () => {
+    const dir = fresh()
+    const env = baseEnv(dir)
+    const store = join(dir, 'backlog.jsonl')
+    const add = addFor(env, store)
+    assert.equal(add('jam-g-1', 'scripts/one.mts', 'jam-g').code, 0)
+    const done = (id: string, ...extra: string[]) =>
+      run(BACKLOG_CLI, ['done', '--file', store, id, ...extra], env, dir)
+    assert.match(
+      done('jam-g-1', '--sha', 'aaaaaaa').stdout,
+      /SIGNOFF_DUE room=jam-g milestone=jam-g/,
+    )
+    const accept = run(LEDGER_CLI, ['accept', '--room', 'jam-g'], env)
+    assert.equal(accept.code, 0, accept.stderr)
+    assert.equal(add('jam-g-2', 'scripts/two.mts', 'jam-g').code, 0)
+    const reclosed = done('jam-g-2')
+    assert.equal(reclosed.code, 0, reclosed.stderr)
+    assert.equal(
+      reclosed.stdout,
+      'done jam-g-2\nSIGNOFF_DUE room=jam-g milestone=jam-g shas=aaaaaaa\n',
+    )
+    assert.equal(run(LEDGER_CLI, ['accept', '--room', 'jam-g'], env).code, 0)
+    assert.equal(done('jam-g-2').stdout, 'done jam-g-2\n') // replay: nothing newly closed
+  })
+
+  it('a dedup-merge keeps every origin room, so no room signs off while shared work is open', () => {
+    const dir = fresh()
+    const env = baseEnv(dir)
+    const store = join(dir, 'backlog.jsonl')
+    const add = addFor(env, store)
+    assert.equal(add('shared', 'scripts/shared.mts', 'jam-h', 'shared work').code, 0)
+    const merged = add('shared-dup', 'scripts/shared.mts', 'jam-i', 'shared work')
+    assert.equal(merged.code, 0, merged.stderr)
+    assert.match(merged.stdout, /^deduped shared /)
+    assert.equal(add('jam-i-own', 'scripts/own.mts', 'jam-i').code, 0)
+    assert.match(readFileSync(store, 'utf8'), /"originRooms":\["jam-h","jam-i"\]/)
+    const done = (id: string, sha: string) =>
+      run(BACKLOG_CLI, ['done', '--file', store, id, '--sha', sha], env, dir).stdout
+    assert.equal(done('jam-i-own', 'bbbbbbb'), 'done jam-i-own @bbbbbbb\n')
+    assert.equal(
+      done('shared', 'ccccccc'),
+      'done shared @ccccccc\n' +
+        'SIGNOFF_DUE room=jam-h milestone=jam-h shas=ccccccc\n' +
+        'SIGNOFF_DUE room=jam-i milestone=jam-i shas=ccccccc,bbbbbbb\n',
+    )
+  })
+
+  it('reads a legacy single-room row as a one-room set', () => {
+    const dir = fresh()
+    const env = baseEnv(dir)
+    const store = join(dir, 'backlog.jsonl')
+    const at = new Date().toISOString()
+    const legacy = {
+      id: 'old-1',
+      source: 'jam-j',
+      track: 'systemic',
+      priority: 'p2',
+      urgency: 'pull',
+      files: ['scripts/old.mts'],
+      summary: 'old',
+      originRoom: 'jam-j',
+      status: 'open',
+      createdAt: at,
+      updatedAt: at,
+    }
+    writeFileSync(store, `${JSON.stringify(legacy)}\n`)
+    const closed = run(
+      BACKLOG_CLI,
+      ['done', '--file', store, 'old-1', '--sha', 'ddddddd'],
+      env,
+      dir,
+    )
+    assert.equal(closed.code, 0, closed.stderr)
+    assert.match(closed.stdout, /SIGNOFF_DUE room=jam-j milestone=jam-j shas=ddddddd/)
+    assert.match(readFileSync(store, 'utf8'), /"originRooms":\["jam-j"\]/)
   })
 })

@@ -6,7 +6,7 @@ description: >-
 
 # Hygiene, Vestigial Code Sweep & Productivity Retro
 
-Run daily at **06:00 local** (`0 6 * * *`) or on demand ("run hygiene retro", "vestigial sweep", "velocity retro").
+Run daily at **06:00 local** (`0 6 * * *`) or on demand.
 Every heavy step is delegated, read-only by default, and **100% silent on green**.
 
 > Runs in `@qa-bug-hunt-hygiene-ops` alongside [`room-manager/SKILL.md`](../room-manager/SKILL.md).
@@ -40,7 +40,7 @@ Every heavy step is delegated, read-only by default, and **100% silent on green*
 
 ## Hard Invariants (always in force)
 
-- **Broad off-peak fan-out:** codebase-wide sweeps (e.g. Playbook B) launch **8–16 parallel read-only Claude Opus lenses** in one `node scripts/kovo-dispatch.mjs --pool auto --dag lenses.json` across `guardian`, `foundry` (`"targetMirror"`), and test/CI; ≤30-line structured tables only (zero raw logs, bodies, probe strings, or secrets).
+- **Broad off-peak fan-out:** codebase-wide sweeps (e.g. Playbook B) fan out per [`audit-fanout.md`](../room-manager/rules/audit-fanout.md) across `guardian`, `foundry` (`"targetMirror"`), and test/CI; ≤30-line structured tables only (zero raw logs, bodies, probe strings, or secrets).
 - **Gemini worker ban & Neon-only agent docs:** A1 enforces `unjustified_gemini_spawns == 0` ([`gemini-workers.md`](../room-manager/rules/gemini-workers.md)); `AGENTS.md`, `CLAUDE.md`, and `.agents/**` edits hand off to `@meta-agent-docs-skills` ([`agent-docs-authorship.md`](../room-manager/rules/agent-docs-authorship.md)).
 - **R3-05 kernel & telemetry boundaries:** **Never touch** confirmation-kernel files ([`.agents/rules/r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md)) or telemetry privacy surfaces ([`.agents/rules/telemetry-privacy.md`](../../rules/telemetry-privacy.md)) except Playbook I kernel splits routed strictly through `--kernel-review` ([R3-05 rules 2 and 6](../../rules/r3-05-kernel-review.md)) or AST-verified `Kernel-cosmetic:`.
 - **Zero weakened assertions & no direct `main` edits:** never weaken `0.0%` clean-twin FP, kernel, or verdict assertions; never push or edit `main` directly (merge train only, lane P3, never ahead of P0 merges).

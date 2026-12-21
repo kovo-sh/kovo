@@ -7,7 +7,7 @@
  *      `{ result, overlay }` JSON contract; `inspect export` is not registered (usage exit 8).
  *   3. `--overlay <path>` is a Zod-validated `AnnotationOverlayV1` returned under `overlay` only: `result` is never
  *      patched, malformed overlays fail closed (usage exit 8), and no file is touched.
- *   4. `inspect serve` binds `127.0.0.1` only (refuses `0.0.0.0` / `localhost`), serves the read-only page at `/` and
+ *   4. `inspect serve` binds `127.0.0.1` only (refuses `0.0.0.0` / `localhost`), serves the read-only React UI at `/` and
  *      `/api/inspect/*` (scratch sidecars auto-discovered at `<data-dir>/scratch`), refuses writes and foreign `Host`
  *      headers, and leaves every file untouched.
  *   5. Every CLI / serve run leaves each SQLite file SHA-256-identical and creates no `-wal` / `-shm` file.
@@ -454,6 +454,8 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
       f.dataDir,
       '--overlay',
       overlayPath,
+      '--ui-build',
+      join(f.dir, 'no-build'),
     ],
     {
       cwd: REPO_ROOT,
@@ -481,7 +483,7 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
   const caps = await rawGet(url, '/api/inspect/capabilities', host)
   assert.equal(caps.status, 200)
   const capsBody = JSON.parse(caps.body)
-  assert.equal(capsBody.enabled, true)
+  assert.equal(capsBody.devMode, true)
   assert.equal(capsBody.mode, 'inspect-serve')
   assert.equal(capsBody.readOnly, true)
   assert.equal(capsBody.host, '127.0.0.1')
@@ -492,9 +494,11 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
   })
   assert.deepEqual(capsBody.scratch, { kind: 'scratch', roots: [f.scratchDir] })
 
+  // The React UI (`inspect-ui-host.ts`, covered by tests/inspect-s5-ui-dev-gate.test.ts) needs a build; without one
+  // its routes answer 503 with the rebuild command while the JSON API keeps serving.
   const page = await rawGet(url, '/', host)
-  assert.equal(page.status, 200)
-  assert.match(page.body, /fetch\('\/api\/inspect\/capabilities'/)
+  assert.equal(page.status, 503)
+  assert.match(page.body, /npm run build/)
 
   const summary = JSON.parse((await rawGet(url, `/api/inspect/runs/${f.runId}/summary`, host)).body)
   assert.deepEqual(summary.overlay.annotation, ANNOTATION)

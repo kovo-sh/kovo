@@ -79,6 +79,11 @@ export interface FillTarget {
 export interface PageIo {
   readonly text: (v: unknown, what: string) => string
   readonly textOrRegExp: (v: unknown, what: string) => string | RegExp
+  /**
+   * A url matcher's string form (handles -> plaintext), or for a `RegExp` a host-side test of the MASKED url: a
+   * pattern never runs against minted plaintext, so it is no yes/no oracle on it (every url read is masked too).
+   */
+  readonly urlMatcher: (v: unknown, what: string) => string | ((url: string) => boolean)
   readonly url: (v: unknown, usage: string) => string
   /** One `fill`: `run(value, transcript)` types `value` (secret-substituted) and records `transcript` (labelled). */
   readonly fill: (
@@ -99,6 +104,19 @@ export interface PageIo {
 }
 
 const originOf = (url: string): string => URL.parse(url)?.origin ?? 'null'
+
+/** The host realm's intrinsic `RegExp.prototype.exec` (captured at load, before any script runs). */
+const REGEXP_EXEC = RegExp.prototype.exec
+
+/**
+ * One test of a (script-realm) `RegExp` through the host's intrinsic exec on its internal slots: no script-overridden
+ * `exec` / `test` / `flags` runs host-side, and `lastIndex` is reset first so a `g` / `y` pattern tests each url afresh
+ * (and a script-planted `lastIndex` object never reaches a host-side `valueOf`).
+ */
+const hostRegExpTest = (re: RegExp, s: string): boolean => {
+  re.lastIndex = 0
+  return Reflect.apply(REGEXP_EXEC, re, [s]) !== null
+}
 
 export function pageIoOf(deps: PageIoDeps): PageIo {
   const scope: BrowserUrlScope = {
@@ -152,6 +170,10 @@ export function pageIoOf(deps: PageIoDeps): PageIo {
   return {
     text,
     textOrRegExp: (v, what) => (isRegExp(v) ? v : text(v, what)),
+    urlMatcher: (v, what) => {
+      if (!isRegExp(v)) return text(v, what)
+      return url => hostRegExpTest(v, mask(url))
+    },
     url: (v, usage) => {
       const href = deps.custody.resolveUrl(scopedBrowserHref(v, scope, usage))
       if (holdsSecretPlaceholder(deps.secrets, href))

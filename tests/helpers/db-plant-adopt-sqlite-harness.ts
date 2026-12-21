@@ -54,6 +54,8 @@ export interface SqliteAutoRun {
   readonly bundleMarkers?: Readonly<Record<string, readonly string[]>>
   readonly adoptBundle: boolean
   readonly handles?: readonly string[]
+  /** Per-handle `tenantRef` overrides (default: each handle its own `tenant-<handle>`). */
+  readonly tenants?: Readonly<Record<string, string>>
 }
 
 /** Runs the real CLI once against a fresh lab DB seeded by `seedSql` (exec'd on an empty SQLite file). */
@@ -72,6 +74,7 @@ export async function runSqliteAuto(
   const input = join(dir, 'personas.json')
   const personas = (run.handles ?? ['alice', 'bob']).map(h => ({
     ...bundleEntry(h),
+    ...(run.tenants?.[h] === undefined ? {} : { tenantRef: run.tenants[h] }),
     ...(run.bundleMarkers?.[h] === undefined ? {} : { canaryMarkers: [...run.bundleMarkers[h]] }),
   }))
   writeFileSync(input, JSON.stringify({ version: 1, personas }), { mode: 0o600 })

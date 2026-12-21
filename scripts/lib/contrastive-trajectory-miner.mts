@@ -184,15 +184,17 @@ function appSlugOf(dbPath: string): string {
   return sanitizeCode(basename(dir).replace(RUN_STAMP_SUFFIX_RE, ''))
 }
 
+interface CrossPrincipalTraffic {
+  readonly personas: ReadonlySet<string>
+  readonly count: number
+}
+
 interface DbRead {
   readonly attempts: readonly Attempt[]
   readonly verdictSource: MinedSource['verdictSource']
   readonly runs: number
-  /** `appSlug|method|route` -> distinct personas with a `2xx` + total `2xx` count. */
-  readonly crossPrincipal: ReadonlyMap<
-    string,
-    { readonly personas: number; readonly count: number }
-  >
+  /** `appSlug|method|route` -> the distinct persona handles with a `2xx` + total `2xx` count. */
+  readonly crossPrincipal: ReadonlyMap<string, CrossPrincipalTraffic>
 }
 
 const parseDetail = (raw: unknown): Record<string, unknown> => {
@@ -289,7 +291,7 @@ function readDb(db: DatabaseSync, appSlug: string): DbRead {
     }
   }
 
-  const crossPrincipal = new Map<string, { personas: number; count: number }>()
+  const crossPrincipal = new Map<string, { personas: Set<string>; count: number }>()
   if (tables.has('broker_exchanges')) {
     const rows = db
       .prepare(
@@ -297,14 +299,12 @@ function readDb(db: DatabaseSync, appSlug: string): DbRead {
           WHERE status BETWEEN 200 AND 299 AND persona_handle IS NOT NULL`,
       )
       .all() as { method: string; path: string; persona: string }[]
-    const personas = new Map<string, Set<string>>()
     for (const r of rows) {
       const k = `${appSlug}|${sanitizeCode(r.method).toUpperCase()}|${normalizeRoute(r.path)}`
-      const set = personas.get(k) ?? new Set<string>()
-      set.add(r.persona)
-      personas.set(k, set)
-      const prev = crossPrincipal.get(k)
-      crossPrincipal.set(k, { personas: set.size, count: (prev?.count ?? 0) + 1 })
+      const traffic = crossPrincipal.get(k) ?? { personas: new Set<string>(), count: 0 }
+      traffic.personas.add(r.persona)
+      traffic.count++
+      crossPrincipal.set(k, traffic)
     }
   }
   const verdictSource =
@@ -351,7 +351,7 @@ const bySeverityThen =
 /** Pure ranking over already-read attempts. */
 function mineAttempts(
   attempts: readonly Attempt[],
-  crossPrincipal: ReadonlyMap<string, { readonly personas: number; readonly count: number }>,
+  crossPrincipal: ReadonlyMap<string, CrossPrincipalTraffic>,
 ): Pick<ContrastiveReport, 'contrastivePairs' | 'nearMissClusters'> {
   const oracleSeverity = new Map<string, Severity>()
   for (const a of attempts) {
@@ -389,11 +389,11 @@ function mineAttempts(
       continue
     }
     const traffic = crossPrincipal.get(`${key.appSlug}|${key.method}|${key.route}`)
-    if (!traffic || traffic.personas < 2) continue
+    if (!traffic || traffic.personas.size < 2) continue
     nearMiss.push({
       key,
       severity,
-      crossPrincipalPersonas: traffic.personas,
+      crossPrincipalPersonas: traffic.personas.size,
       crossPrincipal2xx: traffic.count,
       rejected: bad.length,
       buckets: failures,
@@ -409,7 +409,7 @@ export function mineContrastiveTrajectories(inputs: readonly string[]): Contrast
   const diagnostics: MineDiagnostic[] = []
   const sources: MinedSource[] = []
   const attempts: Attempt[] = []
-  const crossPrincipal = new Map<string, { personas: number; count: number }>()
+  const crossPrincipal = new Map<string, CrossPrincipalTraffic>()
   for (const input of inputs) {
     const source = basename(resolve(input))
     const dbPath = resolveDbPath(input)
@@ -436,10 +436,11 @@ export function mineContrastiveTrajectories(inputs: readonly string[]): Contrast
       continue
     }
     attempts.push(...read.attempts)
+    // The same route across DBs is the persona-set UNION (alice in one DB + bob in another = 2 personas).
     for (const [k, v] of read.crossPrincipal) {
       const prev = crossPrincipal.get(k)
       crossPrincipal.set(k, {
-        personas: Math.max(prev?.personas ?? 0, v.personas),
+        personas: new Set([...(prev?.personas ?? []), ...v.personas]),
         count: (prev?.count ?? 0) + v.count,
       })
     }

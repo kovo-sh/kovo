@@ -7,7 +7,6 @@ import { defaultMaxRpsPerOrigin, type HttpMethod } from '../../../domain.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { personaSecrets } from '../custody/vault.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import { classifyTargetClass, type TargetClass } from '../../target-load-policy.ts'
 import {
@@ -28,6 +27,7 @@ import type {
 } from './broker-ws-plane1-custody.ts'
 import type { StreamCaptureStop } from '../../core/http/stream-horizon.ts'
 import { wsScriptStop } from './broker-ws-frame-horizon.ts'
+import { wsRedactionSecrets } from './broker-ws-redaction.ts'
 import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -597,17 +597,13 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
           boundSignal(ctx),
           AbortSignal.timeout(timeoutMs + WS_BUDGETS.deadlineGraceMs),
         ])
-        secrets = [
-          ...(grant.personas ? personaSecrets(grant.personas) : []),
-          ...(grant.secrets ?? []),
-          ...(req.secrets ?? []),
-        ]
+        wsScopeRunKey = this.resolveScopeRunKey(undefined, grant)
+        secrets = wsRedactionSecrets(grant, req.secrets, this.getRegisteredSecrets(wsScopeRunKey))
         targetClassOverride = this.resolveTargetClassOverride(grant)
         wsTargetClass = classifyTargetClass(initialOrigin, {
           allowLocalLab: localLab,
           ...(targetClassOverride !== undefined ? { targetClassOverride } : {}),
         })
-        wsScopeRunKey = this.resolveScopeRunKey(undefined, grant)
         wsTelemetryRunId = wsScopeRunKey === 'default' ? null : wsScopeRunKey
         const addresses = await this.resolveAndCheckAddresses(
           url.hostname,
@@ -747,6 +743,8 @@ export abstract class BrokerWsBase extends BrokerHttpBase {
       },
       'redaction-projection': ctx => {
         // Frames are bounded by the wire's frame log (`STREAM_CAPTURE_BUDGETS.ws`), never re-clipped here.
+        // Re-snapshot: secrets registered for the run while the socket was open are redacted too (HTTP parity).
+        secrets = wsRedactionSecrets(grant, req.secrets, this.getRegisteredSecrets(wsScopeRunKey))
         const safeFrames: BrokerWebsocketFrame[] = raw.frames.map(frame => ({
           direction: frame.direction,
           opcode: frame.opcode,

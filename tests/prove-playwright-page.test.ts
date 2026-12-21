@@ -445,6 +445,30 @@ describe('user.newPage(): live Playwright pages bound to a kovo.users persona', 
     assert.ok(!fake.log.join('\n').includes('__KOVO_MINT_'), 'the page saw only plaintext')
   })
 
+  it('RegExp url matchers test the masked url host-side, never minted plaintext (no yes/no oracle)', async () => {
+    const fake: Fake = { log: [], pages: [] }
+    const out = await host(fake).runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        const c = String(kovo.mint('victimCanary'))
+        const page = await kovo.users.owner.newPage()
+        await page.goto('/cb?code=' + c)
+        const handle = /code=__KOVO_MINT_[0-9a-f]+__$/g
+        handle.lastIndex = { valueOf() { throw new Error('valueOf ran host-side') } }
+        await page.waitForURL(handle, { timeout: 50 })
+        await page.waitForURL(handle, { timeout: 50 })
+        let plaintext = 'matched'
+        try { await page.waitForURL(/code=(?!__KOVO_MINT_)/, { timeout: 50 }) } catch (e) { plaintext = 'timeout' }
+        const evil = /api\\/clicked$/
+        evil.exec = () => { throw new Error('script exec ran host-side') }
+        const [res] = await Promise.all([page.waitForResponse(evil), page.locator('#go').click()])
+        return { plaintext, url: res.url() }`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.deepEqual(out.returnValue, { plaintext: 'timeout', url: `${ORIGIN}/api/clicked` })
+    assert.ok(!fake.log.join('\n').includes('__KOVO_MINT_'), 'the page saw only plaintext')
+  })
+
   it('waitForURL(predicate) times out like Playwright when no URL ever matches', async () => {
     const out = await host({ log: [], pages: [] }).runExploreScript({
       timeoutMs: 4_000,

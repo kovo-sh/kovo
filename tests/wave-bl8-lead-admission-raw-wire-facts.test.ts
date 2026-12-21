@@ -24,6 +24,7 @@ import type {
 const ORIGIN = 'http://127.0.0.1:4410'
 const PATH = '/api/orgs/42/invoices'
 const SIBLING = '/api/orgs/99/invoices'
+const OTHER_OP = '/api/projects/7/members'
 const ABSENT = 'missing_role_restriction_premise' // premise_gap: an admissible lattice class
 const DATA = JSON.stringify({ id: 42, total: 1200 })
 
@@ -137,6 +138,24 @@ test('access-control / tenancy capsules: template-only or non-substantive anonym
     const res = select([row('k', anon)])
     assert.deepEqual(res, { leads: ['k'], drops: {} }, name)
   }
+})
+
+test('an anonymous 2xx on X recorded in a capsule probing Y (outside its anon arm) marks X public', () => {
+  // Capsule `y` probes another operation; its transcript also carries an anonymous serve of `PATH` that is
+  // neither its probe operation's anon arm nor same-object: that sealed serve still makes `PATH` public.
+  const y = row('y', { status: 401, path: OTHER_OP })
+  const ySnap = y.snapshot as unknown as { facts: KisFact[] }
+  ySnap.facts[0] = fact('y-prb', 'member_a', 200, OTHER_OP, DATA)
+  ySnap.facts.push(fact('y-stray', null, 200, PATH, DATA))
+  const x = row('x', { status: 401 })
+  const res = select([x, y])
+  assert.ok(!res.leads.includes('x'), 'the lead on PATH is vetoed by the stray anonymous serve')
+  // Clean twin: the same stray fact refused (401) never vetoes the lead on PATH.
+  const yClean = row('y', { status: 401, path: OTHER_OP })
+  const yCleanSnap = yClean.snapshot as unknown as { facts: KisFact[] }
+  yCleanSnap.facts[0] = fact('y-prb', 'member_a', 200, OTHER_OP, DATA)
+  yCleanSnap.facts.push(fact('y-stray', null, 401, PATH))
+  assert.ok(select([row('x', { status: 401 }), yClean]).leads.includes('x'))
 })
 
 let seq = 0

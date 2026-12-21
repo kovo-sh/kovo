@@ -3,7 +3,8 @@
  * (`lab-db-seed-adoption.ts`, rules 3-6 of its module doc) and the prove host's row snapshots (`db-row-snapshot.ts`).
  *   - `ownerAnchorsOf` / `ownership`: hop 1 of a located row against one owner persona's live anchors (its identity row,
  *     1:1 facets and proven tenant roots; every other persona's identity rows and outsider tenant roots are foreign;
- *     an outsider with no resolved identity row, tenant-less ones included, leaves the walk's `unresolved` guard);
+ *     any other persona with no resolved identity row, tenant-less and same-tenant ones included, leaves the walk's
+ *     `unresolved` guard);
  *   - `combineWalks`: the multi-hop walk verdicts of one row (`lab-db-seed-adoption-fk-walk.ts`), all owned or refused;
  *   - `requestVerdict`: one marker / canary over its located rows: one row is its own verdict, several narrow only to the
  *     FK-dominant root of an all-owned set (`fkDominantRoot`: a foreign copy is never dominated), else ambiguous;
@@ -71,7 +72,8 @@ export type OwnerFkUnprovenReason = 'U1' | 'U2' | 'U3' | WalkUnprovenReason | 'U
 
 /**
  * What blocked an `owner_fk_unproven` proof (telemetry only, never a verdict input; never a key or marker value):
- *   - `unresolvedOutsiders`: handles of the outsider personas with no resolved identity row (`U1`-`U5`'s unknown
+ *   - `unresolvedOutsiders`: handles of every other persona with no resolved identity row, same-tenant ones included
+ *     (`U1`-`U5`'s unknown
  *     anchors; empty for `U6`);
  *   - `tables`: sorted distinct tables of the rows that stopped the proof: `U1` the marker row's, `U2` its non-owner
  *     principal FK parents', `U4` the walked non-owner principal rows'; `U3` / `U5` / `U6` / `U7` every table the proof
@@ -121,7 +123,7 @@ export type OwnerAnchors =
       readonly foreign: ReadonlySet<string>
       /** Tables holding any resolved persona's identity row or proven tenant root (rule 5's principal tables). */
       readonly principalTables: ReadonlySet<string>
-      /** Sorted handles of the outsider personas with no resolved identity row. */
+      /** Sorted handles of every other persona with no resolved identity row (same-tenant witnesses included). */
       readonly unresolvedOutsiders: readonly string[]
     }
 
@@ -169,12 +171,13 @@ export function ownerAnchorsOf(
     }
   const foreign = new Set<string>()
   const principalTables = new Set<string>()
-  // Outsider personas without an identity row (tenant-less ones included): their link to a row is undisprovable.
+  // Every other persona without an identity row (same-tenant witnesses included): its link to a row is undisprovable,
+  // and a resolved same-tenant persona's identity row is foreign (rule 4), so a refused one is never skipped either.
   const unresolvedOutsiders: string[] = []
   for (const [p, identity] of identities) {
     const outsider = p !== owner && (p.tenant === null || p.tenant !== owner.tenant)
     if (identity.kind !== 'row') {
-      if (outsider) unresolvedOutsiders.push(p.handle)
+      if (p !== owner) unresolvedOutsiders.push(p.handle)
       continue
     }
     for (const r of [identity.row, ...identity.facets, ...identity.tenantRoots])

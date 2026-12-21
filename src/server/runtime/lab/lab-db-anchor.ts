@@ -4,10 +4,10 @@
  *   - `inspectContainerMeta`: one container's env, working directory, `.Mounts` and network endpoints (each endpoint's
  *     engine-attested DNS names: `Aliases` / `DNSNames`);
  *   - `dsnAliasAnchors`: a DB container outside the compose project (a separate stack, an external network) that a
- *     project container's env names by one of its DNS aliases on a network both are attached to. An env value counts as
- *     naming a container when one of its hostname-grammar tokens (RFC 1123 letters / digits / `-` / `.` / `_`) equals
- *     an alias that container answers on the shared network, so `HOST=db`, `postgres://u:p@db:5432/x`,
- *     `jdbc:postgresql://db/x` and `Server=db;Port=5432` all anchor `db`. An alias some project container also answers
+ *     project container's env names by one of its DNS aliases on a network both are attached to. An env value names a
+ *     container only through the host of its DSN wire syntax (`dsnHosts`): a URL authority's host(s), or a value that is
+ *     wholly `host[:port]`, so `HOST=db`, `postgres://u:p@db:5432/x` and `jdbc:postgresql://db/x` anchor `db`, while the
+ *     scheme, user, password, database path and query of a DSN anchor nothing. An alias some project container also answers
  *     anchors nothing new (the project already owns it); one answered by two or more outside containers is the typed
  *     `alias_ambiguous` gap (fail closed: the engine DNS may answer either, so no candidate is guessed);
  *   - `serverConnection`: the official-image `<KEY>` / `<KEY>_FILE` login contract, where a `_FILE` secret is read
@@ -119,19 +119,44 @@ const isHostnameChar = (ch: string): boolean =>
   ch === '.' ||
   ch === '_'
 
-/** The maximal hostname-grammar runs of an env value (wire syntax: every DSN form delimits its host by other bytes). */
-function hostnameTokens(value: string): Set<string> {
-  const tokens = new Set<string>()
-  let current = ''
-  for (const ch of value) {
-    if (isHostnameChar(ch)) current += ch
-    else if (current.length > 0) {
-      tokens.add(current)
-      current = ''
-    }
+/** `host[:port]` → `host` when `host` is one non-empty hostname-grammar run; anything else names no host. */
+function hostOfHostPort(raw: string): string | null {
+  const colon = raw.lastIndexOf(':')
+  const port = colon < 0 ? '' : raw.slice(colon + 1)
+  const host =
+    colon >= 0 && port.length > 0 && [...port].every(ch => ch >= '0' && ch <= '9')
+      ? raw.slice(0, colon)
+      : raw
+  return host.length > 0 && [...host].every(isHostnameChar) ? host : null
+}
+
+/**
+ * The host names an env value carries, by DSN wire syntax only: a URL form (`scheme://[userinfo@]host[:port][,host2…]
+ * [/path][?query]`, incl. `jdbc:postgresql://`) names only its authority's hosts, never its scheme, user, password,
+ * database path or query; a value that is wholly `host[:port]` (`DB_HOST=db`, `db:5432`) names that host. Any other
+ * value names nothing (a miss, never a guessed anchor).
+ */
+function dsnHosts(value: string): Set<string> {
+  const v = value.trim()
+  const sep = v.indexOf('://')
+  const hosts = new Set<string>()
+  if (sep < 0) {
+    const host = hostOfHostPort(v)
+    if (host !== null) hosts.add(host)
+    return hosts
   }
-  if (current.length > 0) tokens.add(current)
-  return tokens
+  const rest = v.slice(sep + 3)
+  let end = rest.length
+  for (const delim of ['/', '?', '#']) {
+    const at = rest.indexOf(delim)
+    if (at >= 0 && at < end) end = at
+  }
+  const authority = rest.slice(0, end)
+  for (const part of authority.slice(authority.lastIndexOf('@') + 1).split(',')) {
+    const host = hostOfHostPort(part)
+    if (host !== null) hosts.add(host)
+  }
+  return hosts
 }
 
 /**
@@ -188,7 +213,7 @@ export async function dsnAliasAnchors(
   const gaps: LabDbGap[] = []
   for (const meta of project)
     for (const [key, value] of [...meta.env].sort(([a], [b]) => a.localeCompare(b))) {
-      for (const token of hostnameTokens(value)) {
+      for (const token of dsnHosts(value)) {
         const holders = holdersOf(meta, token)
         // A project container answering the alias already anchors it through the compose labels.
         if (holders.length === 0 || holders.some(h => projectIds.has(h))) continue

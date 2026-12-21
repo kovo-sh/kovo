@@ -7,7 +7,7 @@
  * Fail closed, in order:
  *   1. `$0` preflight of BOTH twins before any LLM token: one GET of the origin (a transport error = cold, a 5xx =
  *      unhealthy) and one GET per `personas.json` persona of the twin's `--seed-manifest` carrying its seeded cookie
- *      jar / headers (`401` = dead session). Any failure exits 3 and spawns no scan.
+ *      jar / headers (`401` / `403`, or a 3xx to the anonymous answer's own `Location` = dead session). Any failure exits 3 and spawns no scan.
  *   2. Both scans run concurrently (each bounded by its own `--budget-usd` / `--timeout-sec` run deadline).
  *   3. Any confirmed finding on the clean twin (exit 2 or a SARIF result) is a false positive: exit 1. A scan that
  *      failed (any other exit) or left no readable SARIF also exits 1 (zero FP cannot be attested).
@@ -143,7 +143,7 @@ interface SeededPersona {
 }
 
 type GetAnswer =
-  | { readonly kind: 'http'; readonly status: number }
+  | { readonly kind: 'http'; readonly status: number; readonly location: string | null }
   | { readonly kind: 'transport_error'; readonly error: string }
 
 async function getOnce(url: string, headers: Record<string, string>): Promise<GetAnswer> {
@@ -155,7 +155,7 @@ async function getOnce(url: string, headers: Record<string, string>): Promise<Ge
       signal: AbortSignal.timeout(PREFLIGHT_TIMEOUT_MS),
     })
     await res.body?.cancel()
-    return { kind: 'http', status: res.status }
+    return { kind: 'http', status: res.status, location: res.headers.get('location') }
   } catch (err) {
     const cause = (err as { cause?: { code?: unknown } }).cause
     const code =
@@ -219,6 +219,20 @@ interface TwinPreflight {
 
 const answerText = (a: GetAnswer): string => (a.kind === 'http' ? String(a.status) : a.error)
 
+const isRedirect = (status: number): boolean => status >= 300 && status < 400
+
+/**
+ * A persona's GET answer proves a live session: not refused (`401` / `403`), not a 5xx / transport error, and not
+ * bounced exactly like the anonymous request (a 3xx to the anonymous answer's own `Location`, e.g. a login page:
+ * the seeded jar changed nothing). A 3xx elsewhere (an authenticated landing page) still reads as live.
+ */
+function liveSession(a: GetAnswer, anonymous: Extract<GetAnswer, { kind: 'http' }>): boolean {
+  if (a.kind === 'transport_error' || a.status === 401 || a.status === 403 || a.status >= 500)
+    return false
+  if (!isRedirect(a.status)) return true
+  return !(isRedirect(anonymous.status) && a.location === anonymous.location)
+}
+
 async function preflightTwin(t: TwinSpec): Promise<TwinPreflight> {
   const lines: string[] = []
   const refuse = (line: string): TwinPreflight => ({
@@ -248,11 +262,11 @@ async function preflightTwin(t: TwinSpec): Promise<TwinPreflight> {
   let ok = true
   for (const [handle, a] of answers) {
     lines.push(`${handle}=${answerText(a)}`)
-    if (a.kind === 'transport_error' || a.status === 401 || a.status >= 500) ok = false
+    if (!liveSession(a, origin)) ok = false
   }
   return ok
     ? { twin: t.twin, origin: t.origin, ok, lines }
-    : refuse('persona auth preflight failed (401 / 5xx / transport)')
+    : refuse('persona auth preflight failed (401 / 403 / anonymous redirect / 5xx / transport)')
 }
 
 // ---- scans ---------------------------------------------------------------------------------------------------------

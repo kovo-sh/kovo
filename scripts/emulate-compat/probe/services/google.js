@@ -28,7 +28,15 @@ export async function run({ seed }) {
       ),
     )
   }
-  const { access_token } = await codeFlow({ ...oauth, style: 'client_secret_post' })
+  // The API probes below need a signed-in user's token; a failed sign-in is one visible row, never a thrown run().
+  let access_token
+  const signIn = await p('oidc sign-in for the API probes', async () => {
+    access_token = (await codeFlow({ ...oauth, style: 'client_secret_post' })).access_token
+    return typeof access_token === 'string'
+      ? works()
+      : differs('token response has no access_token', 'yes')
+  })
+  if (signIn.result.kind !== 'works') return [...out, signIn]
   const opts = token => ({
     version: 'v1',
     rootUrl: `${base}/`,

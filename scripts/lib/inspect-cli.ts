@@ -27,6 +27,7 @@ import {
   resolveInspectScratch,
   startInspectServer,
 } from './inspect-serve.ts'
+import { DEFAULT_INSPECT_UI_BUILD_DIR } from './inspect-ui-host.ts'
 
 /**
  * Query subcommands: positional argument names, the canonical inspect path they address, whether `<runId>` (the first
@@ -102,8 +103,8 @@ function formatInspectHelp(): string {
   return [
     'Usage (read-only; never writes SQLite or artifacts):',
     ...usage,
-    `  kovo inspect serve [--host ${INSPECT_LOOPBACK_HOST}] [--port <n, default 0 = ephemeral>]`,
-    '      read-only web UI at / and JSON API at /api/inspect/*',
+    `  kovo inspect serve [--host ${INSPECT_LOOPBACK_HOST}] [--port <n, default 0 = ephemeral>] [--ui-build <dir>]`,
+    '      read-only React web UI at / (built by `npm run build`) and JSON API at /api/inspect/*, one origin',
     '',
     'Options:',
     '  --data-dir <dir>   data dir to read (default: the configured Kovo data dir)',
@@ -113,6 +114,7 @@ function formatInspectHelp(): string {
     '                     returned under `overlay` beside every result (never merged into it)',
     '  --scratch <dir>    scratch base whose exchanges/ + browser/ sidecar roots join: the dir itself, <run>,',
     '                     <run>/scratch, <run>/<ws>/scratch (default: every root under <data-dir>/scratch)',
+    '  --ui-build <dir>   serve: `vite build` output with client/ + server/server.js (default: the checkout build/)',
     '  --latest           summary|timeline|why: use the newest run (omitting <runId> otherwise needs exactly one run)',
     '  timeline filters   --kind <event kind>  --after <event id, exclusive>  --limit <n, first n>',
     '  why filters        --oracle <name>  --op <op id substring>  --limit <n, first n snapshots>; applied before any',
@@ -170,6 +172,7 @@ interface ParsedInspect {
   readonly scratch: ScratchScope
   readonly host: string
   readonly port: number
+  readonly uiBuildDir: string
   readonly help: boolean
 }
 
@@ -188,6 +191,7 @@ function parseInspectArgs(argv: readonly string[]): ParsedInspect {
         scratch: { type: 'string' },
         host: { type: 'string' },
         port: { type: 'string' },
+        'ui-build': { type: 'string' },
         latest: { type: 'boolean' },
         kind: { type: 'string' },
         after: { type: 'string' },
@@ -221,6 +225,7 @@ function parseInspectArgs(argv: readonly string[]): ParsedInspect {
     scratch: resolveInspectScratch(dataDir, values.scratch),
     host: values.host ?? INSPECT_LOOPBACK_HOST,
     port,
+    uiBuildDir: resolve(values['ui-build'] ?? DEFAULT_INSPECT_UI_BUILD_DIR),
     help: values.help === true,
   }
 }
@@ -233,7 +238,12 @@ async function runServe(opts: ParsedInspect): Promise<AgentExitCode> {
     port: opts.port,
     overlay: opts.overlay,
     scratch: opts.scratch,
+    uiBuildDir: opts.uiBuildDir,
   })
+  const ui =
+    server.ui.kind === 'react'
+      ? `React UI from ${server.ui.buildDir}`
+      : `React UI unavailable: ${server.ui.detail}; run \`npm run build\` or pass --ui-build <dir>`
   const scratch =
     opts.scratch.kind === 'scratch'
       ? `scratch roots ${opts.scratch.roots.join(', ')}`
@@ -241,6 +251,7 @@ async function runServe(opts: ParsedInspect): Promise<AgentExitCode> {
   console.log(
     `kovo inspect serve: listening on ${server.url} (read-only, data dir ${opts.dataDir}, ${scratch})`,
   )
+  console.log(`kovo inspect serve: ${ui}`)
   const signal = await new Promise<NodeJS.Signals>(resolveSignal => {
     process.once('SIGINT', () => resolveSignal('SIGINT'))
     process.once('SIGTERM', () => resolveSignal('SIGTERM'))

@@ -71,10 +71,14 @@ function parseBindings(raw: unknown, id: string): StepBinding[] | string {
   return raw as StepBinding[]
 }
 
+const isOriginRelative = (path: string): boolean => path.startsWith('/') && !path.startsWith('//')
+
 function parseRequest(raw: unknown, id: string): RawRequest | string {
   const r = raw as Partial<RawRequest> | undefined
   if (typeof r?.method !== 'string' || typeof r.path !== 'string')
     return `step "${id}": request.method/path must be strings`
+  if (!isOriginRelative(r.path))
+    return `step "${id}": request.path must start with a single '/' (it is appended to --base-url)`
   return r as RawRequest
 }
 
@@ -143,6 +147,20 @@ function parseSpec(text: string): Spec | string {
   return { steps, seed: s.seed as number, rps: s.rps as number, budget: b as Spec['budget'] }
 }
 
+/**
+ * `<base-url><path>` (string concatenation, so a base path prefix survives); fails closed on a path that is not
+ * origin-relative or that resolves off the base origin, whose RPS / in-flight ceilings would no longer apply.
+ */
+function targetUrl(baseUrl: URL, path: string): URL {
+  if (!isOriginRelative(path))
+    throw new Error(`request path must start with a single '/': ${JSON.stringify(path)}`)
+  const prefix = baseUrl.pathname.endsWith('/') ? baseUrl.pathname.slice(0, -1) : baseUrl.pathname
+  const url = new URL(`${baseUrl.origin}${prefix}${path}`)
+  if (url.origin !== baseUrl.origin)
+    throw new Error(`request path ${JSON.stringify(path)} leaves the base origin ${baseUrl.origin}`)
+  return url
+}
+
 async function main(argv: readonly string[]): Promise<number> {
   let values: { spec?: string; 'base-url'?: string; help?: boolean }
   try {
@@ -182,7 +200,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const baseUrl = new URL(values['base-url'])
   const ports: FuzzPorts = {
     send: async (req, signal) => {
-      const res = await fetch(new URL(req.path, baseUrl), {
+      const res = await fetch(targetUrl(baseUrl, req.path), {
         method: req.method,
         headers: req.headers,
         ...(req.body === undefined ? {} : { body: req.body }),

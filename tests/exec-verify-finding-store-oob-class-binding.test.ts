@@ -9,7 +9,7 @@ import { describe, test, type TestContext } from 'node:test'
 import type { DeclarativeReplaySpec } from '../src/replay-spec.ts'
 import { mintKernelConfirmedVerdict } from '../src/server/kernel/index.ts'
 import { buildOobReceipt } from '../src/server/proof-receipt.ts'
-import { evidence, findings } from '../src/server/storage/schema.ts'
+import { events, evidence, findings } from '../src/server/storage/schema.ts'
 import type { ReplaySpecRow } from '../src/server/store.ts'
 import {
   findOobMatchingReplaySpec,
@@ -418,6 +418,71 @@ describe('late OOB receipt promotion binds by (spec, class)', () => {
     )
     assert.equal(storage.replaySpecProof(run.id, spec.id)?.verdict ?? null, null)
     assert.equal(storage.db.select().from(evidence).all().length, artifactsBefore)
+  })
+
+  test('a confirm write failure rolls back the whole confirm so the outbox retry lands exactly once', async t => {
+    const { storage, run, asset, assignment } = await fixture(t)
+    const carrierId = `ex-${randomUUID()}`
+    const f1 = randomUUID()
+    const spec = storage.createReplaySpec(run, assignment, f1, chainSpec('CWE-611', carrierId), [
+      ORIGIN,
+    ])
+    storage.upsertChainFinding(
+      run,
+      asset.id,
+      {
+        id: f1,
+        origin: ORIGIN,
+        title: 'Pending XXE',
+        status: 'needs_review',
+        severity: 'high',
+        reason: 'Awaiting the entity callback.',
+        remediation: 'Disable external entities.',
+        evidenceIds: [],
+        exchangeIds: [carrierId],
+        scopeRevision: run.scopeRevision,
+        category: 'injection-input',
+        cwe: 'CWE-611',
+        findingKind: 'multi_step_chain',
+        replaySpecId: spec.id,
+      },
+      spec.id,
+      [ORIGIN],
+    )
+    const artifactsBefore = storage.db.select().from(evidence).all().length
+    const confirmEvents = () =>
+      storage.db
+        .select()
+        .from(events)
+        .all()
+        .filter(row => row.kind === 'oob.receipt_confirmed').length
+    const input = oobInput('xxe', carrierId, assignment.id)
+    // The last write of the confirm (the finding row) fails after the artifact, event and spec proof were written.
+    const upsert = t.mock.method(storage, 'upsertChainFinding', () => {
+      throw new Error('findings write failed')
+    })
+
+    assert.throws(() => persistOobReceiptFinding(storage, run, input), /findings write failed/)
+
+    assert.deepEqual(
+      findingRows(storage).map(row => [row.id, row.finding.status]),
+      [[f1, 'needs_review']],
+    )
+    assert.equal(storage.replaySpecProof(run.id, spec.id)?.verdict ?? null, null)
+    assert.equal(storage.db.select().from(evidence).all().length, artifactsBefore)
+    assert.equal(confirmEvents(), 0)
+
+    // The outbox retry (same promotion) confirms the finding through its spec, with one artifact and one event.
+    upsert.mock.restore()
+    assert.equal(persistOobReceiptFinding(storage, run, input), true)
+    const f1Row = findingRows(storage).find(row => row.id === f1)
+    assert.equal(f1Row?.finding.status, 'confirmed')
+    assert.equal(f1Row?.replaySpecId, spec.id)
+    const proof = storage.replaySpecProof(run.id, spec.id)
+    assert.equal(proof?.verdict, 'confirmed')
+    assert.equal(proof?.findingId, f1)
+    assert.equal(storage.db.select().from(evidence).all().length, artifactsBefore + 1)
+    assert.equal(confirmEvents(), 1)
   })
 
   test('the matcher skips a different-class spec citing the carrier and selects the same-class one', async t => {
