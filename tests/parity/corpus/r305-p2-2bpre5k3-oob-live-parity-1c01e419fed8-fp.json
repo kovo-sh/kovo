@@ -1,0 +1,112 @@
+{
+  "id": "r305-p2-2bpre5k3-oob-live-parity-1c01e419fed8-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "P2-2B-Pre-5k3 independent R3-05 review pin: a stored-trigger OOB callback whose benign control twin's write and trigger arms share one host millisecond (0 ms loopback), so the whole-ms clock reads them as not reversed, while the round's sealed monotonic host order shows the control trigger dispatched before the control write completed (the twin never exercised the stored flow it is meant to control). The probe write/trigger pair is clean, another principal fires the probe trigger, the control is silent over a covering watch and the address class is attested disjoint, yet the leaf's sealed host-order stage must reject the twin as unordered (oob_control_unordered): ms non-reversal never substitutes for sealed causal order. Companion probes (rejecting): interleaved or tied control/probe host-order ticks inside one millisecond (control_twin_unordered), a credential-free probe beside a control twin carrying a principal credential header or a non-floor attested key (principal axis kept, principal_unobserved), a credential-free pair on a different route or origin (operation / origin axes kept), and an auth-denied credential-free control (control_twin_unserved). Clean twin: the same flow with the control write host-ordered strictly before its trigger confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Stored-trigger OOB control twin unordered in sealed host order inside one millisecond",
+    "vulnClass": "ssrf",
+    "impact": "A control twin whose trigger raced its own write never exercised the stored flow, so its silence controls nothing; the probe callback alone is not attributed to the stored trigger."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL when another principal ran the sync.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/n-1/sync"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "cw",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "pw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the control twin's trigger is not after its write in sealed host order (oob_control_unordered)\" }"
+  },
+  "source": "independent_review"
+}
