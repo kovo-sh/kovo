@@ -506,27 +506,42 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     )
   })
 
-  it('TP-1b / TP-1c: a planted `bounded_text` (22-char base64url) or `email` canary is located and confirms', async t => {
-    // The production DB-plant layouts beside `raw_token` (`db-plant-insert.ts`): `kovo_tc_<16-byte base64url>` and
-    // `<32 hex>@<reserved domain>`; the host's canary token (`canaryTokenOf`) is the 16-byte draw the kernel re-judges.
+  it('TP-1b: a planted `bounded_text` (22-char base64url) canary is cleanly refused under the hex-only seal', async t => {
+    // The kernel's canary entropy judge (`uniformCanaryBits`) credits only lowercase-hex draws: a base64url run is
+    // indistinguishable from any identifier, so `kovo_tc_<16-byte base64url>` is never located and never confirms.
     let b64 = ''
     while (!/[g-zA-Z]/.test(b64)) b64 = randomBytes(16).toString('base64url')
-    for (const plaintext of [
-      `kovo_tc_${b64}`,
-      `${randomBytes(16).toString('hex')}@kovo-mint.invalid`,
-    ]) {
-      const sql = `UPDATE notes SET title = '${plaintext}' WHERE id = 1;`
-      const bobRows = [plantedRow('principal_b', 'notes', '1', plaintext)]
-      const r = await prove(t, {
-        mode: 'read',
-        twin: 'vulnerable',
-        script: PLANTED_READ,
-        sql,
-        bobRows,
-      })
-      assert.equal(r.out.confirmed, true, dump(r))
-      assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
-    }
+    const plaintext = `kovo_tc_${b64}`
+    const r = await prove(t, {
+      mode: 'read',
+      twin: 'vulnerable',
+      script: PLANTED_READ,
+      sql: `UPDATE notes SET title = '${plaintext}' WHERE id = 1;`,
+      bobRows: [plantedRow('principal_b', 'notes', '1', plaintext)],
+    })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.out.reasonCode, 'missing_host_victim_canary', dump(r))
+    assert.equal(
+      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_canary_unlocated'),
+      1,
+      dump(r),
+    )
+    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
+  })
+
+  it('TP-1c: a planted `email` canary (`<32 hex>@<reserved domain>`) is located and confirms', async t => {
+    // The production DB-plant `email` layout (`db-plant-insert.ts`); the host's canary token (`canaryTokenOf`) is the
+    // 16-byte hex draw the kernel re-judges.
+    const plaintext = `${randomBytes(16).toString('hex')}@kovo-mint.invalid`
+    const r = await prove(t, {
+      mode: 'read',
+      twin: 'vulnerable',
+      script: PLANTED_READ,
+      sql: `UPDATE notes SET title = '${plaintext}' WHERE id = 1;`,
+      bobRows: [plantedRow('principal_b', 'notes', '1', plaintext)],
+    })
+    assert.equal(r.out.confirmed, true, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
   })
 
   it('TP-3: the live write scope locates bob’s freshly HTTP-created doc and brackets alice’s blind write', async t => {
