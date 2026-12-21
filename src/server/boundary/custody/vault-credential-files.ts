@@ -1,4 +1,5 @@
 import { accessSync, constants, readFileSync, statSync } from 'node:fs'
+import { CUSTODY_MANIFEST } from './custody-manifest-schema.ts'
 import { staticPersonaFrame } from './persona-extra-headers.ts'
 import { loginPersonaFrame } from './vault-login-headers.ts'
 import { withPersonaRoutingHeaders } from './persona-routing-headers.ts'
@@ -52,6 +53,9 @@ export function readVerifiedSessionFile(
     return null
   }
   const bundle = normalizePersonaBundle(parsed.bundle)
+  const custody =
+    parsed.custodyManifest === undefined ? undefined : CUSTODY_MANIFEST.safeParse(parsed.custodyManifest)
+  if (custody && !custody.success) throw new Error('Invalid persona session custody manifest.')
   const session: MintedPersonaSession = {
     headerType: parsed.headerType,
     ...(typeof parsed.headerName === 'string' && parsed.headerName
@@ -68,6 +72,7 @@ export function readVerifiedSessionFile(
         }
       : {}),
     ...(bundle ? { bundle } : {}),
+    ...(custody?.data ? { custodyManifest: custody.data } : {}),
     ...(typeof parsed.updatedAt === 'number' ? { updatedAt: parsed.updatedAt } : {}),
   }
   return { session, mtimeMs: stat.mtimeMs, ino: stat.ino }

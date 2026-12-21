@@ -21,6 +21,8 @@ export interface CapturedExchange {
   readonly responseHeaders: Readonly<Record<string, string | readonly string[]>>
   /** Complete response text; `undefined` when unread or over budget. */
   readonly responseBody?: string | undefined
+  /** Complete request body text (Playwright `postData()`); `undefined` when bodiless, unread, or over budget. */
+  readonly requestBody?: string | undefined
 }
 
 export type CredentialSink =
@@ -120,14 +122,25 @@ function requestSlots(
   return slots
 }
 
-function recordMints(
-  mints: Map<string, Mint>,
-  exchange: CapturedExchange,
-  minter: CredentialEndpoint,
-): boolean {
+/** One credential-shaped value an exchange's response minted, and where in the response it rode. */
+export interface ExchangeCredentialMint {
+  readonly value: string
+  readonly source: CredentialSource
+  readonly shape: 'jwt' | 'opaque'
+}
+
+/**
+ * Every credential-shaped value one response minted (`Set-Cookie` pairs, other response header values, JSON body
+ * leaves), in response order; `truncated` when the JSON body walk hit `PERSONA_TOKEN_DISCOVERY_BUDGET`.
+ */
+export function exchangeCredentialMints(exchange: CapturedExchange): {
+  readonly mints: ExchangeCredentialMint[]
+  readonly truncated: boolean
+} {
+  const mints: ExchangeCredentialMint[] = []
   const put = (value: string, source: CredentialSource) => {
     const shape = credentialShape(value)
-    if (shape) mints.set(value, { minter, source, shape })
+    if (shape) mints.push({ value, source, shape })
   }
   for (const [rawName, rawValue] of Object.entries(exchange.responseHeaders)) {
     if (rawName.toLowerCase() === 'set-cookie') {
@@ -141,22 +154,32 @@ function recordMints(
       put(value, { kind: 'response_header', headerName: rawName })
   }
   const body = exchange.responseBody?.trimStart()
-  if (!body || (body[0] !== '{' && body[0] !== '[')) return false
+  if (!body || (body[0] !== '{' && body[0] !== '[')) return { mints, truncated: false }
   let parsed: unknown
   try {
     parsed = JSON.parse(body)
   } catch {
-    return false // not JSON: header and Set-Cookie mints above still count
+    return { mints, truncated: false } // not JSON: header and Set-Cookie mints above still count
   }
   const discovery = discoverLoginTokenCandidates(parsed)
   for (const candidate of discovery.candidates) {
-    mints.set(candidate.value, {
-      minter,
+    mints.push({
+      value: candidate.value,
       source: { kind: 'json_path', path: candidate.path },
       shape: candidate.shape,
     })
   }
-  return discovery.truncated
+  return { mints, truncated: discovery.truncated }
+}
+
+function recordMints(
+  mints: Map<string, Mint>,
+  exchange: CapturedExchange,
+  minter: CredentialEndpoint,
+): boolean {
+  const minted = exchangeCredentialMints(exchange)
+  for (const { value, source, shape } of minted.mints) mints.set(value, { minter, source, shape })
+  return minted.truncated
 }
 
 /**

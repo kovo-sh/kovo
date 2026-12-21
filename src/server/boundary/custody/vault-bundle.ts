@@ -1,6 +1,7 @@
 import { hasFieldValueCtl, isHttpToken } from '../../core/http/field-syntax.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
+import type { ObservedCustodyManifest } from './vault-types.ts'
 
 /**
  * W3C Secure Contexts "potentially trustworthy" origin for cookie `Secure` / `SameSite=None` semantics: `https:`, or
@@ -99,6 +100,8 @@ export interface MintedPersonaSession {
   scrubTokens?: string[]
   /** Composite v6 credential bundle (cookies + headers + storage + per-origin rules). */
   bundle?: PersonaCredentialBundle
+  /** Host credential-login capture custody (`signInCustodyManifest`): minter tuples only, never a value. */
+  custodyManifest?: ObservedCustodyManifest
   updatedAt?: number
   /** Live pool generation last served to a cloned worker session (runtime-only, not persisted). */
   generation?: number

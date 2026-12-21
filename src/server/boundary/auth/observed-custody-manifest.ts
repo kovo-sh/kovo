@@ -299,6 +299,7 @@ interface PlaywrightResponseShape {
   request(): {
     method(): string
     resourceType?(): string
+    postData?(): string | null
     headers(): Record<string, string>
     allHeaders?(): Promise<Record<string, string>>
   }
@@ -372,6 +373,14 @@ export function createCustodyExchangeRecorder(): {
       typeof text === 'string' && text.length <= CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars
         ? text
         : undefined
+    // The request body is what carried the sign-in secret (`observed-sign-in-operation.ts`); same budget as a response.
+    const posted = request.postData?.() ?? undefined
+    if (posted !== undefined && posted.length > CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars)
+      truncated = true
+    const requestBody =
+      posted !== undefined && posted.length <= CREDENTIAL_PROVENANCE_BUDGET.maxResponseBodyChars
+        ? posted
+        : undefined
     return {
       method: request.method(),
       url: response.url(),
@@ -379,6 +388,7 @@ export function createCustodyExchangeRecorder(): {
       status,
       responseHeaders: resolvedResponseHeaders,
       responseBody,
+      requestBody,
     }
   }
   return {

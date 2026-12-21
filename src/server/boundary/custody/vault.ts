@@ -617,6 +617,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
           loginConfig: row.loginConfig ?? null,
           ...(extraHeaders ? { extraHeaders } : {}),
           ...(bundle.livenessCalibration ? { livenessCalibration: bundle.livenessCalibration } : {}),
+          ...(bundle.custodyManifest ? { custodyManifest: bundle.custodyManifest } : {}),
           credentialId: row.credentialId,
           secret: sessionRead?.session.value ?? history[0] ?? 'browser_session',
           canaryMarkers: row.canaryMarkers,
@@ -659,6 +660,9 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
         authKind: row.authKind,
         headerName: row.headerName,
         loginConfig: row.loginConfig ?? null,
+        ...(sessionRead?.session.custodyManifest
+          ? { custodyManifest: sessionRead.session.custodyManifest }
+          : {}),
         credentialId: row.credentialId,
         secret: password,
         canaryMarkers: row.canaryMarkers,
