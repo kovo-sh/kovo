@@ -8,7 +8,6 @@ import { ExecutionGrants } from './execution-grants.ts'
 import type { Run } from '../store.ts'
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
 import {
-  conventionalWordlistEnabled,
   defaultEngineMaxDurationMs,
   defaultEngineMaxRequests,
   deterministicWallMarginMs,
@@ -62,19 +61,6 @@ export abstract class ExecutionLanes extends ExecutionGrants {
         return scopePolicy.mode === 'ephemeral_lab' ? 'local-lab' : 'public'
       }
     })()
-    const wordlistOn = conventionalWordlistEnabled()
-    const conventionalEndpointsProbed = (() => {
-      try {
-        const row = this.storage.client
-          .prepare(
-            `SELECT COUNT(*) AS cnt FROM endpoints WHERE run_id = ? AND source = 'conventional'`,
-          )
-          .get(run.id) as { cnt?: number } | undefined
-        return Number(row?.cnt ?? 0)
-      } catch {
-        return 0
-      }
-    })()
     const resolvedReceiptMode = effectiveProofReceiptMode(defaultRuntimeEnv().env)
     const effectiveMaxDurationMs = this.runMaxDurationMs(run)
     const floorDurationMs = this.deterministicOnly
@@ -93,15 +79,13 @@ export abstract class ExecutionLanes extends ExecutionGrants {
     this.safeEvent(
       run.id,
       'run.effective_config',
-      `Effective run config recorded (env=${environment}/${scopePolicy.mode}, tier=${run.capabilityTier}, wordlist=${wordlistOn ? 'on' : 'off'}, floor=${Math.round(floorDurationMs / 1000)}s, sdk=${VERIFY_RPC_SDK_VERSION}).`,
+      `Effective run config recorded (env=${environment}/${scopePolicy.mode}, tier=${run.capabilityTier}, floor=${Math.round(floorDurationMs / 1000)}s, sdk=${VERIFY_RPC_SDK_VERSION}).`,
       {
         environment,
         environmentMode: scopePolicy.mode,
         tier: run.capabilityTier,
         approvalPolicy: run.approvalPolicy ?? 'auto_review',
         deterministicOnly: this.deterministicOnly,
-        wordlistOn,
-        conventionalEndpointsProbed,
         proofReceiptMode: resolvedReceiptMode,
         floorDurationMs,
         floorWallMarginMs: deterministicWallMarginMs,

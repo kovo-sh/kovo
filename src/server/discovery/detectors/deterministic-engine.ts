@@ -4,7 +4,7 @@
  * The legacy in-product deterministic closed loop (`runDeterministicEngine`) and its floor-lane
  * planning/harvest/probe helpers were retired in Tier-B (PR-N3/PR-N4): the Recall v10 matrix sweep is
  * the sole `--no-llm` path. What remains are the small primitives still consumed by live callers:
- * run budget defaults (`execution.ts`), the conventional-wordlist flag, intent families
+ * run budget defaults (`execution.ts`), intent families
  * (`exec-dispatch.ts`), and operator-declared staging teardown (`run-actor.ts`).
  */
 import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
@@ -14,17 +14,6 @@ export const defaultEngineMaxRequests = 1800
 export const defaultEngineMaxDurationMs = 240_000
 /** Wall-clock safety margin over `maxDurationMs` for `--no-llm` runs (request-count driven). */
 export const deterministicWallMarginMs = 120_000
-/** Conventional wordlist routes default OFF unless `KOVO_CONVENTIONAL_WORDLIST=1|true|on|yes`. */
-export const conventionalWordlistEnv = 'KOVO_CONVENTIONAL_WORDLIST'
-
-export function conventionalWordlistEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = env[conventionalWordlistEnv]
-  if (raw === undefined) return false
-  const value = raw.trim().toLowerCase()
-  if (value === '') return false
-  return value === '1' || value === 'true' || value === 'on' || value === 'yes'
-}
-
 export interface EnginePersona {
   handle: string
   roleLabel: string
