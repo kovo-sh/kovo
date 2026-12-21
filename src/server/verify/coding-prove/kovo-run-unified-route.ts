@@ -29,6 +29,7 @@ interface KovoRunRouteArgs {
 
 const KOVO_GLOBAL = 'kovo'
 /** The `kovo` members that mark a probe: `kovo.prove` and `kovo.proveSlot` (its one-slot choreography over it). */
+// @syntactic-regex: the probe-marking `kovo` SDK member names an AST callee is matched against (no vocabulary)
 const PROVE_MEMBERS: ReadonlySet<string> = new Set(['prove', 'proveSlot'])
 
 /** `kovo.prove` / `kovo?.prove` / `kovo['prove']` (or `proveSlot`): the callee names a `kovo` probe-marking member. */

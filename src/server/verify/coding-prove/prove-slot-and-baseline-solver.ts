@@ -30,7 +30,11 @@ import {
   type SlotValue,
 } from '../../protocol/slot-codec.ts'
 import { countPrimitiveCall, primitiveOptions } from './prove-exchange-scope.ts'
-import { normalizeProveHttpCall, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import {
+  normalizeProveHttpCall,
+  ProveSandboxApiMisuseError,
+  type ProveHttpRequest,
+} from './prove-sandbox-api.ts'
 
 const SOLVE_USAGE =
   "await kovo.solveBaseline(persona, url, { method, json | body | form }) -> { kind: 'solved', response, request, " +
@@ -48,16 +52,26 @@ const PROVE_SLOT_KEYS = ['actor', 'request', 'slot', 'oracle', 'mint'] as const
 /** The validation refusals the solver repairs (any other non-baseline status ends the descent unsolved). */
 const VALIDATION_STATUSES: ReadonlySet<number> = new Set([400, 422])
 const isBaselineStatus = (status: number): boolean => status >= 200 && status < 400
-/** The request carriers the solver re-encodes (anything else, e.g. multipart or raw bytes, is a hand repair). */
-const SOLVABLE_REQUEST_KEYS: ReadonlySet<string> = new Set([
-  'url',
-  'method',
-  'headers',
-  'body',
-  'json',
-  'csrf',
-  'skipOrigin',
-])
+/**
+ * The normalized `kovo.http` request fields the solver re-sends: the wire carriers it re-encodes through the slot
+ * codec, and the host transport flags it passes through verbatim. Any other field (multipart, raw bytes, cookies) is
+ * a hand repair, refused before any send.
+ */
+const SOLVER_REQUEST_FIELDS: Readonly<
+  Partial<Record<keyof ProveHttpRequest, 'reencoded' | 'passthrough'>>
+> = {
+  url: 'reencoded',
+  method: 'reencoded',
+  headers: 'reencoded',
+  body: 'reencoded',
+  json: 'reencoded',
+  csrf: 'passthrough',
+  skipOrigin: 'passthrough',
+}
+const solverFieldOf = (key: string): 'reencoded' | 'passthrough' | null =>
+  Object.hasOwn(SOLVER_REQUEST_FIELDS, key)
+    ? (SOLVER_REQUEST_FIELDS[key as keyof ProveHttpRequest] ?? null)
+    : null
 
 /** One recorded round exchange as the solver reads it (scrubbed before any value is reused). */
 export interface SolverExchange {
@@ -144,6 +158,7 @@ export function errorCardinality(body: string): { readonly count: number; readon
   return { count: lines.size, parsed: body }
 }
 
+// @syntactic-regex: the identifier-token grammar (letters, digits, `_`), never a vocabulary
 const IDENTIFIER_TOKEN = /[\p{L}\p{N}_]+/gu
 const isIdentifier = (s: string): boolean => s.length > 0 && s.match(IDENTIFIER_TOKEN)?.[0] === s
 
@@ -183,7 +198,7 @@ function solverRequestOf(args: readonly unknown[], misuse: typeof solveMisuse): 
   }
   if (call.followRedirects) throw misuse('followRedirects is not a baseline option')
   const req = call.req as unknown as Readonly<Record<string, unknown>>
-  const unsupported = Object.keys(req).find(k => req[k] !== undefined && !SOLVABLE_REQUEST_KEYS.has(k))
+  const unsupported = Object.keys(req).find(k => req[k] !== undefined && solverFieldOf(k) === null)
   if (unsupported !== undefined)
     throw misuse(`"${unsupported}" requests are repaired by hand: send json, form, body or query`)
   const method = String(req['method'] ?? 'GET').toUpperCase()
@@ -200,7 +215,7 @@ function solverRequestOf(args: readonly unknown[], misuse: typeof solveMisuse): 
   const body = json !== undefined ? JSON.stringify(json) : (req['body'] as string | undefined)
   const wireHeaders = json !== undefined && !hasType ? { ...headers, 'content-type': 'application/json' } : headers
   const extra = Object.fromEntries(
-    ['csrf', 'skipOrigin'].filter(k => req[k] !== undefined).map(k => [k, req[k]]),
+    Object.entries(req).filter(([k, v]) => v !== undefined && solverFieldOf(k) === 'passthrough'),
   )
   return {
     persona: call.persona,
