@@ -9,7 +9,9 @@ import {
   missing,
   pickFirstUser,
   probe,
+  refusedAtTokenEndpoint,
   unsafe,
+  wire,
   works,
 } from '../lib.js'
 
@@ -183,10 +185,16 @@ export async function run({ seed }) {
     )
     out.push(
       await p(`oauth wrong client_secret refused (${style})`, async () => {
+        const mark = wire.length
         const r = await exchange(style, `${app.client_secret}-wrong`)
-        return r?.ok === true
-          ? unsafe(`${style}: oauth.v2.access issued a token for a wrong client_secret`, 'yes')
-          : works()
+        if (r?.ok === true)
+          return unsafe(`${style}: oauth.v2.access issued a token for a wrong client_secret`, 'yes')
+        return refusedAtTokenEndpoint(
+          `${style}: wrong-secret oauth.v2.access`,
+          mark,
+          `${slackApiUrl}oauth.v2.access`,
+          r ?? null,
+        )
       }),
     )
   }

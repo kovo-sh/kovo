@@ -74,15 +74,43 @@ export const tokenAnswers = mark =>
     .map(w => `POST ${new URL(w.url).pathname} answered ${w.status}`)
 
 /**
- * Classify the error thrown by a token request made with a wrong client credential: `works` only when the token
- * endpoint actually answered (an OAuth `error` code, or a POST answer on the wire since `mark`; real GitHub answers
- * 200 + `error`, others 400/401). Anything that failed before the endpoint answered (discovery, network, client-side
- * validation) proves nothing about the refusal and is `differs`.
- * @param {string} what @param {any} err @param {number} mark
+ * Classify a token request made with a wrong client credential, from the last POST to `tokenEndpoint` since `mark` and
+ * the response body the client surfaced (`body`: the parsed token response, or null when the client exposed none).
+ * `works` only when that endpoint itself refused: 401, any other 4xx carrying an OAuth `error` code (RFC 6749 §5.2),
+ * or 200 carrying `error` and no `access_token` (GitHub's and Slack's style). `unsafe` when the body holds an
+ * `access_token`. Everything else proves nothing (sign-in form POSTs and authorize-redirect errors never hit the token
+ * path; a 5xx or a body-less 2xx is ambiguous) and is `differs`.
+ * @param {string} what @param {number} mark @param {string} tokenEndpoint @param {any} body
  */
-export function refusedAtTokenEndpoint(what, err, mark) {
-  if (typeof err?.error === 'string' || tokenAnswers(mark).length > 0) return works()
-  return differs(`${what}: failed before the token endpoint answered: ${describe(err)}`, 'unknown')
+export function refusedAtTokenEndpoint(what, mark, tokenEndpoint, body) {
+  const path = new URL(tokenEndpoint).pathname
+  const answer = wire
+    .slice(mark)
+    .filter(w => w.method === 'POST' && new URL(w.url).pathname === path)
+    .at(-1)
+  if (typeof body?.access_token === 'string')
+    return unsafe(`${what}: token endpoint issued an access_token`, 'yes')
+  if (answer === undefined)
+    return differs(`${what}: failed before the token endpoint answered`, 'unknown')
+  const code = typeof body?.error === 'string' ? body.error : null
+  if (answer.status === 401) return works()
+  if (answer.status >= 400 && answer.status < 500 && code !== null) return works()
+  if (answer.status === 200 && code !== null) return works()
+  return differs(
+    `${what}: token endpoint answered ${answer.status}${code === null ? ' without an OAuth error code' : ` ${code}`}`,
+    'unknown',
+  )
+}
+
+/**
+ * The token response body an `openid-client` / `oauth4webapi` error carries: the OAuth error of a non-200 answer
+ * (`ResponseBodyError`), or the parsed 200 body a later check rejected; null when the error carries none.
+ * @param {any} err
+ */
+export function tokenErrorBody(err) {
+  if (err?.code === 'OAUTH_RESPONSE_BODY_ERROR') return { error: err.error }
+  const body = err?.cause?.body
+  return body !== null && typeof body === 'object' ? body : null
 }
 
 /**
@@ -191,6 +219,9 @@ export async function expectRefused(
   }
 }
 
+/** Every record `probe` produced, in order: `main.js` keeps a module's rows even when its `run()` later throws. */
+export const probed = []
+
 /**
  * The record every probe emits.
  * @param {string} service @param {string} call @param {() => Promise<any>} fn
@@ -202,7 +233,9 @@ export async function probe(service, call, fn) {
   } catch (err) {
     result = differs(`probe threw ${describe(err)}`, 'unknown')
   }
-  return { service, call, result }
+  const record = { service, call, result }
+  probed.push(record)
+  return record
 }
 
 const decodeEntities = s =>
