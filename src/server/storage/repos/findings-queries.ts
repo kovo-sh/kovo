@@ -156,7 +156,10 @@ const PROTECTED_EXCHANGE_SOURCES: ReadonlyArray<{
   { table: 'retest_runs', columns: [{ name: 'exchange_ids' }] },
   { table: 'facts', columns: [{ name: 'exchange_ids' }, { name: 'data' }] },
   { table: 'second_order_canaries', columns: [{ name: 'surfaced_exchange_id', plainId: true }] },
-  { table: 'verification_leads', columns: [{ name: 'exchange_ids_json' }, { name: 'evidence_json' }] },
+  {
+    table: 'verification_leads',
+    columns: [{ name: 'exchange_ids_json' }, { name: 'evidence_json' }],
+  },
 ]
 
 /**
