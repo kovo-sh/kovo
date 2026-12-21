@@ -112,13 +112,14 @@ function driver(): BrowserHandle {
     for (const a of req.actions ?? []) if (a.type === 'navigate') at = new URL(a.url, at).href
     const start = new URL(req.pathAndQuery, req.origin)
     // Like the WireTap: every top-level document hop (each server 3xx `Location` followed) is a brokered exchange.
-    const exchanges =
-      at === start.href ? [] : [documentExchange(req.origin, req.pathAndQuery, 200)]
+    const exchanges = at === start.href ? [] : [documentExchange(req.origin, req.pathAndQuery, 200)]
     let page = await fetch(at, { signal, redirect: 'manual' })
     for (;;) {
       const hop = new URL(at)
       const location = page.headers.get('location')
-      exchanges.push(documentExchange(req.origin, `${hop.pathname}${hop.search}`, page.status, location))
+      exchanges.push(
+        documentExchange(req.origin, `${hop.pathname}${hop.search}`, page.status, location),
+      )
       if (page.status < 300 || page.status >= 400 || location === null) break
       at = new URL(location, at).href
       page = await fetch(at, { signal, redirect: 'manual' })
