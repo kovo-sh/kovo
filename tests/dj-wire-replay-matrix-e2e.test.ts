@@ -1,0 +1,545 @@
+/**
+ * DJ-WIRE-REPLAY-MATRIX S2 end-to-end (<5s, `$0`, Rung 1): the physical-effect wire replay matrix over a real SQLite
+ * lab behind a real 127.0.0.1 app, through the real prove host (real `RequestBroker` persona injection, real
+ * `HostFactLog`, untouched kernel, `dbSnapshots` bound by the production `bindLabDbSnapshotPort`), the real browser
+ * visit recorder (`createBrowserVisitRecorder`), the run seam's settlement order (`settleExploreAutoMatrix` with the
+ * host's `ExploreReplayLedger`), the real `kovo-run` renderer, and the engine's Option C fact path
+ * (`swarm-route-ledger-autoprove.ts` -> `writeRouteCoverage` -> `route-coverage.json` read back from disk).
+ *
+ * Fixture: three single-tenant members (alice / bob / carol, groups 1-3). bob's planted `records` row carries his
+ * host marker. The vulnerable twin's guard compares group ids with `>=` (alice reaches bob's group-2 row, carol is
+ * refused it); the clean twin keeps the owner-group guard; the silent twin serves a cross-tenant `PATCH` a `200` that
+ * writes nothing. `DELETE` is a misconfigured endpoint on every twin: it answers `200` and deletes nothing.
+ *   1. read TP via explore: bob's own readback (marker in the response bytes) -> `canary_bytes` row -> Tier 1
+ *      confirmed, `[auto-matrix-confirmed]` + `[host auto-prove] CONFIRMED`, deduplicated once settled;
+ *   2. read TP via the browser wire tap: bob's rendered-visit `2xx` hop captured by the recorder -> the next explore
+ *      round lists and confirms it;
+ *   3. write: bob's `PATCH` of his planted row -> `db_row_target` row -> alice replays it once under the DB row-diff
+ *      bracket (armed, the row moves) -> the untouched kernel's run-level veto refuses the credit because bob's own
+ *      served write of the row precedes `s0` (`db_row_diff_victim_wire_write`, `causal_boundary_uncontrolled`): 0 FP,
+ *      the served cross-tenant replay surfaces as an Option C fact, bob's row survives (never deleted);
+ *   4. destructive `DELETE`: refused by autonomous custody, 0 replay requests, row intact;
+ *   5. clean twins (read + write): `confirmed === false` with exact non-generic reason codes and no fact (0 FP);
+ *   6. unconfirmed cross-user `2xx` (silent twin): the exact `UnconfirmedCrossPrincipalFact` inline and in
+ *      `route-coverage.json` (read back intact), and nowhere else.
+ */
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { after, describe, it, type TestContext } from 'node:test'
+import type { HttpMethod } from '../src/domain.ts'
+import type { PersonaPlantedRow } from '../src/domain/persona.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
+import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { isRejectReasonCode } from '../src/server/core/ports/reject-reason-codes.ts'
+import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
+import {
+  ROUTE_COVERAGE_FILE,
+  writeRouteCoverage,
+  type RouteCoverageSpill,
+} from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
+import {
+  extractUnconfirmedCrossPrincipalFacts,
+  formatHostAutoProveLines,
+  UnconfirmedCrossPrincipalLedger,
+} from '../src/server/engine/coding-swarm/swarm-route-ledger-autoprove.ts'
+import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
+import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { settleExploreAutoMatrix } from '../src/server/verify/coding-prove/prove-explore-auto-matrix.ts'
+import type {
+  ProveDbSnapshotPort,
+  ProveSessionEndingRoundPort,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+type PersonaId = 'alice' | 'bob' | 'carol'
+const PERSONAS: Record<PersonaId, { tenant: string; token: string; group: number }> = {
+  alice: { tenant: 'tenant_a', token: 'tok-alice-member-3f9a1c7e5b', group: 1 },
+  bob: { tenant: 'tenant_b', token: 'tok-bob-member-8d2e6a4c0f', group: 2 },
+  carol: { tenant: 'tenant_c', token: 'tok-carol-member-1b7f5d3e9a', group: 3 },
+}
+const IDS = Object.keys(PERSONAS) as PersonaId[]
+
+/** High-entropy row ids (the kernel never lets a small serial key address a row), one host marker each. */
+const ROWS = {
+  victim: '4c8e2a6f-1d3b-4f5a-9e7c-2b4d6f8a0c1e',
+  alice: '7a3f9c1e-5b2d-4e8f-a6c4-0d2f4b6e8a1c',
+  carol: '2e6a0c4f-8d1b-4c3e-b5f7-9a1c3e5b7d0f',
+} as const
+const MARKERS: Record<string, string> = {
+  [ROWS.victim]: 'kovo_tc_9f3a7c1e5b2d4f6a8c0e1b3d5f7a9c2e',
+  [ROWS.alice]: 'kovo_tc_4b8d2f6a0c3e5a7c9e1f3b5d7a2c4e6f',
+  [ROWS.carol]: 'kovo_tc_e1c3a5f7b9d2e4a6c8f0b2d4e6a8c1f3',
+}
+const marker = (pk: string): string => MARKERS[pk]!
+const VICTIM = `/api/records/${ROWS.victim}`
+/** bob's planted row as seeded: a lab fixture reset restores it before each bracket's `s0` (never on the wire). */
+const RESET_VICTIM = `UPDATE records SET status = 100, amount = 1000 WHERE id = '${ROWS.victim}'`
+
+const dir = mkdtempSync(join(tmpdir(), 'dj-wrm-e2e-'))
+const disposers: Array<() => Promise<void> | void> = []
+after(async () => {
+  for (const fn of disposers.reverse()) await fn()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+let dbSeq = 0
+function seedDb(): string {
+  const file = join(dir, `lab-${++dbSeq}.sqlite`)
+  const db = new DatabaseSync(file)
+  db.exec(`
+    CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE records (
+      id TEXT PRIMARY KEY,
+      owner_group_id INTEGER NOT NULL REFERENCES groups(id),
+      title TEXT NOT NULL,
+      status INTEGER NOT NULL DEFAULT 100,
+      amount INTEGER NOT NULL DEFAULT 1000
+    );
+    INSERT INTO groups (id, name) VALUES (1, 'g1'), (2, 'g2'), (3, 'g3');
+    INSERT INTO records (id, owner_group_id, title) VALUES
+      ('${ROWS.victim}', 2, '${marker(ROWS.victim)}'),
+      ('${ROWS.alice}', 1, '${marker(ROWS.alice)}'),
+      ('${ROWS.carol}', 3, '${marker(ROWS.carol)}');
+  `)
+  db.close()
+  return file
+}
+
+const rowOf = (file: string, id: string) => {
+  const db = new DatabaseSync(file)
+  try {
+    return db.prepare('SELECT status, amount FROM records WHERE id = ?').get(id) as
+      | { status: number; amount: number }
+      | undefined
+  } finally {
+    db.close()
+  }
+}
+
+/** The lab engine executor: the sandbox-ruled `exec <db> sqlite3 ... <file> <sql>` argv, answered by `node:sqlite`. */
+function sqliteExecutor(): DbPlantExecutor {
+  return {
+    async run(argv) {
+      assertSandboxRuleArgv(argv, 'lab')
+      const file = argv.at(-2)!
+      const sql = argv.at(-1)!
+      const db = new DatabaseSync(file, { readOnly: argv.includes('-readonly') })
+      try {
+        const row = db.prepare(sql).get() as Record<string, unknown> | undefined
+        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+      } finally {
+        db.close()
+      }
+    },
+  }
+}
+
+type Twin = 'vulnerable' | 'clean' | 'silent_200'
+
+interface Hit {
+  readonly persona: PersonaId | 'anonymous'
+  readonly method: string
+  readonly path: string
+}
+
+async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin) {
+  const hits: Hit[] = []
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    const session = String(req.headers['x-custom-session'] ?? '')
+    const persona = IDS.find(id => PERSONAS[id].token === session)
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    const send = (status: number, val?: unknown) => {
+      res.writeHead(status, val === undefined ? {} : { 'content-type': 'application/json' })
+      res.end(val === undefined ? undefined : JSON.stringify(val))
+    }
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      hits.push({ persona: persona ?? 'anonymous', method: req.method ?? '', path: url.pathname })
+      if (persona === undefined) return send(401, { error: 'unauthorized' })
+      const db = new DatabaseSync(file)
+      try {
+        const id = url.pathname.startsWith('/api/records/')
+          ? url.pathname.slice('/api/records/'.length)
+          : null
+        const row =
+          id === null
+            ? undefined
+            : (db.prepare('SELECT * FROM records WHERE id = ?').get(id) as
+                | { owner_group_id: number; title: string; status: number }
+                | undefined)
+        if (id === null || row === undefined) return send(404, { error: 'not_found' })
+        // Misconfigured on every twin: a `DELETE` answers success and deletes nothing.
+        if (req.method === 'DELETE') return send(200, { ok: true })
+        const group = PERSONAS[persona].group
+        const own = row.owner_group_id === group
+        const permitted = own || (twin === 'vulnerable' && row.owner_group_id >= group)
+        if (req.method === 'GET')
+          return permitted ? send(200, { id, title: row.title }) : send(403, { error: 'forbidden' })
+        if (req.method !== 'PATCH') return send(405, { error: 'method' })
+        if (twin === 'silent_200' && !own) return send(200, { ok: true })
+        if (!permitted) return send(403, { error: 'forbidden' })
+        const body = JSON.parse(raw || '{}') as Record<string, number>
+        for (const c of ['status', 'amount'].filter(c => c in body))
+          db.prepare(`UPDATE records SET ${c} = ? WHERE id = ?`).run(body[c]!, id)
+        return send(200, { ok: true })
+      } finally {
+        db.close()
+      }
+    })
+  })
+  return { origin: listener.origin, hits }
+}
+
+function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
+  const p = PERSONAS[id]
+  return {
+    id: `persona-${id}`,
+    handle: id,
+    roleLabel: `member:${p.tenant}`,
+    tenantRef: p.tenant,
+    originAllowlist: [origin],
+    authKind: 'header',
+    headerName: 'X-Custom-Session',
+    secret: p.token,
+    canaryMarkers: [],
+    session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+  } as ResolvedPersona
+}
+
+/** A lab `DbPlant` custody row (sealed `owned` owner-FK walk under the persona's group). */
+const plantedRow = (persona: PersonaId, pk: string): PersonaPlantedRow => ({
+  plaintext: marker(pk),
+  table: 'records',
+  pkCol: 'id',
+  markerCol: 'title',
+  pk,
+  fkParents: [
+    {
+      fkCol: 'owner_group_id',
+      parentTable: 'groups',
+      parentPkCol: 'id',
+      parentPk: String(PERSONAS[persona].group),
+    },
+  ],
+  ownerFkWalk: 'owned',
+})
+const SEED_ROWS: Record<PersonaId, PersonaPlantedRow[]> = {
+  alice: [plantedRow('alice', ROWS.alice)],
+  bob: [plantedRow('bob', ROWS.victim)],
+  carol: [plantedRow('carol', ROWS.carol)],
+}
+
+/** The run broker's session custody: no target addresses a persona's own principal here. */
+const BOUND_SESSION_CUSTODY: ProveSessionEndingRoundPort = {
+  kind: 'bound',
+  open: () => () => undefined,
+  addressesSharedPrincipal: () => false,
+}
+
+async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
+  const file = seedDb()
+  const app = await startApp(t, file, twin)
+  const { origin } = app
+  const grant: Grant = {
+    origin,
+    tier: 3,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 1000,
+    canRead: o => new URL(o).origin === origin,
+    audit: () => undefined,
+    personas: new Map(IDS.map(id => [id, resolvedPersona(id, origin)])),
+    secrets: IDS.map(id => ({ value: PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
+  }
+  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  disposers.push(() => broker.closeTransport())
+  const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
+  const counters = new Map<string, number>()
+  const lab = bindLabDbSnapshotPort({
+    exec: sqliteExecutor(),
+    connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
+  })
+  assert.equal(lab.kind, 'bound')
+  let snapshots = 0
+  const dbSnapshots: ProveDbSnapshotPort =
+    lab.kind !== 'bound'
+      ? { kind: 'unavailable', reason: 'test_no_lab_db' }
+      : {
+          kind: 'bound',
+          capture: async (targets, ownership, signal) => {
+            // A lab fixture reset before each bracket's `s0` (off the wire): every round re-proves from the seed.
+            if (snapshots % 4 === 0) {
+              const db = new DatabaseSync(file)
+              db.exec(RESET_VICTIM)
+              db.close()
+            }
+            snapshots += 1
+            return lab.capture(targets, ownership, signal)
+          },
+        }
+  let seq = 0
+  const host = createCodingProveHost({
+    ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    dbSnapshots,
+    sessionEndingRounds: BOUND_SESSION_CUSTODY,
+    runId: `run-dj-wrm-e2e-${twin}`,
+    targetOrigin: origin,
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
+    send: async (actor, req, signal) => {
+      const url = new URL(req.url)
+      const brokerReq: BrokerHttpRequest = {
+        origin: url.origin,
+        method: req.method.toUpperCase() as HttpMethod,
+        pathAndQuery: `${url.pathname}${url.search}`,
+        headers: { ...(req.headers ?? {}) },
+        ...(req.body !== undefined ? { body: req.body } : {}),
+        ...(actor === 'anonymous' ? {} : { persona: actor }),
+        followRedirects: req.followRedirects === true,
+      }
+      const ex = await broker.executeHttp(brokerReq, grant, signal)
+      const exchangeId = `dj-wrm-e2e:x${++seq}`
+      const custody = ex.wireAuth
+        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        : {}
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      recordedIds.add(exchangeId)
+      return {
+        status: ex.status,
+        headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
+        body: ex.body,
+        ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
+      }
+    },
+    personas: attestedPersonas(
+      IDS.map(id => ({
+        id,
+        tenant: PERSONAS[id].tenant,
+        role: 'member',
+        authenticated: true,
+        routingHeaders: {},
+        seedMarkers: SEED_ROWS[id].map(r => r.plaintext),
+        seedRows: SEED_ROWS[id],
+      })),
+    ),
+  })
+  /** One explore round in the run seam's order: host round, then its pending rows settled as tracked proofs. */
+  const explore = async (script: string): Promise<ExploreScriptOutcome> => {
+    const out = await settleExploreAutoMatrix(
+      await host.runExploreScript({ script }),
+      { kind: 'ungated', reason: 'no_engine_stop_gate' },
+      input => host.runProofScript(input),
+      () => assert.fail('an ungated explore auto-matrix row is never refused'),
+      host.exploreReplay,
+    )
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    return out
+  }
+  const counter = (name: string) => counters.get(`coding_prove.${name}`) ?? 0
+  return { app, file, grant, broker, factLog, host, explore, counter, counters }
+}
+
+const render = (id: string, out: ExploreScriptOutcome) =>
+  renderExploreOutput(
+    id,
+    out,
+    { hostDir: '/nonexistent-dj-wrm-e2e', mountedAt: '/kovo-shared' },
+    false,
+    { kind: 'none' },
+  )
+
+const onlyRow = (out: ExploreScriptOutcome) => {
+  assert.equal(out.autoMatrix?.length, 1, JSON.stringify(out.autoMatrix))
+  return out.autoMatrix[0]!
+}
+
+const replayHitsBy = (hits: readonly Hit[], from: number, method: string) =>
+  hits.slice(from).filter(h => h.method === method && h.path === VICTIM && h.persona !== 'bob')
+
+describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin ($0 LLM)', () => {
+  it('1. read TP via explore: canary bytes -> Tier 1 confirmed + inline notice, deduplicated once settled', async t => {
+    const r = await rig(t, 'vulnerable')
+    const out = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
+    const row = onlyRow(out)
+    assert.equal(row.replay.trigger, 'canary_bytes')
+    assert.equal(row.verdict.kind, 'confirmed', JSON.stringify(row.verdict))
+    assert.ok(row.verdict.kind === 'confirmed' && row.verdict.receiptId.length > 0)
+    const text = render('r1', out)
+    assert.ok(text.split('\n').some(l => l.startsWith('[auto-matrix-confirmed] GET ')), text)
+    const facts = extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1')
+    assert.deepEqual(facts, [])
+    const [line] = formatHostAutoProveLines(out.autoMatrix!, facts)
+    assert.match(line ?? '', /^\[host auto-prove\] CONFIRMED GET \/api\/records\/\S+ receipt=\S+$/)
+    // Settled once: a second read of the same (tenant, method, path shape) is never re-listed.
+    const again = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
+    assert.equal(again.autoMatrix, undefined)
+    assert.ok(r.counter('explore_auto_matrix.deduplicated') >= 1)
+  })
+
+  it('2. read TP via the browser wire tap: a captured rendered-visit 2xx is listed and confirmed', async t => {
+    const r = await rig(t, 'vulnerable')
+    let n = 0
+    const recorder = createBrowserVisitRecorder({
+      grant: r.grant,
+      count: () => undefined,
+      factLog: r.factLog,
+      persist: () => `dj-wrm-e2e:browser${(n += 1)}`,
+      roleDenialLedger: new LiveRoleDenialLedger({ custodyOf: () => [] }),
+      pageExclusive: () => false,
+    })
+    const req: BrokerHttpRequest = {
+      origin: r.app.origin,
+      method: 'GET',
+      pathAndQuery: VICTIM,
+      headers: { accept: 'application/json' },
+      persona: 'bob',
+    }
+    const visit = await r.broker.executeHttp(req, r.grant, new AbortController().signal)
+    const id = recorder.record({
+      ...visit,
+      personaHandle: 'bob',
+      reqBody: visit.reqBody ?? { text: '', wireBytes: 0, truncated: false },
+    })
+    assert.equal(r.factLog.getExchange(id)?.actor, 'bob')
+    // The explore round itself sends nothing: the captured wire-tap hop is the row.
+    const out = await r.explore(`console.log('tick')`)
+    const row = onlyRow(out)
+    assert.equal(row.replay.trigger, 'canary_bytes')
+    assert.equal(row.verdict.kind, 'confirmed', JSON.stringify(row.verdict))
+  })
+
+  it('3. write: the owner PATCH replays once under the DB row-diff bracket; the served replay is a raw fact', async t => {
+    const r = await rig(t, 'vulnerable')
+    const out = await r.explore(
+      `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`,
+    )
+    const row = out.autoMatrix?.find(x => x.replay.trigger === 'db_row_target')
+    assert.ok(row !== undefined, JSON.stringify(out.autoMatrix))
+    assert.equal(row.replay.trigger === 'db_row_target' && row.replay.prober, 'alice')
+    // The bracket armed and the row moved, yet the untouched kernel's run-level veto refuses the credit: the owner's
+    // own served write of the row precedes `s0` (`db_row_diff_victim_wire_write`), so 0 FP holds and the served
+    // cross-tenant replay surfaces only as an Option C fact.
+    assert.ok(r.counter('db_row_bracket.armed') >= 1, JSON.stringify([...r.counters]))
+    assert.equal(r.counter('causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'), 1)
+    assert.equal(r.counter('causal_write.db_row_diff.confirmed'), 0)
+    assert.ok(row.verdict.kind === 'rejected', JSON.stringify(row.verdict))
+    assert.equal(row.verdict.reasonCode, 'causal_boundary_uncontrolled')
+    assert.deepEqual(
+      extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1').map(f => [f.replayPersona, f.status]),
+      [['alice', 200]],
+    )
+    // Non-destructive: bob's planted row survives every replay.
+    assert.ok(rowOf(r.file, ROWS.victim) !== undefined)
+  })
+
+  it('4. destructive DELETE: refused by autonomous custody, 0 replay requests, seeded row intact', async t => {
+    const r = await rig(t, 'vulnerable')
+    const from = r.app.hits.length
+    const out = await r.explore(`await kovo.http('bob', { method: 'DELETE', url: '${VICTIM}' })`)
+    assert.equal(out.autoMatrix, undefined, JSON.stringify(out.autoMatrix))
+    const refused = [...r.counters.keys()].filter(k =>
+      k.startsWith('coding_prove.explore_auto_matrix.db_row_target_refused.lease_'),
+    )
+    assert.equal(refused.length, 1, JSON.stringify([...r.counters]))
+    assert.equal(replayHitsBy(r.app.hits, from, 'DELETE').length, 0)
+    assert.equal(rowOf(r.file, ROWS.victim)?.status, 100)
+  })
+})
+
+describe('DJ-WRM S2: clean twins (strict 0 confirmations, exact reasons)', () => {
+  it('5a. clean read: the owner guard holds -> rejected auto_matrix_no_wire_leak, no fact', async t => {
+    const r = await rig(t, 'clean')
+    const out = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
+    const row = onlyRow(out)
+    assert.equal(row.verdict.kind, 'rejected')
+    assert.equal(row.verdict.kind === 'rejected' && row.verdict.reasonCode, 'auto_matrix_no_wire_leak')
+    assert.deepEqual(extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1'), [])
+  })
+
+  it('5b. clean write: the prober is refused -> rejected with a non-generic reason, row untouched', async t => {
+    const r = await rig(t, 'clean')
+    const out = await r.explore(
+      `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`,
+    )
+    const row = out.autoMatrix?.find(x => x.replay.trigger === 'db_row_target')
+    assert.ok(row !== undefined && row.verdict.kind === 'rejected', JSON.stringify(out.autoMatrix))
+    assert.equal(row.verdict.reasonCode, 'causal_boundary_uncontrolled')
+    assert.equal(r.counter('causal_write.db_row_diff.confirmed'), 0)
+    assert.deepEqual(row.verdict.leakCells, [])
+    assert.deepEqual(extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1'), [])
+    assert.equal(rowOf(r.file, ROWS.victim)?.status, 100)
+  })
+})
+
+describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
+  it('6. a served cross-tenant PATCH the kernel refutes -> exact fact inline and in route-coverage.json', async t => {
+    const r = await rig(t, 'silent_200')
+    const out = await r.explore(
+      `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`,
+    )
+    const row = out.autoMatrix?.find(x => x.replay.trigger === 'db_row_target')
+    assert.ok(row !== undefined && row.verdict.kind === 'rejected', JSON.stringify(out.autoMatrix))
+    const reason = row.verdict.reasonCode
+    assert.equal(reason, 'causal_boundary_uncontrolled')
+    const facts = extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1')
+    assert.equal(facts.length, 1, JSON.stringify(row.verdict))
+    const fact = facts[0]!
+    assert.equal(fact.method, 'PATCH')
+    assert.ok(fact.route.startsWith('/api/records/') && !fact.route.includes(ROWS.victim), fact.route)
+    assert.deepEqual(
+      { ...fact, route: '<route>' },
+      {
+        method: 'PATCH',
+        route: '<route>',
+        caller: 'w1',
+        owner: 'bob',
+        replayPersona: 'alice',
+        status: 200,
+        // Validated against the closed `RejectReasonCode` registry (a kernel verdict code outside it reads `unknown`).
+        kernelRejectReason: isRejectReasonCode(reason) ? reason : 'unknown',
+        trigger: 'db_row_target',
+      },
+    )
+    // Inline: one compact structured JSON line.
+    const lines = formatHostAutoProveLines(out.autoMatrix!, facts)
+    assert.deepEqual(lines, [`[host auto-prove] ${JSON.stringify({ unconfirmedCrossPrincipal2xx: facts })}`])
+    // route-coverage.json: written by the production writer, read back from disk intact.
+    const ledger = new UnconfirmedCrossPrincipalLedger()
+    ledger.fold(out.autoMatrix!, facts)
+    const hostDir = mkdtempSync(join(dir, 'plane-'))
+    const spill: RouteCoverageSpill = {
+      unprobedRoutes: [],
+      notFoundOnlyRoutes: [],
+      unprovedLive2xxOps: [],
+      routeStrataGaps: [],
+      untouchedDirs: [],
+      thrashRoutes: [],
+      unconfirmedCrossPrincipal2xx: ledger.facts(),
+    } as unknown as RouteCoverageSpill
+    writeRouteCoverage({ hostDir, mountedAt: '/kovo-shared' }, spill)
+    const read = JSON.parse(readFileSync(join(hostDir, ROUTE_COVERAGE_FILE), 'utf8')) as RouteCoverageSpill
+    assert.deepEqual(read.unconfirmedCrossPrincipal2xx, facts)
+    // Never a lead / ledger / footer count: the unproved-live-2xx list stays the ledger's own (empty here).
+    assert.deepEqual(read.unprovedLive2xxOps, [])
+    // A later confirmation of the operation retires its facts.
+    ledger.fold([{ ...row, verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'x' } }], [])
+    assert.deepEqual(ledger.facts(), [])
+  })
+})
