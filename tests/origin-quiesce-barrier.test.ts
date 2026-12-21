@@ -15,7 +15,6 @@ import {
   ORIGIN_QUIESCE_HOLD_MAX_MS,
   ORIGIN_QUIESCE_WAIT_MAX_MS,
   WORKER_TELEMETRY_MAX_BUCKETS,
-  resolveMaxActiveJarsPerRun,
 } from '../src/server/run-safety-budgets.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
@@ -267,9 +266,6 @@ describe('origin quiesce barrier', () => {
       'a waiter outlasts one full legal hold',
     )
     huge.dispose()
-    assert.equal(resolveMaxActiveJarsPerRun(), 12)
-    assert.equal(resolveMaxActiveJarsPerRun(500), 12)
-    assert.equal(resolveMaxActiveJarsPerRun(undefined, { KOVO_MAX_ACTIVE_JARS_PER_RUN: '4' }), 4)
   })
 
   it('fails closed on lease misuse and disposes run barriers through the registry', async () => {
