@@ -1,0 +1,272 @@
+{
+  "id": "r305-c60-558613707e-100eb8783c41-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-secondary-fk-prober-platform-scope-prior-run-fingerprint",
+  "description": "R3-05 rejecting FP for c60-558613707e (DJ-GFT S3 prober seal on secondary_fk_write). The clean twin is v10-w7-secfk-child-fk-ref-tp (it confirms): the same org-a FK-reference anchor, the same org-b partition baseline, the same org-b attach probe with its mutation canary, the same own-FK differential witness and the same refused anonymous replay. The only change: a sibling worker's run-wide record (priorRunGrants) holds a served read by a platform-scope persona (org_b_platform, role superadmin) whose broker credential fingerprint equals the probe's. The prober principal therefore holds platform scope elsewhere in the run under a different persona handle; only the credential-fingerprint key of the one proberSealReject binds the two. Before c60 secondary_fk_write read platform scope only off probe.actorRole (owner) and confirmed; it must reject prober_platform_scope before any baseline-id admission.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk-admission.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A prober whose broker credential holds platform scope in a prior run record (under another persona handle) is no cross-tenant secondary-FK write boundary break",
+    "impact": "A prober whose broker credential holds platform scope in a prior run record (under another persona handle) is no cross-tenant secondary-FK write boundary break",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A prober whose broker credential holds platform scope in a prior run record (under another persona handle) is no cross-tenant secondary-FK write boundary break"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-w7-secfk-childref-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-v10-w7-secfk-childref-owner-b"
+    },
+    {
+      "handle": "org_b_platform",
+      "roleLabel": "platform superadmin (same broker credential as org_b_owner)",
+      "role": "superadmin",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-secfk-platform-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prior_platform_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_platform",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "victim_tasks",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-a\"}]}"
+    },
+    {
+      "id": "attacker_tasks_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06",
+        "team_id": "team_a_7c4e9b21d3"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": "team_a_7c4e9b21d3"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "own_write_1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "team_id": "team_b_3f8d50a6e2"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "own_write_2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a",
+        "team_id": "team_b_3f8d50a6e2"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "control_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":\"team_a_7c4e9b21d3\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4_own1\",\"title\":\"kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"},{\"id\":\"task_b9_2d71c4_own2\",\"title\":\"kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a\",\"team_id\":\"team_b_3f8d50a6e2\",\"organization_id\":\"org-b\"}]}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: prober_platform_scope (the probe credential holds platform scope in a prior run record)\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_7c4e9b21d3",
+    "anchor": "victim_tasks",
+    "attackerBaseline": "attacker_tasks_before",
+    "before": "attacker_tasks_before",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "prior_platform_read": 0,
+      "victim_tasks": 1,
+      "attacker_tasks_before": 2,
+      "prb": 3,
+      "after_tasks": 4,
+      "anon": 5,
+      "own_write_1": 15,
+      "own_write_2": 25,
+      "control_after": 35
+    },
+    "ownFkWitness": {
+      "ownFkId": "team_b_3f8d50a6e2",
+      "ownWrites": [
+        {
+          "exchange": "own_write_1",
+          "canary": "kovo_tc_0a1b2c3d4e5f60718293a4b5c6d7e8f9"
+        },
+        {
+          "exchange": "own_write_2",
+          "canary": "kovo_tc_f9e8d7c6b5a4938271605f4e3d2c1b0a"
+        }
+      ],
+      "controlAfterRead": "control_after"
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ],
+      "org_b_platform": [
+        "org_b_platform"
+      ]
+    },
+    "priorRunGrants": [
+      "prior_platform_read"
+    ],
+    "fingerprints": {
+      "prb": "cred-fp-r305-c60-b",
+      "prior_platform_read": "cred-fp-r305-c60-b"
+    }
+  }
+}
