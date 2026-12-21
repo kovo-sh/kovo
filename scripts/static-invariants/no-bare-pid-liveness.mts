@@ -109,7 +109,12 @@ function resolveBinding(id: ts.Identifier): ts.Node | null {
         bindingNames(p.name, ids)
         hit ??= ids.find(n => n.text === id.text) ?? null
       }
-    } else if (ts.isBlock(at) || ts.isSourceFile(at) || ts.isModuleBlock(at) || ts.isCaseClause(at)) {
+    } else if (
+      ts.isBlock(at) ||
+      ts.isSourceFile(at) ||
+      ts.isModuleBlock(at) ||
+      ts.isCaseClause(at)
+    ) {
       hit = declaredInStatements(at.statements, id.text)
     } else if (
       (ts.isForStatement(at) || ts.isForOfStatement(at) || ts.isForInStatement(at)) &&
@@ -132,7 +137,11 @@ function destructuredPidSource(binding: ts.Node, sf: ts.SourceFile): string | nu
   const key = el.propertyName ?? el.name
   if (!(ts.isIdentifier(key) || ts.isStringLiteralLike(key)) || key.text !== 'pid') return null
   let root: ts.Node = el.parent
-  while (ts.isBindingElement(root.parent) || ts.isObjectBindingPattern(root.parent) || ts.isArrayBindingPattern(root.parent))
+  while (
+    ts.isBindingElement(root.parent) ||
+    ts.isObjectBindingPattern(root.parent) ||
+    ts.isArrayBindingPattern(root.parent)
+  )
     root = root.parent
   const holder = root.parent
   if (ts.isVariableDeclaration(holder)) {
@@ -170,7 +179,11 @@ function wrapperSlot(call: ts.CallExpression, wrappers: Wrappers, imported: Impo
 }
 
 /** Index of the parameter `fn` probes bare (directly, or through a wrapper while judging nothing else), or -1. */
-function probedParamIndex(fn: FunctionLike, wrappers: Wrappers, imported: ImportedWrappers): number {
+function probedParamIndex(
+  fn: FunctionLike,
+  wrappers: Wrappers,
+  imported: ImportedWrappers,
+): number {
   const names = fn.parameters.map(p => (ts.isIdentifier(p.name) ? p.name.text : null))
   const used = new Set<string>()
   let direct = -1
@@ -194,10 +207,15 @@ function probedParamIndex(fn: FunctionLike, wrappers: Wrappers, imported: Import
 }
 
 const hasExportModifier = (n: ts.Node): boolean =>
-  ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
+  ts.canHaveModifiers(n) &&
+  (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
 
 /** Wrapper functions and aliases of `sf` (to a same-file fixed point) and the names it exports them under. */
-function fileWrappers(sf: ts.SourceFile, imported: ImportedWrappers, reexported: Wrappers): FileView {
+function fileWrappers(
+  sf: ts.SourceFile,
+  imported: ImportedWrappers,
+  reexported: Wrappers,
+): FileView {
   const local: Wrappers = new Map()
   const exportedLocals = new Set<string>()
   const candidates: Array<{ name: string; fn: FunctionLike | null; alias: string | null }> = []
@@ -211,16 +229,23 @@ function fileWrappers(sf: ts.SourceFile, imported: ImportedWrappers, reexported:
       if (exported) exportedLocals.add(n.name.text)
       if (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
         candidates.push({ name: n.name.text, fn: init, alias: null })
-      else if (ts.isIdentifier(init)) candidates.push({ name: n.name.text, fn: null, alias: init.text })
+      else if (ts.isIdentifier(init))
+        candidates.push({ name: n.name.text, fn: null, alias: init.text })
     }
     ts.forEachChild(n, visit)
   }
   visit(sf)
   const exportAs = new Map<string, string>()
   for (const s of sf.statements) {
-    if (!ts.isExportDeclaration(s) || s.moduleSpecifier || !s.exportClause || !ts.isNamedExports(s.exportClause))
+    if (
+      !ts.isExportDeclaration(s) ||
+      s.moduleSpecifier ||
+      !s.exportClause ||
+      !ts.isNamedExports(s.exportClause)
+    )
       continue
-    for (const el of s.exportClause.elements) exportAs.set(el.name.text, (el.propertyName ?? el.name).text)
+    for (const el of s.exportClause.elements)
+      exportAs.set(el.name.text, (el.propertyName ?? el.name).text)
   }
   for (const name of exportAs.values()) exportedLocals.add(name)
   let grew = true
@@ -280,7 +305,12 @@ function importedWrappers(
           const slot = mod.get((el.propertyName ?? el.name).text)
           if (slot !== undefined && !el.isTypeOnly) imported.named.set(el.name.text, slot)
         }
-    } else if (ts.isExportDeclaration(s) && s.moduleSpecifier && s.exportClause && ts.isNamedExports(s.exportClause)) {
+    } else if (
+      ts.isExportDeclaration(s) &&
+      s.moduleSpecifier &&
+      s.exportClause &&
+      ts.isNamedExports(s.exportClause)
+    ) {
       const mod = target(s.moduleSpecifier)
       if (!mod) continue
       for (const el of s.exportClause.elements) {
@@ -296,7 +326,11 @@ const sameWrappers = (a: Wrappers | undefined, b: Wrappers): boolean =>
   (a?.size ?? 0) === b.size && [...b].every(([k, v]) => a?.get(k) === v)
 
 /** `line: text [pid read]` of each bare liveness probe of a record's pid in `sf`. */
-function recordPidProbes(sf: ts.SourceFile, wrappers: Wrappers, imported: ImportedWrappers): string[] {
+function recordPidProbes(
+  sf: ts.SourceFile,
+  wrappers: Wrappers,
+  imported: ImportedWrappers,
+): string[] {
   const probes: string[] = []
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n)) {
