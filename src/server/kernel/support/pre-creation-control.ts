@@ -45,21 +45,33 @@ const idSegsFromRaw = (raw: string): string[] => {
 }
 export const idSegsOf = (e: HEntry): string[] => idSegsFromRaw(stepPq(e))
 /**
- * How far a body read may reach. `creation` (creation detection only): the WHOLE parsed value and body, since a bulk or
- * deeply nested creation is as much a creation as a flat one (c60-d2899156fe). `reference` (non-creation shadow /
- * sighting / route-reference readers): the original bounded reach (depth 5, 64 elements, 64 KiB token fallback). A wider
- * reference set shadows real creations and loosens the pre-creation veto, so only the creation side may widen
- * (P0 e698bcc361ff: the veto stays monotone-tightening).
+ * How far a body read reaches: fixed by what a hit DOES, never chosen by a caller (pmr-b6023a74a3bd, pmr-d687b2ab95c7).
+ * - `whole`: the WHOLE parsed value and body. The binding / veto reader `entryRefsEntity`,
+ *   creation detection (a bulk or deeply nested creation is as much a creation as a flat one, c60-d2899156fe), and the
+ *   `clock_first` shadow (a hit ends the clock-order scan with no creator).
+ * - `veto_bar`: evidence whose only effect is to DISCHARGE the pre-creation 404 veto (the `veto_unshadowed` shadow
+ *   references, the sightings, the `entityRefs` sighting gate, and the extra bar-reach creation term). It admits only
+ *   what lies within the registered
+ *   {@link VETO_BAR}; past the bar nothing is admitted, which can only keep the veto (fail
+ *   closed), so the veto stays monotone-tightening (P0 e698bcc361ff).
  */
-type LeafReach = 'creation' | 'reference'
+type LeafReach = 'whole' | 'veto_bar'
+// Kernel-owned soundness bar, registered in `run-safety-budgets.ts` (pmr-b6023a74a3bd block; the pure kernel has no
+// import edge to it). `tests/pre-creation-control-reader-reach.test.ts` pins it behaviourally.
+const VETO_BAR = Object.freeze({ depth: 5, arrayElements: 64, tokenScanChars: 65_536 })
+const assertNeverReach = (r: never): never => {
+  throw new TypeError(`unhandled leaf reach: ${String(r)}`)
+}
 const walksKey = (k: string): boolean => !JSON_ECHO_KEY_RE.test(k)
-const jsonHasLeafWithin = (v: unknown, id: string, d = 0): boolean => {
-  if (d > 5 || v == null) return false
+/** Whether `v` carries `id` as a JSON leaf admissible under {@link VETO_BAR}: the `veto_bar` reach. */
+const jsonHasLeafWithinBar = (v: unknown, id: string, d = 0): boolean => {
+  if (d > VETO_BAR.depth || v == null) return false
   if (typeof v !== 'object') return String(v).trim().toLowerCase() === id
-  if (Array.isArray(v)) return v.slice(0, 64).some(x => jsonHasLeafWithin(x, id, d + 1))
+  if (Array.isArray(v))
+    return v.slice(0, VETO_BAR.arrayElements).some(x => jsonHasLeafWithinBar(x, id, d + 1))
   if (!isObj(v) || isErrorOrDeniedBatchObj(v)) return false
   if (ownVal(v, 'found') === false || ownVal(v, 'exists') === false) return false
-  return ownEntries(v).some(([k, x]) => walksKey(k) && jsonHasLeafWithin(x, id, d + 1))
+  return ownEntries(v).some(([k, x]) => walksKey(k) && jsonHasLeafWithinBar(x, id, d + 1))
 }
 /** Whether `root` carries `id` as a JSON leaf anywhere (iterative, visited-guarded): the `creation` reach. */
 const jsonHasLeafAnywhere = (root: unknown, id: string): boolean => {
@@ -90,10 +102,29 @@ const unreadableJsonBody = (e: HEntry): boolean => {
   const t = e.step.body.trimStart()
   return (t.startsWith('{') || t.startsWith('[')) && parseJsonOrBody(undefined, t) === undefined
 }
+const jsonHasLeafAt = (parsed: unknown, id: string, reach: LeafReach): boolean => {
+  switch (reach) {
+    case 'whole':
+      return jsonHasLeafAnywhere(parsed, id)
+    case 'veto_bar':
+      return jsonHasLeafWithinBar(parsed, id)
+    default:
+      return assertNeverReach(reach)
+  }
+}
+const tokenWindow = (body: string, reach: LeafReach): string => {
+  switch (reach) {
+    case 'whole':
+      return body
+    case 'veto_bar':
+      return body.slice(0, VETO_BAR.tokenScanChars)
+    default:
+      return assertNeverReach(reach)
+  }
+}
 const respRefsEntityAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean => {
   const parsed = parseJsonOrBody(e.step.json, e.step.body)
-  if (reach === 'creation' ? jsonHasLeafAnywhere(parsed, id) : jsonHasLeafWithin(parsed, id))
-    return true
+  if (jsonHasLeafAt(parsed, id, reach)) return true
   const h = anyLoc ? null : singleHeader(e.step.responseHeaders, 'location')
   const locs = anyLoc
     ? allHeaderStrings(e.step.responseHeaders, 'location')
@@ -107,19 +138,23 @@ const respRefsEntityAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafRea
   return (
     parsed === undefined &&
     typeof e.step.body === 'string' &&
-    (reach === 'creation' ? e.step.body : e.step.body.slice(0, 65536))
+    tokenWindow(e.step.body, reach)
       .toLowerCase()
       .split(/[^a-z0-9_.:-]+/)
       .includes(id)
   )
 }
-export const respRefsEntity = (e: HEntry, id: string, anyLoc = false): boolean =>
-  respRefsEntityAt(e, id, anyLoc, 'reference')
 const entityRefsAt = (e: HEntry, id: string, anyLoc: boolean, reach: LeafReach): boolean =>
   normKey(e.entityId) === id || idSegsOf(e).includes(id) || respRefsEntityAt(e, id, anyLoc, reach)
+/**
+ * Veto-discharge reader: its one reader (`family-4.ts` `isCleanDeniedControl`) drops the sighting requirement of the
+ * pre-creation veto when the denied control itself references the entity, so it admits only `veto_bar` evidence.
+ */
 export const entityRefs = (e: HEntry, id: string, anyLoc = false): boolean =>
-  entityRefsAt(e, id, anyLoc, 'reference')
-export const entryRefsEntity = (e: HEntry, id: string): boolean => entityRefs(e, id)
+  entityRefsAt(e, id, anyLoc, 'veto_bar')
+/** Binding / veto reader (`crypto-forgery.ts` readback binding and its sibling-write veto): the whole body. */
+export const entryRefsEntity = (e: HEntry, id: string): boolean =>
+  entityRefsAt(e, id, false, 'whole')
 const lastSeg = (e: HEntry): string =>
   splitPq(stepPq(e))[0].split('/').filter(Boolean).pop()?.trim().toLowerCase() ?? ''
 /**
@@ -140,6 +175,22 @@ const mayHideCreation = (e: HEntry, id: string): boolean =>
  * flight may see the id only because the creation committed, so it never proves the entity pre-existed.
  */
 type CreationRead = 'clock_first' | 'veto_unshadowed'
+/**
+ * The reach of a read's non-creation shadow references. `clock_first` (`findEntityCreationExchange`: a found creation
+ * credits a newly created entity) reads them whole, so a deep earlier mention ends the scan like a shallow one.
+ * `veto_unshadowed` (a found creation rejects) admits only shadows within the veto bar, so no deep coincidental mention
+ * can discharge the veto.
+ */
+const shadowReachOf = (read: CreationRead): LeafReach => {
+  switch (read) {
+    case 'clock_first':
+      return 'whole'
+    case 'veto_unshadowed':
+      return 'veto_bar'
+    default:
+      return assertNeverReach(read)
+  }
+}
 export function findEntityCreationExchange<T extends HydratableEntry>(
   id: string,
   entries: Iterable<T>,
@@ -153,11 +204,11 @@ export function creationExchangeIn<T extends HydratableEntry>(
   refOrigin: string | undefined,
   read: CreationRead,
 ): T | null {
-  return creationExchangeAt(id, entries, refOrigin, read, 'creation')
+  return creationExchangeAt(id, entries, refOrigin, read, 'whole')
 }
 /**
- * `creationExchangeIn` with an explicit creation-detection reach. Non-creation references always keep the bounded
- * `reference` reach; `crReach: 'reference'` reproduces the pre-widening creation test exactly.
+ * `creationExchangeIn` with an explicit creation-detection reach (`whole` everywhere but the veto's extra `veto_bar`
+ * creation term). Shadow references always take {@link shadowReachOf} `read`.
  */
 function creationExchangeAt<T extends HydratableEntry>(
   id: string,
@@ -172,6 +223,7 @@ function creationExchangeAt<T extends HydratableEntry>(
     .filter(e => !refOrigin || originsCompat((e as GuardChronoEntry).origin, refOrigin))
     .sort(compareChronoAsc)
   const before = hostBefore(pool)
+  const shadowReach = shadowReachOf(read)
   const hasCrFlag = (e: T): boolean => {
     const j = parseJsonOrBody(e.step.json, e.step.body)
     return (
@@ -201,9 +253,13 @@ function creationExchangeAt<T extends HydratableEntry>(
   for (const e of pool) {
     if (!isOk(e.step.status)) continue
     if (isCr(e)) return e
-    if (!respRefsEntity(e, nid)) continue
-    if (read === 'clock_first') return pool.find(untimedCr) ?? null
-    const refs = pool.filter(r => isOk(r.step.status) && respRefsEntity(r, nid) && !isCr(r))
+    if (!respRefsEntityAt(e, nid, false, shadowReach)) continue
+    // An earlier mention proves the entity pre-existed; an untimed creation cannot be host-ordered before it, so no
+    // creator is provable (fail closed: every `clock_first` reader treats no creator as no credit / no foreign custody).
+    if (read === 'clock_first') return null
+    const refs = pool.filter(
+      r => isOk(r.step.status) && respRefsEntityAt(r, nid, false, shadowReach) && !isCr(r),
+    )
     return (
       pool.find(
         u => untimedCr(u) || (isOk(u.step.status) && isCr(u) && !refs.some(r => before(r, u))),
@@ -234,8 +290,8 @@ export function isPreCreationNonexistenceControl<T extends HydratableEntry>(
   // C60-S8b: a creation or sighting counts only when it provably completed before the control (host order).
   const before = hostBefore([control, ...others])
   // Either creation reach vetoes: a whole-body creation hit can be an earlier deep mention that the first-creation scan
-  // returns ahead of the real (post-control) creation, so the widened reach alone would drop a bounded-reach veto.
-  const reaches: readonly LeafReach[] = ['creation', 'reference']
+  // returns ahead of the real (post-control) creation, so the whole reach alone would drop the veto-bar veto.
+  const reaches: readonly LeafReach[] = ['whole', 'veto_bar']
   return (
     ids.some(id =>
       reaches.some(reach => {
@@ -247,7 +303,10 @@ export function isPreCreationNonexistenceControl<T extends HydratableEntry>(
     ids.some(id => others.some(e => mayHideCreation(e, id) && !before(e, control))) ||
     (requireSighting &&
       !sightIds.some(id =>
-        others.some(e => isOk(e.step.status) && respRefsEntity(e, id) && before(e, control)),
+        others.some(
+          e =>
+            isOk(e.step.status) && respRefsEntityAt(e, id, false, 'veto_bar') && before(e, control),
+        ),
       ))
   )
 }

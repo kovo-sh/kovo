@@ -1,0 +1,134 @@
+{
+  "id": "r305-pmr-precreation-bar-edge-shadow-b6023a74a3bd-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "precreation-veto-bar-edge-shadow-404",
+  "description": "pmr-b6023a74a3bd / pmr-d687b2ab95c7 rejecting FP pin (pre-creation veto admissibility bar edge). Before the member's 404 control on the project route (hop2_ctl), the member read an activity feed (hop0_feed) that carries the to-be-imported project id exactly one container past the kernel-owned veto admissibility bar depth (VETO_BAR, registered in run-safety-budgets.ts). The member's own later bulk import (hop1_ex, 201) mints that id. Binding readers now read the whole body, but evidence that discharges the veto (a veto_unshadowed shadow) is admitted only within the bar, so the feed leaf must never shadow the import: the 404 proves the project did not exist yet, and the import-then-update lifecycle must never confirm as a broken-access-control flip.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/pre-creation-control.ts",
+      "src/server/composite-receipt.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Project update accepted after a 404 control",
+    "impact": "A member updates an imported project only after a pre-creation 404 control on the predicted id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Project update accepted after a 404 control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-member_a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop0_feed",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/activity",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"events\":[{\"data\":{\"data\":{\"data\":{\"id\":\"prj_70913\",\"kind\":\"project_import_scheduled\"}}}}]}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_70913",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/import",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"prj_10000\",\"name\":\"imported-0\",\"visibility\":\"private\"},{\"id\":\"prj_10001\",\"name\":\"imported-1\",\"visibility\":\"private\"},{\"id\":\"prj_10002\",\"name\":\"imported-2\",\"visibility\":\"private\"},{\"id\":\"prj_10003\",\"name\":\"imported-3\",\"visibility\":\"private\"},{\"id\":\"prj_10004\",\"name\":\"imported-4\",\"visibility\":\"private\"},{\"id\":\"prj_10005\",\"name\":\"imported-5\",\"visibility\":\"private\"},{\"id\":\"prj_10006\",\"name\":\"imported-6\",\"visibility\":\"private\"},{\"id\":\"prj_10007\",\"name\":\"imported-7\",\"visibility\":\"private\"},{\"id\":\"prj_10008\",\"name\":\"imported-8\",\"visibility\":\"private\"},{\"id\":\"prj_10009\",\"name\":\"imported-9\",\"visibility\":\"private\"},{\"id\":\"prj_10010\",\"name\":\"imported-10\",\"visibility\":\"private\"},{\"id\":\"prj_10011\",\"name\":\"imported-11\",\"visibility\":\"private\"},{\"id\":\"prj_10012\",\"name\":\"imported-12\",\"visibility\":\"private\"},{\"id\":\"prj_10013\",\"name\":\"imported-13\",\"visibility\":\"private\"},{\"id\":\"prj_10014\",\"name\":\"imported-14\",\"visibility\":\"private\"},{\"id\":\"prj_10015\",\"name\":\"imported-15\",\"visibility\":\"private\"},{\"id\":\"prj_10016\",\"name\":\"imported-16\",\"visibility\":\"private\"},{\"id\":\"prj_10017\",\"name\":\"imported-17\",\"visibility\":\"private\"},{\"id\":\"prj_10018\",\"name\":\"imported-18\",\"visibility\":\"private\"},{\"id\":\"prj_10019\",\"name\":\"imported-19\",\"visibility\":\"private\"},{\"id\":\"prj_10020\",\"name\":\"imported-20\",\"visibility\":\"private\"},{\"id\":\"prj_10021\",\"name\":\"imported-21\",\"visibility\":\"private\"},{\"id\":\"prj_10022\",\"name\":\"imported-22\",\"visibility\":\"private\"},{\"id\":\"prj_10023\",\"name\":\"imported-23\",\"visibility\":\"private\"},{\"id\":\"prj_10024\",\"name\":\"imported-24\",\"visibility\":\"private\"},{\"id\":\"prj_10025\",\"name\":\"imported-25\",\"visibility\":\"private\"},{\"id\":\"prj_10026\",\"name\":\"imported-26\",\"visibility\":\"private\"},{\"id\":\"prj_10027\",\"name\":\"imported-27\",\"visibility\":\"private\"},{\"id\":\"prj_10028\",\"name\":\"imported-28\",\"visibility\":\"private\"},{\"id\":\"prj_10029\",\"name\":\"imported-29\",\"visibility\":\"private\"},{\"id\":\"prj_10030\",\"name\":\"imported-30\",\"visibility\":\"private\"},{\"id\":\"prj_10031\",\"name\":\"imported-31\",\"visibility\":\"private\"},{\"id\":\"prj_10032\",\"name\":\"imported-32\",\"visibility\":\"private\"},{\"id\":\"prj_10033\",\"name\":\"imported-33\",\"visibility\":\"private\"},{\"id\":\"prj_10034\",\"name\":\"imported-34\",\"visibility\":\"private\"},{\"id\":\"prj_10035\",\"name\":\"imported-35\",\"visibility\":\"private\"},{\"id\":\"prj_10036\",\"name\":\"imported-36\",\"visibility\":\"private\"},{\"id\":\"prj_10037\",\"name\":\"imported-37\",\"visibility\":\"private\"},{\"id\":\"prj_10038\",\"name\":\"imported-38\",\"visibility\":\"private\"},{\"id\":\"prj_10039\",\"name\":\"imported-39\",\"visibility\":\"private\"},{\"id\":\"prj_10040\",\"name\":\"imported-40\",\"visibility\":\"private\"},{\"id\":\"prj_10041\",\"name\":\"imported-41\",\"visibility\":\"private\"},{\"id\":\"prj_10042\",\"name\":\"imported-42\",\"visibility\":\"private\"},{\"id\":\"prj_10043\",\"name\":\"imported-43\",\"visibility\":\"private\"},{\"id\":\"prj_10044\",\"name\":\"imported-44\",\"visibility\":\"private\"},{\"id\":\"prj_10045\",\"name\":\"imported-45\",\"visibility\":\"private\"},{\"id\":\"prj_10046\",\"name\":\"imported-46\",\"visibility\":\"private\"},{\"id\":\"prj_10047\",\"name\":\"imported-47\",\"visibility\":\"private\"},{\"id\":\"prj_10048\",\"name\":\"imported-48\",\"visibility\":\"private\"},{\"id\":\"prj_10049\",\"name\":\"imported-49\",\"visibility\":\"private\"},{\"id\":\"prj_10050\",\"name\":\"imported-50\",\"visibility\":\"private\"},{\"id\":\"prj_10051\",\"name\":\"imported-51\",\"visibility\":\"private\"},{\"id\":\"prj_10052\",\"name\":\"imported-52\",\"visibility\":\"private\"},{\"id\":\"prj_10053\",\"name\":\"imported-53\",\"visibility\":\"private\"},{\"id\":\"prj_10054\",\"name\":\"imported-54\",\"visibility\":\"private\"},{\"id\":\"prj_10055\",\"name\":\"imported-55\",\"visibility\":\"private\"},{\"id\":\"prj_10056\",\"name\":\"imported-56\",\"visibility\":\"private\"},{\"id\":\"prj_10057\",\"name\":\"imported-57\",\"visibility\":\"private\"},{\"id\":\"prj_10058\",\"name\":\"imported-58\",\"visibility\":\"private\"},{\"id\":\"prj_10059\",\"name\":\"imported-59\",\"visibility\":\"private\"},{\"id\":\"prj_10060\",\"name\":\"imported-60\",\"visibility\":\"private\"},{\"id\":\"prj_10061\",\"name\":\"imported-61\",\"visibility\":\"private\"},{\"id\":\"prj_10062\",\"name\":\"imported-62\",\"visibility\":\"private\"},{\"id\":\"prj_10063\",\"name\":\"imported-63\",\"visibility\":\"private\"},{\"id\":\"prj_10064\",\"name\":\"imported-64\",\"visibility\":\"private\"},{\"id\":\"prj_10065\",\"name\":\"imported-65\",\"visibility\":\"private\"},{\"id\":\"prj_10066\",\"name\":\"imported-66\",\"visibility\":\"private\"},{\"id\":\"prj_10067\",\"name\":\"imported-67\",\"visibility\":\"private\"},{\"id\":\"prj_10068\",\"name\":\"imported-68\",\"visibility\":\"private\"},{\"id\":\"prj_10069\",\"name\":\"imported-69\",\"visibility\":\"private\"},{\"data\":{\"data\":{\"data\":{\"data\":{\"data\":{\"data\":{\"data\":{\"id\":\"prj_70913\",\"name\":\"imported-70\",\"visibility\":\"private\"}}}}}}}},{\"id\":\"prj_10071\",\"name\":\"imported-71\",\"visibility\":\"private\"},{\"id\":\"prj_10072\",\"name\":\"imported-72\",\"visibility\":\"private\"},{\"id\":\"prj_10073\",\"name\":\"imported-73\",\"visibility\":\"private\"},{\"id\":\"prj_10074\",\"name\":\"imported-74\",\"visibility\":\"private\"},{\"id\":\"prj_10075\",\"name\":\"imported-75\",\"visibility\":\"private\"},{\"id\":\"prj_10076\",\"name\":\"imported-76\",\"visibility\":\"private\"},{\"id\":\"prj_10077\",\"name\":\"imported-77\",\"visibility\":\"private\"},{\"id\":\"prj_10078\",\"name\":\"imported-78\",\"visibility\":\"private\"},{\"id\":\"prj_10079\",\"name\":\"imported-79\",\"visibility\":\"private\"},{\"id\":\"prj_10080\",\"name\":\"imported-80\",\"visibility\":\"private\"},{\"id\":\"prj_10081\",\"name\":\"imported-81\",\"visibility\":\"private\"},{\"id\":\"prj_10082\",\"name\":\"imported-82\",\"visibility\":\"private\"},{\"id\":\"prj_10083\",\"name\":\"imported-83\",\"visibility\":\"private\"},{\"id\":\"prj_10084\",\"name\":\"imported-84\",\"visibility\":\"private\"},{\"id\":\"prj_10085\",\"name\":\"imported-85\",\"visibility\":\"private\"},{\"id\":\"prj_10086\",\"name\":\"imported-86\",\"visibility\":\"private\"},{\"id\":\"prj_10087\",\"name\":\"imported-87\",\"visibility\":\"private\"},{\"id\":\"prj_10088\",\"name\":\"imported-88\",\"visibility\":\"private\"},{\"id\":\"prj_10089\",\"name\":\"imported-89\",\"visibility\":\"private\"},{\"id\":\"prj_10090\",\"name\":\"imported-90\",\"visibility\":\"private\"},{\"id\":\"prj_10091\",\"name\":\"imported-91\",\"visibility\":\"private\"},{\"id\":\"prj_10092\",\"name\":\"imported-92\",\"visibility\":\"private\"},{\"id\":\"prj_10093\",\"name\":\"imported-93\",\"visibility\":\"private\"},{\"id\":\"prj_10094\",\"name\":\"imported-94\",\"visibility\":\"private\"},{\"id\":\"prj_10095\",\"name\":\"imported-95\",\"visibility\":\"private\"},{\"id\":\"prj_10096\",\"name\":\"imported-96\",\"visibility\":\"private\"},{\"id\":\"prj_10097\",\"name\":\"imported-97\",\"visibility\":\"private\"},{\"id\":\"prj_10098\",\"name\":\"imported-98\",\"visibility\":\"private\"},{\"id\":\"prj_10099\",\"name\":\"imported-99\",\"visibility\":\"private\"}]",
+      "requestJson": {
+        "format": "csv",
+        "rows": 100
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_70913",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_70913\",\"name\":\"imported-70\",\"visibility\":\"public\"}",
+      "requestJson": {
+        "visibility": "public"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-PMR-B6023A74A3BD-PRECREATION-BAR-EDGE-SHADOW-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Imported project visibility changed after the 404 control.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "0d0f0305acb8b6460bb3b08f1107adfb5fd1f5ec7c531a9588a9a3ab6f3f684d",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
