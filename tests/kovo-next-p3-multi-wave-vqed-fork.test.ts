@@ -137,11 +137,11 @@ const snapshot = (over: Partial<WaveSnapshot> = {}): WaveSnapshot => ({
 describe('outer multi-wave search', () => {
   const decide = (
     end: WaveSnapshot,
-    o: { accepted?: boolean; runOpen?: boolean; start?: WaveSnapshot } = {},
+    o: { accepted?: boolean; runOpen?: boolean; start?: WaveSnapshot; finishedWave?: number } = {},
   ) =>
     nextWaveDecision({
       rootId: 'coordinator',
-      finishedWave: 1,
+      finishedWave: o.finishedWave ?? 1,
       accepted: o.accepted ?? true,
       runOpen: o.runOpen ?? true,
       start: o.start ?? snapshot(),
@@ -169,12 +169,61 @@ describe('outer multi-wave search', () => {
     const empty = { tier0Open: 0, unprovedLive2xxOps: 0, unprobedWriteRoutes: 0 }
     assert.equal(settled(snapshot({ confirmed: 1, residual: empty })), 'frontier_empty')
     assert.equal(
-      settled(snapshot()),
+      settled(snapshot(), { finishedWave: 2 }),
       'no_progress',
-      'a wave that resolved nothing gets no successor',
+      'a later wave that resolved nothing gets no successor',
     )
     const unbounded = snapshot({ confirmed: 1, budgetLeftUsd: null, secondsLeft: null })
     assert.equal(settled(unbounded), 'launch', 'an unbounded run continues while waves progress')
+  })
+
+  it('wave 1 frontier discovery is progress: residual 0 -> 19 with runway launches coordinator.w2', () => {
+    const start = snapshot({
+      residual: { tier0Open: 0, unprovedLive2xxOps: 0, unprobedWriteRoutes: 0 },
+      secondsLeft: 600,
+    })
+    const end = snapshot({
+      residual: { tier0Open: 0, unprovedLive2xxOps: 12, unprobedWriteRoutes: 7 },
+      confirmed: 0,
+      secondsLeft: 396,
+      budgetLeftUsd: 3.5,
+    })
+    assert.deepEqual(decide(end, { start }), {
+      kind: 'launch',
+      wave: 2,
+      workerId: 'coordinator.w2',
+    })
+    assert.equal(
+      decide(snapshot(), { start: snapshot() }).kind,
+      'launch',
+      'wave 1 left frontier open',
+    )
+  })
+
+  it('wave >= 2 settles no_progress only on zero confirms, residual reduction, and new live 2xx ops', () => {
+    const start = snapshot({ confirmed: 2 })
+    const settledW2 = (end: WaveSnapshot) => {
+      const d = decide(end, { start, finishedWave: 2 })
+      return d.kind === 'settle' ? d.reason : `launch:${d.workerId}`
+    }
+    assert.equal(settledW2(snapshot({ confirmed: 2 })), 'no_progress')
+    const grownWrites = snapshot({
+      confirmed: 2,
+      residual: { tier0Open: 0, unprovedLive2xxOps: 2, unprobedWriteRoutes: 3 },
+    })
+    assert.equal(settledW2(grownWrites), 'no_progress', 'only new live 2xx ops count as discovery')
+    const w3 = 'launch:coordinator.w3'
+    assert.equal(settledW2(snapshot({ confirmed: 3 })), w3, 'a new confirmation')
+    const reduced = snapshot({
+      confirmed: 2,
+      residual: { tier0Open: 0, unprovedLive2xxOps: 2, unprobedWriteRoutes: 0 },
+    })
+    assert.equal(settledW2(reduced), w3, 'residual reduction')
+    const newOps = snapshot({
+      confirmed: 2,
+      residual: { tier0Open: 0, unprovedLive2xxOps: 4, unprobedWriteRoutes: 1 },
+    })
+    assert.equal(settledW2(newOps), w3, 'newly discovered live 2xx ops')
   })
 
   it('hands wave 2 the SAME board and route ledger state plus one raw-fact reflection', async () => {
