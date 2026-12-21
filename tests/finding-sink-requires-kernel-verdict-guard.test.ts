@@ -10,12 +10,20 @@
  * c) A bypassing non-kernel record is rejected at compile time (the H2 `@ts-expect-error` negatives in
  *    `tests/type-contracts/nominal-brands.typecheck.ts`, checked by `tsc`) and at runtime (`persistOobReceiptFinding`
  *    refuses a hand-built or unfrozen verification before touching storage; `kernel.verifyReceipt` mints only a confirm).
+ * d) `scripts/check-direct-db-writes.ts` identifies a Drizzle write by the TYPE of the called method (declared by
+ *    `drizzle-orm`), never the receiver's spelling: bare `db` / `tx` receivers and aliased table imports are caught,
+ *    Map/local `delete` calls are not, and an untyped (`any`) receiver fails closed as a write.
  */
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, sep } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
+import { scanDirectDbWrites } from '../scripts/check-direct-db-writes.ts'
+import { EMPTY_MOVE_LEDGER } from '../scripts/lib/path-aliases.ts'
 import { BASELINE_FILE, checkBrandCasts } from '../scripts/check-brand-casts.ts'
 import type { BrandCastBaseline } from '../scripts/check-brand-casts.ts'
 import { createKernel, mintKernelConfirmedVerdict } from '../src/server/kernel/index.ts'
@@ -328,4 +336,142 @@ test('c) clean twin: the carrier-bound tier confirms and its minted witness pass
   }
   // The gate admits the witness; `run` has no approved asset so the persist step ends before any storage write.
   assert.equal(persistOobReceiptFinding(untouchableStorage, run, input), false)
+})
+
+const EMPTY_BASELINE = Object.freeze({})
+const DIRECT_DB_WRITES_SCRIPT = fileURLToPath(new URL('../scripts/check-direct-db-writes.ts', import.meta.url))
+
+/** Minimal stand-in for the `drizzle-orm` package: write methods declared by the package, tables typed by name. */
+const DRIZZLE_STUB: Record<string, string> = {
+  'node_modules/drizzle-orm/package.json': JSON.stringify({
+    name: 'drizzle-orm',
+    version: '0.0.0',
+    types: 'index.d.ts',
+  }),
+  'node_modules/drizzle-orm/index.d.ts': [
+    'export declare class Table<N extends string = string> { readonly _: { readonly name: N } }',
+    'export declare function sqliteTable<N extends string>(name: N): Table<N>',
+    'export declare class BaseSQLiteDatabase {',
+    '  insert(table: Table): { values(v: object): void }',
+    '  update(table: Table): { set(v: object): void }',
+    '  delete(table: Table): { run(): void }',
+    '  transaction<T>(fn: (tx: SQLiteTransaction) => T): T',
+    '}',
+    'export declare class SQLiteTransaction extends BaseSQLiteDatabase {}',
+    '',
+  ].join('\n'),
+  'src/server/storage/schema.ts':
+    "import { sqliteTable } from 'drizzle-orm'\nexport const findings = sqliteTable('findings')\nexport const runs = sqliteTable('runs')\n",
+}
+
+function writeTree(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-direct-db-bare-'))
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), text)
+  }
+  return root
+}
+
+function scanTree(files: Record<string, string>) {
+  const root = writeTree(files)
+  try {
+    return scanDirectDbWrites(root, {
+      moveLedger: EMPTY_MOVE_LEDGER,
+      drizzleBaseline: EMPTY_BASELINE,
+      rawSqlWriteBaseline: EMPTY_BASELINE,
+      dynamicSqlBaseline: EMPTY_BASELINE,
+    })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
+const BARE_RECEIVER_WRITES = [
+  'export function bypass(s: any, tables: any, findings: any) {',
+  '  const { db } = s',
+  '  db.update(tables.findings).set({}).run()',
+  '  db.transaction((tx: any) => tx.insert(findings).values({}))',
+  '}',
+  '',
+].join('\n')
+
+test('d) untyped bare-identifier receivers writing findings fail closed outside store-owned files', () => {
+  const result = scanTree({ 'src/server/verify/some-module.ts': BARE_RECEIVER_WRITES })
+  // db.update, db.transaction's tx.insert are findings writes; the `db.transaction` call itself is not write-shaped.
+  assert.deepEqual(
+    result.findingsWriteHits.map(h => [h.line, h.target]),
+    [
+      [3, 'findings'],
+      [4, 'findings'],
+    ],
+  )
+  assert.match(result.findingsWriteHits[0]!.method, /receiver type unresolved/)
+  assert.equal(result.ok, false)
+})
+
+test('d) control: property-access receiver (this.db.insert(findings)) is flagged', () => {
+  const result = scanTree({
+    'src/server/verify/some-module.ts':
+      'export class X { db: any; f(findings: any) { this.db.insert(findings).values({}) } }\n',
+  })
+  assert.equal(result.findingsWriteHits.length, 1)
+  assert.equal(result.ok, false)
+})
+
+test('d) clean twin: the same bare-receiver writes inside a store-owned repo file stay allowed', () => {
+  const result = scanTree({ 'src/server/storage/repos/some-repo.ts': BARE_RECEIVER_WRITES })
+  assert.equal(result.findingsWriteHits.length, 0)
+  assert.equal(result.ok, true)
+})
+
+const TYPED_MODULE = [
+  "import type { BaseSQLiteDatabase } from 'drizzle-orm'",
+  "import { findings as f, runs } from '../storage/schema.ts'",
+  'export function writer(store: { db: BaseSQLiteDatabase }, cache: Map<string, number>) {',
+  '  const { db } = store',
+  '  db.transaction(tx => tx.insert(f).values({}))',
+  '  db.update(runs).set({})',
+  "  cache.delete('findings')",
+  '  const local = { delete(_t: unknown) {} }',
+  '  local.delete(f)',
+  '}',
+  '',
+].join('\n')
+
+test('d) typed: tx.insert of an aliased findings table is a findings write; Map/local delete are not writes', () => {
+  const result = scanTree({ ...DRIZZLE_STUB, 'src/server/verify/typed-module.ts': TYPED_MODULE })
+  assert.deepEqual(
+    result.findingsWriteHits.map(h => [h.line, h.method, h.target]),
+    [[5, 'tx.insert', 'findings']],
+  )
+  assert.deepEqual(
+    result.directDbWriteHits.map(h => [h.line, h.method, h.target]),
+    [[6, 'db.update', 'runs']],
+  )
+  assert.equal(result.ok, false)
+})
+
+test('d) real process: the CLI fails on a typed bare-receiver findings write and passes its store-owned twin', () => {
+  const run = (files: Record<string, string>) => {
+    const root = writeTree(files)
+    try {
+      return spawnSync(process.execPath, [DIRECT_DB_WRITES_SCRIPT, '--root', root], { encoding: 'utf8' })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+  const bad = run({ ...DRIZZLE_STUB, 'src/server/verify/typed-module.ts': TYPED_MODULE })
+  assert.equal(bad.status, 1, bad.stderr)
+  assert.match(
+    bad.stderr,
+    /Direct findings-table write forbidden .*typed-module\.ts:5 \(tx\.insert\(findings\)\)/,
+  )
+
+  const twin = run({
+    ...DRIZZLE_STUB,
+    'src/server/storage/repos/typed-repo.ts': TYPED_MODULE.replaceAll('../storage/', '../'),
+  })
+  assert.equal(twin.status, 0, twin.stderr)
+  assert.match(twin.stdout, /^PASS: direct DB writes ratchet/)
 })
