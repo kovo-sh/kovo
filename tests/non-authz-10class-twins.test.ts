@@ -365,6 +365,11 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
         })
         const endedAtMs = Date.now()
         await sleep(Math.max(20, startedAtMs + 1 - Date.now()))
+        // Latency-coverage wait: keep the watch open past every callback by that callback's own latency, so a
+        // loaded host never clips the window (the kernel's `oob_control_window_too_short` check).
+        const seen = hits.get(token) ?? []
+        const coverUntil = Math.max(0, ...seen.map(at => at + (at - startedAtMs) + 1))
+        if (coverUntil > Date.now()) await sleep(coverUntil - Date.now())
         const oobHits = (hits.get(token) ?? []).map(receivedAtMs => ({
           token,
           tokenRunId: RUN_ID,
