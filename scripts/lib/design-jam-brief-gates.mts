@@ -20,6 +20,8 @@
  *   DJ_PRODUCTION_CALLER_MISSING a Deliverable Check `must_exist` `export` / `member` rule on a `src/` file without a
  *                                paired `production_caller` / `member_caller` rule or a "`<name>`: non-runtime — <why>"
  *                                justification line (a new seam symbol can otherwise land with zero non-test callers)
+ *   DJ_PRODUCTION_CALLER_SELF_FILE (every brief; lib/brief-self-file-caller.mts) a caller rule that can only reach
+ *                                its own declaring `file` (the post-run caller search always skips that file)
  *   DJ_FP_REDTEAM_MISSING        a lease row touching a `scripts/kernel-manifest.json` file without a
  *                                `Pre-Code FP Red-Team` / `Adversarial FP Red-Team` heading carrying >= 3 concrete
  *                                list/table items (clean-twin bypass / seal cases). A brief with NO `Lease` heading
@@ -71,6 +73,7 @@ export const DESIGN_JAM_GATE_CODES = Object.freeze([
   'DJ_STREAM_CAP_UNJUSTIFIED',
   'DJ_FLASH_DX_RECEIPT_MISSING',
   'DJ_PRODUCTION_CALLER_MISSING',
+  'DJ_PRODUCTION_CALLER_SELF_FILE',
   'DJ_FP_REDTEAM_MISSING',
   'DJ_KERNEL_INPUT_HOST_CALLER_MISSING',
   'DJ_E2E_CHAIN_TEST_MISSING',
@@ -99,7 +102,7 @@ const LLM_FACING_PATH_MARKERS = Object.freeze({
   segments: ['prompts'],
 })
 
-interface BriefLine {
+export interface BriefLine {
   readonly n: number
   readonly text: string
   /** Inside a fenced code block (fence markers included): never a heading. */
@@ -111,7 +114,7 @@ interface BriefLine {
 const FENCE = /^\s*(`{3,}|~{3,})\s*([^`\s]*)\s*$/
 
 /** CommonMark-style fences: a bare marker of the same char and >= the opener's length closes the block. */
-function scanLines(brief: string): BriefLine[] {
+export function scanLines(brief: string): BriefLine[] {
   let fence: string | null = null
   return brief.split(/\r?\n/).map((text, i) => {
     const m = FENCE.exec(text)
@@ -131,7 +134,7 @@ function headingLevel(l: BriefLine): number {
 }
 
 /** Lines after `lines[start]` up to the next heading (of level <= the start heading's, or any heading for prose). */
-function sectionAfter(lines: readonly BriefLine[], start: number): BriefLine[] {
+export function sectionAfter(lines: readonly BriefLine[], start: number): BriefLine[] {
   const level = headingLevel(lines[start]!) || 6
   const out: BriefLine[] = []
   for (const l of lines.slice(start + 1)) {
@@ -150,7 +153,7 @@ const PATH_TOKEN = /[\w.-]*\/[\w./-]*\w|\b[\w-]+\.(?:m?[jt]s|tsx?|json|sh|py|md)
 const LIST_OR_TABLE_ROW = /^\s*(?:[-*+]\s|\d+[.)]\s|\|)/
 const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
 
-function finding(
+export function finding(
   id: DesignJamGateCode,
   line: number,
   matched: string,
@@ -524,10 +527,10 @@ function declaredSrcSymbols(m: DeliverableManifest): DeclaredSymbol[] {
 }
 
 /** A prose line naming `name` (whole token) and carrying `marker` followed by a written reason. */
-function markerJustified(lines: readonly BriefLine[], marker: RegExp, name: string): boolean {
+export function markerJustified(lines: readonly BriefLine[], marker: RegExp, name: string): boolean {
   return lines.some(l => !l.fenced && marker.test(l.text) && l.text.split(/[^\w$]+/).includes(name))
 }
-const NON_RUNTIME = /\bnon-runtime\b\W+[A-Za-z]{3,}/i
+export const NON_RUNTIME = /\bnon-runtime\b\W+[A-Za-z]{3,}/i
 const KERNEL_INTERNAL_ONLY = /\bkernel-internal-only\b\W+[A-Za-z]{3,}/i
 
 function productionCallerFindings(

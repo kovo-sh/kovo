@@ -36,6 +36,7 @@ import {
   leaseBaselineFindings,
   vacuousDeliverableFinding,
 } from './lib/design-jam-brief-gates.mts'
+import { selfFileCallerFindings } from './lib/brief-self-file-caller.mts'
 import { fileURLToPath } from 'node:url'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 
@@ -284,8 +285,10 @@ function deliverableCheckFindings(brief, requireDeliverableCheck) {
 
 /**
  * Home-directory repository paths, Deliverable Check manifest problems, lease rows naming a merge-regenerated
- * baseline (`stream` exempts ratchet/baseline streams) and the structural `/design-jam` gates of a brief citing a
- * `DESIGN-JAM-<ID>: <opt>` heading (lib/design-jam-brief-gates.mts) fail independently of execution context.
+ * baseline (`stream` exempts ratchet/baseline streams), caller rules reaching only their declaring file
+ * (DJ_PRODUCTION_CALLER_SELF_FILE; a null `repoRoot` globs this checkout) and the structural `/design-jam`
+ * gates of a brief citing a `DESIGN-JAM-<ID>: <opt>` heading (lib/design-jam-brief-gates.mts) fail independently
+ * of execution context.
  * A non-null `repoRoot` (the base checkout) also fails a jam manifest that already passes there
  * (DELIVERABLE_VACUOUS_ON_BASE). `claudeBackend: false` (codex jobs) skips the `claudeOnly` classifier-trigger rules.
  */
@@ -332,6 +335,7 @@ export function lintWorkerBrief(
   findings.push(...deliverableCheckFindings(brief, requireDeliverableCheck))
   findings.push(...designJamGateFindings(brief))
   findings.push(...leaseBaselineFindings(brief, String(stream ?? '')))
+  findings.push(...selfFileCallerFindings(brief, repoRoot ?? SCRIPT_REPO_ROOT))
   const vacuous = repoRoot === null ? null : vacuousDeliverableFinding(brief, repoRoot)
   if (vacuous) findings.push(vacuous)
   const matchedTriggerTerms = [...triggerTerms].sort()
