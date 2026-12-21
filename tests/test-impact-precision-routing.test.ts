@@ -17,7 +17,10 @@
  *     `tests/parity/corpus/**` changes, never for an unrelated scripts / test-file diff (each shard used to list
  *     `tests/`, a directory edge every test-file change hit); an added-only corpus case (PARITY-PIN-SCOPE) runs only
  *     its owning shard, a modified case / pin-signature edit / kernel co-change keeps every shard.
- * Cases 1-5 run on a hermetic fixture repo (see `guardFixture`).
+ *  7. A changed TP scenario record (`tests/parity/tp-scenarios/<file>.json`) keeps its scoped floor route AND seeds
+ *     every walker of the scenario directory from the graph's directory references (no hand-written list): the
+ *     clean-twin fuzzer CLI's suite and the recall-stack suites; a scripts-only change selects none of them.
+ * Cases 1-5 and 7 run on hermetic fixture repos (see `guardFixture`, `tpScenarioFixture`).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -424,5 +427,65 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
   test("a change in the shard helper's import closure (the generated oracle index) selects every shard", () => {
     const index = 'src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
     assert.deepEqual(selectedShards([index]), allShards())
+  })
+})
+
+const TP_SCENARIO = 'tests/parity/tp-scenarios/x.json'
+const TP_FLOOR = 'tests/check-tp-scenarios-floor.test.ts'
+const TP_OTHER_SCRIPT = 'scripts/unrelated-tool.mts'
+const TP_OTHER_TEST = 'tests/unrelated-tool.test.ts'
+/** The clean-twin fuzzer's suite (via the CLI naming the directory) and a recall-stack suite (via a tests/ helper). */
+const TP_WALKERS = ['tests/kernel-clean-twin-fuzzer.test.ts', 'tests/recall-fixture-stacks.test.ts']
+
+function tpScenarioFixture(t: { after: (fn: () => void) => void }): string {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-tp-scenario-walkers-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  write(root, 'scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: [] }))
+  write(root, TP_SCENARIO, JSON.stringify({ id: 'x', status: 'active' }))
+  write(root, TP_FLOOR, T(''))
+  write(
+    root,
+    'scripts/kernel-clean-twin-fuzzer.mts',
+    "import { readdirSync } from 'node:fs'\nconst SCENARIOS_REL = 'tests/parity/tp-scenarios'\n" +
+      'export const seeds = () => readdirSync(SCENARIOS_REL)\n',
+  )
+  write(
+    root,
+    TP_WALKERS[0],
+    T("import { seeds } from '../scripts/kernel-clean-twin-fuzzer.mts'\nvoid seeds"),
+  )
+  write(
+    root,
+    'tests/helpers/tp-scenarios/catalog.ts',
+    "import { readdirSync } from 'node:fs'\nexport const catalog = () => readdirSync('tests/parity/tp-scenarios')\n",
+  )
+  write(
+    root,
+    TP_WALKERS[1],
+    T("import { catalog } from './helpers/tp-scenarios/catalog.ts'\nvoid catalog"),
+  )
+  write(root, TP_OTHER_SCRIPT, 'export const tool = 1\n')
+  write(root, TP_OTHER_TEST, T("import { tool } from '../scripts/unrelated-tool.mts'\nvoid tool"))
+  for (let i = 0; i < 10; i++) write(root, `tests/filler-${i}.test.ts`, T(''))
+  return root
+}
+
+describe('TP scenario records seed the scenario directory walkers (fixture repo)', () => {
+  test('a changed scenario record selects the floor suite and every scenario walker', t => {
+    const r = computeImpactedTests(tpScenarioFixture(t), [TP_SCENARIO], {
+      env: {},
+      kernelScope: 'pre-enqueue-closure',
+      maxClosureRatio: 1,
+    })
+    assertScoped(r, [TP_FLOOR, ...TP_WALKERS], [TP_OTHER_TEST, 'tests/filler-0.test.ts'])
+  })
+
+  test('a scripts-only change selects no scenario walker', t => {
+    const r = computeImpactedTests(tpScenarioFixture(t), [TP_OTHER_SCRIPT], {
+      env: {},
+      kernelScope: 'pre-enqueue-closure',
+      maxClosureRatio: 1,
+    })
+    assertScoped(r, [TP_OTHER_TEST], [TP_FLOOR, ...TP_WALKERS])
   })
 })
