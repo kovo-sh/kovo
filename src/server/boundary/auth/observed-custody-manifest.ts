@@ -235,10 +235,13 @@ export function deriveObservedAuthCustodyFacts(params: {
     const sub = shape === 'jwt' ? decodeJwtClaims(credentialPart(value))?.sub : undefined
     if (typeof sub === 'string' && sub !== '') principals.add(attestPrincipalValue(sub))
   }
-  const carrierHeaders = new Set(['cookie', 'authorization'])
+  // RFC 9110 `Authorization` / RFC 6265 `Cookie` always carry credentials; observed header sinks add to them.
+  const observedCarrierHeaders = new Set<string>()
   for (const namespace of namespaces) {
-    if (namespace.startsWith('header:')) carrierHeaders.add(namespace.slice('header:'.length))
+    if (namespace.startsWith('header:')) observedCarrierHeaders.add(namespace.slice('header:'.length))
   }
+  const isCarrierHeader = (lower: string): boolean =>
+    lower === 'cookie' || lower === 'authorization' || observedCarrierHeaders.has(lower)
   const idpOrigins = new Set<string>()
   const publicRoutes: AuthCustodyRoute[] = []
   for (const exchange of params.exchanges) {
@@ -253,7 +256,7 @@ export function deriveObservedAuthCustodyFacts(params: {
       if (isIdpBoundRequest('GET', target.href)) idpOrigins.add(target.origin)
     }
     const credentialed = Object.keys(exchange.requestHeaders).some(name =>
-      carrierHeaders.has(name.toLowerCase()),
+      isCarrierHeader(name.toLowerCase()),
     )
     if (status >= 200 && status < 300 && !credentialed && isBodilessReadMethod(exchange.method)) {
       publicRoutes.push({
@@ -313,10 +316,8 @@ interface PlaywrightResponseShape {
  * are read (`text/event-stream` included: an event stream can deliver a credential too). A body still streaming at
  * the settle deadline is abandoned and the capture reports `truncated`, so no response blocks capture completion.
  */
-const READ_BODY_RESOURCE_TYPES = new Set(['xhr', 'fetch'])
-
 function readsBody(resourceType: string | undefined, status: number): boolean {
-  if (resourceType !== undefined && !READ_BODY_RESOURCE_TYPES.has(resourceType)) return false
+  if (resourceType !== undefined && resourceType !== 'xhr' && resourceType !== 'fetch') return false
   return status < 300 || status >= 400
 }
 

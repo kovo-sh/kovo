@@ -24,12 +24,12 @@ export { stripBracketsAndZone }
 // ---------------------------------------------------------------------------
 
 /** Cloud metadata endpoints that are NEVER permitted — even under `allowLocalLab` or `allowedPrivateHosts`. */
-const CLOUD_METADATA_IPS = new Set([
-  '169.254.169.254', // AWS / GCP / Azure / DigitalOcean IMDSv1 & v2
-  '169.254.170.2', // AWS ECS task metadata
-  '100.100.100.200', // Alibaba Cloud metadata
-  'fd00:ec2::254', // AWS IPv6 IMDS
-])
+const CLOUD_METADATA_IPS: Readonly<Record<string, true>> = {
+  '169.254.169.254': true, // AWS / GCP / Azure / DigitalOcean IMDSv1 & v2
+  '169.254.170.2': true, // AWS ECS task metadata
+  '100.100.100.200': true, // Alibaba Cloud metadata
+  'fd00:ec2::254': true, // AWS IPv6 IMDS
+}
 
 /**
  * Fine-grained IPv4/IPv6 classification using `ipaddr.js`.
@@ -43,7 +43,7 @@ export function classifyDetailedAddress(address: string): DetailedAddressClass {
   try {
     const ip = ipaddr.process(bare)
     const normalized = ip.toString().toLowerCase()
-    if (CLOUD_METADATA_IPS.has(normalized)) return 'metadata_or_link_local'
+    if (Object.hasOwn(CLOUD_METADATA_IPS, normalized)) return 'metadata_or_link_local'
     const range = ip.range()
     if (range === 'linkLocal') return 'metadata_or_link_local'
     if (range === 'loopback') return 'loopback'

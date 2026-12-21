@@ -33,7 +33,15 @@ import type {
   BrowserSessionBundle,
 } from './scoped-browser-types.ts'
 
-const allowedMethods = new Set(['GET', 'HEAD', 'OPTIONS', 'POST', 'PUT', 'PATCH', 'DELETE'])
+const ALLOWED_METHODS: Readonly<Record<string, true>> = {
+  GET: true,
+  HEAD: true,
+  OPTIONS: true,
+  POST: true,
+  PUT: true,
+  PATCH: true,
+  DELETE: true,
+}
 
 export function resolveBundleAllowedOrigins(
   grant: Grant,
@@ -432,7 +440,7 @@ export function classifyBrowserHttpRequest(input: {
       readOnlyGraphql: false,
       reason: 'invalid_protocol',
     }
-  if (!allowedMethods.has(method))
+  if (!Object.hasOwn(ALLOWED_METHODS, method))
     return {
       allowed: false,
       assetHydration: false,

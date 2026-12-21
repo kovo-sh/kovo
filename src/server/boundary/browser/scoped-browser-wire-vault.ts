@@ -22,11 +22,11 @@ const NON_HYDRATABLE_HEADER_RE =
  * `x-api-key`, `Ocp-Apim-Subscription-Key`, `x-functions-key`, tenant selectors, ...) rides as an origin-scoped
  * opaque placeholder, so page JS never observes an unlisted secret.
  */
-const NON_SECRET_CONTEXT_HEADERS: ReadonlySet<string> = new Set([
-  'accept',
-  'accept-language',
-  'user-agent',
-])
+const NON_SECRET_CONTEXT_HEADERS: Readonly<Record<string, true>> = {
+  accept: true,
+  'accept-language': true,
+  'user-agent': true,
+}
 const HEADER_NAME_RE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/
 
 const AUTH_SCHEME_RE = /^([A-Za-z][A-Za-z0-9_-]{0,31})\s+(.+)$/
@@ -189,7 +189,7 @@ export class BrowserWirePlaceholderVault {
       } else if (HEADER_NAME_RE.test(k) && !NON_HYDRATABLE_HEADER_RE.test(k)) {
         // Default-placeholder: only declared non-secret context headers ride in plain; everything else is an
         // opaque placeholder swapped on allowlisted origins (the broker injects the persona's real values itself).
-        placeholderHeaders[lower] = NON_SECRET_CONTEXT_HEADERS.has(lower)
+        placeholderHeaders[lower] = Object.hasOwn(NON_SECRET_CONTEXT_HEADERS, lower)
           ? value
           : this.registerCustomHeader(lower, value, allowlistArray)
       }

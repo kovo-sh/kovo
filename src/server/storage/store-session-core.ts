@@ -105,7 +105,13 @@ export abstract class StoreSessionCore {
    * automatically use the explicit topological child-before-parent delete fallback.
    */
   hasCascadeSchema(): boolean {
-    const fkParents = new Set(['projects', 'runs', 'assignments', 'replay_specs', 'endpoints'])
+    const fkParents: Readonly<Record<string, true>> = {
+      projects: true,
+      runs: true,
+      assignments: true,
+      replay_specs: true,
+      endpoints: true,
+    }
     const childTables = [
       'project_assets',
       'project_specs',
@@ -144,7 +150,7 @@ export abstract class StoreSessionCore {
         table: string
         on_delete: string
       }>
-      const relevant = fks.filter(fk => fkParents.has(fk.table))
+      const relevant = fks.filter(fk => Object.hasOwn(fkParents, fk.table))
       if (!relevant.length || relevant.some(fk => fk.on_delete.toUpperCase() !== 'CASCADE')) {
         return false
       }

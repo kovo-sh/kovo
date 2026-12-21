@@ -551,7 +551,7 @@ function matchesTimeoutTable(err: unknown, includeAbort: boolean): boolean {
   let cur: unknown = err
   for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
     const name = errorField(cur, 'name')
-    if (NON_TRANSPORT_ERROR_NAMES.has(name)) return false
+    if (Object.hasOwn(NON_TRANSPORT_ERROR_NAMES, name)) return false
     const kind = wireFailureOf(cur)
     for (const cls of [kind ? TIMEOUT_TABLE.wireFailure[kind] : null, TIMEOUT_TABLE.name.get(name),
       TIMEOUT_TABLE.code.get(errorField(cur, 'code'))]) {
@@ -575,11 +575,9 @@ export function recordOriginWireFailure(runId: string | null | undefined, origin
 }
 
 /** Policy/budget errors are never transport hangs, even when their message mentions a timeout. */
-const NON_TRANSPORT_ERROR_NAMES: ReadonlySet<string> = new Set([
-  'BrokerDenied', 'BrokerCircuitOpen', 'BrokerThrottled', 'BudgetExceededError', 'HostQuarantinedError',
-])
-/** Rate-limit deferrals: the host answered (politely) — never a hang, never quarantine evidence. */
-const THROTTLE_ERROR_CODES: ReadonlySet<string> = new Set(['BROKER_THROTTLED'])
+const NON_TRANSPORT_ERROR_NAMES: Readonly<Record<string, true>> = {
+  BrokerDenied: true, BrokerCircuitOpen: true, BrokerThrottled: true, BudgetExceededError: true, HostQuarantinedError: true,
+}
 
 /**
  * Display / set-membership spelling of a breaker key: the {@link CanonicalOrigin}; unparsable input (which the breaker
@@ -598,7 +596,8 @@ function errorField(err: unknown, key: 'name' | 'code' | 'message'): string {
 export function isThrottleError(err: unknown): boolean {
   let cur: unknown = err
   for (let depth = 0; depth < 4 && cur !== null && cur !== undefined; depth += 1) {
-    if (THROTTLE_ERROR_CODES.has(errorField(cur, 'code')) || errorField(cur, 'name') === 'BrokerThrottled') return true
+    // Rate-limit deferrals: the host answered (politely) — never a hang, never quarantine evidence.
+    if (errorField(cur, 'code') === 'BROKER_THROTTLED' || errorField(cur, 'name') === 'BrokerThrottled') return true
     cur = (cur as { cause?: unknown }).cause
   }
   return false

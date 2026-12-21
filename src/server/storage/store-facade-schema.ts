@@ -17,14 +17,14 @@ import type { MigrationContext } from './store-session.ts'
  * Allowed by `Store.verifySchema()` on reopened DBs so existing user data dirs remain valid without
  * relaxing drift detection on any unexpected column.
  */
-const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
-  runs: new Set(['declined_origins', 'label']),
-  approval_requests: new Set([
-    'original_judge_decision',
-    'original_risk_level',
-    'host_floor',
-    'fail_safe_reason',
-  ]),
+const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<Record<string, Readonly<Record<string, true>>>> = {
+  runs: { declined_origins: true, label: true },
+  approval_requests: {
+    original_judge_decision: true,
+    original_risk_level: true,
+    host_floor: true,
+    fail_safe_reason: true,
+  },
 }
 
 /** Typed fail-closed refusal: the confirmation-evidence / promoted-sync triggers require SQLite JSON1. */
@@ -142,7 +142,9 @@ export function verifyStoreSchema(client: DatabaseSync): void {
     }
     const sqliteByName = new Map(rows.map(r => [r.name, r]))
     const drizzleByName = new Map(config.columns.map(c => [c.name, c]))
-    const allowedLazy = ALLOWED_LAZY_RUNTIME_COLUMNS[config.name]
+    const allowedLazy = Object.hasOwn(ALLOWED_LAZY_RUNTIME_COLUMNS, config.name)
+      ? ALLOWED_LAZY_RUNTIME_COLUMNS[config.name]!
+      : {}
 
     for (const [colName, drCol] of drizzleByName) {
       const sqCol = sqliteByName.get(colName)
@@ -160,7 +162,7 @@ export function verifyStoreSchema(client: DatabaseSync): void {
     }
 
     for (const colName of sqliteByName.keys()) {
-      if (!drizzleByName.has(colName) && !allowedLazy?.has(colName)) {
+      if (!drizzleByName.has(colName) && !Object.hasOwn(allowedLazy, colName)) {
         drift.push(`unexpected column "${config.name}.${colName}"`)
       }
     }

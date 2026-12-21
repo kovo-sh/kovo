@@ -131,18 +131,18 @@ export const MAX_COOKIE_VALUE = 8_192
 export const MAX_STORAGE_VALUE = 8_192
 
 /** Headers a caller may never smuggle through a credential bundle. */
-const UNSAFE_BUNDLE_HEADERS = new Set([
-  'host',
-  'content-length',
-  'connection',
-  'transfer-encoding',
-  'upgrade',
-  'keep-alive',
-  'te',
-  'trailer',
-  'proxy-authorization',
-  'proxy-connection',
-])
+const UNSAFE_BUNDLE_HEADERS: Readonly<Record<string, true>> = {
+  host: true,
+  'content-length': true,
+  connection: true,
+  'transfer-encoding': true,
+  upgrade: true,
+  'keep-alive': true,
+  te: true,
+  trailer: true,
+  'proxy-authorization': true,
+  'proxy-connection': true,
+}
 
 export const cookieNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,256}$/
 const headerNamePattern = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
@@ -227,7 +227,7 @@ export function sanitizeHeaders(input: unknown): CustodyHeaderMap {
   for (const [rawName, rawValue] of Object.entries(input as Record<string, unknown>)) {
     if (count >= MAX_BUNDLE_HEADERS) break
     const name = rawName.trim()
-    if (!headerNamePattern.test(name) || UNSAFE_BUNDLE_HEADERS.has(name.toLowerCase())) continue
+    if (!headerNamePattern.test(name) || Object.hasOwn(UNSAFE_BUNDLE_HEADERS, name.toLowerCase())) continue
     if (typeof rawValue !== 'string' || rawValue.length > MAX_COOKIE_VALUE) continue
     if (hasFieldValueCtl(rawValue)) continue
     out[name] = rawValue

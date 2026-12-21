@@ -15,16 +15,16 @@ export interface RunWriteExchangeRow {
   reqHeaders?: Readonly<Record<string, string>> | string | ReadonlyArray<readonly [string, string]> | null
 }
 
-const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
-/** Request headers that mark an RPC dispatched through a page URL rather than a write to that document. */
-const PAGE_RPC_REQUEST_HEADERS: ReadonlySet<string> = new Set(['next-action'])
+/** RFC 9110 §9.2.1 safe methods (upper-cased): they never modify a route. */
+const READ_ONLY_METHODS: Readonly<Record<string, true>> = { GET: true, HEAD: true, OPTIONS: true, TRACE: true }
 
 /**
  * C9-A: a Next.js Server Action (`POST <page>` + `Next-Action: <id>`) is an RPC routed through the page
  * URL; it never modifies the HTML document at that path, so it must not lock out browser session refresh there.
  */
 export function isPageRpcRequest(row: Pick<RunWriteExchangeRow, 'reqHeaders'>): boolean {
-  return requestHeaderNames(row.reqHeaders).some(name => PAGE_RPC_REQUEST_HEADERS.has(name))
+  // The request header that marks an RPC dispatched through a page URL rather than a write to that document.
+  return requestHeaderNames(row.reqHeaders).some(name => name === 'next-action')
 }
 
 /** C12-A: case-insensitive (trimmed, lower-cased) request header names from a map, JSON-string map, or tuple list. */
@@ -48,7 +48,7 @@ export function requestHeaderNames(headers: RunWriteExchangeRow['reqHeaders']): 
  */
 export function isRunMutationExchange(row: Pick<RunWriteExchangeRow, 'method' | 'status'>): boolean {
   const method = typeof row.method === 'string' ? row.method.trim().toUpperCase() : ''
-  if (!method || READ_ONLY_METHODS.has(method)) return false
+  if (!method || Object.hasOwn(READ_ONLY_METHODS, method)) return false
   return Number.isInteger(row.status) && row.status >= 200 && row.status < 400
 }
 
