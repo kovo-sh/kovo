@@ -11,6 +11,8 @@
  *   - the real `merge-queue-daemon.mjs --status` process reports the RED_FIX_FORWARD line;
  *   - a settle that throws (QUEUE_LOCK_BUSY) releases the claim: the ticket is claimable again, never stranded;
  *   - a no-verdict gate settles as infra: a gate that never spawned is never charged, a rowless one is RETRY_BUDGET-bound;
+ *   - a rowless gate reads the base first (as the red-revert lane does): a head on it is MERGED (lock id cleared), an
+ *     unreadable base returns the claim uncharged;
  *   - the real `merge-queue-daemon.mjs --drain` drives a real `merge-batch.mjs` child (hermetic gate command) under
  *     the lock: it lands the fix and clears the lock, and a SIGTERM mid-gate returns the claim unsettled.
  */
@@ -132,6 +134,7 @@ function deps(f: F, verdict: (branch: string) => string = () => 'MERGED') {
   const d: RedFixForwardDeps = {
     repo: f.repo,
     base: 'main',
+    push: false,
     lockFile: f.lockFile,
     stateDir: f.state,
     queueFile: f.file,
@@ -375,6 +378,50 @@ test('a gate that never spawned is an uncharged infra fault; a rowless gate is R
   const last = await attemptRedFixForward(rowless)
   assert.equal(last.kind === 'attempted' && last.record.outcome, 'failed')
   assert.match(f.ticket('agents/fix-a').reason ?? '', /infra retry budget exhausted/)
+})
+
+test('a rowless gate whose head reached the base settles MERGED and clears its lock id (base observed)', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  const sha = f.enqueue('agents/fix-a', 'critical')
+  const { d, lines } = deps(f)
+  // The gate child pushed the landing, then died before printing its summary (killed / OOM).
+  const pushedThenKilled = {
+    ...d,
+    runMergeBatch: async (): Promise<WaivedGate> => {
+      f.git('merge', '-q', '--ff-only', 'agents/fix-a')
+      return { kind: 'unreported', status: 'INVALID_SUMMARY rc=137 no json' }
+    },
+  }
+  const r = await attemptRedFixForward(pushedThenKilled)
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'landed', lines.join('\n'))
+  assert.equal(r.kind === 'attempted' && r.record.lockCleared, true)
+  assert.match(lines.join('\n'), /RED_FIX_FORWARD_LANDING_OBSERVED branch=agents\/fix-a .*observed=landed/)
+  const e = f.ticket('agents/fix-a') as ReturnType<F['ticket']> & { readonly landedSha?: string }
+  assert.deepEqual([e.state, e.landedSha, e.infraFaults ?? 0], ['landed', sha, 0])
+  assert.notEqual(readRedLock(f.lockFile)?.token, token, 'the validated lock id is cleared')
+})
+
+test('a rowless gate over an unreadable base returns the claim uncharged and keeps the lock', async t => {
+  const f = fixture(t)
+  const token = f.lock()
+  f.enqueue('agents/fix-a', 'critical')
+  const { d, lines } = deps(f)
+  // `push`: origin's base must be read too, and this repo has no origin: the landing is unknown, not a head fault.
+  const unreadable = {
+    ...d,
+    push: true,
+    runMergeBatch: async (): Promise<WaivedGate> => ({
+      kind: 'unreported',
+      status: 'INVALID_SUMMARY rc=143 no json',
+    }),
+  }
+  const r = await attemptRedFixForward(unreadable)
+  assert.equal(r.kind === 'attempted' && r.record.outcome, 'released', lines.join('\n'))
+  assert.match(r.kind === 'attempted' ? r.record.detail : '', /could not be read \(fetch origin main: /)
+  const e = f.ticket('agents/fix-a')
+  assert.deepEqual([e.state, e.attempts, e.infraFaults ?? 0, e.claimedBy], ['queued', 0, 0, null])
+  assert.equal(readRedLock(f.lockFile)?.token, token, 'no landing observed: the lock stays')
 })
 
 /** The real daemon `--drain` over the fixture: its real merge-batch child runs `gateCmd` as the hermetic gate. */

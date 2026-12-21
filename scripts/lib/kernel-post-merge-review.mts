@@ -87,6 +87,7 @@ import {
   reviewChildArgv,
 } from './kernel-post-merge-review-child-argv.mts'
 export { type ReviewChildArgs, reviewChildArgv } from './kernel-post-merge-review-child-argv.mts'
+import { rerunDeferredAfterRecovery } from './kernel-post-review-recovery-rerun.mts'
 import {
   type LedgerRecord,
   appendLedger,
@@ -247,6 +248,7 @@ export async function dispatchKernelPostReviews(
   if (scan.open.length === 0) return []
   const lock = join(o.stateDir, LOCK_FILE)
   const token = JSON.stringify({ pid: process.pid, owner: currentOwner(), at: Date.now() })
+  let passOut: KernelPostReviewOutcome[] = []
   if (!o.dryRun) {
     mkdirSync(o.stateDir, { recursive: true })
     while (!createLockFile(lock, token)) {
@@ -371,10 +373,16 @@ export async function dispatchKernelPostReviews(
         `[kernel-post-merge-review] R305_POST_MERGE_DISPATCHED id=${id} range=${range.base.slice(0, 12)}..${range.head.slice(0, 12)} pid=${child.pid} cli=${reviewer.cli} ${formatKernelReviewRoute(route)}`,
       )
     }
-    return out
+    passOut = out
   } finally {
     if (!o.dryRun) removeLockIf(lock, c => c.text === token)
   }
+  // A recovery drain that found the lock busy is re-run here (kernel-post-review-recovery-rerun.mts).
+  return rerunDeferredAfterRecovery(passOut, {
+    outageNow: () => readReviewerHealth(resolveStateDir(env), 'model').status === 'auth_outage',
+    rerun: () => dispatchKernelPostReviews(o),
+    say,
+  })
 }
 
 // ── Child ────────────────────────────────────────────────────────────────────────────────────────────────────────

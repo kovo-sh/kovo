@@ -19,7 +19,9 @@
  *      red base) is the fix not fixing the red, so it settles `GATE_FAILED`, never a neutral re-queue that would
  *      re-gate it every wake. A gate the stop signal killed before any verdict returns the claim unsettled; any other
  *      gate that named no verdict settles as an infra fault (merge-infra-verdict `runFaultRow`): a gate child that never
- *      spawned is an environment fault (re-queued, never charged), one that left no row a head fault (RETRY_BUDGET).
+ *      spawned is an environment fault (re-queued, never charged). A child that left no row first has the base read,
+ *      as the red-revert lane does (`observeBase`): the ticket head on `<base>` is MERGED (its lock id cleared), an
+ *      unreadable base returns the claim uncharged, and only an absent head is a head fault (RETRY_BUDGET).
  *   5. the lane boundary: anything that throws between the claim and its settlement (a `QUEUE_LOCK_BUSY` settle, a
  *      git fault) releases the claim (queue CAS: in_flight -> queued only) and records `outcome=fault`, so the
  *      emergency ticket is never stranded in_flight under the daemon's live pid (merge-train-critical-lane `laneFault`).
@@ -29,9 +31,14 @@
 import { join } from 'node:path'
 import { writeFileAtomic } from './ci-heal-state.mts'
 import { readFileTextOrNull } from './file-lock.mts'
-import { ciHealMayWaiveRedLock, isRedLockToken, readRedLock } from './main-red-lock-ownership.mts'
+import {
+  ciHealMayWaiveRedLock,
+  clearRedLockById,
+  isRedLockToken,
+  readRedLock,
+} from './main-red-lock-ownership.mts'
 import { gitVerdict, trainGit } from './merge-infra-git.mts'
-import { runFaultRow } from './merge-infra-verdict.mts'
+import { assertNever, runFaultRow } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import {
   applyBatchResults,
@@ -40,7 +47,12 @@ import {
   markFailed,
   releaseClaims,
 } from './merge-train-queue.mjs'
-import { type WaivedGate, runWaivingMergeBatch } from './merge-train-red-revert-landing.mts'
+import {
+  type BaseObservation,
+  type WaivedGate,
+  observeBase,
+  runWaivingMergeBatch,
+} from './merge-train-red-revert-landing.mts'
 
 export const RED_FIX_FORWARD_RECORD_FILE = 'red-fix-forward.json'
 const RED_FIX_FORWARD_RECORD_SCHEMA = 'kovo.merge-train.red-fix-forward/v1'
@@ -48,6 +60,8 @@ const RED_FIX_FORWARD_RECORD_SCHEMA = 'kovo.merge-train.red-fix-forward/v1'
 export interface RedFixForwardDeps {
   readonly repo: string
   readonly base: string
+  /** The gate publishes to origin (merge-batch --push): a no-verdict gate reads origin's `<base>` too. */
+  readonly push: boolean
   readonly lockFile: string
   /** Gate state dir: `red-fix-forward.json` lives here. */
   readonly stateDir: string
@@ -145,8 +159,10 @@ type Settled = {
 
 type Gate = WaivedGate | { readonly kind: 'threw'; readonly detail: string }
 
+type Claim = { readonly branch: string; readonly sha: string }
+
 /** The verdict row a gate names; a no-verdict gate is an infra fault row (`threw`: the child never ran, uncharged). */
-function gateRow(claim: { readonly branch: string; readonly sha: string }, gate: Gate) {
+function gateRow(claim: Claim, gate: Gate) {
   if (gate.kind === 'reported') {
     const row = gate.row
     if (row.status !== 'MAIN_RED') return row
@@ -162,20 +178,13 @@ function gateRow(claim: { readonly branch: string; readonly sha: string }, gate:
   }
 }
 
-/** Settle the one claim from the gate's verdict (shared classifier); MAIN_RED fails it (see the module doc). */
-function settleGate(
+/** Settle the claim from `rows` (shared classifier) into an attempt outcome. */
+function applyRow(
   d: RedFixForwardDeps,
-  claim: { readonly branch: string; readonly sha: string },
-  gate: Gate,
+  claim: Claim,
+  row: { readonly branch: string; readonly status: string; readonly note?: string },
 ): Settled {
-  if (gate.kind !== 'reported' && d.abortSignal.aborted) {
-    releaseClaims([claim], { file: d.queueFile })
-    const detail = gate.kind === 'threw' ? gate.detail : gate.status
-    return { outcome: 'released', status: '', detail: `stopped before a verdict (${detail})` }
-  }
-  const row = gateRow(claim, gate)
-  const rows: readonly { readonly branch: string; readonly status: string }[] = [row]
-  const s = applyBatchResults([claim], rows, {
+  const s = applyBatchResults([claim], [row], {
     file: d.queueFile,
     mainSha: shaOf(readRef(d.repo, `refs/heads/${d.base}`)),
   })
@@ -187,6 +196,61 @@ function settleGate(
         ? 'requeued'
         : 'stale'
   return { outcome, status: row.status, detail: row.note ?? '' }
+}
+
+/**
+ * A gate child that left no verdict row (killed after it pushed, OOM, `INVALID_SUMMARY`) says nothing about the base,
+ * so the base is read (merge-train-red-revert-landing.mts `observeBase`, as the red-revert lane does): the ticket head
+ * on `<base>` is a landing (MERGED, and the validated lock id is cleared as merge-batch's post-landing step would
+ * have); an unreadable base returns the claim uncharged (fail closed as unknown, never a head fault); absent: null.
+ */
+function settleUnreported(
+  d: RedFixForwardDeps,
+  claim: Claim,
+  gate: { readonly status: string },
+  lockToken: string,
+): Settled | null {
+  const seen: BaseObservation = observeBase(d.repo, d.base, d.push, claim.sha)
+  d.log(
+    `RED_FIX_FORWARD_LANDING_OBSERVED branch=${claim.branch} sha=${short(claim.sha)} status=${gate.status} ` +
+      `observed=${seen.kind}` +
+      (seen.kind === 'landed' ? ` ref=${seen.ref} landed=${short(seen.landedSha)}` : ''),
+  )
+  switch (seen.kind) {
+    case 'landed': {
+      if (clearRedLockById(d.lockFile, lockToken))
+        d.log(`RED_FIX_FORWARD_LOCK_CLEARED branch=${claim.branch}`)
+      const note = `${gate.status} left no verdict; ${seen.ref} contains it`
+      const row = { branch: claim.branch, status: MERGE_STATUS.MERGED, sha: seen.landedSha, note }
+      return applyRow(d, claim, row)
+    }
+    case 'unknown':
+      releaseClaims([claim], { file: d.queueFile })
+      return {
+        outcome: 'released',
+        status: '',
+        detail: `${gate.status} left no verdict and ${d.base} could not be read (${seen.detail})`,
+      }
+    case 'absent':
+      return null
+    default:
+      return assertNever(seen)
+  }
+}
+
+/** Settle the one claim from the gate's verdict (shared classifier); MAIN_RED fails it (see the module doc). */
+function settleGate(d: RedFixForwardDeps, claim: Claim, gate: Gate, lockToken: string): Settled {
+  if (gate.kind === 'unreported') {
+    // Even a gate the stop signal killed may have pushed first: read the base before releasing the claim.
+    const observed = settleUnreported(d, claim, gate, lockToken)
+    if (observed) return observed
+  }
+  if (gate.kind !== 'reported' && d.abortSignal.aborted) {
+    releaseClaims([claim], { file: d.queueFile })
+    const detail = gate.kind === 'threw' ? gate.detail : gate.status
+    return { outcome: 'released', status: '', detail: `stopped before a verdict (${detail})` }
+  }
+  return applyRow(d, claim, gateRow(claim, gate))
 }
 
 /** Gate the claimed ticket's head and settle the claim (every queue write here may throw: landOne's boundary). */
@@ -219,7 +283,7 @@ async function gateAndSettle(
   } catch (err) {
     gate = { kind: 'threw', detail: errText(err) }
   }
-  return settleGate(d, claim, gate)
+  return settleGate(d, claim, gate, lockToken)
 }
 
 /** The lane boundary: release the claim a throwing settlement left in_flight (CAS: in_flight -> queued only). */
@@ -343,6 +407,7 @@ export function defaultRedFixForwardDeps(
   return {
     repo: opts.repo,
     base: opts.base,
+    push: opts.push,
     lockFile: io.lockFile,
     stateDir: io.stateDir,
     queueFile: io.queueFile,
