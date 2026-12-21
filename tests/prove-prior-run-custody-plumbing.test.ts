@@ -74,6 +74,7 @@ const baseInput = (over: Partial<WireAuthCustodyInput>): WireAuthCustodyInput =>
   jar: { kind: 'other' },
   callerAuthHeaderNames: [],
   authMutated: false,
+  hostCookieSlotSwapped: false,
   vault: noVault,
   ...over,
 })

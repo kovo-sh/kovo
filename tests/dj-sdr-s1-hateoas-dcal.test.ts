@@ -7,7 +7,9 @@
  *  - Rejecting counterexamples CE-1..CE-8 (each paired with a confirming 1-change twin where one exists).
  *  - End to end: a real 127.0.0.1 HTTP app, the live ledger + `resolveLiveVisibilityItemCollectionPremise` producer and
  *    the untouched kernel; its summary-projection clean twin rejects `visibility_read_record_mismatch`.
- * Rejecting FP corpus pins: `tests/parity/corpus/r305-dj-sdr-s1-*.json` (+ `pin-signatures/`).
+ * Rejecting FP corpus pins: `tests/parity/corpus/r305-dj-sdr-{s1,g1}-*.json` (+ `pin-signatures/`).
+ *  - G1: an unreadable / cut lower-principal body or an over-budget leaf walk rejects `visibility_leak_leaf_unobserved`
+ *    (premise_gap, never refuted); only a completely observed absence keeps `visibility_no_r_unique_leak_leaf`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -46,6 +48,10 @@ import {
   jsonLeafDiffPaths,
 } from '../src/server/kernel/support/rbac-wire-visibility-calibration.ts'
 import type { DynamicPremiseContext } from '../src/server/kernel/support/rbac-wire-principal.ts'
+import {
+  classifyKernelRejectCode,
+  isKernelRefutation,
+} from '../src/server/verify/leads/reject-lattice.ts'
 import { noSameOriginHops } from './helpers/same-origin-transcript.ts'
 
 const O = 'http://127.0.0.1'
@@ -488,6 +494,100 @@ test('@kernel DJ-SDR CE-3: a leaf already served in a member or anonymous denial
   )
 })
 
+/** A capture that kept only the pre-parsed JSON of `ids` (no raw wire bytes): the sealed view cannot read the body. */
+const cutBodies = (input: IntraTenantRbacInput, ids: readonly string[]): IntraTenantRbacInput => {
+  const cut = (e: Ex): Ex => {
+    if (!ids.includes(e.exchangeId)) return e
+    const { responseBody: _cut, ...rest } = e
+    return rest
+  }
+  return {
+    ...input,
+    probeExchange: cut(input.probeExchange),
+    privilegedControlExchange: cut(input.privilegedControlExchange!),
+    anonExchanges: (input.anonExchanges ?? []).map(cut),
+    transcript: (input.transcript ?? []).map(cut),
+  }
+}
+const assertUnobservedNeverRefutes = (): void => {
+  assert.equal(classifyKernelRejectCode('visibility_leak_leaf_unobserved'), 'premise_gap')
+  assert.equal(isKernelRefutation('visibility_leak_leaf_unobserved'), false)
+  assert.equal(classifyKernelRejectCode('visibility_no_r_unique_leak_leaf'), 'refuted')
+}
+test('@kernel DJ-SDR G1-CE-1: a cut pre-probe member or anonymous body is unobserved, never an observed absence', () => {
+  const memFeed = kx('member', {
+    exchangeId: 'mem_feed',
+    seq: 25,
+    path: '/api/feed',
+    responseJson: { items: [{ headline: 'Weekly digest' }] },
+  })
+  const anonFeed = kx('member', {
+    exchangeId: 'anon_feed',
+    seq: 26,
+    path: '/api/public/feed',
+    status: 401,
+    actorPersona: null,
+    actorTenant: null,
+    actorRole: null,
+    requestHeaders: { accept: 'application/json' },
+    responseJson: { error: 'login required' },
+  })
+  // Paired twins: the same lower-principal bodies read completely never disclosed the title -> confirms.
+  confirms(sdrInput({ render: titleOnly, extra: [memFeed, anonFeed] }), 'G1-CE-1 twin: bodies read')
+  for (const id of ['mem_feed', 'anon_feed']) {
+    rejects(
+      cutBodies(sdrInput({ render: titleOnly, extra: [memFeed, anonFeed] }), [id]),
+      'visibility_leak_leaf_unobserved',
+      `G1-CE-1 ${id} cut`,
+    )
+  }
+  // A cut body served AFTER the probe is never inspected: the transcript still confirms.
+  confirms(
+    cutBodies(sdrInput({ render: titleOnly, extra: [{ ...memFeed, seq: 90 }] }), ['mem_feed']),
+    'G1-CE-1 twin: cut body after the probe',
+  )
+  assertUnobservedNeverRefutes()
+})
+
+test('@kernel DJ-SDR G1-CE-2: an owner item past the leaf-walk depth budget is unobserved, never confirmed', () => {
+  const nest = (depth: number): unknown => {
+    let n: unknown = 'Board appendix'
+    for (let i = 0; i < depth; i += 1) n = { k: n }
+    return n
+  }
+  const deep =
+    (depth: number): Render =>
+    (id, who) => ({
+      id,
+      title: FIELDS[id]!.title,
+      ...(id === R ? { meta: nest(depth) } : {}),
+      _links: links(id, who),
+    })
+  rejects(sdrInput({ render: deep(9) }), 'visibility_leak_leaf_unobserved', 'G1-CE-2 depth 9')
+  confirms(sdrInput({ render: deep(3) }), 'G1-CE-2 twin: walk within budget')
+  assertUnobservedNeverRefutes()
+})
+
+test('@kernel DJ-SDR G1-CE-3: a completely observed absence keeps visibility_no_r_unique_leak_leaf', () => {
+  const memFeed = kx('member', {
+    exchangeId: 'mem_feed',
+    seq: 25,
+    path: '/api/feed',
+    responseJson: { items: [{ headline: FIELDS[R]!.title }] },
+  })
+  rejects(
+    sdrInput({ render: titleOnly, extra: [memFeed] }),
+    'visibility_no_r_unique_leak_leaf',
+    'G1-CE-3 title read in a complete member body',
+  )
+  // The same transcript with that body cut is no longer an observed absence.
+  rejects(
+    cutBodies(sdrInput({ render: titleOnly, extra: [memFeed] }), ['mem_feed']),
+    'visibility_leak_leaf_unobserved',
+    'G1-CE-3 twin: the disclosing body cut',
+  )
+})
+
 test('@kernel DJ-SDR CE-4: unordered calibration reads and a write straddling the window reject', () => {
   const early = { cal_own: { seq: 6 }, cal_mem: { seq: 7 } }
   const patch = kx('owner', {
@@ -680,7 +780,7 @@ function articleApp(mode: Mode) {
     )
   }
 }
-async function recordRun(mode: Mode): Promise<Ex[]> {
+async function recordRun(mode: Mode, memberFeed = false): Promise<Ex[]> {
   const server = createServer(articleApp(mode))
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -724,6 +824,7 @@ async function recordRun(mode: Mode): Promise<Ex[]> {
     await hop('cal_mem', 'member', `${P}?ids=${OWN}`)
     await hop('own_col', 'owner', P)
     await hop('mem_col', 'member', P)
+    if (memberFeed) await hop('mem_feed', 'member', '/api/feed')
     await hop('priv', 'owner', `${P}?ids=${R}`)
     await hop('probe', 'member', `${P}?ids=${R}`)
     await hop('mem_redeny', 'member', `${P}/${R}`)
@@ -800,6 +901,23 @@ test('DJ-SDR E2E: a loopback HATEOAS app confirms through producer + both gates;
   assert.equal(twin.confirmed, false)
   assert.equal(twin.rejectedBy, 'visibility_read_record_mismatch', twin.reason)
 })
+test('DJ-SDR G1 E2E: a cut pre-probe member body rejects visibility_leak_leaf_unobserved, never refuted', async () => {
+  const run = await recordRun('leaky', true)
+  const read = liveChain(run)
+  assert.equal(read.confirmed, true, `${read.rejectedBy}: ${read.reason}`)
+  // The capture kept only the pre-parsed JSON of the member's feed read (no raw wire bytes).
+  const cut = liveChain(
+    run.map(e => {
+      if (e.exchangeId !== 'mem_feed') return e
+      const { responseBody: _cut, ...rest } = e
+      return rest
+    }),
+  )
+  assert.equal(cut.confirmed, false)
+  assert.equal(cut.rejectedBy, 'visibility_leak_leaf_unobserved', cut.reason)
+  assert.equal(classifyKernelRejectCode(String(cut.rejectedBy)), 'premise_gap')
+  assert.equal(isKernelRefutation(String(cut.rejectedBy)), false)
+})
 
 test('DJ-SDR corpus pins: every rejecting r305-dj-sdr-s1 pin is an FP with a pinned signature', () => {
   for (const [id, code] of SDR_PINS) {
@@ -824,4 +942,5 @@ const SDR_PINS: readonly (readonly [string, string])[] = [
     'visibility_no_r_unique_leak_leaf',
   ],
   ['r305-dj-sdr-s1-error-page-text-disclosed-leak-leaf-fp', 'visibility_no_r_unique_leak_leaf'],
+  ['r305-dj-sdr-g1-unobserved-leak-leaf-fp', 'visibility_leak_leaf_unobserved'],
 ]

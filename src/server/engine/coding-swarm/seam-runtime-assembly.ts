@@ -327,6 +327,8 @@ export function createSeamSend(
       ...(proveHop ? { followRedirects: follow } : {}),
       ...(proveHop && req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
+      // DJ-AFL S3b: the prove host's own readback-bracket cookie custody; an explore hop never carries it.
+      ...(proveHop && req.hostCookieCustody ? { hostCookieCustody: req.hostCookieCustody } : {}),
       ...(custody ? { hostCustody: custody } : {}),
       // The agent's shared send is always recon; a prove-host send is isolated unless its round stamps it explore.
       hopCustody: proveHop ? (req.hopCustody ?? 'isolated_prove') : 'shared_explore',

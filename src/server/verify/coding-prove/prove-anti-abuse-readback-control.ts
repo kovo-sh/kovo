@@ -12,7 +12,14 @@
 import { randomInt } from 'node:crypto'
 import type { ObservedAuthCustodyFacts } from '../../core/http/auth-custody-facts.ts'
 import { tokenShapeAlphabet } from '../../kernel/support/anti-abuse-readback-control.ts'
+import {
+  dispatchOnHostJar,
+  replayExchangeWithHostCookieSwap,
+  replayRequestOf,
+} from './prove-control-replay.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundState } from './prove-round-state.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 
 /** The round's recording replay of one exchange with literal `[from, to]` swaps (`replayExchange`). */
@@ -22,7 +29,7 @@ export type ReadbackReplay = (
 ) => Promise<RecordedProveExchange>
 
 /** A fresh token of `token`'s shape: every shaped char redrawn from its alphabet (never itself), others verbatim. */
-function foreignTokenLike(token: string): string {
+export function foreignTokenLike(token: string): string {
   let out = ''
   for (const c of token) {
     const alphabet = tokenShapeAlphabet(c)
@@ -118,5 +125,64 @@ export async function sendReadbackBracket(
   )
   if (negative === null) return UNSENT
   const liveness = await sendArm('liveness_replay', () => replay(readback, []), onCounter)
+  return { negativeControl: negative, livenessReplay: liveness }
+}
+
+/** The session-cookie readback of a host form-login drive: the readback and the jar its carrier cookie rides. */
+export interface CookieAblationReadback {
+  readonly core: ProveHostCore
+  readonly state: RoundState
+  /** The host-recorded readback (`rawCookieCustody`) that carried `carrier` from `carrierJar`. */
+  readonly readback: RecordedProveExchange
+  /** The candidate session carrier: one cookie the drive's pre-control minted, with its minted value. */
+  readonly carrier: { readonly name: string; readonly value: string }
+  /** The round jar session key the readback rode (the frozen fork's source). */
+  readonly carrierJar: string
+}
+
+/**
+ * DJ-AFL S3b cookie-ablation bracket of a form-login session readback (`kernel/support/anti-abuse-wire-parity.ts`
+ * `carrierAblated`), in host order: 1. negative control: the readback replayed verbatim on a `frozen_jar` fork of
+ * `carrierJar` with ONLY the carrier cookie's value swapped (in its own `Cookie` slot) for a host-minted shape-alike
+ * stand-in; 2. liveness replay: the readback resent verbatim on `carrierJar`. Both record the raw outbound `Cookie`
+ * on their fact (`raw_cookie` custody). A carrier with no shape-alike stand-in, a broker-refused swap or a failed send
+ * hands the kernel a `null` arm (the carrier never credits).
+ */
+export async function sendCookieAblatedReadbackBracket(
+  params: CookieAblationReadback,
+): Promise<ReadbackBracketIds> {
+  const { core, state, readback, carrier, carrierJar } = params
+  const onCounter = core.onCounter
+  const foreign = foreignTokenLike(carrier.value)
+  if (foreign === carrier.value) {
+    onCounter?.('coding_prove.anti_abuse.cookie_ablation.unswappable')
+    return UNSENT
+  }
+  const negative = await sendArm(
+    'negative_control',
+    async () => {
+      const swap = { name: carrier.name, value: foreign }
+      const sent = await replayExchangeWithHostCookieSwap(
+        core,
+        state,
+        readback.exchangeId,
+        swap,
+        carrierJar,
+      )
+      if (sent.kind === 'refused') throw new Error(`cookie swap refused: ${sent.refusal}`)
+      return sent.exchange
+    },
+    onCounter,
+  )
+  if (negative === null) return UNSENT
+  const liveness = await sendArm(
+    'liveness_replay',
+    () =>
+      dispatchOnHostJar(core, state, readback.actorPersona, replayRequestOf(readback, []), {
+        sessionKey: carrierJar,
+        cookieCustody: { kind: 'raw_cookie' },
+      }),
+    onCounter,
+  )
   return { negativeControl: negative, livenessReplay: liveness }
 }

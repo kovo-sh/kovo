@@ -212,6 +212,13 @@ export type VisibilityCalibrationReject =
   | 'visibility_calibration_window_intruded'
   | 'visibility_calibrated_subtree_drift'
   | 'visibility_no_r_unique_leak_leaf'
+  | 'visibility_leak_leaf_unobserved'
+/**
+ * CE-3 leak-leaf search outcome: `found` (an `R`-unique leaf), `absent` (every inspected body / token / walk read
+ * completely, no such leaf) or `unobserved` (some inspected body, request token set or walk is unreadable, cut or past
+ * its depth budget: missing evidence, never an observed absence).
+ */
+export type RUniqueLeafOutcome = 'found' | 'absent' | 'unobserved'
 export type VisibilityCalibration =
   | {
       readonly kind: 'calibrated'
@@ -483,9 +490,18 @@ export function deriveVisibilityCalibration(
     spec: spec.fact,
     calOwnerRows: calOwn.map(r => r.row),
   })
-  return leak
-    ? { kind: 'calibrated', rowPath, rowCalibration: rowCal, bodyCalibration: bodyCal }
-    : un('visibility_no_r_unique_leak_leaf')
+  switch (leak) {
+    case 'found':
+      return { kind: 'calibrated', rowPath, rowCalibration: rowCal, bodyCalibration: bodyCal }
+    case 'absent':
+      return un('visibility_no_r_unique_leak_leaf')
+    case 'unobserved':
+      return un('visibility_leak_leaf_unobserved')
+    default: {
+      const unreachable: never = leak
+      return unreachable
+    }
+  }
 }
 
 /**
@@ -493,7 +509,7 @@ export function deriveVisibilityCalibration(
  * primary id, contains neither `rid` nor any probe request token, appears in no other owner-collection row, no owner
  * calibration row and no specificity-control response, and in no response (JSON leaf, markup leaf or raw text) of a
  * member or anonymous exchange of ANY status (a denial body is served too) not provably after the probe. Any unreadable
- * walk fails closed.
+ * body / token set or over-budget walk fails closed as `unobserved` BEFORE any candidate is weighed (never `absent`).
  */
 function rUniqueLeaf(
   rid: string,
@@ -506,16 +522,16 @@ function rUniqueLeaf(
     readonly spec: FactExchange
     readonly calOwnerRows: readonly unknown[]
   },
-): boolean {
+): RUniqueLeafOutcome {
   const { pf, v } = ctx
   const toks = ctx.requestTokens(pf),
     colJson = losslessJson(seen.ownCol, v),
     specVals = leafValues(seen.spec, v)
-  if (!toks || colJson === undefined || !specVals) return false
+  if (!toks || colJson === undefined || !specVals) return 'unobserved'
   const others: { path: JsonPath; value: unknown }[] = []
   const otherRows = collectionRows(colJson).filter(r => r.id !== rid)
   for (const n of [...otherRows.map(r => r.row), ...seen.calOwnerRows])
-    if (!scalarLeaves(n, [], others)) return false
+    if (!scalarLeaves(n, [], others)) return 'unobserved'
   const known = new Set(others.map(l => normStr(String(l.value))))
   const lower: string[] = []
   for (const f of ctx.graph.exchanges) {
@@ -528,14 +544,14 @@ function rUniqueLeaf(
     if (!isLower) continue
     const vals = leafValues(f, v),
       text = v.responseText(f)
-    if (!vals || text === null) return false
+    if (!vals || text === null) return 'unobserved'
     for (const x of vals) known.add(x)
     lower.push(text.toLowerCase())
   }
   const reqToks = [...toks].filter(t => t.length > 0)
   const cands: { path: JsonPath; value: unknown }[] = []
-  if (!scalarLeaves(ownItem, [], cands)) return false
-  return cands.some(({ path, value }) => {
+  if (!scalarLeaves(ownItem, [], cands)) return 'unobserved'
+  const found = cands.some(({ path, value }) => {
     const last = path.at(-1),
       folded = normStr(String(value))
     return (
@@ -551,4 +567,5 @@ function rUniqueLeaf(
       !lower.some(t => t.includes(folded))
     )
   })
+  return found ? 'found' : 'absent'
 }

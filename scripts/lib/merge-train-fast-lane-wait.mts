@@ -2,11 +2,21 @@
  * Fast-lane wait marker (LINE-SKIP: a): while `merge-queue-daemon.mjs --fast-lane` waits for the running batch to
  * release the consumer flock, it publishes `<gate-state>/fast-lane-wait.json`. Every rolling-train consumer checks it
  * at its cycle boundary (merge-train-queue.mjs `drainRollingTrain`) and yields (`YIELD_FAST_LANE`) instead of
- * claiming the next batch, so the fast lane takes the flock next. A marker whose pid is gone is ignored (a killed
- * fast lane never parks the train). `--status` shows the live wait.
+ * claiming the next batch, so the fast lane takes the flock next. The marker records its writer's boot-safe owner
+ * identity (boot-safe-lock.mts): a marker whose owner is gone, from another boot, or whose pid was reused is ignored (a
+ * killed fast lane never parks the train). While its marker is published the writer also traps SIGINT/SIGTERM to remove it
+ * before exiting (128 + signo); the trap lives exactly as long as the marker, so once the flock is taken the default
+ * signal action is back and a SIGTERM still kills a fast lane blocked in a synchronous merge-batch at once (the kernel
+ * then releases the fd flock). `--status` shows the live wait.
  */
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 
 const WAIT_FILE = 'fast-lane-wait.json'
 const WAIT_SCHEMA = 'kovo.merge-train.fast-lane-wait/v1'
@@ -18,42 +28,48 @@ export interface FastLaneWait {
   readonly branches: readonly string[]
   /** Pid of the consumer flock holder the fast lane is waiting on (null = unknown). */
   readonly holderPid: number | null
+  /** The writer's boot-safe identity (null: a marker written before owner identities, judged by the pid probe). */
+  readonly owner: BootIdentity | null
 }
 
 export function fastLaneWaitPath(stateDir: string): string {
   return join(stateDir, WAIT_FILE)
 }
 
-const pidAlive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-/** Publish (or refresh) this process's wait (tmp + rename: a reader never sees a torn marker). */
-export function writeFastLaneWait(stateDir: string, w: Omit<FastLaneWait, 'schema' | 'pid'>): void {
+/**
+ * Publish (or refresh) this process's wait (tmp + rename: a reader never sees a torn marker) and trap SIGINT/SIGTERM
+ * until `clearFastLaneWait` withdraws it.
+ */
+export function writeFastLaneWait(
+  stateDir: string,
+  w: Omit<FastLaneWait, 'schema' | 'pid' | 'owner'>,
+): void {
   const file = fastLaneWaitPath(stateDir)
   mkdirSync(stateDir, { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
-  const rec: FastLaneWait = { schema: WAIT_SCHEMA, pid: process.pid, ...w }
+  const rec: FastLaneWait = {
+    schema: WAIT_SCHEMA,
+    pid: process.pid,
+    ...w,
+    owner: bootIdentity(process.pid),
+  }
+  armSignalCleanup(stateDir)
   writeFileSync(tmp, `${JSON.stringify(rec)}\n`)
   renameSync(tmp, file)
 }
 
-/** The live wait marker, or null (absent, foreign schema, or its pid is gone). */
+/** The live wait marker, or null (absent, foreign schema, or its owner is gone / of another boot / a reused pid). */
 export function readFastLaneWait(
   stateDir: string,
-  alive: (pid: number) => boolean = pidAlive,
+  alive: (pid: number, owner: BootIdentity | null) => boolean = ownerAlive,
 ): FastLaneWait | null {
   const file = fastLaneWaitPath(stateDir)
   const text = readIfPresent(file)
   if (text === null) return null
-  const rec = JSON.parse(text) as FastLaneWait | null
-  if (rec?.schema !== WAIT_SCHEMA || !Number.isInteger(rec.pid)) return null
-  return alive(rec.pid) ? rec : null
+  const raw = JSON.parse(text) as (Omit<FastLaneWait, 'owner'> & { owner?: unknown }) | null
+  if (raw?.schema !== WAIT_SCHEMA || !Number.isInteger(raw.pid)) return null
+  const rec: FastLaneWait = { ...raw, owner: parseBootIdentity(raw.owner) }
+  return alive(rec.pid, rec.owner) ? rec : null
 }
 
 /**
@@ -75,8 +91,13 @@ function readIfPresent(file: string): string | null {
   }
 }
 
-/** Remove the marker iff this process owns it (never another fast lane's wait). */
+/**
+ * Remove the marker iff this process owns it (never another fast lane's wait), and restore the default SIGINT/SIGTERM
+ * action: the trap must not outlive the wait, or a signal to a fast lane busy in synchronous merge-batch work would
+ * only queue until the event loop turns (an operator stop lost, the consumer flock held until SIGKILL).
+ */
 export function clearFastLaneWait(stateDir: string): void {
+  disarmSignalCleanup()
   const rec = readFastLaneWait(stateDir, () => true)
   if (rec?.pid !== process.pid) return
   try {
@@ -84,6 +105,34 @@ export function clearFastLaneWait(stateDir: string): void {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
+}
+
+const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const
+type TrappedSignal = keyof typeof SIGNAL_EXIT_CODES
+
+/** The live trap (null: default signal actions). One per process: the fast lane publishes one wait. */
+let armed: ((sig: TrappedSignal) => void) | null = null
+
+/**
+ * Trap SIGINT/SIGTERM while the marker is on disk: a signal would otherwise skip `waitForFlock`'s
+ * `finally { endWait() }` and leave the marker behind. The handler removes it and exits 128 + signo.
+ */
+function armSignalCleanup(stateDir: string): void {
+  if (armed) return
+  const onSignal = (sig: TrappedSignal): void => {
+    clearFastLaneWait(stateDir)
+    process.exit(SIGNAL_EXIT_CODES[sig])
+  }
+  armed = onSignal
+  process.on('SIGINT', onSignal)
+  process.on('SIGTERM', onSignal)
+}
+
+function disarmSignalCleanup(): void {
+  if (!armed) return
+  process.off('SIGINT', armed)
+  process.off('SIGTERM', armed)
+  armed = null
 }
 
 /** `--status` line for a live wait (null when no fast lane waits). */

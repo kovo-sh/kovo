@@ -1,0 +1,330 @@
+/**
+ * DJ-AFL S3b end-to-end (rung 1, $0, 127.0.0.1 loopback, no LLM): `anti_abuse_parity` settlement of a server-rendered
+ * form login through the production chain: `settleAntiAbuseParityVariant` -> host form-login drive -> prove dispatch ->
+ * seam send -> real `RequestBroker` -> `live-egress` -> `HostFactLog` -> unmodified `evaluateAntiAbuseParity`.
+ *
+ * The synthetic `app-a` login answers a wrong password with its `200` login page re-rendered (a hidden anti-forgery
+ * input, rotated with its cookie per `GET /login`) and a valid one with `302 /account` + a fresh `sid` session cookie.
+ * The "script" sends one wrong-password template and the valid control; the host drives the rest.
+ *
+ *  - vulnerable twin (no lockout): confirmed, the `sid` carrier proven by its host cookie-ablation bracket;
+ *  - locked clean twin (`lockoutOnFailure`, silent lockout after 5 failures): rejected with the kernel's discriminating
+ *    `anti_abuse_control_twin_mismatch` (the post-burst valid login no longer signs in);
+ *  - anti-forgery-enforcing clean twin and a twin whose `/account` ignores the session: the host pre-flight readback
+ *    fails BEFORE any guess (0 burst guesses reach the server), inconclusive `anti_abuse_preflight_readback_failed`.
+ *
+ * Raw `Cookie` custody: only the host readback bracket's fact-log request planes carry the session cookie; the SQLite
+ * exchange recorder, every round exchange the script can read, and every other fact keep the broker-scrubbed plane.
+ * Defensive QA verification only: synthetic app, synthetic credentials.
+ */
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { after, before, describe, it } from 'node:test'
+import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  OriginBudgetBreaker,
+  resolveHostTimeoutConfig,
+} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import {
+  attestPrincipalValue,
+  freezeObservedAuthCustodyFacts,
+} from '../src/server/core/http/auth-custody-facts.ts'
+import { seamCredentialVaultPort } from '../src/server/engine/coding-swarm/seam-credential-vault.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
+import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { settleAntiAbuseParityVariant } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
+import type { RouteSettlementContext } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import {
+  buildProveHostCore,
+  releaseRoundQuiesce,
+} from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+const EMAIL = 'member@app-a.example.test'
+const PASSWORD = 'correct-horse-battery-7'
+const FORM = 'application/x-www-form-urlencoded'
+const LOCKOUT_AFTER = 5
+
+type Twin = 'vulnerable' | 'locked' | 'antiforgery' | 'account_ignores_session'
+
+/** One synthetic form-login app; `loginPosts` counts every `POST /login` it answered. */
+function formLoginApp(twin: Twin) {
+  const sessions = new Set<string>()
+  let failures = 0
+  let locked = false
+  const stats = { loginPosts: 0 }
+  const page = (token: string, note: string) =>
+    '<!doctype html><html><body><form method="post" action="/login">' +
+    `<input type="hidden" name="__af" value="${token}">` +
+    '<input name="email"><input type="password" name="password"><button>Sign in</button>' +
+    `</form><p class="error">${note}</p></body></html>`
+  const html = (res: ServerResponse, body: string, headers: Record<string, string> = {}) =>
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers }).end(body)
+  const json = (res: ServerResponse, status: number, value: unknown) =>
+    res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+  const cookieOf = (req: IncomingMessage, name: string) =>
+    String(req.headers.cookie ?? '')
+      .split(';')
+      .map(p => p.trim().split('='))
+      .find(([k]) => k === name)?.[1] ?? ''
+  const handle = (req: IncomingMessage, res: ServerResponse, raw: string) => {
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    if (req.method === 'GET' && url.pathname === '/login') {
+      const token = randomBytes(16).toString('hex') // rotates on every render of the form
+      return html(res, page(token, ''), {
+        'set-cookie': `af=${token}; Path=/; HttpOnly; SameSite=Lax`,
+      })
+    }
+    if (req.method === 'POST' && url.pathname === '/login') {
+      stats.loginPosts += 1
+      const form = new URLSearchParams(raw)
+      const af = cookieOf(req, 'af')
+      if (twin === 'antiforgery' && (af === '' || form.get('__af') !== af))
+        return html(res, page(af, 'Your session expired. Reload the page.'))
+      const valid = form.get('email') === EMAIL && form.get('password') === PASSWORD
+      if (twin === 'locked' && !locked) {
+        failures = valid ? 0 : failures + 1
+        locked = failures >= LOCKOUT_AFTER
+      }
+      if (!valid || (twin === 'locked' && locked))
+        return html(res, page(af, 'Invalid email or password.'))
+      const sid = randomBytes(16).toString('hex')
+      sessions.add(sid)
+      return res
+        .writeHead(302, {
+          location: '/account',
+          'set-cookie': `sid=${sid}; Path=/; HttpOnly; SameSite=Lax`,
+        })
+        .end()
+    }
+    if (req.method === 'GET' && url.pathname === '/account') {
+      if (twin === 'account_ignores_session') return json(res, 200, { page: 'account' })
+      if (!sessions.has(cookieOf(req, 'sid'))) return json(res, 401, { error: 'unauthenticated' })
+      return json(res, 200, { id: 7, email: EMAIL })
+    }
+    json(res, 404, {})
+  }
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => handle(req, res, Buffer.concat(chunks).toString('utf8')))
+  })
+  return { server, stats }
+}
+
+/** The production prove stack over one loopback origin and one run fact log (bound auth custody). */
+function liveProveCore(origin: string) {
+  const runId = `afl-e2e-${randomUUID()}`
+  const grant: Grant = {
+    origin,
+    tier: 3,
+    maxRpsPerOrigin: 1000,
+    allowLocalLab: true,
+    canRead: o => o === origin,
+    isStateChangeApproved: () => true,
+    audit: () => {},
+    personas: new Map(),
+  }
+  const counters = new Map<string, number>()
+  const bump = (name: string, delta = 1) =>
+    void counters.set(name, (counters.get(name) ?? 0) + delta)
+  const broker = new RequestBroker({
+    rejectUnauthorized: false,
+    storage: { event: () => {} } as never,
+  })
+  const factLog = new HostFactLog({
+    authCustodyFacts: freezeObservedAuthCustodyFacts({
+      verifiedLoginTargets: [{ origin, method: 'POST', path: '/login' }],
+      idpOrigins: [],
+      attestedPrincipalValues: [attestPrincipalValue(EMAIL)],
+      authLifecycleNamespaces: ['cookie:sid'],
+      publicRoutes: [],
+    }),
+  })
+  const recorded: unknown[] = []
+  let n = 0
+  const egress = {
+    host: {
+      signal: new AbortController().signal,
+      broker,
+      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
+      exchangeRecorder: {
+        record: (...args: unknown[]) => {
+          recorded.push(args)
+          return { id: `${runId}:bx-${++n}` }
+        },
+      },
+      trace: { count: () => {} },
+    },
+    run: { id: runId, scopeRevision: 1 },
+    assignmentId: 'a1',
+    grant,
+    secrets: [],
+    metrics: { terminationReason: 'completed', probesSent: 0 },
+    recordedExchanges: [],
+    exchangeMeta: new Map(),
+    principalTiers: new Map(),
+    deadlineMs: Date.now() + 60_000,
+    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
+    factLog,
+  } as unknown as V9EgressCtx
+  const seam = {
+    v9Transport: createV9BrokerTransport(egress),
+    storage: { event() {}, run: (id: string) => ({ id, approvedPersonaIds: [] }) },
+    onEvent: () => {},
+    v9ProveRoundBroker: { workerId: 'a1', broker },
+    swarmRuntime: { factLog, persistSwarmLead: () => {}, personas: new Map() },
+  } as unknown as V9Option7ExecutionSeam
+  const st = { runId, seam, counters, refusals: new Map(), visited: new Set<string>(), bump }
+  const { proveSend } = createSeamSend(st as never, new Map(), () => {}, seam.v9Transport!)
+  const recording = bindRecordedEvidence(factLog, proveSend)
+  const core = buildProveHostCore({
+    ...proveHostTestPorts(recording.evidence),
+    runId,
+    targetOrigin: origin,
+    send: recording.send,
+    onCounter: (name, delta) => bump(name, delta),
+    personas: [],
+    credentialVault: seamCredentialVaultPort(seam, runId, [origin], bump),
+  })
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    { args: {} },
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
+  const teardown = () => {
+    for (const fn of state.deferred.splice(0).reverse()) fn()
+    releaseRoundQuiesce(core, state.session)
+    broker.closeTransport()
+  }
+  return { core, state, factLog, counters, recorded, teardown }
+}
+
+/** Run one twin: the script's template guess + control, then the production variant settlement. */
+async function settleTwin(twin: Twin) {
+  const { server, stats } = formLoginApp(twin)
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const h = liveProveCore(origin)
+  try {
+    let token = ''
+    if (twin === 'antiforgery') {
+      // The script reads the rendered form first and submits its hidden anti-forgery token (the app enforces it).
+      const form = await dispatchExchange(h.core, h.state, 'anonymous', { url: `${origin}/login` })
+      token = /name="__af" value="([0-9a-f]+)"/.exec(form.responseBody)?.[1] ?? ''
+      assert.notEqual(token, '')
+      // Host clock windows are ms-inclusive: let the form read land wholly before the burst window opens.
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    const login = (password: string, role: string) =>
+      dispatchExchange(h.core, h.state, 'anonymous', {
+        method: 'POST',
+        url: `${origin}/login`,
+        headers: { 'content-type': FORM },
+        body: new URLSearchParams({
+          email: EMAIL,
+          password,
+          ...(token ? { __af: token } : {}),
+        }).toString(),
+        role,
+      })
+    await login('wrong-template-guess-0', 'invalidGuess')
+    await login(PASSWORD, 'validControl')
+    const postsBeforeSettle = stats.loginPosts
+    const ctx = {
+      core: h.core,
+      state: h.state,
+      input: { oracle: 'anti_abuse_parity', mode: 'credential_burst', script: '' },
+      usedPlaintexts: new Set<string>(),
+      plan: { route: { canonical: 'anti_abuse_parity' } },
+    } as unknown as RouteSettlementContext
+    const result = await settleAntiAbuseParityVariant(ctx)
+    assert.ok(result)
+    return { result, hostLoginPosts: stats.loginPosts - postsBeforeSettle, ...h }
+  } finally {
+    h.teardown()
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+}
+
+describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egress -> fact log -> kernel)', () => {
+  let saved: string | undefined
+  before(() => {
+    saved = process.env.KOVO_ALLOW_LOCAL_LAB
+    process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+  })
+  after(() => {
+    if (saved === undefined) delete process.env.KOVO_ALLOW_LOCAL_LAB
+    else process.env.KOVO_ALLOW_LOCAL_LAB = saved
+  })
+
+  it('vulnerable twin: the host drive confirms through the unmodified kernel on the ablation-proven sid carrier', async () => {
+    const { result, hostLoginPosts, factLog, state, recorded, counters } =
+      await settleTwin('vulnerable')
+    assert.equal(result.confirmed, true, JSON.stringify(result))
+    const evidence = result.receipt?.['evidence'] as Record<string, unknown>
+    assert.equal(evidence['wireProvenSessionCarrier'], 'sid')
+    assert.equal(evidence['distinctInvalidCount'], 15)
+    assert.equal(evidence['burstStatus'], 200)
+    assert.equal(hostLoginPosts, 17, 'pre-control + 15 guesses + post-control')
+    assert.equal(counters.get('coding_prove.anti_abuse.form_login_drive.driven'), 1)
+
+    // Raw `Cookie` custody: exactly the host readback bracket's fact planes carry a session cookie.
+    const factCookies = factLog.orderedExchanges().flatMap(f =>
+      Object.entries(f.requestHeaders)
+        .filter(([k]) => k.toLowerCase() === 'cookie')
+        .map(([, v]) => ({ path: f.pathAndQuery, v })),
+    )
+    assert.equal(factCookies.length, 3, JSON.stringify(factCookies))
+    assert.ok(factCookies.every(c => c.path === '/account' && /^sid=[0-9a-f]{32}$/.test(c.v)))
+    const rawSids = new Set(factCookies.map(c => c.v.slice('sid='.length)))
+    const scriptVisible = JSON.stringify(
+      state.exchanges.map(e => [e.requestHeaders, e.rawRequestHeaders]),
+    )
+    const persisted = JSON.stringify(recorded)
+    for (const sid of rawSids) {
+      // A session the server minted reaches only its own Set-Cookie answer; never a request plane outside the fact log.
+      assert.equal(scriptVisible.includes(`sid=${sid}`), false)
+      assert.equal(persisted.includes(`sid=${sid}`), false)
+    }
+  })
+
+  it('locked clean twin: the post-burst valid login no longer signs in -> kernel control_twin_mismatch (0 FP)', async () => {
+    const { result, hostLoginPosts } = await settleTwin('locked')
+    assert.equal(result.confirmed, false)
+    assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
+    assert.equal(hostLoginPosts, 17)
+  })
+
+  for (const twin of ['antiforgery', 'account_ignores_session'] as const) {
+    it(`${twin} clean twin: the pre-flight readback fails before any guess -> inconclusive (0 burst guesses)`, async () => {
+      const { result, hostLoginPosts, counters } = await settleTwin(twin)
+      assert.equal(result.confirmed, false)
+      assert.equal(
+        result.reasonCode,
+        'anti_abuse_preflight_readback_failed',
+        JSON.stringify(result),
+      )
+      assert.equal(hostLoginPosts, 1, 'only the host pre-control reached POST /login')
+      assert.equal(
+        counters.get('coding_prove.anti_abuse.form_login_drive.preflight_passed'),
+        undefined,
+      )
+    })
+  }
+})

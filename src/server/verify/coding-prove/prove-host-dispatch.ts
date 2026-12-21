@@ -5,7 +5,10 @@
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
 import { setTimeout as delay } from 'node:timers/promises'
-import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime-http.ts'
+import type {
+  RuntimeHostCookieCustody,
+  RuntimeHttpResponse,
+} from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -215,6 +218,8 @@ export interface PreparedExchange {
   readonly sessionKey: string
   /** The hop's settlement tag at send time: a host arm's own tag, or `probe` on a claimed `kovo.diff` probe hop. */
   readonly hopRole: string | undefined
+  /** DJ-AFL S3b: the host readback bracket's raw `Cookie` custody / frozen-fork swap (`none`: every other hop). */
+  readonly hostCookieCustody: { readonly kind: 'none' } | RuntimeHostCookieCustody
 }
 
 /**
@@ -390,6 +395,7 @@ async function prepareHop(
     plant: hopPlantOf(state.canaries, urlHandles, usedHandles),
     sessionKey: state.personaSessionOf(persona),
     hopRole: role,
+    hostCookieCustody: { kind: 'none' },
   }
 }
 
@@ -461,6 +467,9 @@ async function sendAdmittedExchange(
           roundMints: state.canaries.map(c => c.plaintext),
           // A round-0 explore rides shared recon custody: its local-lab state changes must stay non-destructive.
           hopCustody: state.explore ? 'shared_explore' : 'isolated_prove',
+          ...(p.hostCookieCustody.kind === 'none'
+            ? {}
+            : { hostCookieCustody: p.hostCookieCustody }),
         },
         p.signal,
         // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.

@@ -87,6 +87,10 @@ import {
 } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
 import { roundSessionBrokerHandle } from '../broker-session-isolation.ts'
+import {
+  factRequestHeadersWithRawCookie,
+  hostCookieCustodyBrokerFields,
+} from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { PersonaObjectLedger } from './persona-object-ledger.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
@@ -105,7 +109,11 @@ import type { OriginDispatch } from '../verify/coding-prove/prove-origin-dispatc
 import { sendRecordedWsConversation, wsHostHooksOf } from '../verify/coding-prove/prove-ws-fact.ts'
 import type { WsHostHooks } from '../verify/coding-prove/prove-ws-fact.ts'
 import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
-import type { HopCustody, RuntimeRoundCaller } from '../core/ports/kovo-scan-runtime.ts'
+import type {
+  HopCustody,
+  RuntimeHostCookieCustody,
+  RuntimeRoundCaller,
+} from '../core/ports/kovo-scan-runtime.ts'
 import { workerAssignmentIdOf } from './coding-swarm/seam-worker-identity.ts'
 
 export { sessionExpiredOf } from './live-egress-witness-fields.ts'
@@ -118,6 +126,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly disableAutoReauth?: boolean
   /** Prove-host rate-limit probe hop: the broker returns a 429 as-is and never waits out its Retry-After. */
   readonly rawRateLimitProbe?: true
+  /** DJ-AFL S3b prove-host readback bracket: raw `Cookie` fact custody (+ a frozen-fork cookie stand-in). */
+  readonly hostCookieCustody?: RuntimeHostCookieCustody
   /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
   readonly hostCustody?: ProveExchangeStamper
   /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
@@ -350,6 +360,7 @@ export function toBrokerRequest(
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       ...(req.hopCustody !== undefined ? { hopCustody: req.hopCustody } : {}),
+      ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
       runId: e.run.id,
       // A held lease's hops present its worker (the barrier rejects a token under another worker) and its token.
       ...(req.quiesce
@@ -605,10 +616,10 @@ function recordV9Exchange(
     pathAndQuery: sent.pathAndQuery,
     status: res.status,
     // C10V13-P0-1: the actor's declared routing headers as the broker's scrubbed outbound headers carried them.
-    requestHeaders: factRequestHeadersWithDeclaredRouting(
-      callerHeaders,
-      plane.headers,
-      plane.routingHeaders,
+    requestHeaders: factRequestHeadersWithRawCookie(
+      factRequestHeadersWithDeclaredRouting(callerHeaders, plane.headers, plane.routingHeaders),
+      raw?.requestCookie,
+      req.hostCookieCustody !== undefined,
     ),
     rawRequestBody: sentBody ?? null,
     ...(binaryUploadCanariesCarried ? { binaryUploadCanariesCarried } : {}),
@@ -722,7 +733,7 @@ function recordV9Exchange(
         durationMs: res.durationMs,
         stateMutated: isCrudMutationMethod(res.method) && res.status >= 200 && res.status < 300,
       },
-      raw ? { ...raw, secrets: exact } : null,
+      raw ? { ...withoutRequestCookie(raw), secrets: exact } : null,
     ),
   )
 }
@@ -772,3 +783,9 @@ export const createV9BrokerTransport =
       slot.dispatch?.settle()
     }
   }
+
+/** The response-only raw capture a script view seals (the host's raw `Cookie` rides the fact log alone). */
+function withoutRequestCookie(raw: RawResponseCapture): RawResponseCapture {
+  const { requestCookie: _hostOnly, ...response } = raw
+  return response
+}
