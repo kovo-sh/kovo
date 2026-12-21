@@ -189,7 +189,10 @@ describe('tool surface and run facts name kovo-graph', () => {
     const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')
     assert.ok(bash)
     const d = bash.function.description
-    assert.match(d, /kovo-graph overview\|symbols\|callers\|callees\|subclasses\|decorated \[--without\]/)
+    assert.match(
+      d,
+      /kovo-graph overview\|symbols\|callers\|callees\|subclasses\|decorated \[--without\]/,
+    )
     assert.match(d.replace(/\n/g, ' '), /kovo-run \/ kovo-board \/ kovo-graph are relay shims/)
   })
 
@@ -205,7 +208,11 @@ describe('tool surface and run facts name kovo-graph', () => {
       const wb = buildWorkerSystemPrompt(runtime(true), 'http://127.0.0.1:9', kind)
       const bb = buildWorkerSystemPrompt(runtime(false), 'http://127.0.0.1:9', kind)
       const [head, facts = ''] = wb.split('Run facts:')
-      assert.equal(head, bb.split('Run facts:')[0], `${kind}: static head unchanged by the twin line`)
+      assert.equal(
+        head,
+        bb.split('Run facts:')[0],
+        `${kind}: static head unchanged by the twin line`,
+      )
       assert.ok(
         facts.includes(
           'query kovo-graph (subclasses / decorated --without / callers / symbols) or rg /repos for its unscoped twins',
