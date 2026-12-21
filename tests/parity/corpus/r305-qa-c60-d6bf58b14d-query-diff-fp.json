@@ -5,8 +5,7 @@
   "description": "QA-C60-D6BF58B14D (rejecting FP, R3-05): a clean server running a parameterized order-sensitive phrase search over stored tags `A B C` / `A D E` (baseline `q=A`, true arms the stored phrases, false arms their permutations `A C B` / `A E D`) passed same_request_repeats (pairwise-distinct operands) and operand_token_asymmetry (one token / character / operator-pattern multiset per round) and confirmed query_differential: symmetry never stops an order-sensitive match. query_differential now requires one host-minted round canary per pair whose words are the only words changing order between the arms, carried by every separating arg, absent from the baseline (operand_not_host_fresh). qdiffPins: no canaries, model-supplied canaries, host canaries the static arms do not carry (all operand_not_host_fresh), host-minted arms on the clean phrase search (true_not_baseline_equivalent) and the confirming vulnerable twin; run by tests/kernel-query-diff-order-sensitive-search-fp.test.ts.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/query-differential.ts",
-      "src/server/verify/coding-prove/prove-query-diff-settlement.ts"
+      "src/server/kernel/oracles/query-differential.ts"
     ],
     "classes": [
       "sqli_boolean",
