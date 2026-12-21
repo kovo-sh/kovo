@@ -251,7 +251,15 @@ export function scopeRebaseCapability(
   twin: Extract<CrossTenantPeerTwin, { readonly kind: 'scope_rebase' }>,
 ): boolean {
   const target = rebasedSpelling(probe.fact.pathAndQuery, twin.own)
-  if (target === probe.fact.pathAndQuery || self.fact.pathAndQuery !== target) return false
+  // The twin binds the probe's operation and origin through the evidence layer beside its rebased target.
+  const line =
+    bindEvidence([
+      operationRequirement(self.fact, probe.fact),
+      { dimension: 'origin', claim: self.fact.origin, citation: probe.fact.origin },
+    ]).bound &&
+    target !== probe.fact.pathAndQuery &&
+    self.fact.pathAndQuery === target
+  if (!line) return false
   if (!wholeBody(p, probe, 'request') || !wholeBody(p, self, 'request')) return false
   const [probeRaw, selfRaw] = [rawBody(p, probe, 'request'), rawBody(p, self, 'request')]
   const tokens = presented(p, self)

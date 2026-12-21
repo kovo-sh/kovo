@@ -281,7 +281,8 @@ export function candidateDischarges(
     const who = thirdTenant(ctrl, owner, actor)
     if (who === null || !deniedSameOperation(frame, ctrl) || !rankFloor(ctrl, frame.probe)) continue
     // M1: a control off the probe's exact target is judged only as its actor-workspace σ_ctrl rebase (path slots).
-    const exact = ctrl.fact.pathAndQuery === frame.probe.fact.pathAndQuery
+    const exact =
+      sameOperation(ctrl, frame.probe) && ctrl.fact.pathAndQuery === frame.probe.fact.pathAndQuery
     const rebase = exact || slot.kind !== 'target' ? null : scopeRebaseOf(frame, ctrl, actor, who)
     if (!exact && rebase === null) continue
     const found = peerOwnOf(frame, ctrl, who, slot, rebase)

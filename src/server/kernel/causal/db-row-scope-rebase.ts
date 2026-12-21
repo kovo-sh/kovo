@@ -128,13 +128,15 @@ export function scopeRebaseOf(
   if (named(r.from) || named(r.to) || slotCount(a, r.from) !== 1 || slotCount(b, r.to) !== 1)
     return null
   const scope = scopeClass(f, r.from, actor)
-  if (scope === null || scope !== scopeClass(f, r.to, who) || !sameOperation(ctrl, probe))
-    return null
+  if (scope === null || scope !== scopeClass(f, r.to, who)) return null
   const [qb, cb] = [bodyText(p, probe, 'request'), bodyText(p, ctrl, 'request')]
   const rebased = rebasedSpelling(probe.fact.pathAndQuery, [r])
-  return ctrl.fact.pathAndQuery === rebased && qb !== null && cb === rebasedSpelling(qb, [r])
-    ? r
-    : null
+  const bound =
+    sameOperation(ctrl, probe) &&
+    ctrl.fact.pathAndQuery === rebased &&
+    qb !== null &&
+    cb === rebasedSpelling(qb, [r])
+  return bound ? r : null
 }
 
 /**
