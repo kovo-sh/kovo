@@ -5,9 +5,9 @@
  * - Binds `127.0.0.1` only; any other host is refused before a socket opens, and a request whose `Host` header is not
  *   that loopback address is refused (DNS-rebinding guard). Only `GET` / `HEAD` are served: there is no mutation,
  *   login, or cookie route.
- * - `GET /` is a self-contained read-only inspect page (CSP: only its own hash-pinned inline script, same-origin
- *   `fetch`). It turns inspect dev mode on solely through the same-origin `/api/inspect/capabilities` probe — the
- *   route normal `kovo serve` does not have.
+ * - Every other `GET` route (`/`, `/runs/<runId>`, `/_serverFn` reads, `build/client` assets) is the built read-only
+ *   React UI (`inspect-ui-host.ts`) on this same origin. Its inspect dev mode turns on solely through the same-origin
+ *   `/api/inspect/capabilities` probe (`devMode: true`) — the route normal `kovo serve` does not have.
  * - Every query is the read-only `SessionQuery` core (`src/server/session-query/`); `/api/inspect/workspace` reads a
  *   `readOnly` Store via `initializeInspect` (no lock, migrations, recovery, or Execution).
  * - Every answer is `{ result, overlay }` (`inspect-overlay.ts`): `result` is the untouched query result, `overlay` the
@@ -18,7 +18,6 @@
  * - `timeline` / `why` take filters as query parameters (`?kind=&after=&limit=`, `?oracle=&op=&limit=`), validated
  *   here once for CLI and server; any other route refuses query parameters.
  */
-import { createHash } from 'node:crypto'
 import { readdirSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -38,6 +37,7 @@ import {
   type InspectEnvelope,
   type InspectOverlay,
 } from './inspect-overlay.ts'
+import { mountInspectUi, type InspectUiHost, type InspectUiStatus } from './inspect-ui-host.ts'
 
 /** The only address `kovo inspect serve` binds. */
 export const INSPECT_LOOPBACK_HOST = '127.0.0.1'
@@ -285,15 +285,18 @@ interface InspectServeOptions {
   readonly port: number
   readonly overlay: InspectOverlay
   readonly scratch: ScratchScope
+  /** `vite build` output dir holding `client/` + `server/server.js` (`DEFAULT_INSPECT_UI_BUILD_DIR`). */
+  readonly uiBuildDir: string
 }
 
 interface InspectServer {
   readonly url: string
+  readonly ui: InspectUiStatus
   readonly close: () => Promise<void>
 }
 
 const ROUTES = [
-  'GET /',
+  'GET / (read-only React UI: /runs/:runId, /_serverFn reads, build/client assets)',
   'GET /api/inspect/capabilities',
   'GET /api/inspect/workspace',
   'GET /api/inspect/runs',
@@ -307,95 +310,16 @@ const ROUTES = [
   'GET /api/inspect/sessions/:sessionId/tool-calls/:toolCallId',
 ] as const
 
-/**
- * The read-only inspect page's only script. Dev mode turns on only from the same-origin capabilities contract; every
- * value reaches the DOM through `textContent` (never HTML), and the page issues GETs only.
- */
-const INSPECT_PAGE_SCRIPT = `
-const el = id => document.getElementById(id)
-async function show(path) {
-  try {
-    const res = await fetch(path, { headers: { accept: 'application/json' } })
-    el('out').textContent = 'GET ' + path + ' -> ' + res.status + '\\n' + JSON.stringify(await res.json(), null, 2)
-  } catch (error) {
-    el('out').textContent = 'GET ' + path + ' failed: ' + String(error)
-  }
-}
-async function probe() {
-  let res
-  try {
-    res = await fetch('/api/inspect/capabilities', { headers: { accept: 'application/json' } })
-  } catch (error) {
-    return { on: false, detail: 'probe failed: ' + String(error) }
-  }
-  if (!res.ok) return { on: false, detail: '/api/inspect/capabilities returned ' + res.status }
-  let caps
-  try {
-    caps = await res.json()
-  } catch (error) {
-    return { on: false, detail: 'capabilities are not JSON: ' + String(error) }
-  }
-  const on = caps !== null && caps.enabled === true && caps.mode === 'inspect-serve' && caps.readOnly === true
-  return on ? { on, caps } : { on, detail: 'not a kovo inspect serve capabilities contract' }
-}
-const boot = (async () => {
-  const mode = await probe()
-  document.documentElement.dataset.inspectDevMode = mode.on ? 'on' : 'off'
-  el('mode').textContent = mode.on ? 'Inspect · read-only · ' + mode.caps.host : 'Inspect dev mode is off: ' + mode.detail
-  if (!mode.on) return
-  for (const route of mode.caps.routes) {
-    const item = document.createElement('li')
-    item.textContent = route
-    el('routes').append(item)
-  }
-  el('query').addEventListener('submit', event => {
-    event.preventDefault()
-    void show(el('path').value)
-  })
-  await show('/api/inspect/workspace')
-})()
-`
-const INSPECT_PAGE_SCRIPT_HASH = createHash('sha256').update(INSPECT_PAGE_SCRIPT).digest('base64')
-const INSPECT_PAGE_HTML = `<!doctype html>
-<html lang="en" data-inspect-dev-mode="pending">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kovo inspect (read-only)</title></head>
-<body>
-<header><strong>kovo inspect</strong> <span id="mode">probing /api/inspect/capabilities</span></header>
-<form id="query"><input id="path" name="path" size="80" value="/api/inspect/workspace"> <button>GET</button></form>
-<ul id="routes"></ul>
-<pre id="out"></pre>
-<script>${INSPECT_PAGE_SCRIPT}</script>
-</body>
-</html>
-`
-const INSPECT_PAGE_CSP = [
-  "default-src 'none'",
-  `script-src 'sha256-${INSPECT_PAGE_SCRIPT_HASH}'`,
-  "connect-src 'self'",
-  "base-uri 'none'",
-  "form-action 'none'",
-  "frame-ancestors 'none'",
-].join('; ')
-
-function send(
-  res: ServerResponse,
-  status: number,
-  type: string,
-  text: string,
-  headers: Readonly<Record<string, string>> = {},
-): void {
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body)
   res.writeHead(status, {
-    'content-type': type,
+    'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
     'content-length': Buffer.byteLength(text),
-    ...headers,
   })
   res.end(text)
 }
-const sendJson = (res: ServerResponse, status: number, body: unknown): void =>
-  send(res, status, 'application/json; charset=utf-8', JSON.stringify(body))
 
 /** The capabilities `overlay` member: file path + annotation keys. */
 function overlayInfo(overlay: InspectOverlay) {
@@ -408,32 +332,36 @@ function overlayInfo(overlay: InspectOverlay) {
 export async function startInspectServer(options: InspectServeOptions): Promise<InspectServer> {
   assertInspectLoopbackHost(options.host)
   const runtime = initializeInspect(options.dataDir)
+  let ui: InspectUiHost
+  try {
+    ui = await mountInspectUi({ buildDir: options.uiBuildDir, dataDir: options.dataDir, runtime })
+  } catch (error) {
+    await runtime.dispose()
+    throw error
+  }
   const sq = createSessionQuery(options.dataDir)
   let allowedHosts: ReadonlySet<string> = new Set()
   const capabilities = {
-    enabled: true,
+    devMode: true,
     mode: 'inspect-serve',
     readOnly: true,
     host: INSPECT_LOOPBACK_HOST,
+    ui: ui.status,
     overlay: overlayInfo(options.overlay),
     scratch: options.scratch,
     routes: ROUTES,
   }
 
-  const handle = (req: IncomingMessage, res: ServerResponse): void => {
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!allowedHosts.has(req.headers.host ?? ''))
       return sendJson(res, 421, { error: 'misdirected_request' })
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.setHeader('allow', 'GET, HEAD')
       return sendJson(res, 405, { error: 'method_not_allowed', readOnly: true })
     }
-    const { pathname } = new URL(req.url ?? '/', `http://${INSPECT_LOOPBACK_HOST}`)
-    if (pathname === '/') {
-      return send(res, 200, 'text/html; charset=utf-8', INSPECT_PAGE_HTML, {
-        'content-security-policy': INSPECT_PAGE_CSP,
-        'referrer-policy': 'no-referrer',
-      })
-    }
+    const url = new URL(req.url ?? '/', `http://${req.headers.host}`)
+    const { pathname } = url
+    if (!pathname.startsWith(INSPECT_API_PREFIX)) return ui.serve(req, res, url)
     if (pathname === `${INSPECT_API_PREFIX}capabilities`) return sendJson(res, 200, capabilities)
     if (pathname === `${INSPECT_API_PREFIX}workspace`)
       return sendJson(res, 200, envelopeOf(runtime.store.workspaceSummary(), options.overlay))
@@ -449,14 +377,11 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
   }
 
   const server = createServer((req, res) => {
-    try {
-      handle(req, res)
-    } catch (error) {
-      sendJson(res, 500, {
-        error: 'inspect_failed',
-        message: error instanceof Error ? error.message : String(error),
-      })
-    }
+    handle(req, res).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!res.headersSent) return sendJson(res, 500, { error: 'inspect_failed', message })
+      res.destroy(error instanceof Error ? error : new Error(message))
+    })
   })
   try {
     await new Promise<void>((resolveListen, rejectListen) => {
@@ -467,6 +392,7 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
       })
     })
   } catch (error) {
+    ui.close()
     await runtime.dispose()
     throw error
   }
@@ -474,11 +400,13 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
   allowedHosts = new Set([`${INSPECT_LOOPBACK_HOST}:${port}`, `localhost:${port}`])
   return {
     url: `http://${INSPECT_LOOPBACK_HOST}:${port}`,
+    ui: ui.status,
     close: async () => {
       await new Promise<void>(resolveClose => {
         server.close(() => resolveClose())
         server.closeAllConnections()
       })
+      ui.close()
       await runtime.dispose()
     },
   }
