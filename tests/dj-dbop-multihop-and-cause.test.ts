@@ -23,7 +23,10 @@ import {
   type DbConnection,
   type DbPlantExecutor,
 } from '../src/server/runtime/lab/db-plant.ts'
-import { captureDbRowSnapshot, locateDbCanaries } from '../src/server/runtime/lab/db-row-snapshot.ts'
+import {
+  captureDbRowSnapshot,
+  locateDbCanaries,
+} from '../src/server/runtime/lab/db-row-snapshot.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { classifyRowWithFrontier } from '../src/server/runtime/lab/lab-db-row-frontier.ts'
 import {
@@ -164,7 +167,9 @@ describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', 
 
   it('two walked-owned rows with no FK dominance refuse as multiple_owned_rows', async () => {
     const c = marker()
-    const file = seedDb(`INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}'), (7, 10, 'x ${c}');`)
+    const file = seedDb(
+      `INSERT INTO reviews (id, article_id, title) VALUES (5, 10, '${c}'), (7, 10, 'x ${c}');`,
+    )
     assert.deepEqual(await locate([file], c), ambiguous('multiple_owned_rows'))
   })
 
@@ -177,7 +182,9 @@ describe('E2: typed AmbiguousCause on locateDbCanaries (strictly fail-closed)', 
 
   it('one row holding the canary in two cells refuses as multiple_cells', async () => {
     const c = marker()
-    const file = seedDb(`INSERT INTO reviews (id, article_id, title, body) VALUES (5, 10, '${c}', 'see ${c}');`)
+    const file = seedDb(
+      `INSERT INTO reviews (id, article_id, title, body) VALUES (5, 10, '${c}', 'see ${c}');`,
+    )
     assert.deepEqual(await locate([file], c), ambiguous('multiple_cells'))
   })
 
@@ -203,13 +210,19 @@ describe('requestVerdict / standingOf: exhaustive cause coverage', () => {
 
   it('settles every multi-row set to its typed cause', async () => {
     assert.equal(await causeOf(pick([hit('1', 'owned')], ['u'])), 'unkeyed_companion')
-    assert.equal(await causeOf(pick([hit('1', 'owned'), hit('2', 'no_owner_fk')])), 'owned_plus_no_fk_copy')
+    assert.equal(
+      await causeOf(pick([hit('1', 'owned'), hit('2', 'no_owner_fk')])),
+      'owned_plus_no_fk_copy',
+    )
     assert.equal(await causeOf(pick([hit('1', 'owned'), hit('2', 'unowned')])), 'unowned_copy')
     assert.equal(
       await causeOf(pick([hit('1', 'owned'), hit('2', 'no_owner_fk'), hit('3', 'unowned')])),
       'unowned_copy',
     )
-    assert.equal(await causeOf(pick([hit('1', 'no_owner_fk'), hit('2', 'no_owner_fk')])), 'unowned_copy')
+    assert.equal(
+      await causeOf(pick([hit('1', 'no_owner_fk'), hit('2', 'no_owner_fk')])),
+      'unowned_copy',
+    )
     assert.equal(await causeOf(pick([hit('1', 'owned'), hit('2', 'owned')])), 'multiple_owned_rows')
     assert.equal(await causeOf(pick([hit('1', 'unowned')])), 'hit')
   })
@@ -218,9 +231,19 @@ describe('requestVerdict / standingOf: exhaustive cause coverage', () => {
     let asked = 0
     const readback = async (owned: readonly Hit<HitStanding>[]) => (asked++, owned[1] ?? null)
     const narrowing = { kind: 'owner_readback', readback } as const
-    const owned = await requestVerdict([hit('1', 'owned'), hit('2', 'owned')], [], v => v, narrowing)
+    const owned = await requestVerdict(
+      [hit('1', 'owned'), hit('2', 'owned')],
+      [],
+      v => v,
+      narrowing,
+    )
     assert.equal(owned.kind === 'hit' ? owned.hit.ref.pk : owned.kind, '2')
-    const copy = await requestVerdict([hit('1', 'owned'), hit('2', 'no_owner_fk')], [], v => v, narrowing)
+    const copy = await requestVerdict(
+      [hit('1', 'owned'), hit('2', 'no_owner_fk')],
+      [],
+      v => v,
+      narrowing,
+    )
     assert.equal(copy.kind === 'ambiguous' ? copy.cause : copy.kind, 'owned_plus_no_fk_copy')
     assert.equal(asked, 1)
   })

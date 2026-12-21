@@ -638,7 +638,10 @@ export type AnchoredCustody =
   | { readonly kind: 'owned'; readonly proof: LiveOwnershipProof }
   | { readonly kind: 'unowned'; readonly owner: Exclude<RowOwnerCustody, { kind: 'owned' }> }
 
-const U6_UNOWNED: AnchoredCustody = { kind: 'unowned', owner: { kind: 'owner_fk_unproven', reason: 'U6' } }
+const U6_UNOWNED: AnchoredCustody = {
+  kind: 'unowned',
+  owner: { kind: 'owner_fk_unproven', reason: 'U6' },
+}
 
 /**
  * The live custody of the present row `ref` with `cells` for the owner whose live `anchors` are given (`undefined`: no
@@ -671,7 +674,10 @@ export async function anchoredCustodyOf(
         case 'owner_identity_unresolved':
           return { kind: 'unowned', owner: { kind: 'owner_identity_unresolved' } }
         case 'owner_fk_unproven':
-          return { kind: 'unowned', owner: { kind: 'owner_fk_unproven', reason: owned.unprovenReason } }
+          return {
+            kind: 'unowned',
+            owner: { kind: 'owner_fk_unproven', reason: owned.unprovenReason },
+          }
         default:
           return { kind: 'unowned', owner: { kind: 'owner_fk_foreign' } }
       }
@@ -721,7 +727,8 @@ export async function liveCustodyOf(
   const ref = { table: target.table, pk: target.pk }
   const c = await anchoredCustodyOf(plant, res.graph, ref, anchors, cells, signal)
   if (c.kind === 'unowned') return c
-  if (claimed === null) return { kind: 'unowned', owner: { kind: 'owner_fk_unproven', reason: 'U6' } }
+  if (claimed === null)
+    return { kind: 'unowned', owner: { kind: 'owner_fk_unproven', reason: 'U6' } }
   const owner = { kind: 'owned', principal: claimed.principal, tenant: claimed.tenant } as const
   return { kind: 'owned', owner, proof: c.proof }
 }

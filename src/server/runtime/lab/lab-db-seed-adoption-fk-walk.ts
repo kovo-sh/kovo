@@ -319,7 +319,7 @@ function continuations(
 /** The entered chain ending at `key`, first hop first (cycle-safe: each row is entered once, from an earlier row). */
 function lineageTo(s: WalkState, key: string): DbRowRef[] {
   const chain: DbRowRef[] = []
-  for (let at: string | null = key; at !== null; ) {
+  for (let at: string | null = key; at !== null;) {
     const v = s.visited.get(at)
     if (v === undefined) break
     chain.push(v.ref)
@@ -329,7 +329,10 @@ function lineageTo(s: WalkState, key: string): DbRowRef[] {
 }
 
 /** The owned outcome through the first anchor `pick` admits (BFS order: the shortest walked chain). */
-function ownedBy(s: WalkState, pick: (a: WalkState['anchors'][number]) => boolean): OwnershipWalkOutcome {
+function ownedBy(
+  s: WalkState,
+  pick: (a: WalkState['anchors'][number]) => boolean,
+): OwnershipWalkOutcome {
   const anchor = s.anchors.find(pick)
   if (anchor === undefined) throw new Error('seed adoption: owned walk recorded no anchor')
   return { kind: 'owned', lineage: lineageTo(s, anchor.key) }

@@ -9,9 +9,7 @@
  * The frontier reads one inbound hop around the row and its ancestors (a 2-hop share through another container is not
  * observed here: the kernel's own share checks stay the guard). Never reads a table or column name.
  */
-import {
-  DB_ROW_SNAPSHOT_MAX_ROWS,
-} from '../../core/budgets/run-safety-budgets-lab.ts'
+import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../../core/budgets/run-safety-budgets-lab.ts'
 import type { DbRowObservation, RowOwnerCustody } from '../../host-db-snapshot-log.ts'
 import type { DbPlant, DbRowRef, DbRowSelect, DbSchemaGraph } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'

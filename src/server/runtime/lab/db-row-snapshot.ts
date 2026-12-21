@@ -505,8 +505,8 @@ async function hitsIn(
     const standing: HitStanding =
       !contested || resolution === null
         ? 'unowned'
-        : await anchoredCustodyOf(plant, resolution.graph, r.ref, anchors, r.cells, signal).then(c =>
-            c.kind === 'owned' ? 'owned' : standingOf(c.owner),
+        : await anchoredCustodyOf(plant, resolution.graph, r.ref, anchors, r.cells, signal).then(
+            c => (c.kind === 'owned' ? 'owned' : standingOf(c.owner)),
           )
     hits.push({ ref: r.ref, edges: r.edges, verdict: { standing, cellsHolding } })
   }
