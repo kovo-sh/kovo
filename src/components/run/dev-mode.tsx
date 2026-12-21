@@ -50,8 +50,10 @@ async function probeInspectDevMode(): Promise<InspectDevMode> {
     const res = await fetch('/api/inspect/capabilities', {
       headers: { accept: 'application/json' },
     })
+    // Always drain the body: an unread response keeps the fetch in flight, so the page never reaches network idle.
+    const text = await res.text()
     if (!res.ok) return { kind: 'off', detail: `/api/inspect/capabilities returned ${res.status}` }
-    return modeOf(await res.json())
+    return modeOf(JSON.parse(text))
   } catch (error) {
     return { kind: 'off', detail: error instanceof Error ? error.message : String(error) }
   }
