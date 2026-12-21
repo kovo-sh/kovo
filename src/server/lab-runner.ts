@@ -62,7 +62,8 @@ import { resolveLabConfigBootSource } from './runtime/lab/lab-boot-plan.ts'
 import { resolveLabServiceUser } from './runtime/lab/lab-service-launch.ts'
 import type { LabPrimaryData, LabPrimaryVolumePort } from './runtime/lab/lab-runner-base.ts'
 import { applyUnifiedDiffToDirectory, safeResolveUnderRoot, stageSanitizedRepo } from './runtime/lab/lab-runner-repo-sandbox.ts'
-import { createLabNetworkOnSubnetSlot } from './runtime/lab/lab-proxy-container-args.ts'
+import { createLabNetworkOnSubnetSlot, labServiceNetworkAliases } from './runtime/lab/lab-proxy-container-args.ts'
+import { LabRunWireSensors } from './runtime/lab/lab-run-wire-sensors.ts'
 import { bindLabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import type { LabProxyEgressSink } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime/lab/lab-persona-provisioner.ts'
@@ -334,6 +335,8 @@ export class LabRunner extends LabRunnerBase {
   /** Per-run lab external services + resolver maps; closed on stop and stopAll. */
   private readonly extServices = new LabRunExtServices()
 
+  /** Per-run `kovo-net-sinkhole` + `kovo-db-tap` host streams; closed on stop, stopAll, and a failed boot. */
+  private readonly wireSensors = new LabRunWireSensors((runId, names) => reapLabLaunchContainers(this.supervisor, undefined, runId, names))
   /** Per-run attested egress sinks (proxy-dir `egress.sock`); closed on stop, stopAll, and a failed boot. */
   private readonly egressSinks = new Map<string, LabProxyEgressSink>()
 
@@ -360,6 +363,7 @@ export class LabRunner extends LabRunnerBase {
     } finally {
       try {
         await closeRunEgressSink(this.egressSinks, runId)
+        await this.wireSensors.release(runId)
         this.launchProfiles.delete(runId)
         forgetLabProvisioning(runId)
       } finally {
@@ -378,6 +382,7 @@ export class LabRunner extends LabRunnerBase {
     } finally {
       try {
         await Promise.all([...this.egressSinks.keys()].map(runId => closeRunEgressSink(this.egressSinks, runId)))
+        await this.wireSensors.releaseAll()
         for (const runId of runIds) {
           this.launchProfiles.delete(runId)
           forgetLabProvisioning(runId)
@@ -414,6 +419,7 @@ export class LabRunner extends LabRunnerBase {
     const volumes: string[] = []
     // Everything after the image build sits under one cleanup: a refusal after it never strands the built image.
     let named = false
+    const sensorContainers: string[] = []
     try {
       const containerUser = await resolveLabServiceUser({ docker: this.docker, env: this.env, service, imageName, signal, storage, runId })
       const dbKind = detectLabDatabaseKind({ image: resolved.declaredImage, env: mergedEnv })
@@ -475,6 +481,7 @@ export class LabRunner extends LabRunnerBase {
 
       imageName = assertSafeLabImageReference(imageName, `lab service "${service.name}"`)
 
+      const wire = this.wireSensors.launchPlanFor(runId, { kind: dbKind, isPrimary })
       const runArgs = buildLabContainerRunArgs({
         containerName,
         networkName,
@@ -494,6 +501,8 @@ export class LabRunner extends LabRunnerBase {
         writableTmpfs: overlay?.tmpfsArgs ?? [],
         networkAliases: service.networkAliases,
         extraLabels: this.supervisor.ownerExtraLabels(),
+        resolver: wire.resolver,
+        networkIdentity: wire.networkIdentity,
         ...(entrypointArg ? { entrypoint: entrypointArg } : {}),
       })
 
@@ -512,11 +521,16 @@ export class LabRunner extends LabRunnerBase {
       if (!/^[a-f0-9]{12,64}$/.test(containerId)) {
         throw new Error(`Failed to resolve container id for lab container ${containerName}.`)
       }
+      if (wire.tap.kind === 'tapped') await this.wireSensors.startTap(this.docker, {
+        runId, plan: wire.tap, service: service.name, aliases: labServiceNetworkAliases(service.name, service.networkAliases),
+        port: internalPort, upstreamContainer: containerName, ownerLabels: this.supervisor.ownerExtraLabels(), signal,
+        onContainerNamed: name => { writeAheadLabContainer(this.supervisor, runId, name); sensorContainers.push(name) },
+      })
       return { containerName, containerId, containerIp: rawIp, imageName, builtImage, volumes }
     } catch (err) {
       // A boot failure after `docker run` folds the container State in BEFORE the container is reaped.
       const failure = named && !signal?.aborted ? await withLabContainerExitDiagnostics(this.docker, containerName, err) : err
-      if (named) await reapLabLaunchContainers(this.supervisor, storage, runId, [containerName])
+      if (named) await reapLabLaunchContainers(this.supervisor, storage, runId, [containerName, ...sensorContainers])
       await this.supervisor.cleanupDockerArtifacts({ runId, volumes, images: builtImage ? [imageName] : [] })
       throw failure
     }
@@ -602,6 +616,18 @@ export class LabRunner extends LabRunnerBase {
       })
       networkCreated = true
       labRunEvent(params.storage, params.runId, 'lab.network.subnet_allocated', `Lab bridge on ${subnetSlot.subnet}`, { ...subnetSlot })
+      const rawProxyImage = this.env[LAB_PROXY_IMAGE_ENV]
+      const proxyImage = assertSafeLabImageReference(
+        rawProxyImage !== undefined && rawProxyImage !== '' ? rawProxyImage : LAB_PROXY_IMAGE_DEFAULT,
+        'lab proxy',
+      )
+      // The sinkhole claims its pinned bridge address before any service container, which then names it with `--dns`.
+      await this.wireSensors.arm(this.docker, {
+        runId: params.runId, networkName, subnet: subnetSlot.subnet, sensorDir: proxyDir, image: proxyImage, user: containerUser,
+        ownerLabels: this.supervisor.ownerExtraLabels(), signal: params.signal,
+        onContainerNamed: name => writeAheadLabContainer(this.supervisor, params.runId, name),
+        emit: (kind, message, detail) => labRunEvent(params.storage, params.runId, kind, message, detail),
+      })
 
       for (const sidecar of sidecarServices) {
         const launched = await this.launchServiceContainer({
@@ -649,11 +675,6 @@ export class LabRunner extends LabRunnerBase {
       if (primaryLaunched.builtImage) builtImages.push(primaryLaunched.imageName)
 
       writeLabProxyTarget(proxyDir, primaryLaunched.containerName, internalPort)
-      const rawProxyImage = this.env[LAB_PROXY_IMAGE_ENV]
-      const proxyImage = assertSafeLabImageReference(
-        rawProxyImage !== undefined && rawProxyImage !== '' ? rawProxyImage : LAB_PROXY_IMAGE_DEFAULT,
-        'lab proxy',
-      )
       writeAheadLabContainer(this.supervisor, params.runId, proxyContainerName)
       proxyStarted = true // named ahead: a failed `docker run` may still have created it
       await this.docker(buildLabProxyRunArgs({
@@ -749,6 +770,7 @@ export class LabRunner extends LabRunnerBase {
       if (!stackStarted) throw err
       if (forwarder) await closeForwarderBounded(forwarder)
       await closeRunEgressSink(this.egressSinks, params.runId)
+      await this.wireSensors.release(params.runId)
       const reaped = [...(proxyStarted ? [proxyContainerName] : []), ...containerNames]
       await reapLabLaunchContainers(this.supervisor, params.storage, params.runId, reaped)
       await this.supervisor.sweepOrphanContainersForRun(params.runId)

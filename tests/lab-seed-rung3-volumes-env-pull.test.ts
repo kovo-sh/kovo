@@ -147,6 +147,8 @@ describe('stack-private compose named volumes', () => {
       user: '10001:10001',
       readOnly: true,
       writableTmpfs: [],
+      resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
+      networkIdentity: { kind: 'service_aliases' },
     })
     assertSandboxRuleArgv(runArgs, 'lab')
     for (const flag of ['--read-only', 'ALL', 'no-new-privileges'])
