@@ -24,7 +24,32 @@ const ambientKey = (req: AddressRequest): string | null =>
         .join('\n\n')
     : null
 
-/** A later 2xx on the control's own principal, credential fingerprint and exact browser-ambient plane. */
+/**
+ * A credential-free exchange was served 2xx on `g`'s exact request line (origin, method, target, body, and no decoded
+ * operation contradiction): the route answers without any credential, so its 2xx never shows `g`'s credential was
+ * honoured. Veto polarity: any anonymous 2xx counts, in any order and with any other header.
+ */
+const servedCredentialFree = (
+  view: BindingView,
+  ledger: readonly BindingExchange[],
+  g: BindingExchange,
+): boolean =>
+  ledger.some(
+    d =>
+      d.principal === null &&
+      d.origin === g.origin &&
+      d.request.method === g.request.method &&
+      !operationContradicted(d, g) &&
+      d.request.target === g.request.target &&
+      d.request.body === g.request.body &&
+      isSuccess(statusOf(view, d)),
+  )
+
+/**
+ * A later 2xx on the control's own principal, credential fingerprint, origin and exact browser-ambient plane, on a
+ * route never served 2xx credential-free: a public route (`/health`) answers an expired credential 2xx too, so its 2xx
+ * never shows the session outlived the denial (an expired-session 403 never stands in for an authorization denial).
+ */
 export function aliveAfter(
   view: BindingView,
   ledger: readonly BindingExchange[],
@@ -37,9 +62,11 @@ export function aliveAfter(
       g !== c &&
       g.principal === c.principal &&
       g.credentialFingerprint === c.credentialFingerprint &&
+      g.origin === c.origin &&
       ambientKey(g.request) === ambient &&
       surelyBefore(view, c, g) &&
-      isSuccess(statusOf(view, g)),
+      isSuccess(statusOf(view, g)) &&
+      !servedCredentialFree(view, ledger, g),
   )
 }
 
