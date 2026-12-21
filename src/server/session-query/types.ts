@@ -126,6 +126,22 @@ export interface RunSummary {
   readonly counts: RunCounts
 }
 
+/** One `runs` row of a data dir (`kovo inspect runs`, `GET /api/inspect/runs`), listed newest first. */
+export interface RunListing {
+  readonly runId: string
+  readonly status: string
+  readonly phase: string
+  readonly goal: string
+  readonly createdAt: number
+}
+
+/** Operator timeline filter, applied in SQL; `null` = no constraint. `afterId` is exclusive (`events.id > afterId`). */
+export interface TimelineFilter {
+  readonly kind: string | null
+  readonly afterId: number | null
+  readonly limit: number | null
+}
+
 export interface TimelineEvent {
   readonly id: number
   readonly kind: string
@@ -174,9 +190,13 @@ export interface ExchangeDiff {
 // Scratch sidecars + cross-artifact joins
 // ------------------------------------------------------------------------------------------------
 
-/** Worker scratch directory a join reads sidecars from, or none (DB-only query). */
+/**
+ * Worker scratch roots a join reads sidecars from (each root holds its own `exchanges/` + `browser/`), or none (DB-only
+ * query). Every round / visit a join returns names the `scratchRoot` it was read from, so `r1` of two workspaces never
+ * collide.
+ */
 export type ScratchScope =
-  | { readonly kind: 'scratch'; readonly dir: string }
+  | { readonly kind: 'scratch'; readonly roots: readonly string[] }
   | { readonly kind: 'db_only' }
 
 /**
@@ -202,6 +222,7 @@ export interface VisitMetaSidecar {
 export type RoundLink =
   | {
       readonly kind: 'linked'
+      readonly scratchRoot: string
       readonly round: number
       readonly toolCallId: string
       readonly exchangeIds: readonly string[]
@@ -209,16 +230,19 @@ export type RoundLink =
   | {
       /** The round was relayed from inside a compound command: no provider tool call id reached the host. */
       readonly kind: 'relayed'
+      readonly scratchRoot: string
       readonly round: number
       readonly exchangeIds: readonly string[]
     }
   | {
       readonly kind: 'call_sidecar_absent'
+      readonly scratchRoot: string
       readonly round: number
       readonly exchangeIds: readonly string[]
     }
   | {
       readonly kind: 'call_sidecar_invalid'
+      readonly scratchRoot: string
       readonly round: number
       readonly exchangeIds: readonly string[]
       readonly reason: string
@@ -228,13 +252,20 @@ export type RoundLink =
 export type VisitLink =
   | {
       readonly kind: 'linked'
+      readonly scratchRoot: string
       readonly visitId: string
       readonly frames: number
       readonly exchangeIds: readonly string[]
     }
-  | { readonly kind: 'meta_sidecar_absent'; readonly visitId: string; readonly frames: number }
+  | {
+      readonly kind: 'meta_sidecar_absent'
+      readonly scratchRoot: string
+      readonly visitId: string
+      readonly frames: number
+    }
   | {
       readonly kind: 'meta_sidecar_invalid'
+      readonly scratchRoot: string
       readonly visitId: string
       readonly frames: number
       readonly reason: string
@@ -275,8 +306,21 @@ export interface ToolCallJoin {
 // Counterfactual `why` (same semantics as `scripts/kovo-why.ts` native KIS mode)
 // ------------------------------------------------------------------------------------------------
 
+/**
+ * Operator `why` filter, applied in SQL over `kernel_input_snapshots.oracle` / `op_id` BEFORE any snapshot is decoded or
+ * counterfactually evaluated; `null` = no constraint. `limit` keeps the first `n` matching rows in attempt order.
+ */
+export interface WhyFilter {
+  readonly oracle: string | null
+  readonly opSubstring: string | null
+  readonly limit: number | null
+}
+
 export interface WhyResult {
   readonly runId: string
+  readonly filter: WhyFilter
+  /** Rows matching `oracle` / `opSubstring` before `limit` (truncation telemetry: `> snapshots + invalid` = clipped). */
+  readonly matchedRows: number
   readonly snapshots: number
   /** Rows `readKernelInputSnapshot` refused (malformed / unknown codec / exchange integrity). */
   readonly invalidSnapshots: number

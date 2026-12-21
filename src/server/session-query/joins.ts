@@ -41,6 +41,7 @@ import type {
   ToolCallJoin,
   VisitLink,
   VisitMetaSidecar,
+  WhyFilter,
   WhyResult,
 } from './types.ts'
 
@@ -100,9 +101,9 @@ function parseVisitMeta(
   return { visitId, exchangeIds: v.exchangeIds }
 }
 
-/** Every explore round of one worker scratch dir, in round order. */
-function readRounds(scratchDir: string): { rounds: RoundLink[]; malformedArchiveMetas: number } {
-  const dir = join(scratchDir, EXCHANGES_SUBDIR)
+/** Every explore round of one worker scratch root, in round order, keyed by that root. */
+function readRounds(scratchRoot: string): { rounds: RoundLink[]; malformedArchiveMetas: number } {
+  const dir = join(scratchRoot, EXCHANGES_SUBDIR)
   const archives = new Map<number, Array<{ index: number; exchangeId: string }>>()
   let malformedArchiveMetas = 0
   for (const name of listScratchDir(dir)) {
@@ -120,36 +121,36 @@ function readRounds(scratchDir: string): { rounds: RoundLink[]; malformedArchive
     .sort(([a], [b]) => a - b)
     .map(([round, list]): RoundLink => {
       const exchangeIds = list.sort((a, b) => a.index - b.index).map(e => e.exchangeId)
+      const at = { scratchRoot, round, exchangeIds }
       const call = readSidecar(join(dir, `r${round}.call.json`))
-      if (call.kind === 'absent') return { kind: 'call_sidecar_absent', round, exchangeIds }
+      if (call.kind === 'absent') return { kind: 'call_sidecar_absent', ...at }
       if (call.kind === 'malformed')
-        return { kind: 'call_sidecar_invalid', round, exchangeIds, reason: 'malformed JSON' }
+        return { kind: 'call_sidecar_invalid', ...at, reason: 'malformed JSON' }
       const parsed = parseCallSidecar(call)
-      if (typeof parsed === 'string')
-        return { kind: 'call_sidecar_invalid', round, exchangeIds, reason: parsed }
+      if (typeof parsed === 'string') return { kind: 'call_sidecar_invalid', ...at, reason: parsed }
       return parsed.toolCallId === null
-        ? { kind: 'relayed', round, exchangeIds }
-        : { kind: 'linked', round, toolCallId: parsed.toolCallId, exchangeIds }
+        ? { kind: 'relayed', ...at }
+        : { kind: 'linked', scratchRoot, round, toolCallId: parsed.toolCallId, exchangeIds }
     })
   return { rounds, malformedArchiveMetas }
 }
 
-/** Every browser visit of one worker scratch dir, in visit-id order. */
-function readVisits(scratchDir: string): VisitLink[] {
-  const dir = join(scratchDir, BROWSER_SUBDIR)
+/** Every browser visit of one worker scratch root, in visit-id order, keyed by that root. */
+function readVisits(scratchRoot: string): VisitLink[] {
+  const dir = join(scratchRoot, BROWSER_SUBDIR)
   return listScratchDir(dir)
     .filter(name => name.endsWith(VISIT_FILE_SUFFIX))
     .map((name): VisitLink => {
       const visitId = name.slice(0, -VISIT_FILE_SUFFIX.length)
-      const frames = jsonlFrameCount(join(dir, name))
+      const at = { scratchRoot, visitId, frames: jsonlFrameCount(join(dir, name)) }
       const meta = readSidecar(join(dir, `${visitId}.meta.json`))
-      if (meta.kind === 'absent') return { kind: 'meta_sidecar_absent', visitId, frames }
+      if (meta.kind === 'absent') return { kind: 'meta_sidecar_absent', ...at }
       if (meta.kind === 'malformed')
-        return { kind: 'meta_sidecar_invalid', visitId, frames, reason: 'malformed JSON' }
+        return { kind: 'meta_sidecar_invalid', ...at, reason: 'malformed JSON' }
       const parsed = parseVisitMeta(meta, visitId)
       return typeof parsed === 'string'
-        ? { kind: 'meta_sidecar_invalid', visitId, frames, reason: parsed }
-        : { kind: 'linked', visitId, frames, exchangeIds: parsed.exchangeIds }
+        ? { kind: 'meta_sidecar_invalid', ...at, reason: parsed }
+        : { kind: 'linked', ...at, exchangeIds: parsed.exchangeIds }
     })
 }
 
@@ -158,8 +159,12 @@ export function readScratchJoins(scope: ScratchScope): ScratchJoins {
     case 'db_only':
       return { rounds: [], visits: [], malformedArchiveMetas: 0 }
     case 'scratch': {
-      const { rounds, malformedArchiveMetas } = readRounds(scope.dir)
-      return { rounds, visits: readVisits(scope.dir), malformedArchiveMetas }
+      const perRoot = scope.roots.map(root => ({ ...readRounds(root), visits: readVisits(root) }))
+      return {
+        rounds: perRoot.flatMap(r => r.rounds),
+        visits: perRoot.flatMap(r => r.visits),
+        malformedArchiveMetas: perRoot.reduce((n, r) => n + r.malformedArchiveMetas, 0),
+      }
     }
   }
 }
@@ -203,9 +208,12 @@ export function joinToolCall(
   }
 }
 
-/** Counterfactual `why` for one run: `scripts/kovo-why.ts` native KIS semantics over the same analyzer calls. */
-export function whyForRun(db: DatabaseSync, runId: string): WhyResult {
-  const { snapshots, invalid } = readKisSnapshots(db, runId)
+/**
+ * Counterfactual `why` for one run: `scripts/kovo-why.ts` native KIS semantics over the same analyzer calls, run only
+ * on the snapshots `filter` selects (the filter is applied in SQL, before any decode or counterfactual evaluation).
+ */
+export function whyForRun(db: DatabaseSync, runId: string, filter: WhyFilter): WhyResult {
+  const { snapshots, invalid, matchedRows } = readKisSnapshots(db, runId, filter)
   let analysis: CounterfactualStats | undefined
   const unlocks = analyzeCounterfactuals(snapshots, stats => {
     analysis = stats
@@ -213,6 +221,8 @@ export function whyForRun(db: DatabaseSync, runId: string): WhyResult {
   if (analysis === undefined) throw new Error('analyzeCounterfactuals reported no stats')
   return {
     runId,
+    filter,
+    matchedRows,
     snapshots: snapshots.length,
     invalidSnapshots: invalid,
     analysis,

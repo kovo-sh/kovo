@@ -12,11 +12,14 @@
  *   `readOnly` Store via `initializeInspect` (no lock, migrations, recovery, or Execution).
  * - Every answer is `{ result, overlay }` (`inspect-overlay.ts`): `result` is the untouched query result, `overlay` the
  *   validated `--overlay` annotation (or `{ kind: 'none' }`).
- * - Scratch sidecars (explore rounds, browser visits) join from `--scratch <dir>`, else from `<data-dir>/scratch` when
- *   that directory exists, else the query is DB-only.
+ * - Scratch sidecars (explore rounds, browser visits) join from every scratch root found under `--scratch <dir>`, else
+ *   under `<data-dir>/scratch` (`resolveInspectScratch`: the dir itself, `<run>`, `<run>/scratch`, and
+ *   `<run>/<ws>/scratch`), else the query is DB-only. Each round / visit names the root it came from.
+ * - `timeline` / `why` take filters as query parameters (`?kind=&after=&limit=`, `?oracle=&op=&limit=`), validated
+ *   here once for CLI and server; any other route refuses query parameters.
  */
 import { createHash } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
@@ -26,6 +29,8 @@ import {
   createSessionQuery,
   type ScratchScope,
   type SessionQuery,
+  type TimelineFilter,
+  type WhyFilter,
 } from '../../src/server/session-query/index.ts'
 import {
   envelopeOf,
@@ -39,6 +44,10 @@ export const INSPECT_LOOPBACK_HOST = '127.0.0.1'
 const INSPECT_API_PREFIX = '/api/inspect/'
 /** Worker scratch dir auto-discovered under the data dir when `--scratch` is not given. */
 const DATA_DIR_SCRATCH = 'scratch'
+/** A worker workspace keeps its private scratch at `<ws>/scratch` (`prepareStickyScratchDir`). */
+const WORKSPACE_SCRATCH = 'scratch'
+/** A directory is a scratch root when it holds one of the sidecar subdirectories the joins read. */
+const SIDECAR_SUBDIRS = ['exchanges', 'browser'] as const
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -52,18 +61,47 @@ function isDirectory(path: string): boolean {
   }
 }
 
+/** Child directories of `dir` (sorted; symlinks are not followed). */
+function childDirs(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter(e => e.isDirectory())
+    .map(e => join(dir, e.name))
+    .sort()
+}
+
 /**
- * The scratch scope every inspect query joins sidecars from: `--scratch <dir>` (must be a directory), else
- * `<dataDir>/scratch` when present, else DB-only.
+ * Every scratch root under `base`, in discovery order: `base` itself, each `base/<run>`, `base/<run>/scratch`, and
+ * `base/<run>/<ws>/scratch` (the host run-scratch layout `<data-dir>/scratch/<runId>/ws-*\/scratch`).
+ */
+function scratchRootsUnder(base: string): string[] {
+  const candidates = new Set([base])
+  for (const run of childDirs(base)) {
+    candidates.add(run)
+    candidates.add(join(run, WORKSPACE_SCRATCH))
+    for (const ws of childDirs(run)) candidates.add(join(ws, WORKSPACE_SCRATCH))
+  }
+  return [...candidates].filter(dir => SIDECAR_SUBDIRS.some(sub => isDirectory(join(dir, sub))))
+}
+
+/**
+ * The scratch scope every inspect query joins sidecars from: every root under `--scratch <dir>` (fail closed when it is
+ * not a directory or holds no root), else every root under `<dataDir>/scratch`, else DB-only.
  */
 export function resolveInspectScratch(dataDir: string, explicit: string | undefined): ScratchScope {
   if (explicit !== undefined) {
     const dir = resolve(explicit)
     if (!isDirectory(dir)) throw new InspectUsageError(`--scratch ${dir}: not a directory`)
-    return { kind: 'scratch', dir }
+    const roots = scratchRootsUnder(dir)
+    if (roots.length === 0) {
+      throw new InspectUsageError(
+        `--scratch ${dir}: no ${SIDECAR_SUBDIRS.join('/ or ')}/ sidecar dir in it, <run>, <run>/scratch, or <run>/<ws>/scratch`,
+      )
+    }
+    return { kind: 'scratch', roots }
   }
-  const discovered = join(dataDir, DATA_DIR_SCRATCH)
-  return isDirectory(discovered) ? { kind: 'scratch', dir: discovered } : { kind: 'db_only' }
+  const base = join(dataDir, DATA_DIR_SCRATCH)
+  const roots = isDirectory(base) ? scratchRootsUnder(base) : []
+  return roots.length === 0 ? { kind: 'db_only' } : { kind: 'scratch', roots }
 }
 
 /** Canonical inspect path of a query (the CLI addresses queries by it). */
@@ -89,21 +127,92 @@ type QueryResult =
   | Exclude<InspectAnswer, { kind: 'answer' }>
 const ok = (result: unknown): QueryResult => ({ kind: 'result', result })
 
+/** A query parameter the route does not accept, or a value it cannot take (`400 bad_request`). */
+class InspectQueryParamError extends Error {}
+
+/** Query parameters of one route: each key at most once, and only keys the route accepts. */
+function routeParams(params: URLSearchParams, allowed: readonly string[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const [key, value] of params) {
+    if (!allowed.includes(key)) {
+      const accepts = allowed.length === 0 ? 'none' : allowed.join(', ')
+      throw new InspectQueryParamError(
+        `unexpected query parameter ${JSON.stringify(key)} (accepted: ${accepts})`,
+      )
+    }
+    if (out.has(key))
+      throw new InspectQueryParamError(`query parameter ${JSON.stringify(key)} given twice`)
+    out.set(key, value)
+  }
+  return out
+}
+
+function textParam(values: ReadonlyMap<string, string>, key: string): string | null {
+  const value = values.get(key)
+  if (value === '') throw new InspectQueryParamError(`${key} must be non-empty`)
+  return value ?? null
+}
+
+function intParam(values: ReadonlyMap<string, string>, key: string, min: number): number | null {
+  const value = values.get(key)
+  if (value === undefined) return null
+  const n = Number(value)
+  if (
+    value === '' ||
+    ![...value].every(c => c >= '0' && c <= '9') ||
+    !Number.isSafeInteger(n) ||
+    n < min
+  )
+    throw new InspectQueryParamError(
+      `${key} must be an integer >= ${min}, got ${JSON.stringify(value)}`,
+    )
+  return n
+}
+
+const TIMELINE_PARAMS = ['kind', 'after', 'limit'] as const
+const WHY_PARAMS = ['oracle', 'op', 'limit'] as const
+
+function timelineFilterOf(params: URLSearchParams): TimelineFilter {
+  const v = routeParams(params, TIMELINE_PARAMS)
+  return {
+    kind: textParam(v, 'kind'),
+    afterId: intParam(v, 'after', 0),
+    limit: intParam(v, 'limit', 1),
+  }
+}
+
+function whyFilterOf(params: URLSearchParams): WhyFilter {
+  const v = routeParams(params, WHY_PARAMS)
+  return {
+    oracle: textParam(v, 'oracle'),
+    opSubstring: textParam(v, 'op'),
+    limit: intParam(v, 'limit', 1),
+  }
+}
+
 function querySegments(
   sq: SessionQuery,
   segs: readonly string[],
+  params: URLSearchParams,
   scratch: ScratchScope,
 ): QueryResult {
   const [root, id, leaf, ...rest] = segs
+  if (root === 'runs' && id === undefined) {
+    routeParams(params, [])
+    return ok(sq.runs())
+  }
   if (root === 'runs' && id !== undefined) {
+    if (leaf === 'timeline' && rest.length === 0)
+      return ok(sq.timeline(id, timelineFilterOf(params)))
+    if (leaf === 'why' && rest.length === 0) return ok(sq.why(id, whyFilterOf(params)))
+    routeParams(params, [])
     if (leaf === 'summary' && rest.length === 0) return ok(sq.summary(id))
-    if (leaf === 'timeline' && rest.length === 0) return ok(sq.timeline(id))
-    if (leaf === 'why' && rest.length === 0) return ok(sq.why(id))
     if (leaf === 'exchanges' && rest.length === 1) return ok(sq.exchange(id, rest[0]!, scratch))
     if (leaf === 'diff' && rest.length === 2) return ok(sq.diff(id, rest[0]!, rest[1]!))
     return { kind: 'no_route' }
   }
   if (root === 'sessions' && id !== undefined) {
+    routeParams(params, [])
     const sessionId = parseSessionId(id)
     if (sessionId === null)
       return { kind: 'bad_request', reason: `invalid session id ${JSON.stringify(id)}` }
@@ -124,24 +233,35 @@ function querySegments(
   return { kind: 'no_route' }
 }
 
-/** Resolve one canonical inspect path through `SessionQuery` and wrap it in the overlay envelope. */
+/**
+ * Resolve one canonical inspect path (`/api/inspect/...`, optionally `?query`) through `SessionQuery` and wrap it in the
+ * overlay envelope.
+ */
 export function answerInspectPath(
   sq: SessionQuery,
-  path: string,
+  pathAndQuery: string,
   scratch: ScratchScope,
   overlay: InspectOverlay,
 ): InspectAnswer {
-  if (!path.startsWith(INSPECT_API_PREFIX)) return { kind: 'no_route' }
+  const { pathname, searchParams } = new URL(pathAndQuery, `http://${INSPECT_LOOPBACK_HOST}`)
+  if (!pathname.startsWith(INSPECT_API_PREFIX)) return { kind: 'no_route' }
   let segs: string[]
   try {
-    segs = path
+    segs = pathname
       .slice(INSPECT_API_PREFIX.length)
       .split('/')
       .map(s => decodeURIComponent(s))
   } catch {
     return { kind: 'bad_request', reason: 'malformed percent-encoding in path' }
   }
-  const resolved = querySegments(sq, segs, scratch)
+  let resolved: QueryResult
+  try {
+    resolved = querySegments(sq, segs, searchParams, scratch)
+  } catch (error) {
+    if (error instanceof InspectQueryParamError)
+      return { kind: 'bad_request', reason: error.message }
+    throw error
+  }
   if (resolved.kind !== 'result') return resolved
   return {
     kind: 'answer',
@@ -176,9 +296,10 @@ const ROUTES = [
   'GET /',
   'GET /api/inspect/capabilities',
   'GET /api/inspect/workspace',
+  'GET /api/inspect/runs',
   'GET /api/inspect/runs/:runId/summary',
-  'GET /api/inspect/runs/:runId/timeline',
-  'GET /api/inspect/runs/:runId/why',
+  'GET /api/inspect/runs/:runId/timeline?kind=&after=&limit=',
+  'GET /api/inspect/runs/:runId/why?oracle=&op=&limit=',
   'GET /api/inspect/runs/:runId/exchanges/:exchangeId',
   'GET /api/inspect/runs/:runId/diff/:a/:b',
   'GET /api/inspect/sessions/:sessionId',
@@ -316,7 +437,7 @@ export async function startInspectServer(options: InspectServeOptions): Promise<
     if (pathname === `${INSPECT_API_PREFIX}capabilities`) return sendJson(res, 200, capabilities)
     if (pathname === `${INSPECT_API_PREFIX}workspace`)
       return sendJson(res, 200, envelopeOf(runtime.store.workspaceSummary(), options.overlay))
-    const result = answerInspectPath(sq, pathname, options.scratch, options.overlay)
+    const result = answerInspectPath(sq, req.url ?? '/', options.scratch, options.overlay)
     switch (result.kind) {
       case 'answer':
         return sendJson(res, result.missing ? 404 : 200, result.body)

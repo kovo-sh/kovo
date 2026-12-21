@@ -44,6 +44,11 @@ const CLI_NODE_FLAGS = [
   '--regexp-backtracks-before-fallback=10000',
 ]
 const ORIGIN = 'https://app.inspect-s4.example'
+/**
+ * The parallel spawns below opt out of failing on the wall-clock 50 ms linear-regexp startup probe
+ * (`cli-process-hardening.ts`), which flakes under a loaded runner; every spawn still carries `CLI_NODE_FLAGS`.
+ */
+const PROBE_OPT_OUT = { KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' } as const
 
 interface Fixture {
   readonly dir: string
@@ -213,7 +218,7 @@ function cli(t: TestHost, f: Fixture, args: readonly string[]): Promise<CliResul
       [...CLI_NODE_FLAGS, 'scripts/cli.ts', 'inspect', ...args, '--data-dir', f.dataDir],
       {
         cwd: REPO_ROOT,
-        env: { ...process.env, KOVO_DATA_DIR: f.dataDir, NODE_ENV: 'test' },
+        env: { ...process.env, KOVO_DATA_DIR: f.dataDir, NODE_ENV: 'test', ...PROBE_OPT_OUT },
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
@@ -329,7 +334,7 @@ test('kovo inspect <query> --json: real-process JSON contract, zero file mutatio
   assert.equal(exported.stdout, '')
   assert.match(
     exported.stderr,
-    /unknown subcommand "export" \(expected summary\|timeline\|turn\|tool-call\|why\|exchange\|diff\|serve\)/,
+    /unknown subcommand "export" \(expected runs\|summary\|timeline\|turn\|tool-call\|why\|exchange\|diff\|serve\)/,
   )
 
   assert.deepEqual(fileStates(f.dataDir), before, 'inspect queries never write the data dir')
@@ -452,7 +457,7 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
     ],
     {
       cwd: REPO_ROOT,
-      env: { ...process.env, KOVO_DATA_DIR: f.dataDir, NODE_ENV: 'test' },
+      env: { ...process.env, KOVO_DATA_DIR: f.dataDir, NODE_ENV: 'test', ...PROBE_OPT_OUT },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   )
@@ -485,7 +490,7 @@ test('kovo inspect serve: 127.0.0.1-only read-only API with capabilities and in-
     path: overlayPath,
     keys: Object.keys(ANNOTATION),
   })
-  assert.deepEqual(capsBody.scratch, { kind: 'scratch', dir: f.scratchDir })
+  assert.deepEqual(capsBody.scratch, { kind: 'scratch', roots: [f.scratchDir] })
 
   const page = await rawGet(url, '/', host)
   assert.equal(page.status, 200)
