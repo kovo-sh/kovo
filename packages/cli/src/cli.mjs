@@ -11,6 +11,7 @@ import {
 import { cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
 import { cmdLabBoot, cmdLabDown, cmdSetup, cmdSetupStatus, cmdUninstall, onboardingCommand } from './setup.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
+import { cmdLabVendor } from './lab-vendors.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
 import { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, installSource, nodeRuntimeLabel, versionLabel } from './version.mjs'
 
@@ -140,17 +141,21 @@ Show setup progress and the next command. Pass --url <url> for the stack health 
     subcommands: {
       boot: { options: { json: bool, repo: str, 'compose-file': str, service: str, port: str }, run: cmdLabBoot },
       down: { options: { json: bool, repo: str }, run: cmdLabDown },
+      vendor: { options: { json: bool, repo: str, use: str }, run: cmdLabVendor },
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
   kovo lab down [--json] [--repo <path>]
+  kovo lab vendor <name> --use fake|test|off [--json] [--repo <path>]
 
 boot: validate the selected app's (or the current git repository's) .kovo/lab.compose.yml, refusing
 privileged/host-namespace services, added capabilities, devices, the Docker socket, bind mounts outside
 the repo and ports published beyond 127.0.0.1; then start it in Kovo's sandbox, connect Kovo to it and
 copy the code to Kovo. --service/--port choose the entry when several services publish ports.
 Reports which line to change, or lab health and log tails when a service fails.
-down: stop the lab and remove its containers, network and volumes.`,
+down: stop the lab and remove its containers, network and volumes.
+vendor: record the user's choice for a vendor in .kovo/lab.json vendors: Kovo's fake, the vendor's test mode
+(the user types a test key at a hidden prompt; live keys are refused), or off.`,
   },
   uninstall: {
     options: { json: bool, purge: bool },
@@ -411,7 +416,7 @@ export async function runCli(argv, overrides = {}) {
       }
       const subSpec = spec.subcommands[sub]
       if (!subSpec) throw new CliError(`Unknown subcommand "${command} ${sub}".`, { hint: `Run \`kovo ${command} --help\`.` })
-      const { values, positionals } = parse(subArgs, subSpec.options, command !== 'lab')
+      const { values, positionals } = parse(subArgs, subSpec.options, command !== 'lab' || sub === 'vendor')
       if (values.help) {
         ctx.out(spec.help)
         return 0
@@ -419,7 +424,7 @@ export async function runCli(argv, overrides = {}) {
       if (sub === 'list' && positionals.length) throw new CliError(`Unexpected argument "${positionals[0]}".`)
       const maxPositionals = subSpec.positionals ?? 1
       if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
-      return await subSpec.run(ctx, normalizeFlags(values), command === 'lab' ? overrides.setup : positionals)
+      return await subSpec.run(ctx, normalizeFlags(values), command === 'lab' ? overrides.setup : positionals, positionals)
     }
 
     const { values } = parse(rest, spec.options, false)
@@ -432,7 +437,7 @@ export async function runCli(argv, overrides = {}) {
   } catch (error) {
     if (onboardingJson && error instanceof CliError) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
-      const namesSub = subcommand !== null && (command !== 'lab' || ['boot', 'down'].includes(subcommand))
+      const namesSub = subcommand !== null && (command !== 'lab' || ['boot', 'down', 'vendor'].includes(subcommand))
       const named = namesSub ? `${command} ${subcommand}` : command
       return onboardingCommand(ctx, { json: true }, named, () => {
         throw new CliError(error.message, { exitCode: 8, hint: error.hint })

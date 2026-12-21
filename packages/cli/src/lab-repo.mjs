@@ -35,7 +35,7 @@ function labRepoData(lab) {
   return { labRepo: { source: lab.kind, path: lab.repo } }
 }
 
-const LAB_COMMAND = /^kovo lab (boot|down)(?=\s|$)/
+const LAB_COMMAND = /^kovo lab (boot|down|vendor)(?=\s|$)/
 
 /**
  * The same `kovo lab …` command with `--repo` when the call resolved to a repo other than the setup-selected one, so

@@ -475,18 +475,25 @@ export const labBootFixes = result =>
     ? result.candidates.map(c =>
         remediation(`Test ${c.service} on port ${c.port}`, `${LAB_BOOT} --service ${c.service} --port ${c.port}`),
       )
-    : result.kind === 'failed' && result.fixBy === 'compose_file'
-      ? [remediation('Retry after updating the lab configuration', LAB_BOOT)]
-      : result.kind === 'failed' && result.fixBy === 'sandbox_memory'
-        ? [remediation('Retry after making the lab build lighter or giving the sandbox more memory', LAB_BOOT)]
-        : [remediation('Retry once the Kovo problem in the message is resolved', LAB_BOOT)]
+    : result.kind === 'vendor_choice'
+      ? result.questions.flatMap(q => q.options.map(o => remediation(`If the user picks: ${o.text}`, o.command)))
+      : result.kind === 'failed' && result.fixBy === 'compose_file'
+        ? [remediation('Retry after updating the lab configuration', LAB_BOOT)]
+        : result.kind === 'failed' && result.fixBy === 'sandbox_memory'
+          ? [remediation('Retry after making the lab build lighter or giving the sandbox more memory', LAB_BOOT)]
+          : [remediation('Retry once the Kovo problem in the message is resolved', LAB_BOOT)]
+
+const VENDOR_OR_ENTRY = {
+  needs_human: 'Choose the service and port Kovo should test.',
+  vendor_choice: 'Ask the user how the lab should reach each vendor.',
+}
 
 /** A finished lab job result as a setup step outcome. @param {LabJobResult} result */
 export const labOutcome = (result, data) =>
   result.kind === 'ready'
     ? completed(data)
-    : result.kind === 'needs_human'
-      ? { ...needsHuman(result.reason, 'Choose the service and port Kovo should test.'), data, fixes: labBootFixes(result) }
+    : result.kind === 'needs_human' || result.kind === 'vendor_choice'
+      ? { ...needsHuman(result.reason, VENDOR_OR_ENTRY[result.kind]), data, fixes: labBootFixes(result) }
       : { ...failed(result.kind === 'failed' ? result.hint : result.reason, labBootFixes(result)), data }
 
 /** Envelope data (health, logs) of a finished lab job. @param {LabJobResult} result */
@@ -494,6 +501,8 @@ export function labData(result) {
   switch (result.kind) {
     case 'needs_human':
       return { candidates: result.candidates }
+    case 'vendor_choice':
+      return { vendorQuestions: result.questions }
     case 'error':
       return { health: { healthy: false, services: [] }, logs: [], stage: 'start', fixBy: 'kovo' }
     case 'ready':
@@ -512,6 +521,7 @@ export function labData(result) {
           externalServices: result.externalServices,
           warnings: result.warnings,
           blockedHosts: result.blockedHosts,
+          vendors: result.vendors,
         }
       return {
         health,

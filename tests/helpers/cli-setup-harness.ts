@@ -120,6 +120,7 @@ export function harness(t: TestContext, platform = 'linux') {
         origin: 'http://web:3000',
         projectId: 'project-1',
         services: [{ name: 'web', healthy: true }],
+        vendors: [],
       }
     },
     // Setup ends in the chat: it never opens a browser or spends a one-time sign-in link.

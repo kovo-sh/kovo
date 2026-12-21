@@ -65,6 +65,7 @@ import {
 import { isProjectId, registerLabProject } from './lab-register.mjs'
 import { checkLabSourcesCommittable, labModelSources, prepareLabRepo, scrubLabSecrets } from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
+import { settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
 
@@ -129,12 +130,14 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--wait', '--wait-timeout'
  * @typedef {import('./lab-egress.mjs').BlockedHost} BlockedHost
  * @typedef {import('./lab-egress.mjs').EgressReport} EgressReport
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
- *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning)[], blockedHosts: BlockedHost[] }
+ *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning)[], blockedHosts: BlockedHost[],
+ *     vendors: import('./lab-vendors.mjs').VendorReport[] }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[] }
+ *   | { kind: 'vendor_choice', reason: string, questions: import('./lab-vendors.mjs').VendorQuestion[] }
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string,
  *     blockedHosts: BlockedHost[] }
  * } LabBootResult `blockedHosts`: outside hosts the lab's egress gate refused (`lab-egress.mjs`); a block alone never
- *   fails a boot
+ *   fails a boot. `vendor_choice`: a vendor the lab uses needs the user's fake/test/off choice (`lab-vendors.mjs`)
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
  * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
  *   and recreates the Kovo server (`stack.mjs` `enableLocalLab`)
@@ -353,7 +356,7 @@ export async function labBoot(ctx, input) {
   /** @type {{ reports: EgressReport[], lab: ((args: string[]) => Promise<RunResult>) | null }} */
   const egress = { reports: [], lab: null }
   const result = await bootLab(ctx, input, secrets, egress)
-  if (result.kind === 'needs_human') return result
+  if (result.kind === 'needs_human' || result.kind === 'vendor_choice') return result
   if (egress.lab !== null) egress.reports.push(await runtimeEgressReport(egress.lab))
   const { blockedHosts, warnings } = mergeEgressReports(egress.reports)
   const reported =
@@ -397,6 +400,9 @@ async function bootLab(ctx, input, secrets, egress) {
   const prepared = await prepareLabRepo(repoDir, git)
   if (prepared.kind === 'refused') return failed('validate', 'compose_file', [], redactText(prepared.hint))
   secrets.push(...prepared.secrets)
+  const vendors = await settleLabVendors(repoDir)
+  if (vendors.kind === 'invalid') return failed('validate', 'compose_file', [], vendors.reason)
+  if (vendors.kind === 'ask') return { kind: 'vendor_choice', reason: vendors.reason, questions: vendors.questions }
   const shown = rel.split(sep).join('/')
   const project = labProjectName(repoDir)
   const envFiles = LAB_ENV_FILES.filter(segments => {
@@ -596,7 +602,10 @@ async function bootLab(ctx, input, secrets, egress) {
 
   const services = readyServices(await serviceStates(lab))
   const { warnings } = prepared
-  return { kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [] }
+  return {
+    kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
+    vendors: vendors.vendors,
+  }
 }
 
 /** Healthy/unhealthy per service from `compose ps`. @returns {LabService[]} */
