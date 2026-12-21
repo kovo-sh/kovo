@@ -6,6 +6,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmS
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { extractTarGz } from './extract-tgz.mjs'
 import { resolveHome } from './rpc.mjs'
 
 /** Setup state file (owned by the `kovo setup` step machine); this module only reads `recentApps` from it. */
@@ -150,9 +151,9 @@ async function cloneWithGit(ctx, cloneUrl, dest) {
 
 /**
  * No git (a fresh Windows): download GitHub's default-branch tarball and unpack it with the OS `tar` (bsdtar ships
- * with Windows 10+, macOS and Linux). It unpacks into a private staging dir that is renamed into place only on
+ * with Windows 10+ and macOS), or Kovo's built-in reader on a Linux without tar. It unpacks into a private staging dir that is renamed into place only on
  * success, so a failed download never leaves a half-written app folder.
- * @param {{ cwd: string, runner: Function }} ctx
+ * @param {{ env: Record<string, string | undefined>, cwd: string, runner: Function }} ctx
  * @returns {Promise<FetchSourceResult>}
  */
 async function downloadArchive(ctx, archiveUrl, dest) {
@@ -164,11 +165,9 @@ async function downloadArchive(ctx, archiveUrl, dest) {
     const res = await globalThis.fetch(archiveUrl, { redirect: 'follow' })
     if (!res.ok || !res.body) return { kind: 'failed', reason: `Downloading ${archiveUrl} failed (HTTP ${res.status}).` }
     await pipeline(Readable.fromWeb(res.body), createWriteStream(archive, { mode: 0o600 }))
-    const tar = await ctx.runner('tar', ['-xzf', archive, '-C', staging, '--strip-components=1'], { cwd: ctx.cwd })
-    if (tar.code !== 0) {
-      const detail = String(tar.stderr).trim().split('\n').at(-1) ?? ''
-      return { kind: 'failed', reason: `Unpacking the GitHub archive failed: ${detail}` }
-    }
+    const host = { env: ctx.env, exec: (cmd, args, opts) => ctx.runner(cmd, args, { ...opts, cwd: ctx.cwd }) }
+    const unpacked = await extractTarGz(host, archive, staging, { stripComponents: 1 })
+    if (unpacked.kind === 'failed') return { kind: 'failed', reason: `Unpacking the GitHub archive failed: ${unpacked.reason}` }
     renameSync(staging, dest)
     return { kind: 'fetched' }
   } catch (error) {
