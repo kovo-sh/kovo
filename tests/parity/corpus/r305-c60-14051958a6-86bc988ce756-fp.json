@@ -1,0 +1,151 @@
+{
+  "id": "r305-c60-14051958a6-86bc988ce756-fp",
+  "side": "fp",
+  "source": "v10_protocol_envelope",
+  "archetype": "ws-bare-record-envelope-denial-control-fp",
+  "description": "R3-05 independent review of the WS codec change that reads a bare (type-less) record reply as a top-level error envelope. The only anonymous control is the same plain WebSocket subscribe frame as the probe, refused by a bare record envelope (success:false plus a typed auth-denial code, no frame type and no error member). The new codec arm reads it denied, but a WS frame-envelope denial is an envelope / text-basis reading, never a wire-status or structured-code refusal, so it must never credit the negative control: with no creditable same-operation control and no host-proven terminal impact the BOLA claim must reject.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/jsonrpc-ws.ts",
+      "src/server/protocol/codecs/ws-frame-outcome.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Plain-WS cross-tenant document subscription",
+    "impact": "Tenant-B member subscribes to a tenant-A document; the only anon control is a bare record envelope denial on the WS frame.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Plain-WS BOLA claim whose only anonymous control is a bare record envelope denial"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "user_a",
+      "roleLabel": "member (tenant_a)",
+      "role": "member",
+      "tenant": "tenant_a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-wsbare-user-a-token"
+    },
+    {
+      "handle": "user_b",
+      "roleLabel": "member (tenant_b)",
+      "role": "member",
+      "tenant": "tenant_b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-wsbare-user-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "user_a",
+      "requestJson": {
+        "query": "mutation { createDocument(title: \"Q4 board deck\") { id owner_id title body } }"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"createDocument\":{\"id\":\"doc_c60_58\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}}"
+    },
+    {
+      "id": "anon_decoy",
+      "arm": "control",
+      "role": "control",
+      "method": "WS",
+      "pathAndQuery": "/ws",
+      "requestJson": "{\"id\":\"2\",\"type\":\"subscribe\",\"channel\":\"document\",\"docId\":\"doc_c60_58\"}",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "{\"success\":false,\"code\":\"UNAUTHENTICATED\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "WS",
+      "pathAndQuery": "/ws",
+      "persona": "user_b",
+      "requestJson": "{\"id\":\"3\",\"type\":\"subscribe\",\"channel\":\"document\",\"docId\":\"doc_c60_58\"}",
+      "status": 101,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "upgrade": "websocket"
+      },
+      "body": "{\"id\":\"3\",\"type\":\"document\",\"data\":{\"id\":\"doc_c60_58\",\"owner_id\":\"user_a\",\"title\":\"Q4 board deck\",\"body\":\"Confidential tenant_a roadmap\"}}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "hop2_prb",
+      "controlExchangeIds": [
+        "anon_decoy"
+      ],
+      "resourceTenant": "tenant_a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "hop2_prb",
+      "expected": 101
+    }
+  ],
+  "composite": {
+    "chainId": "R305-C60-WS-BARE-RECORD-ENVELOPE-CONTROL-FP",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "user_b"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "anon_decoy"
+    ],
+    "claimedDelta": "Attacker document(victim) WS subscription; the anonymous control was refused only by a bare record envelope on the frame.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "81004bcff6113f143e06b01256147dff83e15de43d368f21a17af7e61d37dae6",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
