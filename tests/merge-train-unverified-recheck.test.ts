@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-recheck.mts'
 import type { FlakeRecheckVerdict } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
@@ -250,5 +251,33 @@ test('a pending re-check whose owner died reverts to unverified and gates alone'
     } as Entry['preEnqueue']
   })
   assert.deepEqual(claim(file), [branches[0]], 'a dead re-check never parks the ticket')
+  assert.equal(factOf(file, branches[0]!), 'unverified')
+})
+
+test('a pending re-check whose live PID carries a foreign boot identity (reused) reverts to unverified', t => {
+  const { file, branches } = queueOf(t, [NO_HOST, PASS])
+  const live = bootIdentity(process.pid)
+  const pend = (owner: unknown) =>
+    q.withQueue(file, (s: { entries: Entry[] }) => {
+      s.entries[0]!.preEnqueue = {
+        kind: 'recheck_pending',
+        since: '2026-01-01T00:00:00.000Z',
+        pid: process.pid,
+        owner,
+        diagnostic: 'setup pre-enqueue unplaced: local_disabled',
+      } as Entry['preEnqueue']
+    })
+  // Control: the same live PID with its own recorded identity keeps the ticket parked.
+  pend(live)
+  assert.equal(
+    q.claimableCount(file),
+    1,
+    'a live owner parks the ticket (only the verified one is claimable)',
+  )
+  assert.equal(factOf(file, branches[0]!), 'recheck_pending')
+  // The PID is live but now names another process (another start time): the crashed owner is dead.
+  pend({ ...live, pidStart: String(Number(live.pidStart ?? '0') + 1) })
+  assert.equal(q.claimableCount(file), 2, 'the reused-PID ticket is claimable again')
+  assert.deepEqual(claim(file), [branches[0]], 'a reused PID never keeps the ticket pending')
   assert.equal(factOf(file, branches[0]!), 'unverified')
 })

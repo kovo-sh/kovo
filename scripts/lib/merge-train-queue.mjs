@@ -308,12 +308,15 @@ export function withQueue(file, mutate) {
 
 /**
  * `entries`' PID liveness: a claimant PID is live only while every claim it holds still names its boot and start time
- * (`claimOwner`, boot-safe-lock.mts), so a PID recycled after a reboot never keeps a claim; any other PID (a recheck
- * owner, a pre-boot-id claim) is the bare PID probe.
+ * (`claimOwner`, boot-safe-lock.mts), so a PID recycled after a reboot never keeps a claim. A recheck owner passes its
+ * fact's recorded `owner` identity (a reused PID reads dead); a legacy owner-less fact or pre-boot-id claim keeps the
+ * bare PID probe.
  */
-const pidAliveIn = entries => pid =>
-  ownerAlive(pid, null) &&
-  entries.every(e => e.claimedBy !== pid || ownerAlive(pid, parseBootIdentity(e.claimOwner)))
+const pidAliveIn =
+  entries =>
+  (pid, owner = null) =>
+    ownerAlive(pid, owner) &&
+    entries.every(e => e.claimedBy !== pid || ownerAlive(pid, parseBootIdentity(e.claimOwner)))
 
 /**
  * Upsert a ticket. Same branch + same SHA is idempotent (a `failed` ticket stays failed while both the branch

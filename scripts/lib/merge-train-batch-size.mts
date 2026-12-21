@@ -35,6 +35,7 @@
  * check re-runs in the background (`recheck_pending`, merge-train-unverified-recheck.mts) is never claimed while its
  * owner lives (`recheckPendingHold`): verified tickets behind it batch; its re-check's outcome decides what it becomes.
  */
+import type { BootIdentity } from './boot-safe-lock.mts'
 import { assertNever, runFaultRow, settleRow } from './merge-infra-verdict.mts'
 import { isUnverifiedTicket, recheckPendingFact } from './pre-enqueue-deferral.mts'
 import { claimEndedByStop } from './merge-train-claim-stop.mts'
@@ -642,7 +643,7 @@ export function unverifiedInFlight<
 
 /**
  * The queued tickets a claim leaves queued while their pre-enqueue re-check runs (`recheck_pending` owned by a live
- * pid). A pending fact whose owner died is reverted to `unverified` (it gates solo when it leads, as before the
+ * pid whose recorded boot identity still matches: a PID reused after a crash is a dead owner). A pending fact whose owner died is reverted to `unverified` (it gates solo when it leads, as before the
  * re-check started), with one `PRE_ENQUEUE_RECHECK still_unverified` line each. Mutates `entries` (under the lock).
  */
 export function recheckPendingHold<
@@ -654,14 +655,14 @@ export function recheckPendingHold<
   },
 >(
   entries: readonly T[],
-  alive: (pid: unknown) => boolean,
+  alive: (pid: unknown, owner: BootIdentity | null) => boolean,
 ): { readonly pending: ReadonlySet<string>; readonly lines: readonly string[] } {
   const pending = new Set<string>()
   const lines: string[] = []
   for (const e of entries) {
     const fact = e.state === 'queued' ? recheckPendingFact(e) : null
     if (fact === null) continue
-    if (alive(fact.pid)) {
+    if (alive(fact.pid, fact.owner)) {
       pending.add(e.branch)
       continue
     }
