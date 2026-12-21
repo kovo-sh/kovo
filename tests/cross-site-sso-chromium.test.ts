@@ -222,7 +222,7 @@ function hostFor(app: App) {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant),
+      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant, () => []),
     },
   }
   return createCodingProveHost({
@@ -555,7 +555,7 @@ function bearerHostFor(app: BearerApp, counters: string[]) {
     crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
     crossSite: {
       kind: 'bound',
-      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, browserGrant),
+      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, browserGrant, () => []),
     },
   }
   const host = createCodingProveHost({

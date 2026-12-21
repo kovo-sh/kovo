@@ -33,6 +33,7 @@ async function withOrigin(
   const opened = await openCrossSiteLiveOrigin(
     { targetOrigin: TARGET, upstreams: new Map(), signal: controller.signal },
     grant,
+    () => [],
     async () => browser,
   )
   assert.equal(opened.kind, 'open')

@@ -13,11 +13,11 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { randomUUID } from 'node:crypto'
-import { redact } from '../../redact.ts'
+import { redact, type NamedSecret } from '../../redact.ts'
 import type { PersonaCookieRecord } from '../custody/vault-bundle.ts'
-import { personaSecrets } from '../custody/vault.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
+import { wsRedactionSecrets } from '../transport/broker-ws-redaction.ts'
 import { attachCrossSiteCdpWitness, CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
 import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import {
@@ -255,7 +255,9 @@ export async function openCrossSiteOriginServer(
 
 /**
  * Wrap a Mode 2 cross-site Playwright `Page` (or popup) as a {@link ScopedLivePage}:
- * - egress text is scrubbed of grant secrets (`personaSecrets`);
+ * - egress text is scrubbed of the custody union read at scrub time (never frozen at wrap time): persona needles, the
+ *   grant's `secrets`, and the broker's run-registered secrets (jar cookie / CSRF slots, adopted or re-minted tokens)
+ *   via `registeredSecrets`, so a secret custody learns after the wrap is still `[redacted:]`;
  * - `goto` admits only the virtual cross-site origin or origins granted by `grant.canRead`;
  * - `route()` always fails closed (`cross_site_page_route_forbidden`, Mode 2 never intercepts);
  * - `waitForEvent('popup')` wraps the popup under the same guards and invokes `onPopup` before returning;
@@ -273,11 +275,15 @@ export function wrapCrossSiteLivePage(deps: {
   readonly latch: LiveFailureLatch
   readonly click: LocatorClickDispatch
   readonly onInput: () => void
+  /** Live broker run-registered secrets (`RequestBroker.getRegisteredSecrets`), read on every scrub. */
+  readonly registeredSecrets: () => readonly NamedSecret[]
 }): ScopedLivePage {
   const { page, root, crossSiteOrigin, grant, onPopup, closeRoot, observers, latch, click } = deps
-  const { onInput } = deps
-  const secrets = personaSecrets(grant.personas ?? new Map())
-  const scrub = (text: string): string => (secrets.length > 0 ? redact(text, secrets) : text)
+  const { onInput, registeredSecrets } = deps
+  const scrub = (text: string): string => {
+    const secrets = wsRedactionSecrets(grant, undefined, registeredSecrets())
+    return secrets.length > 0 ? redact(text, secrets) : text
+  }
   const observe = (p: Page): PassiveDialogObserver => {
     let existing = observers.get(p)
     if (existing === undefined) {
@@ -370,6 +376,7 @@ export function wrapCrossSiteLivePage(deps: {
         latch,
         click: playwrightClick,
         onInput,
+        registeredSecrets,
       })
     },
     keyboardPress: async key => {
@@ -463,6 +470,7 @@ export async function openCrossSiteOriginPage(deps: {
   readonly pageSignal: AbortSignal
   readonly forbidRouting: (target: object) => void
   readonly onClose: (session: CrossSiteOriginPageSession) => void
+  readonly registeredSecrets: () => readonly NamedSecret[]
 }): Promise<CrossSiteOriginPageSession> {
   const combined = AbortSignal.any([deps.originSignal, deps.pageSignal])
   combined.throwIfAborted()
@@ -582,6 +590,7 @@ export async function openCrossSiteOriginPage(deps: {
       onInput: () => {
         inputs += 1
       },
+      registeredSecrets: deps.registeredSecrets,
     })
 
     const session: CrossSiteOriginPageSession = {
