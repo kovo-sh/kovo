@@ -13,7 +13,7 @@
 import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { stepReadsState } from '../../oracle-invariants.ts'
 import { extractTenantMarkers } from '../../v8-oracle-families.ts'
-import { cleanExactPath, collectServerMintedEntityIds } from '../../v8-oracle-hydrate.ts'
+import { cleanExactPath, collectPossiblyMintedEntityIds } from '../../v8-oracle-hydrate.ts'
 import { isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { extractWireLeafSet, MAX_WIRE_BODY_CHARS, MAX_WIRE_LEAVES } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
@@ -664,9 +664,9 @@ export const isSinglePrincipalChain = (
         peerKeys.every(f => f(e) && f(e) === f(termEx))) &&
         !isHttpAuthDenied(e.step.status)),
   )
-/** Write mints a server id or unechoed id/_id/uuid. */
+/** Write mints a server id or unechoed id/_id/uuid (rejection polarity: an unreadable request may mint). */
 export const mintsNewId = (e: Hte): boolean =>
-  collectServerMintedEntityIds([e]).size > 0 ||
+  collectPossiblyMintedEntityIds([e]).size > 0 ||
   (!isEntryReadOperation(e) &&
     !stepReadsState(e.step) &&
     [...JSON.stringify(e.step.json ?? 0).matchAll(/"(?:_?id|uuid)":"?([\w-]+)/gi)].some(
