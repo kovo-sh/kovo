@@ -45,8 +45,6 @@ const LEGACY_DEBT: readonly string[] = [
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-tenancy-reject-facts.ts seedCustodyFactsOf.missingLeg',
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-tenancy-reject-facts.ts seedCustodyFactsOf.remedy',
   'DEAD_WITNESS_FIELD src/server/verify/coding-prove/prove-tenancy-reject-facts.ts seedCustodyFactsOf.tier2JudgedEligible',
-  // DJ-PROCESS-V9 landing: every settlement tactic still declines on main (pay down by binding a live broker).
-  'HOLLOW_BRANCH_WRAPPER src/server/verify/coding-prove/opengoal-tactic-engine.ts settlementTacticTableOf.table',
   'OPTIONAL_CONTROL_FIELD src/server/app/compose/compose-run.ts RunComposeDeps.claimLiveAssignment',
   'OPTIONAL_CONTROL_FIELD src/server/app/compose/compose-run.ts RunComposeDeps.priorQuarantine',
   'OPTIONAL_CONTROL_FIELD src/server/core/ports/kernel-host-ports.ts KernelBrokerRequestPort.headers',

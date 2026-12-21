@@ -17,7 +17,12 @@ import { dispatchArmedSettlement } from './auto-armer/engine.ts'
 import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
-import { runOpenGoalTactics, settlementTacticTableOf } from './opengoal-tactic-engine.ts'
+import { liveSettlementBrokerPorts, settlementBrokersOf } from './opengoal-settlement-brokers.ts'
+import {
+  runOpenGoalTactics,
+  settlementTacticTableOf,
+  type SettlementTacticDeps,
+} from './opengoal-tactic-engine.ts'
 import { GENERATED_ROUTE_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
@@ -58,7 +63,7 @@ export async function settleRound(
   if (state.bindings.explicit) core.onCounter?.('coding_prove.explicit_bindings.settled')
   const onCounter = (name: string, delta?: number) => core.onCounter?.(name, delta)
   if (!isUniversalProveOracle(called.oracle))
-    return settleDeclared(core, state, called, usedPlaintexts, NO_PRIOR_KERNEL, onCounter)
+    return settleDeclared(core, state, called, usedPlaintexts, NO_PRIOR_KERNEL, onCounter, 'live')
   const facts = sealedRoundFactsOf(state, core.personaMap)
   // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
   const plaintexts = new Map<string, Set<string>>()
@@ -70,7 +75,7 @@ export async function settleRound(
       const own = new Set(usedPlaintexts)
       plaintexts.set(oracle, own)
       const declared = (prior: ReadonlySet<string>) => () =>
-        settleDeclared(core, state, input, own, prior, onCounter)
+        settleDeclared(core, state, input, own, prior, onCounter, 'shared_transcript')
       const slots = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
         ? GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!
         : null
@@ -90,7 +95,9 @@ export async function settleRound(
 /**
  * One declared oracle's settlement: its resolved plan's route settlement arm, else (unrouted) the terminal one. The
  * verdict then runs the `OpenGoal` tactic loop (`opengoal-tactic-engine.ts`): an open goal's host tactic is discharged
- * and the round re-judged through this same kernel dispatch; `qed` / `refuted` / a declined tactic halt it at once.
+ * (a declared round's live brokers, `opengoal-settlement-brokers.ts`; a universal candidate shares its round's one
+ * transcript and binds none) and the round re-judged through this same kernel dispatch; `qed` / `refuted` / a declined
+ * or unavailable tactic halt it at once.
  */
 async function settleDeclared(
   core: ProveHostCore,
@@ -99,6 +106,7 @@ async function settleDeclared(
   usedPlaintexts: Set<string>,
   priorKernelConfirmations: ReadonlySet<string>,
   onCounter: (name: string, delta?: number) => void,
+  transcript: SettlementTacticDeps['kind'],
 ): Promise<RoundExecutionResult> {
   const input = { ...called, oracle: settlementOracleName(called.oracle) }
   const plan = resolveAutoArmerPlan(input, onCounter)
@@ -112,8 +120,19 @@ async function settleDeclared(
     onCounter,
   )
   const settle = () => dispatchArmedSettlement(plan, armed, onCounter)
+  // The table binds its live brokers BEFORE the first settlement (a role-denial witness landing later counts as new).
+  const deps: SettlementTacticDeps =
+    transcript === 'live'
+      ? {
+          kind: 'live',
+          brokers: settlementBrokersOf(
+            state,
+            liveSettlementBrokerPorts(core, state, usedPlaintexts, called.mode),
+          ),
+        }
+      : { kind: 'shared_transcript' }
+  const tactics = settlementTacticTableOf(deps, plan)
   const initial = await settle()
-  const tactics = settlementTacticTableOf(plan)
   return (await runOpenGoalTactics({ initial, plan, tactics, rejudge: settle, onCounter })).result
 }
 
