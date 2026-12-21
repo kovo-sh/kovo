@@ -89,6 +89,9 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     visibility_calibration_window_intruded: 'flash_suppliable',
     visibility_calibration_row_ancestor: 'premise_gap',
     visibility_calibration_container_path: 'premise_gap',
+    // DJ-SDR G1: the CE-3 `R`-unique leak-leaf search read an unreadable / cut body, an unknown request token set or an
+    // over-budget walk: missing evidence, never the observed absence `visibility_no_r_unique_leak_leaf` refutes.
+    visibility_leak_leaf_unobserved: 'premise_gap',
     // DJ-VIS S1 server_page_gate: an owner-page form that does not bind the probe (ambiguous markup, off-router action,
     // fixed-control mismatch, member-rendered or principal-relative form) never proves the page gates the probe.
     page_gate_form_unbound: 'premise_gap',
@@ -166,7 +169,8 @@ export const RBAC_REJECT_CODES: OracleRejectCodes = {
     visibility_read_record_mismatch: true,
     visibility_public_operation_veto: true,
     // DJ-SDR S1: inside `D_cal` the probe row is not the member's own-record template (a refusal stub), or outside it
-    // carries no `R`-unique leaf a lower principal was never served: no hidden record leaked.
+    // carries no `R`-unique leaf a lower principal was never served (every inspected body read completely, an OBSERVED
+    // absence; an unreadable one is `visibility_leak_leaf_unobserved`, premise_gap): no hidden record leaked.
     visibility_calibrated_subtree_drift: true,
     visibility_no_r_unique_leak_leaf: true,
     readback_field_not_premise_effect: true,
