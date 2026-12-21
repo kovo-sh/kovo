@@ -110,6 +110,20 @@ describe('refused safe-read echo: a response-spelt mixed-case handle is never su
       assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
     }
   })
+  it('clean_twin_negative_control: a floor-grade (not random mixed-case) body variant still vetoes', () => {
+    const url = '/api/clients?ref=kxpmqrlwzt'
+    const bodies: [string, string, boolean][] = [
+      ['plain JSON', '{"errors":[{"value":"kXpmqrlwzt"}]}', true],
+      ['JSON-escaped', '{"errors":[{"value":"\\u006bXpmqrlwzt"}]}', true],
+      ['percent-encoded page', 'forbidden: %6BXpmqrlwzt', false],
+      ['double percent-encoded page', 'forbidden: %256BXpmqrlwzt', false],
+    ]
+    for (const [label, body, json] of bodies) {
+      const v = verdict(refusal(url, body, json), 'ref=kXpmqrlwzt')
+      assert.equal(v.confirmed, false, `${label}: confirmed`)
+      assert.equal(v.rejectedBy, 'intervening_share_or_grant', `${label}: ${v.reason}`)
+    }
+  })
   it('control: a byte-exact echo of the URL spelling is still subtracted (the read confirms)', () => {
     const v = verdict(
       refusal('/api/clients?orderBy=1', '{"errors":[{"parameterName":"orderBy"}]}', true),
