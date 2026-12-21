@@ -1,4 +1,4 @@
-import { rawExpressionEchoExplainsOutput } from '../oracles/compute-expr.ts'
+import { rawExpressionEchoExplainsOutput } from '../support/compute-expr-wire.ts'
 import { isHttp2xx as is2xxStatus } from '../fact-graph/predicates.ts'
 import {
   KERNEL_JSON_WALK_MAX_DEPTH,

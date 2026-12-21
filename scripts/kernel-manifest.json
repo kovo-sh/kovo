@@ -37,6 +37,7 @@
     "src/server/host-db-snapshot-log.ts",
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
+    "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
@@ -1408,6 +1409,14 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
@@ -3201,9 +3210,7 @@
       "matchedExports": [
         "evaluateComputeExprOracle"
       ],
-      "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt"
-      ]
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/conservation.ts",

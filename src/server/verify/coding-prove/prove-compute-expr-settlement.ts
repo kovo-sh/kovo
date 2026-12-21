@@ -13,6 +13,11 @@ import {
   dispatchStoredComputeExprCustody,
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
+import {
+  recordAlgebraicEvalRound,
+  type HostEvalChallenge,
+  type HostEvalDelivery,
+} from './prove-algebraic-eval-producer.ts'
 import { attestComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
 import {
   replayDifferentialArm,
@@ -104,6 +109,16 @@ export async function settleComputeExpr(
   }
   const { benignEx, aEx, secondMc, secondEx } = arms
   const actorBoundary = await attestComputeExprActorBoundary(core, state, secondEx)
+  recordAlgebraicEvalRound(core, state, {
+    control: { kind: 'same_exchange', arm: benignEx },
+    challenges: [
+      algebraicArm(first.mc, { kind: 'same_exchange', arm: aEx }),
+      algebraicArm(secondMc, { kind: 'same_exchange', arm: secondEx }),
+    ],
+    actorBoundary,
+    probe: secondEx.exchangeId,
+    renderAfter: store => renderSeriesAfter(state.exchanges, store)?.settled,
+  })
   const out: NonAuthzCustodyOutcome = dispatchNonAuthzCustody({
     family: 'compute_expr',
     input: {
@@ -137,6 +152,13 @@ export async function settleComputeExpr(
     exchangeIds: [benignEx.exchangeId, aEx.exchangeId, secondEx.exchangeId],
   })
 }
+
+/** One minted challenge's `algebraic_eval` producer arm (host factors and operator, the recorded delivery). */
+const algebraicArm = (mc: MathMintRecord, delivery: HostEvalDelivery): HostEvalChallenge => ({
+  factors: mc.factors,
+  operator: mc.challenge.operator,
+  delivery,
+})
 
 interface UsedChallenge {
   readonly mc: MathMintRecord
@@ -269,10 +291,14 @@ async function settleStoredComputeExpr(
   const secondEval = secondUsed ? readbackAfter(secondUsed.store) : undefined
   let challengeB: ReturnType<typeof challenge>
   let bStore: RecordedRoundExchange
+  let bMc: MathMintRecord
+  let bRender: RecordedRoundExchange
   let replayedVerbatim = false
   if (secondUsed && secondEval) {
     challengeB = challenge(secondUsed.mc, secondUsed.store, secondEval)
     bStore = secondUsed.store
+    bMc = secondUsed.mc
+    bRender = secondEval.settled
   } else if (secondUsed) {
     return reject('missing_stored_readback', storePath)
   } else {
@@ -295,8 +321,20 @@ async function settleStoredComputeExpr(
     }
     const bEval = await replayExchange(core, state, evalSrc, [])
     challengeB = challenge(secondMc, bStore, { pending: [], settled: bEval })
+    bMc = secondMc
+    bRender = bEval
   }
   const actorBoundary = await attestComputeExprActorBoundary(core, state, bStore)
+  recordAlgebraicEvalRound(core, state, {
+    control: { kind: 'stored', store: benignStore, render: controlSeries.settled },
+    challenges: [
+      algebraicArm(first.mc, { kind: 'stored', store: first.store, render: firstEval }),
+      algebraicArm(bMc, { kind: 'stored', store: bStore, render: bRender }),
+    ],
+    actorBoundary,
+    probe: bRender.exchangeId,
+    renderAfter: store => readbackAfter(store)?.settled,
+  })
 
   const out = dispatchStoredComputeExprCustody({
     mode: 'stored',
