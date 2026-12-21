@@ -63,4 +63,3 @@ export function declOf(api: TsApi, id: ts.Identifier): ts.Node | null {
   }
   return null
 }
-

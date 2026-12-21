@@ -12,7 +12,14 @@ const alias = s => `kovo-${s}`
 
 describe('entryTargets never drops an unreachable candidate', () => {
   it('unreachable: one of two candidates is on no lab network', () => {
-    const got = entryTargets(model, [{ service: 'app', port: 3000 }, { service: 'db', port: 3306 }], alias)
+    const got = entryTargets(
+      model,
+      [
+        { service: 'app', port: 3000 },
+        { service: 'db', port: 3306 },
+      ],
+      alias,
+    )
     assert.deepEqual(got, { kind: 'unreachable', service: 'db' })
   })
 
@@ -20,7 +27,15 @@ describe('entryTargets never drops an unreachable candidate', () => {
     const got = entryTargets(model, [{ service: 'app', port: 3000 }], alias)
     assert.deepEqual(got, {
       kind: 'targets',
-      targets: [{ service: 'app', port: 3000, network: { key: 'default', name: 'lab_default' }, alias: 'kovo-app', origin: 'http://kovo-app:3000' }],
+      targets: [
+        {
+          service: 'app',
+          port: 3000,
+          network: { key: 'default', name: 'lab_default' },
+          alias: 'kovo-app',
+          origin: 'http://kovo-app:3000',
+        },
+      ],
     })
   })
 })

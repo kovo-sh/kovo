@@ -23,13 +23,18 @@ const IMPORT = "import { sealWitness } from '../kernel/witness.ts'\n"
 async function check(body: string) {
   const dir = mkdtempSync(join(tmpdir(), 'prod-caller-reexport-'))
   dirs.push(dir)
-  for (const [rel, text] of Object.entries({ 'src/kernel/witness.ts': SEAL, 'src/verify/use.ts': body })) {
+  for (const [rel, text] of Object.entries({
+    'src/kernel/witness.ts': SEAL,
+    'src/verify/use.ts': body,
+  })) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true })
     writeFileSync(join(dir, rel), text)
   }
   const rule = { kind: 'production_caller', file: 'src/kernel/witness.ts', export: 'sealWitness' }
   const parsed = parseDeliverableCheck(
-    ['## Deliverable Check', '', '```json', JSON.stringify({ must_exist: [rule] }), '```'].join('\n'),
+    ['## Deliverable Check', '', '```json', JSON.stringify({ must_exist: [rule] }), '```'].join(
+      '\n',
+    ),
   )
   if (parsed.kind !== 'present') throw new Error(JSON.stringify(parsed))
   return evaluateDeliverableCheck(parsed.manifest, dir)
