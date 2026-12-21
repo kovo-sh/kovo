@@ -394,7 +394,12 @@ function hollowBranchWrappers(rel: string, sf: ts.SourceFile): DeadWitnessFindin
 }
 
 /** The `kind` tags of a record that refuses to dispatch (a table of only these can never run a broker). */
-const REFUSAL_KINDS: ReadonlySet<string> = new Set(['declined', 'unsupported', 'unavailable', 'noop'])
+const REFUSAL_KINDS: ReadonlySet<string> = new Set([
+  'declined',
+  'unsupported',
+  'unavailable',
+  'noop',
+])
 
 const isStaticLiteral = (e: ts.Expression): boolean => {
   const s = strip(e)
@@ -445,7 +450,11 @@ function refusesOnly(
     return refusesOnly(s.whenTrue, consts, seen) && refusesOnly(s.whenFalse, consts, seen)
   if (ts.isIdentifier(s)) {
     const init = consts.get(s.text)
-    return init !== undefined && !seen.has(s.text) && refusesOnly(init, consts, new Set([...seen, s.text]))
+    return (
+      init !== undefined &&
+      !seen.has(s.text) &&
+      refusesOnly(init, consts, new Set([...seen, s.text]))
+    )
   }
   return ts.isObjectLiteralExpression(s) && isStaticRefusal(s)
 }
@@ -461,9 +470,10 @@ function tableEntries(e: ts.Expression): ts.Expression[] | null {
       else return null
     return out
   }
-  const arg = ts.isNewExpression(s) && ts.isIdentifier(s.expression) && s.expression.text === 'Map'
-    ? s.arguments?.[0]
-    : undefined
+  const arg =
+    ts.isNewExpression(s) && ts.isIdentifier(s.expression) && s.expression.text === 'Map'
+      ? s.arguments?.[0]
+      : undefined
   const list = arg && strip(arg)
   if (list === undefined || !ts.isArrayLiteralExpression(list)) return null
   const out: ts.Expression[] = []

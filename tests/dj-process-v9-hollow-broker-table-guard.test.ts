@@ -35,7 +35,10 @@ function violationsOf(files: FixtureFiles): readonly string[] {
   return v
 }
 
-const tableFile = (body: string, rel = 'src/server/verify/coding-prove/goal-tactics.ts'): FixtureFiles => ({
+const tableFile = (
+  body: string,
+  rel = 'src/server/verify/coding-prove/goal-tactics.ts',
+): FixtureFiles => ({
   [rel]: body,
 })
 
@@ -52,7 +55,10 @@ const ALL_DECLINED =
 test('(a) an all-declined *TacticTable* factory is rejected as HOLLOW_BRANCH_WRAPPER', () => {
   const v = violationsOf(tableFile(ALL_DECLINED))
   assert.equal(v.length, 1, v.join('\n'))
-  assert.match(v[0]!, /^HOLLOW_BRANCH_WRAPPER: src\/server\/verify\/coding-prove\/goal-tactics\.ts:\d+ /)
+  assert.match(
+    v[0]!,
+    /^HOLLOW_BRANCH_WRAPPER: src\/server\/verify\/coding-prove\/goal-tactics\.ts:\d+ /,
+  )
   assert.ok(v[0]!.includes('settleTacticTableOf()'), v[0])
 })
 
@@ -66,8 +72,14 @@ test('(a) every refusal kind, Map tables, module consts and arrow factories are 
       "  return new Map([['x', { kind: 'unavailable', reason: null }], ['y', { kind: 'declined' }]])\n}\n",
   })
   assert.equal(v.length, 2, v.join('\n'))
-  assert.ok(v.some(m => m.includes('routeBrokerTableOf()')), v.join('\n'))
-  assert.ok(v.some(m => m.includes('wireDispatchTable()')), v.join('\n'))
+  assert.ok(
+    v.some(m => m.includes('routeBrokerTableOf()')),
+    v.join('\n'),
+  )
+  assert.ok(
+    v.some(m => m.includes('wireDispatchTable()')),
+    v.join('\n'),
+  )
 })
 
 test('(b) a table with >= 1 live broker entry passes', () => {
@@ -81,7 +93,10 @@ test('(b) a table with >= 1 live broker entry passes', () => {
   const armLive = ALL_DECLINED.replace(
     "armed ? { kind: 'declined', reason: 'brokered_in_settlement' }",
     "armed ? { kind: 'broker', discharge: send }",
-  ).replace('(armed: boolean, rbac: boolean)', '(armed: boolean, rbac: boolean, send: () => Promise<void>)')
+  ).replace(
+    '(armed: boolean, rbac: boolean)',
+    '(armed: boolean, rbac: boolean, send: () => Promise<void>)',
+  )
   assert.deepEqual(violationsOf(tableFile(armLive)), [])
 })
 
