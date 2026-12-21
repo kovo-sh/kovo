@@ -7,14 +7,16 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
 
-const { redact } = (await import('../scripts/ci-auto-heal.mjs' as string)) as { redact(s: string): string }
+const { redact } = (await import('../scripts/ci-auto-heal.mjs' as string)) as {
+  redact(s: string): string
+}
 const { lintWorkerBrief } = (await import('../scripts/check-worker-brief.mjs' as string)) as {
   lintWorkerBrief(text: string): { findings: Array<{ id: string }> }
 }
 
 const SECRET = `ghp_${'A1b2C3d4E5'.repeat(3)}`
 const homeFindings = (text: string) =>
-  lintWorkerBrief(text).findings.filter((f) => f.id === 'hardcoded-home-repo-path')
+  lintWorkerBrief(text).findings.filter(f => f.id === 'hardcoded-home-repo-path')
 
 it('a log line with a home worktree path passes the brief lint after redact, and the secret stays redacted', () => {
   const line =
