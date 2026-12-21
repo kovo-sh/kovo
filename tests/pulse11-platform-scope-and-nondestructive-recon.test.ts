@@ -152,9 +152,13 @@ describe('platformScope survives @bundle and per-file persona ingress', () => {
     const dir = scratch(t, 'kovo-p11-pscope-file-')
     for (const { handle, ...rest } of PERSONAS) {
       const path = join(dir, `${handle}.json`)
-      writeFileSync(path, JSON.stringify({ ...rest, roleLabel: rest.privilege, secret: `tok-${handle}-f2a9` }), {
-        mode: 0o600,
-      })
+      writeFileSync(
+        path,
+        JSON.stringify({ ...rest, roleLabel: rest.privilege, secret: `tok-${handle}-f2a9` }),
+        {
+          mode: 0o600,
+        },
+      )
       const [parsed] = loadPersonaSpecs(`${handle}:${path}`, [LAB_ORIGIN], true)
       createProjectPersona(storage, cliPersonaCreateInput(parsed!, projectId))
     }
@@ -183,11 +187,22 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
       audit: () => undefined,
       // The production grant shape: the local-lab auto-approval flag is decided by the host, custody rides the context.
       isStateChangeApproved: (o, method, pathAndQuery, context) =>
-        authorizeStateChange({ origin: o, method, pathAndQuery, context, localLabAutoApproval: true }).approved,
+        authorizeStateChange({
+          origin: o,
+          method,
+          pathAndQuery,
+          context,
+          localLabAutoApproval: true,
+        }).approved,
     }
     const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
     t.after(() => broker.closeTransport())
-    const send = (method: HttpMethod, pathAndQuery: string, hopCustody: HopCustody, body?: string) => {
+    const send = (
+      method: HttpMethod,
+      pathAndQuery: string,
+      hopCustody: HopCustody,
+      body?: string,
+    ) => {
       const req: BrokerHttpRequest = {
         origin,
         method,
@@ -203,12 +218,19 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
 
   it('refuses a shared explore org delete and DELETE before the wire; an isolated prove round sends both', async t => {
     const { hits, send } = await labBroker(t)
-    await assert.rejects(send('POST', '/api/rpc/organisation.delete', 'shared_explore', '{"id":"org_1"}'))
+    await assert.rejects(
+      send('POST', '/api/rpc/organisation.delete', 'shared_explore', '{"id":"org_1"}'),
+    )
     await assert.rejects(send('DELETE', '/api/entries/7', 'shared_explore'))
     assert.deepEqual(hits, [], 'no destructive recon write may reach the seeded lab app')
     const del = await send('DELETE', '/api/entries/7', 'isolated_prove')
     assert.equal(del.status, 200)
-    const rpc = await send('POST', '/api/rpc/organisation.delete', 'isolated_prove', '{"id":"org_1"}')
+    const rpc = await send(
+      'POST',
+      '/api/rpc/organisation.delete',
+      'isolated_prove',
+      '{"id":"org_1"}',
+    )
     assert.equal(rpc.status, 200)
     const create = await send('POST', '/api/entries', 'shared_explore', '{"title":"recon"}')
     assert.equal(create.status, 200, 'a non-destructive recon write stays auto-approved')
