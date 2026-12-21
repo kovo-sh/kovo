@@ -129,7 +129,9 @@ describe('handle veto: a repeated JSON key fails closed (QA c60-6ed8a9dd98)', ()
     vetoes('pre-parsed last-wins', [exportIssuer(dup, { exportRef: 'revoked' }), exportFetch])
     vetoes('wire only', [exportIssuer(dup), exportFetch])
     vetoes('nested', [
-      exportIssuer(`{"export":{"ref":"${HANDLE}","ref":"revoked"}}`, { export: { ref: 'revoked' } }),
+      exportIssuer(`{"export":{"ref":"${HANDLE}","ref":"revoked"}}`, {
+        export: { ref: 'revoked' },
+      }),
       exportFetch,
     ])
   })
@@ -142,7 +144,10 @@ describe('handle veto: a repeated JSON key fails closed (QA c60-6ed8a9dd98)', ()
 
   it('clean twins without a repeated key keep confirming', () => {
     const clean = '{"exportRef":"revoked"}'
-    confirms('issuer discloses no handle', [exportIssuer(clean, { exportRef: 'revoked' }), exportFetch])
+    confirms('issuer discloses no handle', [
+      exportIssuer(clean, { exportRef: 'revoked' }),
+      exportFetch,
+    ])
     confirms('wire-only clean issuer', [exportIssuer(clean), exportFetch])
     confirms('empty collection', [rosterRead, selfRead('{"sessions":[]}', { sessions: [] })])
     vetoes('a disclosed handle still vetoes', [

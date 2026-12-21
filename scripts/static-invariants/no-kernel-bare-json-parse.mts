@@ -98,7 +98,9 @@ function check(ctx: RepoInvariantContext): string[] {
   for (const [rel, debt] of Object.entries(SHRINK_ONLY_DEBT)) {
     const live = seen.get(rel) ?? 0
     if (live < debt && ctx.exists(rel))
-      out.push(`stale SHRINK_ONLY_DEBT['${rel}'] = ${debt}: only ${live} bare JSON.parse left, lower it`)
+      out.push(
+        `stale SHRINK_ONLY_DEBT['${rel}'] = ${debt}: only ${live} bare JSON.parse left, lower it`,
+      )
   }
   return out
 }

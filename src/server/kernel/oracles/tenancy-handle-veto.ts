@@ -950,7 +950,9 @@ function publicBeforeIssue(
     const got = respToks(cx, f!, new Set()),
       text = cx.resp(f!)
     // QA c60-6ed8a9dd98: a repeated-key JSON text is no attested public sighting (fail closed: never exempts).
-    return got && text !== null && !repeatsJsonKey(text) ? [{ at, got, text, origin: ex.origin }] : []
+    return got && text !== null && !repeatsJsonKey(text)
+      ? [{ at, got, text, origin: ex.origin }]
+      : []
   })
   if (!pre.length) return NO_PUBLIC
   // A blind request (`t` / `raw` null) may have sent any token or URL.
@@ -1218,7 +1220,8 @@ export function victimIssuedHandle(
   const respPointsAtMark = (f: FactExchange, got: ReadonlySet<string>): boolean => {
     if (pointsAt(got)) return true
     const wire = cx.resp(f),
-      raw = f.responseJson !== undefined && !repeatsJsonKey(wire) ? safeSerialize(f.responseJson) : wire
+      raw =
+        f.responseJson !== undefined && !repeatsJsonKey(wire) ? safeSerialize(f.responseJson) : wire
     return raw !== null && pointsAt(new Set(toks(unesc(raw))))
   }
   const respPointsAt = (f: FactExchange, got: ReadonlySet<string>): boolean =>
