@@ -21,6 +21,7 @@ import {
   type InProcessExecutionSeam,
   type InProcessExecutionSeamOptions,
 } from '../src/server/app/in-process-execution-seam.ts'
+import { leaseLocalLabCanaryListener } from '../src/server/app/local-lab-canary-listener.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
@@ -220,6 +221,33 @@ describe('createInProcessExecutionSeam canary listener lifecycle', () => {
       assert.equal(canary.listenerInfo().running, true, 'still held by the second cell')
       await b.dispose()
       assert.equal(canary.listenerInfo().running, false)
+    })
+  })
+
+  it('a lease acquired while the last holder is releasing owns a fresh listener (stop in flight is awaited)', async () => {
+    await withHarness(async ({ canary }) => {
+      const counters: string[] = []
+      const diag = { bump: (name: string) => void counters.push(name), event: () => {} }
+      const releaseFirst = await leaseLocalLabCanaryListener(canary, 'local-lab', diag)
+      const stalePort = canary.listenerInfo().port
+      // The acquirer suspends at its stop-in-flight check; the last holder's release then starts the stop in the
+      // same tick, so the listener still reports `running` when the acquirer resumes.
+      const acquiring = leaseLocalLabCanaryListener(canary, 'local-lab', diag)
+      const releasing = releaseFirst()
+      assert.equal(canary.listenerInfo().running, true, 'stop is in flight, server not yet cleared')
+      const releaseSecond = await acquiring
+      await releasing
+      assert.deepEqual(
+        counters.filter(c => c.startsWith('seam.in_process.canary_listener_')),
+        ['seam.in_process.canary_listener_owned', 'seam.in_process.canary_listener_owned'],
+        'the racing acquirer owns a listener, never the external no-op lease',
+      )
+      const info = canary.listenerInfo()
+      assert.equal(info.running, true, 'racing acquirer holds a live listener')
+      const res = await fetch(`http://127.0.0.1:${info.port}/`).catch((err: unknown) => err)
+      assert.ok(res instanceof Response, `listener port ${info.port} (stale ${stalePort}) accepts connections`)
+      await releaseSecond()
+      assert.equal(canary.listenerInfo().running, false, 'the racing acquirer stops the listener it owns')
     })
   })
 
