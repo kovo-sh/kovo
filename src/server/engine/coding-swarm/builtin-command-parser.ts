@@ -49,6 +49,8 @@ export interface RelayedBuiltinStep<B extends string = string> {
   readonly builtin: B
   /** Arguments after the builtin name (quote-removed). */
   readonly argv: readonly string[]
+  /** The step's visible heredoc body (the last one wins, as in bash), else absent: a pipe-fed stdin is invisible. */
+  readonly stdin: string | undefined
 }
 
 export type ParsedCodingSwarmCommand<B extends string = string> =
@@ -540,7 +542,8 @@ function relayedSteps<B extends string>(
   const steps: RelayedBuiltinStep<B>[] = []
   for (const s of segments) {
     const [head, ...argv] = unwrapCommandPrefix(s.words)
-    if (head !== undefined && vocabulary.is(head)) steps.push({ builtin: head, argv })
+    if (head !== undefined && vocabulary.is(head))
+      steps.push({ builtin: head, argv, stdin: s.heredocs.at(-1) })
   }
   return steps
 }

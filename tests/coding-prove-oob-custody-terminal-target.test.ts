@@ -605,7 +605,7 @@ describe('(c) shell wrapper prefixes before a host builtin', () => {
     )
     assert.equal(parsed.kind, 'relay')
     assert.ok(parsed.kind === 'relay')
-    assert.deepEqual(parsed.steps, [{ builtin: 'kovo-run', argv: ['--help'] }])
+    assert.deepEqual(parsed.steps, [{ builtin: 'kovo-run', argv: ['--help'], stdin: undefined }])
   })
 })
 

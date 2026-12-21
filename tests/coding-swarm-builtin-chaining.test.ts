@@ -72,8 +72,8 @@ describe('compound builtin command lines are relay calls', () => {
       kind: 'relay',
       command,
       steps: [
-        { builtin: 'kovo-board', argv: ['note', 'about to prove (orders) -> b'] },
-        { builtin: 'kovo-run', argv: ['--prove', 'cross_tenant_read'] },
+        { builtin: 'kovo-board', argv: ['note', 'about to prove (orders) -> b'], stdin: undefined },
+        { builtin: 'kovo-run', argv: ['--prove', 'cross_tenant_read'], stdin: undefined },
       ],
     })
   })
@@ -160,6 +160,44 @@ describe('relay dispatch and scheduling', () => {
       'rg -n x src | head',
     ])
       assert.equal(codingSwarmCallScheduling(bashCall(command)), 'concurrent', command)
+  })
+})
+
+describe('a relayed inline kovo.prove gets the prove shell deadline (pmr-0a18f7a0b6cc)', () => {
+  async function timeoutClassOf(command: string): Promise<unknown> {
+    let seen: unknown = 'not_relayed'
+    const h: CodingSwarmToolHandlers = {
+      kovoRun: async () => ({ exitCode: 0, text: '' }),
+      kovoBoard: () => ({ exitCode: 0, text: '' }),
+      shell: async (_command, _argv, _stdin, _hostBuiltins, timeout) => {
+        seen = timeout
+        return { exitCode: 0, text: '' }
+      },
+      counter: () => undefined,
+    }
+    await dispatchCodingSwarmToolCall(bashCall(command), h)
+    return seen
+  }
+  const prove = "await kovo.prove({ oracle: 'bola' })"
+
+  it('heredoc / -e scripts calling kovo.prove in a compound command match the --prove form', async () => {
+    for (const command of [
+      `kovo-run <<'EOF' | jq .confirmed\n${prove}\nEOF`,
+      `cd /repo && kovo-run <<'EOF' && echo done\n${prove}\nEOF`,
+      `kovo-run -e "${prove}" | head -n 5`,
+      'kovo-run --prove a | jq .confirmed',
+    ]) {
+      assert.equal(await timeoutClassOf(command), 'relayed_prove', command)
+      assert.equal(codingSwarmCallScheduling(bashCall(command)), 'ordered', command)
+    }
+  })
+
+  it('a relayed explore script keeps the default deadline', async () => {
+    for (const command of [
+      "kovo-run <<'EOF' | jq .\nconsole.log(1)\nEOF",
+      'kovo-run -e "console.log(1)" | head -n 5',
+    ])
+      assert.equal(await timeoutClassOf(command), 'default', command)
   })
 })
 

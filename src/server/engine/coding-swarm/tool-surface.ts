@@ -281,9 +281,12 @@ async function dispatchBash(
   }
 }
 
-/** Only a relay parse carries builtin steps, so `hasProveStep` alone marks a relayed prove here. */
+/**
+ * Only a relay parse carries builtin steps here: a step with `--prove` / `--oracle` or a script calling
+ * `kovo.prove(...)` runs the two kernel rounds host-side while the sandbox shell waits, so both get the prove ceiling.
+ */
 const timeoutClassOf = (parsed: ParsedCodingSwarmCommand): ShellTimeoutClass =>
-  hasProveStep(parsed) ? 'relayed_prove' : 'default'
+  hasProveStep(parsed) || isInlineProveCall(parsed) ? 'relayed_prove' : 'default'
 
 type BashArgs =
   | { readonly command: string; readonly stdin: string | undefined }
@@ -328,13 +331,34 @@ export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallSched
 }
 
 /**
- * A plain `kovo-run` whose script (heredoc / stdin, else `-e <code>`) calls `kovo.prove(...)`: the worker routes it to
- * the proof rounds (`classifyUnifiedKovoRun`), so the scheduler runs it alone exactly like `--oracle` / `--prove`.
+ * A plain `kovo-run` whose script (heredoc / stdin, else `-e <code>`) calls `kovo.prove(...)`, direct or as a relayed
+ * step: the worker routes it to the proof rounds (`classifyUnifiedKovoRun`) either way, so the scheduler runs it alone
+ * and a relayed shell gets the prove deadline, exactly like `--oracle` / `--prove`. Exhaustive over parse variants.
  */
 function isInlineProveCall(parsed: ParsedCodingSwarmCommand): boolean {
-  if (parsed.kind !== 'builtin' || parsed.builtin !== 'kovo-run') return false
-  const at = parsed.argv.indexOf(KOVO_RUN_INLINE_FLAG)
-  const script = parsed.stdin ?? (at < 0 ? undefined : parsed.argv[at + 1])
+  switch (parsed.kind) {
+    case 'builtin':
+      return isInlineProveStep(parsed.builtin, parsed.argv, parsed.stdin)
+    case 'relay':
+      return parsed.steps.some(s => isInlineProveStep(s.builtin, s.argv, s.stdin))
+    case 'shell':
+    case 'error':
+      return false
+    default: {
+      const unhandled: never = parsed
+      throw new Error(`unhandled coding swarm parse variant: ${JSON.stringify(unhandled)}`)
+    }
+  }
+}
+
+function isInlineProveStep(
+  builtin: string,
+  argv: readonly string[],
+  stdin: string | undefined,
+): boolean {
+  if (builtin !== 'kovo-run') return false
+  const at = argv.indexOf(KOVO_RUN_INLINE_FLAG)
+  const script = stdin ?? (at < 0 ? undefined : argv[at + 1])
   return script !== undefined && scriptCallsKovoProve(script)
 }
 
