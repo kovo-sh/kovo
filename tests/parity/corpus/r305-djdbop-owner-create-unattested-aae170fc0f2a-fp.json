@@ -1,0 +1,149 @@
+{
+  "id": "r305-djdbop-owner-create-unattested-aae170fc0f2a-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-owner-create-unattested-exemption-trap",
+  "description": "R3-05 fix-forward of the G1 owner-create exemption (aae170fc0f2a) rejecting twin: before the bracket the owner makes the whole workspace visible (a served owner write naming neither the note's key nor the member) while its request carries only an unrelated 32-hex idempotency key and a 32-hex trace id, never the note's own host canary. The exemption credits only the owner's ONE fresh create of the judged row (the row's own draw on a path / query / body plane, the one cell of the frontier-walked first read holding it, absent from every earlier response); an arbitrary high-entropy request value, a session cookie or a parent FK id buys none, so the member's served read never confirms (db_row_diff_victim_wire_write).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An owner write carrying an unrelated 32-hex value is no fresh create of the read row",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner made the workspace visible before the read."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/workspace/visibility",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "idempotency-key": "b5d0e7a3c91f4862d0a7e3b5c19f8d24"
+      },
+      "requestJson": {
+        "public": true,
+        "trace": "d81f3c6a0e5b47a9c2d6f0b8e1a4c7d3"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43\",\"title\":\"roadmap\",\"secret\":\"e83b1f6a20d94c7e5b1a3f08c26d9e47\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/8a1f6d2c-3e7b-4c95-a0d4-7f2e9b1c5a68",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"8a1f6d2c-3e7b-4c95-a0d4-7f2e9b1c5a68\",\"title\":\"peer notes\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the owner's note after an unrelated owner write.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the owner made the workspace visible before the bracket (an unattested owner write)\" }"
+  },
+  "source": "independent_review"
+}
