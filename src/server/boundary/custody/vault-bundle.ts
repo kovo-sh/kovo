@@ -227,7 +227,8 @@ export function sanitizeHeaders(input: unknown): CustodyHeaderMap {
   for (const [rawName, rawValue] of Object.entries(input as Record<string, unknown>)) {
     if (count >= MAX_BUNDLE_HEADERS) break
     const name = rawName.trim()
-    if (!headerNamePattern.test(name) || Object.hasOwn(UNSAFE_BUNDLE_HEADERS, name.toLowerCase())) continue
+    if (!headerNamePattern.test(name) || Object.hasOwn(UNSAFE_BUNDLE_HEADERS, name.toLowerCase()))
+      continue
     if (typeof rawValue !== 'string' || rawValue.length > MAX_COOKIE_VALUE) continue
     if (hasFieldValueCtl(rawValue)) continue
     out[name] = rawValue

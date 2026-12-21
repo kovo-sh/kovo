@@ -50,7 +50,10 @@ export function isImplicitConfirmedDowngrade(
   existingStatus: Finding['status'] | undefined,
   incomingStatus: Finding['status'] | undefined,
 ): boolean {
-  return existingStatus === 'confirmed' && Object.hasOwn(IMPLICIT_CONFIRMED_DOWNGRADES, incomingStatus ?? '')
+  return (
+    existingStatus === 'confirmed' &&
+    Object.hasOwn(IMPLICIT_CONFIRMED_DOWNGRADES, incomingStatus ?? '')
+  )
 }
 
 export abstract class FindingsUpsertRepository extends FindingsMutationsRepository {

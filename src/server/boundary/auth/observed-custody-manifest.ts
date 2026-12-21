@@ -238,7 +238,8 @@ export function deriveObservedAuthCustodyFacts(params: {
   // RFC 9110 `Authorization` / RFC 6265 `Cookie` always carry credentials; observed header sinks add to them.
   const observedCarrierHeaders = new Set<string>()
   for (const namespace of namespaces) {
-    if (namespace.startsWith('header:')) observedCarrierHeaders.add(namespace.slice('header:'.length))
+    if (namespace.startsWith('header:'))
+      observedCarrierHeaders.add(namespace.slice('header:'.length))
   }
   const isCarrierHeader = (lower: string): boolean =>
     lower === 'cookie' || lower === 'authorization' || observedCarrierHeaders.has(lower)
