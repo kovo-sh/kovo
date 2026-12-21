@@ -127,6 +127,10 @@ Setup is a resumable step machine. It runs these steps in order, and skips the o
 Each run moves as far as it can, then stops with one status. Read the status, act, and run `kovo setup --json`
 again. Repeat until the status is `ok` and `data.complete` is `true`.
 
+The envelope says each fact once: `message` says why setup stopped, `remediation` lists the fixes, and `data.next`
+names the step and its `command`. `data.done` and `data.pending` list step names. `kovo setup --json --full` (or
+`kovo status --json --full`) adds every step's record and details; you rarely need it.
+
 Some `remediation[].command` values say `kovo setup --json --resume`. That is the same as `kovo setup --json`:
 setup always resumes from the first unfinished step, and `--resume` only says so explicitly. Run it as written.
 
@@ -208,7 +212,7 @@ prompt. Nothing else asks them for input.
   Windows creates a hidden Kovo-owned WSL2 distro named `kovo`. macOS installs the Colima, Lima and docker binaries
   into `~/.kovo/runtime/mac` and boots a Colima VM (profile `kovo`) whose files and data disk live in `~/.colima`,
   not in `~/.kovo`. If an earlier install left that VM behind, setup reuses it and says so: the runtime step's
-  `details.notice` (in `data.steps`) explains that the old Kovo data is kept. Tell the user that sentence.
+  `data.runtimeNotice` explains that the old Kovo data is kept. Tell the user that sentence.
 - Linux without usable KVM (no `/dev/kvm`, or an ssh-only login): Kovo falls back to Docker on this machine (it
   reuses a working Docker, or installs rootless Docker, which may need one root step) and `message` says why.
   `kovo setup --runtime native --json` picks that path on purpose; `kovo setup --runtime vm --json` switches back.

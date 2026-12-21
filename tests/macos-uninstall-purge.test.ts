@@ -126,5 +126,5 @@ test('install guide documents the setup resume command and the real Colima VM lo
   assert.ok(guide.includes(`\`${recovery.RESUME}\``), `guide must explain ${recovery.RESUME}`)
   assert.ok(guide.includes('`~/.colima`'))
   assert.ok(!guide.includes('macOS installs Colima/Lima into `~/.kovo`'))
-  assert.ok(guide.includes('details.notice'))
+  assert.ok(guide.includes('data.runtimeNotice'))
 })

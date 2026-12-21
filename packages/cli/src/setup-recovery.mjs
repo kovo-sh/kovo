@@ -2,7 +2,7 @@
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-jobs.mjs`).
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
-import { isRemoteSession, OPENROUTER_KEYS_URL } from './openrouter-auth.mjs'
+import { isRemoteSession } from './openrouter-auth.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { SKIPPABLE_STEPS, statusData } from './setup-state.mjs'
@@ -70,11 +70,8 @@ export function modelOutcome(result, liveUrl) {
       ...needsHuman(result.reason, result.action),
       fixes: [
         // The USER types this line in their own terminal: it reads the key from the keyboard, never from the agent.
-        remediation(
-          'The user (not the agent) runs this in their own terminal after creating a key at '
-            + `${OPENROUTER_KEYS_URL}; it asks for the key without showing it. Relay it in full, then wait for the user`,
-          result.command,
-        ),
+        // The message already says where the key comes from and what the prompt does.
+        remediation('The user (not the agent) runs this in their own terminal: relay it in full, then wait', result.command),
         remediation('Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)', 'kovo setup --json'),
         remediation('Use the browser sign-in anyway (port forwarded)', 'kovo setup --json --browser-signin'),
         SKIP_MODEL_KEY,
