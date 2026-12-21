@@ -821,4 +821,5 @@ const SDR_PINS: readonly (readonly [string, string])[] = [
     'r305-dj-sdr-s1-denial-body-disclosed-leak-leaf-e6317804adc3-fp',
     'visibility_no_r_unique_leak_leaf',
   ],
+  ['r305-dj-sdr-s1-error-page-text-disclosed-leak-leaf-fp', 'visibility_no_r_unique_leak_leaf'],
 ]
