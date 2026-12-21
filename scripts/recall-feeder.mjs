@@ -38,6 +38,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs as utilParseArgs } from 'node:util'
+import { bootIdentity, ownerAlive, parseBootIdentity } from './lib/boot-safe-lock.mts'
 import { createLockFile, readLockFile, removeLockIf } from './lib/file-lock.mts'
 import { MERGE_LOCK_NAME } from './lib/kovo-dispatch-results.mjs'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -178,7 +179,7 @@ export function writeQueueAtomic(path, queue) {
 
 const sleepMs = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 
-/** Parsed owner record `{ pid, token, acquiredAt }`, or null when the text is unreadable/corrupt. */
+/** Parsed owner record `{ pid, owner, token, acquiredAt }`, or null when the text is unreadable/corrupt. */
 function parseQueueLockOwner(text) {
   try {
     const o = JSON.parse(text)
@@ -188,7 +189,7 @@ function parseQueueLockOwner(text) {
   }
 }
 
-/** Parsed owner record `{ pid, token, acquiredAt }`, or null when the lock is missing/unreadable/corrupt. */
+/** Parsed owner record `{ pid, owner, token, acquiredAt }`, or null when the lock is missing/unreadable/corrupt. */
 export function readQueueLockOwner(lock) {
   const cur = readLockFile(lock)
   return cur === null ? null : parseQueueLockOwner(cur.text)
@@ -199,13 +200,13 @@ export function readQueueLockOwner(lock) {
  * than LOCK_STALE_MS (a writer may still be mid-create). A live owner's lock is NEVER stale.
  */
 export function isQueueLockStale(owner, mtimeMs, { nowMs = Date.now(), isAlive = pidAlive } = {}) {
-  if (owner) return !isAlive(owner.pid)
+  if (owner) return !isAlive(owner.pid, owner.owner)
   return nowMs - mtimeMs > LOCK_STALE_MS
 }
 
 /**
  * ONE authoritative queue lock (`<queue>.lock`) shared by recall-feeder and recall-merge-sweeper.
- * Owner record `{ pid, token, acquiredAt }`; reclaimed only per `isQueueLockStale`; released only
+ * Owner record `{ pid, owner: bootIdentity(pid), token, acquiredAt }`; reclaimed only per `isQueueLockStale`; released only
  * while its token is still ours. Keep `fn` a short read-modify-write: never hold it across slow
  * external commands (pool probes, merge-batch).
  */
@@ -214,7 +215,12 @@ export function withQueueLock(path, fn, deps = {}) {
   const waitMs = deps.waitMs ?? LOCK_WAIT_MS
   fs.mkdirSync(dirname(path), { recursive: true })
   const lock = `${path}.lock`
-  const owner = { pid: process.pid, token: randomUUID(), acquiredAt: new Date().toISOString() }
+  const owner = {
+    pid: process.pid,
+    owner: bootIdentity(process.pid),
+    token: randomUUID(),
+    acquiredAt: new Date().toISOString(),
+  }
   const deadline = Date.now() + waitMs
   const stale = cur => isQueueLockStale(parseQueueLockOwner(cur.text), cur.mtimeMs, { isAlive })
   while (!createLockFile(lock, `${JSON.stringify(owner)}\n`)) {
@@ -391,14 +397,9 @@ export function readLogTail(logPath, bytes = LOG_TAIL_BYTES) {
   }
 }
 
-export function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err.code === 'EPERM'
-  }
+/** `pid` is the live process recorded with `owner` (its boot identity; absent on old records: PID probe alone). */
+export function pidAlive(pid, owner = null) {
+  return ownerAlive(pid, parseBootIdentity(owner))
 }
 
 export function readExitSidecar(logPath) {
@@ -431,7 +432,8 @@ export function spawnDispatch(item, { logDir = defaultLogDir(), now = new Date()
   const args = [SELF, '__wrap', logPath, '--', process.execPath, ...dispatchArgs(item)]
   const child = spawn(process.execPath, args, { cwd: REPO_ROOT, detached: true, stdio: 'ignore' })
   child.unref()
-  return { pid: child.pid, log: logPath }
+  const owner = child.pid === undefined ? null : bootIdentity(child.pid)
+  return { pid: child.pid, owner, log: logPath }
 }
 
 function runWrapper(logPath, cmd, args) {
@@ -469,7 +471,7 @@ const TICK_DEFAULTS = {
   getPoolStatus: () => readPoolStatus(),
   readLocalSignals: () => readLocalSignals(),
   readLogTail: logPath => readLogTail(logPath),
-  isAlive: pid => pidAlive(pid),
+  isAlive: (pid, owner) => pidAlive(pid, owner),
   readExit: logPath => readExitSidecar(logPath),
   spawnJob: (item, extra) => spawnDispatch(item, extra),
   redLockExists: () => fs.existsSync(defaultRedLockPath()),
@@ -481,7 +483,7 @@ function reapFinished(q, o, nowMs) {
   const rateLimits = []
   for (const item of q.items.filter(i => i.status === 'running')) {
     const exit = item.log ? o.readExit(item.log) : null
-    if (!exit && o.isAlive(item.pid)) continue
+    if (!exit && o.isAlive(item.pid, item.owner)) continue
     const exitCode = Number.isInteger(exit?.exitCode) ? exit.exitCode : null
     const status = exitCode === null ? 'failed' : statusForExit(exitCode, item)
     Object.assign(item, { status, exitCode, finishedAt: o.now().toISOString() })
@@ -540,8 +542,11 @@ export function runTick(opts = {}) {
     for (const item of selected) {
       if (item.mode === 'implement') item.mergeMode = o.decoupledMerge ? 'decoupled' : 'inline'
       const startedAt = o.now().toISOString()
-      const spawned = o.dryRun ? { pid: null, log: null } : o.spawnJob(item, { now: o.now() })
-      Object.assign(item, { status: 'running', startedAt, pid: spawned.pid, log: spawned.log })
+      const spawned = o.dryRun
+        ? { pid: null, owner: null, log: null }
+        : o.spawnJob(item, { now: o.now() })
+      const { pid, owner = null, log } = spawned
+      Object.assign(item, { status: 'running', startedAt, pid, owner, log })
       events.push({ event: 'DISPATCH', ...pick(item, DISPATCH_KEYS) })
     }
     const result = { events, blocked, slots, running: running + selected.length, redLock }

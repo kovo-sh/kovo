@@ -84,7 +84,15 @@ export function parseBootIdentity(v: unknown): BootIdentity | null {
  */
 export function ownerAlive(pid: unknown, id: BootIdentity | null): boolean {
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
-  if (!pidSignalable(pid)) return false
+  return pidSignalable(pid) && sameOwner(pid, id)
+}
+
+/**
+ * The identity half of `ownerAlive` for a holder whose PID probe is injected (`acquirePidLock`'s `isAlive`): false
+ * only when `id` proves the PID now names another process (another boot of this host, another start time); true when
+ * it matches or cannot be judged here (no identity, another host, unreadable `/proc`).
+ */
+export function sameOwner(pid: number, id: BootIdentity | null): boolean {
   if (id === null || id.host !== hostname()) return true
   const boot = currentBootId()
   if (id.bootId !== null && boot !== null && id.bootId !== boot) return false

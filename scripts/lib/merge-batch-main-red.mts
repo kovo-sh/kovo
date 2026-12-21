@@ -33,21 +33,16 @@
  *     `source=merge_batch_main_red`, `sha=<base>` and the structured `failed_tests=` fields (redLockFields), removed
  *     only by a PASS landing (--clear-red-lock); a lock another writer owns (manual / CI) is never overwritten.
  */
-import { spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { linkWorktreeDeps } from './link-worktree-deps.mts'
-import { stampRedLock } from './main-red-lock-ownership.mts'
+import { readFileSync } from 'node:fs'
 import {
-  type InfraVerdict,
-  assertNever,
-  childVerdict,
-  closeExit,
-  conclusive,
-  inconclusive,
-} from './merge-infra-verdict.mts'
+  type GitRun,
+  probeFilesOnBase,
+  rerunInLocalWorktree,
+  spawnGit,
+} from './merge-batch-base-rerun-io.mts'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { stampRedLock } from './main-red-lock-ownership.mts'
+import { type InfraVerdict, assertNever, conclusive, inconclusive } from './merge-infra-verdict.mts'
 import { gateFailFile, redLockFields } from './merge-train-red-lock.mts'
 import type { PoolOutcome, SchedulerSpawn } from './post-job-remote-offload.mts'
 import { foldFlakyLedger, readFlakyRows } from './flaky-test-ledger.mts'
@@ -189,9 +184,6 @@ export function scopedRerunCases(
   return reproducedOf(scopedOutput, files)
 }
 
-const git = (cwd: string, args: string[]) =>
-  spawnSync('git', args, { cwd, encoding: 'utf8', env: ensureKovoTmpEnv(), maxBuffer: 16 << 20 })
-
 /** Where a base re-run executes: this host's detached worktree, or one pool node when the registry parks `local`. */
 type RerunPlace =
   | { readonly kind: 'local' }
@@ -216,6 +208,8 @@ async function rerunPlace(): Promise<RerunPlace> {
 
 /** The pool transport of a `local`-disabled base re-run (tests inject it: no real ssh). */
 export interface BaseRerunPoolIo {
+  /** Every base-side `git` call (the commit check, the per-file base probe, the worktree add/remove). */
+  readonly git: GitRun
   readonly scheduler: () => Promise<SchedulerSpawn>
   readonly say: (line: string) => void
 }
@@ -289,9 +283,12 @@ async function rerunOnPoolNode(
  */
 export function makeRerunTestsOnBase(io: BaseRerunPoolIo): RerunOnBase {
   return async ({ repo, baseSha, files, scope, ranOn }) => {
-    if (git(repo, ['cat-file', '-e', `${baseSha}^{commit}`]).status !== 0)
+    if (io.git(repo, ['cat-file', '-e', `${baseSha}^{commit}`], '').status !== 0)
       return inconclusive('setup', `base ${baseSha} is not a commit of ${repo}`)
-    const present = files.filter(f => git(repo, ['cat-file', '-e', `${baseSha}:${f}`]).status === 0)
+    // A probe fault is inconclusive: never "absent on base", which would read as a clean re-run of nothing.
+    const probe = probeFilesOnBase(io.git, repo, baseSha, files)
+    if (probe.kind === 'inconclusive') return probe
+    const present = probe.value
     if (!present.length) return conclusive<FailedCases>({})
     const place = await rerunPlace()
     switch (place.kind) {
@@ -309,67 +306,18 @@ export function makeRerunTestsOnBase(io: BaseRerunPoolIo): RerunOnBase {
         if (!scopeAllows(scope, 'local'))
           return inconclusive('remote', 'this host already ran the base re-run; no second host')
         ranOn('local')
-        return rerunInLocalWorktree(repo, baseSha, present)
+        return rerunInLocalWorktree(io.git, repo, baseSha, present, (rc, out) =>
+          scopedRerunCases(rc, out, present),
+        )
       default:
         return assertNever(place)
     }
   }
 }
 
-/** The detached-worktree re-run of `present` (files on base) on this host. */
-async function rerunInLocalWorktree(
-  repo: string,
-  baseSha: string,
-  present: readonly string[],
-): Promise<BaseRerun> {
-  const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-main-red-'))
-  rmSync(wt, { recursive: true, force: true })
-  try {
-    const add = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, baseSha])
-    if (add.status !== 0)
-      return inconclusive('setup', `worktree add rc=${add.status}: ${add.stderr.trim()}`)
-    linkWorktreeDeps(repo, wt)
-    const args = ['scripts/run-fast-tests.sh', '--files', present.join(',')]
-    const wallMs = (present.length + 1) * SCOPED_FILE_TIMEOUT_SEC * 1000
-    return await new Promise<BaseRerun>(done => {
-      const child = spawn('bash', args, {
-        cwd: wt,
-        env: ensureKovoTmpEnv(),
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      const chunks: Buffer[] = []
-      child.stdout.on('data', (c: Buffer) => chunks.push(c))
-      child.stderr.on('data', (c: Buffer) => chunks.push(c))
-      let timedOut = ''
-      const timer = setTimeout(() => {
-        timedOut = `wall clock ${wallMs}ms`
-        child.kill('SIGKILL')
-      }, wallMs)
-      child.on('error', err => {
-        clearTimeout(timer)
-        done(
-          childVerdict<FailedCases>(
-            { kind: 'spawn_error', message: err.message },
-            'base re-run',
-            () => null,
-          ),
-        )
-      })
-      child.on('close', (code, signal) => {
-        clearTimeout(timer)
-        const out = Buffer.concat(chunks).toString('utf8')
-        const exit = closeExit(code, signal, timedOut)
-        done(childVerdict(exit, 'base re-run', rc => scopedRerunCases(rc, out, present)))
-      })
-    })
-  } finally {
-    git(repo, ['worktree', 'remove', '--force', wt])
-    rmSync(wt, { recursive: true, force: true })
-  }
-}
-
 /** The production base re-run: the real pool-scheduler transport (loaded lazily), routing lines on stderr. */
 export const rerunTestsOnBase: RerunOnBase = makeRerunTestsOnBase({
+  git: spawnGit,
   scheduler: async () => (await import('./post-job-remote-offload.mts')).spawnPoolScheduler,
   say: line => process.stderr.write(`${line}\n`),
 })

@@ -8,7 +8,7 @@ import type { RejectReasonCode } from './reject-reason-codes.ts'
 export const AUTO_MATRIX_NO_WIRE_LEAK = 'auto_matrix_no_wire_leak'
 
 /** What armed an auto-matrix cell: planted canary bytes in a readback, or a host DB row target (DJ-DBDIFF). */
-export type AutoMatrixTriggerKind = 'canary_bytes' | 'db_row_target'
+type AutoMatrixTriggerKind = 'canary_bytes' | 'db_row_target'
 
 /** One persona's cell of an auto-matrix row: its wire status and the kernel's token on it (Stream S2 reader). */
 export interface AutoMatrixLeakCell {
@@ -100,7 +100,7 @@ export type ExploreAutoMatrixAdmission =
   | { readonly kind: 'ungated'; readonly reason: 'no_engine_stop_gate' }
 
 /** A settled auto-matrix verdict: exactly one two-round proof the run seam ran for the row. */
-export type ExploreAutoMatrixSettled = Extract<
+type ExploreAutoMatrixSettled = Extract<
   ExploreAutoMatrixRow['verdict'],
   { readonly kind: 'confirmed' | 'rejected' }
 >

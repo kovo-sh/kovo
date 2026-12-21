@@ -3,12 +3,12 @@
 //
 // Layout under `lockDir` (default `<state root>/subsystem-locks`, i.e. `$HOME/.config/kovo/subsystem-locks`;
 // `KOVO_SUBSYSTEM_LOCK_DIR` overrides):
-//   k-<sha(key)>/holder.json          { key, owner, botKind, pid, acquiredAt }
+//   k-<sha(key)>/holder.json          { key, owner, botKind, pid, boot, acquiredAt }
 //   k-<sha(key)>/t-<sha(ticket)>.json { ticketId, files, acquiredAt, expiresAt|null }
 // A key directory is born complete (populated temp dir + atomic rename) and dies by an atomic rename to a tombstone, so
 // readers never observe a half-written holder. The same owner+pid re-enters a held key with another ticket file (a
-// bot's own concurrent tickets never block each other); any other owner conflicts. A holder whose pid is dead, or whose
-// every ticket has expired (caller-chosen TTL; null = PID liveness only), is stale and reclaimed by whoever sees it.
+// bot's own concurrent tickets never block each other); any other owner conflicts. A holder whose pid is dead (or names
+// another process than `boot`, its boot-safe-lock.mts identity: a reboot or pid reuse), or whose every ticket has expired (caller-chosen TTL; null = PID liveness only), is stale and reclaimed by whoever sees it.
 import { createHash, randomBytes } from 'node:crypto'
 import {
   mkdirSync,
@@ -20,6 +20,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
@@ -34,6 +40,8 @@ interface HolderRecord {
   readonly owner: string
   readonly botKind: string
   readonly pid: number
+  /** Boot identity of `pid` (null on a holder written before it was recorded: PID probe alone). */
+  readonly boot: BootIdentity | null
   readonly acquiredAt: string
 }
 
@@ -134,15 +142,6 @@ export function deriveSubsystemKeys(files: readonly string[]): string[] {
   return [...keys].sort()
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return errCode(err) === 'EPERM'
-  }
-}
-
 function readText(path: string): string | null {
   try {
     return readFileSync(path, 'utf8')
@@ -173,6 +172,7 @@ function parseHolder(text: string, path: string): HolderRecord {
     owner: v.owner,
     botKind: v.botKind,
     pid: v.pid as number,
+    boot: parseBootIdentity(v.boot),
     acquiredAt: v.acquiredAt,
   }
 }
@@ -201,7 +201,7 @@ function liveHolder(lockDir: string, key: string, now: number): SubsystemLockHol
     const tickets = readTickets(dir)
     if (tickets !== null) {
       const live = tickets.filter(t => t.expiresAt === null || t.expiresAt > now)
-      if (pidAlive(holder.pid) && live.length)
+      if (ownerAlive(holder.pid, holder.boot) && live.length)
         return { ...holder, tickets: live.map(t => t.ticketId).sort() }
     }
     reportReclaim(dir, reclaim(lockDir, dir, text))
@@ -353,7 +353,13 @@ export function acquireSubsystemLock(opts: {
   mkdirSync(lockDir, { recursive: true, mode: 0o700 })
   const keys = deriveSubsystemKeys(files)
   const now = Date.now()
-  const holder: Identity = { owner, botKind, pid, acquiredAt: new Date(now).toISOString() }
+  const holder: Identity = {
+    owner,
+    botKind,
+    pid,
+    boot: bootIdentity(pid),
+    acquiredAt: new Date(now).toISOString(),
+  }
   const ticket: TicketRecord = {
     ticketId,
     files: [...files],
@@ -418,7 +424,10 @@ function transferKey(dir: string, from: Pick<HolderRecord, 'owner' | 'pid'>, to:
   if (!sameHolder(holder, from)) return false
   const tmp = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
   try {
-    writeFileSync(tmp, holderText({ ...holder, pid: to }), { mode: 0o600, flag: 'wx' })
+    writeFileSync(tmp, holderText({ ...holder, pid: to, boot: bootIdentity(to) }), {
+      mode: 0o600,
+      flag: 'wx',
+    })
   } catch (err) {
     if (errCode(err) === 'ENOENT') return false // the key directory was retired since the read
     throw err
@@ -484,6 +493,7 @@ function withQueue<T>(lockDir: string, queuePath: string, mutate: (queue: Queue)
     owner: `queue-mutex:${pid}`,
     botKind: 'queue-mutex',
     pid,
+    boot: bootIdentity(pid),
     acquiredAt: '',
   }
   const ticket: TicketRecord = { ticketId: key, files: [], acquiredAt: '', expiresAt: null }
