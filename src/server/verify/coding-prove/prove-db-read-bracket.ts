@@ -33,6 +33,7 @@ import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-
 import {
   FRESH_TENANTS_UNATTESTED,
   hostPlantedRowCustodyOf,
+  liveOwnershipProofOf,
   type DbRowGrantPremise,
 } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -416,13 +417,15 @@ function readPremiseOf(core: ProveHostCore, b: ReadBracketState): DbRowGrantPrem
   core.onCounter?.(`coding_prove.db_row_read.premise.${proof.kind}`)
   // An identity row carries no fresh-tenant attestation: no row-bound premise is minted from it.
   if (proof.kind === 'identity_row') return hostPlantedRowCustodyOf(null)
-  const fkParents = ownerFkParentsOf(proof)
+  // The kernel reads the walk hop by hop: the direct parents as one hop, a walked lineage one row per hop.
+  const hops =
+    proof.kind === 'multihop_fk_walk' ? proof.lineage.map(r => [r]) : [ownerFkParentsOf(proof)]
   return hostPlantedRowCustodyOf({
     table: b.target.table,
     pk: b.target.pk,
     epochId: pre.fact.epochId,
     ownerFkWalk: 'owned',
-    fkParents,
+    proof: liveOwnershipProofOf(hops),
     foreignParent: false,
   })
 }

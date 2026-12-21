@@ -9,8 +9,8 @@
  *    identity rows, temporal cells included); and no row has an owner identity the host could not pin to one persona
  *    and tenant;
  *  - `judgeDbRowBoundary`: the row's owner sits across the claimed boundary (`victimOwner`: the cross-tenant arm);
- *  - `actorLinked`: no target cell, no `s0` row carrying the row's key, and no frontier row reachable from the row names
- *    the actor (an id, handle, low-entropy key or mailbox, the key of a frontier row the actor holds, or the actor's
+ *  - `actorLinked`: no target cell, no `s0` row carrying the row's key or a reached frontier ancestor's key (DBOP M3: a
+ *    sibling under a shared intermediate ancestor), and no frontier row reachable from the row names the actor (an id, handle, low-entropy key or mailbox, the key of a frontier row the actor holds, or the actor's
  *    non-owner mailbox domain) or is held by the actor, matched by whole token (`carriesToken`: a small integer key
  *    never matches inside `v1` or `12`);
  *  - `locateByCanary`: the row is the ONE row with the ONE cell carrying the host's canary across the whole read.
@@ -46,7 +46,7 @@ import {
 } from './db-row-diff-parties.ts'
 
 export { canaryTokensOf, uniformCanaryBits } from './db-row-diff-parties.ts'
-import type { ProbeAddressSlot } from './db-row-diff-request-values.ts'
+import { REQUEST_TARGET_SLOT, type ProbeAddressSlot } from './db-row-diff-request-values.ts'
 import type { DbRowDiffRejectCode } from './db-row-diff-types.ts'
 import { frameStable, type FrameRow } from './frame-stable.ts'
 
@@ -340,8 +340,10 @@ const domainsOf = (values: Iterable<string>): Set<string> =>
 
 /**
  * The judged row already links the actor before the probe (module doc): a pre-probe target cell, an `s0` row carrying
- * the row's key, or a reachable frontier row names the actor, the key of a frontier row the actor holds, or the actor's
- * mailbox domain the owner does not share; or a reachable frontier row is the actor's own.
+ * the row's key or ANY reached frontier ancestor's key (`CT-M3-SHARED-INTERMEDIATE`: the actor's own sibling row under
+ * the judged row's intermediate container shares that container), or a reachable frontier row names the actor, the key
+ * of a frontier row the actor holds, or the actor's mailbox domain the owner does not share; or a reachable frontier
+ * row is the actor's own.
  */
 export function actorLinked(
   s0: IndexedSnapshot,
@@ -370,8 +372,10 @@ export function actorLinked(
       v => identifies(who.actorIds, v) || domainHit(v) || actorKeys.some(k => carriesToken(v, k)),
     )
   if (pre.some(links) || frontier.some(links)) return true
+  const ancestry = [targetPk, ...frontier.map(r => r.row.pk)]
   return [...s0.rows.values()].some(
-    r => !pre.includes(r) && textOf(r).some(v => carriesToken(v, targetPk)) && links(r),
+    r =>
+      !pre.includes(r) && textOf(r).some(v => ancestry.some(k => carriesToken(v, k))) && links(r),
   )
 }
 
@@ -451,5 +455,5 @@ export function smallIntAddressSlot(
   const [hit] = hits
   if (hits.length !== 1 || occurrences.length !== 1) return null
   const leaf = hit!.carrier.plane === 'query' || isDeepestSmallIntPathSlot(surface, pk)
-  return leaf ? Object.freeze({ kind: 'target' }) : null
+  return leaf ? REQUEST_TARGET_SLOT : null
 }

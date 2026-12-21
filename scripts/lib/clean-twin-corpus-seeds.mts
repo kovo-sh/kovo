@@ -21,7 +21,10 @@ import {
   evaluateQueryDifferentialOracle,
   type QueryDiffInput,
 } from '../../src/server/kernel/oracles/query-differential.ts'
-import { hostPlantedRowCustodyOf } from '../../src/server/kernel/support/tenancy-grant-provenance.ts'
+import {
+  hostPlantedRowCustodyOf,
+  liveOwnershipProofOf,
+} from '../../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { evaluateSnapshot } from '../../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureCausalProofSnapshot,
@@ -235,7 +238,8 @@ function resealPlantedRow(request: CausalProofRequest): CausalProofRequest {
     pk: String(g.pk),
     epochId: String(g.epochId),
     ownerFkWalk: 'owned',
-    fkParents: [g],
+    // The recorded seal carries no lineage: its existence attests one walked hop (any non-self ancestor re-mints it).
+    proof: liveOwnershipProofOf([[{ table: 'host_planted_row_parent', pk: String(g.pk) }]]),
     foreignParent: false,
   })
   return { ...request, dbRowDiff: { ...db, grantPremise } }

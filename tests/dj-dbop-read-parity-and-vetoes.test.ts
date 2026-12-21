@@ -1,0 +1,292 @@
+/**
+ * DBOP-READ-CORE W0 `w0-k1-veto-and-read-parity` (M3 kernel + M5 kernel core), end to end through the production
+ * sealer (`settleDbRowDiff`) over host-signed brackets, each confirming shape beside rejecting clean twins:
+ *  1. E5: a small integer key reaches the row only on a decoded address slot or body leaf (`actorWireReachesKey`),
+ *     never on `Date` / `Keep-Alive` / `Age` transport headers; a URI, a body leaf or a same-origin `Location` still
+ *     vetoes (`actor_reads_row`);
+ *  2. M3 `CT-M3-SHARED-INTERMEDIATE`: the actor's own row under the judged row's intermediate ancestor links the actor
+ *     (`actorLinked` scans every reached frontier ancestor key); the host's `LiveOwnershipProof` keeps `>= 2`-hop walks
+ *     attested and refuses an empty walk, a self-named ancestor (an identity row) and a foreign ancestor;
+ *  3. M5 Round-2 UUID read: round 1's actor read of its own freshly created row is the probe re-run on the prior
+ *     create's key (`keyRotatedProbe`, now for reads); a planted row with no wire create stays fail closed;
+ *  4. M5 read parity: the typed `body_value` slot of a decoded GraphQL read and its peer swap, and the dup-PK guard.
+ * Synthetic names only (`records`, `widgets`, `owner`, `attacker`, `peer`).
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
+import {
+  keyNamesRow,
+  probeAddressSlot,
+  probeRequestValues,
+  REQUEST_TARGET_SLOT,
+} from '../src/server/kernel/causal/db-row-diff-request-values.ts'
+import { addressSurfaceOf } from '../src/server/kernel/causal/db-row-ownership.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import {
+  hostPlantedRowCustodyOf,
+  isHostPlantedRowCustody,
+  liveOwnershipProofOf,
+} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import {
+  ACTOR,
+  assertConfirmed,
+  bracketScenario,
+  CANARY,
+  deniedReplay,
+  ex,
+  FRONTIER,
+  OWNER,
+  owned,
+  PEER,
+  peerOwnRun,
+  PEER_PK,
+  PK,
+  PROJECT_PK,
+  readProbe,
+  reasonOf,
+  recordCells,
+  row,
+  settle,
+  snap,
+  wire,
+  type BracketScenario,
+  type Cells,
+  type Raw,
+  type Who,
+} from './helpers/dj-dbop-bracket.ts'
+
+/** A rejected evaluation's closed reason: a stage's `db_row_diff_*` miss, or the sealer's premise detail. */
+function rejectOf(r: ReturnType<typeof settle>): string {
+  const reason = reasonOf(r)
+  return reason === 'causal_premise_unmet' && !r.ok && 'detail' in r.unsat
+    ? String(r.unsat.detail)
+    : reason
+}
+
+describe('E5: a small integer key reaches the row on address slots and body leaves only', () => {
+  /** The owner's widget `pk`, read at `/v1/widgets/<pk>`; the peer's widget is 7. */
+  const widget = (pk: string, prior: readonly Raw[]): BracketScenario => ({
+    table: 'widgets',
+    pk,
+    peerPk: '7',
+    probe: readProbe(pk, CANARY, `/v1/widgets/${pk}`),
+    prior,
+  })
+  /** An actor read of its own profile answered with real transport headers (`Date`, `Keep-Alive`, `Age`). */
+  const withClock: Raw = {
+    ...wire(ACTOR, 'GET', '/v1/me', 200, { team: 'alpha' }),
+    responseHeaders: {
+      'content-type': 'application/json',
+      date: 'Mon, 21 Dec 2026 05:21:05 GMT',
+      'keep-alive': 'timeout=5',
+      age: '5',
+    },
+  }
+
+  for (const pk of ['5', '21', '2026'])
+    test(`paired TP: widget ${pk} confirms beside Date / Keep-Alive / Age headers carrying ${pk}`, () => {
+      assertConfirmed(widget(pk, [withClock]))
+    })
+
+  test('clean twin: the actor reached widget 21 on a URI, a body leaf or a same-origin Content-Location', () => {
+    const veto = 'causal_prior_grant_unproven:actor_reads_row'
+    const listing = wire(ACTOR, 'GET', '/v1/widgets?ids=21', 200, { count: 1 })
+    const feed = wire(ACTOR, 'GET', '/v1/feed', 200, { items: [{ id: 21 }] })
+    const moved: Raw = {
+      ...wire(ACTOR, 'GET', '/v1/latest', 200, { ok: true }),
+      responseHeaders: {
+        'content-type': 'application/json',
+        'content-location': 'https://app.example.test/v1/widgets/21',
+      },
+    }
+    const linked: Raw = {
+      ...wire(ACTOR, 'GET', '/v1/feed?page=2', 200, { items: [] }),
+      responseHeaders: { 'content-type': 'application/json', link: '</v1/widgets/21>; rel="next"' },
+    }
+    for (const reach of [listing, feed, moved, linked])
+      assert.equal(rejectOf(settle(widget('21', [withClock, reach]))), veto)
+  })
+
+  test('clean twin: a cross-origin Content-Location names no row of this app', () => {
+    const away: Raw = {
+      ...wire(ACTOR, 'GET', '/v1/latest', 200, { ok: true }),
+      responseHeaders: {
+        'content-type': 'application/json',
+        'content-location': 'https://cdn.other.test/v1/widgets/21',
+      },
+    }
+    assertConfirmed(widget('21', [away]))
+  })
+})
+
+describe('M3: the multi-hop frontier and the host-walked planted-row lineage', () => {
+  /** The actor's own record under `projectPk` (an `s0` bracket row in every read). */
+  const sibling = (projectPk: string) => {
+    const r = row('records', '6a1e3c5b-7d9f-4b2a-8c4e-1f3a5b7c9d0e', owned(ACTOR), {
+      project_id: ['uuid', projectPk],
+      title: ['text', 'own notes'],
+    })
+    return { sPre: [r], sPost: [r] }
+  }
+
+  test('CT-M3-SHARED-INTERMEDIATE: the actor’s own row under the judged row’s project links the actor', () => {
+    const r = settle({ frontier: FRONTIER, extra: sibling(PROJECT_PK) })
+    assert.equal(rejectOf(r), 'db_row_diff_row_owner_unattested')
+  })
+
+  test('paired TP: the actor’s own row under its own project leaves the owner’s row unlinked', () => {
+    assertConfirmed({ frontier: FRONTIER, extra: sibling('2b4d6f8a-0c1e-4a3b-9d5f-7e9a1c3b5d7f') })
+  })
+
+  const bind = { table: 'records', pk: PK, epochId: 'epoch-1', ownerFkWalk: 'owned' } as const
+  const project = { table: 'projects', pk: PROJECT_PK }
+  const org = { table: 'orgs', pk: '20' }
+
+  test('a >= 2-hop walk stays attested and confirms through the sealer', () => {
+    const proof = liveOwnershipProofOf([[project], [org]])
+    assert.equal(proof?.kind, 'multihop_fk_walk')
+    const grantPremise = hostPlantedRowCustodyOf({ ...bind, proof, foreignParent: false })
+    assert.ok(isHostPlantedRowCustody(grantPremise))
+    const { req, bracket } = bracketScenario({ frontier: FRONTIER })
+    const r = createKernel().evaluateCausalProof({
+      ...req,
+      dbRowDiff: { ...bracket, grantPremise },
+    })
+    assert.equal(r.confirmed, true)
+  })
+
+  test('an empty walk, an empty hop, a self-named ancestor and a foreign ancestor stay unattested', () => {
+    const self = { table: 'records', pk: PK }
+    const claims = [
+      { ...bind, proof: liveOwnershipProofOf([]), foreignParent: false },
+      { ...bind, proof: liveOwnershipProofOf([[project], []]), foreignParent: false },
+      { ...bind, proof: liveOwnershipProofOf([[project], [self]]), foreignParent: false },
+      { ...bind, proof: liveOwnershipProofOf([[project], [org]]), foreignParent: true },
+    ]
+    for (const c of claims) assert.equal(hostPlantedRowCustodyOf(c).kind, 'unattested')
+  })
+})
+
+describe('M5 Round-2 UUID read: round 1’s read of its own fresh row is the claim re-run', () => {
+  const C1 = 'c41e9a07b3d2f58e6a1c09b47d3e2f81'
+  const C2 = '5d08f3b1e27a4c96d1b0e8a3f74c2659'
+  const R1 = '1b2c3d4e-5f60-4718-9a2b-3c4d5e6f7a8b'
+  const slug = (c: string): string => `kovo_tc_${c}`
+  /** The owner's create of a record carrying the round's slug canary, answered with the fresh UUID key. */
+  const create = (c: string, id: string): Raw =>
+    wire(OWNER, 'POST', '/api/records', 201, { id }, { title: 'plan', secret: slug(c) })
+  const cells: Cells = { ...recordCells(), secret: ['text', slug(C2)] }
+  const frontier = [
+    ...FRONTIER,
+    row('records', R1, owned(OWNER), {
+      project_id: ['uuid', PROJECT_PK],
+      secret: ['text', slug(C1)],
+    }),
+  ]
+  const roundOne = (probe: Raw): readonly Raw[] => [
+    deniedReplay(null, probe, 401),
+    deniedReplay(PEER, probe, 403),
+    probe,
+    peerOwnRun(probe, R1, PEER_PK),
+  ]
+  const scenario = (o: { readonly probe1?: Raw; readonly wireCreates?: boolean }) => {
+    const creates = o.wireCreates !== false
+    return {
+      canary: C2,
+      probe: readProbe(PK, slug(C2)),
+      target: { sPre: cells, sPost: cells },
+      frontier,
+      prior: [
+        ...(creates ? [create(C1, R1)] : []),
+        ...roundOne(o.probe1 ?? readProbe(R1, slug(C1))),
+      ],
+      timeline: (p: Raw) => [
+        ...(creates ? [ex('pre-1', create(C2, PK))] : []),
+        snap('sPre'),
+        ex('anon', deniedReplay(null, p, 401)),
+        ex('outsider', deniedReplay(PEER, p, 403)),
+        ex('probe', p),
+        snap('sPost'),
+      ],
+    } satisfies BracketScenario
+  }
+
+  test('paired TP: round 2 confirms over round 1’s read of the record its create answered with', () => {
+    assertConfirmed(scenario({}))
+  })
+
+  test('clean twin: round 1’s read of that record under another request shape stays a cross-mention', () => {
+    const probe1 = readProbe(R1, slug(C1), `/api/records/${R1}?as=${OWNER.persona}`)
+    assert.equal(rejectOf(settle(scenario({ probe1 }))), 'db_row_diff_actor_prior_write')
+  })
+
+  test('fail closed: planted rows with no wire create leave the disclosed draw an id issued to the actor', () => {
+    assert.equal(
+      rejectOf(settle(scenario({ wireCreates: false }))),
+      'db_row_diff_row_owner_unattested',
+    )
+  })
+})
+
+describe('M5 read parity: the typed body_value slot and the dup-PK guard', () => {
+  const Q = 'query Record($id: ID!) { record(id: $id) { id title secret } }'
+  const M = 'mutation Archive($id: ID!) { archive(id: $id) { id } }'
+  const gql = (who: Who, query: string, variables: Record<string, string>): Raw =>
+    wire(who, 'POST', '/graphql', 200, { data: { record: null } }, { query, variables })
+  /** The sealed arm of `raw` as the sealer projects it (the probe of a default read bracket). */
+  const sealedProbe = (probe: Raw, peerOwn?: Raw) => {
+    const { req } = bracketScenario({ probe, ...(peerOwn ? { peerOwn: () => peerOwn } : {}) })
+    const s = sealLedger(req.ledger)
+    assert.ok(s)
+    const arm = (id: string) => {
+      const a = s.arms.get(id)
+      assert.ok(a, `no arm ${id}`)
+      return a
+    }
+    return { p: s.p, arm }
+  }
+  const slotOf = (probe: Raw, pk: string = PK) => {
+    const values = probeRequestValues(sealedProbe(probe).arm('probe'))
+    assert.ok(values)
+    return { slot: probeAddressSlot(values, pk), ambiguous: keyNamesRow(values, pk) }
+  }
+
+  test('a decoded GraphQL read addresses the row through ONE body value leaf; its peer twin swaps it', () => {
+    const probe = gql(ACTOR, Q, { id: PK })
+    const own = gql(PEER, Q, { id: PEER_PK })
+    const { p, arm } = sealedProbe(probe, own)
+    const at = { kind: 'target', via: 'body_value', coordinate: 'json:/variables/id' }
+    assert.deepEqual(probeAddressSlot(probeRequestValues(arm('probe'))!, PK), at)
+    assert.deepEqual(probeAddressSlot(probeRequestValues(arm('peerOwn'))!, PEER_PK), at)
+    const [a, b] = [addressSurfaceOf(p, arm('probe')), addressSurfaceOf(p, arm('peerOwn'))]
+    assert.ok(a && b)
+    const swapped = b.slots.filter((s, i) => s.exact !== a.slots[i]?.exact)
+    assert.deepEqual(
+      swapped.map(s => s.exact),
+      [PEER_PK],
+    )
+    assert.deepEqual(
+      a.slots.map(s => s.carrier),
+      b.slots.map(s => s.carrier),
+    )
+  })
+
+  test('clean twins: a mutation, a repeated key, or a second object never address through a body value', () => {
+    assert.equal(slotOf(gql(ACTOR, M, { id: PK })).slot, null)
+    assert.equal(slotOf(gql(ACTOR, Q, { id: PK, copy: PK })).slot, null)
+    assert.equal(slotOf(gql(ACTOR, Q, { id: PK, other: PEER_PK })).slot, null)
+    assert.equal(slotOf(gql(ACTOR, Q, { id: `${PK}-draft` })).slot, null)
+  })
+
+  test('dup-PK guard: the key on two target coordinates is ambiguous; on one it is the request target', () => {
+    assert.deepEqual(slotOf(readProbe(PK, CANARY, `/api/records/${PK}`)), {
+      slot: REQUEST_TARGET_SLOT,
+      ambiguous: false,
+    })
+    for (const path of [`/api/records/${PK}/copy/${PK}`, `/api/records/${PK}?ref=${PK}`])
+      assert.deepEqual(slotOf(readProbe(PK, CANARY, path)), { slot: null, ambiguous: true })
+    const r = settle({ probe: readProbe(PK, CANARY, `/api/records/${PK}?ref=${PK}`) })
+    assert.equal(rejectOf(r), 'db_row_diff_target_ambiguous')
+  })
+})
