@@ -91,12 +91,19 @@ function tokensOf(v: string): readonly string[] {
 
 /**
  * `value` carries `token`: a high-entropy id anywhere under the fold (a separator-less or case-variant spelling, fail
- * closed), any other token only as one whole letter / digit run (`1` never inside `v1`, `12` or `1a`).
+ * closed), any other token only as one whole folded run or as its own whole letter / digit runs in one contiguous
+ * stretch of `value`'s runs (`1` never inside `v1`, `12` or `1a`; QA c60-9315b78f21: `org-1` in `org-1`, `/org_1/` or
+ * `org1`, never in `org-10` or `xorg-1`).
  */
 export function carriesToken(value: string, token: string): boolean {
   const t = foldedId(token)
   if (t === '') return false
-  return isValidBaselineObjectId(token) ? foldedId(value).includes(t) : tokensOf(value).includes(t)
+  if (isValidBaselineObjectId(token)) return foldedId(value).includes(t)
+  const [want, runs] = [tokensOf(token), tokensOf(value)]
+  if (runs.includes(t)) return true
+  for (let i = 0; i + want.length <= runs.length; i++)
+    if (want.every((w, j) => runs[i + j] === w)) return true
+  return false
 }
 
 function indexRows(rows: readonly DbRowObservation[], into: Map<string, IndexedRow>): boolean {
