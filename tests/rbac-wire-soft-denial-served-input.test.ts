@@ -58,7 +58,8 @@ function factsOf(xs: readonly CorpusExchange[], personas: readonly CorpusPersona
   return buildOracleFactGraph(
     xs.map((ex, i) => {
       const p = personas.find(x => x.handle === ex.persona)
-      const json = ex.mediaType === 'application/json' ? (JSON.parse(ex.body) as unknown) : undefined
+      const json =
+        ex.mediaType === 'application/json' ? (JSON.parse(ex.body) as unknown) : undefined
       return {
         exchangeId: ex.id,
         seq: i + 1,
