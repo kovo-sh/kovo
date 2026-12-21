@@ -18,7 +18,8 @@
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { pageOfHttpUrl, pageRoute } from '../../support/browser-page-route.ts'
 import { normalizeHttpOrigin } from '../../support/host-exchange-witness.ts'
-import type { ActorEntitlement, CausalRejectCode } from '../evaluator.ts'
+import type { EffectRejectCode } from '../effects/effect-module-contract.ts'
+import type { ActorEntitlement } from '../evaluator.ts'
 import type { BoundaryDimension } from '../neg-control.ts'
 
 /** One binding call the host's isolated Playwright `exposeBinding` sink recorded. */
@@ -87,7 +88,7 @@ function sinkNonceTier(nonce: unknown): NonceTier {
   if (nonce.length >= 22) return distinct >= 10 ? 'default' : 'weak'
   return distinct >= 8 ? 'compact' : 'weak'
 }
-const miss = (rejectCode: CausalRejectCode, reason: string) =>
+const miss = (rejectCode: EffectRejectCode, reason: string) =>
   ({
     ok: false,
     confirmed: false,

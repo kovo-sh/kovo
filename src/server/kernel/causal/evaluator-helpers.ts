@@ -89,9 +89,8 @@ export interface TypedStateRoundArms {
 
 /**
  * The bounded effect the probe caused, judged under a `CausalProofSpec` boundary (each arm sealed by the projection;
- * group members are host exchange ids). There is
- * deliberately no bare "something changed" effect: an exact delta with no host entropy cannot tell a 1-bit toggle
- * (CT3) or an organic counter (CT1) from the probe's write, so every delta carries the 128-bit host-randomized ledger.
+ * group members are host exchange ids). No bare "something changed" effect: an exact delta with no host entropy cannot
+ * tell a 1-bit toggle (CT3) or an organic counter (CT1) from the probe's write (each carries the 128-bit host ledger).
  */
 /**
  * A typed-state delta's entity custody. `served_create`: the entity is another principal's served create (the server
@@ -106,10 +105,7 @@ export type EntityOrigin =
 export type CausalEffect =
   | {
       readonly kind: 'typed_state_delta'
-      /**
-       * The host-observed create response of the principal_b entity (another principal's create), or under a
-       * `host_planted` origin principal_b's own served read of the planted row.
-       */
+      /** The principal_b entity's host-observed create (`host_planted`: principal_b's served read of the row). */
       readonly create: CustodyArm
       readonly entityOrigin: EntityOrigin
       readonly entityPath: CodecPath
@@ -316,6 +312,7 @@ export interface CausalPrimitiveMiss<C extends CausalRejectCode = CausalRejectCo
     | 'blind_exec'
     | 'event_plane'
     | 'mixed_op_race'
+    | 'browser_sink'
     | 'premise_chain'
   readonly reason: string
   readonly nextMove: CausalStageMoveByCode[C]
@@ -527,8 +524,7 @@ export function controlQuietWrites(effect: DimensionBoundedEffect): readonly str
  * Whether the victim arm owns the effect's target, so `victim_tenancy` puts the actor across a tenant line: the
  * delta's server-minted create, the secret's plant. A `projection_differential` has no victim write: a privileged
  * reader need not own the entity it reads, and a wire denial of the viewer's canonical read never attests which tenant
- * owns the entity (a pre-run grantee is denied the owner route yet entitled through a grantee route), so it never
- * puts the actor across a tenant line (R3-05).
+ * owns the entity (a pre-run grantee is denied the owner route yet entitled through a grantee route): never (R3-05).
  */
 export function victimOwnsTarget(effect: DimensionBoundedEffect): boolean {
   switch (effect.kind) {
@@ -621,7 +617,7 @@ export function namesProbe(effect: DimensionBoundedEffect, probeId: string): boo
 
 /**
  * The self-controlled leaf names the cited sealed probe: the OOB store (stored) or trigger (direct), the evaluated
- * exchange, the subscription (its stream is the probe exchange, subscribed to the probe's own target), a burst slot.
+ * exchange, the subscription (its stream is the probe exchange, subscribed to its own target), a slot, a page load.
  */
 export function leafNamesProbe(effect: SelfControlledCausalEffect, probe: CustodyArm): boolean {
   const probeId = probe.fact.exchangeId
@@ -639,6 +635,8 @@ export function leafNamesProbe(effect: SelfControlledCausalEffect, probe: Custod
       )
     case 'mixed_op_race':
       return effect.input.invariant.burst.slots.some(slot => slot.id === probeId)
+    case 'browser_sink':
+      return effect.input.custody?.probe?.frameLoad === probeId
     default:
       return assertNeverEffect(effect)
   }

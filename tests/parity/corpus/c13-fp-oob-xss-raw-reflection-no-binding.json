@@ -5,7 +5,8 @@
   "description": "C13 rejecting FP: payload text reflected in markup (or a dialog/console hook, or a witness without a binding invocation) is not execution. browser_exec requires the isolated exposeBinding sink to be invoked with the per-run nonce; the executing twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/oracles/browser-exec.ts",
+      "src/server/kernel/causal/effects/browser-sink-effect.ts"
     ],
     "classes": [
       "browser_exec",

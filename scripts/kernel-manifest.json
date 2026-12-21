@@ -76,6 +76,7 @@
     "src/server/kernel/causal/db-row-scope-rebase.ts",
     "src/server/kernel/causal/delta-witness.ts",
     "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
+    "src/server/kernel/causal/effects/browser-sink-effect.ts",
     "src/server/kernel/causal/effects/effect-module-contract.ts",
     "src/server/kernel/causal/effects/event-plane-race-effect.ts",
     "src/server/kernel/causal/effects/generated-effects-index.ts",
@@ -1801,6 +1802,14 @@
     },
     {
       "file": "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/effects/browser-sink-effect.ts",
       "reasons": [
         "kernel_directory"
       ],

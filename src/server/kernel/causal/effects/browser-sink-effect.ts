@@ -1,0 +1,122 @@
+/**
+ * P2-2B-Pre-3k2: the `browser_sink` self-controlled causal effect (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM,
+ * zero-regex, zero-wordlist) for reflected / DOM browser execution. The probe navigation's own sealed top-level document
+ * load delivered the host-minted sink nonce (the claim's probe), and the leaf judges its own control: the silent clean
+ * twin, an independent navigation of the same page without the payload. Judged only on one sealed fact projection:
+ *  - twin: a sealed, served document load other than the probe's, on the probe load's origin and operation (the same
+ *    page), whose sealed request never carries the nonce (`false` only: an unobservable plane never rules it out);
+ *  - reflected: the probe load's sealed request target or raw body (a plane another origin can force a victim's
+ *    navigation to send; never only a header) carries the nonce verbatim (the host `carriesNonce` flag alone never
+ *    attests delivery); a DOM execution may ride a fragment the wire never sees, so it binds no request plane;
+ *  - Playwright custody: the veto-only `browserSinkGate` (`../adapters/browser-exec-parity.ts`) with no stored write, so
+ *    the `c56-h2` nonce tier / channel, binding installed + invoked, in-window witness from the frame's origin, the
+ *    `gen10-w1` / `peel4` executing contexts (`about:srcdoc`, sandboxed, off-page and cross-origin frames reject) and the
+ *    silent twin (installed, never invoked, no payload, bound to the sealed twin load) all hold; a stored execution
+ *    cites a sealed write and never discharges here (`execution_write_mismatch`).
+ * The leaf carries the sink nonce's base64url entropy (`6` bits per char; the gate admits only `>= 72`-bit nonces).
+ */
+import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
+import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
+import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import { browserSinkGate, type BrowserSinkCustody } from '../adapters/browser-exec-parity.ts'
+import { requestCarries, served } from './read-disclosure-effect.ts'
+import {
+  definePureEffectModule,
+  type EffectDischarge,
+  type EffectRejectCode,
+} from './effect-module-contract.ts'
+
+/** A reflected / DOM execution's custody and its clean twin's sealed document load (the probe is the claim's). */
+export interface BrowserSinkEffectInput {
+  /** The host Playwright sink custody of the probe navigation and its clean twin (`reflected` / `dom`). */
+  readonly custody: BrowserSinkCustody
+  /** Sealed exchange id of the clean twin navigation's top-level document load. */
+  readonly twinLoad: string
+}
+
+interface BrowserSinkStageMove {
+  readonly causal_spec_malformed: 'cite_projected_arms'
+  readonly causal_boundary_uncontrolled: 'witness_dimension_control'
+  readonly causal_effect_unwitnessed: 'redraw_host_entropy'
+}
+/** A fail-closed miss no obligation leaf reports (shape of the evaluator's `CausalPrimitiveMiss`). */
+interface BrowserSinkMiss {
+  readonly ok: false
+  readonly kind: 'primitive'
+  readonly primitive: 'browser_sink'
+  readonly reason: string
+  readonly nextMove: BrowserSinkStageMove[EffectRejectCode]
+}
+type Discharge = EffectDischarge<ObligationUnsat<string> | BrowserSinkMiss>
+
+const STAGE_MOVE: BrowserSinkStageMove = Object.freeze({
+  causal_spec_malformed: 'cite_projected_arms',
+  causal_boundary_uncontrolled: 'witness_dimension_control',
+  causal_effect_unwitnessed: 'redraw_host_entropy',
+})
+const miss = (rejectCode: EffectRejectCode, reason: string): Discharge =>
+  Object.freeze({
+    ok: false,
+    rejectCode,
+    unsat: Object.freeze({
+      ok: false,
+      kind: 'primitive',
+      primitive: 'browser_sink',
+      reason,
+      nextMove: STAGE_MOVE[rejectCode],
+    }),
+  })
+
+/** The clean twin renders the probe's page: the same origin and operation (method + route) on the sealed wire. */
+const SAME_PAGE = all(
+  need(
+    { kind: 'same', a: 'probe', b: 'twin', axis: ['origin', 'operation'] },
+    'clean_twin_not_same_page',
+  ),
+)
+
+/** The sealed arm a declared exchange id names (`null`: no admitted ledger exchange carries it). */
+function sealedArm(p: FactEvidenceProjection, id: unknown): CustodyArm | null {
+  const f = typeof id === 'string' ? p.facts.find(x => x.exchangeId === id) : undefined
+  return f === undefined ? null : p.arm(f)
+}
+
+/** The token rides the sealed load's request target or its whole raw body (an unreadable body carries nothing). */
+function forceableCarries(p: FactEvidenceProjection, arm: CustodyArm, token: string): boolean {
+  if (arm.fact.pathAndQuery.includes(token)) return true
+  const body = p.view.rawBodyText(arm.ref, 'request')
+  return !('kind' in body) && p.view.read(body).includes(token)
+}
+
+function evaluateBrowserSinkEffect(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  input: BrowserSinkEffectInput,
+): Discharge {
+  const twin = sealedArm(p, input.twinLoad)
+  if (twin === null || twin.fact.exchangeId === probe.fact.exchangeId)
+    return miss('causal_spec_malformed', 'clean_twin_unsealed')
+  if (!served(p, twin)) return miss('causal_boundary_uncontrolled', 'clean_twin_unserved')
+  const arms = { probe: probe.fact.exchangeId, twin: twin.fact.exchangeId }
+  const page = evaluateObligationTree(SAME_PAGE, p.view, { arms, groups: {} })
+  if (!page.ok)
+    return Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: page })
+  const c = input.custody
+  const vetoed = browserSinkGate(c, { frameLoad: probe.fact, twinLoad: twin.fact, write: null })
+  if (vetoed !== null) return miss(vetoed.rejectCode, vetoed.unsat.reason)
+  // `browserSinkGate` admitted the custody: its nonce is a well-formed host sink nonce.
+  const nonce = c.mint.nonce
+  if (requestCarries(p, twin, nonce) !== false)
+    return miss('causal_boundary_uncontrolled', 'clean_twin_load_carries_payload')
+  if (c.execution.kind === 'reflected' && !forceableCarries(p, probe, nonce))
+    return miss('causal_effect_unwitnessed', 'reflected_load_lacks_payload')
+  return Object.freeze({ ok: true, entropyBits: nonce.length * 6 })
+}
+
+/** The discovered `browser_sink` module (`generated-effects-index.ts`): its silent clean twin is its own control. */
+export const browserSinkEffectModule = definePureEffectModule({
+  kind: 'browser_sink',
+  boundary: 'effect_controlled',
+  evaluate: (ctx, input: BrowserSinkEffectInput): Discharge =>
+    evaluateBrowserSinkEffect(ctx.projection, ctx.probe, input),
+})

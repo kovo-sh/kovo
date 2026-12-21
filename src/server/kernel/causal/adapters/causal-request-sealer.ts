@@ -33,6 +33,7 @@ import type {
 } from '../effects/read-disclosure-effect.ts'
 import type { CodecPath } from '../entity-binding.ts'
 import type { CausalEffect, CausalPrimitiveMiss } from '../evaluator.ts'
+import type { PremiseHandoff } from '../premise-chain.ts'
 import {
   adaptJwtOauthBypass,
   adaptMixedOpRace,
@@ -65,6 +66,7 @@ import {
 import {
   adaptBlindExec,
   adaptBrowserExec,
+  adaptBrowserNavigationExec,
   adaptOobCustody,
   adaptSensitiveDisclosure,
   type CausalAdapterEvaluation,
@@ -194,18 +196,34 @@ export type StreamWireEventCausalRequest =
       readonly entitlement: { readonly ownerRead: ArmId; readonly actorRead: ArmId }
       readonly event: EventPlaneSealedInput
     })
-export interface BrowserExecCausalRequest extends LedgerCited {
-  readonly family: 'browser_exec'
-  readonly boundary: CitedBoundary
-  readonly sink: CitedTypedStateDelta
-  readonly frame:
-    | { readonly kind: 'app_origin_frame'; readonly frameLoad: ArmId }
-    | { readonly kind: 'opaque_origin_frame' }
-    | { readonly kind: 'csp_violation_report'; readonly report: ArmId }
-  readonly nonce: NonceDisposition
-  /** Host Playwright sink custody: navigation / witness data only, its page identity read off the cited arms. */
-  readonly sinkCustody: BrowserSinkCustody
-}
+/**
+ * A `browser_exec` request, tagged by how the payload reached the executing page (`delivery`; an untagged request fails
+ * closed): `stored_write`, the actor's stored write another principal's frame load later executed (bounded); or
+ * `direct_navigation`, a reflected / DOM execution the probe navigation itself delivered (self-controlled `browser_sink`).
+ * Host Playwright `sinkCustody` is navigation / witness data only, its page identity read off the cited arms.
+ */
+export type BrowserExecCausalRequest =
+  | (LedgerCited & {
+      readonly family: 'browser_exec'
+      readonly delivery: 'stored_write'
+      readonly boundary: CitedBoundary
+      readonly sink: CitedTypedStateDelta
+      readonly frame:
+        | { readonly kind: 'app_origin_frame'; readonly frameLoad: ArmId }
+        | { readonly kind: 'opaque_origin_frame' }
+        | { readonly kind: 'csp_violation_report'; readonly report: ArmId }
+      readonly nonce: NonceDisposition
+      readonly sinkCustody: BrowserSinkCustody
+    })
+  | (LedgerCited & {
+      readonly family: 'browser_exec'
+      readonly delivery: 'direct_navigation'
+      /** The probe navigation's top-level document load (the executing frame load). */
+      readonly probe: ArmId
+      /** The silent clean twin navigation's top-level document load (the same page, no payload). */
+      readonly controlTwin: ArmId
+      readonly sinkCustody: BrowserSinkCustody
+    })
 export interface OobCustodyCausalRequest extends LedgerCited {
   readonly family: 'oob_custody'
   readonly probe: ArmId
@@ -393,6 +411,33 @@ function effect(e: CitedEffect, cite: Citation): CausalEffect {
   }
 }
 
+/** A `browser_exec` request on its delivery's adapter (an untagged delivery fails closed `delivery_untagged`). */
+function browserExec(
+  req: BrowserExecCausalRequest,
+  p: FactEvidenceProjection,
+  cite: Citation,
+  premises: readonly PremiseHandoff[],
+): CausalAdapterEvaluation {
+  const { family, sinkCustody } = req
+  if (req.delivery === 'direct_navigation') {
+    const [probe, controlTwin] = [cite.arm(req.probe), cite.arm(req.controlTwin)]
+    return adaptBrowserNavigationExec({ family, probe, controlTwin, sinkCustody, premises }, p)
+  }
+  if (req.delivery !== 'stored_write') return malformed(family, 'delivery_untagged')
+  const f = req.frame
+  const frame =
+    f.kind === 'app_origin_frame'
+      ? { kind: f.kind, frameLoad: cite.arm(f.frameLoad) }
+      : f.kind === 'csp_violation_report'
+        ? { kind: f.kind, report: cite.arm(f.report) }
+        : f
+  const sink = typedStateDelta(req.sink, cite)
+  const { nonce } = req
+  return withBoundary(req.boundary, cite, boundary =>
+    adaptBrowserExec({ family, boundary, sink, frame, nonce, sinkCustody, premises }, p),
+  )
+}
+
 type NonCrossTenantRequest = Exclude<CausalProofRequest, CrossTenantCausalRequest>
 
 /** Settles one non-cross-tenant request on its sealed projection (every arm resolved through `cite`). */
@@ -476,32 +521,8 @@ function settleSealed(
         default:
           return assertNever(req)
       }
-    case 'browser_exec': {
-      const f = req.frame
-      const frame =
-        f.kind === 'app_origin_frame'
-          ? { kind: f.kind, frameLoad: cite.arm(f.frameLoad) }
-          : f.kind === 'csp_violation_report'
-            ? { kind: f.kind, report: cite.arm(f.report) }
-            : f
-      const sink = typedStateDelta(req.sink, cite)
-      return tag(
-        withBoundary(req.boundary, cite, boundary =>
-          adaptBrowserExec(
-            {
-              family: req.family,
-              boundary,
-              sink,
-              frame,
-              nonce: req.nonce,
-              sinkCustody: req.sinkCustody,
-              premises: handoffs,
-            },
-            p,
-          ),
-        ),
-      )
-    }
+    case 'browser_exec':
+      return tag(browserExec(req, p, cite, handoffs))
     case 'oob_custody': {
       const w = req.window
       const window =

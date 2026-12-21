@@ -17,7 +17,8 @@
  *    probe write) stayed quiet, and host persona custody puts the writer below the sink's owner
  *    (`xss_stored_privileged_writer`: a privileged writer authors markup by design). P2-2B-Pre-3k: the legacy Playwright
  *    witness model (nonce tier / channel, binding, executing contexts, writer privilege) runs as the veto-only
- *    `browserSinkGate` (`browser-exec-parity.ts`); a reflected / DOM execution cites no stored write and never confirms here.
+ *    `browserSinkGate` (`browser-exec-parity.ts`). P2-2B-Pre-3k2: a reflected / DOM execution (no stored write) is the
+ *    self-controlled `browser_sink` leaf on the probe navigation's own sealed document load and its silent clean twin.
  *  - `oob_custody` (`oob_callback`): the probe's sealed request carries the host canary; a `stored_trigger` store is
  *    served and fired later by another principal's trigger the leaf's span names. The leaf owns the listener window
  *    (connection hit after the trigger, no pre-trigger hit, attested address class, silent benign control twin).
@@ -406,6 +407,35 @@ export function adaptBrowserExec<D extends BoundaryDimension>(
   return (
     browserSinkGate(e.sinkCustody, { frameLoad: load.fact, twinLoad: exec.twin.fact, write }) ?? r
   )
+}
+
+/** P2-2B-Pre-3k2: a reflected / DOM execution, delivered by the probe navigation itself (no stored write). */
+export interface BrowserNavigationExecEvidence {
+  readonly family: 'browser_exec'
+  /** The probe navigation's sealed top-level document load (the executing frame load). */
+  readonly probe: CustodyArm
+  /** The clean twin navigation's sealed document load (the same page, no payload). */
+  readonly controlTwin: CustodyArm
+  readonly sinkCustody: BrowserSinkCustody
+  readonly premises: readonly PremiseHandoff[]
+}
+
+export function adaptBrowserNavigationExec(
+  e: BrowserNavigationExecEvidence,
+  p: FactEvidenceProjection,
+): CausalAdapterEvaluation {
+  const twinLoad = e.controlTwin.fact.exchangeId
+  const control = { declaredId: twinLoad, arm: e.controlTwin, probes: [e.probe] }
+  const unowned = armsForeign(p, e.family, [e.probe], [control])
+  if (unowned !== null) return unowned
+  const effect = { kind: 'browser_sink', input: { custody: e.sinkCustody, twinLoad } } as const
+  const spec = {
+    boundary: 'effect_controlled',
+    probe: e.probe,
+    effect,
+    premises: e.premises,
+  } as const
+  return evaluateCausalProof(spec, p)
 }
 
 // ---- oob_custody ----

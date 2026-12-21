@@ -459,11 +459,16 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
         (f.kind === 'opaque_origin_frame' ||
           (f.kind === 'app_origin_frame' && isStr(f.frameLoad)) ||
           (f.kind === 'csp_violation_report' && isStr(f.report)))
+      const delivery =
+        v.delivery === 'direct_navigation'
+          ? isStr(v.probe) && isStr(v.controlTwin)
+          : v.delivery === 'stored_write' &&
+            isBoundary(v.boundary) &&
+            isDelta(v.sink) &&
+            frame &&
+            isKinded(v.nonce, 'settled_prior', 'prior_unsettled')
       return (
-        isBoundary(v.boundary) &&
-        isDelta(v.sink) &&
-        frame &&
-        isKinded(v.nonce, 'settled_prior', 'prior_unsettled') &&
+        delivery &&
         isRec(v.sinkCustody) &&
         isRec(v.sinkCustody.mint) &&
         isStr(v.sinkCustody.mint.nonce) &&
@@ -594,7 +599,9 @@ function causalRequestMints(c: KisCausalProofInput): readonly string[] {
     case 'stream_wire_event':
       return c.kind === 'async_poll' ? effectMints(c.effect) : [c.event.canary.value]
     case 'browser_exec':
-      return [...deltaMints(c.sink.hostMints), c.sinkCustody.mint.nonce]
+      return c.delivery === 'stored_write'
+        ? [...deltaMints(c.sink.hostMints), c.sinkCustody.mint.nonce]
+        : [c.sinkCustody.mint.nonce]
     case 'oob_custody': {
       const ctl = c.callback.control
       const canaries = [c.callback.canary, ...(ctl.kind === 'observed' ? [ctl.canary] : [])]
@@ -687,7 +694,9 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
         disclosureAnon(c.disclosure),
       )
     case 'browser_exec':
-      return claims(c.boundary.probe, c.sink.create, boundaryControls(c.boundary))
+      return c.delivery === 'stored_write'
+        ? claims(c.boundary.probe, c.sink.create, boundaryControls(c.boundary))
+        : claims(c.probe, null, [c.controlTwin])
     case 'stream_wire_event':
       return c.kind === 'async_poll'
         ? claims(
