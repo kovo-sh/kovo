@@ -234,20 +234,36 @@ test('G9: dag-run readers drop a run whose owner PID was recorded on another boo
   const runs = tmp(t, 'dag-readers')
   const peer = livePeer()
   const id = bootIdentity(peer.pid)
-  const node = (stream: string) => ({ id: stream, status: 'active', stream, lease: [`src/${stream}.ts`], dependsOn: [] })
+  const node = (stream: string) => ({
+    id: stream,
+    status: 'active',
+    stream,
+    lease: [`src/${stream}.ts`],
+    dependsOn: [],
+  })
   const run = (runId: string, owner: unknown) => {
     mkdirSync(join(runs, runId), { recursive: true })
     const meta = { version: 1, runId, pid: peer.pid, owner, repo: ROOT, closed: false }
     const nodes = [node(runId), { ...node(`${runId}-w1`), status: 'pending', dependsOn: [runId] }]
     const wait = { ...node(`${runId}-w2`), status: 'pending', dependsOn: [`${runId}-w1`] }
-    writeFileSync(join(runs, runId, 'meta.json'), JSON.stringify({ ...meta, appendDeadlineTs: null, nodes: [...nodes, wait] }))
+    writeFileSync(
+      join(runs, runId, 'meta.json'),
+      JSON.stringify({ ...meta, appendDeadlineTs: null, nodes: [...nodes, wait] }),
+    )
   }
   run('live', id)
   run('legacy', undefined)
   run('rebooted', { ...id, bootId: 'old-boot' })
   run('reused', { ...id, pidStart: '1' })
   const busy = readLiveDag(runs).busyJobs.map(j => j.stream)
-  assert.deepEqual([...new Set(busy)].sort(), ['legacy', 'legacy-w1', 'legacy-w2', 'live', 'live-w1', 'live-w2'])
+  assert.deepEqual([...new Set(busy)].sort(), [
+    'legacy',
+    'legacy-w1',
+    'legacy-w2',
+    'live',
+    'live-w1',
+    'live-w2',
+  ])
   const now = Date.now()
   const rows = ['live', 'legacy', 'rebooted', 'reused'].map(stream => ({
     status: 'running',
