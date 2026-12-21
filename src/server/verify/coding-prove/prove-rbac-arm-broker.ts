@@ -53,7 +53,10 @@ import {
 import { ledgerWitnessesOf } from './prove-rbac-premise-query.ts'
 import { declaredPersonaRank } from './prove-persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
-import { isPlatformScopeRole } from '../../core/auth/declared-role-rank.ts'
+import {
+  holdsDeclaredPlatformScope,
+  type TypedPersonaPrivilege,
+} from '../../core/auth/persona-rank.ts'
 import { ensureMarkupAliveTriad, sendWithinBudget } from './prove-rbac-witness-plumbing.ts'
 import {
   collectionGateReplayLabel,
@@ -70,10 +73,9 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
 
 /** Configured persona metadata the RBAC settlement reads (ids, tenants, declared roles; never credentials). */
-export interface ProveRbacPersona {
+export interface ProveRbacPersona extends TypedPersonaPrivilege {
   readonly id: string
   readonly tenant: string | null
-  readonly role: string | null
 }
 
 /**
@@ -393,11 +395,7 @@ function outrankingPeerOf(
 
 /** Ascending declared rank of a configured persona (anonymous / undeclared / opaque = `null`). */
 const declaredRankOf = (p: ProveRbacPersona): number | null =>
-  declaredPersonaRank({
-    id: p.id,
-    role: p.role,
-    authenticated: canonicalPersonaId(p.id) !== ANONYMOUS_PERSONA,
-  })
+  declaredPersonaRank({ ...p, authenticated: canonicalPersonaId(p.id) !== ANONYMOUS_PERSONA })
 
 /**
  * The dominance pair's read-only `GET` replay candidate ONLY: a witnessed outranking peer when one exists, else the
@@ -417,14 +415,14 @@ function dominanceReplayPeerOf(
   const probe = deps.personaInfoOf(actor)
   const probeRank = declaredRankOf(probe)
   if (probeRank === null) return undefined
-  const actorPlatform = isPlatformScopeRole(probe.role)
+  const actorPlatform = holdsDeclaredPlatformScope(probe)
   const above = (p: ProveRbacPersona): boolean => {
     const rank = declaredRankOf(p)
     return norm(p.id) !== norm(actor) && rank !== null && rank > probeRank
   }
   return (
     deps.personas.find(p => above(p) && norm(p.tenant) === norm(tenant)) ??
-    (actorPlatform ? undefined : deps.personas.find(p => above(p) && isPlatformScopeRole(p.role)))
+    (actorPlatform ? undefined : deps.personas.find(p => above(p) && holdsDeclaredPlatformScope(p)))
   )
 }
 

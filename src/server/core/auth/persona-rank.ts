@@ -19,9 +19,50 @@
  * own-object serves and third-object denials (two personas this port leaves unordered are never peers by default).
  */
 
-import { ADMIN_RANK, MEMBER_RANK, canonicalRole, rankRole } from './declared-role-rank.ts'
+import type { PersonaPrivilege } from '../../../domain/persona.ts'
+import {
+  ADMIN_RANK,
+  MEMBER_RANK,
+  canonicalRole,
+  declaredRoleToken,
+  isPlatformScopeRole,
+  rankRole,
+} from './declared-role-rank.ts'
 
 export { canonicalRole, isPrivilegedRole, rankRole } from './declared-role-rank.ts'
+
+/**
+ * The typed, host-attested privilege facts of one configured persona: the vault/seed `privilege` tier
+ * (`PersonaPrivilege`), the vault-attested `platformScope` flag (host config only, never the wire), and the declared
+ * grid role string. Every host persona order reads them through {@link declaredPersonaRole}.
+ */
+export interface TypedPersonaPrivilege {
+  readonly role: string | null
+  /** Vault/seed-declared privilege tier; absent / `null` => undeclared (the role string alone ranks the persona). */
+  readonly privilege?: PersonaPrivilege | null
+  /** Vault-attested platform (instance-wide) scope; absent => `false`. */
+  readonly platformScope?: boolean
+}
+
+/**
+ * The ONE canonical declared role of a configured persona (no free-text word search): the canonical `superadmin` when
+ * the host attests platform scope (typed `platformScope`, or a structural platform-scope role label), else the typed
+ * `privilege` tier, else the exact canonical role of the role string's membership-split token (`member@acme` ->
+ * `member`), else `null` (undeclared / opaque: `Tenant Admin`, `maintainer` never borrow a rank from a word).
+ */
+export function declaredPersonaRole(p: TypedPersonaPrivilege): string | null {
+  if (p.platformScope === true || isPlatformScopeRole(p.role)) return 'superadmin'
+  if (p.privilege) return p.privilege
+  return canonicalRole(declaredRoleToken(p.role))
+}
+
+/** Ascending declared rank of a configured persona ({@link declaredPersonaRole} on the ladder), else `-1`. */
+export const declaredPersonaRankOf = (p: TypedPersonaPrivilege): number =>
+  rankRole(declaredPersonaRole(p))
+
+/** True when the host attests platform scope for a persona (typed flag, or a structural platform-scope role). */
+export const holdsDeclaredPlatformScope = (p: TypedPersonaPrivilege): boolean =>
+  declaredPersonaRole(p) === 'superadmin'
 
 /**
  * Two DISTINCT functional mid-tier roles (`manager` vs `editor`): equal declared rank strictly between member and admin

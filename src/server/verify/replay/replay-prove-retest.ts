@@ -82,6 +82,8 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
       tenant,
       role,
       authenticated: true,
+      ...(p.privilege ? { privilege: p.privilege } : {}),
+      ...(p.platformScope === true ? { platformScope: true } : {}),
       ...(parentTenant ? { parentTenant } : {}),
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),

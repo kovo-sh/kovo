@@ -20,7 +20,7 @@
  *   alone (CE-7), so the bracket stays unarmed with `db_row_diff_probe_window_unwitnessed`.
  */
 import { evaluateLeaseEligibility, type LeaseEligibilityCode } from '../../approval-pattern.ts'
-import { isPlatformScopeRole } from '../../core/auth/declared-role-rank.ts'
+import { holdsDeclaredPlatformScope } from '../../core/auth/persona-rank.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
 import { assertNever } from '../../run-status.ts'
@@ -123,12 +123,13 @@ export type AutoReplayProbeAdmission =
   | { readonly kind: 'refused'; readonly reason: AutoReplayProbeRefusal }
 
 /**
- * Whether `p` holds declared platform scope (`isPlatformScopeRole`: the one platform-scope role rule the tenancy
+ * Whether `p` holds declared platform scope (`holdsDeclaredPlatformScope`: the typed vault `platformScope` flag, or the
+ * one structural platform-scope role rule the tenancy
  * kernel's `prober_platform_scope` reject reads): its cross-tenant read is declared instance-wide authority, never a
  * leak claim, so it is never a probe. A tenant-scoped admin / owner of another tenant is no platform scope.
  */
 export const holdsPlatformScope = (p: CodingProvePersonaInfo): boolean =>
-  p.authenticated && isPlatformScopeRole(p.role)
+  p.authenticated && holdsDeclaredPlatformScope(p)
 
 const sameId = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 

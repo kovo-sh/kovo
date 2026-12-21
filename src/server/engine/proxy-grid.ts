@@ -1,3 +1,5 @@
+import type { PersonaPrivilege } from '../../domain/persona.ts'
+
 
 
 export interface GridRoute {
@@ -22,6 +24,8 @@ export interface GridPrincipal {
   multiTenant: boolean
   /** Vault-attested parent tenant (`Persona.parentTenantRef`; host config only, never the wire); absent = none. */
   parentTenantId?: string | null
+  /** Vault/seed-declared privilege tier (`Persona.privilege`; host config only, never the wire); absent = undeclared. */
+  privilege?: PersonaPrivilege | null
   /** Vault-attested platform scope (`Persona.platformScope`; host config only, never the wire); absent = `false`. */
   platformScope?: boolean
   /** Persona `originAllowlist` (normalized origins); the broker injects this persona's credentials ONLY on these origins. */

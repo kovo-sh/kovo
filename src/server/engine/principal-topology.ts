@@ -17,7 +17,7 @@
 
 import { parsePersonaIdentity } from './persona-object-ledger.ts'
 import { isPlatformScopeRole } from '../core/auth/declared-role-rank.ts'
-import { canonicalRole, rankRole } from '../core/auth/persona-rank.ts'
+import { declaredPersonaRole, rankRole } from '../core/auth/persona-rank.ts'
 import { isRealTenant } from '../core/auth/unauthenticated-persona.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 
@@ -270,40 +270,6 @@ export function buildPrincipalTopologyGraph<P>(
 
 const normTenant = (raw: string): string => raw.trim().toLowerCase().replace(/_/g, '-')
 
-/** The declared role a raw role label names, ranked ONLY by the canonical `core/auth/persona-rank` table. */
-function extractRoleToken(raw: string): string | null {
-  const lower = raw.trim().toLowerCase()
-  if (
-    !lower ||
-    lower === 'unknown' ||
-    lower === 'anon' ||
-    lower === 'anonymous' ||
-    lower === 'unauthenticated'
-  ) {
-    return null
-  }
-  const direct = canonicalRole(lower)
-  if (direct) return direct
-  if (lower.includes('read-only')) return 'viewer'
-  const parts = lower.split(/[^a-z0-9]+/).filter(Boolean)
-  let best: string | null = null
-  for (let i = 0; i < parts.length; i += 1) {
-    if (i > 0 && (parts[i - 1] === 'non' || parts[i - 1] === 'not')) continue
-    const c = canonicalRole(parts[i])
-    if (
-      c &&
-      (best === null ||
-        rankRole(c) > rankRole(best) ||
-        (rankRole(c) === rankRole(best) && c < best))
-    )
-      best = c
-  }
-  return best
-}
-
-/** Canonical role privilege rank (`core/auth/persona-rank`: higher = more privileged; anon/opaque = -1). */
-export const rankOfRole = (role: string): number => rankRole(extractRoleToken(role))
-
 /** Project `GridPrincipal[]` onto normalized topology personas. */
 export function personasFromGridPrincipals(
   principals: readonly GridPrincipal[] | undefined,
@@ -315,12 +281,15 @@ export function personasFromGridPrincipals(
       tenantRaw && tenantRaw !== 'unresolved'
         ? tenantRaw
         : normTenant(parsePersonaIdentity(p.id).tenant)
-    // Role comes ONLY from the declared role / privilege tier, never from the persona handle's spelling. Vault-attested
-    // platform scope (`platformScope`, host config only) is the canonical `superadmin` whatever the role string says.
+    // Role comes ONLY from the typed declared privilege (`declaredPersonaRole`: vault-attested platform scope is the
+    // canonical `superadmin`, then the typed `privilege` tier, then the exact canonical role), never from free text or
+    // the persona handle's spelling; an opaque role falls back to the classifier tier.
     const resolvedRole =
-      p.platformScope === true
-        ? 'superadmin'
-        : (extractRoleToken(p.role ?? '') ?? (p.privilegeTier === 'high' ? 'owner' : 'member'))
+      declaredPersonaRole({
+        role: p.role ?? null,
+        privilege: p.privilege ?? null,
+        platformScope: p.platformScope === true,
+      }) ?? (p.privilegeTier === 'high' ? 'owner' : 'member')
     const anonymous = resolvedRole === 'anon' || tenant === 'public' || p.privilegeTier === 'anon'
     // The vault-attested parent tenant, normalized exactly like `tenant` so the ancestor edge joins its node.
     const parentTenant = anonymous ? '' : normTenant(p.parentTenantId ?? '')
@@ -334,12 +303,12 @@ export function personasFromGridPrincipals(
   })
 }
 
-/** C8-S6: the single N-tenant x M-role actor topology (opaque tenants, `rankOfRole` order, parent/child aware). */
+/** C8-S6: the single N-tenant x M-role actor topology (opaque tenants, canonical `rankRole` order, parent/child aware). */
 export function buildMatrixSweepTopology<P extends MatrixSweepPersona>(
   personas: readonly P[],
 ): PrincipalTopologyGraph<P> {
   return buildPrincipalTopologyGraph(personas, {
-    rankRole: rankOfRole,
+    rankRole,
     describe: p => ({
       id: p.persona,
       tenant: p.tenant,
@@ -368,7 +337,7 @@ export function resolveMatrixSweepActors(principals: readonly GridPrincipal[]): 
     id: p.persona,
     tenant: p.tenant,
     role: p.role,
-    rank: p.anonymous ? -1 : rankOfRole(p.role),
+    rank: p.anonymous ? -1 : rankRole(p.role),
     anonymous: p.anonymous,
   })
   const byId = new Map<string, SweepActorProfile>(personas.map(p => [p.persona, toActor(p)]))

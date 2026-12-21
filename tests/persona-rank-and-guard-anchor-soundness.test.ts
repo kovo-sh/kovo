@@ -12,7 +12,13 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { createPersonaRankPort, rankRole } from '../src/server/core/auth/persona-rank.ts'
+import {
+  createPersonaRankPort,
+  declaredPersonaRankOf,
+  declaredPersonaRole,
+  rankRole,
+} from '../src/server/core/auth/persona-rank.ts'
+import { personaPrivileges } from '../src/domain/persona.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 
@@ -48,6 +54,14 @@ describe('canonical ascending persona rank (host nomination order)', () => {
     assert.ok(rankRole('guest') <= rankRole('viewer') && rankRole('guest') >= 0)
     for (const opaque of ['', 'auditor', 'operator', 'org_admin_alice', null, undefined])
       assert.equal(rankRole(opaque), -1, String(opaque))
+    // Every typed `PersonaPrivilege` tier is a canonical ladder role; typed facts outrank the role string.
+    for (const privilege of personaPrivileges) {
+      assert.equal(declaredPersonaRole({ role: 'org_admin_alice', privilege }), privilege)
+      assert.equal(declaredPersonaRankOf({ role: null, privilege }), HOST_ROLE_RANK[privilege], privilege)
+    }
+    assert.equal(declaredPersonaRole({ role: 'member', privilege: 'owner', platformScope: true }), 'superadmin')
+    assert.equal(declaredPersonaRole({ role: 'member@acme' }), 'member', 'structural membership split only')
+    assert.equal(declaredPersonaRole({ role: 'Tenant Admin' }), null, 'free-text role words never rank')
   })
 
   it('orders personas only by asymmetric witnesses; declared ranks veto, never promote; handles confer nothing', () => {

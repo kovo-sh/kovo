@@ -9,7 +9,8 @@
  *
  * Strict privacy invariant: never stores credentials, tokens, cookies, API keys, or secrets.
  */
-import { rankRole } from '../core/auth/persona-rank.ts'
+import { declaredPersonaRole, rankRole } from '../core/auth/persona-rank.ts'
+import type { PersonaPrivilege } from '../../domain/persona.ts'
 import { isStateChangingMethod } from '../core/http/method-semantics.ts'
 import * as runGraph from '../core/ports/run-graph.ts'
 import { redact, type NamedSecret } from '../redact.ts'
@@ -58,6 +59,10 @@ export interface PersonaHint {
   readonly tenantId?: string | null
   readonly role?: string | null
   readonly privilegeTier?: string | null
+  /** Typed vault/seed privilege tier (`GridPrincipal.privilege`); absent / `null` => undeclared. */
+  readonly privilege?: PersonaPrivilege | null
+  /** Vault-attested platform scope (`GridPrincipal.platformScope`); absent => `false`. */
+  readonly platformScope?: boolean
 }
 
 export interface DeepExtractedEntityId {
@@ -438,9 +443,14 @@ export class PersonaObjectLedger {
       const explicitRole = typeof p.role === 'string' && p.role.trim() && p.role.trim().toLowerCase() !== 'unknown'
         ? p.role.trim().toLowerCase()
         : undefined
+      // Typed vault facts (`platformScope`, then the `privilege` tier) outrank the role string (`declaredPersonaRole`).
+      const typedRole =
+        p.platformScope === true || p.privilege
+          ? declaredPersonaRole({ role: null, privilege: p.privilege ?? null, platformScope: p.platformScope === true })
+          : null
       this.personaMeta.set(key, {
         tenant: explicitTenant ?? parsed.tenant,
-        role: explicitRole ?? parsed.role,
+        role: typedRole ?? explicitRole ?? parsed.role,
       })
     }
   }
