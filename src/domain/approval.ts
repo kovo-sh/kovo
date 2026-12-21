@@ -235,20 +235,6 @@ const HIGH_RISK_CARRIER_KEY_SUBJECTS: ReadonlySet<string> = new Set([
   ...HIGH_RISK_SUBJECT_GROUPS.outbound_callback,
 ])
 
-/**
- * Subject tokens are the UNION of the lower->upper camel split (`OAuth` -> oauth, `APIKeys` -> apikeys, `ACLs` -> acls)
- * and the ABBR+Pascal split (`XMLBilling` -> billing): the finer split alone would fragment acronym subjects and
- * fail open, so the gate never covers less than either tokenization.
- */
-function pathSubjectTokens(seg: string): string[] {
-  const camelOnly = seg
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-  return [...camelOnly, ...splitIdentifierTokens(seg)]
-}
-
 function extractRawPathname(pathAndQuery: string): string {
   const trimmed = (pathAndQuery || '').trim()
   if (!trimmed) return '/'
@@ -302,7 +288,7 @@ export function isHighRiskOrExternalMutationPath(pathAndQuery: string): boolean 
   for (const seg of pathname.split('/')) {
     if (!seg) continue
     if (seg.includes('*') || hasDestructiveActionToken(seg)) return true
-    if (pathSubjectTokens(seg).some(token => HIGH_RISK_PATH_SUBJECTS.has(token))) return true
+    if (namesPathSubject(seg)) return true
   }
   return false
 }
@@ -312,7 +298,7 @@ const isUpper = (ch: string) => ch >= 'A' && ch <= 'Z'
 
 /**
  * A key's lowercased letters with separators stripped, plus every word-boundary offset in that text: the ends,
- * each separator, and both camel splits {@link pathSubjectTokens} uses (lower->Upper, ABBR+Pascal).
+ * each separator, and both camel splits (lower->Upper `webHooks`, ABBR+Pascal `XMLBilling`; `OAuth`, `APIKeys`).
  */
 function carrierKeyWords(key: string): { text: string; boundaries: readonly number[] } {
   let text = ''
@@ -332,6 +318,24 @@ function carrierKeyWords(key: string): { text: string; boundaries: readonly numb
   })
   boundaries.add(text.length)
   return { text, boundaries: [...boundaries] }
+}
+
+/**
+ * A route segment names a high-risk subject when the subject spans whole consecutive words of the separator-stripped
+ * text, so every spelling reaches it (`web-hooks`, `web_hooks`, `webHooks`, `apiKeys`, `XMLBilling`); a trailing
+ * version number closes the span too (`oauth2`, `apikeys2`).
+ */
+function namesPathSubject(seg: string): boolean {
+  const { text, boundaries } = carrierKeyWords(seg)
+  const isDigit = (ch: string) => ch >= '0' && ch <= '9'
+  const closesWord = (end: number) => {
+    if (boundaries.includes(end)) return true
+    const next = Math.min(...boundaries.filter(b => b > end))
+    return [...text.slice(end, next)].every(isDigit)
+  }
+  return [...HIGH_RISK_PATH_SUBJECTS].some(subject =>
+    boundaries.some(b => text.startsWith(subject, b) && closesWord(b + subject.length)),
+  )
 }
 
 /**
