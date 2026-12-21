@@ -113,7 +113,7 @@ describe('(b) wire-observed read-only id routes (spec-less)', () => {
       ex('GET', '/api/notes', 200),
       ex('GET', '/api/gone/3', 404),
     ])
-    const cov = { ...ledger.coverage(), thrashRoutes: [] }
+    const cov = { ...ledger.coverage(), thrashRoutes: [], untouchedDirs: [] }
     assert.deepEqual(cov.unprobedRoutes, [])
     const observed = observedReadOnlyIdRoutesOf(cov)
     assert.equal(observed.length, 1, JSON.stringify(cov.routeStrataGaps))
@@ -131,17 +131,7 @@ describe('(b) wire-observed read-only id routes (spec-less)', () => {
 
   test('a discovered (declared) write route keeps the spec-less fact off', () => {
     const ledger = ledgerOver([ex('GET', '/api/notes/7', 200), ex('POST', '/api/tags', 201)])
-    ledger.seedDeclaredRoutes([
-      {
-        opKey: 'POST /api/tags',
-        method: 'POST',
-        pathTemplate: '/api/tags',
-        sourceFile: 'openapi.yaml',
-        line: 1,
-        guardChain: [],
-        paramSlots: [],
-      },
-    ])
+    ledger.seedDeclaredRoutes([{ method: 'POST', pathTemplate: '/api/tags' }])
     assert.deepEqual(ledger.coverage().unprobedRoutes, [])
     assert.deepEqual(observedReadOnlyIdRoutesOf(ledger.coverage()), [])
   })
