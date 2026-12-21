@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { isAsciiDigit, isWordChar } from './core/text/ascii-chars.ts'
 import { parseSessionId } from './core/ids/custody-ids.ts'
 import { hasProveStep, parseCodingSwarmCommand, type ParsedCodingSwarmCommand } from './engine/coding-swarm/builtin-command-parser.ts'
 import { mountedRepoReaderPort } from './core/ports/storage-boundary-ports.ts'
@@ -50,10 +51,19 @@ export interface WorkerSessionData {
   artifacts: WorkerShellArtifact[]
 }
 
-/** Tools whose calls represent a finding proposal / kernel verification (rendered as `finding` when confirmed). */
-const FINDING_TOOLS: ReadonlySet<string> = new Set(['propose_chain_finding', 'verify_finding', 'verify_chain', 'kovo_verify'])
-/** Verification tools whose `finding` status depends on the tool result (proposals are findings on call). */
-const VERIFY_TOOLS: ReadonlySet<string> = new Set(['verify_finding', 'verify_chain', 'kovo_verify'])
+/**
+ * Finding role of a tool call: a `proposal` is a finding on call; a `verification` is a finding only when its result
+ * reports a confirmed outcome. Tools absent from the table have no finding role.
+ */
+type FindingToolRole = 'proposal' | 'verification'
+const FINDING_TOOL_ROLE: Readonly<Record<string, FindingToolRole>> = {
+  propose_chain_finding: 'proposal',
+  verify_finding: 'verification',
+  verify_chain: 'verification',
+  kovo_verify: 'verification',
+}
+const findingToolRole = (name: string): FindingToolRole | null =>
+  Object.hasOwn(FINDING_TOOL_ROLE, name) ? FINDING_TOOL_ROLE[name]! : null
 
 const strArg = (rec: Record<string, unknown>, key: string): string | undefined => {
   const v = rec[key]
@@ -156,13 +166,14 @@ function summarizeV9ToolArgs(name: string, rec: Record<string, unknown>): string
 }
 
 /** Credential-bearing CLI flag values (`-b`/`--cookie`/`-u`/`--user`/`--password`/`--token`) masked before redaction. */
-const CLI_SECRET_FLAG_RE = /(\s(?:-b|-u|--cookie|--user|--password|--token)(?:\s+|=))(?:'[^']*'|"[^"]*"|\S+)/g
+const maskCliSecretFlags = (line: string): string =>
+  line.replace(/(\s(?:-b|-u|--cookie|--user|--password|--token)(?:\s+|=))(?:'[^']*'|"[^"]*"|\S+)/g, '$1[redacted]')
 
 /** `repo_bash` turn: `$ <first command line> (+N lines) [in <cwd>]`. */
 function summarizeShellCommand(rec: Record<string, unknown>, command: string): string {
   const lines = command.trim().split('\n')
   const more = lines.length > 1 ? ` (+${lines.length - 1} lines)` : ''
-  const first = (lines[0] ?? '').trim().replace(CLI_SECRET_FLAG_RE, '$1[redacted]')
+  const first = maskCliSecretFlags((lines[0] ?? '').trim())
   const cwd = strArg(rec, 'cwd')
   return `$ ${clip(first, 200)}${more}${cwd ? ` in ${clip(cwd, 80)}` : ''}`
 }
@@ -181,12 +192,23 @@ function shellExitStatus(resultText: string): number | undefined {
 
 /** Coding swarm `bash` tool: its results open with an `exit=<code>` header (`worker-loop.ts` `shapeOutput`). */
 const CODING_SWARM_SHELL_TOOL = 'bash'
-const CODING_SWARM_EXIT_RE = /^exit=(-?\d+)\b[^\n]*\n?/
+const CODING_SWARM_EXIT_PREFIX = 'exit='
 
-/** Coding swarm `bash` result -> exit code + body (header stripped); `undefined` exit when the header is absent. */
+/**
+ * Coding swarm `bash` result -> exit code + body (header line stripped); `undefined` exit when the first line is not an
+ * `exit=<int>` header (the integer must end at a word boundary, e.g. `exit=0 (12ms)`).
+ */
 function codingSwarmShellResult(resultText: string): { exit: number | undefined; body: string } {
-  const m = CODING_SWARM_EXIT_RE.exec(resultText)
-  return m ? { exit: Number(m[1]), body: resultText.slice(m[0].length) } : { exit: undefined, body: resultText }
+  const absent = { exit: undefined, body: resultText }
+  if (!resultText.startsWith(CODING_SWARM_EXIT_PREFIX)) return absent
+  let end = CODING_SWARM_EXIT_PREFIX.length
+  const digitsStart = resultText[end] === '-' ? end + 1 : end
+  end = digitsStart
+  while (isAsciiDigit(resultText[end])) end++
+  if (end === digitsStart || isWordChar(resultText[end])) return absent
+  const newline = resultText.indexOf('\n', end)
+  const body = newline < 0 ? '' : resultText.slice(newline + 1)
+  return { exit: Number(resultText.slice(CODING_SWARM_EXIT_PREFIX.length, end)), body }
 }
 
 /** Coding swarm `bash` args -> the host builtin parse (same parser the dispatcher uses); `undefined` when malformed. */
@@ -238,8 +260,8 @@ function summarizeCodingSwarmShell(rec: Record<string, unknown>, command: string
   if (parsed?.kind !== 'builtin' || parsed.builtin !== 'kovo-run' || !parsed.stdin) {
     return summarizeShellCommand(rec, command)
   }
-  const first = (command.trim().split('\n')[0] ?? '').trim().replace(CLI_SECRET_FLAG_RE, '$1[redacted]')
-  const lines = parsed.stdin.replace(/\n$/, '').split('\n').length
+  const first = maskCliSecretFlags((command.trim().split('\n')[0] ?? '').trim())
+  const lines = (parsed.stdin.endsWith('\n') ? parsed.stdin.slice(0, -1) : parsed.stdin).split('\n').length
   return `$ ${clip(first, 200)} (${lines}-line script)`
 }
 
@@ -283,11 +305,12 @@ function summarizeArgs(args: unknown, secrets: readonly NamedSecret[], toolName 
 
 /** UI preview of one tool call: summarized args, status from its result, clipped redacted result preview. */
 function previewToolCall(call: SessionToolCall, secrets: readonly NamedSecret[]): WorkerSessionToolCall {
+  const role = findingToolRole(call.name)
   const tc: WorkerSessionToolCall = {
     id: call.id,
     name: call.name,
     argsPreview: summarizeArgs(call.arguments, secrets, call.name),
-    status: FINDING_TOOLS.has(call.name) && !VERIFY_TOOLS.has(call.name) ? 'finding' : 'pending',
+    status: role === 'proposal' ? 'finding' : 'pending',
   }
   const result = call.result
   if (result.kind === 'pending') return tc
@@ -304,8 +327,8 @@ function previewToolCall(call: SessionToolCall, secrets: readonly NamedSecret[])
     const proved = isCodingSwarmProveCall(call.arguments) && proveBodyConfirmed(body)
     tc.status = isErr || exit !== 0 ? 'error' : proved ? 'finding' : 'ok'
   } else if (isErr) tc.status = 'error'
-  else if (VERIFY_TOOLS.has(call.name)) tc.status = verificationConfirmed(result.text) ? 'finding' : 'ok'
-  else if (!FINDING_TOOLS.has(call.name)) tc.status = 'ok'
+  else if (role === 'verification') tc.status = verificationConfirmed(result.text) ? 'finding' : 'ok'
+  else if (role === null) tc.status = 'ok'
   if (result.durationMs !== null) tc.durationMs = result.durationMs
   const preview = result.text ? redact(result.text, secrets).slice(0, 1200) : ''
   if (preview) tc.resultPreview = preview.slice(0, 600)
@@ -409,6 +432,16 @@ export function readWorkerSession(storage: Store, runId: string, workerId: strin
   }
 }
 
+const stripMountPrefix = (path: string, prefix: '/repos/' | 'repos/'): string =>
+  path.startsWith(prefix) ? path.slice(prefix.length) : path
+function trimSlashes(path: string): string {
+  let start = 0
+  let end = path.length
+  while (start < end && path[start] === '/') start++
+  while (end > start && path[end - 1] === '/') end--
+  return path.slice(start, end)
+}
+
 /**
  * Resolve the primary synced repository directory (`<dataDir>/repos/<projectId>/<owner>/<repo>`)
  * for local-lab execution, honoring an optional `labConfig.repo` selector and falling back to
@@ -420,15 +453,17 @@ export function resolvePrimaryLabRepoDir(dataDir: string, projectId: string, pre
   const mountedRepos = repos.listMountedRepos(baseDir)
   if (!mountedRepos.length) return baseDir
 
-  const normalizedWanted = preferredRepo?.trim().replace(/^\/?repos\//, '').replace(/^\/+|\/+$/g, '')
+  const wanted = preferredRepo?.trim()
+  const normalizedWanted =
+    wanted === undefined ? undefined : trimSlashes(stripMountPrefix(wanted, wanted.startsWith('/') ? '/repos/' : 'repos/'))
   if (normalizedWanted) {
     const wantedLower = normalizedWanted.toLowerCase()
-    const exact = mountedRepos.find(m => m.replace(/^\/repos\//, '').toLowerCase() === wantedLower)
-    if (exact) return join(baseDir, exact.replace(/^\/repos\//, ''))
-    const byRepoName = mountedRepos.find(m => m.replace(/^\/repos\//, '').toLowerCase().endsWith(`/${wantedLower}`))
-    if (byRepoName) return join(baseDir, byRepoName.replace(/^\/repos\//, ''))
+    const exact = mountedRepos.find(m => stripMountPrefix(m, '/repos/').toLowerCase() === wantedLower)
+    if (exact) return join(baseDir, stripMountPrefix(exact, '/repos/'))
+    const byRepoName = mountedRepos.find(m => stripMountPrefix(m, '/repos/').toLowerCase().endsWith(`/${wantedLower}`))
+    if (byRepoName) return join(baseDir, stripMountPrefix(byRepoName, '/repos/'))
   }
 
-  const primaryRel = mountedRepos[0]!.replace(/^\/repos\//, '')
+  const primaryRel = stripMountPrefix(mountedRepos[0]!, '/repos/')
   return primaryRel ? join(baseDir, primaryRel) : baseDir
 }

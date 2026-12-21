@@ -17,16 +17,33 @@ import { hostCoverageOutcome, normalizeBreakerOrigin, type OriginBudgetBreaker }
 import type { LiveRunGraph } from './live-adapters.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
 import { assertNever } from '../../shared/run-status.ts'
+import type { Phase } from '../../domain/run.ts'
+import type { ChainStepStatus } from '../../step-status.ts'
 import { phase0TransportDeadReason, type Phase0TransportDeadReason } from '../discovery/providers/phase0/edge-wall.ts'
 
 /** Stable, actionable denial code for an unapproved public-target state change (kept in audit meta + events). */
 export const V9_STATE_CHANGE_DENIAL_CODE = 'state_change_requires_approval'
 
+/** Collapse each run of CR / LF / NUL into one space (audit detail stays single-line). */
+function collapseLineBreaks(text: string): string {
+  let out = ''
+  let inBreak = false
+  for (const ch of text) {
+    const isBreak = ch === '\r' || ch === '\n' || ch === '\0'
+    if (!isBreak) out += ch
+    else if (!inBreak) out += ' '
+    inBreak = isBreak
+  }
+  return out
+}
+
 /** Preserve EVERY string field of broker audit meta (re-redacted, bounded) so denial context is never dropped. */
 function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly NamedSecret[]): Record<string, string> {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(meta ?? {})) {
-    const c = typeof v === 'string' ? redact(v, secrets).replace(/[\r\n\0]+/g, ' ').trim() : ''; if (c) out[k] = c.length > 512 ? `${c.slice(0, 512)}…` : c }
+    const c = typeof v === 'string' ? collapseLineBreaks(redact(v, secrets)).trim() : ''
+    if (c) out[k] = c.length > 512 ? `${c.slice(0, 512)}…` : c
+  }
   if (!out.code && meta?.reasonCode === 'approval_required') out.code = V9_STATE_CHANGE_DENIAL_CODE
   return out
 }
@@ -127,13 +144,16 @@ export function v9OriginSweepTitle(origin: string): string {
   return 'Option 7 v9 Origin Sweep'
 }
 
-const PRE_INVESTIGATION_PHASES: ReadonlySet<string> = new Set(['discovery', 'review', 'threat_model'])
+/** Exhaustive per-phase table: a new `Phase` member is a compile error until it is classified here. */
+const PRE_INVESTIGATION_PHASE: Readonly<Record<Phase, boolean>> = {
+  consent: false, discovery: true, review: true, threat_model: true, investigation: false, verification: false, complete: false,
+}
 
 /** v9 starts executing: advance a running run's phase to `investigation` (as v8 does) so the Workflow top bar shows 3/5, never regressing. */
 export function markV9InvestigationPhase(host: Pick<LiveRunGraph, 'storage'>, run: Run): void {
   try {
     const fresh = host.storage.run(run.id)
-    if (fresh.status === 'running' && PRE_INVESTIGATION_PHASES.has(fresh.phase)) host.storage.updateRun(run.id, { phase: 'investigation' })
+    if (fresh.status === 'running' && PRE_INVESTIGATION_PHASE[fresh.phase]) host.storage.updateRun(run.id, { phase: 'investigation' })
   } catch { /* store closed / run gone: the phase is cosmetic and finalize still closes the run */ }
 }
 
@@ -353,8 +373,17 @@ export function createV9CoverageLedger(
   }
 }
 
-const OPEN_STEP_STATUSES: ReadonlySet<string> = new Set(['pending', 'ready', 'blocked', 'running'])
-const CONSUMABLE_STEP_STATUSES: ReadonlySet<string> = new Set(['pending', 'ready', 'running'])
+/** Open seeded-step disposition at v9 close; exhaustive over `ChainStepStatus` so a new status must be classified. */
+type SeededStepDisposition = 'consumable' | 'open_blocked' | 'settled'
+function seededStepDisposition(status: ChainStepStatus): SeededStepDisposition {
+  switch (status) {
+    case 'pending': case 'ready': case 'running': return 'consumable'
+    case 'blocked': return 'open_blocked'
+    case 'complete': case 'tainted': case 'canceled': case 'infra_failed': case 'turn_capped': case 'nudged_out':
+    case 'rotated_partial': case 'model_failure': return 'settled'
+    default: return assertNever(status)
+  }
+}
 
 /**
  * Settle Phase-0 / white-box seeded chain steps at v9 close: steps v9 consumed (bridged as `step:<id>` code-audit
@@ -367,8 +396,9 @@ export function settleV9SeededSteps(storage: Store, run: Run, assignmentId: stri
   let completed = 0, canceled = 0
   const goalRevision = storage.run(run.id).goalRevision
   for (const step of storage.listChainSteps(run.id, goalRevision)) {
-    if (!OPEN_STEP_STATUSES.has(step.status)) continue
-    if (consumed.has(step.id) && CONSUMABLE_STEP_STATUSES.has(step.status)) {
+    const disposition = seededStepDisposition(step.status)
+    if (disposition === 'settled') continue
+    if (consumed.has(step.id) && disposition === 'consumable') {
       if (step.status !== 'running') storage.updateChainStep(step.id, { status: 'running', assignedWorkerId: assignmentId })
       storage.updateChainStep(step.id, { status: 'complete', assignedWorkerId: assignmentId }); completed += 1
     } else { storage.updateChainStep(step.id, { status: 'canceled' }); canceled += 1 }

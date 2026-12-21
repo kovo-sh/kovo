@@ -305,9 +305,12 @@ function bound(name: BoundStageName): (ctx: ExchangeCtx) => void | Promise<void>
  * tuples instead of re-declaring an inline literal list per stage (`PROTOCOL_TUPLES_ALL` is `PROTOCOLS`).
  */
 const PROTOCOL_TUPLES_ALL: readonly Protocol[] = PROTOCOLS
-const PROTOCOL_TUPLES_HTTP: readonly Protocol[] = Object.freeze(['h1', 'h2'] as const)
-const PROTOCOL_TUPLES_H1_ONLY: readonly Protocol[] = Object.freeze(['h1'] as const)
-const PROTOCOL_TUPLES_WS_ONLY: readonly Protocol[] = Object.freeze(['ws'] as const)
+/** Frozen, `PROTOCOLS`-ordered sub-tuple selected by an exhaustive per-protocol predicate. */
+const protocolsWhere = (keep: Readonly<Record<Protocol, boolean>>): readonly Protocol[] =>
+  Object.freeze(PROTOCOLS.filter(p => keep[p]))
+const PROTOCOL_TUPLES_HTTP = protocolsWhere({ h1: true, h2: true, ws: false })
+const PROTOCOL_TUPLES_H1_ONLY = protocolsWhere({ h1: true, h2: false, ws: false })
+const PROTOCOL_TUPLES_WS_ONLY = protocolsWhere({ h1: false, h2: false, ws: true })
 
 export const EXCHANGE_PIPELINE: readonly ExchangeInterceptor[] = Object.freeze([
   Object.freeze<ExchangeInterceptor>({
