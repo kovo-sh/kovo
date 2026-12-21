@@ -49,6 +49,7 @@
     "src/server/kernel/causal/adapters/jwt-forgery-gate.ts",
     "src/server/kernel/causal/adapters/missing-authn-causal-adapter.ts",
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+    "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
     "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
@@ -1523,6 +1524,14 @@
       "reachableFrom": [
         "src/server/kernel/index.ts::re-export"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
