@@ -13,9 +13,10 @@
  *   (`benchmarks/realistic-bench/EXPOSED_SEEDS.json`) and every held-out seed in the checkout's
  *   local bench ledgers (`benchmarks/results/ledger.jsonl`, `benchmarks/results/runs/*.jsonl`); the
  *   first write migrates legacy records into the store so no history is lost.
- * - An explicit registry path (`--exposed-seeds`) receives the writes, but its reads ADD to the
- *   host-wide history above (never replace it), so a fresh path cannot un-expose a seed. Hermetic
- *   tests isolate the host store with `KOVO_BENCH_STATE_DIR`.
+ * - An explicit registry path (`--exposed-seeds`) receives a copy of every write, which ALSO lands in
+ *   the host-wide store; its reads ADD to the host-wide history above (never replace it), so a fresh
+ *   path can neither un-expose a seed nor hide one from sibling worktrees. Hermetic tests isolate the
+ *   host store with `KOVO_BENCH_STATE_DIR`.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -210,22 +211,47 @@ export function loadExposedSeedState(
   return readStore(exposedPath, repoRoot).state
 }
 
-/** Persist exposed held-out seeds and their highest HMAC index per certificate (locked, atomic). */
+/**
+ * Persist exposed held-out seeds and their highest HMAC index per certificate (locked, atomic).
+ * The host-wide store ALWAYS receives the record: an explicit `exposedPath` gets a copy in
+ * addition, never instead, so a sibling worktree's default reader still sees the exposure and the
+ * certify cursor (QA d69101ac3).
+ */
 export function recordExposedHeldoutSeeds(
   entry: Omit<ExposedSeedRecord, 'recordedAt'> & { recordedAt?: string },
   exposedPath?: string,
   repoRoot: string = REPO_ROOT,
 ): ExposedSeedState {
-  const storePath =
-    exposedPath !== undefined ? resolveRepoPath(exposedPath, repoRoot) : defaultExposedSeedsPath()
+  const record: ExposedSeedRecord = {
+    certificateId: entry.certificateId,
+    recordedAt: entry.recordedAt ?? new Date().toISOString(),
+    domain: entry.domain,
+    startIndex: entry.startIndex,
+    endIndex: entry.endIndex,
+    seeds: [...entry.seeds],
+    ...(entry.gitSha ? { gitSha: entry.gitSha } : {}),
+  }
+  // Host store first: if the explicit copy then fails, the authoritative exposure already landed.
+  const hostState = appendRecord(record, undefined, repoRoot)
+  if (exposedPath === undefined) return hostState
+  const explicitPath = resolveRepoPath(exposedPath, repoRoot)
+  if (explicitPath === defaultExposedSeedsPath()) return hostState
+  return appendRecord(record, explicitPath, repoRoot)
+}
+
+function appendRecord(
+  record: ExposedSeedRecord,
+  explicitPath: string | undefined,
+  repoRoot: string,
+): ExposedSeedState {
+  const storePath = explicitPath ?? defaultExposedSeedsPath()
   return withFileLockSync(
     storePath,
     () => {
-      const { state, persisted } = readStore(exposedPath, repoRoot)
-      const recordedAt = entry.recordedAt ?? new Date().toISOString()
+      const { state, persisted } = readStore(explicitPath, repoRoot)
       // Ledger-only legacy exposures migrate into the host store as a cursor-neutral record so they
       // survive the checkout (an explicit registry keeps only its own records; the union re-reads them).
-      if (exposedPath === undefined) {
+      if (explicitPath === undefined) {
         const recorded = new Set(state.records.flatMap(r => r.seeds))
         const ledgerOnly = [...state.exposedSeeds]
           .filter(s => !recorded.has(s))
@@ -233,7 +259,7 @@ export function recordExposedHeldoutSeeds(
         if (ledgerOnly.length > 0) {
           const migration: ExposedSeedRecord = {
             certificateId: 'legacy-ledger-migration',
-            recordedAt,
+            recordedAt: record.recordedAt,
             domain: 'certify',
             startIndex: -1,
             endIndex: -1,
@@ -243,17 +269,10 @@ export function recordExposedHeldoutSeeds(
           state.records.push(migration)
         }
       }
-      const record: ExposedSeedRecord = {
-        certificateId: entry.certificateId,
-        recordedAt,
-        domain: entry.domain,
-        startIndex: entry.startIndex,
-        endIndex: entry.endIndex,
-        seeds: [...entry.seeds],
-        ...(entry.gitSha ? { gitSha: entry.gitSha } : {}),
-      }
       persisted.records.push(record)
-      state.records.push(record)
+      // The explicit view already unions the host copy written just before; never list it twice.
+      const key = recordKey(record)
+      if (!state.records.some(r => recordKey(r) === key)) state.records.push(record)
       if (record.domain === 'certify') {
         if (record.endIndex > persisted.highestIndex) persisted.highestIndex = record.endIndex
         if (record.endIndex > state.highestIndex) state.highestIndex = record.endIndex
