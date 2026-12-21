@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import { randomBytes } from 'node:crypto'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
-import { CallbackBodyCapture } from './canary-broker-egress-capture.ts'
+import { CallbackBodyCapture, registerServedPlanSource } from './canary-broker-egress-capture.ts'
 import { captureEvaluatedProductHit } from './canary-broker-product-witness.ts'
 import {
   declareReadbackReplyIn,
@@ -190,7 +190,7 @@ export abstract class CanaryBrokerListenerBase {
   protected dnsProvider?: CanaryDnsProvider
   protected dnsSinkIp = '127.0.0.1'
   /** Readback/IMDS plans, keyed by minted token; kept a subset of the bounded `minted` registry. */
-  protected readonly responsePlans = new Map<string, CanaryResponsePlan>()
+  protected readonly responsePlans = registerServedPlanSource(new Map<string, CanaryResponsePlan>())
   /** Redirect plans by live carrier token (host-only: the sentinel never leaves the broker); a subset of `minted`. */
   protected readonly redirectPlans = new Map<string, CanaryRedirectPlan>()
   /** Active IMDS targets by run (one per run); the bare `/latest/...` route serves only a sole target. */

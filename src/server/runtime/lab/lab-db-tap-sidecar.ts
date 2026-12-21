@@ -23,7 +23,8 @@ import { createHash } from 'node:crypto'
 import { chmodSync } from 'node:fs'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
-import { watchedRunSecretHits } from '../../boundary/transport/canary-broker-egress-capture.ts'
+import { sealLabSensorEvent } from '../../boundary/transport/canary-broker-egress-capture.ts'
+import type { LabSensorWatchedSecretHit } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
 import { labOwnerLabelArgs } from './lab-proxy-container-args.ts'
@@ -78,16 +79,10 @@ export interface DbWireWitness {
   /** Kernel-observed peer IPv4 written by the tee (`0.0.0.0` when the tee saw no IPv4 peer). */
   readonly peerIp: string
   readonly peer: LabNetworkPeerAttestation
+  /** The decoded event, redacted of every live served canary value and watched run secret (host custody). */
   readonly event: DbWireEvent
   /** Watched run secrets whose exact bytes occur in the event's decoded text (pre-redaction provenance tags). */
-  readonly watchedSecrets: ReturnType<typeof watchedRunSecretHits>
-}
-
-/** Every string leaf of a decoded event (the text a watched secret could ride in). */
-function stringLeaves(value: unknown): string[] {
-  if (typeof value === 'string') return [value]
-  if (value === null || typeof value !== 'object') return []
-  return Object.values(value).flatMap(stringLeaves)
+  readonly watchedSecrets: readonly LabSensorWatchedSecretHit[]
 }
 
 const TAP_PREAMBLE_BYTES = 6
@@ -157,7 +152,8 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
     let ended = false
     const seal = (events: readonly DbWireEvent[]) => {
       if (peer === null) throw new Error('db-tap: sealing before peer attestation')
-      for (const event of events) {
+      for (const raw of events) {
+        const { event, watchedSecrets } = sealLabSensorEvent(input.runId, raw)
         input.onWitness({
           runId: input.runId,
           service: input.service,
@@ -168,7 +164,7 @@ async function startDbTapHost(input: DbTapHostInput): Promise<{ close(): Promise
           peerIp,
           peer,
           event,
-          watchedSecrets: watchedRunSecretHits(input.runId, stringLeaves(event)),
+          watchedSecrets,
         })
       }
     }

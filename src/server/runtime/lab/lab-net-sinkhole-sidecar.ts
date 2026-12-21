@@ -21,7 +21,8 @@ import { chmodSync } from 'node:fs'
 import { maxHeaderSize } from 'node:http'
 import type { Socket } from 'node:net'
 import { join } from 'node:path'
-import { watchedRunSecretHits } from '../../boundary/transport/canary-broker-egress-capture.ts'
+import { sealLabSensorEvent } from '../../boundary/transport/canary-broker-egress-capture.ts'
+import type { LabSensorWatchedSecretHit } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposableStream } from '../disposable-handles.ts'
 import {
@@ -95,9 +96,10 @@ export interface NetSinkholeWitness {
   readonly peerPort: number
   readonly localPort: number
   readonly peer: LabNetworkPeerAttestation
+  /** The observation, redacted of every live served canary value and watched run secret (host custody). */
   readonly event: NetSinkholeEvent
   /** Watched run secrets whose exact bytes occur in the observation's text (pre-redaction provenance tags). */
-  readonly watchedSecrets: ReturnType<typeof watchedRunSecretHits>
+  readonly watchedSecrets: readonly LabSensorWatchedSecretHit[]
 }
 
 /** How the host speaks on each sinkhole TCP port (UDP 53 is always DNS). */
@@ -173,11 +175,6 @@ interface SinkholeConn {
   readonly transport: 'udp' | 'tcp'
   readonly localPort: number
   readonly record: (event: NetSinkholeEvent) => void
-}
-
-/** Every string leaf of an event (the text a watched secret could ride in). */
-function eventText(event: NetSinkholeEvent): string[] {
-  return Object.values(event).filter((value): value is string => typeof value === 'string')
 }
 
 /** DNS over the length-framed stream (UDP relays and TCP 53 alike): answer each query, record each witness. */
@@ -348,7 +345,8 @@ async function startNetSinkholeHost(input: {
       peerIp,
     })
       .then(peer => {
-        const record = (event: NetSinkholeEvent): void =>
+        const record = (raw: NetSinkholeEvent): void => {
+          const { event, watchedSecrets } = sealLabSensorEvent(input.runId, raw)
           input.onWitness({
             runId: input.runId,
             sinkholeIp: input.sinkholeIp,
@@ -359,8 +357,9 @@ async function startNetSinkholeHost(input: {
             localPort,
             peer,
             event,
-            watchedSecrets: watchedRunSecretHits(input.runId, eventText(event)),
+            watchedSecrets,
           })
+        }
         if (transport === null || l7 === undefined) {
           record({
             kind: 'decode_failed',
