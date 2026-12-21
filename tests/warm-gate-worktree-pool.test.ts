@@ -18,6 +18,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
@@ -168,4 +169,26 @@ test('warmGatePoolFor: one pool dir per repository under ~/.cache/kovo/gate-work
   assert.ok(pa.poolDir.startsWith(`${defaultWarmGatePoolDir(home)}/`))
   assert.notEqual(pa.poolDir, warmGatePoolFor(b, () => {}, home).poolDir)
   assert.equal(warmGatePoolFor(a, () => {}, home).poolDir, pa.poolDir)
+})
+
+test('a slot lock naming a live PID from another boot is reclaimed (boot-safe owner); a live holder is busy', () => {
+  const f = fixture('reused-pid')
+  const lock = join(root, 'reused-pid', 'pool', 'slot-0.lock')
+  mkdirSync(join(root, 'reused-pid', 'pool'), { recursive: true })
+  const live = acquireWarmGateWorktree(f.cfg(), f.sha1)
+  assert.equal(live.kind, 'warm')
+  const held = readFileSync(lock, 'utf8')
+  assert.equal(held.trim().split('\t').length, 4, 'a new lock stamps the boot identity')
+  const busy = acquireWarmGateWorktree(f.cfg(), f.sha1)
+  assert.equal(busy.kind === 'ephemeral' && busy.reason, 'all_slots_busy', 'a live holder is busy')
+  busy.release()
+  live.release()
+
+  // A pre-power-cut lock: this (live) PID, recorded on another boot, is a recycled PID, never the holder.
+  const stale = { host: hostname(), bootId: 'old-boot', pidStart: null }
+  writeFileSync(lock, `${hostname()}\t${process.pid}\tn0nce\t${JSON.stringify(stale)}\n`)
+  const next = acquireWarmGateWorktree(f.cfg(), f.sha2)
+  assert.equal(next.kind, 'warm')
+  assert.ok(f.events.some(e => e.kind === 'stale_lock_reclaimed'))
+  next.release()
 })

@@ -17,6 +17,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { hostname } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 import {
@@ -102,6 +103,25 @@ test('a dead owner is swept, an "initializing" orphan is removed, a live owner i
     for (const wt of [live, next]) closeTempWorktree(repo, wt, env)
     assert.ok(!existsSync(live) && !existsSync(next), 'own worktrees removed')
     assert.ok(!existsSync(join(repo, '.git', 'worktrees')), 'every registration pruned')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('an owner PID recorded on another boot is swept even while that PID is live (power-cut PID reuse)', () => {
+  const root = mkdtempSync(join(resolveKovoTmpDir(), 'temp-wt-reused-pid-'))
+  try {
+    const { repo } = makeFixtureRepo('initial-commit', { repo: join(root, 'repo') })
+    const env = { ...process.env, KOVO_TMPDIR: join(root, 'tmp') }
+
+    const [reused, legacy] = [open(repo, env), open(repo, env)]
+    setLock(reused, `${OWNER_TAG}${process.pid} host=${hostname()} boot=old-boot start=`)
+    setLock(legacy, `${OWNER_TAG}${process.pid}`) // pre-identity record: PID probe alone, live
+
+    const next = open(repo, env)
+    assert.ok(!existsSync(reused), 'a recycled owner PID is no owner')
+    assert.ok(existsSync(legacy), 'a legacy live-PID record is kept')
+    for (const wt of [legacy, next]) closeTempWorktree(repo, wt, env)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
