@@ -25,11 +25,8 @@
  * is clipped by the diagnostic renderer's console line budget.
  */
 import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { redact } from '../../redact.ts'
-import { GUARD_ANCHOR_STAGE_PREFIX } from '../leads/reject-lattice.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
   ORACLE_SPEC_REGISTRY,
@@ -38,9 +35,6 @@ import {
 } from './oracle-spec-registry.ts'
 import { findHandleSpans } from './prove-handle-subst.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
-import { toRbacExchange } from './prove-exchange-views.ts'
-import type { ProveGuardAnchorPort } from './prove-host-core.ts'
-import { LIVE_PREMISE_ADVICE } from './prove-rbac-premise-source.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import {
   probeExchangeOf,
@@ -68,7 +62,6 @@ export interface ProveRejectionDetailInput {
   readonly result: RejectedRoundResult
   /** The rejecting round's host-recorded exchanges (step numbers are 1-based indexes into this list). */
   readonly exchanges: readonly RecordedProveExchange[]
-  readonly guardAnchors: ProveGuardAnchorPort
   /** The run fact log binding: resolves a named grant recorded outside this round (`unbound`: none to resolve). */
   readonly evidence: ProveEvidenceBinding
 }
@@ -409,26 +402,6 @@ function oobBindingLines(exchanges: readonly RecordedProveExchange[]): string[] 
   ]
 }
 
-function nearestVerifiedGuardLines(
-  port: ProveGuardAnchorPort,
-  exchanges: readonly RecordedProveExchange[],
-): string[] {
-  const probe = probeExchangeOf(exchanges)
-  if (port.kind !== 'mounted' || !probe) return []
-  const view = toRbacExchange(probe)
-  const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
-  if (!fact) return []
-  const res = port.resolve({ operationKey: fact.operationKey })
-  if (res.kind === 'unresolved') {
-    return [`guard anchor: no host-verified route guard for ${fact.operationKey} (${res.reason})`]
-  }
-  const { symbol, requiredRole } = res.verdict
-  return [
-    `guard anchor: nearest host-verified guard ${res.anchor} (symbol ${symbol}, requiredRole ${requiredRole}); ` +
-      LIVE_PREMISE_ADVICE,
-  ]
-}
-
 /** Direct-probe denials that make a sibling route's cross-tenant read worth surfacing (unauthorized / forbidden / hidden). */
 const DENIED_PROBE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
@@ -558,9 +531,6 @@ function stageDetailLines(input: ProveRejectionDetailInput): readonly string[] {
   const { result, exchanges } = input
   if (result.reasonCode === GRANT_CONTAMINATION_CODE) {
     return grantContaminationLines(result, exchanges, input.evidence)
-  }
-  if (result.failedStage?.startsWith(GUARD_ANCHOR_STAGE_PREFIX)) {
-    return nearestVerifiedGuardLines(input.guardAnchors, exchanges)
   }
   if (result.reasonCode === QUERY_DIFF_TRUE_DIVERGED_CODE) return queryDiffShapeLines(exchanges)
   switch (result.failedStage) {

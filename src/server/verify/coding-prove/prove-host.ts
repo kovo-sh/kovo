@@ -708,7 +708,6 @@ export class CodingProveHost {
         detail: proveRejectionDetailOf({
           result: r,
           exchanges,
-          guardAnchors: this.core.guardAnchors,
           evidence: this.core.evidence,
         }),
       })

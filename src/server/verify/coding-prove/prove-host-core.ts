@@ -75,9 +75,6 @@ import type { ProveLogsPort } from './prove-logs.ts'
 export type {
   ProveBrowserBinding,
   ProveCrossSitePort,
-  ProveGuardAnchorPort,
-  ProveGuardAnchorResolution,
-  ProveGuardAnchorVerdict,
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
   ProveSourceRepoPort,
@@ -85,7 +82,6 @@ export type {
 } from './prove-host-port-seams.ts'
 import type {
   ProveBrowserBinding,
-  ProveGuardAnchorPort,
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
   ProveSourceRepoPort,
@@ -176,8 +172,6 @@ export interface CodingProveHostOptions {
   readonly browserPort: ProveBrowserBinding
   /** Host OOB custody: real broker canaries for `kovo.mint('oobCanary')` + fact-log OOB events (`unavailable` => none). */
   readonly oobCustody: ProveOobCustodyPort
-  /** Host source guard-anchor verifier (`mounted` over the run's repo) for `--guard-anchor` RBAC premises. */
-  readonly guardAnchors: ProveGuardAnchorPort
   /** Host source checkout for AST-attested premises (`unavailable` => source-attested settlements fail closed). */
   readonly sourceRepo: ProveSourceRepoPort
   /** Kernel-Input Snapshot tap for host RBAC / tenancy kernel evaluations (`unavailable` => none persisted). */
@@ -225,7 +219,6 @@ export interface ProveHostCore {
   readonly sendFn: CodingProveHostOptions['send']
   readonly browser: ProveBrowserBinding
   readonly oobCustody: ProveOobCustodyPort
-  readonly guardAnchors: ProveGuardAnchorPort
   readonly sourceRepo: ProveSourceRepoPort
   readonly kernelSnapshots: ProveKernelSnapshotPort
   readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
@@ -302,7 +295,6 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     }),
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
-    guardAnchors: opts.guardAnchors,
     sourceRepo: opts.sourceRepo,
     kernelSnapshots: opts.kernelSnapshots,
     wire: {

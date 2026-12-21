@@ -61,7 +61,6 @@ describe('FactGraph `#seq` keys name the in-round hop', () => {
         citations: { exchangeIds: [`${issuer.exchangeId}#${issuer.seq}`], role: 'grant' },
       },
       exchanges: [issuer, probe],
-      guardAnchors: { kind: 'unavailable', reason: 'no_repo' },
       evidence: { kind: 'unbound', reason: 'no_fact_log' },
     })
     assert.ok(

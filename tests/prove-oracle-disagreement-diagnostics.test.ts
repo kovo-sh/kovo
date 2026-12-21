@@ -5,12 +5,10 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const CODE = 'oracle_disagreement'
-const noGuards: ProveGuardAnchorPort = { kind: 'unavailable', reason: 'no_repo' }
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' }
 
 function exchange(over: Partial<RecordedProveExchange> & { seq: number }): RecordedProveExchange {
@@ -57,7 +55,6 @@ describe('oracle_disagreement terminal arm detail lines', () => {
     proveRejectionDetailOf({
       result: { reasonCode: CODE, failedStage, hint: CODE },
       exchanges,
-      guardAnchors: noGuards,
       evidence: { kind: 'unbound', reason: 'no run fact log' },
     })
 
@@ -88,7 +85,6 @@ describe('oracle_disagreement terminal arm detail lines', () => {
     const lines = proveRejectionDetailOf({
       result: { reasonCode: 'publicness', failedStage: 'terminal_oracle', hint: 'x' },
       exchanges: [anonDenied(), exchange({ seq: 2, roleTag: 'probe' })],
-      guardAnchors: noGuards,
       evidence: { kind: 'unbound', reason: 'no run fact log' },
     })
     assert.deepEqual(lines, [])

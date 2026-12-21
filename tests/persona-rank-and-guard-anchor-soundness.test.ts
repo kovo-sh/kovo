@@ -3,10 +3,8 @@
  *   (a) `core/auth/persona-rank.ts` is the host's ASCENDING nomination ladder (superadmin > owner > admin > manager >
  *       member > viewer/guest, opaque = -1; WRU-K4c: kernel RBAC keeps no role-name ladder) and the persona order
  *       never reads a handle spelling;
- *   (b) a named `intra_tenant_rbac` guard anchor bound through a stubbed `ProveGuardAnchorPort` (the static AST
- *       verifier is retired) confirms a target and a non-self sibling guard on the vulnerable twin, and rejects the
- *       clean twin, a self-mutation (kernel non-self subject veto), a GET sibling probe and an unverified anchor; the
- *       real hosted runtime mounts the retired `unavailable` port, so a named anchor there never binds.
+ *   (b) the static AST guard verifier is retired: a named `intra_tenant_rbac` guard anchor never binds a premise, on
+ *       the prove host and the real hosted runtime alike (advisory `guard_anchor_unavailable` fallthrough).
  */
 import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -14,7 +12,6 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createPersonaRankPort, rankRole } from '../src/server/core/auth/persona-rank.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
@@ -100,7 +97,7 @@ describe('canonical ascending persona rank (host nomination order)', () => {
   })
 })
 
-describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard port, loopback)', () => {
+describe('intra_tenant_rbac named guard anchors never bind (retired verifier, loopback)', () => {
   async function startApp(secure: { on: boolean }) {
     const state = { role: 'member', title: 'seed' }
     const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -136,31 +133,6 @@ describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard
     return `http://127.0.0.1:${addr.port}`
   }
 
-  const GUARD_PORT: ProveGuardAnchorPort = {
-    kind: 'mounted',
-    verify: ({ anchor }) =>
-      anchor === 'src/routes.ts:5'
-        ? {
-            verified: true,
-            file: 'src/routes.ts',
-            line: 5,
-            symbol: 'router.patch /api/members/:id/role',
-            requiredRole: 'admin',
-            guardPattern: "requireRole('admin')",
-          }
-        : anchor === 'src/teams.ts:2'
-          ? {
-              verified: true,
-              file: 'src/teams.ts',
-              line: 2,
-              symbol: 'router.delete /api/teams/:tid/projects/:pid',
-              requiredRole: 'admin',
-              guardPattern: "requireRole('admin')",
-            }
-          : { verified: false, reason: 'vacuous_guard' },
-    resolve: () => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }),
-    list: () => [],
-  }
   const script = (path: string, method = 'PATCH') => `
     const m = kovo.mint('mutationCanary');
     afterEach(async () => { await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }); });
@@ -172,7 +144,7 @@ describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard
     kovo.bind({ afterRead: await kovo.http('admin_a', { method: 'GET', url: '${path}' }) });
   `
 
-  it('confirms target + non-self sibling guards on the vulnerable twin; 0 FP on clean twin, self and GET', async () => {
+  it('a named anchor falls through to the missing wire premise on the vulnerable twin (0 FP)', async () => {
     const secure = { on: false }
     const origin = await startApp(secure)
     const rt = await createSeamScanRuntime({
@@ -200,7 +172,6 @@ describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard
     )
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
-      guardAnchors: GUARD_PORT,
       runId: 'persona-rank-guard-anchor',
       targetOrigin: origin,
       send: proveSend,
@@ -208,10 +179,6 @@ describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard
     })
     const prove = (input: Omit<ProofScriptInput, 'oracle'>) =>
       host.runProofScript({ oracle: 'intra_tenant_rbac', ...input })
-
-    const target = { anchor: 'src/routes.ts:5', scope: 'target' as const }
-    const sibling = { anchor: 'src/teams.ts:2', scope: 'sibling' as const }
-    const teamPath = '/api/teams/101/members/2001'
 
     const noAnchor = await prove({ script: script('/api/members/m1/role') })
     assert.equal(noAnchor.confirmed, false, 'no premise without an anchor or witness')
@@ -223,38 +190,12 @@ describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard
     })
     assert.equal(retired.confirmed, false, JSON.stringify(retired))
     assert.equal(retired.failedStage, 'guard_anchor_unavailable', JSON.stringify(retired))
-    const t = await prove({ script: script('/api/members/m1/role'), guardAnchor: target })
-    assert.equal(t.confirmed, true, JSON.stringify(t))
-    const s = await prove({ script: script(teamPath), guardAnchor: sibling })
-    assert.equal(s.confirmed, true, JSON.stringify(s))
-
-    const self = await prove({
-      script: script('/api/teams/101/members/member_a'),
-      guardAnchor: sibling,
-    })
-    assert.equal(self.confirmed, false, `self-mutation: ${JSON.stringify(self)}`)
-    assert.equal(self.reasonCode, 'invalid_whitebox_guard_premise', 'kernel non-self subject veto')
-    const read = await prove({ script: script(teamPath, 'GET'), guardAnchor: sibling })
-    assert.equal(read.confirmed, false, JSON.stringify(read))
-    // C56 M1: a rejected anchor is advisory; the round falls through and the stage rides as telemetry.
-    assert.equal(read.reasonCode, 'missing_role_restriction_premise', JSON.stringify(read))
-    assert.equal(read.failedStage, 'guard_anchor_sibling_read_probe')
-    const fake = await prove({
+    const named = await prove({
       script: script('/api/members/m1/role'),
-      guardAnchor: { anchor: 'src/routes.ts:17', scope: 'target' },
+      guardAnchor: { anchor: 'src/routes.ts:5', scope: 'target' },
     })
-    assert.equal(fake.confirmed, false, JSON.stringify(fake))
-    assert.equal(fake.reasonCode, 'missing_role_restriction_premise', JSON.stringify(fake))
-    assert.equal(fake.failedStage, 'guard_anchor_vacuous_guard', JSON.stringify(fake))
-
-    secure.on = true
-    for (const [p, g] of [
-      ['/api/members/m1/role', target],
-      [teamPath, sibling],
-    ] as const) {
-      const clean = await prove({ script: script(p), guardAnchor: g })
-      assert.equal(clean.confirmed, false, `clean twin ${p}: ${JSON.stringify(clean)}`)
-      assert.equal(clean.reasonCode, 'probe_not_ok')
-    }
+    assert.equal(named.confirmed, false, JSON.stringify(named))
+    assert.equal(named.reasonCode, 'missing_role_restriction_premise', JSON.stringify(named))
+    assert.equal(named.failedStage, 'guard_anchor_unavailable', JSON.stringify(named))
   })
 })

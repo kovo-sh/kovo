@@ -95,7 +95,6 @@ function rbacRunScopedDeps(core: ProveHostCore): RbacPremiseQueryDeps {
     personaInfoOf: (p: string) => personaInfoOf(core, p),
     credentialFingerprintOf: (p: string) => credentialFingerprintOf(core, p),
     roleWitnesses: epochFilteredRoleWitnesses(core),
-    guardAnchors: core.guardAnchors,
     onCounter: (name: string, delta?: number) => core.onCounter?.(name, delta),
     factLogSeqOf: (id: string) => evidenceFactLog(core.evidence)?.getExchange(id)?.seq ?? null,
   }

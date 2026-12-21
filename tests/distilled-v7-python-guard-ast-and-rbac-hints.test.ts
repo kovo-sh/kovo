@@ -1,13 +1,12 @@
 /**
  * Distilled v7 Gate-2 host fix (hermetic, <5s, zero kernel files): `intra_tenant_rbac` settlement surfaces the exact
  * kernel sub-reasons `aliveSelfIds`, `entityCreatedByAttacker` and `interveningExchangeId` as repair hints (the guard
- * premise of the real settlement round comes from a typed `ProveGuardAnchorPort` stub; the static AST guard verifier
- * is retired).
+ * premise of the real settlement round is host-supplied as `rolePremise`; the static AST guard verifier is retired).
  */
 import assert from 'node:assert/strict'
 import { markerMintForTest } from './helpers/rbac-marker-mint.ts'
 import { describe, it } from 'node:test'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import { kernelSubReasonNote } from '../src/server/verify/coding-prove/prove-rbac-subreason-hints.ts'
@@ -19,27 +18,18 @@ import {
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
 
-/** The sibling admin guard a mounted port resolves the unguarded settings write to (typed stub, no AST verifier). */
-const ADMIN_SIBLING_GUARD: ProveGuardAnchorPort = {
-  kind: 'mounted',
-  verify: () => ({ verified: false, reason: 'test_unused' }),
-  resolve: ({ operationKey }) =>
-    operationKey === 'POST /api/admin/settings'
-      ? {
-          kind: 'resolved',
-          anchor: 'src/routes/admin.ts:10',
-          verdict: {
-            verified: true,
-            file: 'src/routes/admin.ts',
-            line: 10,
-            symbol: 'router.get /api/admin/users',
-            requiredRole: 'admin',
-            guardPattern: 'requireAdmin (admin)',
-          },
-        }
-      : { kind: 'unresolved', reason: 'operation_unbound' },
-  list: () => [],
-}
+/** The sibling admin guard of the unguarded settings write, host-supplied (no AST verifier). */
+const ADMIN_SIBLING_GUARD = {
+  kind: 'whitebox_guard',
+  hostVerified: hostVerifiedPremiseForTest(),
+  operationKey: 'POST /api/admin/settings',
+  requiredRole: 'admin',
+  file: 'src/routes/admin.ts',
+  line: 10,
+  symbol: 'router.get /api/admin/users',
+  guardPattern: 'requireAdmin (admin)',
+  scope: 'target',
+} as const
 
 describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
   const ex = (
@@ -159,7 +149,6 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
-        guardAnchors: ADMIN_SIBLING_GUARD,
         scriptGuardAnchor: null,
         kernelSnapshots: {
           kind: 'bound',
@@ -179,7 +168,7 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       exchanges,
-      { oracle: 'intra_tenant_rbac', script: '' },
+      { oracle: 'intra_tenant_rbac', script: '', rolePremise: ADMIN_SIBLING_GUARD },
       undefined,
       markerMintForTest(mark),
     )

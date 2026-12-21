@@ -325,7 +325,6 @@ export async function retestProveScript(
     // A Gate-6 trial lab has no run canary broker: an OOB-rule retest settles glue (`inconclusive`), never `fixed`.
     oobCustody: { kind: 'unavailable', reason: 'gate6_retest_no_oob_broker' },
     // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.
-    guardAnchors: { kind: 'unavailable', reason: 'gate6_retest_replays_recorded_premise' },
     // Source-attested witnesses (signed-URL handler) re-attest over the lab's current workspace, as at confirmation.
     sourceRepo: deps.sourceRepo,
     kernelSnapshots: { kind: 'unavailable', reason: 'gate6_retest_no_kis_store' },

@@ -81,7 +81,6 @@ export function proveHostTestPorts(
   | 'sessionEndingRounds'
   | 'redeemedTokens'
   | 'oobCustody'
-  | 'guardAnchors'
   | 'sourceRepo'
   | 'kernelSnapshots'
   | 'getRoleDenialWitnesses'
@@ -100,7 +99,6 @@ export function proveHostTestPorts(
     sessionEndingRounds: { kind: 'unavailable', reason: 'test_no_run_broker' },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
-    guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,

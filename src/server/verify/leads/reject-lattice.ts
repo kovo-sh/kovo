@@ -163,7 +163,7 @@ const own = (table: object, key: string): boolean =>
  * Host guard-anchor binding stages (`guard_anchor_<verifier reason>`, an open-ended suffix): the named white-box role
  * premise did not verify, the same premise gap as `invalid_whitebox_guard_premise`, never an unknown-code refutation.
  */
-export const GUARD_ANCHOR_STAGE_PREFIX = 'guard_anchor_'
+const GUARD_ANCHOR_STAGE_PREFIX = 'guard_anchor_'
 
 /** Oracle ids `rejectVerdict` prefixes onto protocol-state literals: a total record over the kernel union, so the
  * compiler rejects a missing or stale oracle id. */

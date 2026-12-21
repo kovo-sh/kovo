@@ -221,7 +221,6 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
         OOB_DIRECT_TARGET,
         clock.watchClose,
       ),
-      guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
       sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       browserPort: { kind: 'unavailable', reason: 'test_no_rendered_browser' },

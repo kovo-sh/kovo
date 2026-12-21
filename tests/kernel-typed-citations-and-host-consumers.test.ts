@@ -286,7 +286,6 @@ describe('host consumers read only the typed fields (prose alone is inert)', () 
       proveRejectionDetailOf({
         result,
         exchanges: [recorded('gx-share', 1, 'owner_b', 'POST'), probe],
-        guardAnchors: { kind: 'unavailable', reason: 'no_repo' },
         evidence: { kind: 'unbound', reason: 'no_fact_log' },
       })
     const hint = `${GRANT}: run-wide grant gx-seat`

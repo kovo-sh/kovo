@@ -7,7 +7,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { BoundKernel } from '../src/server/kernel/index.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   settleProveIntraTenantRbac,
   writeDenialFactsOf,
@@ -76,12 +75,6 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
     { id: 'lead', tenant: 'tenant-a', role: 'owner' },
     { id: 'staff', tenant: 'tenant-a', role: 'member' },
   ]
-  const unguarded: ProveGuardAnchorPort = {
-    kind: 'mounted',
-    verify: () => ({ verified: false, reason: 'unused' }),
-    resolve: () => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }),
-    list: () => [],
-  }
   const kernel = {
     evaluateIntraTenantRbac: () => ({
       confirmed: false,
@@ -100,7 +93,6 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
-        guardAnchors: unguarded,
         scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: () => undefined,
@@ -122,13 +114,13 @@ describe('the RBAC settlement hands the facts its hint renders', () => {
       gap({
         probeMethod: 'PUT',
         denialWitnessCount: 0,
-        autoGuardUnresolved: 'no_verified_route_guard',
+        autoGuardUnresolved: null,
       }),
     )
     assert.match(
       out.hint ?? '',
       /probe=PUT \/api\/boards\/:id status=200 typedDenial=false denialWitnessCount=0 writeDenialWitnesses=0/,
     )
-    assert.match(out.hint ?? '', / auto_guard_anchor_unresolved=no_verified_route_guard/)
+    assert.doesNotMatch(out.hint ?? '', /auto_guard_anchor_unresolved=/)
   })
 })

@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, `$0`, no network) pins for two prove-diagnostic lattice seams:
- *   - a host guard-anchor verification miss (an open-ended verifier `reason` suffix, a missing source mount) is
- *     advisory: the round falls through to the kernel and the `guard_anchor_<reason>` stage rides `failedStage` + the
+ *   - a named guard anchor never binds (the static source guard verifier is retired) and is advisory: the round
+ *     falls through to the kernel and the `guard_anchor_<reason>` stage rides `failedStage` + the
  *     hint; a CLI / `kovo.bind` anchor conflict still aborts under `invalid_whitebox_guard_premise`; every code is a
  *     lattice-registered `premise_gap`, never the unknown-code `refuted` fallback;
  *   - `intervening_share_or_grant` (a share/grant reached the attacker in the window) is a structural setup block
@@ -17,7 +17,6 @@ import {
   isHardDropRejectClass,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY } from './helpers/prove-host-test-ports.ts'
@@ -56,11 +55,7 @@ const team = (exchangeId: string, actorPersona: string, seq: number, roleTag: st
 
 type Anchor = { readonly anchor: string; readonly scope: 'target' | 'sibling' }
 
-async function settle(
-  guardAnchors: ProveGuardAnchorPort,
-  cli: Anchor | null,
-  script: Anchor | null,
-) {
+async function settle(cli: Anchor | null, script: Anchor | null) {
   let kernelCalls = 0
   const kernel = {
     evaluateIntraTenantRbac: () => {
@@ -77,7 +72,6 @@ async function settle(
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
-      guardAnchors,
       scriptGuardAnchor: script,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: () => undefined,
@@ -96,32 +90,18 @@ async function settle(
   return { out, kernelCalls }
 }
 
-const failingVerifier = (reason: string): ProveGuardAnchorPort => ({
-  kind: 'mounted',
-  verify: () => ({ verified: false, reason }),
-  resolve: () => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }),
-  list: () => [],
-})
-
 describe('guard-anchor rejections settle under lattice-registered premise_gap codes', () => {
   const anchor: Anchor = { anchor: 'src/routes/teams.ts:4', scope: 'target' }
-  // C56 M1: an anchor failing host verification is advisory — the round falls through to the kernel (live witness /
-  // auto-resolution bound nothing here) and the `guard_anchor_<reason>` stage rides `failedStage` as telemetry.
-  const advisory: ReadonlyArray<
-    readonly [string, ProveGuardAnchorPort, Anchor | null, Anchor | null]
-  > = [
-    [
-      'guard_anchor_some_future_reason_xyz',
-      failingVerifier('some_future_reason_xyz'),
-      anchor,
-      null,
-    ],
-    ['guard_anchor_vacuous_guard', failingVerifier('vacuous_guard'), null, anchor],
-    ['guard_anchor_unavailable', { kind: 'unavailable', reason: 'no_repo' }, anchor, null],
+  // C56 M1: a named anchor is advisory — the round falls through to the kernel (no live witness bound here) and the
+  // `guard_anchor_unavailable` stage rides `failedStage` as telemetry.
+  const advisory: ReadonlyArray<readonly [string, Anchor | null, Anchor | null]> = [
+    ['cli', anchor, null],
+    ['kovo.bind', null, anchor],
   ]
-  for (const [stage, port, cli, script] of advisory) {
-    it(`${stage} -> falls through to the kernel's missing premise, stage kept as failedStage`, async () => {
-      const { out, kernelCalls } = await settle(port, cli, script)
+  for (const [via, cli, script] of advisory) {
+    it(`${via} anchor -> falls through to the kernel's missing premise, stage kept as failedStage`, async () => {
+      const stage = 'guard_anchor_unavailable'
+      const { out, kernelCalls } = await settle(cli, script)
       assert.equal(out.confirmed, false)
       assert.equal(out.reasonCode, 'missing_role_restriction_premise', JSON.stringify(out))
       assert.equal(out.failedStage, stage)
@@ -134,9 +114,14 @@ describe('guard-anchor rejections settle under lattice-registered premise_gap co
     })
   }
 
+  it('any guard_anchor_<reason> stage is a lattice-registered premise_gap', () => {
+    assert.equal(isClassifiedRejectCode('guard_anchor_some_future_reason_xyz'), true)
+    assert.equal(classifyKernelRejectCode('guard_anchor_some_future_reason_xyz'), 'premise_gap')
+  })
+
   it('guard_anchor_conflict (CLI vs kovo.bind name two guards) still aborts under invalid_whitebox_guard_premise', async () => {
     const conflicting: Anchor = { anchor: 'src/routes/teams.ts:5', scope: 'target' }
-    const { out, kernelCalls } = await settle(failingVerifier('unused'), anchor, conflicting)
+    const { out, kernelCalls } = await settle(anchor, conflicting)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'invalid_whitebox_guard_premise', JSON.stringify(out))
     assert.equal(out.failedStage, 'guard_anchor_conflict')
