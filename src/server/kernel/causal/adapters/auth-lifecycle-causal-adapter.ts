@@ -14,6 +14,8 @@
  *    takes effect as a `401` (a `403` shows G0 lost a grant, never that it stopped authenticating), a re-login the wire
  *    refuses is an account lock (`fresh_login_denied`) no sibling grant witnesses, and a revoke issued under G0's own
  *    persona must be G0 itself (a sibling session of the same persona revoking G0 is neither self-service nor revoker).
+ *    2B-Pre-4k: a `read_replay_post_revoke` effect replays G0's own whole read, served to G0 strictly before the revoke
+ *    (`own_read_after_revoke`: data first served after it was never G0's pre-revoke grant), under every gate above.
  *  - `jwt_oauth_bypass` (composes, `authn`): a host-forged wire JWT (`alg_confusion`, `alg_none`,
  *    `signature_stripped`, or a legacy `JwtTamperKind` whose JOSE structure the token witnesses) is the probe's SOLE credential atom in its declared carrier. Any other credential header
  *    (`ambient_credential_present`) or any extra atom in the carrier may be what the server authenticated. P2-2A6 parity
@@ -46,7 +48,11 @@ import type {
   RaceSlot,
 } from '../effects/event-plane-race-effect.ts'
 import { probeCredentialCustodyOf } from '../credential-custody.ts'
-import { evaluateCausalProof, type CausalEffect } from '../evaluator.ts'
+import {
+  evaluateCausalProof,
+  type CausalEffect,
+  type DimensionBoundedEffect,
+} from '../evaluator.ts'
 import type { NegControl } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import {
@@ -91,9 +97,17 @@ export interface TemporalRevocationEvidence {
   /** A served request under the sibling grant G1 a re-login minted after the revoke. */
   readonly loginRepeat: CustodyArm
   readonly control: NegControl<'authn'>
-  readonly effect: CausalEffect
+  /** A write replay's effect, or (2B-Pre-4k) G0's own-data read replay. */
+  readonly effect:
+    | CausalEffect
+    | Extract<DimensionBoundedEffect, { readonly kind: 'read_replay_post_revoke' }>
   readonly premises: readonly PremiseHandoff[]
 }
+
+const OWN_READ_BEFORE_REVOKE = need(
+  { kind: 'before', a: 'own', b: 'revoke' },
+  'own_read_after_revoke',
+)
 
 const REVOCATION = all(
   need({ kind: 'before', a: 'served', b: 'revoke' }, 'effect_baseline_after_revoke'),
@@ -197,6 +211,16 @@ export function adaptTemporalRevocation(
     )
   const gated = revocationGate(e, w, p)
   if (gated !== null) return gated
+  if (e.effect.kind === 'read_replay_post_revoke') {
+    const arms = { own: e.effect.ownBefore.fact.exchangeId, revoke: e.revoke.fact.exchangeId }
+    const late = obligationGate(
+      p,
+      OWN_READ_BEFORE_REVOKE,
+      { arms, groups: {} },
+      'causal_boundary_uncontrolled',
+    )
+    if (late !== null) return late
+  }
   // C104a W1: G0 is host-issued; the evaluator re-derives that from the replay's wire custody and re-checks the witness.
   const standing = { kind: 'revoked_grant', revoke: e.revoke, deniedAfter: w.deniedAfter } as const
   return evaluateCausalProof(

@@ -63,6 +63,7 @@ import {
   type CausalEffect,
   type CausalProofSpec,
   type CausalRejectCode,
+  type DimensionBoundedEffect,
   type EffectControlledCausalProofSpec,
 } from '../src/server/kernel/causal/evaluator.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
@@ -912,7 +913,7 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
     const { s, e } = fixture()
     const r = adaptTemporalRevocation(e, s.p)
     assert.ok(r.ok, JSON.stringify(r))
-    const spec: CausalProofSpec<'authn'> = {
+    const spec: CausalProofSpec<'authn', DimensionBoundedEffect> = {
       claim: { dimension: 'authn', probe: e.postRevokeReplay },
       control: e.control,
       entitlement: {
