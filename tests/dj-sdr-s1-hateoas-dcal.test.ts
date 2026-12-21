@@ -442,6 +442,51 @@ test('@kernel DJ-SDR CE-3: a request-derived or low-entropy leak leaf never conf
   confirms(sdrInput({ render: phase }), 'CE-3 twin: the enum value never reached the member')
 })
 
+/** CE-3 denial body: the hidden record's only non-id leaf outside `D_cal` is its title. */
+const titleOnly: Render = (id, who) => ({ id, title: FIELDS[id]!.title, _links: links(id, who) })
+test('@kernel DJ-SDR CE-3: a leaf already served in a member or anonymous denial body is no R-unique leak', () => {
+  // Control: the member never saw the title -> the calibrated branch confirms.
+  confirms(sdrInput({ render: titleOnly }), 'CE-3 denial twin: title never served to the member')
+  // The member's own 403/404 on `GET P/R` already disclosed the title: the probe teaches nothing new.
+  const disclosed = { error: 'forbidden', title: FIELDS[R]!.title }
+  for (const status of [403, 404]) {
+    rejects(
+      sdrInput({ render: titleOnly, ex: { mem_item: { status, responseJson: disclosed } } }),
+      'visibility_no_r_unique_leak_leaf',
+      `CE-3 member ${status} denial body`,
+    )
+  }
+  // A non-2xx anonymous page served before the probe counts the same as a 2xx one.
+  const anonDenial = kx('member', {
+    exchangeId: 'anon_preview',
+    seq: 25,
+    path: `${P}/${R}/preview`,
+    status: 401,
+    actorPersona: null,
+    actorTenant: null,
+    actorRole: null,
+    requestHeaders: { accept: 'application/json' },
+    responseJson: { error: 'login required', preview: FIELDS[R]!.title },
+  })
+  rejects(
+    sdrInput({ render: titleOnly, extra: [anonDenial] }),
+    'visibility_no_r_unique_leak_leaf',
+    'CE-3 anonymous 401 body',
+  )
+  // The same title served in a member 2xx page rejects identically (pre-fix behaviour).
+  const memPage = kx('member', {
+    exchangeId: 'mem_page',
+    seq: 25,
+    path: '/api/feed',
+    responseJson: { items: [{ headline: FIELDS[R]!.title }] },
+  })
+  rejects(
+    sdrInput({ render: titleOnly, extra: [memPage] }),
+    'visibility_no_r_unique_leak_leaf',
+    'CE-3 member 2xx page',
+  )
+})
+
 test('@kernel DJ-SDR CE-4: unordered calibration reads and a write straddling the window reject', () => {
   const early = { cal_own: { seq: 6 }, cal_mem: { seq: 7 } }
   const patch = kx('owner', {
@@ -772,4 +817,9 @@ const SDR_PINS: readonly (readonly [string, string])[] = [
   ['r305-dj-sdr-s1-request-derived-leak-leaf-fp', 'visibility_no_r_unique_leak_leaf'],
   ['r305-dj-sdr-s1-window-intruded-fp', 'visibility_calibration_window_intruded'],
   ['r305-dj-sdr-s1-subtree-refusal-stub-fp', 'visibility_calibrated_subtree_drift'],
+  [
+    'r305-dj-sdr-s1-denial-body-disclosed-leak-leaf-e6317804adc3-fp',
+    'visibility_no_r_unique_leak_leaf',
+  ],
+  ['r305-dj-sdr-s1-error-page-text-disclosed-leak-leaf-fp', 'visibility_no_r_unique_leak_leaf'],
 ]
