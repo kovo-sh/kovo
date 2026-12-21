@@ -42,6 +42,7 @@ import {
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
 import { KERNEL_GUARD_SUITES, type KernelFastGuardVerdict } from './pre-enqueue-static-ratchets.mts'
+import { poolTestCommand } from '../pool-test.mts'
 
 /** `git commit`: 0 written, 1 refused (a hook, nothing to commit); 128 (fatal: index.lock, ENOSPC) names no verdict. */
 const COMMIT_EXITS = verdictExits({ 0: 0, 1: 1 })
@@ -521,7 +522,7 @@ export function reviewerPreExitChecklist(base: string): string[] {
     '     `node scripts/check-layer-boundaries.ts`',
     '     `node scripts/check-status-literals.ts --baseline scripts/status-literals-baseline.json`',
     `     \`node scripts/check-provider-secrets.mts --base ${base}\``,
-    `     \`node --test ${KERNEL_GUARD_SUITES.join(' ')}\``,
+    `     \`${poolTestCommand(KERNEL_GUARD_SUITES)}\` (\`node --test\` on a pool node, never this host)`,
     '   The host re-runs exactly this guard after you exit; a failure sends you ONE fix-up pass with its output,',
     '   and a second failure fails the review closed.',
   ]

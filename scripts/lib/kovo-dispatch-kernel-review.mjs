@@ -57,8 +57,8 @@ import {
   isTrainSpecialPath,
   kernelLaneFilesTouched,
   tpScenariosReviewLines,
-  runKernelFastGuard,
 } from './pre-enqueue-static-ratchets.mts'
+import { kernelFastGuardPlaced } from './kovo-dispatch-kernel-overlap.mts'
 import { runPostJobSession, wallClock } from './post-job-placement.mts'
 import {
   KERNEL_REVIEW_REJECT,
@@ -716,7 +716,7 @@ function runReviewPass(job, promptOf, passDeps, headMoved, fixesTrailers, freshH
 
 /** `reviewerPostCheck` in the branch worktree; the fix-up session is the active reviewer, attested like its review. */
 function postReviewGuard(job, passDeps, headMoved) {
-  const { say, spawnSync, opts, reviewer } = passDeps
+  const { say, opts, reviewer } = passDeps
   const base = KERNEL_REVIEW_BASE
   const fixup = failure => {
     const brief = {
@@ -737,7 +737,9 @@ function postReviewGuard(job, passDeps, headMoved) {
     )
     return rev.status === 0 ? headMoved() : `exit=${rev.status ?? 'signal'}: ${tail(rev)}`
   }
-  const check = () => runKernelFastGuard(job.localWorktree, base, opts.env, spawnSync)
+  // Placed like the pre-review guard: a pool remote when `local` is disabled, never the devbox (fleet CPU).
+  const check = () =>
+    kernelFastGuardPlaced(job.localWorktree, opts.env ?? process.env, spawnPoolScheduler)
   return reviewerPostCheck({ stream: job.stream, check, fixup, say })
 }
 

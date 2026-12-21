@@ -60,6 +60,9 @@ import { closureScanFailures, readTeedLog, resetTeedLog } from './lib/kernel-rev
 import { redblueReceiptLines } from './lib/r305-review-receipt.mts'
 import { formatFinding, gatedVerdictDoc, parseVerdict, renderFindings, sanitizeText, summarizeTestFailure } from './lib/kernel-review-verdict.mts'
 import { REPRO_TIMEOUT_MS, gateRepros } from './lib/kernel-review-repro-gate.mts'
+import { runFuzzGateStep } from './lib/kernel-review-fuzz-gate.mts'
+import { poolTestCommand } from './pool-test.mts'
+import { spawnPoolScheduler } from './lib/post-job-remote-offload.mts'
 export { resolveDispatchCommand }
 export { MAX_FINDINGS, MAX_FINDING_CHARS, formatFinding, parseVerdict, sanitizeFinding, sanitizeText, summarizeTestFailure }
   from './lib/kernel-review-verdict.mts'
@@ -280,7 +283,8 @@ export function buildReviewerPrompt({
     '   can any benign / clean-twin transcript confirm? Look for adapter-side lossy normalization, ordering/window races,',
     '   caller-echoed evidence, control/variant binding gaps, and silent fallbacks.',
     '2. Test suspected soundness counterexamples with small throwaway tests OUTSIDE the repo or under a temp dir; run them through the live',
-    '   entrypoints, not only the oracle. Run targeted `node --test` pins (`--test-name-pattern`, your own test files):',
+    `   entrypoints, not only the oracle. Run targeted repo pins on the pool: \`${poolTestCommand(['<files>'])}\``,
+    '   (`node --test` args, e.g. `--test-name-pattern`; never bare `node --test` on repo suites on this host):',
     '   the host ran the receipt checks below and verifies the typecheck and full preflight on a pool node.',
     '3. Do NOT edit any src/, scripts/, or non-parity test file. Do not fix the author\'s code.',
     '',
@@ -292,7 +296,7 @@ export function buildReviewerPrompt({
     `  \`node scripts/scaffold-parity-pin.mts --from <closest-fp-case> --id ${bypassId} --covers <kernel-files>\`, which writes`,
     `  BOTH \`${corpus}\` and \`${PIN_SIGNATURES_DIR}/${bypassId}.json\`. Mutate the corpus evidence into the counterexample, then record the`,
     '  rejection signature the parity pin test prints in the pin-signature file. Prove both discriminate and are pinned:',
-    '  `node --test tests/kernel-parity-pin.test.ts tests/kernel-parity-pin-per-file-directory.test.ts tests/path-parity.test.ts`.',
+    `  \`${poolTestCommand(['tests/kernel-parity-pin.test.ts', 'tests/kernel-parity-pin-per-file-directory.test.ts', 'tests/path-parity.test.ts'])}\`.`,
     '  You may prune the matching rule from FP_RULE_BACKFILL_RATCHET in tests/path-parity.test.ts if the R3-12 ratchet demands it.',
     `- Commit ONLY those files (the corpus case AND its pin signature) with ${trailers} (keep audit IDs out of the subject).`,
     `- Verify \`node scripts/check-kernel-review.ts --base ${base}\` passes (it rejects --head).`,
@@ -347,7 +351,7 @@ export function buildAuthorPrompt({ base, round, findings = [], gateFailures = [
     '## Task',
     '- Fix the failure CLASS fail-closed at the shared primitive (no point patches, no silent fallbacks), and add a fast',
     '  regression test for each finding: the contract-violating shape must still confirm and the counterexample clean-twin shape must reject.',
-    `- Validate: targeted \`node --test <touched tests>\` and \`node --test ${fuzzTest}\` only. The host verifies the typecheck`,
+    `- Validate on the pool: targeted \`${poolTestCommand(['<touched tests>'])}\` and \`${poolTestCommand([fuzzTest])}\` only. The host verifies the typecheck`,
     '  and the full preflight on a pool node after the review; do not run them on this host.',
     '- Commit with an `Author-model: claude-opus-5-5` trailer. NEVER add a `Reviewed-by:` trailer and never edit',
     `  ${CORPUS_DIR}/ cases authored by the reviewer: a fresh independent reviewer re-audits \`git diff ${base}..HEAD\` next.`,
@@ -458,6 +462,7 @@ export async function runRedBlueLoop(options, deps = {}) {
   const readFile = deps.readFile ?? ((p) => readFileSync(p, 'utf8'))
   const now = deps.now ?? Date.now
   const poolPreflight = deps.preflight ?? runPoolPreflight
+  const scheduler = deps.scheduler ?? spawnPoolScheduler
   /** Where a dispatch-worker session runs: here (`run`), or the caller's placement (lib/kernel-post-review-pool-session). */
   const dispatchRun = deps.dispatch ?? ((s) => run(s.command, [...s.prefix, ...s.flags, '--worktree', s.worktree,
     '--prompt-file', s.promptFile, '--log', s.dispatchLog, ...s.tail], {
@@ -589,8 +594,13 @@ export async function runRedBlueLoop(options, deps = {}) {
       return finish('error', 1, [why])
     }
     for (let attempt = 0; ; attempt++) {
-      const res = await run(process.execPath, ['--test', opts.fuzzTest],
-        { cwd: worktree, env, logPath: join(logDir, `fuzz-r${round}-${attempt}.log`), timeoutMs: opts.stepTimeoutMs })
+      const fuzzLog = join(logDir, `fuzz-r${round}-${attempt}.log`)
+      const step = await runFuzzGateStep({ worktree, fuzzTest: opts.fuzzTest, env, timeoutMs: opts.stepTimeoutMs, logPath: fuzzLog,
+        runHere: () => run(process.execPath, ['--test', opts.fuzzTest],
+          { cwd: worktree, env, logPath: fuzzLog, timeoutMs: opts.stepTimeoutMs }),
+        scheduler, say: note })
+      if (step.kind === 'no-verdict') throw new RedBlueStepError(step.detail, 'inconclusive')
+      const res = step.run
       event('fuzz', { round, attempt, code: res.code, timedOut: res.timedOut === true })
       const code = checkStep(res, `fuzz gate node --test ${opts.fuzzTest} (--step-timeout-ms) in round ${round}`, opts.stepTimeoutMs, PASS_FAIL_EXITS)
       if (code === 0) { note(`round ${round}: fuzz gate green`); return null }
