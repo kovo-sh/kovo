@@ -14,7 +14,6 @@ import {
   SHARED_BUNDLES_INDEX_FILE,
   SHARED_BUNDLES_SUBDIR,
 } from '../../verify/coding-prove/prove-shared-plane.ts'
-import { REPO_MAP_DOC, REPO_MAP_SCHEMA } from './repo-map/repo-map-types.ts'
 
 /** The path every workspace mounts the run-shared plane at (and the unmounted fallback serves). */
 export const KOVO_SHARED_DIR = WORKER_SHARED_MOUNT_TARGET
@@ -107,20 +106,6 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'white-box runs only: the repository topology digest',
     schema: 'markdown tree / one repo-relative path per line',
     oneLiner: `wc -l ${S(REPO_FILES_DOC)}`,
-  },
-  {
-    path: S(REPO_MAP_DOC),
-    writer:
-      'white-box agentic runs only: the Turn-0 LLM repo-map recon, published before the Root opens. Every {file, line} ' +
-      'was host-checked against repo-files.txt and the file line count (invalid refs dropped); advisory leads, never ' +
-      'evidence (prove each with kovo-run --prove)',
-    schema:
-      `{schema: '${REPO_MAP_SCHEMA}', routes: [{method, path, handler: {file, line}, guards: [{file, line}], ` +
-      'stateChanging, principalScope}], authFiles: [{at, kind, note}], tenancy: {model, tenantKey, principalFrom, ' +
-      'roles}, highValue: [{route, why, at}]}',
-    oneLiner:
-      "jq -r '.routes[] | select(.stateChanging) | [.method, .path, .handler.file, .handler.line] | @tsv' " +
-      S(REPO_MAP_DOC),
   },
   {
     path: S('external-report[.<ext>]'),

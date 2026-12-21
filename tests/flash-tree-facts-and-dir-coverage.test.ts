@@ -84,7 +84,6 @@ describe('folded repo-tree.md', () => {
         planeHostDir: dir,
         observed: [],
         floorSummary: 'floor ok',
-        repoMap: { kind: 'skipped', reason: 'no_workspace' },
         maxBytes: 64 * 1024,
       })
       assert.ok(card.text.includes(`- \`${DEEP}\` files=3`), card.text)

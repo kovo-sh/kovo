@@ -35,7 +35,6 @@ import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-fo
 import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explore.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
-import type { RepoMapRoute } from './repo-map/repo-map-types.ts'
 import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
 import { methodClassFamilyOf, unsentWriteSiblingsOf } from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
@@ -215,10 +214,10 @@ export class SwarmRouteLedger {
   private readonly probedFamilies = new Set<string>()
   /** `METHOD /template` any settled prove named, whatever its disposition (`unprobedRoutes`). */
   private readonly provedRoutes = new Set<string>()
-  /** Every published repo-map route and browser wire-index `METHOD /template`, first-seen order (`unprobedRoutes`). */
+  /** Every declared-spec, served-spec and browser wire-index `METHOD /template`, first-seen order (`unprobedRoutes`). */
   private readonly discovered = new Set<string>()
-  /** Shape keys (`routeShapeKeyOf`) of the seeded repo-map routes: the only source-spelled, possibly mount-stripped ones. */
-  private readonly repoMapShapes = new Set<string>()
+  /** Shape keys (`routeShapeKeyOf`) of the seeded repo declared-spec routes: the only possibly mount-stripped ones. */
+  private readonly declaredShapes = new Set<string>()
   /** Body digests of the served OpenAPI / Swagger documents already folded (one read per distinct document). */
   private readonly servedSpecDigests = new Set<string>()
   /** Bytes of the run's `wire-index.jsonl` already folded (complete lines only). */
@@ -305,21 +304,18 @@ export class SwarmRouteLedger {
   }
 
   /**
-   * Seed `discovered` with the published Turn-0 repo-map routes (state-changing first, then map order) as normalized
-   * `METHOD /template` keys: raw `unprobedRoutes` / `route-coverage.json` telemetry only (no anomaly, no lead, never a gate).
+   * Seed `discovered` with the plane's repo declared-spec `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`, file
+   * order) as normalized `METHOD /template` keys: raw `unprobedRoutes` / `route-coverage.json` telemetry only (no
+   * anomaly, no lead, never a gate).
    */
-  seedRepoMapRoutes(routes: readonly RepoMapRoute[]): void {
-    const ordered = [
-      ...routes.filter(r => r.stateChanging),
-      ...routes.filter(r => !r.stateChanging),
-    ]
-    // A served template (`/x/{id}`), never a URL: `new URL` would percent-encode its placeholder syntax.
-    for (const r of ordered) {
-      const op = `${canonicalMethod(r.method)} ${normalizePathTemplate(r.path)}`
+  seedDeclaredRoutes(rows: readonly Pick<OpenapiRouteRow, 'method' | 'pathTemplate'>[]): void {
+    // A declared template (`/x/{id}`), never a URL: `new URL` would percent-encode its placeholder syntax.
+    for (const r of rows) {
+      const op = `${canonicalMethod(r.method)} ${normalizePathTemplate(r.pathTemplate)}`
       this.discovered.add(op)
-      this.repoMapShapes.add(routeShapeKeyOf(op))
+      this.declaredShapes.add(routeShapeKeyOf(op))
     }
-    this.counter('route_ledger.repo_map_seeded', ordered.length)
+    this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
 
   /**
@@ -523,7 +519,7 @@ export class SwarmRouteLedger {
     const unprobedRoutes = unprobedRoutesOf(
       discovered,
       coveredShapes,
-      this.repoMapShapes,
+      this.declaredShapes,
       this.counter,
     )
     const notFoundOnlyRoutes: NotFoundOnlyRoute[] = []

@@ -157,15 +157,8 @@ describe('SwarmRouteLedger', () => {
 
   it('routeStrataGaps emits no_write_sibling only for a 2xx-seen GET collection', () => {
     const ledger = ledgerOf()
-    const write = (method: string, path: string) => ({
-      method,
-      path,
-      handler: { file: 'src/a.ts', line: 1 },
-      guards: [],
-      stateChanging: true,
-      principalScope: 'tenant' as const,
-    })
-    ledger.seedRepoMapRoutes([write('POST', '/api/invoices'), write('POST', '/missing-page')])
+    const write = (method: string, pathTemplate: string) => ({ method, pathTemplate })
+    ledger.seedDeclaredRoutes([write('POST', '/api/invoices'), write('POST', '/missing-page')])
     let seq = 0
     const ex = (path: string, status: number): ExploreScriptExchange => ({
       exchangeId: `e${(seq += 1)}`,

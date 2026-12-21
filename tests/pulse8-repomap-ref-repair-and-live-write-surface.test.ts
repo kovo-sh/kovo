@@ -1,201 +1,28 @@
 /**
- * PULSE8-P0 Stream 2 (hermetic, `$0`, < 5s): a Turn-0 map with dropped refs gets ONE non-terminal repair turn before
- * wrap-up, and the Root's idle wait facts name the unprobed write routes (live-`2xx` `no_write_sibling` siblings first).
+ * PULSE8-P0 Stream 2 (hermetic, `$0`, < 5s): the warm Root's idle wait facts name the unprobed write routes
+ * (live-`2xx` `no_write_sibling` siblings first), seeded from declared-spec routes with no Turn-0 sub-agent phase.
  *
- *   (a) `validateRepoMapArtifact` lists every dropped ref with its reason (`droppedRefs`, `refsDropped` = its length);
- *   (b) a valid map with dropped refs before wrap-up is answered once with the `file:line (reason)` list; the repaired
- *       file publishes with `refsDropped === 0`; past the wrap-up notice, or at a run stop, the valid partial map
- *       publishes as is (no repair turn);
- *   (c) over the REAL `SwarmRouteLedger`, `wait_for_workers`' `idleSurface` carries `unprobedWriteRoutes` by
- *       `METHOD /template` (the write siblings of a live-`2xx` GET collection first) and `noWriteSiblingOps` joined
- *       with their unsent siblings; the flat `unprobedRoutes` list stays in the spill; the footer counts stay unchanged.
+ *   Over the REAL `SwarmRouteLedger`, `wait_for_workers`' `idleSurface` carries `unprobedWriteRoutes` by
+ *   `METHOD /template` (the write siblings of a live-`2xx` GET collection first) and `noWriteSiblingOps` joined with
+ *   their unsent siblings; the flat `unprobedRoutes` list stays in the spill; the footer counts stay unchanged.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { ExploreScriptExchange } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { validateRepoMapArtifact } from '../src/server/engine/coding-swarm/repo-map/repo-map-validator.ts'
-import {
-  REPO_MAP_SCHEMA,
-  type RepoMapRoute,
-} from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import {
   RootOrchestrator,
   type RootIdleSurfaceFacts,
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import type { SwarmLlmResponse } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import { SwarmRouteLedger } from '../src/server/engine/coding-swarm/swarm-route-ledger.ts'
-import { turn0GoodMap } from './helpers/turn0-repo-map-fixtures.ts'
-import {
-  bashTurn,
-  fromList,
-  harness,
-  lastUser,
-  launch,
-  removeTurn0TempDirs,
-  scriptedLlm,
-  textTurn,
-  writeMap,
-} from './helpers/turn0-repo-map-harness.ts'
-
-after(removeTurn0TempDirs)
 
 const NOW = 1_800_000_000_000
 
-describe('(a) validateRepoMapArtifact lists every dropped ref with its reason', () => {
-  test('not_in_repo_files, line_out_of_range and malformed rows', () => {
-    const files = new Set(['src/a.ts'])
-    const lineCount = (rel: string): number | null => (rel === 'src/a.ts' ? 20 : null)
-    const v = validateRepoMapArtifact(
-      {
-        schema: REPO_MAP_SCHEMA,
-        routes: [
-          {
-            method: 'GET',
-            path: '/x',
-            handler: { file: 'src/a.ts', line: 2 },
-            stateChanging: false,
-          },
-          {
-            method: 'POST',
-            path: '/y',
-            handler: { file: 'src/b.ts', line: 3 },
-            stateChanging: true,
-          },
-          {
-            method: 'PUT',
-            path: '/z',
-            handler: { file: 'src/a.ts', line: 99 },
-            stateChanging: true,
-          },
-          { method: 'PATCH', path: '/w' },
-        ],
-        authFiles: [{ at: { file: '/etc/passwd', line: 1 } }],
-        highValue: [],
-      },
-      files,
-      lineCount,
-    )
-    assert.equal(v?.kind, 'valid')
-    assert.equal(v?.artifact.routes.length, 1)
-    assert.deepEqual(v?.droppedRefs, [
-      { reason: 'not_in_repo_files', file: 'src/b.ts', line: 3 },
-      { reason: 'line_out_of_range', file: 'src/a.ts', line: 99, lineCount: 20 },
-      { reason: 'malformed' },
-      { reason: 'not_in_repo_files', file: '/etc/passwd', line: 1 },
-    ])
-    assert.equal(v?.refsDropped, 4)
-  })
-})
-
-/** A good java-spring map plus one route whose handler line is past its file's end. */
-function mapWithDroppedRef(): { readonly doc: Record<string, unknown[]>; readonly bad: string } {
-  const doc = turn0GoodMap('java-spring', 'java-spring/') as Record<string, unknown[]>
-  const first = doc.routes![0] as { handler: { file: string } }
-  doc.routes!.push({
-    method: 'DELETE',
-    path: '/api/extra/{id}',
-    handler: { file: first.handler.file, line: 9999 },
-    guards: [],
-    principalScope: 'tenant',
-    stateChanging: true,
-  })
-  return { doc, bad: `${first.handler.file}:9999` }
-}
-
-describe('(b) the Turn-0 recon repairs dropped refs once before wrap-up', () => {
-  test('one repair notice lists file:line (reason); the repaired map publishes with refsDropped=0', async () => {
-    const h = harness()
-    const { doc, bad } = mapWithDroppedRef()
-    const good = turn0GoodMap('java-spring', 'java-spring/')
-    const o = await launch(
-      h,
-      scriptedLlm(
-        h,
-        fromList([
-          bashTurn(writeMap(doc)),
-          textTurn('done'),
-          bashTurn(writeMap(good)),
-          textTurn('fixed'),
-        ]),
-      ),
-    )
-    assert.equal(o.kind, 'published', JSON.stringify(o))
-    if (o.kind !== 'published') return
-    const notice = lastUser(h.requests[2]!)
-    assert.match(
-      notice,
-      /^\[host notice\] \/kovo-scratch\/repo-map\.json is valid, but 1 ref\(s\) were dropped/,
-    )
-    assert.ok(notice.includes(`${bad} (line_out_of_range, the file has `), notice)
-    assert.equal(h.counts.get('repo_map.ref_repair_retry'), 1)
-    assert.equal(o.refsDropped, 0)
-    assert.equal(o.turns, 4)
-    assert.equal(h.counts.has('repo_map.ref_dropped'), false)
-    assert.equal(JSON.parse(readFileSync(join(h.plane, 'repo-map.json'), 'utf8')).routes.length, 2)
-  })
-
-  test('the repair notice is non-terminal and sent once: an unrepaired reply publishes the partial map', async () => {
-    const h = harness()
-    const { doc } = mapWithDroppedRef()
-    const turns = [bashTurn(writeMap(doc)), textTurn('done'), textTurn('still done')]
-    const o = await launch(h, scriptedLlm(h, fromList(turns)))
-    assert.equal(o.kind, 'published', JSON.stringify(o))
-    assert.equal(o.kind === 'published' ? o.refsDropped : null, 1)
-    assert.equal(h.counts.get('repo_map.ref_repair_retry'), 1)
-    assert.equal(h.counts.get('repo_map.ref_dropped'), 1)
-  })
-
-  test('past the wrap-up notice the valid partial map publishes at once (no repair turn)', async () => {
-    const h = harness()
-    const { doc } = mapWithDroppedRef()
-    // 120s of run wall => an 18s recon wall; 15s of clock skew puts the wrap-up notice due before the first turn.
-    const now = () => Date.now() - 15_000
-    const o = await launch(
-      h,
-      scriptedLlm(h, fromList([bashTurn(writeMap(doc)), textTurn('done')])),
-      {
-        now,
-        deadlineMs: now() + 120_000,
-      },
-    )
-    assert.equal(o.kind, 'published', JSON.stringify(o))
-    assert.equal(o.kind === 'published' ? o.refsDropped : null, 1)
-    assert.equal(h.counts.has('repo_map.ref_repair_retry'), false)
-  })
-
-  test('a run stop during the repair turn still publishes the valid partial map', async () => {
-    const h = harness()
-    const { doc } = mapWithDroppedRef()
-    const stop = new AbortController()
-    const turns: SwarmLlmResponse[] = [bashTurn(writeMap(doc)), textTurn('done')]
-    const llm = scriptedLlm(h, turn => {
-      if (turn === 2) {
-        stop.abort()
-        throw new DOMException('stopped', 'AbortError')
-      }
-      return fromList(turns)(turn)
-    })
-    const o = await launch(h, llm, { signal: stop.signal })
-    assert.equal(h.counts.get('repo_map.ref_repair_retry'), 1)
-    assert.equal(o.kind, 'published', JSON.stringify(o))
-    assert.equal(o.kind === 'published' ? o.refsDropped : null, 1)
-    assert.equal(h.counts.get('repo_map.published_unsettled'), 1)
-  })
-})
-
-const route = (method: string, path: string): RepoMapRoute => ({
-  method,
-  path,
-  handler: { file: 'src/a.ts', line: 1 },
-  guards: [],
-  stateChanging: method !== 'GET',
-  principalScope: 'tenant',
-})
+const route = (method: string, pathTemplate: string) => ({ method, pathTemplate })
 
 /** A Root over the real route ledger: `wait_for_workers` records the idle surface it delivered. */
 function rootOver(ledger: SwarmRouteLedger) {
@@ -241,7 +68,7 @@ function rootOver(ledger: SwarmRouteLedger) {
   return { root, idle }
 }
 
-describe('(c) idleSurface names the unprobed write routes, live-2xx siblings first', () => {
+describe('idleSurface names the unprobed write routes, live-2xx siblings first', () => {
   test('METHOD /template write rows of a live-2xx no_write_sibling GET lead the list', async () => {
     const ledger = new SwarmRouteLedger({
       target: 'http://app-a.test',
@@ -249,7 +76,7 @@ describe('(c) idleSurface names the unprobed write routes, live-2xx siblings fir
       personas: [{ id: 'alice', authenticated: true, tenant: 't1', role: 'owner' }],
       onAnomaly: () => {},
     })
-    ledger.seedRepoMapRoutes([
+    ledger.seedDeclaredRoutes([
       route('GET', '/api/zeta'),
       route('POST', '/api/audit'),
       route('PUT', '/api/zeta/{id}'),

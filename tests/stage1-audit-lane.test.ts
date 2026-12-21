@@ -19,7 +19,6 @@ import {
   type StructuralIndexRow,
 } from '../src/server/discovery/stage1-structural-index.ts'
 import type { RouteGuardIRRecord } from '../src/server/discovery/route-ir/types.ts'
-import { REPO_MAP_DOC } from '../src/server/engine/coding-swarm/repo-map/repo-map-types.ts'
 import {
   renderRootBrief,
   renderRootWorkerBrief,
@@ -175,7 +174,7 @@ describe('white-box audit lane', () => {
   it('the Root brief points at the index docs only when source is mounted, never mandating audit workers', () => {
     const white = renderRootBrief(facts(true))
     assert.ok(white.includes(`/kovo-shared/${STRUCTURAL_INDEX_DOC}`))
-    assert.ok(white.includes(`/kovo-shared/${REPO_MAP_DOC}`))
+    assert.equal(white.includes('repo-map.json'), false, 'the retired Turn-0 repo map never renders')
     assert.equal(
       white.includes('entrypoint-sink-index.jsonl'),
       false,
@@ -199,7 +198,7 @@ describe('white-box audit lane', () => {
     )
     const black = renderRootBrief(facts(false))
     assert.equal(black.includes(STRUCTURAL_INDEX_DOC), false)
-    assert.equal(black.includes(REPO_MAP_DOC), false)
+    assert.equal(black.includes('repo-map.json'), false)
   })
 
   it('a sub-worker brief stays the Root-written assignment verbatim (no host-appended lane text)', () => {

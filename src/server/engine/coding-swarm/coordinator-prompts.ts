@@ -21,7 +21,6 @@
 import { assertNever, type TargetMode } from './seam-contracts.ts'
 import type { RootWorkerMode, SwarmLens } from './coordinator-tool-surface.ts'
 import { STRUCTURAL_INDEX_DOC } from '../../discovery/stage1-structural-index.ts'
-import { REPO_MAP_DOC } from './repo-map/repo-map-types.ts'
 
 function targetModeLine(mode: TargetMode): string {
   switch (mode.kind) {
@@ -86,7 +85,7 @@ function planePointersLine(mode: TargetMode): string {
     mode.kind === 'blackbox'
       ? ''
       : '/kovo-shared/repo-tree.md, /kovo-shared/repo-files.txt, ' +
-        `/kovo-shared/${STRUCTURAL_INDEX_DOC}, /kovo-shared/${REPO_MAP_DOC}, `
+        `/kovo-shared/${STRUCTURAL_INDEX_DOC}, `
   return (
     `Shared plane pointers: ${docs}/kovo-shared/observed-surface.jsonl — hand each worker its slice ` +
     '(paths / route families) in its brief so it reads them itself instead of you reading them turn by turn.'

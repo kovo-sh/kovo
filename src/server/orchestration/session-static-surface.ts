@@ -7,7 +7,7 @@
  *   2. declared GraphQL SDL operations (the repo's `.graphql` / `.gql` documents), walked once;
  *   3. on local-lab runs, the lab persona / custody-sentinel provisioning provenance (`lab-persona-provisioner.ts`).
  *
- * Source reading (routes, guards, tenancy) is the LLM's job (Turn-0 repo map + bash); the retired static policy / ORM
+ * Source reading (routes, guards, tenancy) is the LLM's job (bash over the warm repo plane); the retired static policy / ORM
  * extractors leave `policyLeads` and `hostRolePremises` empty in both modes.
  *
  * Every stage is advisory: a degraded stage is one structured `session.advisory_stage.degraded` event and contributes
