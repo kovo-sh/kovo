@@ -57,9 +57,17 @@ const MINT = { noteId: 'nt_5d1e8a0b47c2', title: 'q3' }
 test('@kernel minted-id polarity split: an unreadable create with a camelCase id mints for reject, not credit', () => {
   const cut = write(CUT, MINT)
   assert.equal(reflectedRequestTokensOf(cut).kind, 'unreadable')
-  assert.deepEqual([...collectServerMintedEntityIds([cut])], [], 'credit fold: unreadable mints nothing')
+  assert.deepEqual(
+    [...collectServerMintedEntityIds([cut])],
+    [],
+    'credit fold: unreadable mints nothing',
+  )
   assert.deepEqual([...collectPossiblyMintedEntityIds([cut])], ['nt_5d1e8a0b47c2'], 'reject fold')
-  assert.equal(mintsNewId(cut), true, 'same-principal create stays a create (self-flow rejection fires)')
+  assert.equal(
+    mintsNewId(cut),
+    true,
+    'same-principal create stays a create (self-flow rejection fires)',
+  )
 })
 
 test('@kernel minted-id polarity split: the unreadable reject fold still drops ids echoed on the URL', () => {
