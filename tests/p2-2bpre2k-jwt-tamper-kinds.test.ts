@@ -102,7 +102,12 @@ function brokerCustody(r: Raw): Raw {
   return { ...r, wireAuthCustody: { kind: 'projected', custody } }
 }
 const ledgerOf = (raws: readonly Raw[]) =>
-  raws.map((r, i) => ({ origin: ORIGIN, ...brokerCustody(r), exchangeId: `ex-${i + 1}`, seq: i + 1 }))
+  raws.map((r, i) => ({
+    origin: ORIGIN,
+    ...brokerCustody(r),
+    exchangeId: `ex-${i + 1}`,
+    seq: i + 1,
+  }))
 
 /** Anonymous vote denied (ex-1), owner tally (ex-2), `DOSE` forged votes, owner tally, the invalid control (last). */
 function rows(token: string, o: { invalid?: Raw; probeStatus?: number } = {}): Raw[] {
@@ -183,8 +188,7 @@ for (const kind of KINDS) {
 
     test('FP clean twin: the target rejects the forged JWS (no counted effect)', () => {
       const r = jwt(kind, jws(HS, CLAIMS), { probeStatus: 401 }).run()
-      assert.equal(r.ok, false, JSON.stringify(r))
-      assert.equal(r.confirmed, false)
+      rejected(r, 'causal_boundary_uncontrolled', 'probe_not_served')
     })
 
     test('FP witnessesKind: an unsecured, unsigned, or malformed token witnesses no signed tamper', () => {
@@ -283,7 +287,10 @@ for (const kind of KINDS) {
       const r = kernel.evaluateCausalProof({ ...req, ledger })
       assert.ok(!r.ok)
       assert.equal(r.rejectCode, 'causal_spec_malformed')
-      assert.ok('reason' in r.unsat && r.unsat.reason === 'ledger_unsealed', JSON.stringify(r.unsat))
+      assert.ok(
+        'reason' in r.unsat && r.unsat.reason === 'ledger_unsealed',
+        JSON.stringify(r.unsat),
+      )
     })
   })
 }

@@ -61,7 +61,7 @@ import {
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
-import { repeatsJsonKey } from '../../wire-body-dispatch.ts'
+import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
 
 const deniedOnWire = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
   const o = foldSealedOutcome(p.view, arm.ref)
@@ -265,15 +265,17 @@ function joseObject(seg: string): Record<string, unknown> | null {
   const bytes = Buffer.from(seg, 'base64url')
   const text = bytes.toString('utf8')
   // A repeated member is ambiguous: `JSON.parse` folds it last-wins, a first-wins verifier reads the other copy.
-  if (seg === '' || bytes.toString('base64url') !== seg || !Buffer.from(text).equals(bytes) || repeatsJsonKey(text))
+  if (
+    seg === '' ||
+    bytes.toString('base64url') !== seg ||
+    !Buffer.from(text).equals(bytes) ||
+    repeatsJsonKey(text)
+  )
     return null
-  let v: unknown
-  try {
-    v = JSON.parse(text)
-  } catch {
-    return null // not JSON: the segment witnesses no JOSE structure (fail closed)
-  }
-  return typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+  const v = asJson(text) // undecodable JSON reads `undefined`: no JOSE structure (fail closed)
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null
 }
 
 /**
