@@ -261,7 +261,8 @@ describe('CE-1..CE-4 loopback: autonomous read replay custody on the real explor
 })
 
 const custodyInput = (
-  over: Partial<AutoReplayCustodyInput['request']> & Pick<Partial<AutoReplayCustodyInput>, 'sessionVeto'>,
+  over: Partial<AutoReplayCustodyInput['request']> &
+    Pick<Partial<AutoReplayCustodyInput>, 'sessionVeto'>,
 ): AutoReplayCustodyInput => {
   const { sessionVeto, ...request } = over
   return {
@@ -285,7 +286,9 @@ describe('CE-5 / CE-6 evaluateAutoReplayCustody: DELETE and session-ending hops 
   })
 
   it('CE-5 clean twin: DELETE is refused by the host lease predicate (structural_mutation)', () => {
-    const out = evaluateAutoReplayCustody(custodyInput({ method: 'DELETE', requestBody: undefined }))
+    const out = evaluateAutoReplayCustody(
+      custodyInput({ method: 'DELETE', requestBody: undefined }),
+    )
     assert.equal(out.kind === 'refused' && out.reason, 'lease_structural_mutation')
   })
 
