@@ -200,7 +200,9 @@ function rowOf(s: RowSpec, seq: number): RawFactExchangeInput {
   const body = s.carrier === null ? planes.body : withCarrier(planes.body, s.carrier)
   // The recorded request line rides the sealed header plane whenever it is not the row's own operation line.
   const line = planes.line.length > 0 && planes.line !== `${s.method} ${s.pathAndQuery}`
-  const recordedLine: Record<string, string> = line ? { 'x-recorded-request-line': planes.line } : {}
+  const recordedLine: Record<string, string> = line
+    ? { 'x-recorded-request-line': planes.line }
+    : {}
   return {
     exchangeId: s.exchangeId,
     seq,
