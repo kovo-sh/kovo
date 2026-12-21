@@ -21,6 +21,7 @@ import {
   type OobCausalHostRound,
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { writerPrivilegeOf } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 
 const kernel = createKernel()
 /** The prove-host slice the KIS-tapped settlement runs on (no tap bound: the counter records why). */
@@ -86,6 +87,8 @@ interface Ex {
   readonly status?: number
   readonly res?: string
   readonly role?: 'viewer' | 'member' | 'admin' | 'owner'
+  /** A persona role label only (no typed auth-custody privilege stamp): the host's `label_fallback` identity. */
+  readonly roleLabel?: string
   readonly origin?: string
 }
 function factsOf(exs: readonly Ex[]) {
@@ -99,7 +102,9 @@ function factsOf(exs: readonly Ex[]) {
       pathAndQuery: e.path,
       status: e.status ?? 200,
       actor: e.who,
-      actorRole: e.role ?? 'member',
+      ...(e.roleLabel === undefined
+        ? { actorRole: e.role ?? 'member' }
+        : { actorRoleLabel: e.roleLabel }),
       requestHeaders: { 'content-type': 'application/json', cookie: `sid=${e.who}` },
       rawRequestBody: JSON.stringify(e.body),
       responseHeaders: { 'content-type': 'application/json' },
@@ -330,6 +335,7 @@ function tierRound(
     readonly probeRes?: string
     readonly controlRes?: string
     readonly role?: Ex['role']
+    readonly roleLabel?: string
     readonly addressClass?: OobCausalHostRound['addressClass']
     readonly extra?: readonly Ex[]
   } = {},
@@ -350,6 +356,7 @@ function tierRound(
       body: { url: `${LISTENER}/${PROBE}` },
       at: 2000,
       role: o.role ?? 'member',
+      ...(o.roleLabel === undefined ? {} : { roleLabel: o.roleLabel }),
       ...(o.probeRes === undefined ? {} : { res: o.probeRes }),
     },
     ...(o.extra ?? []),
@@ -501,6 +508,26 @@ describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-ro
     // Clean twin: the same receipt with the secret never echoed is blind external custody.
     const blind = tierRound(custody({ readback: readback(), sentinelReceipts: [] }))
     assert.equal(rejectReason(blind), 'oob_external_blind_webhook_only')
+  })
+
+  test('pmr-a2eb76c00998: a writer role parsed from a persona label is unattested custody (legacy parity)', () => {
+    const facts = tierRound(custody(), { roleLabel: 'viewer' }).facts
+    const probe = facts.find(f => f.exchangeId === 'ex-probe')
+    // Premise: the host parsed the label into actorRole but stamped no typed auth-custody privilege.
+    assert.equal(probe?.actorRole, 'viewer')
+    assert.equal(probe?.actorPrivilege, undefined)
+    assert.equal(writerPrivilegeOf(probe), null)
+    // The causal kernel reads the same writer custody as the legacy arm: unattested, never internal_service_boundary.
+    assert.equal(
+      rejectReason(tierRound(custody(), { roleLabel: 'viewer' })),
+      'oob_internal_writer_unattested',
+    )
+    assert.equal(
+      rejectReason(tierRound(custody(), { roleLabel: 'member' })),
+      'oob_internal_writer_unattested',
+    )
+    // Clean twin: the same round with a typed (auth-custody) member writer derives the Tier B service boundary.
+    assert.equal(settle(tierRound(custody(), { role: 'member' })).ok, true)
   })
 
   test('Tier B redirect: a followed 3xx beside a refused same-origin direct twin derives the redirect tier', () => {
