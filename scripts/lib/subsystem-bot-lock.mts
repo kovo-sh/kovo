@@ -20,7 +20,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
-import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
@@ -488,6 +493,7 @@ function withQueue<T>(lockDir: string, queuePath: string, mutate: (queue: Queue)
     owner: `queue-mutex:${pid}`,
     botKind: 'queue-mutex',
     pid,
+    boot: bootIdentity(pid),
     acquiredAt: '',
   }
   const ticket: TicketRecord = { ticketId: key, files: [], acquiredAt: '', expiresAt: null }

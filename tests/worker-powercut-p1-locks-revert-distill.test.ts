@@ -303,101 +303,126 @@ test('G9: a queue claim held by a PID reused after a reboot is reclaimed', onLin
   assert.equal(entry().claimOwner.bootId, bootIdentity(peer.pid).bootId)
 })
 
-test('G9: a live PID with another start time is a dead holder in every pid-record writer', onLinux, async t => {
-  const dir = tmp(t, 'holders')
-  const peer = livePeer()
-  const id = bootIdentity(peer.pid)
-  const reused = { ...id, pidStart: '1' } // the peer's PID, recorded for a process that started at another tick
-  const lib = (f: string) => pathToFileURL(join(ROOT, 'scripts', 'lib', f)).href
+test(
+  'G9: a live PID with another start time is a dead holder in every pid-record writer',
+  onLinux,
+  async t => {
+    const dir = tmp(t, 'holders')
+    const peer = livePeer()
+    const id = bootIdentity(peer.pid)
+    const reused = { ...id, pidStart: '1' } // the peer's PID, recorded for a process that started at another tick
+    const lib = (f: string) => pathToFileURL(join(ROOT, 'scripts', 'lib', f)).href
 
-  // Standing merge-train consumer record (the cmdline facet is neutralised: the peer is no daemon).
-  const sc = await import(lib('merge-train-standing-consumer.mts'))
-  const scFile = join(dir, sc.STANDING_CONSUMER_FILE)
-  const probe = { host: hostname(), pidAlive: ownerAlive, cmdline: () => null }
-  sc.registerStandingConsumer(scFile, peer.pid)
-  assert.deepEqual(JSON.parse(readFileSync(scFile, 'utf8')).owner, id)
-  assert.equal(sc.liveStandingConsumer(scFile, probe)?.pid, peer.pid)
-  const rec = JSON.parse(readFileSync(scFile, 'utf8'))
-  writeFileSync(scFile, JSON.stringify({ ...rec, owner: reused }))
-  assert.equal(sc.liveStandingConsumer(scFile, probe), null, 'standing consumer: reused pid')
+    // Standing merge-train consumer record (the cmdline facet is neutralised: the peer is no daemon).
+    const sc = await import(lib('merge-train-standing-consumer.mts'))
+    const scFile = join(dir, sc.STANDING_CONSUMER_FILE)
+    const probe = { host: hostname(), pidAlive: ownerAlive, cmdline: () => null }
+    sc.registerStandingConsumer(scFile, peer.pid)
+    assert.deepEqual(JSON.parse(readFileSync(scFile, 'utf8')).owner, id)
+    assert.equal(sc.liveStandingConsumer(scFile, probe)?.pid, peer.pid)
+    const rec = JSON.parse(readFileSync(scFile, 'utf8'))
+    writeFileSync(scFile, JSON.stringify({ ...rec, owner: reused }))
+    assert.equal(sc.liveStandingConsumer(scFile, probe), null, 'standing consumer: reused pid')
 
-  // psi burst gate entries: the body's owner wins; a torn body falls back to the name-encoded start time.
-  const psi = await import(lib('psi-burst-gate.mts'))
-  const gateDir = join(dir, 'gate')
-  mkdirSync(join(gateDir, 'bursts'), { recursive: true })
-  const entry = (name: string, body: string) => writeFileSync(join(gateDir, 'bursts', name), body)
-  entry(`${peer.pid}-${id.pidStart}-aa.json`, JSON.stringify({ pid: peer.pid, owner: id, label: 'live' }))
-  entry(`${peer.pid}-${id.pidStart}-bb.json`, JSON.stringify({ pid: peer.pid, owner: reused }))
-  entry(`${peer.pid}-1-cc.json`, '{"pid":')
-  const signalsReader = () => ({
-    procsRunning: 0,
-    procsBlocked: 0,
-    cpuPsiAvg10: null,
-    ioPsiAvg10: null,
-    unavailable: [],
-  })
-  const status = psi.readBurstGateStatus({ gateDir, nproc: 4, signalsReader })
-  assert.deepEqual(
-    status.activeBursts.map((e: { label: string | null }) => e.label),
-    ['live'],
-    'psi burst gate: reused pid (body owner, torn body name start)',
-  )
-
-  // run-batch admission waiting board: a reused-pid waiter is pruned instead of claiming priority.
-  const adm = await import(lib('run-batch-admission.mjs'))
-  const boardDir = join(dir, 'board')
-  const board = adm.createAdmissionBoard({ env: {}, dir: boardDir, stderr: { write: () => true } })
-  const job = { name: 'mine', priority: 'low', pendingSince: Date.now() }
-  const waiter = (boot: object) => ({
-    owner: 'other',
-    pid: peer.pid,
-    boot,
-    job: 'theirs',
-    priority: 'critical',
-    since: Date.now(),
-    nodes: ['n1'],
-  })
-  mkdirSync(boardDir, { recursive: true })
-  writeFileSync(join(boardDir, 'w.json'), JSON.stringify(waiter(id)))
-  assert.equal(board.contested(job, [{ name: 'n1' }]).kind, 'yield')
-  writeFileSync(join(boardDir, 'w.json'), JSON.stringify(waiter(reused)))
-  assert.equal(board.contested(job, [{ name: 'n1' }]).kind, 'clear', 'admission board: reused pid')
-  assert.equal(existsSync(join(boardDir, 'w.json')), false, 'the dead waiter is pruned')
-
-  // Shared subsystem lock: a holder whose pid was reused is reclaimed by the next owner.
-  const sub = await import(lib('subsystem-bot-lock.mts'))
-  const lockDir = join(dir, 'subsystem-locks')
-  const take = (owner: string, pid: number) =>
-    sub.acquireSubsystemLock({
-      owner,
-      botKind: 'test',
-      files: ['scripts/lib/app-a.mts'],
-      ticketId: `${owner}-t`,
-      pid,
-      ttlMs: null,
-      lockDir,
+    // psi burst gate entries: the body's owner wins; a torn body falls back to the name-encoded start time.
+    const psi = await import(lib('psi-burst-gate.mts'))
+    const gateDir = join(dir, 'gate')
+    mkdirSync(join(gateDir, 'bursts'), { recursive: true })
+    const entry = (name: string, body: string) => writeFileSync(join(gateDir, 'bursts', name), body)
+    entry(
+      `${peer.pid}-${id.pidStart}-aa.json`,
+      JSON.stringify({ pid: peer.pid, owner: id, label: 'live' }),
+    )
+    entry(`${peer.pid}-${id.pidStart}-bb.json`, JSON.stringify({ pid: peer.pid, owner: reused }))
+    entry(`${peer.pid}-1-cc.json`, '{"pid":')
+    const signalsReader = () => ({
+      procsRunning: 0,
+      procsBlocked: 0,
+      cpuPsiAvg10: null,
+      ioPsiAvg10: null,
+      unavailable: [],
     })
-  assert.equal(take('first', peer.pid).ok, true)
-  assert.equal(take('second', process.pid).ok, false, 'a live holder conflicts')
-  for (const k of readdirSync(lockDir).filter(n => n.startsWith('k-'))) {
-    const holder = join(lockDir, k, 'holder.json')
-    const h = JSON.parse(readFileSync(holder, 'utf8'))
-    assert.deepEqual(h.boot, id)
-    writeFileSync(holder, JSON.stringify({ ...h, boot: reused }))
-  }
-  assert.equal(take('second', process.pid).ok, true, 'subsystem lock: reused pid')
+    const status = psi.readBurstGateStatus({ gateDir, nproc: 4, signalsReader })
+    assert.deepEqual(
+      status.activeBursts.map((e: { label: string | null }) => e.label),
+      ['live'],
+      'psi burst gate: reused pid (body owner, torn body name start)',
+    )
 
-  // recall-feeder: queue-lock owner records and running queue items.
-  const feeder = await import(pathToFileURL(join(ROOT, 'scripts', 'recall-feeder.mjs')).href)
-  assert.equal(feeder.pidAlive(peer.pid, id), true)
-  assert.equal(feeder.pidAlive(peer.pid, undefined), true, 'a record without owner keeps the PID probe')
-  assert.equal(feeder.pidAlive(peer.pid, reused), false, 'recall-feeder item: reused pid')
-  assert.equal(feeder.isQueueLockStale({ pid: peer.pid, owner: id, token: 'x' }, Date.now()), false)
-  assert.equal(feeder.isQueueLockStale({ pid: peer.pid, owner: reused, token: 'x' }, Date.now()), true)
-  const queue = join(dir, 'recall-queue.json')
-  const seen = feeder.withQueueLock(queue, () => feeder.readQueueLockOwner(`${queue}.lock`))
-  assert.deepEqual(seen.owner, bootIdentity(process.pid))
-})
+    // run-batch admission waiting board: a reused-pid waiter is pruned instead of claiming priority.
+    const adm = await import(lib('run-batch-admission.mjs'))
+    const boardDir = join(dir, 'board')
+    const board = adm.createAdmissionBoard({
+      env: {},
+      dir: boardDir,
+      stderr: { write: () => true },
+    })
+    const job = { name: 'mine', priority: 'low', pendingSince: Date.now() }
+    const waiter = (boot: object) => ({
+      owner: 'other',
+      pid: peer.pid,
+      boot,
+      job: 'theirs',
+      priority: 'critical',
+      since: Date.now(),
+      nodes: ['n1'],
+    })
+    mkdirSync(boardDir, { recursive: true })
+    writeFileSync(join(boardDir, 'w.json'), JSON.stringify(waiter(id)))
+    assert.equal(board.contested(job, [{ name: 'n1' }]).kind, 'yield')
+    writeFileSync(join(boardDir, 'w.json'), JSON.stringify(waiter(reused)))
+    assert.equal(
+      board.contested(job, [{ name: 'n1' }]).kind,
+      'clear',
+      'admission board: reused pid',
+    )
+    assert.equal(existsSync(join(boardDir, 'w.json')), false, 'the dead waiter is pruned')
+
+    // Shared subsystem lock: a holder whose pid was reused is reclaimed by the next owner.
+    const sub = await import(lib('subsystem-bot-lock.mts'))
+    const lockDir = join(dir, 'subsystem-locks')
+    const take = (owner: string, pid: number) =>
+      sub.acquireSubsystemLock({
+        owner,
+        botKind: 'test',
+        files: ['scripts/lib/app-a.mts'],
+        ticketId: `${owner}-t`,
+        pid,
+        ttlMs: null,
+        lockDir,
+      })
+    assert.equal(take('first', peer.pid).ok, true)
+    assert.equal(take('second', process.pid).ok, false, 'a live holder conflicts')
+    for (const k of readdirSync(lockDir).filter(n => n.startsWith('k-'))) {
+      const holder = join(lockDir, k, 'holder.json')
+      const h = JSON.parse(readFileSync(holder, 'utf8'))
+      assert.deepEqual(h.boot, id)
+      writeFileSync(holder, JSON.stringify({ ...h, boot: reused }))
+    }
+    assert.equal(take('second', process.pid).ok, true, 'subsystem lock: reused pid')
+
+    // recall-feeder: queue-lock owner records and running queue items.
+    const feeder = await import(pathToFileURL(join(ROOT, 'scripts', 'recall-feeder.mjs')).href)
+    assert.equal(feeder.pidAlive(peer.pid, id), true)
+    assert.equal(
+      feeder.pidAlive(peer.pid, undefined),
+      true,
+      'a record without owner keeps the PID probe',
+    )
+    assert.equal(feeder.pidAlive(peer.pid, reused), false, 'recall-feeder item: reused pid')
+    assert.equal(
+      feeder.isQueueLockStale({ pid: peer.pid, owner: id, token: 'x' }, Date.now()),
+      false,
+    )
+    assert.equal(
+      feeder.isQueueLockStale({ pid: peer.pid, owner: reused, token: 'x' }, Date.now()),
+      true,
+    )
+    const queue = join(dir, 'recall-queue.json')
+    const seen = feeder.withQueueLock(queue, () => feeder.readQueueLockOwner(`${queue}.lock`))
+    assert.deepEqual(seen.owner, bootIdentity(process.pid))
+  },
+)
 
 const lockOpts = (over: Partial<Parameters<typeof acquireRunLock>[1]> = {}) => ({
   staleMs: 60_000,

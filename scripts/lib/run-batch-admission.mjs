@@ -123,7 +123,8 @@ function fileWaiters(dir, stderr) {
           )
           continue
         }
-        const dead = Number.isInteger(entry?.pid) && !ownerAlive(entry.pid, parseBootIdentity(entry.boot))
+        const dead =
+          Number.isInteger(entry?.pid) && !ownerAlive(entry.pid, parseBootIdentity(entry.boot))
         if (dead) unlinkQuiet(join(dir, name))
         else out.push(entry)
       }

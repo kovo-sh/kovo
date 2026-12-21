@@ -29,7 +29,12 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, constants as osConstants, homedir, hostname } from 'node:os'
 import { join } from 'node:path'
-import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 
 /** `/proc/pressure/cpu` `some avg10` (percent of wall time stalled) at which a second burst must wait. */
 export const CPU_PSI_HOT_AVG10_PERCENT = 10
@@ -193,6 +198,9 @@ export interface GateEntry {
   createdAtMs: number | null
 }
 
+/** An entry file's JSON body (untrusted: a torn write or a foreign writer). */
+type GateEntryBody = { label?: unknown; createdAtMs?: unknown; owner?: unknown }
+
 /** Live entries in `<gateDir>/<kind>`, oldest first; dead-owner entries are unlinked when `reap` is set. */
 function listEntries(
   gateDir: string,
@@ -214,10 +222,10 @@ function listEntries(
     if (!m) continue // foreign file: neither counted nor deleted
     const pid = Number(m[2])
     const file = join(dir, name)
-    let doc: { label?: unknown; createdAtMs?: unknown; owner?: unknown } | null = null
+    let doc: GateEntryBody | null = null
     let unreadable: string | null = null
     try {
-      doc = JSON.parse(readFileSync(file, 'utf8')) as typeof doc
+      doc = JSON.parse(readFileSync(file, 'utf8')) as GateEntryBody | null
     } catch (err) {
       // Torn/partial content or a concurrent unlink: the name still carries pid + start time, so only metadata is lost.
       unreadable = errorCode(err)

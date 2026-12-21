@@ -18,7 +18,12 @@ import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import { type ExitSettledResult, spawnExitSettled } from './exit-settled-spawn.mts'
 import { childVerdict, foldInfraVerdict } from './merge-infra-verdict.mts'
 import { readProcCmdline } from './merge-train-stall.mts'
