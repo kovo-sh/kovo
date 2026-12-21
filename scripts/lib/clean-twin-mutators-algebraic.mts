@@ -111,17 +111,24 @@ function injectNestedCanaryDuplicateJsonKey(s: FuzzSubject): MutationResult {
 const HEX_SHIFT: Readonly<Record<string, string>> = Object.fromEntries(
   [...'0123456789abcdef'].map((c, i) => [c, String.fromCharCode('g'.charCodeAt(0) + i)]),
 )
-/** `c` with its trailing hex run (>= 8 chars, ~32 bits) shifted off the hex alphabet, else `null`. */
+/**
+ * Symbols kept of a downgraded body: one under the kernel's non-hex canary floor (22 symbols; a hex body needs 32), so
+ * the value carries at most 21 x 4 = 84 random bits, below the 128-bit host-mint bar on either reading.
+ */
+const DOWNGRADED_BODY_SYMBOLS = 21
+/** `c` with its trailing hex run (>= 8 chars) shifted off the hex alphabet and cut below the entropy floor, else `null`. */
 function nonHex(c: string): string | null {
   let i = c.length
   while (i > 0 && Object.hasOwn(HEX_SHIFT, c[i - 1]!)) i--
   if (c.length - i < 8) return null
-  return c.slice(0, i) + [...c.slice(i)].map(ch => HEX_SHIFT[ch]!).join('')
+  const body = [...c.slice(i)].map(ch => HEX_SHIFT[ch]!).join('')
+  return c.slice(0, i) + body.slice(0, Math.min(body.length - 1, DOWNGRADED_BODY_SYMBOLS))
 }
 
 /**
- * 8. Every pinned canary loses its host entropy: its trailing hex run is shifted off the declared alphabet at EVERY
- * occurrence (wire bytes, declared mints, KIS canary pins), so no `>= 128`-bit host-minted value backs the proof.
+ * 8. Every host-minted canary loses its entropy: its trailing hex run is shifted off the hex alphabet (off any declared
+ * mint alphabet) AND cut below the canary floor, at EVERY occurrence (wire bytes, declared mints, KIS canary pins), so
+ * no `>= 128`-bit host-minted value backs the proof. (A full-length non-hex body alone is a valid base-N canary.)
  */
 function downgradeCanaryEntropyOrNonHex(s: FuzzSubject): MutationResult {
   const swaps = compact(rolesOf(s).mintedCanaries.map(c => (nonHex(c) === null ? null : c))).map(

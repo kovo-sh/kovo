@@ -165,7 +165,7 @@ const cutOn = (s: FuzzSubject, id: string): boolean =>
   )
 const keyCount = (s: FuzzSubject, id: string, key: string): number =>
   Math.max(0, ...byId(s, id).map(x => String(x.responseBody).split(`"${key}":`).length - 1))
-const DOWNGRADED = 'kovo_tc_fuzz_victim_ghijklmnopqrstuv'
+const DOWNGRADED = 'kovo_tc_fuzz_victim_ghijklmnopqrstu'
 
 /** The FP signal each mutator plants (pairwise distinct); a sound kernel rejects on any of them. */
 const SIGNALS: Readonly<Record<MutatorName, (s: FuzzSubject) => boolean>> = {
