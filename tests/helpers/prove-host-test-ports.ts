@@ -91,6 +91,7 @@ export function proveHostTestPorts(
   | 'credentialVault'
   | 'targetLogs'
   | 'dbSnapshots'
+  | 'planeCaptures'
 > {
   return {
     evidence,
@@ -112,6 +113,7 @@ export function proveHostTestPorts(
     credentialVault: { kind: 'unavailable', reason: 'test_no_credential_vault' },
     targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     dbSnapshots: { kind: 'unavailable', reason: 'test_default' },
+    planeCaptures: { kind: 'unavailable', reason: 'test_no_lab_ext' },
   }
 }
 

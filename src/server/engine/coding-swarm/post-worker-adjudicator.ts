@@ -91,6 +91,8 @@ export function createPostWorkerAdjudicator(
     targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     // A read-only re-adjudication sends no probe: no write is ever bracketed by lab DB snapshots.
     dbSnapshots: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
+    // A read-only re-adjudication declares no proof chain: no SMTP / webhook delivery is ever bound.
+    planeCaptures: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
     sourceRepo: unavailable,
     kernelSnapshots: unavailable,

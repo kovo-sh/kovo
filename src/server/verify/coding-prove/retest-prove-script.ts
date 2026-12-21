@@ -342,6 +342,8 @@ export async function retestProveScript(
     targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     // A Gate-6 retest runs outside the scan's lab: it holds no lab DB custody to bracket a write with.
     dbSnapshots: { kind: 'unavailable', reason: 'retest_no_lab_db' },
+    // Nor any lab ext host: a retest's cross-plane chain binds fail closed (`plane_capture_unavailable`).
+    planeCaptures: { kind: 'unavailable', reason: 'retest_no_lab_ext' },
     onCounter,
   })
   if (!host.routesOracle(artifact.oracle)) {

@@ -73,6 +73,7 @@ import {
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import type {
   ProveDbSnapshotPort,
+  ProvePlaneCapturePort,
   ProveFsSentinelPort,
 } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
@@ -147,6 +148,8 @@ declare module '../index.ts' {
      * without a lab: `unavailable`, so no probe is ever bracketed).
      */
     readonly v9DbSnapshot: ProveDbSnapshotPort
+    /** P8B-1: the run's lab ext SMTP / HTTP-sink capture planes (`LabRunner.extPlaneCapturesFor`; else `unavailable`). */
+    readonly v9PlaneCaptures: ProvePlaneCapturePort
   }
 }
 
@@ -163,6 +166,17 @@ function seamDbSnapshotPort(
   }
   bump(`kernel.db_snapshot_${port.kind}`)
   return port
+}
+
+/** The prove host's plane capture port for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
+function seamPlaneCapturePort(
+  seam: Pick<V9Option7ExecutionSeam, 'v9PlaneCaptures'>,
+  bump: (name: string) => void,
+): ProvePlaneCapturePort {
+  const port: ProvePlaneCapturePort | undefined = seam.v9PlaneCaptures
+  if (port === undefined) bump('kernel.plane_captures_undeclared')
+  else bump(`kernel.plane_captures_${port.kind}`)
+  return port ?? { kind: 'unavailable', reason: 'seam_plane_captures_undeclared' }
 }
 
 /** A live read of the bridge's counter sink: `live` while the bridge state carries one, else the named absence. */
@@ -335,6 +349,7 @@ export function createSeamKernelPort(
     credentialVault: seamCredentialVaultPort(st.seam, st.runId, allowedOrigins, n => st.bump(n)),
     targetLogs: seamLogsPort(st.seam, name => st.bump(name)),
     dbSnapshots: seamDbSnapshotPort(st.seam, name => st.bump(name)),
+    planeCaptures: seamPlaneCapturePort(st.seam, name => st.bump(name)),
     getRoleDenialWitnesses: createRoleWitnessPort(
       st.seam.swarmRuntime?.liveRoleDenialLedger ?? null,
     ),

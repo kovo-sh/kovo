@@ -216,6 +216,7 @@ describe('2-round seam threads the round receipts OOB ids into the persisted rec
           v9CrossSiteOrigin: null,
           v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
           v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
+          v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },
           v9AdjudicatorTransportOf: () => () =>
             Promise.reject(new Error('fixture: no adjudicator egress')),
           storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },

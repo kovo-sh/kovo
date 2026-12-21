@@ -248,6 +248,7 @@ async function proveEgress(
       credentialVault: ports.credentialVault,
       targetLogs: ports.targetLogs,
       dbSnapshots: ports.dbSnapshots,
+      planeCaptures: ports.planeCaptures,
     },
     onCounter: (name: string) => counters.push(name),
   })

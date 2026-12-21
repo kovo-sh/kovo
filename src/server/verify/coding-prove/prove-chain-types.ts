@@ -127,3 +127,32 @@ export interface ResolvedBrowserPivot {
   /** Recorded `HostBrowserTrace` ids (the bound navigations' ids) of declared viewer personas. */
   readonly traceIds: readonly string[]
 }
+
+/** The host-sealed lab capture plane a cross-plane chain value surfaced on (`prove-chain-plane-capture.ts`). */
+export type ChainPlane = 'smtp' | 'webhook'
+
+/**
+ * Where a `kovo.bindFromHop` chain value was read (illegal mixes are unrepresentable: an HTTP read names no delivery):
+ *   - `http_response`: the producing hop's own 2xx JSON body or created-object `Location`;
+ *   - `plane_delivery`: a live `smtp_delivery` / `webhook_delivery` the run's physical-sensor journal recorded strictly
+ *     after the producing hop in process host order, digest-verified against the inbox / sink bytes, addressed to a
+ *     host-minted actor mailbox / `/sink/*` path (`correlationId`) the producing hop's request carried.
+ */
+export type ChainValueSource =
+  | { readonly kind: 'http_response'; readonly from: 'body' | 'location' }
+  | PlaneDeliverySource
+
+/** A chain value's sealed plane delivery: the host OOB event the settlement projects into the composite fact log. */
+export interface PlaneDeliverySource {
+  readonly kind: 'plane_delivery'
+  readonly plane: ChainPlane
+  /** `plane:<plane>:<orderEpochId>:<hostOrder>` (the projected OOB event id; one per journal record). */
+  readonly deliveryId: string
+  /** The journal record's host wall-clock capture instant (the OOB event's `receivedAtMs`). */
+  readonly receivedAtMs: number
+  /** The host-minted actor mailbox / sink segment both the producing hop's request and the delivery carried. */
+  readonly correlationId: string
+  /** The journal record's process host-order stamp (settlement re-checks its attribution over the full round). */
+  readonly orderEpochId: string
+  readonly monotonicNs: string
+}

@@ -9,6 +9,7 @@ import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
 import type { DbSnapshotPort } from '../../runtime/lab/db-row-snapshot.ts'
+import type { LabExtPlaneCapturePort } from '../../runtime/lab/lab-run-ext-services.ts'
 import { processHostOrderClock } from '../../runtime/lab/physical-sensor-envelope.ts'
 import type {
   InternalSentinelPort,
@@ -363,3 +364,13 @@ export function labFsSentinelPortOf(
  * read-only re-adjudication): no round is ever bracketed.
  */
 export type ProveDbSnapshotPort = DbSnapshotPort
+
+/**
+ * KOVO-NEXT-P8B-1: the run's read-only lab ext capture planes (`LabRunner.extPlaneCapturesFor`: SMTP inbox, HTTP sink,
+ * physical-sensor journal) a `kovo.bindFromHop(hop, pointer, { from: 'smtp' | 'webhook' })` reads. `bound`: the run's
+ * ext host is bound; `unavailable`: no ext host (no lab, a retest, a read-only re-adjudication): every cross-plane
+ * bind fails closed as `plane_capture_unavailable`.
+ */
+export type ProvePlaneCapturePort =
+  | { readonly kind: 'bound'; readonly port: LabExtPlaneCapturePort }
+  | { readonly kind: 'unavailable'; readonly reason: string }

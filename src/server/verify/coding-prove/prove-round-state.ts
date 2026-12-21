@@ -30,7 +30,7 @@ import type {
   HostMintedOracle,
 } from '../../proof-receipt.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
-import type { ChainEdgeIntent, ChainValueHandle } from './prove-chain-types.ts'
+import type { ChainEdgeIntent, ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
 import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
@@ -89,12 +89,14 @@ export type RoundLedgerMintKind =
  */
 type ChainValueMintKind = 'chainValue'
 
-/** One `kovo.bindFromHop` chain value: its opaque handle and the hop exchange whose response produced it. */
+/**
+ * One `kovo.bindFromHop` chain value: its opaque handle, the hop exchange that produced it (whose response answered it,
+ * or after which a sealed SMTP / webhook delivery carried it) and where the host read it.
+ */
 export interface ChainValueRecord {
   readonly handle: ChainValueHandle
   readonly producer: ExchangeId
-  /** Where the producer answered the value: its 2xx JSON body, or its created-object `Location` (an entity id). */
-  readonly source: 'body' | 'location'
+  readonly source: ChainValueSource
 }
 
 /**

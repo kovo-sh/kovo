@@ -189,6 +189,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
       credentialVault: proveHostTestPorts().credentialVault,
       targetLogs: proveHostTestPorts().targetLogs,
       dbSnapshots: proveHostTestPorts().dbSnapshots,
+      planeCaptures: proveHostTestPorts().planeCaptures,
     })
     await host.runProofScript({
       oracle: 'auth_state_machine',

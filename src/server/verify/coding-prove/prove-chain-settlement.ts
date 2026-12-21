@@ -78,6 +78,12 @@ import type {
 } from './prove-chain-types.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import {
+  chainPlaneBindPortsOf,
+  planeProjectionOf,
+  type PlaneProjection,
+  type PlaneRefusalCode,
+} from './prove-chain-plane-capture.ts'
 import { declaredPersonaPrivilege } from './prove-persona-privilege.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -110,12 +116,15 @@ type ChainReceiptRefusalCode =
   | 'chain_async_pivot_foreign_frame'
   | 'chain_async_pivot_viewer_undeclared'
   | 'chain_universal_class_unresolved'
+  | PlaneRefusalCode
 
 /** Kernel-judged composite of one round: the receipt, the kernel verdict and the host grade facts of the chain. */
 interface ChainReceiptSettlement {
   readonly receipt: CompositeProofReceipt
   readonly verification: CompositeReceiptVerification
   readonly grade: CompositeGradeInput
+  /** P8B-1: plane delivery id -> its producing hop exchange (the self-grant check's value source). */
+  readonly producerOfDelivery: ReadonlyMap<string, string>
 }
 
 /** A kernel-confirmed composite of the caller's class that settled its round (read by the seam's persistence). */
@@ -296,8 +305,9 @@ function compositeReceiptOf(
   edges: readonly BuildableChainEdge[],
   cryptoEdges: readonly CausalEdgeBinding[],
   pivot: ResolvedBrowserPivot | null,
+  planes: PlaneProjection,
 ): CompositeProofReceipt {
-  const hops: HopReceipt[] = hopExchanges.map((ex, step) => ({
+  const exchangeHops: HopReceipt[] = hopExchanges.map((ex, step) => ({
     hopId: hopIdOf(step),
     surface: 'http',
     target: { origin: ex.origin, method: ex.method, pathAndQuery: ex.pathAndQuery },
@@ -308,14 +318,17 @@ function compositeReceiptOf(
     producedCapabilities: [],
     consumedCapabilities: [],
   }))
+  // P8B-1: bound SMTP / webhook deliveries follow every other hop; their values bind from the delivery hop.
+  const hops = [...exchangeHops, ...planes.hops]
   const causalEdges: CausalEdgeBinding[] = [
-    ...edges.map(edge => chainValueEdgeOf(state, chain, hopExchanges, edge)),
+    ...edges.map(edge => planes.valueEdgeOf(edge) ?? chainValueEdgeOf(state, chain, hopExchanges, edge)),
     ...cryptoEdges,
+    ...planes.pivots,
   ]
   const terminal = hopExchanges.at(-1)!
   const controls = [...new Set(edges.map(e => String(e.ablation.exchange)))]
   if (pivot !== null) {
-    const { hop, edge } = pivotHopOf(pivot, hops.length)
+    const { hop, edge } = pivotHopOf(pivot, exchangeHops.length)
     const browserClass = resolveTerminalContract(callerClass) === 'browser'
     return {
       chainId: `chain:${state.session}`,
@@ -361,28 +374,32 @@ function compositeFactLogOf(
   runId: string,
   taintedIds: ReadonlySet<string>,
   decoyIds: ReadonlySet<string>,
-  correlations: ReadonlyMap<string, string>,
+  correlations: ReadonlyMap<string, readonly string[]>,
   entities: ReadonlyMap<string, string>,
+  planes: PlaneProjection,
 ): HostFactLog {
   const transcript = runLog.toHostSignedTranscript({
     armOverrides: new Map([...decoyIds].map(id => [id, 'control' as const])),
   })
   const entries = (transcript.entries ?? []).map((entry): HostTranscriptEntry => {
     const tainted = taintedIds.has(entry.exchangeId)
-    const digest = correlations.get(entry.exchangeId)
+    const added = correlations.get(entry.exchangeId)
     const entity = entry.entityId === undefined ? entities.get(entry.exchangeId) : undefined
-    if (!tainted && digest === undefined && entity === undefined) return entry
+    if (!tainted && added === undefined && entity === undefined) return entry
     const { hostSignature: _stale, ...unsigned } = entry
     return {
       ...unsigned,
       ...(tainted ? { cleanSession: false } : {}),
       ...(entity === undefined ? {} : { entityId: entity }),
-      ...(digest === undefined
+      ...(added === undefined
         ? {}
-        : { correlationIds: [...new Set([...(entry.correlationIds ?? []), digest])] }),
+        : { correlationIds: [...new Set([...(entry.correlationIds ?? []), ...added])] }),
     }
   })
-  return HostFactLog.fromTranscript({ ...transcript, entries }, { runId })
+  const scoped = HostFactLog.fromTranscript({ ...transcript, entries }, { runId })
+  // P8B-1: bound plane deliveries exist on the composite-scoped log only (no single-hop OOB oracle ever reads them).
+  for (const event of planes.oobEvents) scoped.recordOobEvent(event)
+  return scoped
 }
 
 /** Settle the round's declared chain through the kernel composite verifier (refusals never reach the kernel). */
@@ -433,15 +450,21 @@ function settleDeclaredChain(
     return refused(settlement.code, where)
   }
   const edges = settlement.edges
-  const receipt = compositeReceiptOf(state, callerClass, chain, hops, edges, cryptoEdges, pivot)
+  const firstStep = hops.length + (pivot === null ? 0 : 1)
+  const ports = chainPlaneBindPortsOf(core, state)
+  const projected = planeProjectionOf({ state, chain, ports, hops, edges, firstStep, hopIdOf })
+  if (projected.kind === 'refused') return refused(projected.code, projected.detail)
+  const planes = projected.planes
+  const receipt = compositeReceiptOf(state, callerClass, chain, hops, edges, cryptoEdges, pivot, planes)
   const decoyIds = new Set(settlement.edges.map(e => String(e.ablation.exchange)))
   const taintedIds = new Set([
     ...decoyIds,
     ...state.exchanges.filter(isAcceptedWrite).map(ex => ex.exchangeId),
   ])
-  const correlations = new Map(
-    pivot === null ? [] : [[String(chain.hops[pivot.sourceStep]), pivot.digest] as const],
-  )
+  const correlations = new Map<string, string[]>()
+  const correlate = (id: string, cid: string) => correlations.set(id, [...(correlations.get(id) ?? []), cid])
+  if (pivot !== null) correlate(String(chain.hops[pivot.sourceStep]), pivot.digest)
+  for (const [id, cid] of planes.correlations) correlate(id, cid)
   const hopExchange = new Map(receipt.hops.map(h => [h.hopId, String(h.exchangeIds[0])] as const))
   const entities = new Map(
     receipt.causalEdges.flatMap(e =>
@@ -457,6 +480,7 @@ function settleDeclaredChain(
     decoyIds,
     correlations,
     entities,
+    planes,
   )
   const attackers = [...attackerIds]
   const forbidden = [...core.personaMap.values()]
@@ -487,7 +511,8 @@ function settleDeclaredChain(
     hopSurfaces: receipt.hops.map(h => h.surface),
     verification: judged,
   })
-  return { kind: 'settled', settlement: { receipt, verification: judged, grade } }
+  const producerOfDelivery = planes.producerOfDelivery
+  return { kind: 'settled', settlement: { receipt, verification: judged, grade, producerOfDelivery } }
 }
 
 /**
@@ -522,9 +547,11 @@ function compositeRoundResult(
 
 /**
  * A value the terminal hop consumed was produced in the terminal actor's own session (persona identity of the two
- * recorded exchanges): an actor's own signed link, form token or nonce is no grant, so such a composite never settles.
+ * recorded exchanges; a plane delivery's value is produced by the hop that caused it): an actor's own signed link,
+ * form token or nonce is no grant, so such a composite never settles.
  */
-function selfGrantedTerminal(state: RoundState, receipt: CompositeProofReceipt): boolean {
+function selfGrantedTerminal(state: RoundState, settlement: ChainReceiptSettlement): boolean {
+  const { receipt, producerOfDelivery } = settlement
   const terminal = receipt.terminalImpact.terminalExchangeId
   if (terminal === undefined) return false
   const actorOf = new Map(state.exchanges.map(ex => [ex.exchangeId, ex.actorPersona] as const))
@@ -532,7 +559,8 @@ function selfGrantedTerminal(state: RoundState, receipt: CompositeProofReceipt):
   const terminalHop = receipt.terminalImpact.terminalHopId
   return receipt.causalEdges.some(e => {
     if (e.kind === 'async_pivot_binding' || e.toHopId !== terminalHop) return false
-    const source = e.kind === 'value_binding' ? e.sourceExchangeId : hopExchange.get(e.fromHopId)
+    const cited = e.kind === 'value_binding' ? e.sourceExchangeId : hopExchange.get(e.fromHopId)
+    const source = cited === undefined ? undefined : (producerOfDelivery.get(cited) ?? cited)
     return source !== undefined && actorOf.get(source) === actorOf.get(terminal)
   })
 }
@@ -575,7 +603,7 @@ function judgeChainUnder(
       `${oracle} (kernel class ${kernelClass}): the round verdict is the single-hop settlement of that oracle`
     return { kind: 'unsettled', line }
   }
-  if (selfGrantedTerminal(state, outcome.settlement.receipt)) {
+  if (selfGrantedTerminal(state, outcome.settlement)) {
     count(`${CHAIN_RECEIPT_SETTLED_COUNTER}.self_granted`)
     const line =
       'chain receipt kernel-confirmed, but a value the terminal hop consumed was produced by the terminal actor ' +

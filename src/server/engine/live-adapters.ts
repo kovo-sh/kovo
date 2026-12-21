@@ -21,6 +21,7 @@ import {
   resolveProviderRuntimePolicy,
 } from '../provider-runtime-policy.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
+import { processHostOrderClock } from '../runtime/lab/physical-sensor-envelope.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
 import { readFocusEndpointsIntake } from '../discovery/focus-endpoints-intake.ts'
@@ -275,6 +276,8 @@ export function buildV9LiveSeam(
     deriveObservedAuthCustodyFacts({ manifest: persona.custodyManifest ?? null, exchanges: [] }),
   )
   const factLog = createHostFactLog({
+    // P8B-1: exchanges stamp the ONE process host-order clock the lab sensor journal stamps (cross-plane binds).
+    orderClock: processHostOrderClock(),
     authCustodyFacts: mergeAuthCustodyFacts([
       deriveVaultAuthCustodyFacts(grantPersonas),
       ...loginCaptureFacts,
@@ -410,6 +413,7 @@ export function buildV9LiveSeam(
     v9WebSocketTransport,
     v9TargetLogs: sessionTargetLogs(session), // `kovo.targetLogs`: the shared LabRunner's sanitized reader
     v9DbSnapshot: session.dbSnapshot, // DJ-DBDIFF: the run's lab DB row snapshot port (`kovo_lab` / attach / env map)
+    v9PlaneCaptures: session.planeCaptures, // P8B-1: the run's lab ext SMTP / HTTP-sink capture planes
     // Real rendered visits (the prove host's `kovo.browser`); each visit exchange persists through the run's canonical exchange recorder.
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.

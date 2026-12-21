@@ -221,7 +221,8 @@ export function chainValueEdgeOf(
   const record = chain.values.find(v => v.handle === edge.intent.value)
   const producer = hops[fromStep]
   const ends = { fromHopId: hopIdOf(fromStep), toHopId: hopIdOf(edge.intent.consumerStep) }
-  if (record?.source === 'location' && producer !== undefined && isAcceptedWrite(producer)) {
+  const location = record?.source.kind === 'http_response' && record.source.from === 'location'
+  if (location && producer !== undefined && isAcceptedWrite(producer)) {
     return {
       kind: 'state_transition_binding',
       ...ends,

@@ -19,6 +19,7 @@ import {
   bindChainValueFromHop,
   declareRoundChain,
 } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
 import type { ProveExchangeStamper } from '../src/server/verify/coding-prove/prove-exchange-custody.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -109,7 +110,10 @@ async function boundChain(h: ReturnType<typeof harness>): Promise<string> {
     json: {},
   })
   appendChainHop(h.state, issued)
-  return bindChainValueFromHop(h.state, issued, '/token', undefined, { maskMinted: t => t })
+  return bindChainValueFromHop(h.state, issued, '/token', undefined, {
+    maskMinted: t => t,
+    plane: chainPlaneBindPortsOf(h.core, h.state),
+  })
 }
 
 const stampOf = (call: SendCall) =>
