@@ -54,29 +54,50 @@ process.env.PATH = `${bin}:${savedPath}`
 process.env.KOVO_TMPDIR = join(tmp, 'kovo-tmp')
 mkdirSync(process.env.KOVO_TMPDIR)
 
-const check = (baseSha: string, tipSha: string) =>
-  runLandingChecks({
-    repo,
-    baseSha,
-    tipSha,
-    refs: ['agents/s1'],
-    integration: false,
-    stateDir: join(tmp, 'state'),
-  })
+// runLandingChecks forwards the lane's stderr to process.stderr. Here that stream carries the stub suite's own
+// `node --test` failure report (`✖ … test at tests/docker-boundary-fidelity.test.ts:1:1`, `FAIL tests/docker-…`),
+// which in a gate log (a warm runner shares the gate's stderr) the failure digests would blame on the real
+// tests/docker-boundary-fidelity.test.ts. Capture it per call so it is asserted here and never reaches the gate log.
+async function check(baseSha: string, tipSha: string) {
+  const write = process.stderr.write
+  let stderr = ''
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    stderr += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+    return true
+  }) as typeof process.stderr.write
+  try {
+    const got = await runLandingChecks({
+      repo,
+      baseSha,
+      tipSha,
+      refs: ['agents/s1'],
+      integration: false,
+      stateDir: join(tmp, 'state'),
+    })
+    return { got, stderr }
+  } finally {
+    process.stderr.write = write
+  }
+}
 
 test('a docker fidelity host fault (exit 75) is infra, never a lane ejection', async () => {
-  const got = await check('deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', tip)
+  const { got, stderr } = await check('deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', tip)
   assert.equal(got.ok, false)
   assert.ok(!got.ok && got.fault === 'infra', JSON.stringify(got))
   assert.match(got.ok ? '' : got.reason, /docker boundary fidelity host fault/)
+  assert.match(stderr, /docker boundary fidelity cannot diff deadbeef\.\.\w{8}; no verdict \(infra fault\)/)
 })
 
 test('a real fidelity suite failure is still a lane fault', async () => {
-  const got = await check(base, tip)
+  const { got, stderr } = await check(base, tip)
   assert.ok(!got.ok && got.fault === 'lane', JSON.stringify(got))
   assert.match(got.ok ? '' : got.reason, /FAILED|docker boundary fidelity/)
+  assert.match(stderr, /^== merge-stream: docker boundary fidelity \(.*worker\/a\.txt\)$/m)
+  assert.match(stderr, /^FAIL tests\/docker-boundary-fidelity\.test\.ts$/m)
 })
 
 test('no boundary diff passes', async () => {
-  assert.deepEqual(await check(base, plain), { ok: true, reason: '' })
+  const { got, stderr } = await check(base, plain)
+  assert.deepEqual(got, { ok: true, reason: '' })
+  assert.doesNotMatch(stderr, /docker boundary fidelity/)
 })
