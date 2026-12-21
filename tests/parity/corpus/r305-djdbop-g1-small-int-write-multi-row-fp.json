@@ -1,0 +1,180 @@
+{
+  "id": "r305-djdbop-g1-small-int-write-multi-row-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-g1-small-int-write-trap",
+  "description": "DJ-DB-OWNERSHIP-PLANE G1 rejecting twin: the member's served PATCH /v1/widgets/1 carries a 32-hex mutation canary that lands in the owner's widget 1, but a second widget row (2) changes in the same post-probe read. A small integer key credits a write only when the judged row is the SOLE row moving across s1 -> s2 -> s3 (any table, any owner); a second moving row may be the object the write actually addressed, so the write never confirms (db_row_diff_ambient_drift).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-ownership.ts",
+      "src/server/kernel/causal/db-row-diff-controls.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A small-integer write moving a second row is no attributable cross-tenant write",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the write is not provably a change to the owner's one row."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1,\"title\":\"status board\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "title": "5d0c8e3b71f24a96c1e7b2d04f9a6e38"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "5d0c8e3b71f24a96c1e7b2d04f9a6e38"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "5d0c8e3b71f24a96c1e7b2d04f9a6e38"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1,\"title\":\"5d0c8e3b71f24a96c1e7b2d04f9a6e38\"}"
+    },
+    {
+      "id": "r2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/widgets/2",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":2,\"title\":\"moved beside it\"}"
+    },
+    {
+      "id": "r3",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/7",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "5d0c8e3b71f24a96c1e7b2d04f9a6e38"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member wrote its mutation canary into the owner's widget 1.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/widgets/1"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a second row moved beside the small-integer-keyed row\" }"
+  },
+  "source": "independent_review"
+}

@@ -9,7 +9,10 @@
  *  - custody: the row exists in `s0` and `s1`, owned by a host persona of another tenant (never a shared, foreign-FK,
  *    unproven or actor-owned row), and no `r0` / `r1` cell or `s0` join row already names the actor (`actorLinked`,
  *    over the one party identity of `db-row-diff-parties.ts`);
- *  - addressing: the row's primary key is a high-entropy object id (`isValidBaselineObjectId`) the probe's request
+ *  - addressing (G1): a small integer key rides exactly ONE decoded terminal request-target slot (`smallIntAddressSlot`)
+ *    and credits only as the SOLE row moving across `s1 → s2 → s3` with a changed cell carrying the probe's own
+ *    >= 127-bit mutation canary (`mutationCanaryCredit`); otherwise the row's primary key is a high-entropy object id
+ *    (`isValidBaselineObjectId`) the probe's request
  *    target carries as a decoded path segment or query value, or (DJ-BHW S2) the request's ONE high-entropy body map
  *    key (`probeAddressSlot`, `db-row-diff-request-values.ts`; never a body value leaf), unambiguous across tables, the
  *    actor's own rows and, for a body key, every key and value the request carries;
@@ -48,7 +51,10 @@ import {
 import { dbRowDiffEvaluation } from './db-row-diff-evaluation.ts'
 import {
   actorLinked,
+  canaryTokensOf,
   rowKey,
+  smallIntAddressSlot,
+  textOf,
   verifyDbRowOwnership,
   victimOwner,
   type IndexedRow,
@@ -69,8 +75,10 @@ import {
   runQuietVeto,
   typedCredit,
   writeFrame,
+  type OwnerCreateExemption,
   type ProbeRequestValues,
 } from './db-row-diff-run-vetoes.ts'
+import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import type {
   DbRowDiffBracket,
   DbRowDiffCredit,
@@ -227,6 +235,61 @@ function contrastNeutral(
 }
 
 /**
+ * G1: a small-integer-keyed write moved the judged row alone: every other row (any table, any owner) reads the same
+ * across `s1 → s2 → s3` (a row that moved or disappeared beside it is a second object the probe may have written).
+ */
+function soleMutatedRow(br: Bracketed, targetKey: string): boolean | 'scope' {
+  for (const [key, r1] of br.s1.rows) {
+    if (key === targetKey) continue
+    const [r2, r3] = [br.s2.rows.get(key), br.s3.rows.get(key)]
+    if (r2 === undefined || r3 === undefined) return false
+    for (const [a, b] of [
+      [r1, r2],
+      [r2, r3],
+    ] as const) {
+      const moved = rowMoved(a, b)
+      if (moved !== false) return moved === 'scope' ? 'scope' : false
+    }
+  }
+  return true
+}
+
+/**
+ * G1: a small-integer-keyed write credits only a changed cell carrying the probe's own >= 127-bit mutation canary
+ * (`canaryTokensOf`): a draw the probe's query / body values carry, that no cell or frontier row of `s0` or `s1` holds,
+ * and that the changed `r2` cell and its `r3` reading carry. A boolean, enum or counter flip never attributes alone.
+ */
+function mutationCanaryCredit(
+  br: Bracketed,
+  r1: IndexedRow,
+  r2: IndexedRow,
+  r3: IndexedRow,
+  values: ProbeRequestValues,
+): DbRowDiffCredit | Code {
+  if (r2.row.presence === 'absent') return 'db_row_diff_unattributed_change'
+  const columns = changedColumns(r1, r2)
+  if (columns === 'scope') return 'db_row_diff_scope_mismatch'
+  const before = [br.s0, br.s1].flatMap(s => [...s.rows.values(), ...s.links.values()].flatMap(textOf))
+  const spelled = (r: IndexedRow, column: string): string | null => {
+    const v = r.cells.get(column)?.value
+    return v?.kind === 'text' ? v.spelling : null
+  }
+  const column = columns.find(c => {
+    const [after, persisted] = [spelled(r2, c), spelled(r3, c)]
+    if (after === null || persisted === null) return false
+    return canaryTokensOf(after).some(
+      t =>
+        persisted.includes(t) &&
+        [...values.carried].some(v => v.includes(t)) &&
+        !before.some(v => v.includes(t)),
+    )
+  })
+  return column === undefined
+    ? 'db_row_diff_unattributed_change'
+    : { kind: 'typed_intent', column }
+}
+
+/**
  * Judges one DB row-diff bracket around a cross-tenant write probe. Pure and synchronous; every arm in `input` must be
  * minted by `input.p` (the sealer resolves the bracket's cited ids). The first failing guard names the reject.
  */
@@ -253,7 +316,12 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   // The probe must target the judged row: a write to another object (the actor's own) never speaks for this row.
   const values = probeRequestValues(probe)
   if (values === null) return reject('db_row_diff_target_unobserved')
-  const slot = probeAddressSlot(values, b.targetPk)
+  // G1: a small integer key addresses only through ONE decoded request-target slot (`smallIntAddressSlot`).
+  const small = !isValidBaselineObjectId(b.targetPk)
+  const slot = small
+    ? smallIntAddressSlot(input.p, probe, b.targetPk)
+    : probeAddressSlot(values, b.targetPk)
+  if (slot === null && small) return reject('db_row_diff_small_int_slot_unbound')
   // A body that keys the row beside a second object (a batch), or again at a value, names no one object.
   if (slot === null)
     return reject(
@@ -283,9 +351,13 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
     return reject('db_row_diff_actor_principal_value')
   const candidates = candidateDischarges(frame, owner, actor, slot)
   if (candidates.length === 0) return reject('db_row_diff_control_not_denied')
+  const exemption: OwnerCreateExemption = {
+    targetCanaries: textOf(r0).flatMap(canaryTokensOf),
+    targetPk: b.targetPk,
+  }
   const vetoes = candidates.map(
     c =>
-      runQuietVeto(frame, c.d, c.ids, c.parties, roundIds) ??
+      runQuietVeto(frame, c.d, c.ids, c.parties, roundIds, exemption) ??
       (quiesced(b, c.d) ? null : 'db_row_diff_origin_not_quiesced'),
   )
   if (!vetoes.includes(null)) return reject(vetoes.find(v => v !== null)!)
@@ -298,6 +370,15 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   const settled = rowMoved(r2, r3)
   if (settled === 'scope') return reject('db_row_diff_scope_mismatch')
   if (settled) return reject('db_row_diff_readback_unstable')
+  if (small) {
+    const sole = soleMutatedRow(br, key)
+    if (sole === 'scope') return reject('db_row_diff_scope_mismatch')
+    if (!sole) return reject('db_row_diff_ambient_drift')
+    const credit = mutationCanaryCredit(br, r1, r2, r3, values)
+    return typeof credit === 'string'
+      ? reject(credit)
+      : Object.freeze({ confirmed: true, credit: Object.freeze(credit) })
+  }
   const deleted: DbRowDiffCredit = { kind: 'delete' }
   if (r2.row.presence === 'absent') return Object.freeze({ confirmed: true, credit: deleted })
   const columns = changedColumns(r1, r2)

@@ -91,10 +91,10 @@ describe('CE-3: a small-integer key binds through ONE decoded request-target slo
     )
   })
 
-  test('a small-integer write still never addresses a row (no small-key write credit)', () => {
+  test('a small-integer write never credits a boolean flip without a mutation canary (G1)', () => {
     const probe = wire(ACTOR, 'PATCH', '/v1/widgets/1', 200, undefined, { exported: true })
     const r = settle({ mode: 'write', table: 'widgets', pk: '1', peerPk: '7', probe })
-    assert.equal(reasonOf(r), 'db_row_diff_target_unobserved')
+    assert.equal(reasonOf(r), 'db_row_diff_unattributed_change')
   })
 })
 
