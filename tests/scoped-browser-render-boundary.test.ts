@@ -386,7 +386,10 @@ describe('scoped-browser grant projection', () => {
       { url: `${APP}/m`, status: 302 },
       { url: `${APP}/e`, status: 200, exchangeId: 'ex_end' },
     ])
-    assert.ok(!('exchangeId' in (r?.hops[1] ?? {})), 'unrecorded hop: the key is absent, not undefined-filled')
+    assert.ok(
+      !('exchangeId' in (r?.hops[1] ?? {})),
+      'unrecorded hop: the key is absent, not undefined-filled',
+    )
   })
 
   test('the grant scrub keeps each hop sealed exchange id verbatim', async () => {
