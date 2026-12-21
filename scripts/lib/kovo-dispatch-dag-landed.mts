@@ -8,7 +8,7 @@
  * own commits, ancestry of a trusted mainline ref (`refs/heads/main` / `refs/remotes/origin/main`) and its one
  * revert model (a live commit undoing the landing's WHOLE change vetoes it; a partial revert does not). Wire facts
  * only, never the row's own claim. Any missing input or git failure is `not_landed` (fail closed: the dependents are
- * skipped as before).
+ * skipped as before); a garbage-collected branch ref with no durable merge-commit evidence is `unknown` (never landed).
  */
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import {
@@ -23,6 +23,8 @@ import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 export type BranchLanding =
   | { readonly kind: 'landed'; readonly ref: string; readonly tip: string }
   | { readonly kind: 'not_landed'; readonly reason: string }
+  /** The branch ref is gone (housekeeping GC) and no durable mainline evidence decides it: never read as landed. */
+  | { readonly kind: 'unknown'; readonly reason: string }
 
 export interface BranchLandingWhere {
   readonly repoRoot: string | undefined
@@ -43,25 +45,10 @@ function judgeOnMainline(
   }
 }
 
-/**
- * Whether `branch`'s own commits (beyond `baseSha`) landed on a trusted mainline ref and stay there
- * (`landedOnMain` `past-base`; reverted: `reverted_on_mainline`).
- */
-export function branchLandedOnMainline(
-  { repoRoot, branch, baseSha }: BranchLandingWhere,
-  git: GitRun | null = null,
-): BranchLanding {
-  if (!repoRoot || !branch || !baseSha)
-    return { kind: 'not_landed', reason: 'repo_branch_or_base_unknown' }
-  const v = judgeOnMainline(
-    {
-      branch,
-      tipRefs: [`refs/heads/${branch}`],
-      witnessedTip: null,
-      freshness: { kind: 'past-base', base: baseSha },
-    },
-    git ?? spawnGitRun(repoRoot),
-  )
+/** A `landedOnMain` verdict (or git fault) as a `BranchLanding`. */
+function toBranchLanding(
+  v: ReturnType<typeof judgeOnMainline>,
+): BranchLanding | { readonly kind: 'missing' } {
   switch (v.kind) {
     case 'landed':
       return v.mainRef === null
@@ -71,8 +58,9 @@ export function branchLandedOnMainline(
       return { kind: 'not_landed', reason: v.reason }
     case 'git_fault':
       return { kind: 'not_landed', reason: `git_fault: ${v.detail}` }
-    case 'no_own_commits':
     case 'missing':
+      return { kind: 'missing' }
+    case 'no_own_commits':
     case 'main_absent':
       return { kind: 'not_landed', reason: v.kind }
     default: {
@@ -80,6 +68,62 @@ export function branchLandedOnMainline(
       throw new Error(`branchLandedOnMainline: unknown verdict ${JSON.stringify(never)}`)
     }
   }
+}
+
+/**
+ * Durable evidence for a branch whose ref is gone (housekeeping GC deletes merged `agents/*` refs): the newest
+ * first-parent merge-train merge `Merge <branch>[ ...]` past `baseSha` on a trusted mainline ref. Its second parent
+ * is the branch tip the train merged, judged by `landedOnMain` exactly like a live ref (past-base own commits, the one
+ * revert model). Only the newest such merge decides (a later reverted re-landing is not landed, never masked by an
+ * older one). No such merge on any ref, or an unreadable ref, is `unknown` (fail closed).
+ */
+function landedFromMergeCommit(branch: string, baseSha: string, git: GitRun): BranchLanding {
+  for (const ref of TRUSTED_MAINLINE_REFS) {
+    const head = git(['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])
+    if (head.status === 1) continue // absent ref: nothing landed on it
+    if (head.status !== 0) return { kind: 'unknown', reason: `git_fault: rev-parse ${ref}` }
+    const range = `${baseSha}..${ref}`
+    const r = git(['log', '--first-parent', '--merges', '--format=%H%x1f%P%x1f%s', range, '--'])
+    if (r.status !== 0) return { kind: 'unknown', reason: `git_fault: log ${range}` }
+    for (const line of r.stdout.split('\n')) {
+      const [, parents = '', subject = ''] = line.split('\x1f')
+      const tip = parents.split(' ')[1]
+      if (!tip || !subject.startsWith('Merge ')) continue
+      if (subject.slice('Merge '.length).split(' ')[0] !== branch) continue
+      const v = judgeOnMainline(
+        { branch, tipRefs: [], witnessedTip: tip, freshness: { kind: 'past-base', base: baseSha } },
+        git,
+      )
+      const landing = toBranchLanding(v)
+      return landing.kind === 'missing' ? { kind: 'unknown', reason: 'ref_gc_tip_unresolved' } : landing
+    }
+  }
+  return { kind: 'unknown', reason: 'ref_gone_no_merge_evidence' }
+}
+
+/**
+ * Whether `branch`'s own commits (beyond `baseSha`) landed on a trusted mainline ref and stay there
+ * (`landedOnMain` `past-base`; reverted: `reverted_on_mainline`). A garbage-collected branch ref falls back to the
+ * durable merge-train merge commit on the mainline (`landedFromMergeCommit`), else `unknown`.
+ */
+export function branchLandedOnMainline(
+  { repoRoot, branch, baseSha }: BranchLandingWhere,
+  git: GitRun | null = null,
+): BranchLanding {
+  if (!repoRoot || !branch || !baseSha)
+    return { kind: 'not_landed', reason: 'repo_branch_or_base_unknown' }
+  const run = git ?? spawnGitRun(repoRoot)
+  const v = judgeOnMainline(
+    {
+      branch,
+      tipRefs: [`refs/heads/${branch}`],
+      witnessedTip: null,
+      freshness: { kind: 'past-base', base: baseSha },
+    },
+    run,
+  )
+  const landing = toBranchLanding(v)
+  return landing.kind === 'missing' ? landedFromMergeCommit(branch, baseSha, run) : landing
 }
 
 export interface RetryLandingWhere {
