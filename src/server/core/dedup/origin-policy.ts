@@ -178,18 +178,87 @@ export interface TranscriptOriginExchange {
   readonly mintedIds?: readonly string[] | null
 }
 
+/** Shape of one shared utility route segment: complete leaf endpoint token, auth head (<= 1 child), or tree head. */
+type UtilitySegmentShape = 'leaf' | 'auth_head' | 'tree_head'
+
 /**
- * The single shared utility route vocabulary, by segment shape. Leaves are complete endpoint tokens; auth heads
- * take at most one child; tree heads take any subtree. Every word is declared exactly once.
+ * The single shared utility route vocabulary, by segment shape (exact, case-insensitive). Leaves are complete endpoint
+ * tokens (plus the `health*` probe family); auth heads take at most one child; tree heads (RFC 8615 `.well-known`
+ * included) take any subtree. Every segment is declared exactly once.
  */
-const SHARED_SESSION_LEAF_RE = /^(?:login|logout|me|token|session)$/i
-const SHARED_SERVICE_LEAF_RE = /^(?:health[a-z]*|readyz|livez|ping|status|metrics|version|favicon\.ico|robots\.txt|sitemap\.xml)$/i
-const isSharedUtilityLeaf = (seg: string): boolean => SHARED_SESSION_LEAF_RE.test(seg) || SHARED_SERVICE_LEAF_RE.test(seg)
-const SHARED_AUTH_HEAD_RE = /^(?:oauth|auth)$/i
-const SHARED_TREE_HEAD_RE = /^(?:\.well-known|static|assets|public)$/i
-const MOUNT_VERSION_SEGMENT_RE = /^v\d+$/i
-const STATIC_ASSET_RE = /\.(?:js|mjs|css|map|png|jpe?g|gif|svg|ico|woff2?|ttf|txt|html?)$/i
-const STRUCTURED_MEDIA_RE = /(?:^|[/+])(?:json|xml)(?:$|[;\s])/i
+const SHARED_UTILITY_SEGMENT: Readonly<Record<string, UtilitySegmentShape>> = {
+  login: 'leaf',
+  logout: 'leaf',
+  me: 'leaf',
+  token: 'leaf',
+  session: 'leaf',
+  readyz: 'leaf',
+  livez: 'leaf',
+  ping: 'leaf',
+  status: 'leaf',
+  metrics: 'leaf',
+  version: 'leaf',
+  'favicon.ico': 'leaf',
+  'robots.txt': 'leaf',
+  'sitemap.xml': 'leaf',
+  oauth: 'auth_head',
+  auth: 'auth_head',
+  '.well-known': 'tree_head',
+  static: 'tree_head',
+  assets: 'tree_head',
+  public: 'tree_head',
+}
+const HEALTH_PROBE_PREFIX = 'health'
+
+const isAsciiLower = (code: number): boolean => code >= 97 && code <= 122
+const isAsciiDigit = (code: number): boolean => code >= 48 && code <= 57
+const allChars = (s: string, ok: (code: number) => boolean): boolean => {
+  for (let i = 0; i < s.length; i += 1) if (!ok(s.charCodeAt(i))) return false
+  return true
+}
+
+function utilitySegmentShape(seg: string | undefined): UtilitySegmentShape | null {
+  if (seg === undefined) return null
+  const norm = seg.toLowerCase()
+  if (Object.hasOwn(SHARED_UTILITY_SEGMENT, norm)) return SHARED_UTILITY_SEGMENT[norm]!
+  return norm.startsWith(HEALTH_PROBE_PREFIX) && allChars(norm.slice(HEALTH_PROBE_PREFIX.length), isAsciiLower) ? 'leaf' : null
+}
+
+/** `v<digits>` mount version segment (`/v1`, `/V2`). */
+const isMountVersionSegment = (seg: string | undefined): boolean =>
+  seg !== undefined && seg.length >= 2 && (seg[0] === 'v' || seg[0] === 'V') && allChars(seg.slice(1), isAsciiDigit)
+
+/** Static asset file extensions (exact, case-insensitive, after the last `.` of the final path segment). */
+const STATIC_ASSET_EXTENSION: Readonly<Record<string, true>> = {
+  js: true,
+  mjs: true,
+  css: true,
+  map: true,
+  png: true,
+  jpg: true,
+  jpeg: true,
+  gif: true,
+  svg: true,
+  ico: true,
+  woff: true,
+  woff2: true,
+  ttf: true,
+  txt: true,
+  htm: true,
+  html: true,
+}
+
+function isStaticAssetPath(path: string): boolean {
+  const dot = path.lastIndexOf('.')
+  return dot >= 0 && Object.hasOwn(STATIC_ASSET_EXTENSION, path.slice(dot + 1).toLowerCase())
+}
+
+/** RFC 6838 structured media: a `json` / `xml` subtype or a `+json` / `+xml` structured-syntax suffix. */
+function isStructuredMediaType(mediaType: string): boolean {
+  const essence = (mediaType.split(';', 1)[0] ?? '').trim().split(' ', 1)[0]!.trim().toLowerCase()
+  const subtype = essence.slice(essence.indexOf('/') + 1)
+  return subtype === 'json' || subtype === 'xml' || subtype.endsWith('+json') || subtype.endsWith('+xml')
+}
 /** Minimum structured body size that is not a trivial `{}` / `[]` / `{"ok":true}` constant. */
 const NONTRIVIAL_STRUCTURED_BODY_BYTES = 24
 
@@ -200,8 +269,8 @@ function exchangePath(pathAndQuery: string): string {
 /** Path segments after the optional `/api` / `/vN` (+ `/vN`) mount; scheme/host, query, fragment, `//` ignored. */
 function utilityRouteSegments(pathAndQuery: string): string[] {
   const segs = exchangePath(pathAndQuery).split('?', 1)[0]!.split('/').filter(Boolean)
-  if (segs[0]?.toLowerCase() === 'api' || MOUNT_VERSION_SEGMENT_RE.test(segs[0] ?? '')) segs.shift()
-  if (MOUNT_VERSION_SEGMENT_RE.test(segs[0] ?? '')) segs.shift()
+  if (segs[0]?.toLowerCase() === 'api' || isMountVersionSegment(segs[0])) segs.shift()
+  if (isMountVersionSegment(segs[0])) segs.shift()
   return segs
 }
 
@@ -215,8 +284,9 @@ export function isSharedUtilityEndpoint(pathAndQuery: string): boolean {
   const [head, step, ...rest] = utilityRouteSegments(pathAndQuery)
   if (head === undefined) return true
   if (rest.length > 0) return false
-  if (step === undefined) return isSharedUtilityLeaf(head) || SHARED_AUTH_HEAD_RE.test(head) || SHARED_TREE_HEAD_RE.test(head)
-  return SHARED_AUTH_HEAD_RE.test(head) && isSharedUtilityLeaf(step)
+  const headShape = utilitySegmentShape(head)
+  if (step === undefined) return headShape !== null
+  return headShape === 'auth_head' && utilitySegmentShape(step) === 'leaf'
 }
 
 /**
@@ -226,18 +296,19 @@ export function isSharedUtilityEndpoint(pathAndQuery: string): boolean {
 export function isSharedUtilityRoute(pathAndQuery: string): boolean {
   if (isSharedUtilityEndpoint(pathAndQuery)) return true
   const [head, , ...rest] = utilityRouteSegments(pathAndQuery)
-  return SHARED_TREE_HEAD_RE.test(head ?? '') || (SHARED_AUTH_HEAD_RE.test(head ?? '') && rest.length === 0)
+  const headShape = utilitySegmentShape(head)
+  return headShape === 'tree_head' || (headShape === 'auth_head' && rest.length === 0)
 }
 
 function isAliasUtilityRoute(pathAndQuery: string): boolean {
-  return isSharedUtilityRoute(pathAndQuery) || STATIC_ASSET_RE.test(exchangePath(pathAndQuery).split('?', 1)[0]!)
+  return isSharedUtilityRoute(pathAndQuery) || isStaticAssetPath(exchangePath(pathAndQuery).split('?', 1)[0]!)
 }
 
 /** 2xx with a recorded digest and a non-trivial body: run-minted ids, or a non-trivial structured wire body. */
 function isAliasWitnessResponse(ex: TranscriptOriginExchange): boolean {
   if (typeof ex.status !== 'number' || ex.status < 200 || ex.status > 299 || !ex.bodyDigest?.trim()) return false
   if ((ex.mintedIds ?? []).some(id => typeof id === 'string' && id.trim())) return true
-  return STRUCTURED_MEDIA_RE.test(ex.mediaType ?? '') && (ex.bodyBytes ?? 0) >= NONTRIVIAL_STRUCTURED_BODY_BYTES
+  return isStructuredMediaType(ex.mediaType ?? '') && (ex.bodyBytes ?? 0) >= NONTRIVIAL_STRUCTURED_BODY_BYTES
 }
 
 /**
