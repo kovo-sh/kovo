@@ -14,6 +14,7 @@ import {
   evaluateOobCustody,
   type OobCustodyInput,
 } from '../src/server/kernel/oracles/oob-custody.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -69,14 +70,7 @@ describe('oob_custody boundary-tier corpus pins (@kernel)', () => {
 
   for (const p of corpus.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual(
-        { confirmed: v.confirmed, reasonCode: v.reasonCode },
-        p.expected,
-        `${p.id}: ${v.reason}`,
-      )
-      assert.ok(Object.isFrozen(v))
-      assert.ok(!v.reason.includes(SECRET()), 'verdict never carries the raw responseSecret')
+      assertOobBoundaryPinCausal(p)
     })
   }
 })
@@ -99,9 +93,7 @@ describe('oob_custody Tier B IMDS attribution review pins (@kernel)', () => {
 
   for (const p of review.oobBoundaryPins) {
     it(`FP ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
-      assert.equal(v.boundaryTier, null)
+      assertOobBoundaryPinCausal(p)
     })
   }
 
@@ -137,8 +129,7 @@ describe('oob_custody misaligned / wrapped encoded request echo review pins (@ke
 
   for (const p of review.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, p.id)
+      assertOobBoundaryPinCausal(p)
     })
   }
 })

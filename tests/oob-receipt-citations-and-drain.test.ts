@@ -635,7 +635,11 @@ describe('attestRoundOobCustody: one round drain', () => {
   it('every attest of a round drains inside its ONE window (never a fresh window per attest)', async () => {
     const round = oobArmsRound(ATTESTED)
     const { port, drains } = fakePort(
-      tokens => tokens.filter(t => t === LIVE).map(t => cb(t, Date.now())),
+      // The drained probe callback carries the same run-bound egress attestation as the collector hit.
+      tokens =>
+        tokens
+          .filter(t => t === LIVE)
+          .map(t => ({ ...cb(t, Date.now()), peerAttestation: ATTESTED })),
       round.collector,
     )
     using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(2_000)

@@ -26,6 +26,7 @@ import {
   OOB_CUSTODY_GRACE_DEFAULT_MS,
   OOB_CUSTODY_GRACE_MAX_MS,
 } from '../src/server/run-safety-budgets.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -121,9 +122,7 @@ describe('C65 W0-K2 oob_custody depth-exhaustion corpus pins (@kernel)', () => {
 
   for (const p of corpus.oobBoundaryPins) {
     it(`${p.side}: ${p.id}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
-      assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
+      assertOobBoundaryPinCausal(p)
     })
   }
 })
@@ -144,9 +143,7 @@ describe('C65 W0-K2 R3-05 review r2: Tier-B readback-request plane pins (@kernel
   })
   for (const p of r2.oobBoundaryPins) {
     it(`${p.side}: ${p.id}`, () => {
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode}`)
-      assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
+      assertOobBoundaryPinCausal(p)
     })
   }
 })

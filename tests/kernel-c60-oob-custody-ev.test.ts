@@ -10,9 +10,9 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
+  assertOobBoundaryPinCausal,
+  type OobBoundaryPinInput,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-oob-custody-window-fp'
@@ -22,7 +22,7 @@ interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
   readonly oracle: 'oob_custody'
-  readonly input: OobCustodyInput
+  readonly input: OobBoundaryPinInput
   readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
 }
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(ROOT, rel), 'utf8'))
@@ -58,11 +58,8 @@ for (const caseId of CASE_IDS) {
     })
 
     for (const p of corpus.oobBoundaryPins) {
-      it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-        const v = evaluateOobCustody(structuredClone(p.input))
-        assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-        assert.equal(v.confirmed, p.expected.confirmed, p.id)
-        assert.deepEqual(evaluateOobCustody(structuredClone(p.input)), v, `${p.id}: deterministic`)
+      it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+        assertOobBoundaryPinCausal(p)
       })
     }
   })

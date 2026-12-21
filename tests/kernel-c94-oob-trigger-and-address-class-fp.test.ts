@@ -21,6 +21,7 @@ import {
   directInternalRefused,
   verifyStoredTriggerWindow,
 } from '../src/server/kernel/support/oob-custody-trigger.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const TRIGGER_FILE = 'src/server/kernel/support/oob-custody-trigger.ts'
 
@@ -86,11 +87,8 @@ for (const [caseId, headline] of CASES) {
     })
 
     for (const p of corpus.oobBoundaryPins) {
-      it(`${p.side} ${p.id} -> ${p.expected.reasonCode}`, () => {
-        const v = evaluateOobCustody(structuredClone(p.input))
-        assert.equal(v.reasonCode, p.expected.reasonCode, `${p.id}: ${v.reason}`)
-        assert.equal(v.confirmed, p.expected.confirmed, p.id)
-        assert.deepEqual(evaluateOobCustody(structuredClone(p.input)), v, `${p.id}: deterministic`)
+      it(`${p.side} ${p.id} settles on the causal oob_custody kernel`, () => {
+        assertOobBoundaryPinCausal(p)
       })
     }
   })

@@ -39,6 +39,7 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import { causalCode, causalLedger, causalRound } from './helpers/blind-exec-causal-round.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c78-w3c-neon-obligation-window-fp'
@@ -167,6 +168,11 @@ describe('C78-W3C R3-05 independent review: oob-custody closed-window boundary t
     const atEnd = evaluateOobCustody(makeImdsInput(ctrl.observedUntilMs))
     assert.equal(atEnd.confirmed, false)
     assert.equal(atEnd.reasonCode, 'oob_imds_control_overlap')
+    // P2-2B-Pre-5t: both control-watch ties also reject on the causal oob_custody kernel (0 FP).
+    for (const atMs of [ctrl.startedAtMs, ctrl.observedUntilMs]) {
+      const id = `c78-imds-control-watch-tie-${atMs}`
+      assertOobBoundaryPinCausal({ id, input: makeImdsInput(atMs), expected: { confirmed: false } })
+    }
   })
 
   it('confirms clean twin when IMDS receipt lands inside probe window and outside control watch', () => {

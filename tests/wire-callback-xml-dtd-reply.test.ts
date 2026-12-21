@@ -33,6 +33,7 @@ import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/p
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 
 type ParserMode = 'two_stage' | 'no_external' | 'readback_echo'
 
@@ -61,6 +62,22 @@ let mode: ParserMode = 'two_stage'
 /** Every DTD body the target fetched (Stage 1) and every Stage-2 URL it resolved, newest last. */
 let fetchedDtds: { url: string; body: string; contentType: string | null }[] = []
 let stage2Urls: string[] = []
+/** The run the target's egress preamble binds (set by `prove`). */
+let liveRunId = ''
+/**
+ * The target's own outbound egress, attested the way the lab egress relay stamps it: the host-HMAC preamble bound to
+ * the live run (`peerAttestation: attested`), so a real external callback is never a host self-hit.
+ */
+function targetEgressHeaders(runId: string): Record<string, string> {
+  const [name = '', value = ''] = labEgressPreambleHeaderLine({
+    runId,
+    containerId: 'c-target',
+    connId: 'k1',
+  })
+    .trim()
+    .split(': ')
+  return { [name]: value }
+}
 
 const firstSystemId = (text: string): string | null => /SYSTEM "([^"]+)"/.exec(text)?.[1] ?? null
 
@@ -82,7 +99,10 @@ before(async () => {
         if (fetchable) {
           const arrivedAt = Date.now()
           while (Date.now() <= arrivedAt) await new Promise(r => setTimeout(r, 1))
-          const r = await fetch(dtdUrl, { signal: AbortSignal.timeout(2_000) }).catch(() => null)
+          const headers = targetEgressHeaders(liveRunId)
+          const r = await fetch(dtdUrl, { headers, signal: AbortSignal.timeout(2_000) }).catch(
+            () => null,
+          )
           if (r) {
             const body = await r.text()
             fetchedDtds.push({ url: dtdUrl, body, contentType: r.headers.get('content-type') })
@@ -91,7 +111,9 @@ before(async () => {
             const entityUrl = firstSystemId(body)
             if (mode === 'two_stage' && entityUrl) {
               stage2Urls.push(entityUrl)
-              await fetch(entityUrl, { signal: AbortSignal.timeout(2_000) }).catch(() => null)
+              await fetch(entityUrl, { headers, signal: AbortSignal.timeout(2_000) }).catch(
+                () => null,
+              )
             }
           }
         }
@@ -178,6 +200,7 @@ function brokerPort(runId: string, drainMs: number): CodingProveHostOptions['oob
 
 async function prove(runId: string, parser: ParserMode, script = DTD_SCRIPT) {
   mode = parser
+  liveRunId = runId
   fetchedDtds = []
   stage2Urls = []
   const factLog = createProveHostFactLog()

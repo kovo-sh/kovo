@@ -35,6 +35,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 
 type TargetMode = 'vulnerable' | 'blind' | 'blocked' | 'journal'
 
@@ -58,6 +59,22 @@ let mode: TargetMode = 'vulnerable'
 let imported = ''
 /** `journal` mode: every fetched document, newest last (a later import never overwrites an earlier one). */
 let journal: string[] = []
+/** The run the target's egress preamble binds (set by `proveTwoStep`). */
+let liveRunId = ''
+/**
+ * The target's own outbound egress, attested the way the lab egress relay stamps it: the host-HMAC preamble bound to
+ * the live run (`peerAttestation: attested`), so a real external callback is never a host self-hit.
+ */
+function targetEgressHeaders(runId: string): Record<string, string> {
+  const [name = '', value = ''] = labEgressPreambleHeaderLine({
+    runId,
+    containerId: 'c-target',
+    connId: 'k1',
+  })
+    .trim()
+    .split(': ')
+  return { [name]: value }
+}
 
 const PROBE_CONTROL_AFTERREAD_SCRIPT = `
   const live = kovo.mint('oobCanary', { carrier: 'json' })
@@ -94,7 +111,12 @@ before(async () => {
           while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
           // The inert twin's `.invalid` URL never resolves: the fetch sink fails like any dead host.
           const redirect = mode === 'blind' ? 'manual' : 'follow'
-          imported = await fetch(url, { redirect, signal: AbortSignal.timeout(2_000) }).then(
+          const headers = targetEgressHeaders(liveRunId)
+          imported = await fetch(url, {
+            headers,
+            redirect,
+            signal: AbortSignal.timeout(2_000),
+          }).then(
             r => r.text(),
             () => '',
           )
@@ -182,6 +204,7 @@ async function proveTwoStep(
   script = TWO_STEP_SCRIPT,
 ) {
   mode = targetMode
+  liveRunId = runId
   imported = ''
   journal = []
   const factLog = createProveHostFactLog()

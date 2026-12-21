@@ -46,6 +46,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -86,9 +87,7 @@ describe('oob_custody internal_service_boundary corpus pins (@kernel)', () => {
 
   for (const p of corpus.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
-      if (!v.confirmed) assert.equal(v.boundaryTier, null)
+      assertOobBoundaryPinCausal(p)
     })
   }
 
@@ -180,9 +179,7 @@ describe('oob_custody internal sentinel secret isolation review pins (@kernel)',
 
   for (const p of iso.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
-      assert.equal(v.boundaryTier, v.confirmed ? 'internal_service_boundary' : null)
+      assertOobBoundaryPinCausal(p)
     })
   }
 
@@ -205,9 +202,7 @@ describe('oob_custody lookalike readback kind review pins (@kernel)', () => {
 
   for (const p of rbk.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
-      assert.equal(v.boundaryTier, v.confirmed ? 'response_secret_readback' : null)
+      assertOobBoundaryPinCausal(p)
     })
   }
 
@@ -233,12 +228,7 @@ describe('oob_custody readback shape gate near-miss review pins (@kernel)', () =
 
   for (const p of sg.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual({ confirmed: v.confirmed, reasonCode: v.reasonCode }, p.expected, v.reason)
-      // The blind tier alone confirms each FP: the shape gate, not missing Tier B evidence, rejects it.
-      const { readback: _rb, ...rest } = structuredClone(p.input).boundary!
-      const blind = evaluateOobCustody({ ...p.input, boundary: rest })
-      assert.equal(blind.boundaryTier, 'internal_service_boundary', p.id)
+      assertOobBoundaryPinCausal(p)
     })
   }
 })

@@ -18,6 +18,7 @@ import {
   type OobCustodyInput,
 } from '../src/server/kernel/oracles/oob-custody.ts'
 import { oobProbeReadbackOf } from '../src/server/verify/coding-prove/support/oob-trigger-lineage.ts'
+import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -75,20 +76,7 @@ describe('oob_custody async readback window corpus pins (@kernel)', () => {
 
   for (const p of corpus.oobBoundaryPins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateOobCustody(p.input)
-      assert.deepEqual(
-        { confirmed: v.confirmed, reasonCode: v.reasonCode },
-        p.expected,
-        `${p.id}: ${v.reason}`,
-      )
-      assert.equal(p.expected.confirmed, p.side === 'tp')
-      assert.equal(v.boundaryTier, v.confirmed ? 'response_secret_readback' : null)
-      assert.ok(Object.isFrozen(v))
-      const secret = p.input.boundary?.readback?.responseSecret ?? ''
-      assert.ok(
-        secret.length === 32 && !v.reason.includes(secret),
-        'verdict never carries the raw secret',
-      )
+      assertOobBoundaryPinCausal(p)
     })
   }
 })
@@ -191,7 +179,7 @@ describe('oob_custody readback receipt stays inside the probe callback window (@
       assert.ok(b?.readback && b.probeReadback)
       // The afterRead closes after the receipt: only the probe callback window can reject it.
       assert.ok(b.probeReadback.endedAtMs > b.readback.receipt.receivedAtMs)
-      assert.deepEqual(verdictOf(p.input), p.expected, p.id)
+      assertOobBoundaryPinCausal(p)
     })
   }
 })
