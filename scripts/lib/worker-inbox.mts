@@ -28,6 +28,7 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { writeFileAtomic } from './atomic-write.mts'
+import { type BootIdentity, bootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
 import { withFileLockSync } from './file-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
@@ -341,6 +342,8 @@ export interface DispatchedStreamRecord {
   readonly backend: WorkerBackend
   /** The kovo-dispatch process (run-batch runs in-process, so job logs are `batch-*-<pid>-<stream>.log`). */
   readonly pid: number
+  /** bootIdentity(pid); null = a pre-boot-id record (PID probe only). */
+  readonly owner: BootIdentity | null
   readonly jobLogDir: string
   /** Planned local worktree (a remote job's real worktree comes from its marker). */
   readonly worktreeDir: string | null
@@ -405,6 +408,7 @@ export function readDispatchedRecord(stream: string, env: Env = process.env): Re
     stream,
     backend,
     pid,
+    owner: parseBootIdentity((v as { owner?: unknown }).owner),
     jobLogDir,
     worktreeDir: worktreeDir.value,
     sessionId: sessionId.value,
@@ -499,6 +503,7 @@ export function publishDispatchedStream(
       stream: i.stream,
       backend: i.backend,
       pid: process.pid,
+      owner: bootIdentity(process.pid),
       jobLogDir: i.jobLogDir,
       worktreeDir: i.worktreeDir,
       sessionId: null,
