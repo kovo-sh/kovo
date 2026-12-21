@@ -326,10 +326,10 @@ Never let the lab call a real third-party service when a fake can answer. Try th
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
    `.kovo/lab.json`. Never use anything a test could damage.
 
-Point the build at the fakes too. A build that prerenders pages (such as `next build`) can call vendor APIs while
-it runs, and values the framework inlines into client code (Next.js `NEXT_PUBLIC_*`) are fixed at build time. Pass
-those fake URLs and keys as `build.args` in the lab file (the Dockerfile reads them with `ARG`), not only as
-runtime `environment`.
+Point the build at the fakes too. Values the framework inlines into client code (Next.js `NEXT_PUBLIC_*`) are fixed
+at build time: pass those fake URLs and keys as `build.args` in the lab file (the Dockerfile reads them with `ARG`),
+not only as runtime `environment`. The fakes do not run while images build, so a vendor call the build itself makes
+(such as `next build` prerendering a page) cannot reach them; see "Faked vendor hosts" below for what to do.
 
 #### Emulate
 
@@ -496,10 +496,19 @@ the lab file, never a change that turns TLS checks off:
 - Anything with its own CA setting: point it at `/etc/kovo/lab-ca.pem` (adds the lab CA) or `/etc/kovo/ca-bundle.pem`
   (replaces the system store).
 
-Only HTTPS on port 443 is routed to a fake; plain HTTP to a faked host is blocked. Images build before Emulate starts,
-so a build step that calls a faked vendor (for example a page prerendered at build time that fetches Stripe prices) is
-blocked and listed in `data.blockedHosts` with `"phase": "build"`: make that page render at request time in the lab.
-Kovo's own server and scan browser never trust the lab CA.
+Only HTTPS on port 443 is routed to a fake; plain HTTP to a faked host is blocked. Kovo's own server and scan browser
+never trust the lab CA. Kovo delivers the CA through a short-lived `kovo-trust` service and a volume each service
+mounts read-only, so it works in `read_only: true` services; do not name a service or volume `kovo-trust`.
+
+Images build before Emulate starts, so the fakes are not reachable while images build: a build step that calls a
+faked vendor host (for example `next build` prerendering a page that fetches Stripe prices) is blocked and listed in
+`data.blockedHosts` with `"phase": "build"`. What happens next depends on the build:
+
+- If the build keeps going (the framework logs the failed fetch and renders the page later), nothing to do.
+- If the build fails, a fake URL in `build.args` does not help either (no fake runs during the build). Pick, in
+  order: a build setting the framework already has that skips or defers that prerendering, passed as a `build.args`
+  value (never an app code change); the app's prebuilt image instead of `build:`; or ask the user whether to use the
+  vendor's test mode instead (`kovo lab vendor <name> --use test`, which the user runs).
 
 #### Real services in test mode
 
@@ -511,20 +520,22 @@ List every real host the lab app still calls in `.kovo/lab.json`. Keys go in `.k
 
 `mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. A lab reaches only
 hosts someone allowed: its own services, Kovo's fakes, the hosts listed here, and package registries (npm, PyPI, Go,
-crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine mirrors, Docker Hub and GitHub's registry for base images) while
-images build. Kovo makes the lab networks internal, each on a fixed private subnet, and adds its own `kovo-egress`
+crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine mirrors, Docker Hub and GitHub's registry for base images,
+with the download and CDN hosts they serve files from) while images build. Kovo makes the lab networks internal, each on a fixed private subnet, and adds its own `kovo-egress`
 service, the only way out and the lab's name server: every app service gets `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`
 (and `NODE_USE_ENV_PROXY=1` for Node), and compose `dns:` pointing at `kovo-egress` (Kovo replaces any `dns:` in the
-lab file, and refuses a lab network with its own `ipam`). Lab service names still resolve as usual. A listed host
+lab file, and refuses a lab network that sets its own subnet in `ipam.config`). Lab service names still resolve as usual. A listed host
 resolves to `kovo-egress`, which forwards HTTPS by its TLS name and plain HTTP by its Host header to the real host
 without decrypting it, so SDKs with their own HTTP agent (for example stripe-node) work with a listed host too. Any
 other name does not resolve. Ports the lab publishes are served by `kovo-egress`. `kovo lab boot --json` lists each
 refused host, whether looked up or requested through the proxy, in `data.blockedHosts`
-(`[{ "host", "phase": "build" | "runtime", "count" }]`) without failing the boot: point the app at a fake, or list
+(`[{ "host", "phase": "build" | "runtime", "via", "count" }]`, `via` being how it was refused: `proxy` (a proxy
+request), `dns` (a name lookup), `tls` or `http` (a direct connection)) without failing the boot: point the app at a fake, or list
 the host here if the app really needs it. Images build the same way: Kovo builds them with its own Docker buildx
 builder on a sealed build network whose only way out and name server is a build `kovo-egress`, so a build step that
 ignores the proxy settings is blocked and reported too (`"phase": "build"`). If buildx cannot set this up, the boot
-fails with a clear message instead of building with open network access. Kovo's own server and scan browser keep
+fails with a clear message instead of building with open network access. When a build fails because the gate
+blocked a host of one of those registries that Kovo's list misses, `data.fixBy` is `kovo`, not `compose_file`. Kovo's own server and scan browser keep
 their normal name lookups, and Kovo's own probes only ever target the app.
 
 ### Boot the lab

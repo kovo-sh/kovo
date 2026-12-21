@@ -7,6 +7,7 @@
  * Docker, no outside network, no real home dir).
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createPrivateKey, X509Certificate } from 'node:crypto'
 import dgram from 'node:dgram'
 import {
@@ -23,7 +24,7 @@ import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
@@ -313,7 +314,12 @@ function bootFixture(t) {
   const model = {
     name: project,
     services: {
-      web: { build: { context: repo }, expose: ['3000'], networks: { default: null } },
+      web: {
+        build: { context: repo },
+        expose: ['3000'],
+        networks: { default: null },
+        read_only: true,
+      },
       emulate: {
         build: { context: join(repo, '.kovo', 'emulate') },
         command: [
@@ -399,6 +405,34 @@ function boot(f, engine) {
       knownProjectId: null,
     },
   )
+}
+
+/**
+ * Run the `kovo-trust` service's copy script for real, with its config and volume paths moved under a temp dir. Returns
+ * a function that runs it once and lists each volume's files (each checked read-only and equal to its config).
+ */
+function runTrustCopy(t, override) {
+  const root = tempDir(t, 'kovo-trust-')
+  const svc = override.services['kovo-trust']
+  const at = path => join(root, path)
+  for (const { source, target } of svc.configs) {
+    mkdirSync(dirname(at(target)), { recursive: true })
+    writeFileSync(at(target), override.configs[source].content, { mode: 0o444 })
+  }
+  for (const v of svc.volumes) mkdirSync(at(v.target), { recursive: true })
+  const copies = JSON.parse(svc.environment.KOVO_TRUST_COPY).map(pair => pair.map(at))
+  return () => {
+    const res = spawnSync(process.execPath, svc.entrypoint.slice(1), {
+      env: { KOVO_TRUST_COPY: JSON.stringify(copies) },
+      encoding: 'utf8',
+    })
+    assert.equal(res.status, 0, res.stderr)
+    for (const [from, to] of copies) {
+      assert.equal(readFileSync(to, 'utf8'), readFileSync(from, 'utf8'))
+      assert.equal(statSync(to).mode & 0o777, 0o444)
+    }
+    return Object.fromEntries(svc.volumes.map(v => [v.source, readdirSync(at(v.target)).sort()]))
+  }
 }
 
 /** The compose override as data (`!reset []` / `!override [...]` read back as plain values). */
@@ -500,17 +534,40 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
     'a test-mode host is forwarded to the real vendor',
   )
 
-  // App services trust the lab CA (read-only config mounts); Kovo's egress gate does not.
+  // App services trust the lab CA: a read-only volume at /etc/kovo that the one-shot kovo-trust service filled, so a
+  // `read_only: true` service (web) works too (compose cannot copy `configs` into one). Kovo's egress gate does not.
   for (const name of ['web', 'emulate']) {
     const svc = override.services[name]
     assert.equal(svc.environment.NODE_EXTRA_CA_CERTS, '/etc/kovo/lab-ca.pem', name)
     for (const v of ['SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE'])
       assert.equal(svc.environment[v], '/etc/kovo/ca-bundle.pem', `${name} ${v}`)
-    assert.deepEqual(svc.configs.slice(0, 2), [
-      { source: 'kovo-lab-ca', target: '/etc/kovo/lab-ca.pem' },
-      { source: 'kovo-lab-ca-bundle', target: '/etc/kovo/ca-bundle.pem' },
+    assert.equal(svc.configs, undefined, `${name} gets no configs`)
+    const volume = name === 'emulate' ? 'kovo-trust-emulate' : 'kovo-trust'
+    assert.deepEqual(svc.volumes, [
+      { type: 'volume', source: volume, target: '/etc/kovo', read_only: true },
     ])
+    assert.deepEqual(svc.depends_on, {
+      'kovo-egress': { condition: 'service_healthy' },
+      'kovo-trust': { condition: 'service_completed_successfully' },
+    })
   }
+  const trust = override.services['kovo-trust']
+  assert.equal(trust.read_only, undefined, 'compose copies its configs, so its root is writable')
+  assert.equal(trust.network_mode, 'none')
+  assert.deepEqual(trust.cap_drop, ['ALL'])
+  assert.equal(trust.image, override.services['kovo-egress'].image)
+  assert.deepEqual(Object.keys(override.volumes).sort(), ['kovo-trust', 'kovo-trust-emulate'])
+  // The real copy script, on temp dirs standing in for its mounts: each volume holds exactly its files (only the
+  // sidecar's holds its leaf key), read-only; a second run (a reboot) replaces them.
+  const delivered = runTrustCopy(t, override)
+  assert.deepEqual(delivered(), {
+    'kovo-trust': ['ca-bundle.pem', 'lab-ca.pem'],
+    'kovo-trust-emulate': ['ca-bundle.pem', 'fake-tls.json', 'lab-ca.pem'],
+  })
+  assert.deepEqual(delivered(), {
+    'kovo-trust': ['ca-bundle.pem', 'lab-ca.pem'],
+    'kovo-trust-emulate': ['ca-bundle.pem', 'fake-tls.json', 'lab-ca.pem'],
+  })
   assert.equal(
     override.services.web.environment.KOVO_COMPAT_TLS,
     undefined,

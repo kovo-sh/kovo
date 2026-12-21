@@ -99,12 +99,13 @@ export function toWslPath(winPath) {
   return m ? `/mnt/${m[1].toLowerCase()}/${m[2].replaceAll('\\', '/')}` : winPath
 }
 
-const wslDockerArgv = args => ['wsl', '-d', DISTRO, '--', 'docker', ...args]
+/** Full argv running `docker <args>` inside the `kovo` distro (Windows drive paths, e.g. a temp file, mapped to /mnt). */
+const wslDockerArgv = args => ['wsl', '-d', DISTRO, '--', 'docker', ...args.map(toWslPath)]
 const wslRuntime = () => ({ kind: 'ready', engine: 'wsl-kovo', composeArgv: wslComposeArgv, dockerArgv: wslDockerArgv })
 
 /** Full argv running `docker compose <args>` inside the `kovo` distro (Windows drive paths mapped to /mnt). */
 export function wslComposeArgv(args) {
-  return wslDockerArgv(['compose', ...args.map(toWslPath)])
+  return wslDockerArgv(['compose', ...args])
 }
 const desktopDockerArgv = args => ['docker', ...args]
 const desktopComposeArgv = args => desktopDockerArgv(['compose', ...args])

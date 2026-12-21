@@ -6,10 +6,15 @@
 //            hosts only, both as a proxy and as the name server
 //   builder  `docker buildx create --driver docker-container` attached to that network, BuildKit pinned by digest:
 //            build steps share the builder's network (`--oci-worker-net=host`) and look names up at the gate
-//            (`[dns]` in its buildkitd config); BuildKit itself pulls base images through the gate's proxy
+//            (`[dns]` in its buildkitd config, a private temp file buildx reads at create and Kovo then removes: not
+//            `/dev/stdin`, which Node hands the child as a socket on Linux and buildx cannot read); BuildKit itself pulls
+//            base images through the gate's proxy
 //
 // If buildx cannot set this up, the boot fails with a clear message: Kovo never builds with open network access.
 // Everything is removed after the builds except the builder's cache volume, which `kovo lab down` removes.
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { BUILD_LABEL, startBuildGate, stopBuildGate } from './lab-egress.mjs'
 import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
 
@@ -29,8 +34,9 @@ const BUILDKIT_IMAGE = 'moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a
 const PROXY_ENV = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
 const NO_OPEN_BUILD =
   'Kovo builds lab images only on the sealed lab network (a Docker buildx builder with the docker-container driver ' +
-  'attached to it) and never with open network access. Install or update Docker buildx (0.13 or later) in the ' +
-  'sandbox engine, then retry `kovo lab boot --json`.'
+  'attached to it) and never with open network access. This is not a problem in your lab file. If the error says ' +
+  'the sandbox engine has no Docker buildx, install buildx there; otherwise show the user this message. Then retry ' +
+  '`kovo lab boot --json`.'
 
 const buildNetwork = project => `${project}_kovo-build`
 /** The builder's name; buildx keeps its cache in the `buildx_buildkit_<name>0_state` volume. */
@@ -68,15 +74,25 @@ export async function startLabBuild(ctx, engine, { project, externalServices, ne
     await engine.docker(['network', 'rm', network])
     return gate
   }
-  const made = await engine.docker(
-    [
+  // buildx reads the config file itself (client side) while it creates the builder, so it can go right after.
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-buildkitd-'))
+  const config = join(dir, 'buildkitd.toml')
+  let made
+  try {
+    try {
+      writeFileSync(config, buildkitdConfig(net), { mode: 0o600 })
+    } catch (err) {
+      made = { code: 1, stdout: '', stderr: `could not write its buildkitd config in ${dir}: ${err.message}` }
+    }
+    made ??= await engine.docker([
       'buildx', 'create', '--name', builder, '--driver', 'docker-container',
       '--driver-opt', `network=${network}`, '--driver-opt', `image=${BUILDKIT_IMAGE}`, '--driver-opt', 'default-load=true',
       ...PROXY_ENV.flatMap(v => ['--driver-opt', `env.${v}=${gate.proxy}`]),
-      '--buildkitd-flags=--oci-worker-net=host', '--buildkitd-config', '/dev/stdin', '--bootstrap',
-    ],
-    { input: Buffer.from(buildkitdConfig(net)) },
-  )
+      '--buildkitd-flags=--oci-worker-net=host', '--buildkitd-config', config, '--bootstrap',
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
   if (made.code !== 0) {
     await engine.docker(['buildx', 'rm', '--keep-state', builder])
     await stopBuildGate(engine, gate)
