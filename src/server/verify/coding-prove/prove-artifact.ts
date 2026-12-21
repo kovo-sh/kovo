@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
-import type { CodingProvePersonaInfo } from './prove-host.ts'
+import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 
 export const PROVE_ARTIFACT_VERSION = 1
@@ -110,7 +110,7 @@ export function buildPersistedProveArtifact(input: {
     targetPath: proof.targetPath ?? null,
     roleBindings: {
       rolePremise: proof.rolePremise ? { ...proof.rolePremise } : null,
-      personas: input.personas.map(p => ({
+      personas: input.personas.map((p: CodingProvePersonaInfo) => ({
         id: p.id,
         tenant: p.tenant,
         role: p.role,
