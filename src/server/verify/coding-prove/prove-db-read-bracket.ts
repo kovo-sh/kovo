@@ -488,7 +488,10 @@ async function settleOnce(
     exchangeIds,
   }
   const { confirmed, reason } = verdict.verdict
-  return { kind: 'confirmed', result: confirmedSettlement(confirmed, pathTemplate, reason, receipt) }
+  return {
+    kind: 'confirmed',
+    result: confirmedSettlement(confirmed, pathTemplate, reason, receipt),
+  }
 }
 
 /**
