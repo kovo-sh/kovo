@@ -110,7 +110,7 @@ import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from 
 import { createDagMergeTrain } from './lib/merge-train-queue.mjs'
 import { DISPATCH_STREAM_RE, STREAM_BRANCH_PREFIX } from './lib/merge-train-stream-key.mts'
 import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER } from './lib/kovo-dispatch-results.mjs'
-import { defaultGit, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
+import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
 import { readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { RESULT_LOG_UNREADABLE, readWorkerResult } from './lib/worker-result-relay.mts'
 import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
@@ -1565,7 +1565,7 @@ export async function runWorkerExec(argv, deps = {}) {
   // Every mode relays its untruncated final result (the summary block is clipped): research/review `--out` files and
   // the post-merge P0 supervisor's `LEASE_WIDEN:` lines (post-merge-p0-widen.mts) both read this marker, local or remote.
   // An unreadable worker log is a host fault (INFRA_FAULT_EXIT: retried, never blamed), not a missing result.
-  const result = exitCode === 0 ? readWorkerResult(res) : { kind: 'none' }
+  const result = exitCode === 0 ? readWorkerResult(res, extractFinalResult) : { kind: 'none' }
   if (result.kind === 'text') lines.push(`${RESULT_MARKER}${Buffer.from(result.text, 'utf8').toString('base64')}`)
   if (result.kind === 'infra_fault') {
     stderr.write(`[kovo-dispatch] ${RESULT_LOG_UNREADABLE} job=${o.stream} ${result.detail}\n`)

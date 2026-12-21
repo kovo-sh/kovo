@@ -479,7 +479,10 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
       o.log(`${PRE} DAG_RUN_PRUNED run_id=${p.runId} reason=dead-pid pid=${p.pid}`)
     // An unreadable descriptor may hide an in-flight node or a held lease: busy (fail closed), never skipped.
     for (const u of scan.unreadable)
-      notice(`u:${u.runId}`, `${PRE} QUEUE_SCAN_UNREADABLE_BUSY${label} run_id=${u.runId} reason=${JSON.stringify(u.why)}`)
+      notice(
+        `u:${u.runId}`,
+        `${PRE} QUEUE_SCAN_UNREADABLE_BUSY${label} run_id=${u.runId} reason=${JSON.stringify(u.why)}`,
+      )
     const pending: string[] = scan.unreadable.map(u => `unreadable-run:${u.runId}`)
     const deadlocked: string[] = []
     let landingRecords: readonly LandingRecord[] = []

@@ -5,7 +5,6 @@
  * (`no-result-text`, `empty-unexpected`), so the fault is its own state and the job exits INFRA_FAULT_EXIT.
  */
 import { readFileSync } from 'node:fs'
-import { extractFinalResult } from './kovo-dispatch-results.mjs'
 
 export const RESULT_LOG_UNREADABLE = 'RESULT_LOG_UNREADABLE'
 
@@ -14,10 +13,11 @@ export type WorkerResultRead =
   | { readonly kind: 'none' }
   | { readonly kind: 'infra_fault'; readonly detail: string }
 
-export function readWorkerResult(res: {
-  readonly text?: string | null
-  readonly logPath?: string | null
-}): WorkerResultRead {
+/** `extractFinal`: the log's final result text (kovo-dispatch-results.mjs `extractFinalResult`), else null. */
+export function readWorkerResult(
+  res: { readonly text?: string | null; readonly logPath?: string | null },
+  extractFinal: (log: string) => string | null,
+): WorkerResultRead {
   if (res.text) return { kind: 'text', text: res.text }
   if (!res.logPath) return { kind: 'none' }
   let log: string
@@ -27,6 +27,6 @@ export function readWorkerResult(res: {
     const e = err as NodeJS.ErrnoException
     return { kind: 'infra_fault', detail: `${e.code ?? 'unknown'} ${res.logPath}: ${e.message}` }
   }
-  const text = extractFinalResult(log)
+  const text = extractFinal(log)
   return text ? { kind: 'text', text } : { kind: 'none' }
 }

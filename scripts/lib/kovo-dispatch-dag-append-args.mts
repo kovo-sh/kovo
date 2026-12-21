@@ -99,8 +99,7 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
     else if (flag === ALLOW_DEEP_DAG_FLAG) out.allowDeepDagReason = take()
     else if (Object.hasOwn(optInFlags, flag)) {
       if (bool()) out.optIns.push(optInFlags[flag])
-    }
-    else throw new UsageError(`${APPEND_FLAG}: unsupported option ${flag}`)
+    } else throw new UsageError(`${APPEND_FLAG}: unsupported option ${flag}`)
   }
   if (!out.target) throw new UsageError(`${APPEND_FLAG} needs <run-id|latest>`)
   if (out.target !== 'latest' && !/^[A-Za-z0-9][A-Za-z0-9.-]{0,95}$/.test(out.target))

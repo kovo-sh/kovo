@@ -17,5 +17,7 @@ export function readGateLog(logPath: string): GateLogRead {
   } catch (err) {
     return { kind: 'unknown', why: `gate log unreadable (${(err as Error).message})` }
   }
-  return text.trim() ? { kind: 'log', text } : { kind: 'unknown', why: `gate log empty (${logPath})` }
+  return text.trim()
+    ? { kind: 'log', text }
+    : { kind: 'unknown', why: `gate log empty (${logPath})` }
 }

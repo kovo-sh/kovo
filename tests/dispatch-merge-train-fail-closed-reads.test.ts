@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { RESULT_LOG_UNREADABLE, readWorkerResult } from '../scripts/lib/worker-result-relay.mts'
+import { RESULT_LOG_UNREADABLE, readWorkerResult as readResult } from '../scripts/lib/worker-result-relay.mts'
 import { parseAppendArgs } from '../scripts/lib/kovo-dispatch-dag-append-args.mts'
 import {
   WATCHDOG_READ_FAULT,
@@ -32,6 +32,8 @@ function scratch(t: { after: (fn: () => void) => void }, prefix: string): string
   return dir
 }
 
+const readWorkerResult = (res: Parameters<typeof readResult>[0]) => readResult(res, log => (log.startsWith('R:') ? log.slice(2).trim() : null))
+
 test('1. RESULT relay: an unreadable worker log is an infra fault; a readable one relays its result', t => {
   const dir = scratch(t, 'kovo-result-relay-')
   assert.equal(RESULT_LOG_UNREADABLE, 'RESULT_LOG_UNREADABLE')
@@ -40,11 +42,14 @@ test('1. RESULT relay: an unreadable worker log is an infra fault; a readable on
   assert.match(isDir.kind === 'infra_fault' ? isDir.detail : '', /^EISDIR /)
   assert.equal(readWorkerResult({ logPath: join(dir, 'gone.log') }).kind, 'infra_fault')
   const log = join(dir, 'w.log')
-  writeFileSync(log, `${JSON.stringify({ type: 'result', result: 'done' })}\n`)
+  writeFileSync(log, 'R: done\n')
   assert.deepEqual(readWorkerResult({ logPath: log }), { kind: 'text', text: 'done' })
   writeFileSync(log, 'no frames\n')
   assert.deepEqual(readWorkerResult({ logPath: log }), { kind: 'none' })
-  assert.deepEqual(readWorkerResult({ text: 'codex', logPath: dir }), { kind: 'text', text: 'codex' })
+  assert.deepEqual(readWorkerResult({ text: 'codex', logPath: dir }), {
+    kind: 'text',
+    text: 'codex',
+  })
   assert.deepEqual(readWorkerResult({ logPath: null }), { kind: 'none' })
 })
 
@@ -146,5 +151,7 @@ test('5. queue wait: an unreadable live-run descriptor is busy (fail closed) and
   assert.equal(r.ok, false, lines.join('\n'))
   assert.equal(!r.ok && r.reason, 'timeout')
   assert.match(!r.ok ? r.pending : '', /unreadable-run:run-torn/)
-  assert.ok(lines.some(l => l.includes('QUEUE_SCAN_UNREADABLE_BUSY') && l.includes('run_id=run-torn')))
+  assert.ok(
+    lines.some(l => l.includes('QUEUE_SCAN_UNREADABLE_BUSY') && l.includes('run_id=run-torn')),
+  )
 })
