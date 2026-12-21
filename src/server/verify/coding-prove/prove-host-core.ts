@@ -97,6 +97,8 @@ export interface CodingProvePersonaInfo {
   readonly tenant: string | null
   readonly role: string | null
   readonly authenticated: boolean
+  /** Vault-attested parent tenant (`Persona.parentTenantRef`); absent / `null` => none declared. */
+  readonly parentTenant?: string | null
   /** Operator / vault-attested credential identity (never a secret); absent => only broker wire attestations count. */
   readonly credentialFingerprint?: string | null
   /**

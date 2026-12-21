@@ -10,7 +10,7 @@
  * `inconclusive`.
  */
 import { createHash } from 'node:crypto'
-import { httpMethods, type HttpMethod } from '../../../domain.ts'
+import { declaredParentTenantOf, httpMethods, type HttpMethod } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
@@ -73,11 +73,13 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
     const tenant = p.tenantRef?.trim() || cls.tenants[0] || null
     const role = p.privilege || p.roleLabel?.trim() || (cls.elevated ? 'owner' : 'member')
     const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
+    const parentTenant = declaredParentTenantOf(p.parentTenantRef)
     out.push({
       id,
       tenant,
       role,
       authenticated: true,
+      ...(parentTenant ? { parentTenant } : {}),
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,

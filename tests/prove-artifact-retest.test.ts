@@ -295,6 +295,22 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   }
   const drift = await retestProveScript(drifted, deps)
   assert.deepEqual([drift.verdict, drift.reasonCode], ['inconclusive', 'role_binding_drift'])
+  // DJ-GFT S2: a persona reparented since confirmation (vault `parentTenantRef` changed) is drift too.
+  const reparented: PersistedProveArtifact = validatePersistedProveArtifact({
+    ...artifact,
+    roleBindings: {
+      ...artifact.roleBindings,
+      personas: artifact.roleBindings.personas.map((b, i) =>
+        i === 0 ? { ...b, parentTenant: 'hq-z' } : b,
+      ),
+    },
+  })
+  assert.equal(reparented.roleBindings.personas[0]?.parentTenant, 'hq-z', 'the binding round-trips')
+  const reparentDrift = await retestProveScript(reparented, deps)
+  assert.deepEqual(
+    [reparentDrift.verdict, reparentDrift.reasonCode],
+    ['inconclusive', 'role_binding_drift'],
+  )
 
   // pmr-586b7ec0bf3b: a run with one vault pool persona. The script never reads `kovo.users.disposableUser`, so no round
   // of any retest drains the pool: the retests settle on the kernel verdict, never `retest_disposable_pool_exhausted`.

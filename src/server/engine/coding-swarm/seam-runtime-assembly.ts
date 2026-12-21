@@ -24,6 +24,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResponseExchange } from '../../discovery/blackbox/response-frontier-extractor.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import { declaredParentTenantOf } from '../../../domain.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
@@ -129,11 +130,13 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     // The operator's role label, sanitized ONCE here for both `kovo.personas` and `/kovo-shared/personas.json`.
     const label = personaLabelOf(grant?.roleLabel, [grant?.secret, ...(grant?.secretHistory ?? [])])
     const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
+    const parentTenant = declaredParentTenantOf(p?.parentTenantId)
     return {
       id,
       tenant,
       role: p?.role ?? null,
       authenticated: true,
+      ...(parentTenant ? { parentTenant } : {}),
       label,
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),

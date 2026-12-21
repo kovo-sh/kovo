@@ -20,6 +20,8 @@ export interface GridPrincipal {
   privilegeTier: 'anon' | 'low' | 'mid' | 'high' | 'service'
   authState: 'active' | 'revoked' | 'unverified'
   multiTenant: boolean
+  /** Vault-attested parent tenant (`Persona.parentTenantRef`; host config only, never the wire); absent = none. */
+  parentTenantId?: string | null
   /** Persona `originAllowlist` (normalized origins); the broker injects this persona's credentials ONLY on these origins. */
   originAllowlist?: string[]
 }

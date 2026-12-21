@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
-import type { CodingProvePersonaInfo } from './prove-host.ts'
+import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 
 export const PROVE_ARTIFACT_VERSION = 1
@@ -35,6 +35,8 @@ export interface ProveArtifactPersonaBinding {
   readonly tenant: string | null
   readonly role: string | null
   readonly authenticated: boolean
+  /** Vault-attested parent tenant at confirmation; omitted when none (pre-existing artifacts carry none). */
+  readonly parentTenant?: string
 }
 
 export interface ProveArtifactRoleBindings {
@@ -108,11 +110,12 @@ export function buildPersistedProveArtifact(input: {
     targetPath: proof.targetPath ?? null,
     roleBindings: {
       rolePremise: proof.rolePremise ? { ...proof.rolePremise } : null,
-      personas: input.personas.map(p => ({
+      personas: input.personas.map((p: CodingProvePersonaInfo) => ({
         id: p.id,
         tenant: p.tenant,
         role: p.role,
         authenticated: p.authenticated,
+        ...(p.parentTenant ? { parentTenant: p.parentTenant } : {}),
       })),
     },
     createdAt: input.createdAt,
@@ -187,11 +190,16 @@ function parseRoleBindings(v: unknown): ProveArtifactRoleBindings {
     ) {
       return fail('prove_artifact_field_invalid', `roleBindings.personas[${i}] is malformed`)
     }
+    const parentTenant =
+      p['parentTenant'] === undefined
+        ? null
+        : nullableString(p['parentTenant'], `roleBindings.personas[${i}].parentTenant`)
     return {
       id: p['id'],
       tenant: nullableString(p['tenant'], `roleBindings.personas[${i}].tenant`),
       role: nullableString(p['role'], `roleBindings.personas[${i}].role`),
       authenticated: p['authenticated'],
+      ...(parentTenant ? { parentTenant } : {}),
     }
   })
   return { rolePremise: nullableRecord(v['rolePremise'], 'roleBindings.rolePremise'), personas }

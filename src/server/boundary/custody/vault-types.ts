@@ -117,6 +117,8 @@ export interface ResolvedPersona {
   handle: string
   roleLabel: string
   tenantRef?: string | null
+  /** Operator-declared parent tenant (vault/seed custody only, never the wire); absent / `null` = none. */
+  parentTenantRef?: string | null
   privilege?: PersonaPrivilege | null
   /** Vault `.lifecycle` sidecar (`persona-lifecycle-sidecar.ts`); absent = `shared` (a hand-built grant persona). */
   lifecycle?: PersonaLifecycle

@@ -122,6 +122,7 @@ function applyKnownSchemaDriftRepairs(
   }
   if (ctx.tableExists('personas')) {
     ctx.ensureColumn('personas', 'tenant_ref', 'TEXT')
+    ctx.ensureColumn('personas', 'parent_tenant_ref', 'TEXT')
     ctx.ensureColumn('personas', 'privilege', 'TEXT')
   }
   if (ctx.tableExists('runs'))

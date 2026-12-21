@@ -53,8 +53,9 @@ export type RoleRanker = (role: string) => number
 
 export interface TenantNode<P> {
   readonly tenant: string
-  readonly parent: string | null
-  /** Ancestor chain, nearest first (excludes the tenant itself). */
+  /** Every declared parent tenant (label order); conflicting declarations are all kept, never dropped. */
+  readonly parents: readonly string[]
+  /** Every attested ancestor, breadth-first nearest first (excludes the tenant itself; cycles cut by a visited set). */
   readonly ancestors: readonly string[]
   /** Principals ordered by rank desc, then id. */
   readonly principals: readonly P[]
@@ -98,19 +99,48 @@ export interface BuildPrincipalTopologyOptions<P> {
   readonly rankRole: RoleRanker
   /** Projects a caller type onto a `PrincipalNode`; defaults to identity for `P extends PrincipalNode`. */
   readonly describe?: (p: P) => PrincipalNode
-  /** Extra parent links (tenant -> parent tenant) layered over per-node `parentTenant`. */
-  readonly parents?: Readonly<Record<string, string | null | undefined>>
+  /** Extra parent links (tenant -> parent tenant(s)) layered over per-node `parentTenant`. */
+  readonly parents?: Readonly<Record<string, string | readonly string[]>>
 }
 
 const cmpStr = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
-function ancestorChain(tenant: string, parentOf: ReadonlyMap<string, string>): string[] {
+/**
+ * The ONE tenant -> declared-parents multimap: every distinct real parent a node (or an `extraParents` link) declares,
+ * label-sorted. Conflicting declarations (`B -> A` and `B -> Z`) are ALL kept, so no ancestor is silently downgraded to
+ * a cross-tenant acting principal; self-links and non-real tenants are dropped.
+ */
+export function buildParentTenantMap(
+  nodes: readonly PrincipalNode[],
+  extraParents?: Readonly<Record<string, string | readonly string[]>>,
+): ReadonlyMap<string, readonly string[]> {
+  const candidates = new Map<string, Set<string>>()
+  const add = (tenant: string, raw: string | null | undefined): void => {
+    const parent = raw?.trim()
+    if (!parent || !isRealTenant(parent) || parent === tenant) return
+    ;(candidates.get(tenant) ?? candidates.set(tenant, new Set()).get(tenant)!).add(parent)
+  }
+  for (const n of nodes) if (!n.anonymous && isRealTenant(n.tenant)) add(n.tenant, n.parentTenant)
+  for (const [tenant, parents] of Object.entries(extraParents ?? {}))
+    for (const parent of typeof parents === 'string' ? [parents] : parents) add(tenant, parent)
+  return new Map(
+    [...candidates].map(([tenant, set]) => [tenant, Object.freeze([...set].sort(cmpStr))]),
+  )
+}
+
+/** Every ancestor reachable over ALL declared parents, breadth-first; the visited set terminates cycles fail-closed. */
+function ancestorChain(
+  tenant: string,
+  parentsOf: ReadonlyMap<string, readonly string[]>,
+): string[] {
   const chain: string[] = [],
     seen = new Set<string>([tenant])
-  for (let cur = parentOf.get(tenant); cur !== undefined; cur = parentOf.get(cur)) {
-    if (seen.has(cur)) break // cycle: fail closed at the first repeat
-    seen.add(cur)
-    chain.push(cur)
+  for (let i = -1; i < chain.length; i += 1) {
+    for (const parent of parentsOf.get(i < 0 ? tenant : chain[i]!) ?? []) {
+      if (seen.has(parent)) continue
+      seen.add(parent)
+      chain.push(parent)
+    }
   }
   return chain
 }
@@ -137,23 +167,7 @@ export function buildPrincipalTopologyGraph<P>(
     return !n.anonymous && isRealTenant(n.tenant)
   })
 
-  const parentOf = new Map<string, string>()
-  const parentCandidates = new Map<string, Set<string>>()
-  for (const p of authed) {
-    const n = describe(p),
-      parent = n.parentTenant?.trim()
-    if (parent && isRealTenant(parent) && parent !== n.tenant)
-      (
-        parentCandidates.get(n.tenant) ?? parentCandidates.set(n.tenant, new Set()).get(n.tenant)!
-      ).add(parent)
-  }
-  for (const [tenant, parent] of Object.entries(opts.parents ?? {})) {
-    const p = parent?.trim()
-    if (p && isRealTenant(p) && p !== tenant)
-      (parentCandidates.get(tenant) ?? parentCandidates.set(tenant, new Set()).get(tenant)!).add(p)
-  }
-  // Conflicting parent claims are resolved order-independently (smallest label); a single claim is the common case.
-  for (const [tenant, set] of parentCandidates) parentOf.set(tenant, [...set].sort(cmpStr)[0]!)
+  const parentsOf = buildParentTenantMap(authed.map(describe), opts.parents)
 
   const grouped = new Map<string, P[]>()
   for (const p of authed) {
@@ -167,8 +181,8 @@ export function buildPrincipalTopologyGraph<P>(
     ].sort((a, b) => opts.rankRole(b) - opts.rankRole(a) || cmpStr(a, b))
     return Object.freeze({
       tenant,
-      parent: parentOf.get(tenant) ?? null,
-      ancestors: Object.freeze(ancestorChain(tenant, parentOf)),
+      parents: parentsOf.get(tenant) ?? Object.freeze([]),
+      ancestors: Object.freeze(ancestorChain(tenant, parentsOf)),
       principals: Object.freeze(sorted),
       orderedRoles: Object.freeze(ordered),
     })
@@ -292,7 +306,7 @@ export function personasFromGridPrincipals(
   principals: readonly GridPrincipal[] | undefined,
 ): MatrixSweepPersona[] {
   if (!principals || principals.length === 0) return []
-  return principals.map(p => {
+  return principals.map((p: GridPrincipal) => {
     const tenantRaw = normTenant(p.tenantId ?? '')
     const tenant =
       tenantRaw && tenantRaw !== 'unresolved'
@@ -302,11 +316,14 @@ export function personasFromGridPrincipals(
     const resolvedRole =
       extractRoleToken(p.role ?? '') ?? (p.privilegeTier === 'high' ? 'owner' : 'member')
     const anonymous = resolvedRole === 'anon' || tenant === 'public' || p.privilegeTier === 'anon'
+    // The vault-attested parent tenant, normalized exactly like `tenant` so the ancestor edge joins its node.
+    const parentTenant = anonymous ? '' : normTenant(p.parentTenantId ?? '')
     return {
       persona: p.id,
       tenant: anonymous ? 'public' : tenant,
       role: anonymous ? 'anon' : resolvedRole,
       anonymous,
+      ...(parentTenant ? { parentTenant } : {}),
     }
   })
 }
