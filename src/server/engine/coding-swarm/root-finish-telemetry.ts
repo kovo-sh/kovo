@@ -16,7 +16,6 @@ import {
   SHARED_FILE_MODE,
   writeFileAtomic,
 } from '../../core/scratch/shared-plane-files.ts'
-import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { ROOT_TERMINAL_DISPOSITIONS } from './coordinator-tool-surface.ts'
 import { ROOT_FOOTER_KEYS, type RootFooterKey } from './host-facts.ts'
@@ -27,6 +26,7 @@ import type { RunSharedPlane } from './run-artifacts.ts'
 import type { SourceModulesProgress } from './root-orchestration.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
+import { isStateChangingOp, opShapeOf, writeSiblingShapesOf, templateOf } from './route-write-siblings.ts'
 import type { RouteLedgerCoverage, RouteStrataGap } from './swarm-route-ledger.ts'
 import type { ThrashRoute } from './root-route-probe-coverage.ts'
 
@@ -200,28 +200,39 @@ const routeCoverageOpen = (f: RootFooterFacts): boolean =>
 
 const isWriteOp = (op: string): boolean => !isReplaySafeReadMethod(op.split(' ', 1)[0])
 
+/** A live-`2xx` GET and its discovered-but-unsent state-changing siblings, one `METHOD /template` per method. */
+export interface NoWriteSiblingRow {
+  readonly op: string
+  readonly unsentWriteSiblings: readonly string[]
+}
+
 /** `METHOD /template` rows whose method is not a replay-safe read (GET / HEAD / OPTIONS): `unprobed_write_routes`. */
 export const unprobedWriteRouteCount = (routes: readonly string[]): number =>
   routes.filter(isWriteOp).length
 
-/** The `/shape` (`normalizeRouteShape`) of one `METHOD /template` op. */
-const opShape = (op: string): string => normalizeRouteShape(op.slice(op.indexOf(' ') + 1))
+/** `METHOD /shape` of one op: the method-exact shape key two spellings of one operation share. */
+const opShapeKey = (op: string): string => `${op.slice(0, op.indexOf(' '))} ${opShapeOf(op)}`
 
 /**
- * The `unprobed_write_routes` rows by name (`METHOD /template`, complete): the write siblings of a live-`2xx`
- * `no_write_sibling` GET collection first (the collection itself or its `/{id}` item, shape-keyed), then every other
- * unprobed write route, each group in ledger order. An ordering only, never a filter or a gate.
+ * The `unprobed_write_routes` rows by name (`METHOD /template`, complete), risk-first: (a) parameterized write
+ * siblings of a live-`2xx` GET that is also a repeated non-confirming read prove (`thrashRoutes`), (b) every other
+ * live-`2xx`-anchored write sibling (`no_write_sibling` rows), (c) the remaining unprobed writes; each group in
+ * ledger order. An ordering only, never a filter or a gate.
  */
-export function unprobedWriteRoutesOf(f: RouteLedgerCoverage): string[] {
-  const liveShapes = new Set(
-    noWriteSiblingOpsOf(f).flatMap(op => {
-      const coll = opShape(op)
-      return [coll, `${coll === '/' ? '' : coll}/{id}`]
-    }),
+export function unprobedWriteRoutesOf(f: RouteCoverageFacts): string[] {
+  const live = new Set(noWriteSiblingRowsOf(f).flatMap(r => r.unsentWriteSiblings.map(opShapeKey)))
+  const thrashedShapes = new Set(
+    f.thrashRoutes
+      .filter(t => !isStateChangingOp(t.op))
+      .flatMap(t => writeSiblingShapesOf(templateOf(t.op))),
   )
+  const groupOf = (op: string): number => {
+    if (!live.has(opShapeKey(op))) return 2
+    const shape = opShapeOf(op)
+    return thrashedShapes.has(shape) && shape.includes('{id}') ? 0 : 1
+  }
   const writes = f.unprobedRoutes.filter(isWriteOp)
-  const live = writes.filter(op => liveShapes.has(opShape(op)))
-  return [...live, ...writes.filter(op => !liveShapes.has(opShape(op)))]
+  return [0, 1, 2].flatMap(g => writes.filter(op => groupOf(op) === g))
 }
 
 /** One rendered footer segment: its key and its exact text (`key=value`, `key(...)` or the runway). */
@@ -419,11 +430,17 @@ const strataGapOpCount = (f: RouteLedgerCoverage, kind: RouteStrataGap['kind']):
 export const untestedStrataOpCount = (f: RouteLedgerCoverage): number =>
   strataGapOpCount(f, 'missing_strata')
 
-/** Distinct live-`2xx` GET collections with no write sibling sent, by name (`GET /template`). */
+/** Distinct live-`2xx` GETs with a discovered write sibling never sent, by name (`GET /template`). */
 export const noWriteSiblingOpsOf = (f: RouteLedgerCoverage): string[] =>
   strataGapOps(f, 'no_write_sibling')
 
-/** Distinct GET collections with no write sibling sent (the footer's `no_write_sibling`). */
+/** Every live-`2xx` GET joined with its unsent write siblings (`no_write_sibling` rows, ledger order). */
+export const noWriteSiblingRowsOf = (f: RouteLedgerCoverage): NoWriteSiblingRow[] =>
+  f.routeStrataGaps.flatMap(g =>
+    g.kind === 'no_write_sibling' ? [{ op: g.op, unsentWriteSiblings: g.unsentWriteSiblings }] : [],
+  )
+
+/** Distinct live-`2xx` GETs with an unsent write sibling (the footer's `no_write_sibling`). */
 export const noWriteSiblingOpCount = (f: RouteLedgerCoverage): number =>
   noWriteSiblingOpsOf(f).length
 

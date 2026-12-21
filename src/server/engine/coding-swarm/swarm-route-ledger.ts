@@ -24,7 +24,7 @@
  */
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join, posix } from 'node:path'
-import { extractRouteFamily, normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
@@ -37,6 +37,7 @@ import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import type { RepoMapRoute } from './repo-map/repo-map-types.ts'
 import { mountStrippedShapesOf } from './route-mount-prefix.ts'
+import { methodClassFamilyOf, unsentWriteSiblingsOf } from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
 import { servedSpecRoutesOf } from './served-openapi-ops.ts'
@@ -77,20 +78,23 @@ export interface UnprovedLive2xxOp {
 }
 
 /**
- * One untested boundary on an observed operation: configured authenticated strata no sighting came from, or a `GET`
- * collection (literal last segment) with no `POST` / `PUT` / `PATCH` / `DELETE` sent on it or its `/:id` item template.
+ * One untested boundary on an observed operation: configured authenticated strata no sighting came from, or a live-`2xx`
+ * `GET` (collection or item) whose discovered state-changing siblings on its shape were never sent, one per method
+ * (`unsentWriteSiblingsOf`; a read with no discovered write sibling has no row).
  */
 export type RouteStrataGap =
   | { readonly kind: 'missing_strata'; readonly op: string; readonly missing: readonly string[] }
-  | { readonly kind: 'no_write_sibling'; readonly op: string }
+  | {
+      readonly kind: 'no_write_sibling'
+      readonly op: string
+      readonly unsentWriteSiblings: readonly string[]
+    }
 
 /** The ledger's raw route-coverage queries (complete, unclipped; never a gate). */
 export interface RouteLedgerCoverage extends RouteLedgerProbeCoverage {
   readonly unprovedLive2xxOps: readonly UnprovedLive2xxOp[]
   readonly routeStrataGaps: readonly RouteStrataGap[]
 }
-
-const WRITE_SIBLING_METHODS = ['POST', 'PUT', 'PATCH', 'DELETE'] as const
 
 /**
  * A persona's boundary stratum: `tenant=<t>,role=<r>` from the attested roster, `anonymous` for an unauthenticated
@@ -207,7 +211,7 @@ export class SwarmRouteLedger {
    * anomalies and clear `unprovedLive2xxOps` rows; distinct from the coarse family-keyed `probedFamilies`.
    */
   private readonly settledOps = new Set<string>()
-  /** Route families (`extractRouteFamily`, the one family key) any settled prove named, whatever its disposition (`unprobedRouteFamilies`). */
+  /** Method-class families (`methodClassFamilyOf`) any settled prove named, whatever its disposition (`unprobedRouteFamilies`). */
   private readonly probedFamilies = new Set<string>()
   /** `METHOD /template` any settled prove named, whatever its disposition (`unprobedRoutes`). */
   private readonly provedRoutes = new Set<string>()
@@ -240,7 +244,7 @@ export class SwarmRouteLedger {
   settleProve(d: ProveDisposition): void {
     if (d.operationKey === null) return
     const [method, template] = d.operationKey.split(' ', 2) as [string, string]
-    this.probedFamilies.add(extractRouteFamily(template, undefined)) // a prove opId is `METHOD /path`: no protocol opId
+    this.probedFamilies.add(methodClassFamilyOf(method, template)) // a prove opId is `METHOD /path`: no protocol opId
     this.provedRoutes.add(`${method} ${template}`)
     if (d.kind !== 'confirmed' && d.kind !== 'not_applicable') return
     const op = `${method} ${template}`
@@ -454,14 +458,14 @@ export class SwarmRouteLedger {
   }
 
   /**
-   * Route families explore rounds sent on the wire that no settled prove has named yet (sorted, complete): the raw
-   * `unprobed_route_families` fact the Root reads. Never a gate.
+   * Route families explore rounds sent on the wire with a method class (read / state-changing) no settled prove has
+   * named yet (sorted, complete): the raw `unprobed_route_families` fact the Root reads. Never a gate.
    */
   unprobedRouteFamilies(): string[] {
-    const observed = new Set(
-      [...this.routes.values()].map(r => extractRouteFamily(r.pathTemplate, undefined)),
-    )
-    return [...observed].filter(f => !this.probedFamilies.has(f)).sort()
+    const open = [...this.routes.values()]
+      .map(r => methodClassFamilyOf(r.method, r.pathTemplate))
+      .filter(k => !this.probedFamilies.has(k))
+    return [...new Set(open.map(k => k.slice(k.indexOf(' ') + 1)))].sort()
   }
 
   /**
@@ -482,6 +486,10 @@ export class SwarmRouteLedger {
 
   /** Observed operations with an untested configured stratum or an unsent write sibling (`RouteStrataGap`). */
   routeStrataGaps(): RouteStrataGap[] {
+    return this.strataGapsOver(this.probeCoverage().unprobedRoutes)
+  }
+
+  private strataGapsOver(unprobedRoutes: readonly string[]): RouteStrataGap[] {
     const configured = [
       ...new Set(
         [...this.roster.values()].filter(p => p.authenticated).map(p => stratumOf(p, p.id)),
@@ -495,15 +503,12 @@ export class SwarmRouteLedger {
       const missing = configured.filter(s => !seen.has(s))
       if (configured.length >= 2 && missing.length > 0)
         out.push({ kind: 'missing_strata', op, missing })
-      if (entry.method !== 'GET' || entry.pathTemplate.split('/').pop()?.startsWith(':') !== false)
-        continue
-      // Only a collection the wire answered `2xx` is live: an only-404 / only-denied GET has no write sibling to miss.
+      if (entry.method !== 'GET') continue
+      // Only a GET the wire answered `2xx` is live: an only-404 / only-denied GET has no write sibling to miss.
       if (![...entry.sightings.values()].some(s => statusBucketOf(s.status) === '2xx')) continue
-      const item = `${entry.pathTemplate === '/' ? '' : entry.pathTemplate}/:id`
-      const sent = WRITE_SIBLING_METHODS.some(
-        m => this.routes.has(`${m} ${entry.pathTemplate}`) || this.routes.has(`${m} ${item}`),
-      )
-      if (!sent) out.push({ kind: 'no_write_sibling', op })
+      const unsentWriteSiblings = unsentWriteSiblingsOf(entry.pathTemplate, unprobedRoutes)
+      if (unsentWriteSiblings.length > 0)
+        out.push({ kind: 'no_write_sibling', op, unsentWriteSiblings })
     }
     return out
   }
@@ -541,10 +546,11 @@ export class SwarmRouteLedger {
 
   /** Every raw route-coverage query in one read (the `route-coverage.json` spill and the footer counts). */
   coverage(): RouteLedgerCoverage {
+    const probe = this.probeCoverage()
     return {
       unprovedLive2xxOps: this.unprovedLive2xxOps(),
-      routeStrataGaps: this.routeStrataGaps(),
-      ...this.probeCoverage(),
+      routeStrataGaps: this.strataGapsOver(probe.unprobedRoutes),
+      ...probe,
     }
   }
 

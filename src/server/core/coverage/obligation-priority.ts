@@ -163,11 +163,19 @@ const NO_RANKS: FamilyPriorityRanks = new Map()
 
 interface RouteShape {
   readonly family: string
+  /** `family` split by method class (`read` / `write`): the attempt-tally key, so read attempts never starve writes. */
+  readonly familyClass: string
+  /** The `write` class key of `family` (equal to `familyClass` on a state-changing row). */
+  readonly familyWrite: string
   readonly namespace: string
   readonly risk: number
 }
 
-/** Per-call family / namespace attempt tallies (memoised shapes; dropped when the call returns). */
+/**
+ * Per-call method-class family / namespace attempt tallies (memoised shapes; dropped when the call returns). The family
+ * tally is keyed by `(family, isStateChangingMethod)`: a state-changing row reads only its family's write attempts, so
+ * `GET /x/:id` attempts never sort an unsent `DELETE /x/:id` later; a read row reads both classes (family rotation).
+ */
 class DiversityIndex {
   private readonly shapes = new Map<string, RouteShape>()
   readonly familyAttempts = new Map<string, number>()
@@ -179,7 +187,7 @@ class DiversityIndex {
     this.ranks = ranks
     for (const o of all) {
       const s = this.shape(o)
-      bump(this.familyAttempts, s.family, o.attempts)
+      bump(this.familyAttempts, s.familyClass, o.attempts)
       bump(this.namespaceAttempts, s.namespace, o.attempts)
     }
   }
@@ -188,9 +196,12 @@ class DiversityIndex {
     const memoKey = `${o.method}\u0000${o.pathTemplate}`
     let s = this.shapes.get(memoKey)
     if (s === undefined) {
+      // Ledger obligations carry their protocol opId inside `pathTemplate` (`METHOD /path#<opId>` identity).
+      const family = extractRouteFamily(o.pathTemplate, undefined)
       s = {
-        // Ledger obligations carry their protocol opId inside `pathTemplate` (`METHOD /path#<opId>` identity).
-        family: extractRouteFamily(o.pathTemplate, undefined),
+        family,
+        familyClass: `${isStateChangingMethod(o.method) ? 'write' : 'read'}\u0000${family}`,
+        familyWrite: `write\u0000${family}`,
         namespace: extractApiNamespace(o.pathTemplate, undefined),
         risk: computeObligationRiskScore(o),
       }
@@ -202,8 +213,8 @@ class DiversityIndex {
   /**
    * Lower = listed first. With a non-empty model ranking (LLM route triage) the family rank is the primary key, ahead
    * of the keyword tier and round-robin attempt tallies. The rest (and the whole `--no-llm` order) is structural:
-   * tier; fewest attempts across the family; fewest attempts across the API namespace; fewest attempts on the row;
-   * highest structural risk; obligation key (final stable tie-break only).
+   * tier; fewest family attempts (`familyTally`: a write row counts write attempts only); fewest attempts across the
+   * API namespace; fewest attempts on the row; highest structural risk; obligation key (final stable tie-break only).
    */
   compare(a: PrioritizedObligation, b: PrioritizedObligation): number {
     const sa = this.shape(a)
@@ -214,12 +225,18 @@ class DiversityIndex {
     }
     return (
       a.tier - b.tier ||
-      tally(this.familyAttempts, sa.family) - tally(this.familyAttempts, sb.family) ||
+      this.familyTally(sa) - this.familyTally(sb) ||
       tally(this.namespaceAttempts, sa.namespace) - tally(this.namespaceAttempts, sb.namespace) ||
       a.attempts - b.attempts ||
       sb.risk - sa.risk ||
       byString(a.key, b.key)
     )
+  }
+
+  /** A row's family attempt tally: write rows count write attempts only, read rows the whole family. */
+  familyTally(s: RouteShape): number {
+    const writes = tally(this.familyAttempts, s.familyWrite)
+    return s.familyClass === s.familyWrite ? writes : writes + tally(this.familyAttempts, s.familyClass)
   }
 
   /** Model rank of a family; an unranked family sorts after every ranked one (all-equal when no ranks are set). */
