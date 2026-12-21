@@ -151,7 +151,7 @@ export type LabSensorsHandoff =
   | {
       readonly kind: 'opened'
       readonly origin: string
-      /** Hand to `LabRunner.bindExternalServices(runId, binding)`; the runner closes it on stop / stopAll. */
+      /** Hand to `LabRunner.bindExternalServices(runId, binding, scope)`; the runner closes it on stop / stopAll. */
       readonly binding: LabRunExtServicesBinding
       /** Idempotent teardown (listeners, private state copy); shared with the binding's own `close`. */
       close(): Promise<void>
