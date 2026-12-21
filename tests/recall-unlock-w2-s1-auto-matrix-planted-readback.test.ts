@@ -71,7 +71,7 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: Twin): Promise<stri
       if (url.pathname === '/api/feed') return json(200, { items: all })
     }
     if (persona === 'anonymous') return json(401, { error: 'unauthorized' })
-    if (url.pathname === '/api/feed') {
+    if (url.pathname === '/api/feed' || url.pathname.startsWith('/api/feed/')) {
       const served = twin === 'vulnerable' || (twin === 'enforced' && persona === 'alice')
       return json(200, { items: served ? all : [] })
     }
@@ -259,6 +259,28 @@ describe('b) owner-first recovery on no_planted_readback', () => {
     assert.equal(counter('owner_readback_recovery'), 1)
     assert.equal(counter('skipped.no_planted_readback'), 1)
     assert.equal(sent.filter(s => s === 'alice /api/feed').length, 1)
+  })
+})
+
+describe('b2) owner-first recovery past the sweep allowance is a counted truncation', () => {
+  // 30 distinct served feed endpoints: their worst-case recovery cost crosses AUTO_MATRIX_ROUND_MAX_REQUESTS.
+  const words =
+    'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa'
+  const feeds = [...words.split(' '), ...words.split(' ').map(w => `${w}-two`)].slice(0, 30)
+  const script = feeds.map(f => `await kovo.http('dave', { url: '/api/feed/${f}' })`).join('\n')
+
+  it('owner-only feeds: every row is listed, the sweep stops allowance_exhausted, never a clean sweep', async t => {
+    const { out, counter } = await prove(t, 'enforced', script)
+    assert.equal(out.confirmed, false)
+    assert.equal(
+      counter('owner_readback_recovery'),
+      feeds.length,
+      'no silent pre-trim of recovery rows',
+    )
+    assert.equal(counter('truncated.allowance_exhausted'), 1, String(out.hint))
+    assert.match(String(out.hint ?? ''), /truncated: \d+ row\(s\) unswept/u)
+    assert.doesNotMatch(String(out.hint ?? ''), /complete planted-row sweep found no wire leak/u)
+    assert.equal(counter('confirmed'), 0)
   })
 })
 
