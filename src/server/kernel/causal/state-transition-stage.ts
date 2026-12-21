@@ -221,13 +221,16 @@ function bodyKeyReadbackBound(
   handle: string,
 ): boolean {
   const actor = String(c.actorHandle.value)
-  const segments = c.actorReadback.fact.pathAndQuery.split('/')
-  const swapped = segments.map(s => (s === actor ? handle : s)).join('/')
+  const mine = c.actorReadback.fact.pathAndQuery.split('/')
+  const theirs = readback.fact.pathAndQuery.split('/')
+  const at = mine.indexOf(actor)
+  // Fails closed on a shared spelling: principal_b's readback never spells the actor's handle anywhere.
   return (
     handle.length > 0 &&
-    handle !== actor &&
-    segments.filter(s => s === actor).length === 1 &&
-    swapped === readback.fact.pathAndQuery
+    mine.filter(s => s === actor).length === 1 &&
+    !theirs.includes(actor) &&
+    theirs.length === mine.length &&
+    mine.every((s, i) => theirs[i] === (i === at ? handle : s))
   )
 }
 
