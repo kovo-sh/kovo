@@ -12,7 +12,9 @@
  *    typed peer twin (`CrossTenantPeerTwin`, default `path`) names how `peerOwn` reaches that other object: `path`,
  *    another request target; DJ-BHW S2 `body_swap` (the DB row-diff stage's body-keyed probe only), the probe's own
  *    request line whose whole raw body swaps the judged key for the peer's (`bodySwapCapability`), on the control's
- *    non-credential header plane.
+ *    non-credential header plane; DBOP-READ-CORE M1 `scope_rebase` (the DB read stage only), the control rides the
+ *    probe's request re-addressed into the peer's own workspace (`RebasedCarrier`, judged by the bound denial) and the
+ *    twin its σ_own rebase (`scopeRebaseCapability`).
  *
  * Two tenants (only the owner and the prober): every 2-tenant asymmetry is also what a legitimate grant puts on the wire,
  * so a structurally valid `scope_partition` holds as the Bedrock `2t_shared_workspace_ambiguous`. Each completion
@@ -52,22 +54,26 @@ import {
 } from '../support/typed-outcome.ts'
 import { sameReadTarget } from '../invariants/impact-step-binding.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
+import type { CodecPath } from './entity-binding.ts'
 import {
-  readCodecPath,
-  type CodecDocument,
-  type CodecLeaf,
-  type CodecPath,
-} from './entity-binding.ts'
+  isRead,
+  itemRoot,
+  OWNER_SLOT,
+  READ_ISOLATION,
+  sameLeaf,
+  sameShape,
+  slotLeaf,
+} from './cross-tenant-control-helpers.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
 import {
   assessForgeryPlaneCustody,
   bodySwapCapability,
   needsForgeryPlaneCustody,
   PATH_TWIN,
+  scopeRebaseCapability,
   type CrossTenantPeerTwin,
   type ForgeryPlaneCode,
 } from './principal-echo.ts'
-import { ownerRead } from './sealed-owner-read.ts'
 import { PRINCIPAL_CONTRAST, responseContentType } from './visibility-denial.ts'
 
 /** Host persona custody: the control principal's tenant relative to the probe principal's. */
@@ -227,48 +233,6 @@ const P_CAL = all(
     'p_cal_unbound',
   ),
 )
-/** Base-resource read denial + symmetric reverse-read isolation (targets: `isolationMiss`). */
-const READ_ISOLATION = all(
-  need(
-    { kind: 'same', a: 'probe', b: 'read', axis: ['origin', 'principal'] },
-    'read_isolation_not_probers',
-  ),
-  need(
-    { kind: 'same', a: 'read', b: 'reverse', axis: ['origin', 'operation', 'requestPlane'] },
-    'read_isolation_reverse_unbound',
-  ),
-  need(
-    { kind: 'neg_control', a: 'read', ctrl: 'reverse', dimension: 'principal' },
-    'read_isolation_reverse_principal_not_contrasted',
-  ),
-  need(
-    { kind: 'same', a: 'owner', b: 'reverse', axis: ['principal'] },
-    'read_isolation_reverse_not_owners',
-  ),
-)
-/** The item-internal owner slot reads: the owner's before / after bracket the probe; the prober reads its own item. */
-const OWNER_SLOT = all(
-  need(
-    {
-      kind: 'same',
-      a: 'before',
-      b: 'after',
-      axis: ['origin', 'principal', 'operation', 'requestPlane', 'object'],
-    },
-    'owner_slot_reads_unbound',
-  ),
-  need({ kind: 'same', a: 'owner', b: 'before', axis: ['principal'] }, 'owner_slot_not_owners'),
-  need({ kind: 'before', a: 'before', b: 'probe' }, 'owner_slot_not_before_probe'),
-  need({ kind: 'before', a: 'probe', b: 'after' }, 'owner_slot_not_after_probe'),
-  need(
-    { kind: 'same', a: 'probe', b: 'item', axis: ['origin', 'principal'] },
-    'owner_slot_item_not_probers',
-  ),
-  need(
-    { kind: 'same', a: 'before', b: 'item', axis: ['origin', 'operation', 'requestPlane'] },
-    'owner_slot_item_unbound',
-  ),
-)
 export type CrossTenantCode =
   | CodesOf<typeof PRINCIPAL_CONTRAST>
   | CodesOf<typeof PEER_CAPABILITY>
@@ -349,8 +313,10 @@ function peerDenied(
         groups: {},
       }),
     )
+  // M1: a `scope_rebase` control rides the probe's request re-addressed into the peer's own workspace (that ONE value).
+  const rebase = twin.kind === 'scope_rebase' ? twin.ctrl : null
   const onPlane = (carrier: ReArmedCarrier | null): Miss =>
-    premiseMiss(assessBoundDenialControl(p, ctrl, probe, carrier, acceptance))
+    premiseMiss(assessBoundDenialControl(p, ctrl, probe, carrier, acceptance, rebase))
   if (!needsForgeryPlaneCustody(p, ctrl)) return onPlane(null) ?? contrast()
   const custody = assessForgeryPlaneCustody(p, ctrl, probe, twin)
   // The denial is judged on the control's plane first: a request drifting beyond its carrier keeps its own gap.
@@ -399,6 +365,13 @@ function canonicalOpDenied(
       )
         return { reason: 'twin_target_unbound' }
       break
+    case 'scope_rebase':
+      if (
+        !scopeRebaseCapability(p, c.peerOwn, probe, c.ctrl, twin) ||
+        !nonCredHeadersMatch(c.peerOwn.fact, c.ctrl.fact)
+      )
+        return { reason: 'twin_target_unbound' }
+      break
     default:
       return assertNeverCrossTenant(twin)
   }
@@ -412,11 +385,6 @@ function forbiddenAsProbe(p: FactEvidenceProjection, arm: CustodyArm, probe: Cus
   return media !== null && media === responseContentType(p, probe)
     ? null
     : { reason: 'control_not_denied', gap: 'edge_challenge_not_authz' }
-}
-
-const isRead = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
-  const op = p.view.decodedOperation(arm.ref)
-  return op.ok && op.value.isReadOperation
 }
 
 /** Tier 2T-1: the owner's wire-`403` on the prober's own object, in the probe's response media type. */
@@ -496,51 +464,6 @@ function isolationMiss(
     return { reason: 'twin_target_unbound' }
   if (!isRead(p, read) || !isRead(p, reverse)) return { reason: 'base_not_read' }
   return forbiddenAsProbe(p, read, probe) ?? forbiddenAsProbe(p, reverse, probe)
-}
-
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-
-/** Same item shape: every object keeps its own keys and every array its length (only scalar leaves may differ). */
-function sameShape(x: unknown, y: unknown): boolean {
-  const pending: (readonly [unknown, unknown])[] = [[x, y]]
-  for (let pair = pending.pop(); pair !== undefined; pair = pending.pop()) {
-    const [u, v] = pair
-    if (Array.isArray(u) || Array.isArray(v)) {
-      if (!Array.isArray(u) || !Array.isArray(v) || u.length !== v.length) return false
-      u.forEach((e: unknown, i) => pending.push([e, v[i]]))
-    } else if (isRecord(u) || isRecord(v)) {
-      if (!isRecord(u) || !isRecord(v)) return false
-      const keys = Object.keys(u)
-      if (keys.length !== Object.keys(v).length) return false
-      for (const k of keys) {
-        if (!Object.prototype.hasOwnProperty.call(v, k)) return false
-        pending.push([u[k], v[k]])
-      }
-    }
-  }
-  return true
-}
-
-const sameLeaf = (a: CodecLeaf, b: CodecLeaf): boolean =>
-  a.kind === 'null' || b.kind === 'null'
-    ? a.kind === b.kind
-    : a.kind === b.kind && a.value === b.value
-
-type JsonItem = Extract<CodecDocument, { readonly kind: 'json' }>
-
-/** The arm's served whole JSON item (`null`: unserved, truncated, a form page or a top-level collection). */
-function itemRoot(p: FactEvidenceProjection, arm: CustodyArm): JsonItem | null {
-  const r = ownerRead(p, arm)
-  return r.kind === 'served' && r.document.kind === 'json' && isRecord(r.document.root)
-    ? r.document
-    : null
-}
-
-/** The non-null scalar at the slot (`null`: missing, a container, or JSON `null`: no partition). */
-function slotLeaf(doc: JsonItem, path: CodecPath): CodecLeaf | null {
-  const r = readCodecPath(doc, path)
-  return r.ok && r.leaf.kind !== 'null' ? r.leaf : null
 }
 
 /**

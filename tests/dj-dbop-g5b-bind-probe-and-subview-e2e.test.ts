@@ -356,7 +356,7 @@ describe('DJ-DB-OWNERSHIP-PLANE G5b: clean twins never confirm (0 FP)', () => {
 
   it('a sub-view served to every signed-in user (the third tenant too)', async t => {
     const r = await prove(t, 'tenant_open_subview', SUBVIEW)
-    assertRefused(r, 'vetoed.db_row_diff_control_not_denied')
+    assertRefused(r, 'vetoed.db_row_diff_read_universal')
   })
 
   it('a non-deepest parent small-int (`/orgs/1/items/2` targeting 1) is never replayed', async t => {

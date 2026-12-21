@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import {
   computeDbSnapshotDigest,
   signHostDbRowSnapshotFact,
+  type DbFkEdge,
   type DbRowObservation,
   type DbRowValueClass,
   type DbSnapshotPhase,
@@ -128,6 +129,12 @@ export interface BracketScenario {
   readonly pk?: string
   /** The peer's own row key (default `PEER_PK`). */
   readonly peerPk?: string
+  /** The peer row's cells (default: a title, a value, a flag and a temporal stamp). */
+  readonly peerCells?: Cells
+  /** The catalog's declared FK edges every complete read signs (default: none read). */
+  readonly fkEdges?: readonly DbFkEdge[]
+  /** Catalog tables in scope beside the defaults (for `extra` rows of another table). */
+  readonly extraTables?: readonly string[]
   readonly canary?: string
   /** The probe (read default: the actor's served GET of the row disclosing the canary). */
   readonly probe?: Raw
@@ -222,7 +229,7 @@ export function bracketScenario(o: BracketScenario = {}): {
     o.target?.[tag] ?? (tag === 's2' || tag === 's3' ? flipped : recordCells(canary))
   const rowsAt = (tag: DbSnapshotPhase): DbRowObservation[] => [
     row(table, pk, o.owner ?? owned(OWNER), targetAt(tag)),
-    row(table, peerPk, owned(PEER), PEER_CELLS),
+    row(table, peerPk, owned(PEER), o.peerCells ?? PEER_CELLS),
     ...(o.extra?.[tag] ?? []),
   ]
   const peerOwn = o.peerOwn === undefined ? (r: Raw) => peerOwnRun(r, pk, peerPk) : o.peerOwn
@@ -259,11 +266,12 @@ export function bracketScenario(o: BracketScenario = {}): {
         ...(digest === undefined ? {} : { ownershipDigest: digest }),
         span: { startOrder: sent, endOrder: done },
         catalogDigest: 'catalog-1',
-        tables: [table, 'activity_feed', 'audit_log', 'users'],
+        tables: [table, 'activity_feed', 'audit_log', 'users', ...(o.extraTables ?? [])],
         capture: {
           kind: 'complete',
           rows,
           ...(links === undefined ? {} : { links }),
+          ...(o.fkEdges === undefined ? {} : { fkEdges: o.fkEdges }),
           rowCount: rows.length,
           digest: computeDbSnapshotDigest(rows, links),
         },

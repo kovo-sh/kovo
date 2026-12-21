@@ -47,9 +47,11 @@ import { exchangeAuthHeaderPredicate, nonCredHeadersMatch } from '../support/req
 import {
   foldSealedOutcome,
   outcomeAdmits,
+  rebasedSpelling,
   type CustodyArm,
   type FactEvidenceProjection,
   type ReArmedCarrier,
+  type RebasedCarrier,
 } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 
@@ -75,11 +77,19 @@ export type ForgeryPlaneCode = 'control_forgery_plane_unproven' | 'control_repla
 
 /**
  * How the peer's own served twin of the probe's request names the peer's object (module doc): `path`, one substituted
- * path segment; `body_swap`, the probe's request line with only the whole raw body's `targetPk` swapped for `peerPk`.
+ * path segment; `body_swap`, the probe's request line with only the whole raw body's `targetPk` swapped for `peerPk`;
+ * M1 `scope_rebase` (the DB read stage only, `db-row-scope-rebase.ts`): the control rides the probe's request with `ctrl`
+ * (the actor's workspace key for the peer's) swapped, and the twin the probe's request with every `own` value swapped at
+ * once (that workspace key, each owner ancestor for the peer row's, the judged key for the peer's).
  */
 export type CrossTenantPeerTwin =
   | { readonly kind: 'path' }
   | { readonly kind: 'body_swap'; readonly targetPk: string; readonly peerPk: string }
+  | {
+      readonly kind: 'scope_rebase'
+      readonly ctrl: RebasedCarrier
+      readonly own: readonly RebasedCarrier[]
+    }
 
 /** The default peer twin: one substituted path segment. */
 export const PATH_TWIN: CrossTenantPeerTwin = Object.freeze({ kind: 'path' })
@@ -229,6 +239,39 @@ export function bodySwapCapability(
   )
 }
 
+/**
+ * M1 `scope_rebase` (module doc): `self`'s raw target and whole raw body are the probe's with every `twin.own` value
+ * swapped at once (a different target), on `ctrl`'s origin and principal, served, presenting no broker CSRF placeholder.
+ */
+export function scopeRebaseCapability(
+  p: FactEvidenceProjection,
+  self: CustodyArm,
+  probe: CustodyArm,
+  ctrl: CustodyArm,
+  twin: Extract<CrossTenantPeerTwin, { readonly kind: 'scope_rebase' }>,
+): boolean {
+  const target = rebasedSpelling(probe.fact.pathAndQuery, twin.own)
+  // The twin binds the probe's operation and origin through the evidence layer beside its rebased target.
+  const line =
+    bindEvidence([
+      operationRequirement(self.fact, probe.fact),
+      { dimension: 'origin', claim: self.fact.origin, citation: probe.fact.origin },
+    ]).bound &&
+    target !== probe.fact.pathAndQuery &&
+    self.fact.pathAndQuery === target
+  if (!line) return false
+  if (!wholeBody(p, probe, 'request') || !wholeBody(p, self, 'request')) return false
+  const [probeRaw, selfRaw] = [rawBody(p, probe, 'request'), rawBody(p, self, 'request')]
+  const tokens = presented(p, self)
+  return (
+    (probeRaw === null ? selfRaw === null : selfRaw === rebasedSpelling(probeRaw, twin.own)) &&
+    tokens.headers.length === 0 &&
+    tokens.body.length === 0 &&
+    bound(p, self, ctrl, ['origin', 'principal']) &&
+    served(p, self)
+  )
+}
+
 /** `s` is the peer's twin of the probe's request on its own object, as `twin` names it (module doc). */
 function peerTwin(
   p: FactEvidenceProjection,
@@ -242,6 +285,8 @@ function peerTwin(
       return oneSegmentSubstituted(s.fact.pathAndQuery, probe.fact.pathAndQuery)
     case 'body_swap':
       return bodySwapCapability(p, s, probe, ctrl, twin)
+    case 'scope_rebase':
+      return scopeRebaseCapability(p, s, probe, ctrl, twin)
     default: {
       const unreachable: never = twin
       throw new TypeError(`unknown peer twin ${JSON.stringify(unreachable)}`)

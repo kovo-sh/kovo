@@ -605,10 +605,11 @@ describe('G8: identity-table read bracket peer own row (prove-db-read-bracket)',
     const r = await proveAccountRead(t, 'open', 'scoped')
     assert.ok((r.counters.get('coding_prove.db_row_read.sPre.complete') ?? 0) >= 1, dump(r))
     assert.equal(r.out.confirmed, false, dump(r))
-    // The served third-tenant replay is no denial: the kernel's read stage vetoes the discharge.
+    // The third-tenant peer served the victim's canary on the exact request: the read stage judges the advisory
+    // universal-read lead first (DBOP-READ-CORE M1), never a confirm.
     assert.equal(r.out.reasonCode, 'missing_host_victim_canary', dump(r))
     assert.equal(
-      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_control_not_denied'),
+      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_read_universal'),
       1,
       dump(r),
     )

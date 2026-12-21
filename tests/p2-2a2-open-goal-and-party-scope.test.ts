@@ -18,6 +18,10 @@ import {
   type PartyMatchScope,
 } from '../src/server/kernel/causal/db-row-diff-parties.ts'
 import type {
+  DbRowReadLeadCode,
+  DbRowStageRejectCode,
+} from '../src/server/kernel/causal/db-row-diff-evaluation.ts'
+import type {
   CausalDispositionByCode,
   CausalRejectCode,
   DispositionCode,
@@ -93,7 +97,13 @@ test('the disposition map is total over every causal stage code and DB row-diff 
   ]
   // The registered reject tables are the runtime census of each code union (one registration per code).
   for (const c of causalStage) assert.ok(c in CAUSAL_PROOF_REJECT_CODES.kernel, c)
-  const registered = [...causalStage, ...Object.keys(DB_ROW_DIFF_REJECT_CODES.kernel)].sort()
+  // DBOP-READ-CORE M1: the read stage's advisory leads are registered rejects outside the disposition map (exactly
+  // the registered remainder, pinned below); every other registered code carries a disposition.
+  pin<Exact<Exclude<DbRowStageRejectCode, DispositionCode>, DbRowReadLeadCode>>()
+  const leads: readonly string[] = ['db_row_diff_read_universal'] satisfies DbRowReadLeadCode[]
+  for (const c of leads) assert.ok(c in DB_ROW_DIFF_REJECT_CODES.kernel, c)
+  const dbRow = Object.keys(DB_ROW_DIFF_REJECT_CODES.kernel).filter(c => !leads.includes(c))
+  const registered = [...causalStage, ...dbRow].sort()
   assert.deepEqual(Object.keys(DISPOSITION).sort(), registered)
   for (const d of Object.values(DISPOSITION)) assert.ok(d === 'open_goal' || d === 'refuted')
 })

@@ -562,7 +562,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
   it('CE-1a: a public note every tenant may read: the third tenant is served too', async t => {
     const sql = 'UPDATE notes SET public = 1 WHERE id = 1;'
     const r = await prove(t, { mode: 'read', twin: 'public_flag', script: PLANTED_READ, sql })
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_control_not_denied')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_read_universal')
   })
 
   it('CE-1b: a shared feed listed the note (and its canary) to the actor before the probe', async t => {
@@ -626,7 +626,7 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
       sql,
       unreachableSibling: true,
     })
-    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_control_not_denied')
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_read_universal')
     assert.equal(
       r.counters.get('coding_prove.db_canary_locate.database_unverified'),
       undefined,
