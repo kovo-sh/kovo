@@ -37,8 +37,7 @@ import { join } from 'node:path'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import { foldInfraVerdict } from './merge-infra-verdict.mts'
-import { sameOwner } from './boot-safe-lock.mts'
-import { pidAlive } from './pid-claim.mts'
+import { ownerAlive, sameOwner } from './boot-safe-lock.mts'
 import {
   type GitRun,
   type LandedOnMain,
@@ -83,7 +82,7 @@ type UsageErrorCtor = new (message: string) => Error
 type Env = Readonly<Record<string, string | undefined>>
 export type { GitRun } from './landed-on-main.mts'
 type IsPidAlive = (pid: number) => boolean
-const alive: IsPidAlive = pid => Number.isInteger(pid) && pid > 0 && pidAlive(pid)
+const alive: IsPidAlive = pid => ownerAlive(pid, null)
 const errText = (err: unknown) => String((err as Error)?.message ?? err)
 
 /** `--after-branch` values / DAG `afterBranches`: comma-split, trimmed, unique, git-ref-safe names. */

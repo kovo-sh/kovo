@@ -777,7 +777,7 @@ test(
   },
 )
 
-test('G9: no-bare-pid-liveness flags each read-side shape on its own and passes its clean tree', () => {
+test('G9: no-bare-pid-liveness flags each read-side shape dropped into its clean tree, and passes the clean tree', () => {
   const run = (files: Readonly<Record<string, string>>, tag: string) => {
     const root = mkdtempSync(join(tmpdir(), `kovo-powercut-p1-inv-${tag}-`))
     try {
@@ -791,9 +791,12 @@ test('G9: no-bare-pid-liveness flags each read-side shape on its own and passes 
     }
   }
   const { clean, violating } = pidInvariant.fixtures
+  // Each shape (same-file wrapper, direct read, cross-file import of a clean-tree wrapper, destructured
+  // `const { pid } = meta`, an exported spawnedChildAlive) yields exactly its own one hit inside the clean tree.
   for (const [rel, text] of Object.entries(violating)) {
-    const hits = run({ [rel]: text }, 'bad')
+    const hits = run({ ...clean, [rel]: text }, 'bad')
     assert.equal(hits.length, 1, `${rel}: ${hits.join('; ')}`)
+    assert.ok(hits[0]!.startsWith(`${rel}:`), hits[0])
     assert.match(hits[0]!, /\.pid\b/)
   }
   assert.deepEqual(run(clean, 'clean'), [])

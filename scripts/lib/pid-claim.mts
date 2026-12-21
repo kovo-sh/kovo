@@ -5,19 +5,19 @@
  * create-only (temp file + hard link, never observable empty), and every removal or replacement — dead-holder reclaim,
  * release, transfer — re-judges the claim on disk under the shared reclaim guard. Two reclaimers of one dead holder can
  * never both win, and nothing ever puts back a claim it took. Callers decide whether the PID is alive through
- * `isAlive` (default: `kill(pid, 0)` liveness); the claim's boot-safe `owner` (scripts/lib/boot-safe-lock.mts) then
+ * `isAlive` (default: boot-safe `ownerAlive(pid, null)`, the PID probe); the claim's boot-safe `owner` (scripts/lib/boot-safe-lock.mts) then
  * proves a live PID dead when it was reused after a reboot or on this boot. A bare `<pid>\n` claim (written before
  * the owner identity) is judged by `isAlive` alone.
  */
 import { mkdirSync } from 'node:fs'
-import { type BootIdentity, bootIdentity, parseBootIdentity, sameOwner } from './boot-safe-lock.mts'
 import {
-  createLockFile,
-  pidSignalable,
-  readLockFile,
-  removeLockIf,
-  replaceLockIf,
-} from './file-lock.mts'
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+  sameOwner,
+} from './boot-safe-lock.mts'
+import { createLockFile, readLockFile, removeLockIf, replaceLockIf } from './file-lock.mts'
 
 export interface PidLockPaths {
   readonly stateDir: string
@@ -25,10 +25,8 @@ export interface PidLockPaths {
 }
 export type IsAlive = (pid: number) => boolean
 
-/** `kill(pid, 0)` liveness of a positive pid: EPERM means the process exists under another uid (alive). */
-export function pidAlive(pid: number): boolean {
-  return Number.isSafeInteger(pid) && pid > 0 && pidSignalable(pid)
-}
+/** Default `isAlive`: the PID probe of `ownerAlive`; `holderLive` adds the claim's recorded owner identity. */
+const pidLive: IsAlive = pid => ownerAlive(pid, null)
 
 interface Holder {
   readonly pid: number
@@ -69,14 +67,14 @@ const holderLive = (h: Holder, isAlive: IsAlive): boolean =>
  * The current holder pid when it is still the live process that claimed it, else null (missing, unparsable, dead,
  * or a pid reused after a reboot / on this boot): the same liveness `acquirePidLock` reclaims by.
  */
-export function readLivePidLockHolder(pidFile: string, isAlive: IsAlive = pidAlive): number | null {
+export function readLivePidLockHolder(pidFile: string, isAlive: IsAlive = pidLive): number | null {
   const holder = parseHolder(readLockFile(pidFile)?.text ?? null)
   return holderLive(holder, isAlive) ? holder.pid : null
 }
 
 export function acquirePidLock(
   paths: PidLockPaths,
-  { pid = process.pid, isAlive = pidAlive }: { pid?: number; isAlive?: IsAlive } = {},
+  { pid = process.pid, isAlive = pidLive }: { pid?: number; isAlive?: IsAlive } = {},
 ): boolean {
   mkdirSync(paths.stateDir, { recursive: true })
   const live = (h: Holder) => holderLive(h, isAlive)

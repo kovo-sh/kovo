@@ -65,8 +65,11 @@ const errCode = (err: unknown): string | undefined => (err as NodeJS.ErrnoExcept
 
 const nonce = (): string => randomBytes(6).toString('hex')
 
-/** `process.kill(pid, 0)` succeeds or reports EPERM (alive, owned by someone else). */
-export function pidSignalable(pid: number): boolean {
+/**
+ * `process.kill(pid, 0)` succeeds or reports EPERM (alive, owned by someone else). Module-private: it judges only this
+ * module's own short-lived guard / token texts; every owner record elsewhere goes through boot-safe `ownerAlive`.
+ */
+function pidSignalable(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true

@@ -25,10 +25,10 @@ import {
   parseBootId,
   parseNodeIdentity,
 } from '../scripts/lib/node-boot-identity.mts'
-import { type BootIdentity, bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
+import { type BootIdentity, bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { tryQueueClaim } from '../scripts/lib/kovo-dispatch-queue-claim.mts'
 import { type ParkRow, reconcile, replay } from '../scripts/lib/merge-train-pressure-ledger.mts'
-import { acquirePidLock, pidAlive } from '../scripts/lib/pid-claim.mts'
+import { acquirePidLock } from '../scripts/lib/pid-claim.mts'
 import type { ExecResult } from '../scripts/lib/pool-remote-run.mts'
 import { acquireSweepLock, releaseSweepLock } from '../scripts/lib/post-merge-full-sweep-lock.mts'
 import { attributePostStartExit } from '../scripts/lib/remote-job-launch.mts'
@@ -296,7 +296,7 @@ for (const c of [
   { name: 'a matching identity counts as live', owner: () => bootIdentity(HOLDER), dead: false },
 ] as const) {
   test(`G9 post-merge-full-sweep-lock: ${c.name}`, t => {
-    assert.ok(pidAlive(HOLDER))
+    assert.ok(ownerAlive(HOLDER, null))
     const lock = join(holderScratch(t), 'post-merge-full-sweep.lock')
     writeFileSync(lock, JSON.stringify({ pid: HOLDER, owner: c.owner() }))
     assert.equal(acquireSweepLock(lock), c.dead)
@@ -329,7 +329,7 @@ for (const c of [
     writeFileSync(theirs, JSON.stringify({ pid: HOLDER, owner: c.owner(), ...reservation }))
     const claim = tryQueueClaim(stateDir, reservation, {
       pid: process.pid,
-      isPidAlive: pidAlive,
+      isPidAlive: pid => ownerAlive(pid, null),
       overlap: () => false,
     })
     if (c.dead) {

@@ -34,6 +34,7 @@ import {
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { ownerAlive, parseBootIdentity } from './lib/boot-safe-lock.mts'
 import { resolveLocalPath } from './lib/kovo-paths.mts'
 
 const HOUR_MS = 3_600_000
@@ -319,21 +320,12 @@ interface RegistryRow {
   branch: string | null
 }
 
-export function pidAlive(pid: unknown): boolean {
-  if (!Number.isInteger(pid) || (pid as number) <= 0) return false
-  try {
-    process.kill(pid as number, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-/** Live registry rows; throws on an unreadable / malformed registry (callers keep every worktree). */
-export function readLiveRegistry(
-  path: string,
-  isAlive: (pid: unknown) => boolean = pidAlive,
-): RegistryRow[] {
+/**
+ * Live registry rows; throws on an unreadable / malformed registry (callers keep every worktree). A terminal row
+ * still holds its worktree while its worker PID is the live process it registered (boot-safe `ownerAlive` over the
+ * row's `owner`: a PID recycled after a reboot, or reused on this boot, frees it).
+ */
+export function readLiveRegistry(path: string): RegistryRow[] {
   if (!existsSync(path)) return []
   const doc = JSON.parse(readFileSync(path, 'utf8')) as { workers?: unknown }
   if (!doc || typeof doc !== 'object' || !doc.workers || typeof doc.workers !== 'object')
@@ -342,7 +334,7 @@ export function readLiveRegistry(
   for (const [key, raw] of Object.entries(doc.workers as Record<string, unknown>)) {
     const e = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
     const terminal = typeof e.status === 'string' && TERMINAL_REGISTRY_STATUSES.has(e.status)
-    if (terminal && !isAlive(e.pid)) continue
+    if (terminal && !ownerAlive(e.pid, parseBootIdentity(e.owner))) continue
     const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null)
     const wt = str(e.worktree)
     rows.push({

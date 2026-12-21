@@ -50,7 +50,6 @@ import {
 } from './lib/live-block.mts'
 import {
   FINISHED_PRUNE_MS,
-  pidAlive,
   readJson,
   reconcileRegistry,
   STALE_PRUNE_MS,
@@ -103,7 +102,6 @@ export {
   kovoStateDir,
   LIVE_END,
   LIVE_START,
-  pidAlive,
   readJson,
   reconcileRegistry,
   STALE_PRUNE_MS,
@@ -205,7 +203,7 @@ export async function collect(opts = {}) {
     registry,
     redLock,
     now = Date.now(),
-    isAlive = pidAlive,
+    isAlive,
     wtCache = null,
     wtConcurrency,
   } = opts
