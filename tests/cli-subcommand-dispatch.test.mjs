@@ -64,7 +64,9 @@ async function documentedSubcommands(t) {
   for (const command of commands) {
     const help = await cli(repo, home, [command, '--help'])
     const subs = new Set()
-    for (const m of help.stdout.matchAll(new RegExp(`^\\s*(?:Usage: )?kovo ${command} ([a-z|]+)`, 'gm'))) {
+    for (const m of help.stdout.matchAll(
+      new RegExp(`^\\s*(?:Usage: )?kovo ${command} ([a-z|]+)`, 'gm'),
+    )) {
       for (const sub of m[1].split('|')) subs.add(sub)
     }
     for (const sub of subs) out.push([command, sub])
@@ -86,7 +88,10 @@ async function fakeKovo(t, handlers) {
         res.writeHead(404)
         return res.end('{}')
       }
-      const raw = req.method === 'GET' ? url.searchParams.get('payload') : Buffer.concat(chunks).toString('utf8')
+      const raw =
+        req.method === 'GET'
+          ? url.searchParams.get('payload')
+          : Buffer.concat(chunks).toString('utf8')
       const data = wire.decodePayload(JSON.parse(raw ?? 'null')).data
       calls.push({ name, data })
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -94,23 +99,44 @@ async function fakeKovo(t, handlers) {
     })
   })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
-  t.after(() => new Promise(r => {
-    server.closeAllConnections()
-    server.close(() => r())
-  }))
+  t.after(
+    () =>
+      new Promise(r => {
+        server.closeAllConnections()
+        server.close(() => r())
+      }),
+  )
   return { url: `http://127.0.0.1:${server.address().port}`, calls }
 }
 
 const persona = data => ({
-  id: PERSONA_ID, projectId: PROJECT_ID, handle: data?.handle ?? 'carol', roleLabel: 'member', tenantRef: 'org-a',
-  privilege: null, originAllowlist: [ORIGIN], authKind: 'login', headerName: null,
-  loginConfig: { adapter: 'browser_session', email: 'carol@app-a.test' }, canaryMarkers: [], createdAt: 1,
+  id: PERSONA_ID,
+  projectId: PROJECT_ID,
+  handle: data?.handle ?? 'carol',
+  roleLabel: 'member',
+  tenantRef: 'org-a',
+  privilege: null,
+  originAllowlist: [ORIGIN],
+  authKind: 'login',
+  headerName: null,
+  loginConfig: { adapter: 'browser_session', email: 'carol@app-a.test' },
+  canaryMarkers: [],
+  createdAt: 1,
 })
 
 test('every documented subcommand dispatches through runCli without a TypeError', async t => {
   const subs = await documentedSubcommands(t)
-  for (const expected of [['persona', 'add'], ['persona', 'test'], ['runs', 'stop'], ['lab', 'vendor'], ['target', 'show']]) {
-    assert.ok(subs.some(s => s[0] === expected[0] && s[1] === expected[1]), `help documents ${expected.join(' ')}`)
+  for (const expected of [
+    ['persona', 'add'],
+    ['persona', 'test'],
+    ['runs', 'stop'],
+    ['lab', 'vendor'],
+    ['target', 'show'],
+  ]) {
+    assert.ok(
+      subs.some(s => s[0] === expected[0] && s[1] === expected[1]),
+      `help documents ${expected.join(' ')}`,
+    )
   }
   const { home, repo } = sandbox(t)
   for (const [command, sub] of subs) {
@@ -119,9 +145,19 @@ test('every documented subcommand dispatches through runCli without a TypeError'
     assert.doesNotMatch(help.stdout + help.stderr, CRASH, `${command} ${sub} --help`)
     // A real call: positionals where the usage line takes them, a closed port for RPC commands.
     const argv = [command, sub, ...(command === 'lab' && sub !== 'vendor' ? [] : ['x']), '--json']
-    if (command === 'runs' || command === 'persona') argv.push('--url', 'http://127.0.0.1:9', '--token', TOKEN)
-    const real = await cli(repo, home, argv, { personaIo: { readStdin: async () => ({ kind: 'tty' }), prompt: async () => ({ kind: 'no_tty' }) } })
-    assert.doesNotMatch(real.stdout + real.stderr, CRASH, `${argv.join(' ')}: ${real.stdout}${real.stderr}`)
+    if (command === 'runs' || command === 'persona')
+      argv.push('--url', 'http://127.0.0.1:9', '--token', TOKEN)
+    const real = await cli(repo, home, argv, {
+      personaIo: {
+        readStdin: async () => ({ kind: 'tty' }),
+        prompt: async () => ({ kind: 'no_tty' }),
+      },
+    })
+    assert.doesNotMatch(
+      real.stdout + real.stderr,
+      CRASH,
+      `${argv.join(' ')}: ${real.stdout}${real.stderr}`,
+    )
   }
 })
 
@@ -131,10 +167,34 @@ test('persona add --secret-stdin through runCli reads the injected secret and re
     projectData: () => ({ assets: [{ origin: ORIGIN, thirdParty: false }], personas: [persona()] }),
     registerPersona: data => ({ id: PERSONA_ID, handle: data.handle }),
   })
-  const r = await cli(repo, home, [
-    'persona', 'add', '--project', PROJECT_ID, '--handle', 'carol', '--kind', 'login', '--email', 'carol@app-a.test',
-    '--secret-stdin', '--url', fake.url, '--token', TOKEN, '--json',
-  ], { personaIo: { readStdin: async () => ({ kind: 'text', text: `${SECRET}\n` }), prompt: async () => ({ kind: 'no_tty' }) } })
+  const r = await cli(
+    repo,
+    home,
+    [
+      'persona',
+      'add',
+      '--project',
+      PROJECT_ID,
+      '--handle',
+      'carol',
+      '--kind',
+      'login',
+      '--email',
+      'carol@app-a.test',
+      '--secret-stdin',
+      '--url',
+      fake.url,
+      '--token',
+      TOKEN,
+      '--json',
+    ],
+    {
+      personaIo: {
+        readStdin: async () => ({ kind: 'text', text: `${SECRET}\n` }),
+        prompt: async () => ({ kind: 'no_tty' }),
+      },
+    },
+  )
   assert.doesNotMatch(r.stdout + r.stderr, CRASH)
   assert.equal(r.code, 0, r.stdout + r.stderr)
   assert.equal(JSON.parse(r.stdout).status, 'ok')
@@ -145,13 +205,32 @@ test('persona add --secret-stdin through runCli reads the injected secret and re
 test('a relative --login-url is a plain usage message with an absolute example', async t => {
   const { home, repo } = sandbox(t)
   const r = await cli(repo, home, [
-    'persona', 'add', '--project', PROJECT_ID, '--handle', 'carol', '--kind', 'login', '--email', 'carol@app-a.test',
-    '--login-url', '/login', '--secret-stdin', '--url', 'http://127.0.0.1:9', '--token', TOKEN, '--json',
+    'persona',
+    'add',
+    '--project',
+    PROJECT_ID,
+    '--handle',
+    'carol',
+    '--kind',
+    'login',
+    '--email',
+    'carol@app-a.test',
+    '--login-url',
+    '/login',
+    '--secret-stdin',
+    '--url',
+    'http://127.0.0.1:9',
+    '--token',
+    TOKEN,
+    '--json',
   ])
   assert.equal(r.code, 8)
   const env = JSON.parse(r.stdout)
   assert.equal(env.status, 'usage')
-  assert.match(env.data.message, /--login-url must be the sign-in page's absolute URL \(got "\/login"\)/)
+  assert.match(
+    env.data.message,
+    /--login-url must be the sign-in page's absolute URL \(got "\/login"\)/,
+  )
   assert.match(env.data.message, /--login-url http:\/\/web:3000\/account\/login/)
 })
 
@@ -162,15 +241,44 @@ test('a failed persona test reports the observation and blames the secret only o
     projectData: () => ({ assets: [{ origin: ORIGIN, thirdParty: false }], personas: [persona()] }),
     testPersonaAuthAction: () => verdict,
   })
-  const run = () => cli(repo, home, ['persona', 'test', 'carol', '--project', PROJECT_ID, '--url', fake.url, '--token', TOKEN, '--json'])
-  verdict = { ok: false, outcome: 'expired', origin: ORIGIN, path: '/', status: 200, authHint: 'Session expired (redirected to login)' }
+  const run = () =>
+    cli(repo, home, [
+      'persona',
+      'test',
+      'carol',
+      '--project',
+      PROJECT_ID,
+      '--url',
+      fake.url,
+      '--token',
+      TOKEN,
+      '--json',
+    ])
+  verdict = {
+    ok: false,
+    outcome: 'expired',
+    origin: ORIGIN,
+    path: '/',
+    status: 200,
+    authHint: 'Session expired (redirected to login)',
+  }
   const expired = JSON.parse((await run()).stdout)
   assert.equal(expired.status, 'error')
   assert.match(expired.data.message, /Kovo observed: Session expired \(redirected to login\)\./)
   assert.match(expired.data.message, /No signed-in session reached the page/)
   assert.doesNotMatch(expired.data.message, /secret is wrong/)
-  verdict = { ok: false, outcome: 'rejected', origin: ORIGIN, path: '/', status: 401, authHint: 'www-authenticate: Basic' }
+  verdict = {
+    ok: false,
+    outcome: 'rejected',
+    origin: ORIGIN,
+    path: '/',
+    status: 401,
+    authHint: 'www-authenticate: Basic',
+  }
   const rejected = JSON.parse((await run()).stdout)
-  assert.match(rejected.data.message, /Kovo observed: www-authenticate: Basic\. The app refused these credentials/)
+  assert.match(
+    rejected.data.message,
+    /Kovo observed: www-authenticate: Basic\. The app refused these credentials/,
+  )
   assert.match(rejected.data.message, /secret is wrong or expired/)
 })
