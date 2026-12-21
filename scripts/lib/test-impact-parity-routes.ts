@@ -33,6 +33,12 @@ const TP_SCENARIO_DATA_ROUTE: ParityScopedRoute = {
   tests: ['tests/check-tp-scenarios-floor.test.ts'],
 }
 
+/**
+ * A TP scenario record is also observed by every walker of `tests/parity/tp-scenarios` (the clean-twin fuzzer, the
+ * recall-stack suites): the caller seeds them from the import graph's directory references, like an added corpus case.
+ */
+export const isTpScenarioRecord = (file: string): boolean => TP_SCENARIO_RECORD_RE.test(file)
+
 export const PARITY_DATA_PATTERN_ROUTES: ReadonlyArray<readonly [RegExp, ParityScopedRoute]> = [
   [TP_SCENARIO_RECORD_RE, TP_SCENARIO_DATA_ROUTE],
 ]

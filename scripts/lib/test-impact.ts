@@ -70,7 +70,7 @@ import {
   type ImportGraph,
 } from './test-impact-graph.ts'
 import { shellEntries, shellEntrySeeds, type ShellEntry } from './test-impact-shell-entries.ts'
-import { addedCorpusScope } from './test-impact-parity-routes.ts'
+import { addedCorpusScope, isTpScenarioRecord } from './test-impact-parity-routes.ts'
 
 export {
   buildImportGraph,
@@ -541,9 +541,9 @@ export function computeImpactedTests(
         dirRootTests.add(r)
       }
     }
-    // An added corpus case is observed by every walker of its directory (corpus-wide fuzzers and shadow-parity
-    // suites name no case), like any data file: seed them all; only the non-owning parity shards drop below.
-    for (const f of addedRoutes?.keys() ?? [])
+    // An added corpus case or a TP scenario record is observed by every walker of its directory (corpus-wide fuzzers,
+    // shadow-parity and recall-stack suites name no case): seed them all; only non-owning parity shards drop below.
+    for (const f of [...(addedRoutes?.keys() ?? []), ...scopedJson.filter(isTpScenarioRecord)])
       for (const refs of [graph.preciseDirRefs, graph.dirRefs, graph.runtimeDirRefs])
         for (const r of dirObservers(f, refs)) {
           seeds.add(r)
