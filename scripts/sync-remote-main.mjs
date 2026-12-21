@@ -32,6 +32,7 @@ import { accessSync, constants as fsConstants } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync } from 'node:fs'
 import { rmSync, statSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
@@ -44,6 +45,7 @@ import {
   validateRemoteRepoDir,
   validateSha,
 } from './pool-scheduler.mjs'
+import { bootIdentity, ownerAlive } from './lib/boot-safe-lock.mts'
 import { createLockFile, readLockFile, removeLockIf, replaceLockIf } from './lib/file-lock.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { findRemoteNode, remoteLayoutDir, remoteTmpExpr, resolveLocalPath } from './lib/kovo-paths.mts'
@@ -342,22 +344,26 @@ export function buildApplyScript({ repoDir, branch, remoteBundle, bundleRef, old
 
 /**
  * Per-host lock: { acquired: true, refresh, release } or { acquired: false } after recording a pending request.
- * Lock text `<pid> <heartbeat-ms> <nonce>`. A dead or stale holder is stolen, and refresh/release only touch the lock
- * while it is still ours: each re-judges the lock on disk under the shared reclaim guard (file-lock.mts).
+ * Lock text `<pid> <heartbeat-ms> <nonce> <bootId> <pidStart>` (`-` = unreadable; boot-safe-lock.mts identity of this
+ * host's holder, so a PID recycled after a reboot is a dead holder). A dead or stale holder is stolen, and
+ * refresh/release only touch the lock while it is still ours: each re-judges the lock on disk under the shared reclaim
+ * guard (file-lock.mts).
  */
-export function acquireHostLock(host, { dir, sha = '', now = Date.now(), isAlive = pidAlive, recordPending = true } = {}) {
+export function acquireHostLock(host, { dir, sha = '', now = Date.now(), isAlive = ownerAlive, recordPending = true } = {}) {
   mkdirSync(dir, { recursive: true })
   const path = join(dir, `sync-remote-${host}.lock`)
   const nonce = randomBytes(6).toString('hex')
+  const me = bootIdentity(process.pid)
+  const stamp = ts => `${process.pid} ${ts} ${nonce} ${me.bootId ?? '-'} ${me.pidStart ?? '-'}\n`
   const ours = cur => cur.text.trim().split(/\s+/)[2] === nonce
   const busy = cur => {
     const [pid, ts] = cur.text.trim().split(/\s+/).map(Number)
-    return Number.isFinite(pid) && isAlive(pid) && Number.isFinite(ts) && now - ts < STALE_LOCK_MS
+    return Number.isFinite(pid) && isAlive(pid, lockOwner(cur.text)) && Number.isFinite(ts) && now - ts < STALE_LOCK_MS
   }
   for (let attempt = 0; attempt < 2; attempt++) {
-    if (createLockFile(path, `${process.pid} ${now} ${nonce}\n`)) {
+    if (createLockFile(path, stamp(now))) {
       // refresh: heartbeat (fresh ts) so a peer never takes over the lock from a live holder mid-sync.
-      const refresh = () => replaceLockIf(path, ours, `${process.pid} ${Date.now()} ${nonce}\n`)
+      const refresh = () => replaceLockIf(path, ours, stamp(Date.now()))
       return { acquired: true, path, refresh, release: () => void removeLockIf(path, ours) }
     }
     const cur = readLockFile(path)
@@ -388,13 +394,12 @@ function readFileSafe(p) {
   }
 }
 
-function pidAlive(pid) {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err?.code === 'EPERM'
-  }
+/** The holder identity stamped in a host lock (fields 4-5); null on a pre-boot-id lock (PID probe alone). */
+function lockOwner(text) {
+  const [, , , bootId, pidStart] = text.trim().split(/\s+/)
+  if (bootId === undefined || pidStart === undefined) return null
+  const field = v => (v === '-' ? null : v)
+  return { host: hostname(), bootId: field(bootId), pidStart: field(pidStart) }
 }
 
 async function resolveTarget({ sha, branch, repoRoot, run }) {

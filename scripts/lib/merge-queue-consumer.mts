@@ -74,8 +74,11 @@ function signalGroup(pid: number, signal: NodeJS.Signals) {
   return r.kind === 'signalled' && r.pids.length > 0
 }
 
-/** Liveness probe (signal 0, delivers nothing): stays a direct `process.kill`. */
-function groupAlive(pid: number) {
+/**
+ * Same-boot liveness of the merge-batch process group THIS process just spawned (signal 0, delivers nothing): the
+ * pgid is a live child handle, never a persisted record, so it stays a direct `process.kill` (no boot identity).
+ */
+function spawnedChildGroupAlive(pid: number) {
   try {
     process.kill(-pid, 0)
     return true
@@ -136,7 +139,7 @@ export function spawnGroup(
       ({ exit, output }) => {
         result = { code: exitStatus(exit), exit, output }
         // The leader can exit while a descendant in its group is still alive: the escalation then kills it.
-        if (escalation && child.pid && !groupAlive(child.pid)) {
+        if (escalation && child.pid && !spawnedChildGroupAlive(child.pid)) {
           clearTimeout(escalation)
           escalation = undefined
         }

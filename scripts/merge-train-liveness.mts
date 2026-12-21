@@ -43,6 +43,7 @@ import { appendDispatchRejection } from './lib/dispatch-rejection-ledger.mts'
 import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { mainLandingPathsIn } from './lib/main-landing-bus.mts'
+import { ownerAlive, type BootIdentity } from './lib/boot-safe-lock.mts'
 import { DISPATCH_SCRIPT_NAME } from './lib/merge-train-dispatch-owners.mts'
 import { heldBranches } from './lib/merge-train-operator.mts'
 import { release, status as pressureStatus, type Released } from './lib/merge-train-pressure.mts'
@@ -124,7 +125,8 @@ export interface LivenessPorts {
   }
   readonly ps: {
     table(): readonly ProcRow[]
-    alive(pid: number): boolean
+    /** Boot-safe owner probe (boot-safe-lock.mts `ownerAlive`): a recycled PID is no live holder. */
+    alive(pid: number, owner: BootIdentity | null): boolean
     hostname: string
   }
   readonly pressure: {
@@ -272,7 +274,7 @@ export async function runLivenessTick(ports: LivenessPorts): Promise<TickResult>
   const owner = fs.mergeLockOwner()
   const local = owner?.pid != null && (owner.host === null || owner.host === ps.hostname)
   const holder =
-    local && owner?.pid != null && ps.alive(owner.pid) ? { pid: owner.pid, atMs: owner.atMs } : null
+    local && owner?.pid != null && ps.alive(owner.pid, owner.identity) ? { pid: owner.pid, atMs: owner.atMs } : null
   const parked = holder ? new Set(await ports.pressure.parked()) : new Set<string>()
   const state = decide({
     nowMs,
@@ -481,15 +483,6 @@ function readProcTable(procRoot = '/proc'): ProcRow[] {
   return out
 }
 
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 function writeJsonAtomic(file: string, value: unknown): void {
   mkdirSync(resolve(file, '..'), { recursive: true, mode: 0o700 })
   const tmp = `${file}.${process.pid}.tmp`
@@ -523,7 +516,7 @@ export function liveLivenessPorts(
       writeRecord: r => writeJsonAtomic(join(gate, RECORD_FILE), r),
       appendLedger: row => appendDispatchRejection(gate, row),
     },
-    ps: { table: () => readProcTable(), alive: pidAlive, hostname: hostname() },
+    ps: { table: () => readProcTable(), alive: ownerAlive, hostname: hostname() },
     pressure: {
       parked: async () => (await pressureStatus(env)).parked.map(p => p.stream),
       release: stream => release(stream, env),

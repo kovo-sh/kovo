@@ -26,6 +26,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { markLanded, queuePath, readQueue } from './merge-train-queue.mjs'
@@ -58,12 +59,16 @@ export interface StallEntry {
   readonly updatedAt?: string
   readonly claimedBy?: number | null
   readonly claimedAt?: string | null
+  /** The claimant's boot identity (merge-train-queue.mjs `claimOwner`); absent on a pre-boot-id claim. */
+  readonly claimOwner?: unknown
 }
 /** Parsed merge-lock `owner.json` (null pid / atMs when torn; `atMs` then falls back to the dir mtime). */
 export interface MergeLockOwner {
   readonly pid: number | null
   readonly host: string | null
   readonly atMs: number | null
+  /** The holder's boot identity (owner.json `host` / `bootId` / `pidStart`); null on a torn or pre-boot-id owner. */
+  readonly identity: BootIdentity | null
 }
 export interface StallInput {
   readonly nowMs: number
@@ -71,7 +76,8 @@ export interface StallInput {
   readonly mergeLock: MergeLockOwner | null
   /** Holder argv from `/proc/<pid>/cmdline`; null when unreadable or on another host. */
   readonly holderArgv: readonly string[] | null
-  readonly pidAlive: (pid: number) => boolean
+  /** Boot-safe owner probe (boot-safe-lock.mts `ownerAlive`): a recycled PID never keeps a claim alive. */
+  readonly pidAlive: (pid: number, owner: BootIdentity | null) => boolean
   /** Queued branches under a live operator hold (merge-train-operator.mts `heldBranches`): not ready, never stalled. */
   readonly held: ReadonlySet<string>
 }
@@ -131,7 +137,7 @@ export function evaluateTrainStall(input: StallInput): TrainStall {
     }, null)
   const oldestCriticalWaitMs = oldestWait(queued.filter(e => e.priority === 'critical'))
   const inFlight = entries.filter(e => e.state === 'in_flight')
-  const isLive = (e: StallEntry) => typeof e.claimedBy === 'number' && input.pidAlive(e.claimedBy)
+  const isLive = (e: StallEntry) => typeof e.claimedBy === 'number' && input.pidAlive(e.claimedBy, parseBootIdentity(e.claimOwner))
   const deadClaims = inFlight
     .filter(e => !isLive(e))
     .map(e => ({
@@ -202,16 +208,6 @@ export function trainStallLine(s: TrainStall): string | null {
 // Default probes (git common dir, owner.json, /proc cmdline)
 // --------------------------------------------------------------------------------------------
 
-function pidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
 /** `owner.json` of the merge lock dir; null when the lock is free. A torn owner ages by the dir mtime. */
 export function readMergeLockOwner(lockDir: string): MergeLockOwner | null {
   const st = statSync(lockDir, { throwIfNoEntry: false })
@@ -228,6 +224,7 @@ export function readMergeLockOwner(lockDir: string): MergeLockOwner | null {
     pid,
     host: typeof raw.host === 'string' ? raw.host : null,
     atMs: ms(typeof raw.at === 'string' ? raw.at : null) ?? st.mtimeMs,
+    identity: parseBootIdentity(raw),
   }
 }
 
@@ -258,7 +255,7 @@ export function collectTrainStall(
   const mergeLock = readMergeLockOwner(mergeLockDir(repo))
   const local = mergeLock?.pid != null && (mergeLock.host === null || mergeLock.host === hostname())
   const holderArgv = local ? readProcCmdline(mergeLock.pid as number) : null
-  return evaluateTrainStall({ nowMs, entries, mergeLock, holderArgv, pidAlive, held })
+  return evaluateTrainStall({ nowMs, entries, mergeLock, holderArgv, pidAlive: ownerAlive, held })
 }
 
 // --------------------------------------------------------------------------------------------
