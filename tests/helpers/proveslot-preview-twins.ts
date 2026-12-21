@@ -5,7 +5,7 @@
  *
  *   - `GET /api/projects`: the caller's own projects (`{ projects: [{ id, name }] }`).
  *   - `POST /api/previews`: needs `{ projectId, title }` (one of the caller's projects, a non-empty title), else 422
- *     `{ errors: { <field>: [msg] } }`; 201 renders the title (vulnerable twin: evaluates `{{a*b}}`; clean: verbatim).
+ *     `{ errors: { <field>: [msg] } }`; 201 renders the title (vulnerable twin: evaluates `{{a*b}}`, inner whitespace allowed as real engines do; clean: verbatim).
  *   - `GET /api/rows?id&projectId`: 422 `{ detail: [{ loc, msg, type }] }` unless `projectId` is the caller's; the
  *     vulnerable twin evaluates a numeric `a=b` predicate in `id`, the clean twin matches `id` literally.
  *   - `POST /api/codes` (always 422) and `POST /api/locked` (always 403): the solver's unsolved receipts.
@@ -25,7 +25,7 @@ export const PREVIEW_PROJECTS: Readonly<Record<string, readonly string[]>> = {
 }
 
 const render = (t: string): string =>
-  t.replace(/\{\{(\d+)\*(\d+)\}\}/g, (_m, a: string, b: string) => String(BigInt(a) * BigInt(b)))
+  t.replace(/\{\{\s*(\d+)\s*\*\s*(\d+)\s*\}\}/g, (_m, a: string, b: string) => String(BigInt(a) * BigInt(b)))
 
 export function previewApp(twin: PreviewTwin) {
   return ({ actor, method, url, json }: FixtureRequest): FixtureReply => {

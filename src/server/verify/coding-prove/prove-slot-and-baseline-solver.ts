@@ -127,6 +127,12 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 const uniqueJsonOf = (text: string): { readonly value: unknown } | null =>
   creditReading(parseWireJsonText(text))
 
+/** The persona id a script names: the id string itself, or a `kovo.user('<id>')` user's `id` (`null`: neither). */
+function personaIdOf(raw: unknown): string | null {
+  const id = isRecord(raw) && !Object.hasOwn(raw, 'url') && !Object.hasOwn(raw, 'path') ? raw['id'] : raw
+  return typeof id === 'string' && id.length > 0 ? id : null
+}
+
 /** Every scalar leaf of a parsed JSON value, with its nearest object key (`null` at the root / in a bare array). */
 function scalarLeaves(
   v: unknown,
@@ -370,8 +376,9 @@ function exchangeIdOfView(response: unknown): string {
 export function kovoSolveBaselineApi(
   deps: SlotSolverDeps,
 ): (...args: unknown[]) => Promise<SolveBaselineReceipt> {
-  return async (...args) => {
-    const req = solverRequestOf(args, solveMisuse)
+  return async (persona, ...rest) => {
+    // A `kovo.user('<id>')` user names its persona (as `kovo.proveSlot`'s actor does); `kovo.http` shapes pass as-is.
+    const req = solverRequestOf([personaIdOf(persona) ?? persona, ...rest], solveMisuse)
     countPrimitiveCall(deps, 'solveBaseline')
     let attempts = 0
     let fresh = 0
@@ -448,10 +455,8 @@ const isProveSlotOracle = (v: unknown): v is ProveSlotOracle =>
 export function kovoProveSlotApi(deps: SlotSolverDeps): (raw: unknown) => Promise<ProveSlotArms> {
   return async raw => {
     const opts = primitiveOptions(raw, 'proveSlot', PROVE_SLOT_KEYS, PROVE_SLOT_USAGE)
-    const actorRaw = opts['actor']
-    const actor = isRecord(actorRaw) ? actorRaw['id'] : actorRaw
-    if (typeof actor !== 'string' || actor.length === 0)
-      throw slotMisuse("actor must be a persona id or a kovo.user('<id>') user")
+    const actor = personaIdOf(opts['actor'])
+    if (actor === null) throw slotMisuse("actor must be a persona id or a kovo.user('<id>') user")
     if (!isRecord(opts['request']))
       throw slotMisuse('request must be a kovo.http request object ({ url, ... })')
     const oracle = opts['oracle']

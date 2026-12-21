@@ -12,7 +12,7 @@ const RECEIPT_FIELDS =
 
 export const SOLVE_BASELINE_MEMBER: SdkMemberSpec = {
   type:
-    "(persona: KovoPersonaId, url: string, opts?: KovoHttpOptions) => Promise<{ readonly kind: 'solved'; " +
+    "(persona: KovoPersonaId | KovoUser, url: string, opts?: KovoHttpOptions) => Promise<{ readonly kind: 'solved'; " +
     `readonly remainingErrorCount: 0; ${RECEIPT_FIELDS} } | { readonly kind: 'unsolved'; ` +
     `readonly remainingErrorCount: number; ${RECEIPT_FIELDS} }>`,
   doc: [

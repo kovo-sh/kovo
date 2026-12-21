@@ -41,12 +41,12 @@ async function explore(t: T, script: string): Promise<Record<string, unknown>> {
 }
 
 describe('kovo.solveBaseline: 400 / 422 error-cardinality coordinate descent', () => {
-  it('fills a missing foreign key from the SAME persona own 2xx ids (never a peer)', async t => {
+  it('fills a missing foreign key from the SAME persona own 2xx ids (never a peer); a user names its persona', async t => {
     const receipt = await explore(
       t,
       `await kovo.http('bob', '/api/projects')
       await kovo.http('alice', '/api/projects')
-      const r = await kovo.solveBaseline('alice', 'POST /api/previews', { json: { title: 'hello' } })
+      const r = await kovo.solveBaseline(kovo.user('alice'), 'POST /api/previews', { json: { title: 'hello' } })
       console.log(JSON.stringify({ kind: r.kind, status: r.response.status, last: r.lastStatus,
         remaining: r.remainingErrorCount, request: r.request, slots: r.slots }))`,
     )
