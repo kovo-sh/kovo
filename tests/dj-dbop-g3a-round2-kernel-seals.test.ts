@@ -253,3 +253,85 @@ describe('G3a family 3: a fresh-create write re-run on round 1’s fresh key (TP
     )
   })
 })
+
+describe('G3b: round 1’s own created row on round 2’s grant frontier (the `priorCreateKeys` seal)', () => {
+  const ID1 = '2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d'
+  const create = (c: string, id: string): Raw =>
+    wire(OWNER, 'POST', '/api/records', 201, { id }, { title: 'plan', secret: c })
+  const patch = (id: string): Raw =>
+    wire(ACTOR, 'PATCH', `/api/records/${id}`, 200, undefined, { exported: true })
+  /** Round 1's own note as the frontier walk pulls it in (it points at the owner's project). */
+  const selfRow = (
+    o: {
+      readonly owner?: Parameters<typeof row>[2]
+      readonly secret?: string
+      readonly cells?: Cells | 'absent'
+    } = {},
+  ) =>
+    row(
+      'records',
+      ID1,
+      o.owner ?? owned(OWNER),
+      o.cells ?? { project_id: ['uuid', PROJECT_PK], secret: ['text', o.secret ?? C1] },
+    )
+  const scenario = (frontier: BracketScenario['frontier']): BracketScenario => ({
+    mode: 'write',
+    canary: C2,
+    frontier,
+    prior: [create(C1, ID1), ...roundOne(patch(ID1), ID1, PEER_PK)],
+    timeline: writeRound([create(C2, PK)]),
+  })
+
+  test('paired TP: round 1’s present, owner-held row keyed ID1 holding its own create draw C1 never disqualifies ID1', () => {
+    assertConfirmed(scenario([...FRONTIER, selfRow()]))
+  })
+
+  test('clean twin: a share row on the frontier also names ID1 (beside round 1’s own row)', () => {
+    const share = row('record_shares', 'rs-1', owned(OWNER), {
+      record_id: ['uuid', ID1],
+      role: ['text', 'viewer'],
+    })
+    const r = settle(scenario([...FRONTIER, selfRow(), share]))
+    assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write')
+  })
+
+  test('clean twin: an ancestor row names ID1 (beside round 1’s own row)', () => {
+    const [, members] = FRONTIER
+    const project = row('projects', PROJECT_PK, owned(OWNER), {
+      name: ['text', 'roadmap'],
+      pinned: ['uuid', ID1],
+    })
+    const r = settle(scenario([project, members!, selfRow()]))
+    assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write')
+  })
+
+  test('clean twin: a same-table sibling row naming ID1 carries no C1 draw', () => {
+    const sibling = row('records', 'b8d1e6f3-4a2c-4e9b-9f7d-3c5a1e8b2d64', owned(OWNER), {
+      project_id: ['uuid', PROJECT_PK],
+      parent_id: ['uuid', ID1],
+    })
+    const r = settle(scenario([...FRONTIER, selfRow(), sibling]))
+    assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write')
+  })
+
+  test('clean twin: round 1’s row holds only a weak (31-hex) or round 2’s draw, never C1', () => {
+    for (const secret of [C1.slice(0, 31), C3]) {
+      const r = settle(scenario([...FRONTIER, selfRow({ secret })]))
+      assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write', secret)
+    }
+  })
+
+  test('clean twin: round 1’s row is held by another party, unattested (U6, the live lab’s frontier), or absent', () => {
+    const owners: Parameters<typeof row>[2][] = [
+      owned(PEER),
+      owned({ persona: OWNER.persona, tenant: 'tenant-x' }),
+      { kind: 'owner_fk_unproven', reason: 'U6' },
+    ]
+    for (const owner of owners) {
+      const r = settle(scenario([...FRONTIER, selfRow({ owner })]))
+      assert.equal(rejectOf(r), 'db_row_diff_actor_prior_write', JSON.stringify(owner))
+    }
+    const absent = settle(scenario([...FRONTIER, selfRow({ cells: 'absent' })]))
+    assert.equal(rejectOf(absent), 'db_row_diff_actor_prior_write')
+  })
+})

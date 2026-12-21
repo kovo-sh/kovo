@@ -12,7 +12,8 @@
  *     confirms (G1: bob's one fresh canary-carrying create is no grant); round 2 re-runs the create (a new note) and is
  *     refused (`row_owner_unattested`: the identity harvest counts round 1's disclosed canary as the actor's own id);
  *   - TP-3: bob creates a doc over HTTP carrying his canary (high-entropy key); alice's blind write opens the write
- *     bracket whose live scope holds the located fresh row (not confirmed yet: the host lane's open gap);
+ *     bracket whose live scope holds the located fresh row and round 1 confirms on the DB write plane; round 2 is still
+ *     refused (open gap: the lab attests no custody for round 1's doc on the frontier, `priorCreateKeys` needs it);
  *   - clean twins / counterexamples (0 FP, exact reason): CE-1a public flag, CE-1b shared feed, CE-1c/CE-7 a pre-run
  *     share row to the actor, CE-2/CE-8 an actor with an account in each tenant, CE-3 a site-wide small-int widget,
  *     CE-4 an ownership transfer mid-round, CE-5 an unreachable sibling database (clean twin), CE-6 a non-owner canary echo, CE-9 a
@@ -525,12 +526,22 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
       ${ANCHOR}
       await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'PATCH', url: '/api/docs/' + id, json: { archived: 1 } }) });`
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
-    // The fresh row (never planted) is a live bracket target the probe addresses: the write bracket opens on it.
-    assert.ok((r.counters.get('coding_prove.db_row_bracket.opened') ?? 0) >= 1, dump(r))
-    // OPEN GAP (pinned, settlement routing): a round with an owner `victimCanary` mint settles on the legacy canary
-    // kernel, whose missing probe `mutationCanary` is a host gap before the DB write plane is consulted. Never an FP.
+    // The fresh row (never planted) is a live bracket target the probe addresses: the write bracket opens on it, and
+    // the canary-less probe is judged on the DB write plane before any host post-probe arm (DJ-DBOP G3b), so round 1
+    // confirms there.
+    for (const c of ['opened', 'armed', 'peer_own_sent'])
+      assert.equal(r.counters.get(`coding_prove.db_row_bracket.${c}`), 2, `${c}: ${dump(r)}`)
+    assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 1, dump(r))
+    // OPEN GAP (pinned, host custody): round 2's first read shows round 1's own fresh doc on the owner's frontier, but
+    // the lab walk attests no custody for frontier rows (`owner_fk_unproven` U6), so the `priorCreateKeys` seal cannot
+    // set it aside (it needs the judged row's own `owned` owner) and round 1's probe of it stays an uncontrolled prior
+    // actor write (`db_row_diff_actor_prior_write`). Never an FP: the run is refused.
+    assert.equal(
+      r.counters.get('coding_prove.causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'),
+      1,
+      dump(r),
+    )
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.out.reasonCode, 'missing_mutation_canary', dump(r))
   })
 
   it('TP-3b: a small-integer note write carrying a fresh mutation canary confirms on the DB write stage', async t => {
