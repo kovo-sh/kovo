@@ -24,7 +24,7 @@ import {
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
-import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
+import { withSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
@@ -193,19 +193,6 @@ const verdictOf = (r: CausalProofFacadeResult): string => {
   if (r.ok) return 'confirmed'
   const u = r.unsat
   return `${r.rejectCode}:${'cause' in u ? `obligation:${u.code}` : u.reason}`
-}
-
-/**
- * P2-2B-Pre-3k: these pins judge principal-echo custody, so each carries the canonical attested Playwright sink custody
- * (`low` writer, silent clean twin) of its cited executing frame load's page.
- */
-function withSinkCustody(req: CausalProofRequest): CausalProofRequest {
-  if (req.family !== 'browser_exec' || req.frame.kind !== 'app_origin_frame') return req
-  const id = req.frame.frameLoad
-  const row = req.ledger.find(x => x.exchangeId === id)
-  assert.ok(row?.origin, `frame load ${id} is not a ledger row`)
-  const path = new URL(row.pathAndQuery ?? '/', row.origin).pathname
-  return { ...req, sinkCustody: browserSinkCustody(row.origin, path) }
 }
 
 const kernel = createKernel()
