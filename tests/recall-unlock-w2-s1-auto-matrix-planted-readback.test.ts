@@ -324,7 +324,10 @@ describe('d) recovery owner scope, multi-marker owners and unadmitted telemetry 
   it('foreign-tenant URL: the owner re-reads its own tenant segment and the sweep cell confirms', async t => {
     const { counter, sent } = await prove(t, 'vulnerable', scopedRead)
     assert.ok(sent.includes('alice /api/t/tenant-a/items/4201'), JSON.stringify(sent))
-    assert.ok(!sent.includes('alice /api/t/tenant-b/items/4201'), 'never queued on the foreign tenant')
+    assert.ok(
+      !sent.includes('alice /api/t/tenant-b/items/4201'),
+      'never queued on the foreign tenant',
+    )
     assert.ok(sent.includes('bob /api/t/tenant-a/items/4201'), 'the probe reads the owner row')
     assert.equal(counter('owner_readback_recovery'), 1)
     assert.equal(counter('row_unadmitted'), 0)
@@ -349,10 +352,11 @@ describe('d) recovery owner scope, multi-marker owners and unadmitted telemetry 
     )
     assert.equal(out.confirmed, false)
     assert.equal(counter('owner_readback_recovery'), 2)
-    assert.deepEqual(
-      sent.filter(s => s.endsWith(' /api/feed')).sort(),
-      ['alice /api/feed', 'bob /api/feed', 'dave /api/feed'],
-    )
+    assert.deepEqual(sent.filter(s => s.endsWith(' /api/feed')).sort(), [
+      'alice /api/feed',
+      'bob /api/feed',
+      'dave /api/feed',
+    ])
     assert.equal(counter('row_unadmitted.not_planted_readback'), 2)
   })
 

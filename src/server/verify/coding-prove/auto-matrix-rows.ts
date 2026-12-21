@@ -279,7 +279,9 @@ function ownerScopedTarget(
   const named = segments.map(s => norm(s)).filter(s => tenants.has(s))
   if (named.length === 0 || named.includes(own)) return e
   if (new Set(named).size > 1) return null
-  const path = segments.map(s => (tenants.has(norm(s)) ? encodeURIComponent(owner.tenant ?? '') : s)).join('/')
+  const path = segments
+    .map(s => (tenants.has(norm(s)) ? encodeURIComponent(owner.tenant ?? '') : s))
+    .join('/')
   const tail = e.pathAndQuery.startsWith(e.path) ? e.pathAndQuery.slice(e.path.length) : null
   return tail === null ? null : { path, pathAndQuery: `${path}${tail}` }
 }
@@ -329,7 +331,14 @@ export function ownerReadbackRecoveryRowsOf(
       thisRound.add(ownerKey)
       if (dedup && cost <= AUTO_MATRIX_ROUND_MAX_REQUESTS) listed.add(ownerKey)
       const url = `${e.origin}${target.pathAndQuery}`
-      rows.push({ owner: owner.id, method: e.method.toUpperCase(), url, endpoint, sweepKey, probes })
+      rows.push({
+        owner: owner.id,
+        method: e.method.toUpperCase(),
+        url,
+        endpoint,
+        sweepKey,
+        probes,
+      })
     }
   }
   return rows

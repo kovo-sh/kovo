@@ -658,7 +658,8 @@ export async function runAutoMatrixSweep(
     }
   }
   // Recovery rows that probed no cell leave the round as anchorless as before: it still gets the planted-anchor hint.
-  if (scan.rows.length === 0 && cellsProbed === 0) notePlantedAnchors(core, state, settled, personas)
+  if (scan.rows.length === 0 && cellsProbed === 0)
+    notePlantedAnchors(core, state, settled, personas)
   const all = [...groups.values()]
   core.onCounter?.('coding_prove.auto_matrix.cells_probed', cellsProbed)
   const leakGroups = all.filter(g => g.verdict.kind !== 'not_leaked').length
