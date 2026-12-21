@@ -751,7 +751,9 @@ function selfCheckMain(argv: readonly string[], env: Env): number {
   }
   const runEnv = untracked.stdout.trim() ? { ...childEnv, KOVO_GATE_NO_MEMO: '1' } : childEnv
   // The worker's checkout always runs the strict-scope phase: the gate plan only ever skips it, never adds it.
-  const started = startPreEnqueueStaticRatchets(root, base, runEnv, run, { strictScope: () => true })
+  const started = startPreEnqueueStaticRatchets(root, base, runEnv, run, {
+    strictScope: () => true,
+  })
   const settled =
     started.kind === 'inconclusive' ? started : (started.value?.settle() ?? conclusive(null))
   const checks = started.kind === 'conclusive' ? (started.value?.checks ?? 0) : 0
