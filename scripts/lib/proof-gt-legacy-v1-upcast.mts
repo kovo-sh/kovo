@@ -6,9 +6,9 @@
  * `browserExec` with `invalid_capsule`, and it keeps doing so — this module never touches `src/**`. Recorded cassettes
  * predating the retirement are translated here, offline, into the `kernel.evaluateCausalProof` request the prove host's
  * causal producer would arm, through the ONE canonical legacy-to-causal translation the retirement pinned:
- *  - `browserExec` -> `legacyBrowserPinRequest` (`tests/helpers/browser-exec-legacy-pin.ts`);
+ *  - `browserExec` -> `legacyBrowserPinRequest` (`legacy-browser-exec-causal.ts`);
  *  - `oobCustody`  -> the key-safe MAC custody hydrated under the public replay key
- *    (`hydrateOobCustodyMacCustody`), then `oobBoundaryPinCausalRequest` (`tests/helpers/oob-boundary-causal-replay.ts`).
+ *    (`hydrateOobCustodyMacCustody`), then `oobBoundaryPinCausalRequest` (`legacy-oob-boundary-causal.ts`).
  * Fail closed: a record that is not exactly one well-formed legacy family, an unknown codec, or custody the host producer
  * would never arm (missing twin, run-foreign nonce, unattested document, missing stored write, ...) returns `null`, so
  * the caller keeps its `invalid_capsule` refusal. Nothing missing is invented: no seal, nonce, binding, peer
@@ -30,8 +30,8 @@ import {
   isKisOobCustodyCapsule,
 } from '../../src/server/verify/replay/kis-oob-custody-capsule.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
-import { legacyBrowserPinRequest } from '../../tests/helpers/browser-exec-legacy-pin.ts'
-import { oobBoundaryPinCausalRequest } from '../../tests/helpers/oob-boundary-causal-replay.ts'
+import { legacyBrowserPinRequest } from './legacy-browser-exec-causal.ts'
+import { oobBoundaryPinCausalRequest } from './legacy-oob-boundary-causal.ts'
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)

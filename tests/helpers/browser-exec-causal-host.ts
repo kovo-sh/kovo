@@ -22,31 +22,10 @@ import type { CodingProveHostOptions } from '../../src/server/verify/coding-prov
 import { bindRecordedEvidence } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { BrowserAttestationRecord } from '../../src/server/verify/coding-prove/prove-round-state.ts'
 import { createHostFactLog } from '../../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { brokerCustodyOf, testWireAuthCustody } from '../../scripts/lib/legacy-browser-exec-causal.ts'
 
-const hmac = (v: string) => `hmac-${v}` as WireBindingHmac
+export { testWireAuthCustody }
 
-/** Broker wire-auth custody of an actor: its credential identity is its session atom, bound to its persona. */
-export function testWireAuthCustody(
-  credential: string | null,
-  persona: string | null,
-): RawFactExchangeInput['wireAuthCustody'] {
-  return { kind: 'projected', custody: brokerCustodyOf(credential, persona) }
-}
-
-function brokerCustodyOf(credential: string | null, persona: string | null): HostWireAuthCustody {
-  const atoms: WireCredentialAtom[] =
-    credential === null ? [] : [{ carrier: 'cookie', name: 'sid', valueHmac: hmac(credential) }]
-  const custody: HostWireAuthCustody = {
-    wireCredentialAtoms: atoms,
-    setCookieTransitions: [],
-    livenessAblatedAtomHmac: null,
-    hostPersonaBinding:
-      persona === null || atoms.length === 0
-        ? { kind: 'unbound' }
-        : { kind: 'persona', personaHandle: persona, atomHmacs: atoms.map(a => a.valueHmac) },
-  }
-  return custody
-}
 
 type Row = Omit<RawFactExchangeInput, 'seq'>
 
