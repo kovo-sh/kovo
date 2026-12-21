@@ -18,12 +18,14 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import {
   KERNEL_MANIFEST_REL_PATH,
   KernelManifestError,
   loadKernelManifestStrict,
   readKernelManifestAtGitRef,
 } from './kernel-manifest-membership.ts'
+import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './lib/git-commit-trailers.mts'
 import { gateExits } from './lib/merge-infra-verdict.mts'
 import {
   GATE_GIT_MAX_BUFFER_BYTES,
@@ -37,8 +39,13 @@ import {
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CORPUS_DIR = 'tests/parity/corpus/'
 const ZERO_SHA_RE = /^0+$/
-/** `<Key>: <value>` authorizing trailers; the value needs >= 5 chars (a ticket, case id, or reason). */
-const AUTHORIZING_TRAILER_RE = /^[ \t]*(Parity-case|Kernel-cosmetic|Contract-change):[ \t]*(\S.{4,})$/gim
+/**
+ * Authorizing trailer keys. Values parse with the one trailer grammar (`git-commit-trailers.mts`): only trailer
+ * paragraphs of commit BODIES count, so a trailer-shaped subject or a prose mention authorizes nothing. A value
+ * needs >= 5 chars (a ticket, case id, or reason).
+ */
+const AUTHORIZING_TRAILER_KEYS = ['Parity-case', 'Kernel-cosmetic', 'Contract-change'] as const
+const MIN_TRAILER_VALUE_CHARS = 5
 
 export function isParityCorpusFile(relPath: string): boolean {
   const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '')
@@ -215,6 +222,47 @@ function loadParityCorpusIds(rootDir: string): Set<string> {
   return ids
 }
 
+/** A parity case parsed from JSON text: a record with a non-empty string `id`, else null (it covers nothing). */
+function parseParityCase(text: string): Record<string, unknown> | null {
+  const parsed: unknown = (() => {
+    try {
+      return JSON.parse(text)
+    } catch {
+      return null
+    }
+  })()
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  const id = (parsed as { id?: unknown }).id
+  return typeof id === 'string' && id.trim() ? (parsed as Record<string, unknown>) : null
+}
+
+/**
+ * A touched corpus file covers the range only when its HEAD blob is a parity case (a record with an `id`) and,
+ * for a modification, differs semantically from its base blob: a malformed file or a whitespace/format-only
+ * rewrite of an existing case adds no parity evidence. Blob reads fail closed (`GateGitReadError`).
+ */
+function coversAsParityCase(rootDir: string, baseRef: string, status: string, file: string): boolean {
+  const head = parseParityCase(gateGitRead(rootDir, ['show', `HEAD:${file}`]))
+  if (head === null) return false
+  if (status === 'A') return true
+  const base = parseParityCase(gateGitRead(rootDir, ['show', `${baseRef}:${file}`]))
+  return !isDeepStrictEqual(head, base)
+}
+
+/** Body trailer values per authorizing key across the range (subjects and prose never count). */
+function readAuthorizingTrailers(rootDir: string, range: string): Array<{ key: string; value: string }> {
+  const log = gateGitRead(rootDir, ['log', ...COMMIT_BODY_LOG_ARGS, range])
+  const out: Array<{ key: string; value: string }> = []
+  for (const key of AUTHORIZING_TRAILER_KEYS) {
+    const commits = parseCommitTrailerLog(log, key)
+    if (commits === null) throw new GateGitReadError(['log', range], 'unreadable git log (record without a commit sha)')
+    for (const c of commits) {
+      for (const value of c.values) if (value.length >= MIN_TRAILER_VALUE_CHARS) out.push({ key, value })
+    }
+  }
+  return out
+}
+
 function evaluateRange(rootDir: string, headKernel: ReadonlySet<string>, baseRef: string): KernelParityResult {
   const range = `${baseRef}..HEAD`
   const fields = gateGitRead(rootDir, ['diff', '--name-status', '-z', '--no-renames', range]).split('\0')
@@ -225,18 +273,25 @@ function evaluateRange(rootDir: string, headKernel: ReadonlySet<string>, baseRef
     for (const f of readKernelManifestAtGitRef(rootDir, baseRef) ?? []) kernel.add(f)
   }
   const kernelFilesTouched = changed.filter(c => kernel.has(c.file)).map(c => c.file).sort()
-  const corpusFilesTouched = changed.filter(c => c.status !== 'D' && isParityCorpusFile(c.file)).map(c => c.file).sort()
+  if (kernelFilesTouched.length === 0) {
+    return {
+      kernelFilesTouched, corpusFilesTouched: [], authorizingTrailers: [], unknownParityCaseIds: [],
+      required: false, ok: true, reason: null,
+    }
+  }
+  const corpusFilesTouched = changed
+    .filter(c => c.status !== 'D' && isParityCorpusFile(c.file) && coversAsParityCase(rootDir, baseRef, c.status, c.file))
+    .map(c => c.file)
+    .sort()
   const base = { kernelFilesTouched, corpusFilesTouched, authorizingTrailers: [], unknownParityCaseIds: [] }
-  if (kernelFilesTouched.length === 0) return { ...base, required: false, ok: true, reason: null }
   if (corpusFilesTouched.length > 0) return { ...base, required: true, ok: true, reason: null }
 
-  const messages = gateGitRead(rootDir, ['log', '--format=%B', range])
-  const trailers = [...messages.matchAll(AUTHORIZING_TRAILER_RE)].map(m => ({ key: m[1]!, value: m[2]!.trim() }))
-  const parityIds = trailers.filter(t => t.key.toLowerCase() === 'parity-case').map(t => t.value.split(/\s+/)[0]!)
+  const trailers = readAuthorizingTrailers(rootDir, range)
+  const parityIds = trailers.filter(t => t.key === 'Parity-case').map(t => t.value.split(/\s+/)[0]!)
   const knownIds = parityIds.length > 0 ? loadParityCorpusIds(rootDir) : new Set<string>()
   const unknownParityCaseIds = parityIds.filter(id => !knownIds.has(id))
   const authorizingTrailers = trailers
-    .filter(t => t.key.toLowerCase() !== 'parity-case' || knownIds.has(t.value.split(/\s+/)[0]!))
+    .filter(t => t.key !== 'Parity-case' || knownIds.has(t.value.split(/\s+/)[0]!))
     .map(t => `${t.key}: ${t.value}`)
   const ok = authorizingTrailers.length > 0
   const unknownNote = unknownParityCaseIds.length > 0
