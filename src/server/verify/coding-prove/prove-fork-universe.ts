@@ -22,10 +22,10 @@
  * inside a fork is a catchable `sandbox_api_misuse`; a chain whose hops straddle universes refuses before the kernel.
  */
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
-import type { LabForkUniverse } from '../../runtime/lab/lab-fork-router.ts'
 import { ChainAblationNotSent } from './prove-chain-ablation.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { PreparedExchange, SentExchange } from './prove-host-dispatch.ts'
+import type { ProveForkUniverse } from './prove-host-ports.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -127,7 +127,7 @@ export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: 
 }
 
 type ForkCheckout =
-  | { readonly kind: 'forked'; readonly fork: LabForkUniverse }
+  | { readonly kind: 'forked'; readonly fork: ProveForkUniverse }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /** Check out one fresh fork of `S_0` (a failed launch is `unavailable` with its message, never a bare throw). */
@@ -148,7 +148,7 @@ async function checkoutFork(
   }
 }
 
-const dialOf = (role: ForkScopeRole, fork: LabForkUniverse): HopDial => ({
+const dialOf = (role: ForkScopeRole, fork: ProveForkUniverse): HopDial => ({
   kind: 'fork',
   role,
   fork: { forkId: fork.forkId, loopbackOrigin: fork.origin },
