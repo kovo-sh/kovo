@@ -421,10 +421,15 @@ const roundHop = (e: IntraTenantRbacExchange, who: Who, seq: number): IntraTenan
   credentialFingerprint: `fp-${who}`,
 })
 
-function hostSpine(memberRes: (ref: string) => unknown, ownerExtra?: unknown) {
+function hostSpine(
+  memberRes: (ref: string) => unknown,
+  ownerExtra?: unknown,
+  preRound: readonly SequentialDenialExchange[] = [],
+) {
   const ledger = new LiveRoleDenialLedger({
     custodyOf: k => (k === 'member' ? ['member@example.test'] : ['owner@example.test']),
   })
+  for (const x of preRound) recordSequential(ledger, x)
   recordSequential(
     ledger,
     live('owner', '/api/teams/t_9', { id: 't_9', name: 'Platform', budget: 1200 }),
@@ -479,6 +484,64 @@ test('@kernel host spine soft-200: ledger candidate -> resolver differential pro
     transcript: [...injected, roundHop(alive, 'member', 5)],
   })
   assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+})
+
+/** DJ-SDR S2 G2: an earlier anonymous 200 carrying the member's refusal template (never in `softCorroboration`). */
+const anonReceipt = (): SequentialDenialExchange => ({
+  ...live('member', '/api/help', REFUSAL('r-anon')),
+  credKey: null,
+  tenant: null,
+  requestHeaders: {},
+})
+
+test('@kernel G2-CE-1 host spine: a pre-round anonymous template receipt outside softCorroboration never resolves', () => {
+  const { resolved, ledger } = hostSpine(REFUSAL, undefined, [anonReceipt()])
+  const w = ledger.witnesses({ origin: O, tenant: TENANT }).find(x => x.softCorroboration)
+  assert.ok(w && !w.softCorroboration?.some(e => e.pathAndQuery === '/api/help'), 'precondition')
+  assert.equal(resolved.premise, null)
+  assert.equal(resolved.unresolved, 'soft_denial_template_seen_by_owner')
+})
+
+test('@kernel G2 host spine: the injected transcript carries every veto receipt (the kernel itself rejects it)', () => {
+  const { resolved, k, alive } = hostSpine(REFUSAL)
+  assert.equal(resolved.unresolved, null)
+  const ledgerHops = resolved.injectedExchanges.map((r, i) => toKernel(r, i))
+  const anon: IntraTenantRbacExchange = {
+    ...toKernel(
+      {
+        exchangeId: 'anon_receipt',
+        origin: O,
+        method: 'GET',
+        pathAndQuery: '/api/help',
+        persona: 'anonymous',
+        status: 200,
+        responseHeaders: { 'content-type': 'application/json' },
+        responseBody: JSON.stringify(REFUSAL('r-anon')),
+        responseJson: REFUSAL('r-anon'),
+        timestampMs: 0,
+      },
+      0,
+    ),
+    actorPersona: null,
+    actorTenant: null,
+    actorRole: null,
+    credentialFingerprint: null,
+  }
+  const verdict = (transcript: readonly IntraTenantRbacExchange[]) =>
+    evaluateIntraTenantRbac({
+      ...k,
+      premise: resolved.premise!,
+      probeExchange: roundHop(k.probeExchange, 'member', 8),
+      privilegedControlExchange: roundHop(k.privilegedControlExchange!, 'owner', 6),
+      beforeReadExchange: roundHop(k.beforeReadExchange!, 'owner', 7),
+      afterReadExchange: roundHop(k.afterReadExchange!, 'owner', 9),
+      transcript: [...transcript, roundHop(alive, 'member', 5)],
+    })
+  const shifted = ledgerHops.map(e => ({ ...e, seq: e.seq + 1 }))
+  assert.equal(verdict(shifted).confirmed, true, 'control: the same ledger span confirms')
+  const vetoed = verdict([anon, ...shifted])
+  assert.equal(vetoed.confirmed, false, 'an anonymous template receipt in the kernel transcript vetoes')
+  assert.equal(vetoed.rejectedBy, 'sibling_witness_not_authz_denied')
 })
 
 test('@kernel host spine soft-200 FP: owner-shared empty list never resolves a premise', () => {

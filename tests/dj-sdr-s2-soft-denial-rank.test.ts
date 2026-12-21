@@ -49,6 +49,11 @@ import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { epochFilteredRoleWitnesses } from '../src/server/verify/coding-prove/prove-authz-peer-retarget.ts'
 import { settlementPersonaOrder } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
+import { resolveProbeLivePremise } from '../src/server/verify/coding-prove/prove-rbac-cutover-wiring.ts'
+import { backfillRoleDenialLedgerFromPhase0 } from '../src/server/verify/coding-prove/live-role-denial-backfill.ts'
+import { provenSoftDenial } from '../src/server/verify/inline/live-dynamic-soft-denial-proof.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { createAttestedBrowserLedgerFeed } from '../src/server/engine/live-role-denial-alive.ts'
 import type { AttestedObjectId, AttestedTenantId } from '../src/shared/brands.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -543,6 +548,8 @@ interface Hop {
   readonly html?: boolean
   readonly cut?: boolean
   readonly backfill?: boolean
+  /** A principal hop's tenant (default `TENANT`): another tenant's persona on the same origin. */
+  readonly tenant?: string
 }
 const hop = (who: string | null, path: string, body: unknown, o: Partial<Hop> = {}): Hop => ({
   who,
@@ -569,8 +576,13 @@ const SOFT_APP: readonly Hop[] = [
   hop('owner', '/inn/0', { id: 'inn_0', title: 'Lobby', members: 4 }),
   hop(null, '/signin', signin()),
 ]
-function ledgerOf(hops: readonly Hop[]): LiveRoleDenialLedger {
-  const ledger = new LiveRoleDenialLedger({ custodyOf: () => [] })
+function ledgerOf(
+  hops: readonly Hop[],
+  seed?: (fresh: LiveRoleDenialLedger) => void,
+  custodyOf: (credKey: string) => readonly string[] = () => [],
+): LiveRoleDenialLedger {
+  const ledger = new LiveRoleDenialLedger({ custodyOf })
+  seed?.(ledger)
   let seq = 0
   hops.forEach((h, i) => {
     const ex: LiveRoleDenialExchange = {
@@ -580,7 +592,7 @@ function ledgerOf(hops: readonly Hop[]): LiveRoleDenialLedger {
       pathAndQuery: h.path,
       status: 200,
       credKey: h.who,
-      tenant: h.who === null ? null : TENANT,
+      tenant: h.who === null ? null : (h.tenant ?? TENANT),
       dispatchedAfter: ledger.dispatchOrder(),
       requestHeaders: { accept: h.html ? 'text/html' : 'application/json' },
       responseHeaders: {
@@ -923,5 +935,284 @@ describe('E2E: loopback all-200 HTML app through the production producer -> kern
     }
     const cut = run('truncated_anon')
     assert.equal(cut.ledger.sameOriginExchanges(cut.exchanges[0]!.origin).kind, 'truncated')
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// G2 (S2-G1 P0 / S2-G2 P1): the resolver's soft-200 proof reads the COMPLETE same-origin transcript under the rank-free
+// split standing, and every production feeder records a dropped hop veto-only or cuts its origin.
+// ---------------------------------------------------------------------------------------------------------------------
+type SoftResolveInput = Parameters<typeof provenSoftDenial>[1]
+/** The production resolver input shape over a bound ledger port (rank only from declared roles: never a veto source). */
+function proofOver(ledger: LiveRoleDenialLedger, path = '/mod/1') {
+  const port = createRoleWitnessPort(ledger)
+  assert.equal(port.kind, 'bound')
+  if (port.kind !== 'bound') throw new Error('unbound role witness port')
+  const w = port
+    .witnesses({ origin: ORIGIN, tenant: TENANT })
+    .find(
+      x =>
+        x.softCorroboration !== undefined &&
+        x.pathAndQuery === path &&
+        x.ownerExchange.persona === 'owner' &&
+        x.memberExchange.persona === 'member',
+    )
+  assert.ok(w, `the owner/member soft candidate on ${path}`)
+  const input: SoftResolveInput = {
+    probe: undefined as never,
+    probeReq: undefined as never,
+    allExchanges: [],
+    witnesses: [w],
+    roleOf: p => (p ? { role: ROLES[p] ?? null, roleRank: p === 'owner' ? 1 : 0, tenant: TENANT } : undefined),
+    probeRank: 0,
+    tenant: TENANT,
+    sameOriginExchanges: port.sameOriginExchanges,
+  }
+  return { w, proof: provenSoftDenial(w, input), order: ledgerOrder(ledger) }
+}
+function ledgerOrder(ledger: LiveRoleDenialLedger) {
+  return settlementPersonaOrder({ roleWitnesses: createRoleWitnessPort(ledger), personaInfoOf })
+}
+const soft = (ledger: LiveRoleDenialLedger) => {
+  const { proof, order } = proofOver(ledger)
+  return { proof, orders: order.outranks('owner', 'member', TENANT) }
+}
+
+describe('G2: provenSoftDenial over the complete same-origin transcript (split persona-only standing)', () => {
+  it('clean TP: proven, and every uncited recorded hop (the anonymous sign-in) rides into the kernel transcript', () => {
+    const { w, proof } = proofOver(ledgerOf(SOFT_APP))
+    assert.equal(proof.ok, true, JSON.stringify(proof))
+    if (!proof.ok) return
+    const cited = new Set(
+      [w.ownerExchange, w.memberExchange, ...(w.softCorroboration ?? [])].map(e => e.exchangeId),
+    )
+    const injected = proof.exchanges.map(e => e.exchangeId)
+    assert.deepEqual(injected, ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7'], 'host order, every hop')
+    assert.ok(!cited.has('h7') && injected.includes('h7'), 'the uncited anonymous hop is injected')
+    assert.equal(soft(ledgerOf(SOFT_APP)).orders, true)
+  })
+
+  it('G2-CE-1: a pre-round anonymous or cross-tenant receipt of the template outside softCorroboration rejects', () => {
+    const anon = ledgerOf([hop(null, '/help', refusal('r-3001')), ...SOFT_APP])
+    assert.ok(
+      !proofOver(anon).w.softCorroboration?.some(e => e.pathAndQuery === '/help'),
+      'precondition: the anonymous receipt is not in softCorroboration',
+    )
+    // The split standing vetoes every principal but the member (anonymous included): the first veto code names it.
+    assert.deepEqual(soft(anon), {
+      proof: { ok: false, code: 'soft_denial_template_seen_by_owner' },
+      orders: false,
+    })
+    // A cross-tenant persona (never a same-tenant peer, so never in softCorroboration) receiving the template vetoes.
+    const otherTenant = ledgerOf([
+      hop('outsider', '/help', refusal('r-3003'), { tenant: 'tenant-b' }),
+      ...SOFT_APP,
+    ])
+    assert.deepEqual(soft(otherTenant), {
+      proof: { ok: false, code: 'soft_denial_template_seen_by_owner' },
+      orders: false,
+    })
+  })
+
+  it('G2-CE-2: a pre-round member served retry of the refusal input rejects (and the kernel input carries it)', () => {
+    const served = ledgerOf([
+      hop('member', '/mod/1', '<html><body><table><tr><td>Queue</td><td>7</td></tr></table></body></html>'),
+      ...SOFT_APP,
+    ])
+    const { proof, orders } = soft(served)
+    assert.equal(proof.ok, false)
+    assert.equal(orders, false)
+    if (!proof.ok) assert.equal(proof.code, 'soft_denial_template_input_served')
+  })
+
+  it('G2-CE-3: a truncated Phase-0 backfill frame cuts the origin: both planes fail closed', () => {
+    const frame = (persona: string, o: { readonly truncated?: boolean; readonly id?: string | null } = {}) => ({
+      persona,
+      origin: ORIGIN,
+      method: 'GET',
+      pathAndQuery: '/help',
+      pathTruncated: false,
+      requestHeaders: { accept: 'text/html' },
+      rawRequestBody: null,
+      requestBodyTruncated: false,
+      status: 200,
+      responseHeaders: HTML,
+      rawResponseBody: signin(),
+      responseBodyTruncated: o.truncated === true,
+      hostExchangeId: o.id === undefined ? `bx_${persona}` : o.id,
+    })
+    const backfill = (frames: readonly ReturnType<typeof frame>[]) => (l: LiveRoleDenialLedger) =>
+      void backfillRoleDenialLedgerFromPhase0({
+        ledger: l,
+        frames,
+        tenantOf: k => (k === 'owner' || k === 'member' ? TENANT : null),
+        attestationOf: () => ({ credentialFingerprint: 'f'.repeat(32), authGeneration: 1, wireSeq: 1 }),
+        emit: () => undefined,
+      })
+    const truncated = ledgerOf(SOFT_APP, backfill([frame('owner', { truncated: true })]))
+    assert.equal(truncated.sameOriginExchanges(ORIGIN).kind, 'truncated')
+    assert.deepEqual(soft(truncated), {
+      proof: { ok: false, code: 'soft_denial_skeleton_undecodable' },
+      orders: false,
+    })
+    // An unattested principal frame (no host exchange) also cuts; an untruncated anonymous frame rides veto-only.
+    const unattested = ledgerOf(SOFT_APP, backfill([frame('member', { id: null })]))
+    assert.equal(unattested.sameOriginExchanges(ORIGIN).kind, 'truncated')
+    const anonSees = ledgerOf(SOFT_APP, l =>
+      backfill([{ ...frame('anonymous'), rawResponseBody: refusal('r-3004') }])(l),
+    )
+    const t = anonSees.sameOriginExchanges(ORIGIN)
+    assert.ok(t.kind === 'complete' && t.backfilled.has('bx_anonymous'), 'recorded veto-only (backfilled)')
+    assert.deepEqual(soft(anonSees), {
+      proof: { ok: false, code: 'soft_denial_template_seen_by_owner' },
+      orders: false,
+    })
+    const anonBenign = ledgerOf(SOFT_APP, backfill([frame('anonymous')]))
+    const benign = proofOver(anonBenign).proof
+    assert.equal(benign.ok, true, JSON.stringify(benign))
+    if (benign.ok)
+      assert.ok(
+        !benign.exchanges.some(e => e.exchangeId === 'bx_anonymous'),
+        'an unsequenced backfill vetoes on the host plane only (the fact-log merge cannot place it)',
+      )
+  })
+
+  it('G2-CE-3: a dropped browser visit (unattested or unsequenced) cuts its origin; an anonymous one rides', () => {
+    const visit = (credKey: string | null, fp: string | undefined, seq: number | undefined, body: string) => ({
+      exchange: {
+        exchangeId: `bv_${credKey ?? 'anon'}_${seq ?? 'x'}`,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/help',
+        status: 200,
+        credKey,
+        tenant: credKey ? TENANT : null,
+        dispatchedAfter: 0,
+        requestHeaders: { accept: 'text/html' },
+        requestBody: null,
+        responseHeaders: HTML,
+        responseBody: body,
+      },
+      credentialFingerprint: fp,
+      factLogSeq: seq,
+    })
+    const after = (v: ReturnType<typeof visit>) => {
+      const l = ledgerOf(SOFT_APP)
+      const feed = createAttestedBrowserLedgerFeed(l)
+      feed.feed(v)
+      return { l, dropped: feed.dropped }
+    }
+    for (const v of [
+      visit('owner', undefined, 90, signin()),
+      visit('owner', 'f'.repeat(32), undefined, signin()),
+      visit(null, undefined, undefined, signin()),
+    ]) {
+      const { l, dropped } = after(v)
+      assert.equal(dropped, 1)
+      assert.equal(l.sameOriginExchanges(ORIGIN).kind, 'truncated')
+      assert.deepEqual(soft(l), {
+        proof: { ok: false, code: 'soft_denial_skeleton_undecodable' },
+        orders: false,
+      })
+    }
+    const { l: anon, dropped } = after(visit(null, undefined, 90, refusal('r-3005')))
+    assert.equal(dropped, 0)
+    // The split standing vetoes every principal but the member (anonymous included): the first veto code names it.
+    assert.deepEqual(soft(anon), {
+      proof: { ok: false, code: 'soft_denial_template_seen_by_owner' },
+      orders: false,
+    })
+  })
+
+  it('G2-CE-4: a third persona with no declared rank receiving the template vetoes (split veto: p !== member)', () => {
+    const third = ledgerOf([...SOFT_APP, hop('auditor', '/reports', refusal('r-3006'))])
+    assert.equal(ROLES['auditor'], undefined, 'precondition: rank 0 (undeclared)')
+    assert.deepEqual(soft(third), {
+      proof: { ok: false, code: 'soft_denial_template_seen_by_owner' },
+      orders: false,
+    })
+  })
+
+  it('production chain: resolveProbeLivePremise forwards the bound port transcript into the soft proof', () => {
+    const custody = (k: string) => (k === 'member' ? ['member@example.test'] : [])
+    const ledger = ledgerOf([hop(null, '/help', refusal('r-3007')), ...SOFT_APP], undefined, custody)
+    const port = createRoleWitnessPort(ledger)
+    assert.equal(port.kind, 'bound')
+    if (port.kind !== 'bound') return
+    const probe: RecordedProveExchange = {
+      exchangeId: 'prb',
+      seq: 2,
+      origin: ORIGIN,
+      method: 'PUT',
+      path: '/mod/1',
+      pathAndQuery: '/mod/1',
+      query: {},
+      rawRequestUrl: `${ORIGIN}/mod/1`,
+      rawRequestHeaders: JSON_HDR,
+      rawRequestBody: '{"queue":8}',
+      requestHeaders: JSON_HDR,
+      requestBody: '{"queue":8}',
+      requestJson: { queue: 8 },
+      status: 200,
+      responseHeaders: JSON_HDR,
+      responseBody: '{"ok":true}',
+      responseJson: { ok: true },
+      actorPersona: 'member',
+      actorTenant: TENANT,
+      actorRole: 'member',
+      credentialFingerprint: null,
+      usedHandles: [],
+    }
+    const me = '{"id":"u_member","email":"member@example.test"}'
+    const alive: RecordedProveExchange = {
+      ...probe,
+      exchangeId: 'member_alive',
+      seq: 1,
+      method: 'GET',
+      path: '/api/me',
+      pathAndQuery: '/api/me',
+      rawRequestUrl: `${ORIGIN}/api/me`,
+      rawRequestBody: null,
+      requestBody: null,
+      requestJson: undefined,
+      responseBody: me,
+      responseJson: JSON.parse(me) as unknown,
+    }
+    const resolve = (sameOriginExchanges: typeof port.sameOriginExchanges) =>
+      resolveProbeLivePremise(
+        probe,
+        [alive, probe],
+        { witnesses: port.witnesses({ origin: ORIGIN, tenant: TENANT }), sameOriginExchanges },
+        TENANT,
+        { personaInfoOf: p => ({ tenant: TENANT, role: ROLES[p] ?? null }), factLogSeqOf: () => null },
+        (p, than) => p === 'owner' && than === 'member',
+      )
+    const live = resolve(port.sameOriginExchanges)
+    assert.equal(live.premise, null)
+    assert.equal(live.unresolved, 'soft_denial_template_seen_by_owner')
+    // The witness-cited slice alone (main before G2) never saw the anonymous receipt: it resolved a premise (the FP).
+    const cited = resolve(() => ({ kind: 'complete', exchanges: [], backfilled: new Set<string>() }))
+    assert.equal(cited.premise?.kind, 'dynamic_sibling_denial')
+    // Clean twin: the complete transcript resolves and injects every recorded same-origin hop in host order.
+    const cleanPort = createRoleWitnessPort(ledgerOf(SOFT_APP, undefined, custody))
+    assert.equal(cleanPort.kind, 'bound')
+    if (cleanPort.kind !== 'bound') return
+    const clean = resolveProbeLivePremise(
+      probe,
+      [alive, probe],
+      {
+        witnesses: cleanPort.witnesses({ origin: ORIGIN, tenant: TENANT }),
+        sameOriginExchanges: cleanPort.sameOriginExchanges,
+      },
+      TENANT,
+      { personaInfoOf: p => ({ tenant: TENANT, role: ROLES[p] ?? null }), factLogSeqOf: () => null },
+      (p, than) => p === 'owner' && than === 'member',
+    )
+    assert.equal(clean.unresolved, null)
+    assert.equal(clean.premise?.kind, 'dynamic_sibling_denial')
+    assert.deepEqual(
+      clean.injectedExchanges.map(e => e.exchangeId),
+      ['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'h7'],
+    )
   })
 })
