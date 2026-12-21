@@ -30,7 +30,7 @@ import { observedBodyText, requestBodyObservation } from './body-presence.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 import { prgLocation } from './object-binding-containment.ts'
-import { resolveScopedAddress } from './object-binding-scope.ts'
+import { ownerAwareCollision, resolveScopedAddress, responseShowsKey } from './object-binding-scope.ts'
 import type { ScopedAddress } from './object-binding-scope.ts'
 import {
   isSuccess,
@@ -42,8 +42,18 @@ import {
 } from './object-binding-types.ts'
 import type { BindingExchange, BindingView } from './object-binding-types.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
-import { URL_ATTRS, requestNamesHandle } from './object-binding-controls.ts'
-import { addressSlotsOf, queryPkWitnesses, selectorKey } from './object-binding-selector-custody.ts'
+import { URL_ATTRS, requestNamesHandle, responseNamesHandle } from './object-binding-controls.ts'
+import {
+  addressSlotsOf,
+  pathMemberSlot,
+  queryPkWitnesses,
+  querySwapLeg,
+  selectionOf,
+  selectorKey,
+} from './object-binding-selector-custody.ts'
+import type { MintedIntLegCtx } from './object-binding-minted-int-legs.ts'
+import { requestPathSegments } from './object-address.ts'
+import { foldStatus } from './typed-outcome.ts'
 import {
   pathSwap,
   pkFact,
@@ -86,6 +96,7 @@ import type {
   PrgClaim,
   PrgCreated,
   PrgObjectLeg,
+  PrgPage,
   PrgRefusal,
   PrgSealedCase,
 } from './object-binding-prg-arms.ts'
@@ -254,8 +265,8 @@ function querySelectorArm(
 /**
  * The read arms over a PRG-created node, in order (any doubt refuses): `path_swap` ({@link pathSwap}: a peer only
  * verbatim, and every swap but an attested `tenant_ref` beside no foreign sighting, its boundary denials exempt),
- * `alias_route`, the query selector (`query_selector`), then, cross-tenant only, the listing arms (`query_token`,
- * `tenant_selector`). A peer's denial witnesses are exempt from the foreign-sighting veto.
+ * `alias_route`, the query selector (`query_selector`), then, cross-tenant only, the PRG query swap
+ * ({@link prgQuerySwapArm}, also `query_selector`) and the listing arms (`query_token`, `tenant_selector`). A peer's denial witnesses are exempt from the foreign-sighting veto.
  */
 function readArm(
   c: PrgLegCase,
@@ -277,8 +288,56 @@ function readArm(
   if (aliasRoute(c, o, segs)) return unseen('alias_route', exempt)
   const selected = querySelectorArm(c, o, exempt)
   if (selected !== null) return bound('query_selector', selected)
+  if (cross && prgQuerySwapArm(c, o)) return bound('query_selector', o.at)
   const listing = cross ? listingArm(c, o, segs) : null
   return listing === null ? unaddressed(sw) : bound(listing, o.at)
+}
+
+/**
+ * The PRG show page's canonical read of `node` (the `deniedReadPair` direct slot): exactly the page's escape-free path
+ * segments (`o.page.segments`, the owner's `Location` / readback page), the node at the page index, no query, form or
+ * body slot. A refused sub-resource of the object (`.../K/delete/`, `.../K/settings/`) is no denied read of it.
+ */
+function prgPageMemberSlot(page: PrgPage, node: AttestedObjectId): MintedIntLegCtx['directSlot'] {
+  return request => {
+    const segs = request.target.split('?', 1)[0]!.includes('%')
+      ? null
+      : requestPathSegments(request.target)
+    return segs !== null && sameSegments(segs, page.segments)
+      ? pathMemberSlot(request, node, page.index)
+      : null
+  }
+}
+
+/**
+ * W5-3 PRG query swap arm (cross-tenant only): the probe selects the PRG-created node in ONE query slot (`selectionOf`:
+ * `?copy_memo=K` whole, `?q=id K` token) and {@link querySwapLeg} holds over the PRG mint with the node's show page
+ * ({@link prgPageMemberSlot}) as the canonical read: the prober's exact-slot swap control answered a clean refusal or
+ * a key- and canary-free page, AND the prober was cleanly refused the owner-served show page itself. The prober's tenant
+ * was never served the integer (`ownerAwareCollision`) and no named non-owner sighted the node, the prober's clean
+ * post-mint show-page refusals (key- and canary-free) exempt: they are the denial the proof rests on, never a sighting.
+ */
+function prgQuerySwapArm(c: PrgLegCase, o: PrgCreated): boolean {
+  const sel = selectionOf(c.probe.request, c.node)
+  if ('kind' in sel) return false
+  const member = prgPageMemberSlot(o.page, c.node)
+  const pageDenial = (x: BindingExchange): boolean => {
+    const k = foldStatus(statusOf(c.view, x))
+    return (
+      x.principal === c.probe.principal &&
+      isRead(x) &&
+      surelyBefore(c.view, o.mint, x) &&
+      (k.kind === 'forbidden' || (k.kind === 'not_found' && !k.gone)) &&
+      member(x.request) !== null &&
+      responseCarries(c.view, x, c.canary) === 'absent' &&
+      responseShowsKey(c.view, x, c.node) === 'absent' &&
+      !responseNamesHandle(c.view, x, o.id, c.responseHeaderValues(x))
+    )
+  }
+  if (foreignSighted(c, o.id, new Set(c.ledger.filter(pageDenial)))) return false
+  const { view, ledger, probe, owner, node, canary } = c
+  if (ownerAwareCollision(owner, o.mint.tenant, view, ledger, probe, node) !== null) return false
+  return querySwapLeg({ view, ledger, probe, owner, node, canary }, sel, o.mint, member)
 }
 
 /** Splits a query value into its tokens at whitespace and `, ; : |` runs. */

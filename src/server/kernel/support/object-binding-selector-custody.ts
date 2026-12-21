@@ -164,7 +164,8 @@ export function keyedSelectorSlot(
 const embeds = (text: string, key: string): boolean =>
   isDecimalIntKey(key) ? carriesToken(text, key) : text.includes(key)
 
-interface Selection {
+/** Leg 1's proven selection: the ONE slot carrying the key, its spelling, and whether identity needs a proof. */
+export interface Selection {
   readonly slot: AddressSlot
   readonly role: SlotRole
   readonly spelling: SelectorSpelling
@@ -172,7 +173,7 @@ interface Selection {
 }
 
 /** Leg 1 (see the module header): the ONE slot of `request` selecting `key`, or the typed rejection. */
-function selectionOf(request: AddressRequest, key: AttestedObjectId): Selection | BindingRejection {
+export function selectionOf(request: AddressRequest, key: AttestedObjectId): Selection | BindingRejection {
   const surface = extractRequestAddressSurface(request)
   if (surface.kind === 'undecidable')
     return rejected('probe_target_object_mismatch', `address plane ${surface.gap}`)
@@ -539,24 +540,45 @@ function swappedInt(p: AddressSlot, x: AddressSlot, key: string): string | null 
 }
 
 /**
- * KFIX-C: the query-slot identity proof of a `whole` (`?copy_task=K`) or `token` (`?q=id K`) selector on a read probe;
- * ALL must hold (the caller already ran the clean `ownerAwareCollision`):
- *   1. `owner_wire_mint` provenance (`anchor` is the owner's mint);
+ * KFIX-C: the query-slot identity proof of a `whole` (`?copy_task=K`) or `token` (`?q=id K`) selector on a read probe:
+ * `owner_wire_mint` provenance (`anchor` is the owner's mint) and {@link querySwapLeg} over the mint collection's member
+ * address ({@link mintMemberSlot}). The caller already ran the clean `ownerAwareCollision`; the third-tenant
+ * differential (`queryPkWitnesses`) already bound before this proof runs.
+ */
+function querySwapProof(c: SelectorCustodyInput, sel: Selection, anchor: BindingExchange): boolean {
+  if (c.provenance.kind !== 'owner_wire_mint') return false
+  return querySwapLeg(c, sel, anchor, mintMemberSlot(anchor, c.node))
+}
+
+/** The sealed claim {@link querySwapLeg} reads: one probe selecting the owner's key `node`, the canary it must hide. */
+export type QuerySwapClaim = Pick<
+  SelectorCustodyInput,
+  'view' | 'ledger' | 'probe' | 'owner' | 'node' | 'canary'
+>
+
+/**
+ * KFIX-C / W5-3: the exact-slot swap conjoined with positive non-entitlement for a query selector `sel` of the owner key
+ * minted at `anchor` (the owner's mint); ALL must hold:
+ *   1. `sel` is a query slot of a replay-safe read probe;
  *   2. an exact-slot negative control `x`: the prober's request on the probe's origin and method, raw path and body
  *      byte-identical, every decoded slot equal but the selector slot, whose value swaps ONLY the key's token for a
  *      never-issued integer (no response shows it) or the prober's own mint; recorded after the mint in a quiet window
  *      (every origin mutation surely before, or surely after, both `x` and the probe), on the probe's credential plane
  *      (`creditPlane`), and answered a clean 4xx refusal or a complete 2xx showing neither the canary nor the key;
  *   3. positive non-entitlement: the prober was refused the owner-served canonical read of the key (`deniedReadPair`
- *      over {@link mintMemberSlot} only: a refused edit / settings surface of the object never denies reading it);
- *      the third-tenant differential (`queryPkWitnesses`) already bound before this proof runs.
+ *      over the caller's `directSlot` only, the object's own canonical read address: a refused edit / settings surface
+ *      of the object never denies reading it).
  * Leg 2 alone never binds: a shared directory or an ignored parameter answers every tenant alike.
  */
-function querySwapProof(c: SelectorCustodyInput, sel: Selection, anchor: BindingExchange): boolean {
+export function querySwapLeg(
+  c: QuerySwapClaim,
+  sel: Selection,
+  anchor: BindingExchange,
+  directSlot: MintedIntLegCtx['directSlot'],
+): boolean {
   const { view, ledger, probe, node, canary } = c
   const method = probe.request.method
-  if (c.provenance.kind !== 'owner_wire_mint' || sel.slot.carrier.plane !== 'query') return false
-  if (!isReplaySafeReadMethod(method)) return false
+  if (sel.slot.carrier.plane !== 'query' || !isReplaySafeReadMethod(method)) return false
   const carrier = carrierKey(sel.slot)
   const planes = (f: RowFact) => addressSlotsOf(f.x.request)
   const swapOf = (x: BindingExchange): string | null => {
@@ -602,7 +624,7 @@ function querySwapProof(c: SelectorCustodyInput, sel: Selection, anchor: Binding
     view,
     ledger,
     q: { probe, anchor, owner: c.owner, key: node },
-    directSlot: mintMemberSlot(anchor, node),
+    directSlot,
     sameOpControl,
   }
   return deniedReadPair(ctx, anchor) === null
@@ -625,11 +647,23 @@ function mintMemberSlot(
     if (collection === null || collection.length === 0 || segs === null) return null
     if (segs.length !== collection.length + 1 || collection.some((g, i) => g !== segs[i]))
       return null
-    if (addressSlotsOf(request)?.every(s => s.carrier.plane === 'path') !== true) return null
-    const at = resolveScopedAddress(request, node, [])
-    if (at.kind !== 'scoped' || at.shape !== 'direct' || at.target.plane !== 'path') return null
-    return at.target.depth === collection.length ? { pathDepth: at.target.depth } : null
+    return pathMemberSlot(request, node, collection.length)
   }
+}
+
+/**
+ * `request` addresses `node` directly as its path segment at `depth` and carries no query, form or body slot (a
+ * canonical member read), else `null`. The caller pins every other path segment.
+ */
+export function pathMemberSlot(
+  request: AddressRequest,
+  node: AttestedObjectId,
+  depth: number,
+): { readonly pathDepth: number } | null {
+  if (addressSlotsOf(request)?.every(s => s.carrier.plane === 'path') !== true) return null
+  const at = resolveScopedAddress(request, node, [])
+  if (at.kind !== 'scoped' || at.shape !== 'direct' || at.target.plane !== 'path') return null
+  return at.target.depth === depth ? { pathDepth: depth } : null
 }
 
 /** The probe's proven selection of the owner object `c.node` (see the module header). */
