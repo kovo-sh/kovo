@@ -9,7 +9,11 @@ import { parseArgs } from 'node:util'
 import { isRecallLane0, isRecallRoom } from './coord-backlog.mts'
 import { resolveFleetPaths } from './fleet-snapshot.mts'
 import { readBacklog, writeFileAtomic } from './lib/coord-backlog.mts'
-import { probeFleetNodes, saturatorTargets } from './lib/coord-backlog-drainer-capacity.mts'
+import {
+  liveInflight,
+  probeFleetNodes,
+  saturatorTargets,
+} from './lib/coord-backlog-drainer-capacity.mts'
 import type { ProbedNode } from './lib/coord-backlog-drainer-capacity.mts'
 import {
   checkWave,
@@ -574,7 +578,11 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       const passFleet =
         index === 0 ? fleet : readDrainerFleet(env, [...childWaves(), ...dryRunReserved], REPO_DIR)
       if (lane === 'backfill') {
-        const clusterHeadroom = clusterHeadroomRatio(await probe(), passFleet.pool.leases, now)
+        // Waves the earlier lanes started this tick are not leased yet: fold them in as planWave does.
+        const nodes = await probe()
+        const reserved = passFleet.unleased.map(job => job.demand)
+        const inflight = liveInflight({ nodes, snapshot: passFleet.pool, reserved, now })
+        const clusterHeadroom = clusterHeadroomRatio(nodes, inflight)
         const depth = mergeQueueDepth(trainQueue)
         const gate = spareCapacityGate({
           mergeQueueDepth: depth,
