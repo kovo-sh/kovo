@@ -47,7 +47,8 @@ const seed = JSON.parse(readFileSync(join(HERE, 'seed.json'), 'utf8'))
 const seeded = Object.keys(seed).filter(k => k !== 'tokens')
 // PROBE_SERVICES (comma list) narrows the run to the services behind the Kovo compatibility layer (`--through-layer`).
 const selected = (process.env.PROBE_SERVICES ?? '').split(',').filter(Boolean)
-for (const s of selected) if (!seeded.includes(s)) throw new Error(`PROBE_SERVICES names ${s}, which the seed lacks`)
+for (const s of selected)
+  if (!seeded.includes(s)) throw new Error(`PROBE_SERVICES names ${s}, which the seed lacks`)
 const services = selected.length > 0 ? selected : seeded
 
 async function waitReady(port) {

@@ -15,7 +15,10 @@ const { createProxy } = await import(pathToFileURL(join(LAYER_DIR, 'proxy.mjs'))
 const { loadFixes } = await import(pathToFileURL(join(LAYER_DIR, 'layer.mjs')).href)
 
 const SEED = {
-  tokens: { sk_test_clerk_seeded: { login: 'alice', scopes: [] }, ghp_seeded000: { login: 'alice', scopes: [] } },
+  tokens: {
+    sk_test_clerk_seeded: { login: 'alice', scopes: [] },
+    ghp_seeded000: { login: 'alice', scopes: [] },
+  },
   clerk: { port: 4011 },
   github: { port: 4001, strict_scopes: true, apps: [] },
   stripe: { port: 4009, strict_scopes: true, api_keys: ['sk_test_stripe_seeded'] },
@@ -56,12 +59,22 @@ async function withService(service, routes, fn, fixes = null) {
   const upstream = await fakeEmulate(routes)
   const logs = []
   const loaded = fixes ?? (await loadFixes([service], SEED)).get(service)
-  const server = createProxy({ service, upstreamPort: upstream.port, fixes: loaded, log: l => logs.push(l) })
+  const server = createProxy({
+    service,
+    upstreamPort: upstream.port,
+    fixes: loaded,
+    log: l => logs.push(l),
+  })
   await new Promise(r => server.listen(0, '127.0.0.1', r))
   const call = async (path, init = {}) => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, init)
     const text = await res.text()
-    return { status: res.status, type: res.headers.get('content-type'), text, json: text === '' ? null : JSON.parse(text) }
+    return {
+      status: res.status,
+      type: res.headers.get('content-type'),
+      text,
+      json: text === '' ? null : JSON.parse(text),
+    }
   }
   try {
     await fn({ call, upstream, logs })
@@ -71,7 +84,15 @@ async function withService(service, routes, fn, fixes = null) {
   }
 }
 
-const fixLines = logs => logs.map(line => line.match(/fix=(\S+) (\S+)/)?.slice(1).join(' ')).filter(Boolean)
+const fixLines = logs =>
+  logs
+    .map(line =>
+      line
+        .match(/fix=(\S+) (\S+)/)
+        ?.slice(1)
+        .join(' '),
+    )
+    .filter(Boolean)
 
 test('clerk-json-content-type: Emulate charset JSON reaches @clerk/backend as exactly application/json', () =>
   withService(
@@ -91,7 +112,10 @@ test('clerk-json-content-type: Emulate charset JSON reaches @clerk/backend as ex
       logs.length = 0
       const exact = await call('/v1/organizations', { headers: CLERK_AUTH })
       assert.equal(exact.type, 'application/json')
-      assert.equal((await call('/v1/sessions/s_1', { method: 'DELETE', headers: CLERK_AUTH })).status, 204)
+      assert.equal(
+        (await call('/v1/sessions/s_1', { method: 'DELETE', headers: CLERK_AUTH })).status,
+        204,
+      )
       assert.deepEqual(logs, [], 'an answer already in Clerk form passes without a fix line')
     },
   ))
@@ -100,7 +124,10 @@ test('clerk-users-list-array: GET /v1/users answers a bare array, chained after 
   withService(
     'clerk',
     {
-      'GET /v1/users': [200, { data: [{ id: 'user_1', object: 'user' }], total_count: 3, has_more: true }],
+      'GET /v1/users': [
+        200,
+        { data: [{ id: 'user_1', object: 'user' }], total_count: 3, has_more: true },
+      ],
       'GET /v1/users/count': [200, { object: 'total_count', total_count: 3 }],
       'GET /v1/organizations': [200, { data: [{ id: 'org_1' }], total_count: 1, has_more: false }],
     },
@@ -109,7 +136,11 @@ test('clerk-users-list-array: GET /v1/users answers a bare array, chained after 
       assert.equal(users.status, 200)
       assert.equal(users.type, 'application/json')
       assert.deepEqual(users.json, [{ id: 'user_1', object: 'user' }])
-      assert.equal(upstream.requests[0].url, '/v1/users?limit=1&offset=2', 'pagination reaches Emulate unchanged')
+      assert.equal(
+        upstream.requests[0].url,
+        '/v1/users?limit=1&offset=2',
+        'pagination reaches Emulate unchanged',
+      )
       assert.deepEqual(fixLines(logs), [
         'clerk-json-content-type content-type-application-json',
         'clerk-users-list-array users-envelope-to-array',
@@ -119,7 +150,11 @@ test('clerk-users-list-array: GET /v1/users answers a bare array, chained after 
         total_count: 3,
       })
       const orgs = await call('/v1/organizations', { headers: CLERK_AUTH })
-      assert.deepEqual(orgs.json.data, [{ id: 'org_1' }], 'organization lists keep the paginated envelope Clerk uses')
+      assert.deepEqual(
+        orgs.json.data,
+        [{ id: 'org_1' }],
+        'organization lists keep the paginated envelope Clerk uses',
+      )
     },
   ))
 
@@ -154,13 +189,25 @@ test('github-full-repository-counts: get, update and create answers gain network
       ]) {
         const res = await call(path, { method, headers: GITHUB_AUTH })
         assert.equal(res.status, status, `${method} ${path}`)
-        assert.deepEqual(res.json, { ...REPO, network_count: 2, subscribers_count: 0 }, `${method} ${path}`)
+        assert.deepEqual(
+          res.json,
+          { ...REPO, network_count: 2, subscribers_count: 0 },
+          `${method} ${path}`,
+        )
       }
       assert.equal(fixLines(logs).length, 5)
-      assert.ok(fixLines(logs).every(l => l === 'github-full-repository-counts filled-network-and-subscribers-count'))
+      assert.ok(
+        fixLines(logs).every(
+          l => l === 'github-full-repository-counts filled-network-and-subscribers-count',
+        ),
+      )
 
       logs.length = 0
-      assert.deepEqual((await call('/user/repos', { headers: GITHUB_AUTH })).json, [REPO], 'minimal-repository lists stay')
+      assert.deepEqual(
+        (await call('/user/repos', { headers: GITHUB_AUTH })).json,
+        [REPO],
+        'minimal-repository lists stay',
+      )
       assert.deepEqual((await call('/repos/alice/app-a/issues', { headers: GITHUB_AUTH })).json, [])
       assert.deepEqual(logs, [])
     },
@@ -173,7 +220,10 @@ test('github-full-repository-counts: a repository without forks_count fails clos
     async ({ call, logs }) => {
       const res = await call('/repos/alice/app-a', { headers: GITHUB_AUTH })
       assert.equal(res.status, 502)
-      assert.match(res.json.message, /github-full-repository-counts failed: the repository answer has no forks_count/)
+      assert.match(
+        res.json.message,
+        /github-full-repository-counts failed: the repository answer has no forks_count/,
+      )
       assert.match(logs[0], /fix=github-full-repository-counts failed GET \/repos\/alice\/app-a/)
     },
   )
@@ -193,7 +243,9 @@ test('stripe-expand: expand[N] on a retrieve is taken from the query and the obj
     'stripe',
     { 'GET /v1/prices/price_1': [200, PRICE], 'GET /v1/products/prod_1': [200, PRODUCT] },
     async ({ call, upstream, logs }) => {
-      const res = await call('/v1/prices/price_1?expand%5B0%5D=product&foo=bar', { headers: STRIPE_AUTH })
+      const res = await call('/v1/prices/price_1?expand%5B0%5D=product&foo=bar', {
+        headers: STRIPE_AUTH,
+      })
       assert.equal(res.status, 200)
       assert.deepEqual(res.json, { ...PRICE, product: PRODUCT })
       assert.deepEqual(
@@ -203,7 +255,10 @@ test('stripe-expand: expand[N] on a retrieve is taken from the query and the obj
           ['GET', '/v1/products/prod_1', 'Bearer sk_test_stripe_seeded'],
         ],
       )
-      assert.deepEqual(fixLines(logs), ['stripe-expand took-expand-params', 'stripe-expand inlined-expanded-objects'])
+      assert.deepEqual(fixLines(logs), [
+        'stripe-expand took-expand-params',
+        'stripe-expand inlined-expanded-objects',
+      ])
     },
   ))
 
@@ -211,7 +266,10 @@ test('stripe-expand: expand in a form POST body is removed before Emulate and ap
   withService(
     'stripe',
     {
-      'POST /v1/payment_intents': [200, { id: 'pi_1', object: 'payment_intent', customer: 'cus_1', amount: 500 }],
+      'POST /v1/payment_intents': [
+        200,
+        { id: 'pi_1', object: 'payment_intent', customer: 'cus_1', amount: 500 },
+      ],
       'GET /v1/customers/cus_1': [200, CUSTOMER],
     },
     async ({ call, upstream }) => {
@@ -223,7 +281,10 @@ test('stripe-expand: expand in a form POST body is removed before Emulate and ap
       assert.equal(res.status, 200)
       assert.deepEqual(res.json.customer, CUSTOMER)
       assert.equal(upstream.requests[0].body, 'amount=500&currency=usd&customer=cus_1')
-      assert.equal(upstream.requests[0].headers['content-length'], String(upstream.requests[0].body.length))
+      assert.equal(
+        upstream.requests[0].headers['content-length'],
+        String(upstream.requests[0].body.length),
+      )
     },
   ))
 
@@ -233,12 +294,23 @@ test('stripe-expand: data.* expands every list item, nested paths continue insid
     {
       'GET /v1/prices': [
         200,
-        { object: 'list', url: '/v1/prices', has_more: false, data: [PRICE, { ...PRICE, id: 'price_2' }] },
+        {
+          object: 'list',
+          url: '/v1/prices',
+          has_more: false,
+          data: [PRICE, { ...PRICE, id: 'price_2' }],
+        },
       ],
       'GET /v1/products/prod_1': [200, PRODUCT],
-      'GET /v1/payment_intents/pi_1': [200, { id: 'pi_1', object: 'payment_intent', customer: 'cus_1' }],
+      'GET /v1/payment_intents/pi_1': [
+        200,
+        { id: 'pi_1', object: 'payment_intent', customer: 'cus_1' },
+      ],
       'GET /v1/customers/cus_1': [200, CUSTOMER],
-      'GET /v1/charges/ch_1': [200, { id: 'ch_1', object: 'charge', payment_intent: 'pi_1', customer: null }],
+      'GET /v1/charges/ch_1': [
+        200,
+        { id: 'ch_1', object: 'charge', payment_intent: 'pi_1', customer: null },
+      ],
     },
     async ({ call, upstream }) => {
       const list = await call('/v1/prices?limit=2&expand[]=data.product', { headers: STRIPE_AUTH })
@@ -248,10 +320,17 @@ test('stripe-expand: data.* expands every list item, nested paths continue insid
       )
       assert.equal(upstream.requests.filter(r => r.url === '/v1/products/prod_1').length, 1)
 
-      const charge = await call('/v1/charges/ch_1?expand[]=payment_intent.customer&expand[]=customer', {
-        headers: STRIPE_AUTH,
+      const charge = await call(
+        '/v1/charges/ch_1?expand[]=payment_intent.customer&expand[]=customer',
+        {
+          headers: STRIPE_AUTH,
+        },
+      )
+      assert.deepEqual(charge.json.payment_intent, {
+        id: 'pi_1',
+        object: 'payment_intent',
+        customer: CUSTOMER,
       })
-      assert.deepEqual(charge.json.payment_intent, { id: 'pi_1', object: 'payment_intent', customer: CUSTOMER })
       assert.equal(charge.json.customer, null, 'a null field stays null, as in Stripe')
     },
   ))
@@ -259,22 +338,26 @@ test('stripe-expand: data.* expands every list item, nested paths continue insid
 test('stripe-expand: an id Emulate cannot serve fails closed with 502, never a half-expanded answer', async () => {
   await withService(
     'stripe',
-    { 'GET /v1/payment_intents/pi_1': [200, { id: 'pi_1', object: 'payment_intent', invoice: 'in_1' }] },
+    {
+      'GET /v1/payment_intents/pi_1': [
+        200,
+        { id: 'pi_1', object: 'payment_intent', invoice: 'in_1' },
+      ],
+    },
     async ({ call }) => {
       const res = await call('/v1/payment_intents/pi_1?expand[0]=invoice', { headers: STRIPE_AUTH })
       assert.equal(res.status, 502)
-      assert.match(res.json.message, /stripe-expand failed: cannot expand in_1: Emulate serves no Stripe resource for in_ ids/)
+      assert.match(
+        res.json.message,
+        /stripe-expand failed: cannot expand in_1: Emulate serves no Stripe resource for in_ ids/,
+      )
     },
   )
-  await withService(
-    'stripe',
-    { 'GET /v1/prices/price_1': [200, PRICE] },
-    async ({ call }) => {
-      const res = await call('/v1/prices/price_1?expand[0]=product', { headers: STRIPE_AUTH })
-      assert.equal(res.status, 502)
-      assert.match(res.json.message, /cannot expand prod_1: Emulate answered 404/)
-    },
-  )
+  await withService('stripe', { 'GET /v1/prices/price_1': [200, PRICE] }, async ({ call }) => {
+    const res = await call('/v1/prices/price_1?expand[0]=product', { headers: STRIPE_AUTH })
+    assert.equal(res.status, 502)
+    assert.match(res.json.message, /cannot expand prod_1: Emulate answered 404/)
+  })
   await withService('stripe', {}, async ({ call, upstream, logs }) => {
     const res = await call('/v1/prices/price_9?expand[0]=product', { headers: STRIPE_AUTH })
     assert.equal(res.status, 404, "Emulate's own error answer passes through unexpanded")
@@ -284,16 +367,20 @@ test('stripe-expand: an id Emulate cannot serve fails closed with 502, never a h
 })
 
 test('stripe-expand: requests without expand reach Emulate byte for byte and log nothing', () =>
-  withService('stripe', { 'POST /v1/customers': [200, CUSTOMER] }, async ({ call, upstream, logs }) => {
-    const res = await call('/v1/customers', {
-      method: 'POST',
-      headers: { ...STRIPE_AUTH, 'content-type': 'application/x-www-form-urlencoded' },
-      body: 'email=a%40example.com&metadata[plan]=pro',
-    })
-    assert.deepEqual(res.json, CUSTOMER)
-    assert.equal(upstream.requests[0].body, 'email=a%40example.com&metadata[plan]=pro')
-    assert.deepEqual(logs, [])
-  }))
+  withService(
+    'stripe',
+    { 'POST /v1/customers': [200, CUSTOMER] },
+    async ({ call, upstream, logs }) => {
+      const res = await call('/v1/customers', {
+        method: 'POST',
+        headers: { ...STRIPE_AUTH, 'content-type': 'application/x-www-form-urlencoded' },
+        body: 'email=a%40example.com&metadata[plan]=pro',
+      })
+      assert.deepEqual(res.json, CUSTOMER)
+      assert.equal(upstream.requests[0].body, 'email=a%40example.com&metadata[plan]=pro')
+      assert.deepEqual(logs, [])
+    },
+  ))
 
 const SESSION = {
   id: 'cs_1',
@@ -309,7 +396,12 @@ const SESSION = {
 const SESSION_DEFAULTS = {
   automatic_tax: { enabled: false, liability: null, provider: null, status: null },
   custom_fields: [],
-  custom_text: { after_submit: null, shipping_address: null, submit: null, terms_of_service_acceptance: null },
+  custom_text: {
+    after_submit: null,
+    shipping_address: null,
+    submit: null,
+    terms_of_service_acceptance: null,
+  },
   expires_at: 1_700_086_400,
   payment_method_types: ['card'],
   shipping_options: [],
@@ -320,7 +412,10 @@ test('stripe-checkout-session-shape: create, retrieve and list gain the fields S
     'stripe',
     {
       'POST /v1/checkout/sessions': [200, SESSION],
-      'GET /v1/checkout/sessions/cs_1': [200, { ...SESSION, payment_method_types: ['card', 'link'] }],
+      'GET /v1/checkout/sessions/cs_1': [
+        200,
+        { ...SESSION, payment_method_types: ['card', 'link'] },
+      ],
       'GET /v1/checkout/sessions': [200, { object: 'list', has_more: false, data: [SESSION] }],
     },
     async ({ call, logs }) => {
@@ -331,10 +426,17 @@ test('stripe-checkout-session-shape: create, retrieve and list gain the fields S
       })
       assert.deepEqual(created.json, { ...SESSION, ...SESSION_DEFAULTS })
       const read = await call('/v1/checkout/sessions/cs_1', { headers: STRIPE_AUTH })
-      assert.deepEqual(read.json.payment_method_types, ['card', 'link'], 'a field Emulate sent is never overwritten')
+      assert.deepEqual(
+        read.json.payment_method_types,
+        ['card', 'link'],
+        'a field Emulate sent is never overwritten',
+      )
       const list = await call('/v1/checkout/sessions', { headers: STRIPE_AUTH })
       assert.deepEqual(list.json.data, [{ ...SESSION, ...SESSION_DEFAULTS }])
-      assert.equal(fixLines(logs).filter(l => l.startsWith('stripe-checkout-session-shape')).length, 3)
+      assert.equal(
+        fixLines(logs).filter(l => l.startsWith('stripe-checkout-session-shape')).length,
+        3,
+      )
     },
   ))
 

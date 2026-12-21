@@ -209,7 +209,8 @@ const LAYER_COMMAND = '`node scripts/emulate-compat/run.mts --through-layer`'
  * compatibility layer. Deterministic for given runs.
  */
 export function renderMarkdown(run: ProbeRun, layer: ProbeRun | null): string {
-  const joined = layer === null ? new Map<string, Map<string, ProbeResult>>() : joinLayer(run, layer)
+  const joined =
+    layer === null ? new Map<string, Map<string, ProbeResult>>() : joinLayer(run, layer)
   const counts = countsByService(run)
   const services = [...counts.keys()].sort()
   const lines: string[] = [
@@ -245,27 +246,43 @@ export function renderMarkdown(run: ProbeRun, layer: ProbeRun | null): string {
   const right: Align[] = ['left', 'right', 'right', 'right', 'right']
   lines.push(...table(['Service', ...RESULT_KINDS], right, summary), '')
   lines.push('## With the Kovo compatibility layer', '')
-  if (layer === null) lines.push(`Not run yet: ${LAYER_COMMAND} fills this section and the results column.`)
+  if (layer === null)
+    lines.push(`Not run yet: ${LAYER_COMMAND} fills this section and the results column.`)
   else {
     lines.push(
       `Counts without → with the layer, for the services it serves (Emulate \`${layer.emulate}\`).`,
       '',
     )
     const layerCounts = countsByService(layer)
-    const rows = [...layerCounts.keys()].sort().map(service => [
-      cell(service),
-      ...RESULT_KINDS.map(kind => `${counts.get(service)![kind]} → ${layerCounts.get(service)![kind]}`),
-    ])
+    const rows = [...layerCounts.keys()]
+      .sort()
+      .map(service => [
+        cell(service),
+        ...RESULT_KINDS.map(
+          kind => `${counts.get(service)![kind]} → ${layerCounts.get(service)![kind]}`,
+        ),
+      ])
     lines.push(...table(['Service', ...RESULT_KINDS], right, rows), '')
     const open = layer.records
       .filter(r => r.result.kind !== 'works')
       .sort((a, b) => a.service.localeCompare(b.service))
-      .map(r => [cell(r.service), cell(r.call), r.result.kind, cell(describeResult(r.result).detail)])
+      .map(r => [
+        cell(r.service),
+        cell(r.call),
+        r.result.kind,
+        cell(describeResult(r.result).detail),
+      ])
     if (open.length === 0) lines.push('Every probed call works through the layer.')
     else {
       lines.push('Calls that still do not work through the layer:', '')
       const header = ['Service', 'Call', 'With Kovo layer', 'Detail']
-      lines.push(...table(header, header.map((): Align => 'left'), open))
+      lines.push(
+        ...table(
+          header,
+          header.map((): Align => 'left'),
+          open,
+        ),
+      )
     }
   }
   lines.push('', '## Results', '')
@@ -274,10 +291,24 @@ export function renderMarkdown(run: ProbeRun, layer: ProbeRun | null): string {
     for (const record of run.records.filter(r => r.service === service)) {
       const { detail, fixable } = describeResult(record.result)
       const withLayer = joined.get(service)?.get(record.call)?.kind ?? 'not run'
-      results.push([cell(service), cell(record.call), record.result.kind, withLayer, cell(detail), fixable])
+      results.push([
+        cell(service),
+        cell(record.call),
+        record.result.kind,
+        withLayer,
+        cell(detail),
+        fixable,
+      ])
     }
   }
-  const resultsHeader = ['Service', 'Call', 'Result', 'With Kovo layer', 'Detail', 'Fixable by translation?']
+  const resultsHeader = [
+    'Service',
+    'Call',
+    'Result',
+    'With Kovo layer',
+    'Detail',
+    'Fixable by translation?',
+  ]
   lines.push(
     ...table(
       resultsHeader,

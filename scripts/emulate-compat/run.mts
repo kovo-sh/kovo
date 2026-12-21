@@ -93,7 +93,12 @@ function parseArgs(argv: string[]): Args {
       out,
     }
   if (flags.has('--results') || throughLayer) throw new UsageError()
-  return { mode: 'render', results: rendered, layerResults: flags.get('--layer-results') ?? null, out }
+  return {
+    mode: 'render',
+    results: rendered,
+    layerResults: flags.get('--layer-results') ?? null,
+    out,
+  }
 }
 
 class UsageError extends Error {
@@ -136,7 +141,10 @@ function serverCommand(target: Target, image: string): { args: string[]; probeEn
   const seed = ['--host', '0.0.0.0', '--seed', '/opt/probe/seed.json']
   switch (target) {
     case 'emulate':
-      return { args: [image, 'node', 'node_modules/emulate/dist/index.js', 'start', ...seed], probeEnv: [] }
+      return {
+        args: [image, 'node', 'node_modules/emulate/dist/index.js', 'start', ...seed],
+        probeEnv: [],
+      }
     case 'layer': {
       const services = layerServices().join(',')
       return {

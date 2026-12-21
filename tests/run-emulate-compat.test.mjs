@@ -201,18 +201,27 @@ test('--through-layer runs the layer from the repo (read-only) in front of Emula
   const plain = parseRun(JSON.parse(readFileSync(FIXTURE, 'utf8')))
   const layer = parseRun(JSON.parse(readFileSync(layerResults, 'utf8')))
   assert.ok(layer.records.every(rec => rec.result.kind === 'works'))
-  assert.equal(readFileSync(results, 'utf8'), readFileSync(FIXTURE, 'utf8'), 'the plain results are left as they were')
+  assert.equal(
+    readFileSync(results, 'utf8'),
+    readFileSync(FIXTURE, 'utf8'),
+    'the plain results are left as they were',
+  )
   assert.equal(readFileSync(out, 'utf8'), renderMarkdown(plain, layer))
   assert.match(r.stdout, /^clerk +works 3 {2}differs 0 {2}missing 0 {2}unsafe 0$/m)
 
   const log = calls()
   const [server, probe] = log.filter(c => c[0] === 'run')
-  const services = readdirSync(join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat', 'services'))
+  const services = readdirSync(
+    join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat', 'services'),
+  )
     .map(f => f.replace(/\.mjs$/, ''))
     .sort()
     .join(',')
   const mount = server[server.indexOf('--volume') + 1]
-  assert.equal(mount, `${join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')}:/opt/kovo-compat:ro`)
+  assert.equal(
+    mount,
+    `${join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')}:/opt/kovo-compat:ro`,
+  )
   assert.deepEqual(server.slice(server.indexOf('/opt/kovo-compat/layer.mjs')), [
     '/opt/kovo-compat/layer.mjs',
     'start',
@@ -224,7 +233,8 @@ test('--through-layer runs the layer from the repo (read-only) in front of Emula
     services,
   ])
   assert.ok(probe.includes(`PROBE_SERVICES=${services}`))
-  for (const c of [server, probe]) assert.ok(c.includes('--cap-drop=ALL') && c.includes('--read-only'))
+  for (const c of [server, probe])
+    assert.ok(c.includes('--cap-drop=ALL') && c.includes('--read-only'))
   assertCleanedUp(log)
 })
 
@@ -242,7 +252,11 @@ test('--through-layer without a plain run, or with a run that does not join, fai
   const odd = setup(t)
   writeFileSync(odd.results, readFileSync(FIXTURE, 'utf8'))
   const doc = JSON.parse(readFileSync(layerDocument(odd.dir), 'utf8'))
-  doc.records.push({ service: 'clerk', call: 'a call the plain run lacks', result: { kind: 'works' } })
+  doc.records.push({
+    service: 'clerk',
+    call: 'a call the plain run lacks',
+    result: { kind: 'works' },
+  })
   writeFileSync(join(odd.dir, 'odd.json'), JSON.stringify(doc))
   const joined = spawnSync(process.execPath, [RUNNER, '--through-layer', ...odd.args], {
     encoding: 'utf8',
@@ -255,7 +269,9 @@ test('--through-layer without a plain run, or with a run that does not join, fai
 })
 
 test('--through-layer is a run-mode flag: with --render it is a usage error', () => {
-  const r = spawnSync(process.execPath, [RUNNER, '--render', FIXTURE, '--through-layer'], { encoding: 'utf8' })
+  const r = spawnSync(process.execPath, [RUNNER, '--render', FIXTURE, '--through-layer'], {
+    encoding: 'utf8',
+  })
   assert.equal(r.status, 8)
   assert.match(r.stderr, /^usage: .*--through-layer/)
 })
