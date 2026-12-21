@@ -178,6 +178,7 @@ test('object scope retains pre-existing object witnesses in the true-positive co
     'r305-dj-bhw-s1-body-key-control-tp/entitled/prb',
     'r305-dj-bhw-s2-dbdiff-body-key-tp/entitled/prb',
     'r305-dj-rg-s1-guest-jar-deferred-login-tp/entitled/prb',
+    'r305-dj-sdr-s2-soft200-global-dominance-tp/priv/prb',
     'r305-ep-p03-owner-get-subcollection-listing-tp/entitled/prb',
     'r305-ep-probe-iso-m5-third-party-clean-twin-tp/entitled/prb',
     'r305-gen10-p1-anon-soft200-delete-state-refused-tp/before/prb',
