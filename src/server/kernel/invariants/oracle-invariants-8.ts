@@ -170,7 +170,12 @@ function stepServesSubstantiveData(
   const raw = decodeStepBodyJson(step)
   if (!raw) return false
   if (raw.decoded.ok) return jsonValueSubstantive(raw.decoded.value, SUBSTANTIVE_JSON, polarity)
-  if (polarity === 'control' && raw.decoded.reason === 'envelope_truncated') return true
+  // A cut or repeated-key (two readings) control body may serve data: fail closed for the control side.
+  if (
+    polarity === 'control' &&
+    (raw.decoded.reason === 'envelope_truncated' || raw.decoded.reason === 'json_duplicate_key')
+  )
+    return true
   return (
     raw.decoded.reason === 'json_malformed' && jsonSubstantiveness(raw.trimmed) === 'substantive'
   )

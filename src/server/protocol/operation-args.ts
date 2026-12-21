@@ -5,6 +5,7 @@
  * Every walk bound fails closed (`null` / `false`), never a silently truncated prefix.
  * Pure, synchronous, zero I/O — importable by the confirmation kernel; `operation-ir.ts` is the public surface.
  */
+import { parseWireJsonText } from '../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../core/url/path-shape.ts'
 import { inspectGraphqlRequestView, parseGraphqlOperationSelection } from './codecs/graphql.ts'
 import {
@@ -165,6 +166,8 @@ function rawGqlEnvs(v: ProtocolRequestView): unknown[] | null {
         ? [body]
         : null
 }
+/** Whether JSON wire text repeats an object key (lossless lexer); malformed text is left to the caller's own decode. */
+const repeatsWireJsonKey = (text: string): boolean => parseWireJsonText(text).kind === 'duplicate_key'
 export function decodeRequestArgsMeta(
   req: ProtocolRequestInput,
   decoded: DecodedRequest,
@@ -174,8 +177,10 @@ export function decodeRequestArgsMeta(
   const hasB = req.body != null && (typeof req.body !== 'string' || raw.length > 0),
     out: Record<string, unknown> = { ...decoded.args }
   const ret = (ok: boolean) => ({ args: Object.freeze(out), decodeSucceeded: ok })
+  // A JSON body repeating an object key has two readings (first-wins / last-wins), like a repeated form or query key.
   if (
     v.hasDuplicateQueryKey ||
+    (hasB && typeof req.body === 'string' && repeatsWireJsonKey(req.body)) ||
     BAD_PERCENT_RE.test(typeof req.path === 'string' ? req.path : '') ||
     (hasB && headerCI(v.headers, 'content-encoding').length > 0)
   )
@@ -205,7 +210,7 @@ export function decodeRequestArgsMeta(
       if (env.variables != null && env.variables !== '') {
         const p = isRecord(env.variables)
           ? env.variables
-          : typeof env.variables === 'string'
+          : typeof env.variables === 'string' && !repeatsWireJsonKey(env.variables)
             ? parseJsonLoose(env.variables)
             : undefined
         if (!isRecord(p) || Object.keys(p).some(k => !GQL_VAR_NAME_RE.test(k))) return ret(false)
@@ -236,6 +241,7 @@ export function decodeRequestArgsMeta(
     if (v.method === 'GET') {
       if (hasB) return ret(false)
       if (typeof v.query.input === 'string' && v.query.input.trim()) {
+        if (repeatsWireJsonKey(v.query.input)) return ret(false)
         const p = parseJsonLoose(v.query.input)
         if (p === undefined || (decoded.isBatch && !okBatch(p))) return ret(false)
       }

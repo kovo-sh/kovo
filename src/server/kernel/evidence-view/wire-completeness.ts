@@ -27,6 +27,7 @@ import type {
   WireScalar,
 } from './types.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 
 // kovo-cap: physical:BROKER_RESPONSE_BODY_HARD_MAX_BYTES — a body at the registered broker capture ceiling may be cut.
 const ENVELOPE_CEILING_BYTES = 4 * 1024 * 1024
@@ -381,10 +382,22 @@ export function revalidatedBody(
   return { ...body, framing: { kind: 'revalidated_304', issuer: inherited } }
 }
 
-const deepFreeze = (_key: string, value: unknown): unknown =>
-  typeof value === 'object' && value !== null ? Object.freeze(value) : value
+/** Freezes every container of a decoded JSON value (explicit stack: no native-stack depth bound). */
+function deepFreeze(root: unknown): unknown {
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (typeof node !== 'object' || node === null || Object.isFrozen(node)) continue
+    Object.freeze(node)
+    for (const child of Object.values(node)) stack.push(child)
+  }
+  return root
+}
 
-/** Decodes JSON from raw wire text only; a lossy, cut or absent body never yields `ok: true`. */
+/**
+ * Decodes JSON from raw wire text only; a lossy, cut or absent body never yields `ok: true`, and a body repeating an
+ * object key (two readings: first-wins / last-wins) fails closed as `json_duplicate_key`.
+ */
 export function decodeRawWireJson(framed: WireBody): DecodedValue<unknown> {
   // RFC 9110: a bodiless response carries no content, so nothing decodes (never `ok`, never a cut envelope).
   if (isConformingBodiless(framed))
@@ -399,15 +412,22 @@ export function decodeRawWireJson(framed: WireBody): DecodedValue<unknown> {
   if (body.kind !== 'raw_wire' || envelope.kind !== 'complete') {
     return { ok: false, source: 'raw_wire', reason: 'envelope_truncated' }
   }
-  try {
-    // The reviver freezes every container bottom-up, so a reader can never mutate attested JSON.
-    const value: unknown = JSON.parse(body.text, deepFreeze)
-    return { ok: true, source: 'raw_wire', value }
-  } catch (err) {
-    if (err instanceof SyntaxError)
+  const wj = parseWireJsonText(body.text)
+  switch (wj.kind) {
+    case 'unique':
+      // Every container is frozen, so a reader can never mutate attested JSON.
+      return { ok: true, source: 'raw_wire', value: deepFreeze(wj.value) }
+    case 'duplicate_key':
+      return { ok: false, source: 'raw_wire', reason: 'json_duplicate_key' }
+    case 'invalid_or_truncated':
       return { ok: false, source: 'raw_wire', reason: 'json_malformed' }
-    throw err
+    default:
+      return assertNeverWireJson(wj)
   }
+}
+
+function assertNeverWireJson(wj: never): never {
+  throw new Error(`wire-completeness: unhandled wire JSON reading ${JSON.stringify(wj)}`)
 }
 
 /** One query part, `+` as space (`application/x-www-form-urlencoded`); `null` on a malformed escape (fail closed). */

@@ -531,10 +531,13 @@ export function requestMayNameId(s: BindingStep, id: string, idsOf: IdsOf): bool
   })
   return decoded.ok
     ? jsonMayNameId(decoded.value, id, idsOf, false)
-    : decoded.reason === 'envelope_truncated'
+    : decoded.reason === 'envelope_truncated' || decoded.reason === 'json_duplicate_key'
 }
 
-/** Unparsed response text names `id` raw, or as a JSON key/leaf once decoded (escaped spellings); fails closed on truncation. */
+/**
+ * Unparsed response text names `id` raw, or as a JSON key/leaf once decoded (escaped spellings); fails closed on
+ * truncation and on a repeated JSON key (two readings).
+ */
 function responseTextMayNameId(body: string, id: string, idsOf: IdsOf): boolean {
   if (!body) return false
   if (body.includes(id)) return true
@@ -547,7 +550,7 @@ function responseTextMayNameId(body: string, id: string, idsOf: IdsOf): boolean 
   })
   return decoded.ok
     ? jsonMayNameId(decoded.value, id, idsOf, true)
-    : decoded.reason === 'envelope_truncated'
+    : decoded.reason === 'envelope_truncated' || decoded.reason === 'json_duplicate_key'
 }
 
 /** QA-A306F7B55 / R3-05: `s`'s response may name `id`: JSON, headers, folded JSON body, or unparsed text. */
