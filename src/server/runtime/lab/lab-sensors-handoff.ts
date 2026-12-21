@@ -16,7 +16,18 @@
  * (e.g. a db-tap / net-sinkhole journal path: those sidecars are per-run host sidecars, never file journals), or an
  * origin that is not the scan's primary origin. The env entry is ALWAYS consumed so no sandbox or grandchild inherits it.
  */
-import { chmodSync, closeSync, constants, copyFileSync, fstatSync, lstatSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  copyFileSync,
+  fstatSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  rmSync,
+} from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
 import { LAB_BOOT_SPEC_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
@@ -76,16 +87,25 @@ function readOwnerOnlyFile(path: string): Buffer {
   try {
     const stat = fstatSync(fd)
     if (!stat.isFile())
-      throw new LabSensorsHandoffError('not_regular_file', `descriptor ${path} is not a regular file.`)
+      throw new LabSensorsHandoffError(
+        'not_regular_file',
+        `descriptor ${path} is not a regular file.`,
+      )
     if ((stat.mode & 0o077) !== 0)
       throw new LabSensorsHandoffError(
         'mode_too_open',
         `descriptor ${path} must be mode 0600 or stricter (got ${(stat.mode & 0o777).toString(8)}).`,
       )
     if (typeof process.getuid === 'function' && stat.uid !== process.getuid())
-      throw new LabSensorsHandoffError('foreign_owner', `descriptor ${path} is not owned by the scanning user.`)
+      throw new LabSensorsHandoffError(
+        'foreign_owner',
+        `descriptor ${path} is not owned by the scanning user.`,
+      )
     if (stat.size > LAB_BOOT_SPEC_MAX_BYTES)
-      throw new LabSensorsHandoffError('oversized', `descriptor ${path} exceeds ${LAB_BOOT_SPEC_MAX_BYTES} bytes.`)
+      throw new LabSensorsHandoffError(
+        'oversized',
+        `descriptor ${path} exceeds ${LAB_BOOT_SPEC_MAX_BYTES} bytes.`,
+      )
     const bytes = Buffer.alloc(stat.size)
     let offset = 0
     while (offset < bytes.length) {
@@ -106,13 +126,22 @@ export function readLabSensorsDescriptor(path: string): LabSensorsDescriptor {
   try {
     raw = JSON.parse(bytes.toString('utf8'))
   } catch (err) {
-    throw new LabSensorsHandoffError('malformed_json', `descriptor ${path}: ${(err as Error).message}`)
+    throw new LabSensorsHandoffError(
+      'malformed_json',
+      `descriptor ${path}: ${(err as Error).message}`,
+    )
   }
   const parsed = descriptorSchema.safeParse(raw)
   if (!parsed.success)
-    throw new LabSensorsHandoffError('invalid_schema', `descriptor ${path}: ${z.prettifyError(parsed.error)}`)
+    throw new LabSensorsHandoffError(
+      'invalid_schema',
+      `descriptor ${path}: ${z.prettifyError(parsed.error)}`,
+    )
   if (normalizeOrigin(parsed.data.origin) === undefined)
-    throw new LabSensorsHandoffError('invalid_schema', `descriptor ${path}: origin must be http(s).`)
+    throw new LabSensorsHandoffError(
+      'invalid_schema',
+      `descriptor ${path}: origin must be http(s).`,
+    )
   return parsed.data
 }
 
@@ -146,7 +175,10 @@ export async function openLabSensorsHandoff(input: {
   const origin = normalizeOrigin(descriptor.origin) ?? ''
   const primary = input.origins[0] ? normalizeOrigin(input.origins[0]) : undefined
   if (primary !== origin)
-    throw new LabSensorsHandoffError('origin_mismatch', `descriptor origin ${origin} is not the scan origin.`)
+    throw new LabSensorsHandoffError(
+      'origin_mismatch',
+      `descriptor origin ${origin} is not the scan origin.`,
+    )
   const workDir = mkdtempSync(join(input.workBaseDir, 'kovo-lab-sensors-'))
   const statePath = join(workDir, 'ext-host-state.json')
   let host: LabExternalServicesHost | null = null
@@ -178,7 +210,11 @@ export async function openLabSensorsHandoff(input: {
         canonical: [{ service: 'oidc', origin: opened.oidc.issuer }],
         planeCaptures: { smtp: opened.smtp, http: opened.http, sensors: opened.sensors },
         attachSensors: targets =>
-          opened.attachEbpfSensors({ ...targets, socketPath: KOVO_SENSOR_BPF_SOCKET_PATH, signal: input.signal }),
+          opened.attachEbpfSensors({
+            ...targets,
+            socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
+            signal: input.signal,
+          }),
         close,
       },
       close,
