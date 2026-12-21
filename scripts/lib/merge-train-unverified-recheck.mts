@@ -25,6 +25,7 @@
  * One `PRE_ENQUEUE_RECHECK start|verified|refused|still_unverified branch=… sha=…` line per transition.
  */
 import { dirname } from 'node:path'
+import { bootIdentity } from './boot-safe-lock.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
 import { assertNever } from './merge-infra-verdict.mts'
@@ -90,7 +91,7 @@ interface QueueEntry {
 }
 
 /**
- * Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid`) under one lock. An EMERGENCY
+ * Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid` and its boot identity) under one lock. An EMERGENCY
  * critical ticket is left `unverified`: the emergency lane claims it alone at once (merge-train-critical-scope.mts
  * `unverifiedHold`), so parking it behind sequential re-checks would only delay a red-main fix (pmr-44b737736710).
  */
@@ -102,7 +103,7 @@ function startRechecks(file: string, pid: number, since: string): RecheckHead[] 
       if (inCriticalScope(e, 'emergency')) continue
       const diagnostic = String((e.preEnqueue as { diagnostic?: unknown }).diagnostic ?? '')
       const stream = typeof e.stream === 'string' && e.stream ? e.stream : e.branch
-      e.preEnqueue = { kind: 'recheck_pending', since, pid, diagnostic }
+      e.preEnqueue = { kind: 'recheck_pending', since, pid, owner: bootIdentity(pid), diagnostic }
       heads.push({ branch: e.branch, sha: e.sha, stream, diagnostic })
     }
     return heads

@@ -26,6 +26,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
+import { parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import type { InfraFault } from './merge-infra-verdict.mts'
 import { assertNever } from './merge-infra-verdict.mts'
@@ -82,12 +83,15 @@ export type PreEnqueueFact =
   /**
    * An `unverified` ticket whose check re-runs in the background (merge-train-unverified-recheck.mts), owned by the
    * live process `pid`: it never leads a claim, so verified tickets behind it batch. Its outcome replaces the fact;
-   * a dead owner reverts it to `unverified` (`diagnostic`: the fact it was re-checked from).
+   * a dead owner reverts it to `unverified` (`diagnostic`: the fact it was re-checked from). `owner`: `pid`'s boot
+   * identity (boot-safe-lock.mts), so a PID reused after a crash never keeps it pending; null on a legacy fact
+   * (judged by the bare PID probe).
    */
   | {
       readonly kind: 'recheck_pending'
       readonly since: string
       readonly pid: number
+      readonly owner: BootIdentity | null
       readonly diagnostic: string
     }
 
@@ -455,7 +459,7 @@ export function recheckPendingFact(entry: {
   readonly preEnqueue?: unknown
 }): Extract<PreEnqueueFact, { kind: 'recheck_pending' }> | null {
   const f = entry.preEnqueue as
-    | { kind?: unknown; since?: unknown; pid?: unknown; diagnostic?: unknown }
+    | { kind?: unknown; since?: unknown; pid?: unknown; owner?: unknown; diagnostic?: unknown }
     | null
     | undefined
   if (f?.kind !== 'recheck_pending') return null
@@ -465,6 +469,7 @@ export function recheckPendingFact(entry: {
     kind: 'recheck_pending',
     since: String(f.since),
     pid,
+    owner: parseBootIdentity(f.owner),
     diagnostic: typeof f.diagnostic === 'string' ? f.diagnostic : 'recheck fact malformed',
   }
 }
