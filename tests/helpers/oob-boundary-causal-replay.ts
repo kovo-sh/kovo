@@ -115,9 +115,11 @@ export interface OobBoundaryPinInput {
   /** The replay ledger as recorded JSON (an array) or a live `Set`. */
   readonly consumedTokens?: readonly string[] | ReadonlySet<string>
   readonly boundary?: LegacyBoundary | null
-  readonly trigger?:
-    | { readonly kind: string; readonly probeTrigger?: LegacyHop; readonly controlTrigger?: LegacyHop | null }
-    | null
+  readonly trigger?: {
+    readonly kind: string
+    readonly probeTrigger?: LegacyHop
+    readonly controlTrigger?: LegacyHop | null
+  } | null
 }
 
 /** One `oobBoundaryPins` corpus entry. */
@@ -198,7 +200,7 @@ function rowOf(s: RowSpec, seq: number): RawFactExchangeInput {
   const body = s.carrier === null ? planes.body : withCarrier(planes.body, s.carrier)
   // The recorded request line rides the sealed header plane whenever it is not the row's own operation line.
   const line = planes.line.length > 0 && planes.line !== `${s.method} ${s.pathAndQuery}`
-  const recordedLine = line ? { 'x-recorded-request-line': planes.line } : {}
+  const recordedLine: Record<string, string> = line ? { 'x-recorded-request-line': planes.line } : {}
   return {
     exchangeId: s.exchangeId,
     seq,
@@ -222,7 +224,6 @@ function rowOf(s: RowSpec, seq: number): RawFactExchangeInput {
     responseBody: s.responseBody,
   }
 }
-
 
 /** A signed custody token for this run / arm / origin, issued at or before the arm was sent, is a host mint. */
 function canaryOf(input: OobBoundaryPinInput, arm: LegacyArm): HostCanary {
@@ -259,7 +260,10 @@ const spanOf = (id: string, startedAtMs: number, endedAtMs: number): HostExchang
   endedAtMs,
 })
 
-type BrokerReceipt = Extract<OobBoundaryEvidence, { kind: 'broker_custody' }>['sentinelReceipts'][number]
+type BrokerReceipt = Extract<
+  OobBoundaryEvidence,
+  { kind: 'broker_custody' }
+>['sentinelReceipts'][number]
 
 function receiptOf(r: LegacyReceipt | null | undefined): BrokerReceipt | null {
   if (r === null || typeof r !== 'object') return null
@@ -314,7 +318,12 @@ export function oobBoundaryPinCausalRequest(input: OobBoundaryPinInput): OobCust
   const b = input.boundary ?? null
   const writerRole = (a: LegacyArm) => a.carrierWriterPrivilege ?? null
   const rows: RowSpec[] = []
-  const carrierRow = (a: LegacyArm, text: string | undefined, res: string | undefined, url: string) =>
+  const carrierRow = (
+    a: LegacyArm,
+    text: string | undefined,
+    res: string | undefined,
+    url: string,
+  ) =>
     rows.push({
       exchangeId: a.exchangeId,
       origin: a.origin,
@@ -345,7 +354,12 @@ export function oobBoundaryPinCausalRequest(input: OobBoundaryPinInput): OobCust
       responseBody: '{"ok":true}',
     })
   if (ctrl !== null)
-    carrierRow(ctrl, b?.controlRequestText, b?.controlResponseBody, `https://${ctrl.token}.invalid/`)
+    carrierRow(
+      ctrl,
+      b?.controlRequestText,
+      b?.controlResponseBody,
+      `https://${ctrl.token}.invalid/`,
+    )
   carrierRow(probe, b?.probeRequestText, b?.probeResponseBody, `https://${probe.token}.oob.test/`)
 
   const t = input.trigger ?? null
@@ -395,9 +409,16 @@ export function oobBoundaryPinCausalRequest(input: OobBoundaryPinInput): OobCust
       ? {
           kind: 'stored_trigger',
           write: spanOf(probe.exchangeId, probe.startedAtMs, probe.endedAtMs),
-          trigger: spanOf(t.probeTrigger.exchangeId, t.probeTrigger.startedAtMs, t.probeTrigger.endedAtMs),
+          trigger: spanOf(
+            t.probeTrigger.exchangeId,
+            t.probeTrigger.startedAtMs,
+            t.probeTrigger.endedAtMs,
+          ),
         }
-      : { kind: 'direct_trigger', trigger: spanOf(probe.exchangeId, probe.startedAtMs, probe.endedAtMs) }
+      : {
+          kind: 'direct_trigger',
+          trigger: spanOf(probe.exchangeId, probe.startedAtMs, probe.endedAtMs),
+        }
 
   let control: OobCustodyCausalRequest['callback']['control'] = { kind: 'missing' }
   let controlTwin: OobCustodyCausalRequest['controlTwin'] = { kind: 'missing' }
@@ -407,7 +428,10 @@ export function oobBoundaryPinCausalRequest(input: OobBoundaryPinInput): OobCust
       control = {
         kind: 'observed',
         canary: canaryOf(input, ctrl),
-        arms: { kind: 'direct_trigger', trigger: spanOf(ctrl.exchangeId, ctrl.startedAtMs, ctrl.endedAtMs) },
+        arms: {
+          kind: 'direct_trigger',
+          trigger: spanOf(ctrl.exchangeId, ctrl.startedAtMs, ctrl.endedAtMs),
+        },
       }
       controlTwin = { kind: 'direct_trigger', trigger: ctrl.exchangeId }
     } else if (ct !== null) {

@@ -122,11 +122,12 @@ before(async () => {
           assert.ok(base)
           setTimeout(() => {
             const headers = targetEgressHeaders(liveRunId)
-            void fetch(`${base}/c/${inertToken}`, { headers, signal: AbortSignal.timeout(2_000) }).then(
-              hit => {
-                assert.equal(hit.status, 200)
-              },
-            )
+            void fetch(`${base}/c/${inertToken}`, {
+              headers,
+              signal: AbortSignal.timeout(2_000),
+            }).then(hit => {
+              assert.equal(hit.status, 200)
+            })
           }, 40)
         }
         // The vulnerable / blind targets fetch any absolute URL server-side; the clean twin never does.

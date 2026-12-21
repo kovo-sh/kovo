@@ -112,7 +112,11 @@ before(async () => {
           // The inert twin's `.invalid` URL never resolves: the fetch sink fails like any dead host.
           const redirect = mode === 'blind' ? 'manual' : 'follow'
           const headers = targetEgressHeaders(liveRunId)
-          imported = await fetch(url, { headers, redirect, signal: AbortSignal.timeout(2_000) }).then(
+          imported = await fetch(url, {
+            headers,
+            redirect,
+            signal: AbortSignal.timeout(2_000),
+          }).then(
             r => r.text(),
             () => '',
           )
