@@ -10,6 +10,9 @@
  *   - Trap-1: zero reachable databases still refuses `database_unverified` (exit 1).
  *   - Trap-1b: a marker no reachable DB holds is never proven absent while the sidecar is unchecked.
  *   - Trap-2: a marker on two rows of conflicting owners, or on a foreign owner's row, still refuses.
+ *   - Trap-3 (c60-b7bbdce049): a same-tenant witness persona whose identity resolution is refused is an unresolved
+ *     party (rule 4 unprovable), never skipped: a message to its possible user row (one that even reaches the owner
+ *     through its own `invited_by` FK) refuses `owner_fk_unproven`; the owner's self-only row still adopts.
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,6 +23,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { loadPersonaBundleFile } from '../src/server/runtime/lab/persona-bundle.ts'
 import { partitionReachableDatabases } from '../src/server/runtime/lab/lab-db-seed-adoption.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
+import { runSqliteAuto } from './helpers/db-plant-adopt-sqlite-harness.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -200,5 +204,40 @@ describe('seed adoption isolates an unreachable sidecar DB (real process)', () =
     assert.equal(res.status, 1, res.stdout + res.stderr)
     assert.deepEqual(report.adoption['refusalsByReason'], { owner_fk_foreign: 1 }, res.stdout)
     assert.ok(!aliceHolds(entries, BOB_MARKER))
+  })
+})
+
+describe('seed adoption never skips a same-tenant witness whose identity is refused (real process)', () => {
+  const TO_WITNESS = 'kovo_tc_1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a'
+  const TO_SELF = 'kovo_tc_6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d'
+  // bob shares alice's tenant but no users row holds bob's login email: his identity is refused (unresolved).
+  const SEED_SQL = `
+    CREATE TABLE users (id INTEGER PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE,
+      invited_by INTEGER REFERENCES users(id));
+    CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT NOT NULL,
+      sender_id INTEGER NOT NULL REFERENCES users(id), recipient_id INTEGER NOT NULL REFERENCES users(id));
+    INSERT INTO users VALUES (5101, 'alice@lab.test', NULL), (5102, 'bob.alt@lab.test', 5101);
+    INSERT INTO messages VALUES (801, '${TO_WITNESS}', 5101, 5102), (802, '${TO_SELF}', 5101, 5101);
+  `
+
+  test('Trap-3: a row shared with the unresolved witness refuses owner_fk_unproven', async t => {
+    const { res, report, entries } = await runSqliteAuto(t, root, SEED_SQL, {
+      markers: [TO_WITNESS, TO_SELF].map(plaintext => ({ persona: 'alice', plaintext })),
+      adoptBundle: false,
+      handles: ['alice', 'bob'],
+      tenants: { alice: 'tenant-shared', bob: 'tenant-shared' },
+    })
+    assert.deepEqual(report.adoption['refusalsByReason'], { owner_fk_unproven: 1 }, res.stdout)
+    const rows = report.adoption['rows'] as Record<string, unknown>[]
+    assert.deepEqual(rows.find(r => r['status'] === 'refused'), {
+      persona: 'alice',
+      status: 'refused',
+      reason: 'owner_fk_unproven',
+      unprovenReason: 'U2',
+      blockedBy: { unresolvedOutsiders: ['bob'], tables: ['users'] },
+      table: 'messages',
+    })
+    assert.ok(!aliceHolds(entries, TO_WITNESS), 'a row shared with the witness is never adopted')
+    assert.ok(aliceHolds(entries, TO_SELF), "the owner's self-only row still adopts")
   })
 })
