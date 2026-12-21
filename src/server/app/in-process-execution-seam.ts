@@ -725,7 +725,10 @@ export async function createInProcessExecutionSeam(
       // P8B-1: an in-process cell binds no lab ext host (a live session reads the run's SMTP / HTTP-sink planes).
       v9PlaneCaptures: { kind: 'unavailable', reason: 'in_process_cell_no_lab_ext' },
       // P5C: a caller-bound fork universe, else none (a live session checks out the run's LabRunner forks).
-      v9ForkUniverse: opts.forkUniverse ?? { kind: 'unavailable', reason: 'in_process_cell_no_lab_fork' },
+      v9ForkUniverse: opts.forkUniverse ?? {
+        kind: 'unavailable',
+        reason: 'in_process_cell_no_lab_fork',
+      },
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).

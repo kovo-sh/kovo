@@ -176,7 +176,9 @@ export function shapeSerialTwinRace(
     const before = xs.filter(e => e.roleTag === 'beforeRead' && e.seq < lo).at(-1)
     const after = xs.find(e => e.roleTag === 'afterRead' && e.seq > hi)
     const fresh = xs.filter(e => e.roleTag === 'freshState' && e.seq < (before?.seq ?? lo)).at(-1)
-    const freshState = fresh ? freshStateOf(fresh, batch, canaryPlaintexts, state.fork.scopes) : null
+    const freshState = fresh
+      ? freshStateOf(fresh, batch, canaryPlaintexts, state.fork.scopes)
+      : null
     return { before, after, fresh, freshState }
   }
   const [p, s] = [twin(parallel), twin(serial)]

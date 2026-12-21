@@ -56,9 +56,24 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 type Twin = 'vulnerable' | 'clean'
 
 /** One fake fork checkout: a host-minted id, a loopback origin and its teardown (the `LabForkUniverse` shape). */
-function forkUniverseOf(forkId: string, origin: string, dispose: () => Promise<void>): LabForkUniverse {
-  const connection = { engine: 'sqlite', container: `kovo-lab-fork-${forkId}`, file: `/data/${forkId}.db` }
-  return { forkId, backend: 'sqlite_tmpfs', origin, containerName: connection.container, connection, dispose }
+function forkUniverseOf(
+  forkId: string,
+  origin: string,
+  dispose: () => Promise<void>,
+): LabForkUniverse {
+  const connection = {
+    engine: 'sqlite',
+    container: `kovo-lab-fork-${forkId}`,
+    file: `/data/${forkId}.db`,
+  } as const
+  return {
+    forkId,
+    backend: 'sqlite_tmpfs',
+    origin,
+    containerName: connection.container,
+    connection,
+    dispose,
+  }
 }
 
 describe('P5C canonical-origin fork dial on the broker', () => {
@@ -90,9 +105,15 @@ describe('P5C canonical-origin fork dial on the broker', () => {
   it('no fork dial keeps the grant remap; a fork dial beside a grant remap or off loopback is refused', () => {
     assert.equal(exchangeOriginRemapOf(undefined, { origin: logical }), undefined)
     const grant = exchangeOriginRemapOf(undefined, { origin: logical, forkDial: dial })
-    assert.throws(() => exchangeOriginRemapOf(grant, { origin: logical, forkDial: dial }), /Fork dial refused/)
+    assert.throws(
+      () => exchangeOriginRemapOf(grant, { origin: logical, forkDial: dial }),
+      /Fork dial refused/,
+    )
     const remote = { ...dial, loopbackOrigin: 'http://10.0.0.7:4200' }
-    assert.throws(() => exchangeOriginRemapOf(undefined, { origin: logical, forkDial: remote }), /loopback/)
+    assert.throws(
+      () => exchangeOriginRemapOf(undefined, { origin: logical, forkDial: remote }),
+      /loopback/,
+    )
     const fork = exchangeOriginRemapOf(undefined, { origin: logical, forkDial: dial })!
     const direct: WireRequest = { ...wire(), url: new URL('http://127.0.0.1:4200/api/x') }
     assert.throws(() => fork.remapWire(direct), /not addressable/)
@@ -161,7 +182,11 @@ async function listen(t: Pick<TestContext, 'after'>, handle: Handler) {
 
 /** A loopback fork universe port: every `fork()` boots a fresh coupon universe (`S_0`) on its own forwarder origin. */
 function couponForkPort(t: Pick<TestContext, 'after'>, twin: Twin, canonicalHost: () => string) {
-  const ledger = { checkouts: [] as string[], disposed: [] as string[], logs: new Map<string, string[]>() }
+  const ledger = {
+    checkouts: [] as string[],
+    disposed: [] as string[],
+    logs: new Map<string, string[]>(),
+  }
   const port: LabForkPort = {
     fork: async () => {
       const forkId = `kovo_fork_${randomBytes(8).toString('hex')}`
@@ -197,14 +222,19 @@ const RACE_FORK = `
     kovo.bind({ afterRead: await kovo.http(principal.id, '/coupon?code=' + code) })
   })
 `
-const MEMBER = { member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer m-1' } } }
+const MEMBER = {
+  member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer m-1' } },
+}
 
 describe('P5C kovo.raceFork through a real seam + broker (kernel judges)', () => {
   for (const twin of ['vulnerable', 'clean'] as const) {
     it(`${twin} twin ${twin === 'vulnerable' ? 'confirms' : 'never confirms (0 FP)'} on two fresh forks`, async t => {
       const liveLog: string[] = []
       let canonical = ''
-      const live = await listen(t, couponApp(twin, () => canonical, liveLog))
+      const live = await listen(
+        t,
+        couponApp(twin, () => canonical, liveLog),
+      )
       canonical = new URL(live.origin).host
       const forks = couponForkPort(t, twin, () => canonical)
       const rt = await createSeamScanRuntime({
@@ -215,20 +245,29 @@ describe('P5C kovo.raceFork through a real seam + broker (kernel judges)', () =>
       t.after(() => rt.dispose())
       const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_FORK })
       assert.equal(out.confirmed, twin === 'vulnerable', JSON.stringify(out))
-      if (twin === 'clean') assert.match(out.reasonCode ?? '', /serial_twin_race_parallel_within_limit/)
+      if (twin === 'clean')
+        assert.match(out.reasonCode ?? '', /serial_twin_race_parallel_within_limit/)
       // Two distinct fresh forks per settled round, all disposed; each served the SAME S_0 code, yet the twins settle
       // as distinct fresh states (fork:<forkId>): a served-value identity alone would read as one shared state.
       const { checkouts } = forks.ledger
       assert.ok(checkouts.length >= 2 && checkouts.length % 2 === 0, checkouts.join(','))
       assert.equal(new Set(checkouts).size, checkouts.length)
       assert.deepEqual([...forks.ledger.disposed].sort(), [...checkouts].sort())
-      for (const id of forks.ledger.checkouts) assert.ok(forks.ledger.logs.get(id)!.includes('POST /redeem'))
-      assert.equal(liveLog.filter(l => l !== 'GET /').length, 0, `live target untouched: ${liveLog.join(',')}`)
+      for (const id of forks.ledger.checkouts)
+        assert.ok(forks.ledger.logs.get(id)!.includes('POST /redeem'))
+      assert.equal(
+        liveLog.filter(l => l !== 'GET /').length,
+        0,
+        `live target untouched: ${liveLog.join(',')}`,
+      )
     })
   }
 
   it('kovo.fork without a lab fork universe rejects fork_unavailable (fail closed)', async t => {
-    const live = await listen(t, couponApp('vulnerable', () => canonicalOf(live.origin), []))
+    const live = await listen(
+      t,
+      couponApp('vulnerable', () => canonicalOf(live.origin), []),
+    )
     const rt = await createSeamScanRuntime({ target: live.origin, personas: MEMBER })
     t.after(() => rt.dispose())
     const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: RACE_FORK })
@@ -267,7 +306,9 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
   const factLog = new HostFactLog({ runId: 'p5c', orderClock: clock })
   let wall = 0
   const tick = () => (wall = Math.max(Date.now(), wall + 1))
-  const universes = new Map<string, { issued: string[]; hits: string[] }>([['live', { issued: [], hits: [] }]])
+  const universes = new Map<string, { issued: string[]; hits: string[] }>([
+    ['live', { issued: [], hits: [] }],
+  ])
   const forks = { checkouts: [] as string[], disposed: [] as string[] }
   let issues = 0
   const port: LabForkPort = {
@@ -339,7 +380,9 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
   const recording = bindRecordedEvidence(factLog, send)
   const ports = proveHostTestPorts(recording.evidence)
   const universePort: ProveForkUniversePort =
-    forkUniverse === 'bound' ? { kind: 'bound', port } : { kind: 'unavailable', reason: 'test_no_lab_fork' }
+    forkUniverse === 'bound'
+      ? { kind: 'bound', port }
+      : { kind: 'unavailable', reason: 'test_no_lab_fork' }
   const core = buildProveHostCore({
     ...ports,
     forkUniverse: universePort,
@@ -349,7 +392,17 @@ function chainHarness(act: ActMode, forkUniverse: 'bound' | 'unavailable' = 'bou
     onCounter: name => counters.push(name),
     send: recording.send,
   })
-  const { state } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const { state } = openRoundSandbox(
+    core,
+    1,
+    1,
+    { args: {} },
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
+  )
   return { core, state, universes, forks, counters }
 }
 
@@ -370,7 +423,12 @@ async function issueThenAct(h: ChainHarness) {
 /** The same chain inside `kovo.fork` (the sandbox's call trampoline is a direct call here). */
 async function forkedChain(h: ChainHarness) {
   declareRoundChain(h.state, [], () => {})
-  await runInFork(h.core, h.state, () => issueThenAct(h), fn => Promise.resolve(fn()))
+  await runInFork(
+    h.core,
+    h.state,
+    () => issueThenAct(h),
+    fn => Promise.resolve(fn()),
+  )
 }
 
 describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twins)', () => {
@@ -427,12 +485,20 @@ describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twin
     appendChainHop(h.state, issued)
     const ports = { maskMinted: (t: string) => t, plane: chainPlaneBindPortsOf(h.core, h.state) }
     const token = bindChainValueFromHop(h.state, issued, '/token', undefined, ports)
-    await runInFork(h.core, h.state, async () => {
-      appendChainHop(h.state, await hop(h, `/act?token=${token}`))
-    }, fn => Promise.resolve(fn()))
+    await runInFork(
+      h.core,
+      h.state,
+      async () => {
+        appendChainHop(h.state, await hop(h, `/act?token=${token}`))
+      },
+      fn => Promise.resolve(fn()),
+    )
     const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
     assert.equal(out.confirmed, false)
-    assert.ok(h.counters.some(c => c.endsWith('chain_fork_scope_split')), h.counters.join(','))
+    assert.ok(
+      h.counters.some(c => c.endsWith('chain_fork_scope_split')),
+      h.counters.join(','),
+    )
   })
 })
 
@@ -440,7 +506,12 @@ describe('P5C fail-closed fork scope', () => {
   it('no fork universe, a nested fork and a non-HTTP plane inside a fork all reject', async () => {
     const off = chainHarness('gated', 'unavailable')
     await assert.rejects(
-      runInFork(off.core, off.state, () => 1, fn => Promise.resolve(fn())),
+      runInFork(
+        off.core,
+        off.state,
+        () => 1,
+        fn => Promise.resolve(fn()),
+      ),
       (err: Error & { reasonCode?: string }) => err.reasonCode === 'fork_unavailable',
     )
     const h = chainHarness('gated')
@@ -450,7 +521,12 @@ describe('P5C fail-closed fork scope', () => {
       async () => {
         assert.throws(() => assertCanonicalUniverse(h.state, 'kovo.ws'), /fork_scope_unsupported/)
         await assert.rejects(
-          runInFork(h.core, h.state, () => 2, fn => Promise.resolve(fn())),
+          runInFork(
+            h.core,
+            h.state,
+            () => 2,
+            fn => Promise.resolve(fn()),
+          ),
           /fork_nested/,
         )
         return 'done'
@@ -471,10 +547,12 @@ describe('P5C fail-closed fork scope', () => {
       { exchangeId: 'c', forkId: 'f2', role: 'race_serial' as const },
     ]
     const run = (...ids: string[]) => ids.map(exchangeId => ({ exchangeId }))
-    assert.deepEqual(forkFreshStateOf(scopes, run('a', 'b')), { kind: 'forked', freshStateId: 'fork:f1' })
+    assert.deepEqual(forkFreshStateOf(scopes, run('a', 'b')), {
+      kind: 'forked',
+      freshStateId: 'fork:f1',
+    })
     assert.deepEqual(forkFreshStateOf(scopes, run('a', 'c')), { kind: 'split' })
     assert.deepEqual(forkFreshStateOf(scopes, run('a', 'x')), { kind: 'split' })
     assert.deepEqual(forkFreshStateOf(scopes, run('x', 'y')), { kind: 'unforked' })
   })
 })
-

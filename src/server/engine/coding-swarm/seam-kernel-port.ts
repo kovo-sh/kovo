@@ -183,7 +183,10 @@ function seamPlaneCapturePort(
 }
 
 /** The prove host's fork universe for the seam's declared one (undeclared: counted + `unavailable`, fail closed). */
-function seamForkUniversePort(seam: Pick<V9Option7ExecutionSeam, 'v9ForkUniverse'>, bump: (name: string) => void) {
+function seamForkUniversePort(
+  seam: Pick<V9Option7ExecutionSeam, 'v9ForkUniverse'>,
+  bump: (name: string) => void,
+) {
   const port: ProveForkUniversePort | undefined = seam.v9ForkUniverse
   bump(port === undefined ? 'kernel.fork_universe_undeclared' : `kernel.fork_universe_${port.kind}`)
   return port ?? ({ kind: 'unavailable', reason: 'seam_fork_universe_undeclared' } as const)

@@ -32,6 +32,7 @@ const ENVIRONMENT_CODES = new Set([
   'fs_sentinel_read_only',
   'burst_not_quiesced',
   'burst_arm_unstable',
+  'fork_unavailable',
 ])
 
 function unionMembers(): Set<string> {

@@ -125,7 +125,10 @@ async function checkoutFork(
     const outcome = await universe.port.fork(effectiveRoundSignal(state.signal))
     return outcome.kind === 'forked' ? outcome : { kind: 'unavailable', reason: outcome.reason }
   } catch (err) {
-    return { kind: 'unavailable', reason: `checkout failed: ${(err as Error).message ?? String(err)}` }
+    return {
+      kind: 'unavailable',
+      reason: `checkout failed: ${(err as Error).message ?? String(err)}`,
+    }
   }
 }
 
@@ -253,7 +256,11 @@ export async function sendForkIsolatedDecoy(
         throw new ChainAblationNotSent('fork_replay_diverged')
       }
     }
-    const sent: PreparedExchange = { ...decoy, dial: onSibling, sessionKey: jarOf(decoy.sessionKey) }
+    const sent: PreparedExchange = {
+      ...decoy,
+      dial: onSibling,
+      sessionKey: jarOf(decoy.sessionKey),
+    }
     return { decoy: sent, sent: await send(sent) }
   } finally {
     for (const jar of jars) core.wire.endSession(jar)

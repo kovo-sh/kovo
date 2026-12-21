@@ -77,6 +77,8 @@ export type ProveSandboxMisuseCode =
   | 'live_page_round_ended'
   | 'secret_foreign_origin'
   | 'secret_placeholder_unsubstituted'
+  | 'fork_unavailable'
+  | 'fork_scope_unsupported'
 
 /**
  * Exhaustive misuse table: `script_error` (the worker's own call shape / scope / input defect: a malformed-input hard
@@ -115,6 +117,9 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   // `owner.secret(...)` in a live page carrier other than a top-level fill on the persona's login origin.
   secret_foreign_origin: 'script_error',
   secret_placeholder_unsubstituted: 'script_error',
+  // P5C: the run has no lab fork universe (or its checkout failed); `kovo.ws` / `kovo.browser` inside a fork.
+  fork_unavailable: 'environment',
+  fork_scope_unsupported: 'script_error',
 } satisfies Record<ProveSandboxMisuseCode, 'script_error' | 'environment'>)
 
 const MISUSE_KIND_CLASS = { script_error: I, environment: G } as const

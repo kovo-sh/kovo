@@ -168,7 +168,8 @@ export class GrantLoopbackOriginRemap {
   #optionalHeaders(headers: Readonly<Record<string, string>> | undefined): {
     headers?: Record<string, string>
   } {
-    if (this.#headers === 'preserve_logical') return { headers: this.#requestHeaders(headers ?? {}) }
+    if (this.#headers === 'preserve_logical')
+      return { headers: this.#requestHeaders(headers ?? {}) }
     return headers ? { headers: this.#requestHeaders(headers) } : {}
   }
 
