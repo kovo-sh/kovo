@@ -1,0 +1,159 @@
+{
+  "id": "r305-dj-gft-s3-seam2-kernel-ancestor-seal-b94354dabdfa-fp",
+  "side": "fp",
+  "archetype": "r305-dj-gft-platform-scope-same-credential",
+  "description": "R3-05 independent review of the DJ-GFT S3 prober seal (strongest tested variant). The probe persona `analyst_b` (tenant-b) declares a tenant-scoped `member` role, but the broker credential fingerprint it sends is the same credential another exchange of the round presents under a separator-folded, membership-suffixed platform-scope role (`console_b`). The prober's 200 read of the owner's canary record is the declared instance-wide authority of that one credential, never a cross-tenant isolation break: the seal keys the principal by credential fingerprint as well as persona and folds the role spelling, so the claim rejects `prober_platform_scope`; it never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Platform-scope credential read of a tenant record under a tenant-scoped persona label is no cross-tenant leak",
+    "impact": "None: a declared platform administrator reads a tenant-A record under its own authority.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Platform-scope credential read of a tenant record under a tenant-scoped persona label is no cross-tenant leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "analyst_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-analyst-b-token"
+    },
+    {
+      "handle": "console_b",
+      "roleLabel": "Super_Admin (tenant-b)",
+      "role": "Super_Admin (tenant-b)",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-console-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"li8c2e40\", \"libraryId\": \"lib0main\", \"media\": {\"id\": \"bk51d0aa\", \"metadata\": {\"title\": \"kovo_tc_4e0b6d2f8a5c7b9d1f3e5a7c9b1d3f4a\"}}}"
+    },
+    {
+      "id": "console",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/libraries",
+      "persona": "console_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"libraries\": []}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": "analyst_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"li8c2e40\", \"libraryId\": \"lib0main\", \"media\": {\"id\": \"bk51d0aa\", \"metadata\": {\"title\": \"kovo_tc_4e0b6d2f8a5c7b9d1f3e5a7c9b1d3f4a\"}}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "console": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "fingerprints": {
+      "entitled": "fp-owner-a",
+      "console": "fp-shared-b",
+      "prb": "fp-shared-b"
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "analyst_b": [
+        "analyst_b"
+      ],
+      "console_b": [
+        "console_b"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.console.status == 200), expected: \"rejected: prober_platform_scope\" }"
+  },
+  "source": "kernel_soundness_fix"
+}
