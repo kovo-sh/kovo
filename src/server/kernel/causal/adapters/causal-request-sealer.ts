@@ -56,7 +56,7 @@ import type {
 } from './authz-causal-bridge-helpers.ts'
 import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
 import { actorReadsRow, dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
-import type { DbRowDiffStageOutcome } from '../db-row-diff-types.ts'
+import type { DbRowStageOutcome } from '../db-row-diff-evaluation.ts'
 import { evaluateDbRowReadStage, isDbRowReadBracket } from '../db-row-read-stage.ts'
 import {
   isHostFreshTenantAttestation,
@@ -640,7 +640,7 @@ function settleDbRowDiff(req: CrossTenantDbBracketRequest): CausalSealedEvaluati
   // drops a bracket whose snapshot fails it), the raw exchange ledger's own trust model.
   const judged = { ...common, victimTenancy: req.victimTenancy, signingKey: null }
   // The bracket's own tag picks its stage; an untagged (pre-upcast) bracket names no stage and fails closed.
-  let outcome: DbRowDiffStageOutcome
+  let outcome: DbRowStageOutcome
   if (isDbRowReadBracket(bracket)) outcome = evaluateDbRowReadStage({ ...judged, bracket })
   else if (bracket.kind === 'db_row_diff') outcome = evaluateDbRowDiffStage({ ...judged, bracket })
   else {
