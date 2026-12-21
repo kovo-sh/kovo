@@ -890,6 +890,8 @@ const me = (who: string): Raw => ({
 describe('temporal_revocation: wire effect witness before the replay, sibling rule', () => {
   interface Order {
     readonly revoker?: string
+    /** 2B-Pre-4k3: a strict (non-self-service) `account_disable` scope over the same arms. */
+    readonly strict?: boolean
     readonly sibling?: string
     readonly deniedAfterReplay?: boolean
     /** C104a W1 broker custody: personas the host never issued (`null`: every arm unattested). */
@@ -917,11 +919,18 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
         deniedAfter: s.arms[late ? s.arms.length - 1 : 2]!,
       },
       postRevokeReplay: probe,
-      revocationScope: {
-        kind: 'credential_revoke',
-        revocation: 'token_revoke',
-        loginRepeat: s.arms[late ? 2 : 3]!,
-      },
+      revocationScope: o.strict
+        ? {
+            kind: 'credential_revoke',
+            revocation: 'account_disable',
+            freshLoginGranted: s.arms[late ? 2 : 3]!,
+            freshLoginRejection: s.arms[late ? s.arms.length - 1 : 2]!,
+          }
+        : {
+            kind: 'credential_revoke',
+            revocation: 'token_revoke',
+            loginRepeat: s.arms[late ? 2 : 3]!,
+          },
       control,
       effect,
       premises: [],
@@ -979,8 +988,9 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
     )
   })
 
-  test("FP keep-issuer-session: the replay is the revoking issuer's own kept session", () => {
-    const { s, e } = fixture({ revoker: 'g0' })
+  // 2B-Pre-4k3: G0 revoking itself is self-service on `logout` / `token_revoke` / `password_reset` only.
+  test("FP keep-issuer-session: the replay is the revoking issuer's own kept session (account_disable)", () => {
+    const { s, e } = fixture({ revoker: 'g0', strict: true })
     rejected(
       adaptTemporalRevocation(e, s.p),
       'causal_boundary_uncontrolled',

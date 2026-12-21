@@ -13,7 +13,7 @@
  * The adapter names only the STANDING it claims (`CredentialStanding`); the judge re-derives custody and checks it:
  *  - `never_issued` (a host forgery): derived custody is `not_host_issued`;
  *  - `revoked_grant` (a revoked grant G0 replayed): derived custody is `host_issued`, the cited revocation is a served
- *    write, and the cited effect arm is wire-denied as unauthenticated (an auth-sink redirect too; a resource-authz
+ *    write (`revocationEventServed`), and the cited effect arm is wire-denied as unauthenticated (an auth-sink redirect too; a resource-authz
  *    `forbidden` only shows G0 lost access), strictly between the revocation and the probe in host order, on
  *    the probe's origin with exactly the probe's credential atom set (the attested `principal` axis) and a host-issued
  *    binding of the same persona handle: the host witnessed G0 itself refused after the revocation, so the probe
@@ -30,8 +30,11 @@ import type {
 import { all, evaluateObligationTree, need } from '../primitives/obligation-core.ts'
 import type { ObligationUnsat } from '../primitives/obligation-types.ts'
 import {
+  exchangeIsPostRedirectGet,
+  foldOutcome,
   foldSealedOutcome,
   outcomeAdmits,
+  returnToRedirectResidue,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
@@ -119,6 +122,31 @@ const REVOKED_GRANT = all(
 const rejected = (reason: CredentialCustodyReject): CredentialCustodyMiss =>
   Object.freeze({ kind: 'reason', reason })
 
+/**
+ * 2B-Pre-4k3 (legacy `temporal-revocation.ts` acknowledged event): the cited revocation is a served state-changing
+ * request, read off the sealed wire. Its decoded operation is a write, and its sealed outcome is a substantive `2xx`, a
+ * bodiless `204` (a logout that answers no content), or a non-login `302` / `303` Post-Redirect-Get bounce onto the
+ * request's own origin that neither returns to the request's own path (a redirect back to the form is a refusal) nor
+ * carries a return-to residue naming the request (a login bounce). A login / SSO sink is a sealed denial, never served;
+ * `301` / `307` / `308` re-send the request elsewhere, so they never show THIS request was served. Never proves the
+ * revocation took effect: the cited effect arm does.
+ */
+export function revocationEventServed(p: FactEvidenceProjection, revoke: CustodyArm): boolean {
+  const op = p.view.decodedOperation(revoke.ref)
+  if (!op.ok || op.value.isReadOperation) return false
+  const o = foldSealedOutcome(p.view, revoke.ref)
+  if (outcomeAdmits(o, 'ok', 'credit')) return true
+  if (o.kind === 'ok') return o.payload === 'empty' && o.outcome.status === 204
+  if (o.kind !== 'other' || o.outcome.kind !== 'redirect') return false
+  const raw = foldOutcome(revoke.fact)
+  return (
+    raw.kind === 'redirect' &&
+    raw.redirect === 'other' &&
+    exchangeIsPostRedirectGet(revoke.fact) &&
+    returnToRedirectResidue(revoke.fact) === null
+  )
+}
+
 /** Every projection arm a standing cites (each must be minted by the projection: the evaluator's spec stage). */
 export function credentialStandingArms(
   standing: CredentialStanding<CustodyArm>,
@@ -151,13 +179,7 @@ export function judgeCredentialCustody(
     case 'revoked_access_grant': {
       const access = standing.kind === 'revoked_access_grant'
       if (derived.kind !== 'host_issued') return rejected('revoked_credential_not_host_issued')
-      const revocation = p.view.decodedOperation(standing.revoke.ref)
-      if (
-        !revocation.ok ||
-        revocation.value.isReadOperation ||
-        !outcomeAdmits(foldSealedOutcome(p.view, standing.revoke.ref), 'ok', 'credit')
-      )
-        return rejected('revocation_not_served_write')
+      if (!revocationEventServed(p, standing.revoke)) return rejected('revocation_not_served_write')
       const denial = foldSealedOutcome(p.view, standing.deniedAfter.ref)
       if (
         !outcomeAdmits(denial, 'denied', 'credit') &&

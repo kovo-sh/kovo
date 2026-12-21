@@ -7,6 +7,9 @@
  * first served after the revoke, a self-service or sibling-session revoker, and an un-revoked read-replay spec.
  * 2B-Pre-4k2: every pin of the `r305-p2-2bpre4k2-temporal-sealer-fp` corpus case (a closed `revocationScope`, a cited
  * read replay) settles through the sealer under the production KIS tap and replays offline to the same verdict.
+ * 2B-Pre-4k3: a bodiless `204` / non-login `302` revoke is a served revocation event, and G0 may revoke itself only on
+ * the self-service kinds (`logout` / `token_revoke` / `password_reset`); `r305-p2-2bpre4k3-temporal-204-self-logout-fp`
+ * pins every rejecting twin (login bounce, redirect back, read revoke, self-issued strict revoke) the same way.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -135,6 +138,12 @@ interface Opts {
   /** G0's pre-revoke own read (default: a served `GET` of the note). */
   readonly own?: Raw
   readonly otherWrites?: readonly string[]
+  /** The revoke's method and bodiless response (default: a served JSON `POST /api/sessions/revoke`). */
+  readonly revokeAs?: {
+    readonly method: string
+    readonly status: number
+    readonly headers: Readonly<Record<string, string>>
+  }
   /** The revocation scope over the sealed arms (default: another persona's `token_revoke` with re-login `ex-5`). */
   readonly scope?: (arms: readonly CustodyArm[]) => RevocationScope<CustodyArm>
 }
@@ -145,13 +154,24 @@ interface Opts {
  */
 function readReplay(o: Opts = {}) {
   const ownRead = o.own ?? get(NOTE, 'g0', 200, o.doc ?? PRIVATE_NOTE)
-  const revoke: Raw = {
-    method: 'POST',
-    pathAndQuery: '/api/sessions/revoke',
-    requestHeaders: { ...plane(o.revoker ?? 'admin'), 'content-type': 'application/json' },
-    requestBody: '{"session":"g0"}',
-    ...jsonRes(200, { ok: true }),
-  }
+  const r = o.revokeAs
+  const revoke: Raw =
+    r === undefined
+      ? {
+          method: 'POST',
+          pathAndQuery: '/api/sessions/revoke',
+          requestHeaders: { ...plane(o.revoker ?? 'admin'), 'content-type': 'application/json' },
+          requestBody: '{"session":"g0"}',
+          ...jsonRes(200, { ok: true }),
+        }
+      : {
+          method: r.method,
+          pathAndQuery: '/api/logout',
+          requestHeaders: plane(o.revoker ?? 'admin'),
+          status: r.status,
+          responseHeaders: r.headers,
+          responseBody: '',
+        }
   const raws: Raw[] = [
     get('/api/me', 'g0', 200, { id: 'u-v' }),
     ...(o.ownAfterRevoke ? [revoke, ownRead] : [ownRead, revoke]),
@@ -309,10 +329,81 @@ describe('P2-2B-Pre-4k read_replay_post_revoke: revoked G0 own-data read replay'
     rejected(r, 'causal_boundary_uncontrolled', 'revocation_event_not_bound_to_credential')
   })
 
-  test("FP issuer session: G0's own logout kept-session replay is no revocation of a live grant", () => {
-    const { s, e } = readReplay({ revoker: 'g0' })
+  // 2B-Pre-4k3: G0 revoking itself is self-service only on `logout` / `token_revoke` / `password_reset`.
+  test("FP issuer session: G0's own kept-session replay is no account_disable of a live grant", () => {
+    const { s, e } = readReplay({
+      revoker: 'g0',
+      scope: a => ({
+        kind: 'credential_revoke',
+        revocation: 'account_disable',
+        freshLoginGranted: a[4]!,
+        freshLoginRejection: a[3]!,
+      }),
+    })
     const r = adaptTemporalRevocation(e, s.p)
     rejected(r, 'causal_boundary_uncontrolled', 'replay_is_issuer_session')
+  })
+
+  for (const revocation of ['grant_revoke', 'share_revoke'] as const)
+    test(`FP issuer session: G0 issuing its own ${revocation} keeps the strict issuer veto`, () => {
+      const { s, e } = readReplay({
+        revoker: 'g0',
+        scope: a => ({
+          kind: 'grant_or_share_revoke',
+          revocation,
+          preGrantControl: a[0]!,
+          grantEvent: a[1]!,
+        }),
+      })
+      const r = adaptTemporalRevocation(e, s.p)
+      rejected(r, 'causal_boundary_uncontrolled', 'replay_is_issuer_session')
+    })
+
+  test('TP self-service: G0 revoking its own token (401 witness, served replay) confirms', () => {
+    const { s, e } = readReplay({ revoker: 'g0' })
+    assert.equal(adaptTemporalRevocation(e, s.p).ok, true)
+  })
+
+  const LOGOUT = (): RevocationScope<CustodyArm> => ({
+    kind: 'credential_revoke',
+    revocation: 'logout',
+    loginRepeat: null,
+  })
+  for (const [tag, status, headers] of [
+    ['204', 204, {}],
+    ['302 home', 302, { location: '/' }],
+    ['303 dashboard', 303, { location: '/dashboard' }],
+  ] as const)
+    test(`TP self-logout: POST /api/logout -> ${tag} with the 401 witness confirms`, () => {
+      const revokeAs = { method: 'POST', status, headers }
+      const { s, e } = readReplay({ revoker: 'g0', revokeAs, scope: LOGOUT })
+      const r = adaptTemporalRevocation(e, s.p)
+      assert.ok(r.ok, JSON.stringify(r))
+      assert.equal(r.confirmed, true)
+    })
+
+  for (const [tag, method, status, headers] of [
+    ['302 login bounce', 'POST', 302, { location: '/login' }],
+    ['302 back to its own path', 'POST', 302, { location: '/api/logout?error=csrf' }],
+    ['302 return-to residue', 'POST', 302, { location: '/gate?next=/api/logout' }],
+    ['302 off-origin', 'POST', 302, { location: 'https://other.example.test/' }],
+    ['307 re-send', 'POST', 307, { location: '/' }],
+    ['200 empty', 'POST', 200, {}],
+    ['GET 204', 'GET', 204, {}],
+    ['GET 302', 'GET', 302, { location: '/' }],
+  ] as const)
+    test(`FP revocation event: a ${tag} logout is no served revocation`, () => {
+      const revokeAs = { method, status, headers }
+      const { s, e } = readReplay({ revoker: 'g0', revokeAs, scope: LOGOUT })
+      const r = adaptTemporalRevocation(e, s.p)
+      rejected(r, 'causal_boundary_uncontrolled', 'revocation_effect_unwitnessed')
+    })
+
+  test('FP self-logout: a 204 logout whose effect is a 403 shows no revoked credential', () => {
+    const revokeAs = { method: 'POST', status: 204, headers: {} }
+    const { s, e } = readReplay({ revoker: 'g0', revokeAs, scope: LOGOUT, deniedStatus: 403 })
+    const r = adaptTemporalRevocation(e, s.p)
+    rejected(r, 'causal_boundary_uncontrolled', 'revocation_effect_authz_only')
   })
 
   test('FP spec: a read replay outside a revoked-grant standing never discharges', () => {
@@ -525,6 +616,62 @@ describe('R3-05 review: grant revoke pre-grant control must be the replay reques
       corpus.causalSealerPins.map(p => p.side),
       ['tp', 'fp', 'fp'],
     )
+  })
+
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
+      const { live, row } = settleWithKis(pin.request)
+      assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
+      if (!live.ok) {
+        assert.equal(live.rejectCode, pin.expected.rejectCode)
+        assert.equal(missOf(live.unsat), pin.expected.reason)
+      }
+      const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson(row))
+      assert.ok(snapshot)
+      const replayed = evaluateSnapshot(snapshot)
+      assert.equal(replayed?.confirmed, live.ok)
+      assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)
+    })
+})
+
+// ---- 2B-Pre-4k3: 204 / 302 revocation events and self-service logout, settled through the sealer and the KIS capsule ----
+
+describe('P2-2B-Pre-4k3: 204 / 302 logouts and self-logout parity through the sealer and the KIS capsule', () => {
+  const CASE = 'r305-p2-2bpre4k3-temporal-204-self-logout-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly covers: { readonly files: readonly string[] }
+    readonly causalSealerPins: readonly SealerPin[]
+  }
+
+  test('the case is a rejecting fp corpus pin covering the new kernel sibling and every twin', () => {
+    assert.equal(corpus.id, CASE)
+    assert.equal(corpus.side, 'fp')
+    assert.ok(
+      corpus.covers.files.includes('src/server/kernel/causal/adapters/temporal-revocation-adapter.ts'),
+    )
+    const fp = corpus.causalSealerPins.filter(p => p.side === 'fp')
+    const reasons = new Set(fp.map(p => p.expected.reason))
+    for (const r of [
+      'revocation_effect_unwitnessed',
+      'revocation_effect_authz_only',
+      'revocation_event_not_bound_to_credential',
+      'replay_is_issuer_session',
+    ])
+      assert.ok(reasons.has(r), r)
+    const issuer = fp.filter(p => p.expected.reason === 'replay_is_issuer_session')
+    assert.deepEqual(issuer.map(p => p.request.revocationScope.revocation).sort(), [
+      'account_disable',
+      'grant_revoke',
+      'share_revoke',
+    ])
+    const tp = corpus.causalSealerPins.filter(p => p.side === 'tp')
+    const revokeStatus = (p: SealerPin) =>
+      p.request.ledger.find(x => x.exchangeId === p.request.revoke)?.status
+    assert.deepEqual(tp.map(revokeStatus).sort(), [204, 204, 302])
   })
 
   for (const pin of corpus.causalSealerPins)

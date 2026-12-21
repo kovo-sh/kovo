@@ -589,7 +589,8 @@ const getNoteAs = (who: string, status: number): Raw => ({
   requestHeaders: plane(who),
   ...jsonRes(status, status === 200 ? { id: 'n-1', code: '0' } : { error: 'unauthorized' }),
 })
-function temporalRevocation(revoker = 'admin') {
+/** `strict`: an `account_disable` scope (2B-Pre-4k3: G0 may revoke itself only on a self-service kind). */
+function temporalRevocation(revoker = 'admin', strict = false) {
   const revoke = post(revoker, '/api/sessions/revoke', { session: 'g0' })
   const me: Raw = {
     method: 'GET',
@@ -604,7 +605,14 @@ function temporalRevocation(revoker = 'admin') {
     revoke: id(2),
     effectWitness: { kind: 'served_then_denied', servedBefore: id(1), deniedAfter: id(3) },
     postRevokeReplay: d.probe,
-    revocationScope: { kind: 'credential_revoke', revocation: 'token_revoke', loginRepeat: id(4) },
+    revocationScope: strict
+      ? {
+          kind: 'credential_revoke',
+          revocation: 'account_disable',
+          freshLoginGranted: id(4),
+          freshLoginRejection: id(3),
+        }
+      : { kind: 'credential_revoke', revocation: 'token_revoke', loginRepeat: id(4) },
     control: d.control,
     effect: d.effect,
     premises: [],
@@ -880,7 +888,7 @@ const FAMILIES: readonly FamilyCase[] = [
   {
     name: 'temporal_revocation',
     tp: () => temporalRevocation(),
-    twin: () => temporalRevocation('g0'),
+    twin: () => temporalRevocation('g0', true),
     twinCode: 'causal_boundary_uncontrolled',
     twinReason: 'replay_is_issuer_session',
   },
