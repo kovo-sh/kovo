@@ -35,7 +35,7 @@ import { join } from 'node:path'
 import { DELIVERABLE_CHECK_INFRA_FAULT_DETAIL } from './host-deliverable-gate.mts'
 import type { GitRun } from './landed-on-main.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
-import { pidAlive } from './pid-claim.mts'
+import { type BootIdentity, ownerAlive } from './boot-safe-lock.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
@@ -130,6 +130,7 @@ interface InboxModule {
         meta: {
           runId: string
           pid: number
+          owner: BootIdentity | null
           closed: boolean
           nodes: { id: string; status: string; afterBranches: string[] }[]
         }
@@ -138,7 +139,7 @@ interface InboxModule {
 }
 
 /**
- * Pending nodes of live (alive-PID, unclosed) `--dag` runs whose `afterBranches` name `branch`. Loaded lazily: the
+ * Pending nodes of live (boot-safe owner alive, unclosed) `--dag` runs whose `afterBranches` name `branch`. Loaded lazily: the
  * inbox module top-level-awaits kovo-dispatch-dag.mjs, which imports this one (a static edge deadlocks evaluation).
  */
 export async function afterBranchWaiters(
@@ -166,7 +167,7 @@ export async function afterBranchWaiters(
       continue
     }
     const { meta } = read
-    if (meta.closed || !pidAlive(meta.pid)) continue
+    if (meta.closed || !ownerAlive(meta.pid, meta.owner)) continue
     for (const n of meta.nodes) {
       if (n.status !== 'pending') continue
       if (n.afterBranches.some(b => streamKeyOf(b) === key))
