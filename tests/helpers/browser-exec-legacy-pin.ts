@@ -207,3 +207,19 @@ export function judgeLegacyBrowserPin(
   const result = kernel.evaluateCausalProof(arming.request)
   return { confirmed: result.ok, result }
 }
+
+/**
+ * A translated pin's verdict as `{ confirmed, reasonCode }`: the kernel's typed reason of a miss (an obligation's need
+ * code, else the gate / leaf reason, exactly as the settlement relays it), or `unarmed:<reason>` for custody the host
+ * producer never arms.
+ */
+export function judgeLegacyBrowserVerdict(input: Rec): {
+  readonly confirmed: boolean
+  readonly reasonCode?: string
+} {
+  const { confirmed, result } = judgeLegacyBrowserPin(input)
+  if ('kind' in result) return { confirmed, reasonCode: `unarmed:${result.reason}` }
+  if (result.ok) return { confirmed }
+  const u = result.unsat
+  return { confirmed, reasonCode: 'cause' in u ? u.code : u.reason }
+}

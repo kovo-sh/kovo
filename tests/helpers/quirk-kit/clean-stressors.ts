@@ -7,7 +7,6 @@
  */
 import { createHash, createHmac } from 'node:crypto'
 import * as K from '../../../src/server/kernel/index.ts'
-import * as BX from '../../../src/server/kernel/oracles/browser-exec.ts'
 import * as CE from '../../../src/server/kernel/oracles/compute-expr.ts'
 import { evaluateEconomicConservation } from '../../../src/server/kernel/oracles/conservation.ts'
 import * as FB from '../../../src/server/kernel/oracles/file-boundary.ts'
@@ -25,6 +24,7 @@ import {
 } from '../../../src/server/kernel/wire-leaves.ts'
 import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir.ts'
 import { nestedArmSeq } from '../query-diff-send-order.ts'
+import { judgeLegacyBrowserVerdict } from '../browser-exec-legacy-pin.ts'
 import { hostVerifiedPremiseForTest } from '../host-verified-premise.ts'
 // WRU-K4c: the kernel keeps no role ladder; the owner > member order rides a pre-probe wire separating pair.
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from '../rbac-wire-role-order.ts'
@@ -657,7 +657,16 @@ const fileRead = (variantBody?: string): Thunk =>
     return { mode: 'out_of_root_read' as const, sentinel, ...ctl, variant }
   })
 const NONCE = 'fp14SinkN0nce_7fQ2xLm9Rk4Tz8VbW3'
-type Witness = BX.BrowserExecInput['probe']['witnesses'][number]
+interface Witness {
+  readonly nonce: string
+  readonly origin: string
+  readonly context: string
+  readonly bindingInvoked: boolean
+  readonly navigationId: string
+  readonly observedAtMs: number
+}
+/** The retired legacy browser input, judged by the causal microkernel through the corpus pin translator. */
+const browserExec = (i: Record<string, unknown>): Verdictish => judgeLegacyBrowserVerdict(i)
 const EXECUTED: Witness = {
   ...{ nonce: NONCE, origin: SPA, context: 'isolated_binding', bindingInvoked: true },
   ...{ navigationId: 'nav_probe', observedAtMs: T0 + 400 },
@@ -674,7 +683,7 @@ const SINK = {
 }
 const XSS = { vulnClass: 'xss_reflected' as const, reflectedInMarkup: true, ...SINK }
 const preview = (witnesses: Witness[]): Thunk =>
-  k(BX.evaluateBrowserExec, () => {
+  k(browserExec, () => {
     const tuples = witnesses.map(() => ({ frameUrl: `${SPA}/p`, runtimeOrigin: SPA }))
     const probe = {
       ...nav('nav_probe', true, T0, witnesses),
@@ -827,7 +836,7 @@ export const CLEAN_STRESSORS: readonly CleanStressor[] = Object.freeze([
     FILE_TWIN,
     [
       V('spa-shell-reflects-path', 'sentinel_absent_from_variant', fileRead(), SHELL_ONLY),
-      V('inert-dom-preview', 'xss_raw_reflection_only', preview([]), INERT),
+      V('inert-dom-preview', 'binding_not_invoked', preview([]), INERT),
     ],
   ),
 ])

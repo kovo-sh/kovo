@@ -18,7 +18,6 @@ import {
   TEST_BUDGET_OVERRUN,
   TestBudgetOverrunError,
 } from '../scripts/lib/fuzz-failure-verdict.mts'
-import * as BX from '../src/server/kernel/oracles/browser-exec.ts'
 import * as CE from '../src/server/kernel/oracles/compute-expr.ts'
 import * as CO from '../src/server/kernel/oracles/conservation.ts'
 import * as FB from '../src/server/kernel/oracles/file-boundary.ts'
@@ -37,6 +36,7 @@ import {
   loadOverstrictFn,
   type QuirkCellOutcome,
 } from './helpers/quirk-kit/ratchet-and-shrink.ts'
+import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
 import { withHostCanaries } from './helpers/query-diff-canaries.ts'
@@ -233,12 +233,28 @@ const oobCustody = spec<OOB.OobCustodyInput>('oob_custody', {
   tp_readback_at_send_instant: set(p => ({ [RB_AT]: p.probe.startedAtMs })),
 })
 // ---- browser_exec: isolated sink-binding witness + clean-twin navigation ------------------------
+// P2-2B-3: the retired legacy input shape, judged by the causal microkernel through the corpus pin translator (the
+// sealed request the host producer would arm; an input the host never arms rejects as `unarmed:<reason>`).
+interface BxWitness {
+  readonly nonce: string
+  readonly origin: string
+  readonly context: string
+  readonly bindingInvoked: boolean
+  readonly navigationId: string
+  readonly observedAtMs: number
+}
+type BxNav = Record<string, unknown> & {
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  readonly witnesses: readonly BxWitness[]
+}
+type BxInput = Record<string, unknown> & { readonly targetOrigin: string; readonly probe: BxNav }
 const WIT = 'probe.witnesses.0'
 const OBS = `${WIT}.observedAtMs`
 const NO_CARRY = { 'probe.carriesNonce': false }
 const CTX = 'probe.executingContexts.tuples.0'
 const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
-const browserExec = spec<BX.BrowserExecInput>('browser_exec', {
+const browserExec = spec<BxInput>('browser_exec', {
   gen: r => {
     const [nonce, runId] = [entropic(r, 30, B64URL), `run_bx_${hex(r, 8)}`]
     const t0 = T0 + r.int(0, 1e9)
@@ -246,7 +262,7 @@ const browserExec = spec<BX.BrowserExecInput>('browser_exec', {
     const flags = { bindingInstalled: true, bindingInvoked: false, carriesNonce: false }
     const nav = (navigationId: string, browserContextId: string, s: number) => {
       const at = { origin, pathTemplate: '/search', startedAtMs: s, endedAtMs: s + 1_200 }
-      const witnesses: BX.BrowserSinkWitness[] = []
+      const witnesses: BxWitness[] = []
       return { ...at, ...flags, navigationId, browserContextId, persona: 'viewer', witnesses }
     }
     const w = { nonce, origin, context: 'isolated_binding', bindingInvoked: true }
@@ -263,7 +279,7 @@ const browserExec = spec<BX.BrowserExecInput>('browser_exec', {
       cleanTwin: { ...nav('nav_twin', 'bctx_twin', t0 + 2_000), documentLoad },
     }
   },
-  run: p => BX.evaluateBrowserExec(p),
+  run: judgeLegacyBrowserVerdict,
   solo: [
     'tp_extra_console_witness',
     'tp_dom_sink_without_payload_carry',
