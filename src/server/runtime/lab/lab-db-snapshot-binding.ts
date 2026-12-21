@@ -11,8 +11,19 @@
  * the read, nor relabels a verified database's `row_absent` locate answer (a refused location arms nothing either
  * way). A failed discovery is not cached: the next read retries it. The port never throws: every failure is a typed
  * refusal, and a `database_unverified` location names its cause (`detail`).
+ *
+ * `prewarmSignal` (the run's lifetime) starts that discovery eagerly, so it overlaps the prove script instead of
+ * running inside the settlement clock; each read races the shared resolution against its OWN signal, so a per-round
+ * abort refuses at once (`read_aborted` / `locate_aborted`) without cancelling the run-level discovery. Each verified
+ * database's introspected catalog is kept and reused by `locateDbCanaries` (no re-introspection per locate).
  */
-import { createDbPlant, type DbConnection, type DbPlant, type DbPlantExecutor } from './db-plant.ts'
+import {
+  createDbPlant,
+  type DbConnection,
+  type DbPlant,
+  type DbPlantExecutor,
+  type DbSchemaGraph,
+} from './db-plant.ts'
 import {
   captureDbRowSnapshot,
   locateDbCanaries,
@@ -26,10 +37,16 @@ import { expandPostgresSiblingDatabases } from './lab-db-postgres-siblings.ts'
 export interface LabDbSnapshotBindingArgs {
   readonly exec: DbPlantExecutor
   readonly connections: (signal: AbortSignal) => Promise<readonly DbConnection[]>
+  /** The run's lifetime: when set (and live), discovery starts at bind time instead of on the first read. */
+  readonly prewarmSignal?: AbortSignal
 }
 
 interface Resolved {
-  readonly plants: readonly { readonly plant: DbPlant; readonly tables: ReadonlySet<string> }[]
+  readonly plants: readonly {
+    readonly plant: DbPlant
+    readonly graph: DbSchemaGraph
+    readonly tables: ReadonlySet<string>
+  }[]
   /**
    * Candidates whose catalog introspection failed (`<engine>: <error>`): a read no verified database answers (or every
    * read, when no candidate verified) refuses `database_unverified` naming them.
@@ -38,6 +55,25 @@ interface Resolved {
 }
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** `work`, or a rejection with `signal`'s reason the moment `signal` aborts (`work` itself keeps running). */
+function raceAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason as unknown)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason as unknown)
+    signal.addEventListener('abort', onAbort, { once: true })
+    work.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
+}
 
 /** The bound snapshot port over the run's lab databases (module doc). */
 export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapshotPort {
@@ -58,7 +94,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
           const plant = createDbPlant(conn, args.exec)
           try {
             const graph = await plant.introspect(signal)
-            return { kind: 'verified', plant, tables: new Set(graph.tables.keys()) } as const
+            return { kind: 'verified', plant, graph, tables: new Set(graph.tables.keys()) } as const
           } catch (err) {
             // A candidate that is no database (or not this engine) holds no target table: never a capture source.
             signal.throwIfAborted()
@@ -76,6 +112,9 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
     })
     return resolving
   }
+  const prewarm = args.prewarmSignal
+  // A failed prewarm is not cached (`resolving` resets): the first read retries discovery and names its failure.
+  if (prewarm !== undefined && !prewarm.aborted) resolve(prewarm).then(undefined, () => undefined)
   const unverified = 'database_unverified'
   return {
     kind: 'bound',
@@ -91,7 +130,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       })
       let resolved: Resolved
       try {
-        resolved = await resolve(signal)
+        resolved = await raceAbort(resolve(signal), signal)
       } catch (err) {
         if (signal.aborted)
           return {
@@ -116,7 +155,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         canaries.map((): CanaryLocation => ({ kind: 'refused', reason: unverified, detail }))
       let resolved: Resolved
       try {
-        resolved = await resolve(signal)
+        resolved = await raceAbort(resolve(signal), signal)
       } catch (err) {
         if (signal.aborted) return all(`locate_aborted: lab_db_discovery: ${errText(err)}`)
         return all(`lab_db_discovery_failed: ${errText(err)}`)
@@ -133,6 +172,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
           canaries,
           ownership,
           signal,
+          resolved.plants.map(p => p.graph),
         )
       } catch (err) {
         // A read failure leaves no location provable (fail closed), naming the failure; an aborted read (the

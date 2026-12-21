@@ -17,6 +17,8 @@ interface Dialect {
   readonly asText: (column: string) => string
   /** Exact (binary) text equality of `column` and `value`. */
   readonly equals: (column: string, value: string) => string
+  /** Exact (binary) text equality of `column` and ANY of `values`: one `IN (...)` with `equals`' semantics. */
+  readonly inValues: (column: string, values: readonly [string, ...string[]]) => string
   /** Binary (case-sensitive, wildcard-free) containment of `value` anywhere in `column`'s text form. */
   readonly contains: (column: string, value: string) => string
   /** One JSON-array cell aggregating `object` (JSON object expr over `pairs`) across the matched rows. */
@@ -165,6 +167,8 @@ const POSTGRES: Dialect = {
   text: v => `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
   asText: c => `CAST(${c} AS text)`,
   equals: (c, v) => `${pgBinaryText(c)} = convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
+  inValues: (c, vs) =>
+    `${pgBinaryText(c)} IN (${vs.map(v => `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`).join(', ')})`,
   contains: (c, v) =>
     `strpos(${pgBinaryText(c)}, convert_from(decode('${hex(v)}', 'hex'), 'UTF8')) > 0`,
   jsonRows: (pairs, from) =>
@@ -231,6 +235,8 @@ const MYSQL: Dialect = {
   text: v => `CONVERT(X'${hex(v)}' USING utf8mb4)`,
   asText: c => `CAST(${c} AS CHAR)`,
   equals: (c, v) => `CAST(CAST(${c} AS CHAR) AS BINARY) = CAST(X'${hex(v)}' AS BINARY)`,
+  inValues: (c, vs) =>
+    `CAST(CAST(${c} AS CHAR) AS BINARY) IN (${vs.map(v => `CAST(X'${hex(v)}' AS BINARY)`).join(', ')})`,
   contains: (c, v) =>
     `LOCATE(CAST(X'${hex(v)}' AS BINARY), CAST(CAST(${c} AS CHAR) AS BINARY)) > 0`,
   jsonRows: (pairs, from) =>
@@ -269,6 +275,9 @@ const SQLITE: Dialect = {
   text: v => `CAST(X'${hex(v)}' AS TEXT)`,
   asText: c => `CAST(${c} AS TEXT)`,
   equals: (c, v) => `CAST(${c} AS TEXT) = CAST(X'${hex(v)}' AS TEXT) COLLATE BINARY`,
+  // The left operand's collation governs `IN`: `COLLATE BINARY` there overrides a `NOCASE` column (as `equals` does).
+  inValues: (c, vs) =>
+    `CAST(${c} AS TEXT) COLLATE BINARY IN (${vs.map(v => `CAST(X'${hex(v)}' AS TEXT)`).join(', ')})`,
   contains: (c, v) => `instr(CAST(${c} AS TEXT), CAST(X'${hex(v)}' AS TEXT)) > 0`,
   jsonRows: (pairs, from) =>
     `SELECT json_group_array(json_object(${pairList(pairs)})) FROM ${from}`,

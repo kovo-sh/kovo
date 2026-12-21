@@ -454,14 +454,16 @@ function outcomeDigestOf(o: IdentityOutcome): unknown {
 
 /**
  * Resolve every persona's identity LIVE over `plant` (module doc): owners and outsiders alike, so the hop-1 rules and
- * the walk's unresolved-outsider guard see the same parties on every read. Throws on a read failure (callers refuse).
+ * the walk's unresolved-outsider guard see the same parties on every read (`knownGraph`: the caller's current catalog,
+ * else introspected live). Throws on a read failure (callers refuse).
  */
 export async function resolveLiveRowOwnership(
   plant: DbPlant,
   personas: readonly LabPlantPersona[],
   signal: AbortSignal,
+  knownGraph?: DbSchemaGraph,
 ): Promise<LiveOwnershipResolution> {
-  const graph = await plant.introspect(signal)
+  const graph = knownGraph ?? (await plant.introspect(signal))
   const resolved =
     personas.length === 0 ? [] : await resolveIdentities(plant, graph, personas, signal)
   const identities = new Map(personas.map((p, i) => [p, resolved[i]!] as const))
