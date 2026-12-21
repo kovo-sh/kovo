@@ -377,3 +377,52 @@ test('seed: a bl baseline re-derives subdirs and total from the seeded per-file 
   })
   assert.deepEqual(kept.total, { regexHits: 4, wordlistSets: 0 })
 })
+
+test('seed: one member lowering a count never erases another member moving a hit into it (clean pair passes)', t => {
+  // Base f1=5, f2=2 (subdir 7). m1 deletes 2 hits in f1 (f1=3); m2 moves one hit from f2 into f1 (f1=6, f2=1).
+  const base = blOf({ 'app/f1.ts': 5, 'app/f2.ts': 2 })
+  const m1 = blOf({ 'app/f1.ts': 3, 'app/f2.ts': 2 })
+  const m2 = blOf({ 'app/f1.ts': 6, 'app/f2.ts': 1 })
+  const seed = seedShrinkOnlyCopy(
+    base,
+    [
+      { label: 'm1', fork: base, head: m1 },
+      { label: 'm2', fork: base, head: m2 },
+    ],
+    () => true,
+  )
+  // The merged tree's scan: f1 = 5 - 2 + 1 = 4, f2 = 1, subdir 5 (no looser than base's 7).
+  const merged = parseBlHeuristicBaseline(blOf({ 'app/f1.ts': 4, 'app/f2.ts': 1 }), 'merged')
+  const seeded = parseBlHeuristicBaseline(seed, 'seed')
+  assert.ok(seeded.files.regexHits['app/f1.ts']! >= 4, `seed f1 ${seeded.files.regexHits['app/f1.ts']} < merged 4`)
+  assert.ok(seeded.subdirs.app!.regexHits <= 7, 'seed never looser than base at the gate (subdir)')
+  // The reset: the regen writes the merged scan; the fence judges it against the seed; the row check is the scan.
+  const file = blTmpFile(t, formatBlHeuristicBaseline(merged))
+  const v = fenceRatchetRegen(file, seed, seed, () => {
+    const b = parseBlHeuristicBaseline(readFileSync(file, 'utf8'), file)
+    return b.subdirs.app!.regexHits >= merged.subdirs.app!.regexHits
+      ? ({ kind: 'passed' } as const)
+      : ({ kind: 'failed', detail: 'subdir app above baseline' } as const)
+  })
+  assert.equal(v.kind, 'shrink-only', JSON.stringify(v))
+  assert.deepEqual(parseBlHeuristicBaseline(readFileSync(file, 'utf8'), file).subdirs.app, {
+    regexHits: 5,
+    wordlistSets: 0,
+  })
+})
+
+test('seed: two members moving hits into one key compose (base + every delta), never the lowest head', () => {
+  const base = JSON.stringify({ counts: { f1: 5 } })
+  const head = (n: number) => JSON.stringify({ counts: { f1: n } })
+  const seeded = JSON.parse(
+    seedShrinkOnlyCopy(
+      base,
+      [
+        { label: 'm1', fork: base, head: head(6) },
+        { label: 'm2', fork: base, head: head(6) },
+      ],
+      () => true,
+    ),
+  )
+  assert.deepEqual(seeded, { counts: { f1: 7 } })
+})

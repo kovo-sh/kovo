@@ -293,10 +293,16 @@ function seedAt(
   if (typeof base === 'number') {
     const heads = touched.map(c => c.head)
     if (!heads.every(h => typeof h === 'number')) return base
-    // A raise over a member's own fork is a committed move (e.g. a regex moved between files of one subdir): the
-    // member's value stands, else base is a candidate too.
-    const raised = touched.some(c => typeof c.fork !== 'number' || (c.head as number) > c.fork)
-    return Math.min(...(raised ? (heads as number[]) : [base, ...(heads as number[])]))
+    // The merged tree composes every member's delta on base (a raise is a committed move, e.g. a regex moved between
+    // files of one subdir; a fork without the key adds the member's whole head). The seed never drops below that
+    // composition, nor below the tightest of base and the committed heads: one member's lowering never erases
+    // another's raise at the same key (the regen only prunes the seed, so a seed under the merged scan refuses a
+    // clean batch).
+    const composed = touched.reduce(
+      (n, c) => n + (c.head as number) - (typeof c.fork === 'number' ? c.fork : 0),
+      base,
+    )
+    return Math.max(composed, Math.min(base, ...(heads as number[])))
   }
   if (Array.isArray(base)) {
     const live = touched.filter(c => Array.isArray(c.head))
@@ -341,8 +347,10 @@ function seedAt(
  * The reset copy of a shrink-only ratchet row (merge-train-generated-reset.mts): never looser than any member's
  * committed version. Each member's change is read against its own fork point (`fork` -> `head`), per structural key
  * (the fence's keys: object fields, array members by `memberId`, counts):
- *   - a key a member pruned is gone; a count a member lowered takes the tightest of base and the lowering members;
- *   - a count a member raised over its fork (a committed move) takes the tightest committed member value;
+ *   - a key a member pruned is gone;
+ *   - a count members changed takes the tightest of base and their committed values, but never less than base plus
+ *     the sum of every member's delta over its own fork (the merged tree's composition: one member's lowering never
+ *     erases another's committed move into the same key);
  *   - a key new over base is carried as committed (the tightest count among the members that added it); a new array
  *     member only when `admit(path, el)` (the caller's own admission gate);
  *   - every key no member changed, and every non-count scalar, keeps base's value.
