@@ -17,6 +17,7 @@
 import { sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
 import { computeDbSnapshotDigest, type DbSnapshotCapture } from '../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce } from '../../kernel/causal/db-row-diff-types.ts'
+import { smallIntAddressSlot } from '../../kernel/causal/db-row-ownership.ts'
 import {
   probeRequestValues,
   type ProbeRequestValues,
@@ -24,7 +25,11 @@ import {
 import { sealLiveEvidenceView } from '../../kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
-import { projectFactEvidence } from '../../kernel/support/typed-outcome.ts'
+import {
+  projectFactEvidence,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../../kernel/support/typed-outcome.ts'
 import type {
   DbRowRead,
   DbRowTarget,
@@ -34,7 +39,11 @@ import type {
 import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
-import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
+import {
+  priorRunPersonasOf,
+  type CodingProvePersonaInfo,
+  type ProveHostCore,
+} from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -92,10 +101,19 @@ export const plantedPersonasOf = (core: ProveHostCore) =>
   )
 
 /**
- * Every authenticated round persona as a lab persona. Its identities are its handle plus the exact values the host
- * attested for it on the run fact log's prober identity port (vault login identifier, credential `sub`;
+ * A persona's DB identity values: its handle plus its vault-attested `dbIdentities` (login email, credential `sub`,
+ * declared principal; never a secret), trimmed, non-empty and de-duplicated in order.
+ */
+export function extractPersonaDbIdentities(p: CodingProvePersonaInfo): readonly string[] {
+  const values = [p.id, ...(p.dbIdentities ?? [])].map(v => v.trim())
+  return [...new Set(values.filter(v => v.length > 0))]
+}
+
+/**
+ * Every authenticated round persona as a lab persona. Its identities are `extractPersonaDbIdentities` plus the exact
+ * values the host attested for it on the run fact log's prober identity port (vault login identifier, credential `sub`;
  * `fact-log-prober-identity.ts`), so a DB that keys principals by email or subject resolves the party live instead of
- * leaving it `unresolvedParties` (an unbound port contributes nothing: the handle alone, fail closed downstream).
+ * leaving it `unresolvedParties` (no attested value: the handle alone, fail closed downstream).
  */
 export function roundLabPersonasOf(core: ProveHostCore): LabPlantPersona[] {
   const port = proberIdentityPortOf(evidenceFactLog(core.evidence))
@@ -108,7 +126,13 @@ export function roundLabPersonasOf(core: ProveHostCore): LabPlantPersona[] {
       : []
   return [...core.personaMap.values()].flatMap(p =>
     p.authenticated
-      ? [{ handle: p.id, tenant: p.tenant, identities: [...new Set([p.id, ...attested(p.id)])] }]
+      ? [
+          {
+            handle: p.id,
+            tenant: p.tenant,
+            identities: [...new Set([...extractPersonaDbIdentities(p), ...attested(p.id)])],
+          },
+        ]
       : [],
   )
 }
@@ -239,15 +263,15 @@ export function buildLiveDbBracketScope(
   return { targets, ownership: { personas: roundLabPersonasOf(core) } }
 }
 
+type BracketHop = Pick<PreProbeHop, 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>
+
 /**
- * The hop as the kernel's DB row-diff stages read its probe (`probeRequestValues`), so the host brackets exactly the
- * rows the kernel can judge addressed. The hop is not sent yet: it is sealed alone in a throwaway request-plane view
- * whose `status: 0` only marks "no response" (only request planes are read, and the view is never cited). `null`: the
- * request side does not decode whole.
+ * The hop sealed alone in a throwaway request-plane view (it is not sent yet), whose `status: 0` only marks "no
+ * response": only request planes are read, and the view is never cited. `null`: the request side does not decode whole.
  */
-export function hopRequestValues(
-  hop: Pick<PreProbeHop, 'method' | 'resolvedUrl' | 'resolvedHeaders' | 'resolvedBody'>,
-): ProbeRequestValues | null {
+function hopArmOf(
+  hop: BracketHop,
+): { readonly p: FactEvidenceProjection; readonly arm: CustodyArm } | null {
   const graph = buildEvidenceFactGraph({
     exchanges: [
       {
@@ -263,9 +287,44 @@ export function hopRequestValues(
     ],
   })
   const [fact] = graph.exchanges
-  const arm =
-    fact === undefined ? null : projectFactEvidence([fact], sealLiveEvidenceView)?.arm(fact)
-  return arm === null || arm === undefined ? null : probeRequestValues(arm)
+  const p = fact === undefined ? null : projectFactEvidence([fact], sealLiveEvidenceView)
+  const arm = fact === undefined || p === null ? null : p.arm(fact)
+  return p === null || arm === null ? null : { p, arm }
+}
+
+/**
+ * The hop as the kernel's DB row-diff stages read its probe (`probeRequestValues`), so the host brackets exactly the
+ * rows the kernel can judge addressed (`null`: the request side does not decode whole).
+ */
+export function hopRequestValues(hop: BracketHop): ProbeRequestValues | null {
+  const h = hopArmOf(hop)
+  return h === null ? null : probeRequestValues(h.arm)
+}
+
+/**
+ * G2: the hop addresses the small integer key `pk` through the kernel's own slot judge (`smallIntAddressSlot`: exactly
+ * one decoded terminal request-target slot, no other whole-token occurrence anywhere in the request).
+ */
+export function hopSmallIntAddresses(hop: BracketHop, pk: string): boolean {
+  const h = hopArmOf(hop)
+  return h !== null && smallIntAddressSlot(h.p, h.arm, pk) !== null
+}
+
+/** `url` with the request target's slots spelling `from` exactly (path segments, query values) set to `to`. */
+export function swapTargetSlot(url: string, from: string, to: string): string {
+  const u = new URL(url)
+  u.pathname = u.pathname
+    .split('/')
+    .map(s => (s === from || s === encodeURIComponent(from) ? encodeURIComponent(to) : s))
+    .join('/')
+  // Rebuild every pair in order (a repeated key keeps each of its values): only a value spelling `from` swaps.
+  const pairs = [...u.searchParams]
+  if (pairs.some(([, v]) => v === from)) {
+    const next = new URLSearchParams()
+    for (const [k, v] of pairs) next.append(k, v === from ? to : v)
+    u.search = next.toString()
+  }
+  return u.href
 }
 
 const UNQUIESCED: DbRowDiffOriginQuiesce = Object.freeze({

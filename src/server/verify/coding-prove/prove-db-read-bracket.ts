@@ -56,6 +56,7 @@ import {
   norm,
   sealedCapture,
   sealedRoundLedgerOf,
+  swapTargetSlot,
   type LocatedTarget,
   type ReadPlane,
 } from './prove-db-bracket-scope.ts'
@@ -314,23 +315,6 @@ export async function bracketDbRowReadPreWindow(
   await runArmSandwich(state.exchanges, { intent, arms: controls, onCounter }, dispatch)
 }
 
-/** `url` with the request target's slots spelling `from` exactly (path segments, query values) set to `to`. */
-function swapTarget(url: string, from: string, to: string): string {
-  const u = new URL(url)
-  u.pathname = u.pathname
-    .split('/')
-    .map(s => (s === from || s === encodeURIComponent(from) ? encodeURIComponent(to) : s))
-    .join('/')
-  // Rebuild every pair in order (a repeated key keeps each of its values): only a value spelling `from` swaps.
-  const pairs = [...u.searchParams]
-  if (pairs.some(([, v]) => v === from)) {
-    const next = new URLSearchParams()
-    for (const [k, v] of pairs) next.append(k, v === from ? to : v)
-    u.search = next.toString()
-  }
-  return u.href
-}
-
 /** The peer's served own-row run of the probe's request, sent right after `sPost` (module doc). */
 async function sendPeerOwn(
   core: ProveHostCore,
@@ -351,7 +335,7 @@ async function sendPeerOwn(
     placement: 'post_probe',
     request: {
       ...request,
-      url: swapTarget(request.url, b.target.pk, own.pk),
+      url: swapTargetSlot(request.url, b.target.pk, own.pk),
       ...(body === undefined ? {} : { body }),
       role: 'peer_own',
     },

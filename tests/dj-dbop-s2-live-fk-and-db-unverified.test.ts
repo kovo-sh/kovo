@@ -28,10 +28,12 @@ import {
   classifyRowWithFrontier,
   resolveLiveRowOwnership,
 } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
+import { canaryTokenOf } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
-const marker = (): string => `kovo_tc_${randomBytes(17).toString('hex')}`
+/** A production host DB-plant marker (`raw_token`: a 16-byte draw as 32 lowercase hex). */
+const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
 const M = { bob: marker(), alice: marker() }
 const PERSONAS: readonly LabPlantPersona[] = [
   { handle: 'alice', tenant: 'tenant_a', identities: ['alice'] },
@@ -255,5 +257,25 @@ describe('bound lab DB snapshot port', () => {
     assert.equal(cap.capture.rows.length, 1)
     assert.equal(cap.capture.rows[0]!.owner.kind, 'owned')
     assert.ok(cap.capture.links.some(l => l.table === 'projects'))
+  })
+})
+
+describe('canaryTokenOf (G2: every production DB-plant canary layout)', () => {
+  it('extracts the 16-byte draw of raw_token, bounded_text, email and slug plaintexts', () => {
+    const hex = randomBytes(16).toString('hex')
+    // A base64url draw spelled with `_` / `-` (the alphabet's own symbols): the `kovo_tc_` prefix alone is stripped.
+    const b64 = 'Zq_-9xY3kLmN0pQrStUvWx'
+    assert.equal(canaryTokenOf(`kovo_tc_${hex}`), hex)
+    assert.equal(canaryTokenOf(`kovo_tc_${b64}`), b64)
+    assert.equal(canaryTokenOf(`${hex}@kovo-mint.invalid`), hex)
+    assert.equal(canaryTokenOf(hex), hex)
+  })
+
+  it('refuses a draw below 16 bytes, a UUID layout and a non-draw', () => {
+    assert.equal(canaryTokenOf(`kovo_tc_${randomBytes(15).toString('hex')}`), null)
+    assert.equal(canaryTokenOf('kovo_tc_Zq_-9xY3kLmN0pQrStUvW'), null)
+    assert.equal(canaryTokenOf('550e8400-e29b-41d4-a716-446655440000'), null)
+    assert.equal(canaryTokenOf('kovo_tc_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), null)
+    assert.equal(canaryTokenOf('alice@tenant-a.test'), null)
   })
 })
