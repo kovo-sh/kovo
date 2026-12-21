@@ -362,7 +362,8 @@ const NUMBERED_FIRST_PARTY_HOSTING_APEX_RE = /^vercel-dns(?:-\d+)?\.com$/i
 function isFirstPartyHostingApex(apex: string | null): boolean {
   if (!apex) return false
   return (
-    Object.hasOwn(FIRST_PARTY_HOSTING_PROXY_APEXES, apex) || NUMBERED_FIRST_PARTY_HOSTING_APEX_RE.test(apex)
+    Object.hasOwn(FIRST_PARTY_HOSTING_PROXY_APEXES, apex) ||
+    NUMBERED_FIRST_PARTY_HOSTING_APEX_RE.test(apex)
   )
 }
 

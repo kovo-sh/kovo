@@ -17,18 +17,18 @@ import {
 } from '../../../static-workspace-snapshot.ts'
 
 const SKIP_DIRS: Readonly<Record<string, true>> = {
-  'node_modules': true,
+  node_modules: true,
   '.git': true,
   '.next': true,
-  'dist': true,
-  'build': true,
-  'out': true,
-  'coverage': true,
-  'vendor': true,
-  '__pycache__': true,
+  dist: true,
+  build: true,
+  out: true,
+  coverage: true,
+  vendor: true,
+  __pycache__: true,
   '.venv': true,
-  'venv': true,
-  'target': true,
+  venv: true,
+  target: true,
   '.gradle': true,
   '.idea': true,
 }

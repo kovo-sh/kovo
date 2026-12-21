@@ -58,29 +58,29 @@ export interface ResponseExchange {
 }
 
 const STATIC_ASSET_EXTS: Readonly<Record<string, true>> = {
-  'css': true,
-  'png': true,
-  'jpg': true,
-  'jpeg': true,
-  'gif': true,
-  'svg': true,
-  'ico': true,
-  'webp': true,
-  'avif': true,
-  'woff': true,
-  'woff2': true,
-  'ttf': true,
-  'otf': true,
-  'eot': true,
-  'map': true,
-  'mp4': true,
-  'webm': true,
-  'mp3': true,
+  css: true,
+  png: true,
+  jpg: true,
+  jpeg: true,
+  gif: true,
+  svg: true,
+  ico: true,
+  webp: true,
+  avif: true,
+  woff: true,
+  woff2: true,
+  ttf: true,
+  otf: true,
+  eot: true,
+  map: true,
+  mp4: true,
+  webm: true,
+  mp3: true,
 }
 
 const LINK_HEADER_RE = /<([^>]+)>/g
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
-const LINK_CONTAINER_KEYS: Readonly<Record<string, true>> = {'_links': true, 'links': true}
+const LINK_CONTAINER_KEYS: Readonly<Record<string, true>> = { _links: true, links: true }
 
 const headerValues = (headers: ResponseExchange['headers'], name: string): string[] => {
   const out: string[] = []

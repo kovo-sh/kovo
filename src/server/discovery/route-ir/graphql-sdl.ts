@@ -14,7 +14,11 @@ export interface GraphqlSdlOperation {
   readonly line: number
 }
 
-const ROOT_TYPES: Readonly<Record<string, true>> = {'Query': true, 'Mutation': true, 'Subscription': true}
+const ROOT_TYPES: Readonly<Record<string, true>> = {
+  Query: true,
+  Mutation: true,
+  Subscription: true,
+}
 
 const isNameStart = (ch: string): boolean =>
   (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_'
@@ -59,15 +63,15 @@ function blankNonCode(text: string): string {
 
 /** SDL definition keywords: a bodiless `extend type Query @dir` ends at the next definition, never borrowing its body. */
 const DEFINITION_KEYWORDS: Readonly<Record<string, true>> = {
-  'type': true,
-  'interface': true,
-  'input': true,
-  'enum': true,
-  'union': true,
-  'scalar': true,
-  'schema': true,
-  'directive': true,
-  'extend': true,
+  type: true,
+  interface: true,
+  input: true,
+  enum: true,
+  union: true,
+  scalar: true,
+  schema: true,
+  directive: true,
+  extend: true,
 }
 
 /** Field-grammar position inside a type body at depth 0: `name (args)? : Type @directive(args)*`. */
