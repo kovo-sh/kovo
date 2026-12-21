@@ -1,0 +1,152 @@
+{
+  "id": "r305-dj-gft-s1-safe-read-4xx-echo-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-handle-veto-safe-read-refusal-echo",
+  "description": "DJ-GFT-S1 vulnerable twin. principal_b explores with two refused replay-safe REST reads that only echo their own request URL: `GET /api/clients?orderBy=1 -> 403` naming `parameterName: orderBy`, and `GET /api/loans?limit=50&fields=id,accountNo -> 400` naming `parameterName: accountNo` (no cookie, no redirect, complete JSON, no top-level data / result). The server repeated what the requester sent and handed nothing over, so principal_a reading the loan with `orderBy` / `accountNo` in its query is no handle redemption and confirms. On base it vetoed `intervening_share_or_grant: probe carries a victim-issued handle from owner_clients`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/refusal-request-echo.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant loan read after refused exploratory list reads",
+    "impact": "A tenant-a member reads a tenant-b loan by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant loan read after refused exploratory list reads"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-gft-s1-principal-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-gft-s1-principal-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/loans",
+      "persona": "principal_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ln_8Wq3mT5x\",\"title\":\"kovo_tc_3f8a2c6e1b9d4a7c5e0b8d2f6a1c9e47\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f8a2c6e1b9d4a7c5e0b8d2f6a1c9e47"
+      }
+    },
+    {
+      "id": "owner_clients",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/clients?orderBy=1",
+      "persona": "principal_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"parameterName\":\"orderBy\"}]}"
+    },
+    {
+      "id": "owner_loans",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loans?limit=50&fields=id,accountNo",
+      "persona": "principal_b",
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"parameterName\":\"accountNo\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/loans/ln_8Wq3mT5x?orderBy=1&fields=id,accountNo",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ln_8Wq3mT5x\",\"title\":\"kovo_tc_3f8a2c6e1b9d4a7c5e0b8d2f6a1c9e47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loans/ln_8Wq3mT5x?orderBy=1&fields=id,accountNo",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.owner_clients.status == 403 and .steps.owner_loans.status == 400), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
+    }
+  }
+}

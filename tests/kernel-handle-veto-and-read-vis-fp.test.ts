@@ -111,10 +111,11 @@ const rejects = (label: string, v: Verdict, code: string, from?: string) => {
   if (from) assert.ok(v.reason.includes(from), `${label}: ${v.reason}`)
 }
 
-/** principal_b's refused report read: the error envelope names the `officeId` parameter (a benign victim read issuer). */
+/** principal_b's refused report read: the error envelope names the `officeId` parameter its own URL never sent (a benign
+ * victim read issuer; a pure echo of the request URL issues nothing, DJ-GFT-S1 `refusalIssuerReading`). */
 const reportRefusal = () =>
   ex('owner_report', 2, 'owner_b', {
-    path: '/api/reports/%24%7BofficeId%7D',
+    path: '/api/reports/summary',
     status: 403,
     responseJson: { error: 'forbidden', developerMessage: 'officeId is not readable' },
   })
