@@ -18,7 +18,8 @@
  * viewer's later load (the probe) executed it. Never a boundary claim (`writerOutranked`): the boundary is the second
  * principal. Each seal only vetoes: twin before write before view, the twin the viewer's own visit (same principal), the
  * view's sealed request never carrying the nonce, and writer != viewer (a credentialed write contradicts the viewer's
- * principal and never shares its broker persona; a credential-free write's viewer is a broker-attested persona).
+ * principal AND both hops are broker-attested personas that contradict; a credential-free write's viewer is a
+ * broker-attested persona).
  * The leaf carries the sink nonce's base64url entropy (`6` bits per char; the gate admits only `>= 72`-bit nonces).
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
@@ -125,7 +126,7 @@ const tree = (
     : Object.freeze({ ok: false, rejectCode: 'causal_boundary_uncontrolled', unsat: r })
 }
 /** A broker-attested credentialed persona (never an unbound, jar-only or liveness-ablated hop). */
-const personaViewer = (f: CustodyArm['fact']): boolean => {
+const attestedPersona = (f: CustodyArm['fact']): boolean => {
   const c = f.wireAuthCustody
   return (
     c !== null &&
@@ -155,15 +156,22 @@ function storedViewGate(
   // A broker-attested credential-free write (the gate admits an `anon` writer only so) is no principal: the viewer must be.
   const w = write.fact.wireAuthCustody
   if (w !== null && w.wireCredentialAtoms.length === 0 && w.hostPersonaBinding.kind === 'unbound')
-    return personaViewer(probe.fact)
+    return attestedPersona(probe.fact)
       ? null
       : miss('causal_boundary_uncontrolled', 'viewer_not_attested_persona')
   const distinct = tree(p, WRITER_NOT_VIEWER, { write: arms.write, probe: arms.probe })
   if (distinct !== null) return distinct
-  // Two sessions of one broker persona contradict on atoms yet are one principal: a bound persona is a self-render.
-  return 'kind' in p.view.bind(write.ref, probe.ref, ['persona'], { baseline: null })
+  // Two sessions of one account contradict on atoms yet are one principal: only a wire-attested persona CONTRADICTION
+  // (both hops broker-attested personas, different handles) proves writer != viewer. A bound persona is a self-render;
+  // an unbound / unattested persona on either hop is indistinguishable from one and fails closed.
+  if (!attestedPersona(write.fact) || !attestedPersona(probe.fact))
+    return miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
+  const persona = p.view.bind(write.ref, probe.ref, ['persona'], { baseline: null })
+  if (!('kind' in persona))
+    return miss('causal_boundary_uncontrolled', 'frame_is_writer_self_render')
+  return persona.fact.kind === 'contradicted' && persona.dimension === 'persona'
     ? null
-    : miss('causal_boundary_uncontrolled', 'frame_is_writer_self_render')
+    : miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
 }
 
 function evaluateBrowserSinkEffect(
