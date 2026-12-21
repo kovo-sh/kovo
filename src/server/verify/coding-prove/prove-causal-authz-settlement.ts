@@ -15,6 +15,7 @@
  * Every producer miss is an explicit `unarmed` reason (counted by the caller); only the kernel settles a verdict.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import type { CitedBodyKeyAddressControl } from '../../kernel/causal/adapters/authz-causal-bridge-helpers.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import {
   readCodecPath,
@@ -33,12 +34,14 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { decodeAddressPlanes } from '../../kernel/support/object-address-planes.ts'
 import { addressRequestOf, handleReadings } from './prove-addressed-handles.ts'
 import { deriveEntityPath } from './prove-causal-codec-paths.ts'
+import { buildBodyKeyAddressControl } from './prove-body-key-control.ts'
 import {
+  boundProbeEntityOf,
   createAnchorOf,
   docOf,
-  entityPathOf,
   readingAt,
   seedCreateOf,
+  type BoundProbeEntity,
 } from './prove-causal-seed-anchor.ts'
 import {
   buildSmallDomainTransitionRequest,
@@ -186,13 +189,21 @@ interface DeltaPaths {
   readonly fieldPath: CodecPath
 }
 
+/** The delta paths with the probe's bound entity (its typed handle and carrier: a path segment or a map key). */
+interface BoundDeltaPaths extends DeltaPaths {
+  readonly bound: BoundProbeEntity
+}
+
 /** The claim's typed-delta codec paths: the owner entity's create position and the mint's field (else a miss). */
 export function typedDeltaPathsOf(
   claim: CausalDeltaClaim,
   mint: HostDeltaMint,
 ): DeltaPaths | string {
-  // The temporal producer's round binds on its owner reads alone (no sibling scope is threaded there yet).
-  return deltaPathsAt(claim, mint, docOf(claim.create), [])
+  // The temporal producer's round binds on its owner reads alone (no sibling scope is threaded there yet) and cites no
+  // body-key control: an entity named only at a map key never arms there.
+  const paths = deltaPathsAt(claim, mint, docOf(claim.create), [])
+  if (typeof paths === 'string') return paths
+  return paths.bound.carrier.plane === 'path' ? paths : 'body_address_control_missing'
 }
 
 /**
@@ -204,12 +215,46 @@ function deltaPathsAt(
   mint: HostDeltaMint,
   createDoc: CodecDocument,
   exchanges: readonly RecordedRoundExchange[],
-): DeltaPaths | string {
+): BoundDeltaPaths | string {
   const scope = { target: claim.baseline, exchanges }
-  const entityPath = entityPathOf(claim.probe, createDoc, ownerReadDocs(claim), scope)
-  if (typeof entityPath === 'string') return entityPath
+  const bound = boundProbeEntityOf(claim.probe, createDoc, ownerReadDocs(claim), scope)
+  if (typeof bound === 'string') return bound
   const field = deriveDeltaFieldPath(docOf(claim.baseline), docOf(claim.readback), mint)
-  return field.ok ? { entityPath, fieldPath: field.fieldPath } : `field_${field.reason}`
+  return field.ok
+    ? { entityPath: bound.entityPath, fieldPath: field.fieldPath, bound }
+    : `field_${field.reason}`
+}
+
+/** A body-keyed probe's cited key control (`none`: a path-addressed probe needs none), or the producer's miss. */
+type BodyKeyControlArming =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'cited'; readonly control: CitedBodyKeyAddressControl }
+  | { readonly kind: 'unarmed'; readonly reason: string }
+
+/**
+ * DJ-BHW F2b: the differential key control of a probe that names the owner's entity only at a body map key, picked by
+ * `buildBodyKeyAddressControl` over the whole sealed run in host order (the prior-run exchanges, then the round's: a
+ * CONTROL_FIRST control that ran before principal_b's anchor is cited there). `fieldPath` is the field the actor's
+ * paired reads must move (`null`: the claim's target is no field, so no control can witness the key).
+ */
+function bodyKeyControlOf(
+  bound: BoundProbeEntity,
+  fieldPath: CodecPath | null,
+  claim: CausalDeltaClaim,
+  exchanges: readonly RawFactExchangeInput[],
+): BodyKeyControlArming {
+  const { carrier } = bound
+  if (carrier.plane === 'path') return { kind: 'none' }
+  if (fieldPath === null) return { kind: 'unarmed', reason: 'body_address_control_fieldless' }
+  const res = buildBodyKeyAddressControl({
+    carrier,
+    principalBHandle: bound.handle,
+    fieldPath,
+    probe: claim.probe,
+    exchanges,
+    ownerPersona: claim.create.actorPersona,
+  })
+  return res.ok ? { kind: 'cited', control: res.control } : { kind: 'unarmed', reason: res.reason }
 }
 
 /** Every other host-recorded non-read exchange of the ledger (host-derived, never model-picked). */
@@ -267,8 +312,9 @@ async function armSmallDomainTransition(
   const cross = plan.custody.kind === 'cross_tenant'
   const create = createAnchorOf(core, state, claim, cross)
   const scope = { target: claim.baseline, exchanges: state.exchanges }
-  const entityPath = entityPathOf(claim.probe, create.doc, Object.values(docs), scope)
-  if (typeof entityPath === 'string') return unarmed(entityPath)
+  const bound = boundProbeEntityOf(claim.probe, create.doc, Object.values(docs), scope)
+  if (typeof bound === 'string') return unarmed(bound)
+  const { entityPath } = bound
   // No seed create: a cross-tenant read anchor may still stand for a row the host DB-planted for the owner.
   const planted =
     cross && create.exchangeId === claim.create.exchangeId
@@ -285,6 +331,10 @@ async function armSmallDomainTransition(
       : null
   if (run?.kind === 'round_unstamped') return unarmed('run_ledger_round_unstamped')
   const ledger = run?.kind === 'run_window' ? run.ledger : roundLedger
+  const priorRun = run?.kind === 'run_window' ? run.priorRunExchanges : []
+  const field = plan.target.kind === 'field' ? plan.target.fieldPath : null
+  const keyed = bodyKeyControlOf(bound, field, claim, [...priorRun, ...ledger])
+  if (keyed.kind === 'unarmed') return unarmed(keyed.reason)
   const peer =
     plan.custody.kind === 'outranked_peer' ? [plan.custody.peer, plan.custody.scopeTwin] : []
   const arms = [
@@ -320,10 +370,14 @@ async function armSmallDomainTransition(
           core,
           plan,
           create.doc,
-          run?.kind === 'run_window' ? run.priorRunExchanges : [],
+          priorRun,
           planted === null ? { kind: 'served_create' } : { kind: 'host_planted', row: planted },
         )
-  const request = buildSmallDomainTransitionRequest(plan, armed, boundary)
+  const built = buildSmallDomainTransitionRequest(plan, armed, boundary)
+  const request =
+    keyed.kind === 'cited'
+      ? { ...built, effect: { ...built.effect, bodyKeyControl: keyed.control } }
+      : built
   return { kind: 'armed_small_domain', request }
 }
 
@@ -488,6 +542,9 @@ export async function armCausalTenancyDelta(
   )
   if (run.kind === 'round_unstamped') return unarmed('run_ledger_round_unstamped')
   const ledger = run.kind === 'run_window' ? run.ledger : roundLedger
+  const priorRun = run.kind === 'run_window' ? run.priorRunExchanges : []
+  const keyed = bodyKeyControlOf(paths.bound, fieldPath, claim, [...priorRun, ...ledger])
+  if (keyed.kind === 'unarmed') return unarmed(keyed.reason)
   const actorTenant = personaInfoOf(core, actor).tenant
   const seedCreate =
     anchor.kind === 'planted_row' &&
@@ -527,11 +584,9 @@ export async function armCausalTenancyDelta(
     anchor,
     // QA-F25EF5CEB (CE-03): run-wide grant provenance is required. Outside a run window the round ledger is this
     // producer's whole sealed record (no prior-run feed), so the kernel checks every round grant.
-    runWide: {
-      priorRunExchanges: run.kind === 'run_window' ? run.priorRunExchanges : [],
-      freshTenant: FRESH_TENANTS_UNATTESTED,
-    },
+    runWide: { priorRunExchanges: priorRun, freshTenant: FRESH_TENANTS_UNATTESTED },
     canaryCustody,
+    ...(keyed.kind === 'cited' ? { bodyKeyControl: keyed.control } : {}),
     ...(actorTenant === null ? {} : entityTenantOf(claim, create.doc, ownerTenantId, actorTenant)),
   }
   return { kind: 'armed', request }
