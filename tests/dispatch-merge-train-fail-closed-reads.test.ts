@@ -148,14 +148,14 @@ test('5. queue wait: an unreadable live-run descriptor is busy (fail closed) and
   const cleanLines: string[] = []
   const clean = await leaseWait(dir, cleanLines)
   assert.equal(clean.ok, true, cleanLines.join('\n'))
-  // The torn descriptor's run id names a live writer (this process): busy, never pruned.
-  const torn = `20261221T000000-${process.pid}-abcdef`
-  mkdirSync(join(dir, torn))
-  writeFileSync(join(dir, torn, 'meta.json'), '{torn')
+  mkdirSync(join(dir, 'run-torn'))
+  writeFileSync(join(dir, 'run-torn', 'meta.json'), '{torn')
   const lines: string[] = []
   const r = await leaseWait(dir, lines)
   assert.equal(r.ok, false, lines.join('\n'))
   assert.equal(!r.ok && r.reason, 'timeout')
-  assert.ok((!r.ok ? r.pending : '').includes(`unreadable-run:${torn}`))
-  assert.ok(lines.some(l => l.includes('QUEUE_SCAN_UNREADABLE_BUSY') && l.includes(`run_id=${torn}`)))
+  assert.match(!r.ok ? r.pending : '', /unreadable-run:run-torn/)
+  assert.ok(
+    lines.some(l => l.includes('QUEUE_SCAN_UNREADABLE_BUSY') && l.includes('run_id=run-torn')),
+  )
 })

@@ -82,14 +82,15 @@ test('queue: a run dir whose run id names a live writer but has no meta.json yet
   assert.ok(existsSync(join(dir, runId, 'inbox', 'x.json')))
 })
 
-test('queue: a malformed meta.json is judged by the boot-safe owner it records', async t => {
+test('queue: a malformed meta.json is judged by the boot-safe owner it records, ahead of the run id', async t => {
   const dir = scratch(t)
-  const live = 'run-live-owner'
-  const dead = 'run-dead-owner'
+  const gone = deadPid()
+  const live = runIdOf(gone) // run id names a dead PID, meta.json a live owner: busy
+  const dead = `20261221T000001-${process.pid}-abcdef` // run id names a live PID, meta.json a dead owner: pruned
   mkdirSync(join(dir, live))
   mkdirSync(join(dir, dead))
   writeFileSync(join(dir, live, 'meta.json'), JSON.stringify({ version: 2, pid: process.pid, owner: currentOwner() }))
-  writeFileSync(join(dir, dead, 'meta.json'), JSON.stringify({ version: 2, pid: deadPid(), owner: null }))
+  writeFileSync(join(dir, dead, 'meta.json'), JSON.stringify({ version: 2, pid: gone, owner: null }))
   const lines: string[] = []
   const r = await leaseWait(dir, lines)
   assert.equal(r.ok, false, lines.join('\n'))
@@ -99,14 +100,15 @@ test('queue: a malformed meta.json is judged by the boot-safe owner it records',
   assert.ok(lines.some(l => l.includes(`run_id=${dead}`) && l.includes('owner=meta.json')), lines.join('\n'))
 })
 
-test('queue: an ownerless torn run dir (no pid anywhere) names no live writer and is pruned', async t => {
+test('queue: an unreadable entry not named like a run id stays busy and is never removed', async t => {
   const dir = scratch(t)
   mkdirSync(join(dir, 'run-torn'))
-  writeFileSync(join(dir, 'run-torn', 'meta.json'), '{torn')
+  writeFileSync(join(dir, 'other-file'), 'x')
   const lines: string[] = []
   const r = await leaseWait(dir, lines)
-  assert.equal(r.ok, true, lines.join('\n'))
-  assert.equal(existsSync(join(dir, 'run-torn')), false)
+  assert.equal(r.ok, false, lines.join('\n'))
+  assert.match(!r.ok ? r.pending : '', /unreadable-run:run-torn/)
+  assert.deepEqual(readdirSync(dir).sort(), ['other-file', 'run-torn'])
 })
 
 test('removeDagRunDir: rename-then-delete; a concurrent loser reads false', t => {
@@ -143,8 +145,13 @@ test('prune at openDagRun: the half-deleted dir and a leftover trash dir go, a l
   run.close()
   const left = readdirSync(root).sort()
   assert.deepEqual(left, [liveId, run.runId].sort(), lines.join('\n'))
-  const pruned = lines.filter(l => l.includes('DAG_RUN_PRUNED') && l.includes(`run_id=${abandoned}`))
+  const pruned = lines.filter(
+    l => l.includes('DAG_RUN_PRUNED') && l.includes(`run_id=${abandoned}`),
+  )
   assert.equal(pruned.length, 1, lines.join('\n'))
   assert.match(pruned[0]!, /reason="no meta\.json" owner=run-id/)
-  assert.ok(lines.some(l => l.includes('DAG_RUN_PRUNE_SKIP') && l.includes(`run_id=${liveId}`)), lines.join('\n'))
+  assert.ok(
+    lines.some(l => l.includes('DAG_RUN_PRUNE_SKIP') && l.includes(`run_id=${liveId}`)),
+    lines.join('\n'),
+  )
 })
