@@ -10,7 +10,8 @@
  *    host persona of another tenant; and nothing in it or its reachable frontier names the actor (`actorLinked`);
  *  - the probe is a decoded read the application served 2xx whose whole response carries the canary, while its request
  *    does not, and no exchange other than the owner's carried the canary before the probe (the actor cannot have
- *    learned it elsewhere: it is no echo) but a prior round's byte-exact run of this very probe by the actor (G1);
+ *    learned it elsewhere: it is no echo) but a prior round's byte-exact run of this very probe by the actor (G1), or
+ *    the same round's strictly before `sPre` (G5a);
  *  - addressing: a high-entropy key rides one request slot (`probeAddressSlot`); a small integer key rides exactly one
  *    decoded request-target slot and occurs as no other whole token (`/orgs/1/items/1` names two objects);
  *  - controls: a credential-free replay of the probe's exact request was denied before the probe; no outsider was
@@ -166,8 +167,11 @@ function wireVeto(
     if (on.response) {
       // G1: only a prior round's byte-exact run of this very probe by the actor (the judged claim, re-run) may have
       // disclosed it; any other sender, or the actor on any other request (a listing, a share link), is an echo.
+      // G5a: so may the same round's byte-exact run strictly before `sPre` (a `kovo.bind` probe the host replays inside
+      // the bracket); one inside or after `sPre` still vetoes.
       const actor = s.kind === 'party' && s.party.role === 'actor'
-      if (!inRound && actor && exact(x) && byteReplay(p, x, probe)) continue
+      const beforeBracket = !inRound || before(armPlace(x), snapPlace(bracket.sPre))
+      if (beforeBracket && actor && exact(x) && byteReplay(p, x, probe)) continue
       return 'db_row_diff_probe_echoes_canary'
     }
     if (isCleanClientRejection(p, x) || !isValidBaselineObjectId(pk)) continue
