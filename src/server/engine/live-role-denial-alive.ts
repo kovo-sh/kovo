@@ -64,15 +64,23 @@ export class LiveDenialAliveWindows {
   private readonly lastDenialSeq = new Map<string, number>()
   private readonly alive = new Map<string, AliveEvent[]>()
   private readonly targets = new Map<string, string>()
+  /** The first observed anchored self-read target per origin, of any authenticated principal (`target` fallback). */
+  private readonly originTargets = new Map<string, string>()
   private readonly truncated: () => void
 
   constructor(truncated: () => void) {
     this.truncated = truncated
   }
 
-  /** Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). */
+  /**
+   * Observed custody-anchored GET endpoint for `(credKey, origin)` (re-checks session liveness post-denial). A principal
+   * with none of its own (a prove-lane persona never sends explore traffic) falls back to the first same-origin `2xx`
+   * GET target another authenticated principal's anchored self read recorded: the host sends it ONCE as `credKey`
+   * (`EXCLUSIVE_PROVE`) and the untouched kernel's `differentialSelfIdentity` + id-free read check judge whether that
+   * read anchors `credKey`'s own custody (fail closed otherwise). No path is ever named here.
+   */
   target(credKey: string, origin: string): string | null {
-    return this.targets.get(`${credKey}|${origin}`) ?? null
+    return this.targets.get(`${credKey}|${origin}`) ?? this.originTargets.get(origin) ?? null
   }
 
   noteDenial(credKey: string, generation: string | null, seq: number): void {
@@ -91,6 +99,8 @@ export class LiveDenialAliveWindows {
     const targetKey = `${credKey}|${origin}`
     if (this.targets.has(targetKey) || this.targets.size < B.maxIndexedKeys)
       this.targets.set(targetKey, pathAndQuery)
+    if (!this.originTargets.has(origin) && this.originTargets.size < B.maxIndexedKeys)
+      this.originTargets.set(origin, pathAndQuery)
     const key = windowKey(credKey, ev.generation),
       denied = this.lastDenialSeq.get(key),
       events = this.alive.get(key) ?? []
@@ -126,6 +136,7 @@ export class LiveDenialAliveWindows {
     this.lastDenialSeq.clear()
     this.alive.clear()
     this.targets.clear()
+    this.originTargets.clear()
   }
 }
 
