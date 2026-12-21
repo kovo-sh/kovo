@@ -30,11 +30,15 @@ const SWAGGER_UI_CONFIG = JSON.stringify({
   layout: 'BaseLayout',
 })
 
-test('isOpenApiDocument requires a string version plus a paths object', () => {
+test('isOpenApiDocument requires a string or numeric version plus a paths object', () => {
   assert.equal(isOpenApiDocument({ openapi: '3.1.0', paths: {} }), true)
   assert.equal(isOpenApiDocument({ swagger: '2.0', paths: { '/a': {} } }), true)
   assert.equal(isOpenApiDocument({ openapi: '3.1.0' }), false)
-  assert.equal(isOpenApiDocument({ openapi: 3, paths: {} }), false)
+  assert.equal(
+    isOpenApiDocument({ openapi: 3, paths: {} }),
+    true,
+    'YAML 1.2 reads an unquoted `openapi: 3.0` as a number',
+  )
   assert.equal(isOpenApiDocument({ openapi: '3.1.0', paths: [] }), false)
   assert.equal(isOpenApiDocument([{ openapi: '3.1.0', paths: {} }]), false)
   assert.equal(isOpenApiDocument(null), false)
