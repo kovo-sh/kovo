@@ -4,15 +4,17 @@
 // Like the OpenRouter sign-in listener, the work runs in a DETACHED child process. It publishes non-secret progress
 // to `<kovoHome>/run/<name>.json` (schema `kovo.job/v1`, which carries its pid). Every caller polls the same file
 // for a bounded time, and
-// one job per name runs at a time: starting a job takes `<name>.claim` (exclusive create), so `kovo setup` and
+// one job per name runs at a time: starting a job takes the lock file `<name>.claim` (the shared race-free
+// `acquireLockFile`), so `kovo setup` and
 // `kovo lab boot` share one per-lab lock. A finished result is handed to exactly one caller, which consumes it,
 // unless that caller only shows it (`keep`) so the caller that must act on it still reads it.
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { join } from 'node:path'
 import { startDetachedNode } from './detached-process.mjs'
 import { isPidAlive, runDir } from './openrouter-signin.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { acquireLockFile, lockRecord } from './setup-lock.mjs'
 
 export const JOB_SCHEMA = 'kovo.job/v1'
 /** How long one `--json` call waits on a job before reporting progress (agent tool calls time out at ~2 min). */
@@ -98,22 +100,15 @@ export function peekJob(home, name, now) {
   return { kind: 'running', progress: record.progress, startedAt: record.startedAt }
 }
 
-/** Exclusive claim to start job `name`; a claim whose owner is gone is taken over once. @returns {boolean} */
-function claim(home, name) {
+/**
+ * Exclusive claim to start job `name`: its release handle, or null while another live process (or this one: claims
+ * never outlive the spawn that took them) holds it. A claim whose owner is gone is taken over.
+ * @returns {(() => void) | null}
+ */
+function claim(home, name, now) {
   mkdirSync(runDir(home), { recursive: true, mode: 0o700 })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      writeFileSync(claimPath(home, name), `${process.pid}\n`, { mode: 0o600, flag: 'wx' })
-      return true
-    } catch (error) {
-      if (error?.code !== 'EEXIST') throw error
-      const owner = Number(readFileSync(claimPath(home, name), 'utf8').trim())
-      // A live owner (this process included: claims never outlive the spawn that took them) is busy.
-      if (isPidAlive(owner)) return false
-      rmSync(claimPath(home, name), { force: true })
-    }
-  }
-  return false
+  const held = acquireLockFile(claimPath(home, name), lockRecord(process.pid, now), 'held')
+  return held.kind === 'acquired' ? held.release : null
 }
 
 /**
@@ -145,7 +140,8 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
     // After the minimum wait, so a caller that re-polls in a loop (the resume window) never spins.
     if (record?.kind === 'running' && ctx.now() >= minUntil && yieldOn(record.progress))
       return { kind: 'running', progress: record.progress, startedAt: record.startedAt }
-    if (record === null && claim(home, name)) {
+    const release = record === null ? claim(home, name, ctx.now()) : null
+    if (release !== null) {
       try {
         if (readJob(home, name) === null) {
           const startedAt = ctx.now()
@@ -160,7 +156,7 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
           }
         }
       } finally {
-        rmSync(claimPath(home, name), { force: true })
+        release()
       }
       continue
     }
