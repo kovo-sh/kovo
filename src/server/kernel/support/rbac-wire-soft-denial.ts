@@ -291,23 +291,32 @@ function assessViewSoftDenial(
       if (!chrome(a) && ownerAtoms.some(set => set.has(a)))
         return unproven('soft_denial_shares_owner_content')
   // (d) Session liveness: a substantive 2xx of the same principal off the template, host-ordered after every receipt.
-  const aliveOf = (credit: boolean): Decoded | undefined =>
-    decodedAll.find(
+  const live = (d: Decoded, credit: boolean): boolean =>
+    d.e.s.role.credit === credit &&
+    d.e.s.principal === candE.s.principal &&
+    d.e.s.ok2xx &&
+    d.e.s.substantive &&
+    !isTemplate(d)
+  const after = (d: Decoded): boolean =>
+    lows.every(l => view.order(d.seen.ref, l.seen.ref) === 'after')
+  const alive = decodedAll.find(d => live(d, true) && after(d))
+  if (!alive) {
+    if (bounds.kind === 'legacy') return unproven('soft_denial_session_unproven')
+    // Bound: a credit read the clock cannot order against a receipt is a session gap; otherwise a live read only past
+    // the cutoff (the probe itself included) is post-probe corroboration.
+    const straddles = decodedAll.some(
       d =>
-        d.e.s.role.credit === credit &&
-        d.e.s.principal === candE.s.principal &&
-        d.e.s.ok2xx &&
-        d.e.s.substantive &&
-        !isTemplate(d) &&
-        lows.every(l => view.order(d.seen.ref, l.seen.ref) === 'after'),
+        live(d, true) &&
+        lows.some(l => {
+          const o = view.order(d.seen.ref, l.seen.ref)
+          return o === 'concurrent' || o === 'unordered'
+        }),
     )
-  const alive = aliveOf(true)
-  if (!alive)
+    const late = decodedAll.some(d => live(d, false) && after(d))
     return unproven(
-      bounds.kind === 'bound' && aliveOf(false) !== undefined
-        ? 'soft_denial_corroboration_post_probe'
-        : 'soft_denial_session_unproven',
+      !straddles && late ? 'soft_denial_corroboration_post_probe' : 'soft_denial_session_unproven',
     )
+  }
   return {
     ok: true,
     skeleton: tpl,
