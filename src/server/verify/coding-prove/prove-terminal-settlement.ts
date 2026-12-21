@@ -9,7 +9,12 @@ import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
 import { ensureAuthContractCausalArms } from './prove-auth-contract-arms.ts'
 import { internalSentinelOf } from './prove-host-ports.ts'
-import { machineCode, rejectedSettlement, settleTerminalOracle } from './prove-terminal-evidence.ts'
+import {
+  machineCode,
+  rejectedSettlement,
+  settleTerminalOracle,
+  withObligationUnsat,
+} from './prove-terminal-evidence.ts'
 import {
   attestRoundOobCustody,
   isOobReceiptClass,
@@ -17,6 +22,7 @@ import {
   NO_OOB_ATTESTATION,
   OOB_MINT_USAGE,
   openOobDrainWindow,
+  type ProveOobRoundAttestation,
 } from './prove-oob-custody.ts'
 import { attestOobRoundWithHostArms, type OobHostArmPort } from './prove-oob-escalation.ts'
 import { storedSinkPersonasOf } from './auto-armer/families/stored-sink.ts'
@@ -93,6 +99,23 @@ function oobHostArmPort(
   }
 }
 
+/**
+ * A rejected OOB custody attestation as the round's settlement. A kernel causal miss resting on an unmet obligation
+ * relays its typed UNSAT diff (and its arm citations) verbatim onto the rejection, so it reaches the structured
+ * rejection facts (`witness.kind: 'obligation'`) instead of surviving only as hint prose; a host gate, an unarmed
+ * round or a family gate miss carries no obligation diff.
+ */
+export function oobCustodyRejection(
+  pathTemplate: string | undefined,
+  oob: Extract<ProveOobRoundAttestation, { readonly kind: 'rejected' }>,
+): RoundExecutionResult {
+  const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
+  const rejection = rejectedSettlement(pathTemplate, reasonCode, oob.hint, 'oob_custody')
+  const w = oob.witness
+  const unsat = w.kind === 'settled' && !w.result.ok ? w.result.unsat : undefined
+  return withObligationUnsat(rejection, unsat !== undefined && 'cause' in unsat ? unsat : undefined)
+}
+
 export async function settleTerminalFallback(
   core: ProveHostCore,
   state: RoundState,
@@ -114,10 +137,7 @@ export async function settleTerminalFallback(
     const reasonCode = machineCode('oob_custody_rejected', code)
     return rejectedSettlement(pathTemplate, reasonCode, `${hint} ${OOB_MINT_USAGE}`, 'oob_custody')
   }
-  if (oob.kind === 'rejected') {
-    const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
-    return rejectedSettlement(pathTemplate, reasonCode, oob.hint, 'oob_custody')
-  }
+  if (oob.kind === 'rejected') return oobCustodyRejection(pathTemplate, oob)
   const cited = oob.kind === 'attested' ? oob : null
   // Host bare anonymous ablation + wrong-value replays: the kernel's R4-H-7 ablation and value-gated stages read them.
   await ensureAuthContractCausalArms(core, state, input)
