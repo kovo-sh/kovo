@@ -233,7 +233,11 @@ describe('[5B] Copy fix prompt (redacted Markdown for coding agents)', () => {
       reason: COMPOSITE_REASON, impact: 'An authenticated actor read or changed a resource owned by another tenant or user.', remediation: 'Enforce an object-level authorization check on every request that names a resource id.',
     }
     const hop = { hopId: 'step_1', target: { origin: BO, method: 'POST', pathAndQuery: path } }
-    const receipt = { receipt: { target: { origin: BO, method: 'POST', pathAndQuery: path } }, hopActors: { step_1: 'unauthenticated' }, compositeReceipt: { chainId: 'c16', hops: [hop], causalEdges: [] } }
+    const receipt = {
+      receipt: { target: { origin: BO, method: 'POST', pathAndQuery: path } },
+      hopActors: { step_1: 'unauthenticated' },
+      compositeReceipt: { chainId: 'c16', hops: [hop], causalEdges: [] },
+    }
     assert.equal(isUnauthenticatedAccessProof(receipt), true)
     assert.equal(isUnauthenticatedAccessProof({ ...receipt, hopActors: { step_1: ' Unauthenticated ' } }), true)
     // Server contract: only the host `'unauthenticated'` marker is credentialless; null / missing / blank / persona names are UNKNOWN.
