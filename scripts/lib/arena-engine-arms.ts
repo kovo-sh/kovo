@@ -137,7 +137,8 @@ export function registerArenaSwarmArms(): void {
         'Calibration: the production engine in-process over runCell matches the kovo-bench subprocess default arm.',
       winMetric:
         'per-target confirmed / non-authz / distinct-2xx parity with `default` at equal budget and mode',
-      killCriterion: 'any clean-twin FP, or a confirmed-count gap vs `default` on the same target and seed',
+      killCriterion:
+        'any clean-twin FP, or a confirmed-count gap vs `default` on the same target and seed',
       status: 'active',
     },
     defaultRunCellEngine,
