@@ -109,7 +109,7 @@ describe('code graph on the run-shared plane', () => {
     assert.equal(c['surface.code_graph.built'], undefined)
     assert.equal(c['surface.mounted'], 1, 'the topology docs were still seeded')
     const failedPlane = { hostDir: broken, mountedAt: '/kovo-shared' }
-    assert.equal(codeGraphOpeningLine(failedPlane), '')
+    assert.equal(codeGraphOpeningLine(failedPlane, 'child_audit'), '')
     const r = runKovoGraphBuiltin(failedPlane, ['overview'], undefined)
     assert.equal(r.exitCode, 1)
     assert.match(
@@ -157,7 +157,10 @@ describe('code graph on the run-shared plane', () => {
     const c = (await seed(null, bb)).counters
     assert.equal(c['surface.code_graph.built'], undefined)
     assert.equal(c['surface.code_graph.build_failed'], undefined)
-    assert.equal(codeGraphOpeningLine({ hostDir: bb, mountedAt: '/kovo-shared' }), '')
+    assert.equal(
+      codeGraphOpeningLine({ hostDir: bb, mountedAt: '/kovo-shared' }, 'child_audit'),
+      '',
+    )
   })
 
   it('the standalone builtin answers read-only queries and refuses --db / build', () => {
@@ -189,7 +192,7 @@ describe('code graph on the run-shared plane', () => {
   })
 
   it('the opening line points at the summary once the graph is ready', () => {
-    const line = codeGraphOpeningLine(plane)
+    const line = codeGraphOpeningLine(plane, 'root')
     assert.match(line, /^Code graph: kovo-graph overview/)
     assert.ok(line.endsWith('/kovo-shared/code-graph.md'))
     assert.equal(line.split('\n').length, 1)

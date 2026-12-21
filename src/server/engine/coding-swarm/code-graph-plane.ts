@@ -24,6 +24,7 @@ import {
 import { assertNever } from '../../../shared/run-status.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { CODE_GRAPH_DB_FILE, CODE_GRAPH_SUMMARY_FILE } from './shared-plane-readme.ts'
+import type { SwarmSessionKind } from './swarm-prompt-doctrine.ts'
 import type { CodingSwarmToolOutput } from './tool-surface.ts'
 
 /** The published graph is immutable for the run: read-only for every reader, the host included. */
@@ -78,14 +79,27 @@ export function readCodeGraphSummary(planeHostDir: string): string | null {
   return existsSync(path) ? readFileSync(path, 'utf8') : null
 }
 
-/** The opening turn's one-line `kovo-graph` pointer (`''` while the plane holds no ready graph). */
-export function codeGraphOpeningLine(plane: RunSharedPlane): string {
-  if (!existsSync(join(plane.hostDir, CODE_GRAPH_SUMMARY_FILE))) return ''
-  return (
+/**
+ * The opening turn's `kovo-graph` facts (`''` while the plane holds no ready graph): the one-line pointer, plus — for
+ * child workers — the compact summary inlined verbatim, so a child sees concrete repo symbols and ready-to-run
+ * `kovo-graph` commands on turn 1. The Root keeps the pointer alone (its orientation card already carries the summary).
+ */
+export function codeGraphOpeningLine(plane: RunSharedPlane, kind: SwarmSessionKind): string {
+  const summary = readCodeGraphSummary(plane.hostDir)
+  if (summary === null) return ''
+  const pointer =
     'Code graph: kovo-graph overview | symbols <name|path:line|-> | callers <def> [--depth N|all] | ' +
     `decorated <Name> | sql "<SELECT>" (host builtin, read-only; --help); summary: ` +
     `${plane.mountedAt}/${CODE_GRAPH_SUMMARY_FILE}`
-  )
+  switch (kind) {
+    case 'root':
+      return pointer
+    case 'child_audit':
+    case 'child_verify':
+      return `${pointer}\n${summary.trimEnd()}`
+    default:
+      return assertNever(kind, 'SwarmSessionKind')
+  }
 }
 
 /** Render one query result like a shell call: stdout, then the frontier / diagnostics under `[stderr]`. */

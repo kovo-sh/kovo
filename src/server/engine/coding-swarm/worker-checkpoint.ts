@@ -313,16 +313,17 @@ export class WorkerSession {
       published = { lines: observed.length, at: publishObservedSurface(plane, observed) }
       this.d.counter('surface.observed_lines_published', observed.length)
     }
+    const kind = sessionKindOf(o.role)
     const layout: OpeningTurnLayout = {
       area,
       workerId,
       checkpointHeader: checkpointHeader ?? '',
-      // The plane facts line, plus the one-line `kovo-graph` pointer once the run's code graph is ready.
-      sharedPlaneFacts: [renderSharedPlaneFacts(plane), codeGraphOpeningLine(plane)]
+      // The plane facts line, plus the `kovo-graph` facts once the run's code graph is ready (children: + summary).
+      sharedPlaneFacts: [renderSharedPlaneFacts(plane), codeGraphOpeningLine(plane, kind)]
         .filter(Boolean)
         .join('\n'),
       surface: observedSurfaceNote(published),
-      kind: sessionKindOf(o.role),
+      kind,
       brief: o.role.brief,
     }
     // The verbatim role brief shares the one opening ceiling with the fixed parts.

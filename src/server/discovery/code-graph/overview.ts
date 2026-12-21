@@ -4,6 +4,7 @@
  * ready-to-run example commands built from those frequencies. Pure counting over the graph; no heuristics.
  */
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { tierToRank } from './grammar-fields.ts'
 import { rowOf, rowsOf } from './schema.ts'
 
 const COUNT = { head: 'str', c: 'int' } as const
@@ -35,6 +36,37 @@ const distinctHeads = (db: DatabaseSync, role: string): number =>
 const moreSuffix = (total: number, shown: number): string =>
   total > shown ? ` (+${total - shown} more)` : ''
 
+/** Top fan-in targets counting only call edges at or below `maxRank` (distinct callers per target). */
+const fanInHubs = (db: DatabaseSync, maxRank: number) =>
+  rowsOf(
+    db
+      .prepare(
+        `SELECT d.qualname, count(DISTINCT e.caller_id) AS c
+       FROM call_edges e JOIN defs d ON d.id = e.target_id
+       WHERE e.rank <= ?
+       GROUP BY d.id ORDER BY c DESC, d.qualname LIMIT 8`,
+      )
+      .all(maxRank),
+    { qualname: 'str', c: 'int' },
+  )
+
+/**
+ * The base type whose direct subclasses declare the most callable members in total (bases whose subclasses declare
+ * none — empty marker / migration subclasses — never qualify), or `undefined` when no base has one.
+ */
+const richestBase = (db: DatabaseSync) =>
+  rowsOf(
+    db
+      .prepare(
+        `SELECT h.head, count(DISTINCT m.id) AS c
+       FROM header_refs h JOIN defs m ON m.parent_id = h.def_id AND m.callable = 1
+       WHERE h.role = 'heritage'
+       GROUP BY h.head ORDER BY c DESC, h.head LIMIT 1`,
+      )
+      .all(),
+    COUNT,
+  )[0]
+
 export function renderOverview(db: DatabaseSync): string {
   const totalsRow = db
     .prepare(
@@ -65,16 +97,10 @@ export function renderOverview(db: DatabaseSync): string {
   )
   const decs = topHeads(db, 'decoration', 12)
   const bases = topHeads(db, 'heritage', 10)
-  const hubs = rowsOf(
-    db
-      .prepare(
-        `SELECT d.qualname, count(DISTINCT e.caller_id) AS c
-       FROM call_edges e JOIN defs d ON d.id = e.target_id
-       GROUP BY d.id ORDER BY c DESC, d.qualname LIMIT 8`,
-      )
-      .all(),
-    { qualname: 'str', c: 'int' },
-  )
+  // Fan-in over resolved edges (rank <= import) first; name-unique guesses only when no resolved edge exists.
+  const hubs = fanInHubs(db, tierToRank('import'))
+  const hubsShown = hubs.length > 0 ? hubs : fanInHubs(db, tierToRank('name-unique'))
+  const subclassBase = richestBase(db)
   const ambig = rowsOf(
     db
       .prepare(
@@ -102,8 +128,8 @@ export function renderOverview(db: DatabaseSync): string {
     const more = moreSuffix(distinctHeads(db, 'heritage'), bases.length)
     lines.push(`bases       ${bases.map(x => `${x.head} ${x.c}`).join(' · ')}${more}`)
   }
-  if (hubs.length > 0)
-    lines.push(`fan-in      ${hubs.map(x => `${x.qualname} (${x.c})`).join(' · ')}`)
+  if (hubsShown.length > 0)
+    lines.push(`fan-in      ${hubsShown.map(x => `${x.qualname} (${x.c})`).join(' · ')}`)
   if (ambig.length > 0) {
     lines.push(`ambiguous   ${ambig.map(x => `${x.callee} ${x.calls}->${x.defs}defs`).join(' · ')}`)
   }
@@ -116,8 +142,9 @@ export function renderOverview(db: DatabaseSync): string {
   const [d0, d1] = decs
   if (d0 && d1) ex.push(`kovo-graph decorated ${d0.head} --without ${d1.head}`)
   else if (d0) ex.push(`kovo-graph decorated ${d0.head}`)
-  if (bases[0]) ex.push(`kovo-graph subclasses ${bases[0].head}`)
-  if (hubs[0]) ex.push(`kovo-graph callers ${hubs[0].qualname} --depth 3`)
+  if (subclassBase) ex.push(`kovo-graph subclasses ${subclassBase.head}`)
+  if (hubsShown[0]) ex.push(`kovo-graph callers ${hubsShown[0].qualname} --depth 3`)
+  if (ambig[0]) ex.push(`kovo-graph symbols ${ambig[0].callee}`)
   if (ex.length > 0) lines.push(`examples    ${ex.join(' · ')}`)
   return `${lines.join('\n')}\n`
 }

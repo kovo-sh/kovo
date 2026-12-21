@@ -142,11 +142,11 @@ const BASH_TOOL: SwarmLlmToolDef = {
       renderKovoRunDiscoveryLine(),
       KOVO_LOGIN_AS_FORM,
       `  ${KOVO_BOARD_USAGE}`,
-      '  kovo-graph overview|symbols|callers|callees|decorated|sql ...   read-only code graph of /repos (white-box;',
-      '    rg -n ... | kovo-graph symbols - maps hits to enclosing defs; kovo-graph --help)',
+      '  kovo-graph overview|symbols|callers|callees|subclasses|decorated [--without]|sql ...   read-only code',
+      '    graph of /repos (white-box; rg -n ... | kovo-graph symbols - maps hits to enclosing defs; --help)',
       'Every kovo-run writes its full output to last-run.out. One plain builtin call runs host-side directly; a',
-      'compound command (|, ;, &&, ||, >, loops) runs in the workspace sandbox bash, where kovo-run / kovo-board',
-      'are relay shims served by the same host builtins (bash semantics: no pipefail).',
+      'compound command (|, ;, &&, ||, >, loops) runs in the workspace sandbox bash, where kovo-run / kovo-board /',
+      'kovo-graph are relay shims served by the same host builtins (bash semantics: no pipefail).',
       // Every tool named here is version-checked by worker/Dockerfile's final smoke RUN (static parity test).
       'Available container tools: rg, jq, python3, ast-grep (sg), opengrep. ' +
         'curl and wget are absent in the --network none container; live HTTP goes through kovo-run.',
