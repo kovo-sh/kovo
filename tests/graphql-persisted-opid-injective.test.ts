@@ -20,7 +20,9 @@ const gqlBody = (body: unknown): ProtocolRequestInput => ({
   body: JSON.stringify(body),
 })
 const persisted = (sha256Hash?: string) => ({
-  extensions: { persistedQuery: { version: 1, ...(sha256Hash === undefined ? {} : { sha256Hash }) } },
+  extensions: {
+    persistedQuery: { version: 1, ...(sha256Hash === undefined ? {} : { sha256Hash }) },
+  },
 })
 const opIdOf = (sha256Hash?: string) => decodeProtocolRequest(gqlBody(persisted(sha256Hash))).opId
 
@@ -50,7 +52,10 @@ test('a raw id never collides with a sha256 digest or a codec sentinel', () => {
 test('a separator-bearing id inside a batch never forges an extra slot or the overflow marker', () => {
   const forged = 'h1]:overflow|gql:mutation:deleteitem'
   const d = decodeProtocolRequest(gqlBody([persisted(forged), persisted('h2')]))
-  assert.equal(d.opId, `gql:batch:[gql:persisted:raw:${encodeURIComponent(forged)}|gql:persisted:raw:h2]`)
+  assert.equal(
+    d.opId,
+    `gql:batch:[gql:persisted:raw:${encodeURIComponent(forged)}|gql:persisted:raw:h2]`,
+  )
   assert.ok(!d.opId.includes(']:overflow'))
   assert.equal(d.opId.split('|').length, 2)
 })
