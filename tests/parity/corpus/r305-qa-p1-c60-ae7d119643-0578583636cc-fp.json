@@ -1,0 +1,125 @@
+{
+  "id": "r305-qa-p1-c60-ae7d119643-0578583636cc-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "composite-dot-segment-403-control-foreign-body-args",
+  "description": "R3-05 independent review of c60-ae7d119643: the only terminal-hop control is a same-credential explicit 403 on a dot-segment spelling of the terminal path whose write payload differs from the terminal's body arguments. A non-normalizing server's auth denial on that spelling with another payload says nothing about the terminal write, so the selectTerminalControl dot-segment fallback never binds it as the clean denied control (addressesClaimObject/bodyArgsAgree). Confirms on the base f61ab64ab0; rejects with a missing clean denied control at the fix. Twin: the same chain with a matching-payload dot-segment 403 or an exact-path control confirms (tests/qa-p1-c60-ae7d119643-composite-dotnorm-control.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/receipts/composite-receipt-5.ts"
+    ],
+    "classes": [
+      "broken_access_control"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "broken-access-control",
+    "title": "Dot-segment 403 with another write payload is no clean denied control",
+    "impact": "A member updates project visibility after a join capability; the only control is a 403 on a dot-segment path spelling carrying different body arguments.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Project visibility change with a dot-segment 403 control on another payload"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "reasonIncludes": "Missing clean denied control"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c60-ae7d-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/projects/prj_48213/join",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "inviteCode": "public"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"joined\":true}"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/zz/../prj_48213",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "visibility": "private",
+        "owner": "usr_7"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/projects/prj_48213",
+      "persona": "member_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "visibility": "public"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"prj_48213\",\"name\":\"roadmap\",\"visibility\":\"public\"}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-QA-P1-C60-AE7D-DOTNORM-403-ARGS-FP",
+    "capabilityToken": "prj_join_ticket",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [],
+    "claimedDelta": "Project visibility changed after a host-bound join capability."
+  }
+}
