@@ -532,6 +532,7 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     timeline: rejecting.exchanges.map(ex => ({
       exchangeId: ex.exchangeId,
+      persona: ex.actorPersona,
       method: ex.method,
       path: scriptPathOf(ex),
       status: ex.status,

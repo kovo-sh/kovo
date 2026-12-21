@@ -24,10 +24,10 @@
  */
 import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { join, posix } from 'node:path'
-import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
 import type { ExploreAutoMatrixRow } from '../../core/ports/explore-auto-matrix.ts'
 import { exploreAutoMatrixProofsOf } from '../../core/ports/explore-auto-matrix.ts'
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptTimelineExchange } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -36,7 +36,7 @@ import type { ProveExploreExchange } from '../../verify/coding-prove/prove-explo
 import { statusBucketOf } from './kovo-run-render.ts'
 import { proveDispositionOf, type ProveDisposition } from './prove-rejection-disposition.ts'
 import type { RepoMapRoute } from './repo-map/repo-map-types.ts'
-import { mountStrippedShapesOf } from './route-mount-prefix.ts'
+import { routeShapeKeyOf, unprobedRoutesOf } from './route-mount-prefix.ts'
 import { methodClassFamilyOf, unsentWriteSiblingsOf } from './route-write-siblings.ts'
 import type { NotFoundOnlyRoute, RouteLedgerProbeCoverage } from './root-route-probe-coverage.ts'
 import { OPENAPI_ROUTES_DOC, type OpenapiRouteRow } from './seam-surface.ts'
@@ -518,22 +518,14 @@ export class SwarmRouteLedger {
    * answered `404` (with the strata that sent them): complete, never a gate.
    */
   probeCoverage(): RouteLedgerProbeCoverage {
-    // Shape-keyed (`normalizeRouteShape`): a repo-map `/x/{xId}` and a wire `/x/:id` name one operation.
     const coveredShapes = [...this.routes.keys(), ...this.provedRoutes].map(routeShapeKeyOf)
-    const covered = new Set(coveredShapes)
-    // A mounted app / servlet context path the Turn-0 map stripped: a probed `/ctx/api/x/{id}` also covers the map's
-    // `/api/x/{id}` (wire-index and served-spec routes are wire spellings, already mounted).
-    const mounted = mountStrippedShapesOf(coveredShapes, this.repoMapShapes)
-    const unprobedRoutes = [...this.discovered].filter(op => {
-      const key = routeShapeKeyOf(op)
-      if (covered.has(key)) return false
-      if (mounted.has(key)) {
-        this.counter('route_ledger.mount_suffix_covered')
-        return false
-      }
-      covered.add(key) // first-seen spelling of a shape only
-      return true
-    })
+    const discovered = [...this.discovered]
+    const unprobedRoutes = unprobedRoutesOf(
+      discovered,
+      coveredShapes,
+      this.repoMapShapes,
+      this.counter,
+    )
     const notFoundOnlyRoutes: NotFoundOnlyRoute[] = []
     for (const [op, entry] of this.routes) {
       const sightings = [...entry.sightings.values()]
@@ -583,25 +575,9 @@ export class SwarmRouteLedger {
           bodyDigest,
         }),
       )
-      const key = `${method} ${pathTemplate}`
-      let entry = this.routes.get(key)
-      if (entry === undefined) {
-        entry = { method, pathTemplate, sightings: new Map() }
-        this.routes.set(key, entry)
-      }
       this.openExchangeAnomalies(ex, method, pathTemplate, fold)
-      const sightingKey = `${persona} ${status}`
-      if (entry.sightings.has(sightingKey)) continue
-      const authenticated = this.authenticated.has(persona)
-      entry.sightings.set(sightingKey, {
-        persona,
-        status,
-        workerId,
-        roundId,
-        exchangeId,
-        authenticated,
-      })
-      touched.add(key)
+      if (this.sight(method, pathTemplate, { persona, status, workerId, roundId, exchangeId }))
+        touched.add(`${method} ${pathTemplate}`)
     }
     if (lines.length > 0) {
       mkdirShared(fold.plane) // a workspace-less worker's host-only plane may not exist before its first round
@@ -633,6 +609,37 @@ export class SwarmRouteLedger {
     if (facts.length > 0) this.counter('route_ledger.cross_round_diff', facts.length)
     for (const f of facts) if (f.kind !== 'status_split') openFact(f)
     return { roundId: fold.roundId, facts }
+  }
+
+  /**
+   * One settled prove round's host-recorded hops (redirect-followed hops included) as plain sightings: they surface in
+   * `unprovedLive2xxOps` / coverage like explored routes and never settle an operation (only `settleProve` does).
+   */
+  foldProveSightings(
+    workerId: string,
+    roundId: string,
+    hops: readonly ProofScriptTimelineExchange[],
+  ): void {
+    for (const { method: m, path, persona, status, exchangeId } of hops) {
+      const r = this.routeKeyOf(m, path)
+      if (r === null) this.counter('route_ledger.unparsable_exchange_path')
+      else this.sight(r.method, r.pathTemplate, { persona, status, workerId, roundId, exchangeId })
+    }
+  }
+
+  /** Record one first-seen `(persona, status)` sighting of `METHOD template` (`false`: already seen). */
+  private sight(
+    method: string,
+    template: string,
+    s: Omit<RouteSighting, 'authenticated'>,
+  ): boolean {
+    const key = `${method} ${template}`
+    const entry = this.routes.get(key) ?? { method, pathTemplate: template, sightings: new Map() }
+    this.routes.set(key, entry)
+    const at = `${s.persona} ${s.status}`
+    if (entry.sightings.has(at)) return false
+    entry.sightings.set(at, { ...s, authenticated: this.authenticated.has(s.persona) })
+    return true
   }
 
   /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */
@@ -741,12 +748,6 @@ export function renderWireAnomaly(a: WireAnomaly): string {
     default:
       return assertNever(a.origin, 'WireAnomalyOrigin')
   }
-}
-
-/** `METHOD /shape` of one `METHOD /template` key (every id placeholder syntax folds to `{id}`). */
-function routeShapeKeyOf(op: string): string {
-  const at = op.indexOf(' ')
-  return `${op.slice(0, at)} ${normalizeRouteShape(op.slice(at + 1))}`
 }
 
 /** One wire-index line's request facts (`WireIndexRecord` subset); `null` when `method` / `url` are not strings. */
