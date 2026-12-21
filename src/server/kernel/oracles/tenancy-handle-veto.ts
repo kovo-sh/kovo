@@ -52,6 +52,7 @@ import {
   siblingReadSlotToken,
 } from '../support/tenancy-sibling-read-slot.ts'
 import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
+import { preAnchorUnborn } from '../support/handle-veto-pre-anchor.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
 import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import { isMixedCaseHandle, refusalIssuerReading } from '../support/refusal-request-echo.ts'
@@ -1229,7 +1230,7 @@ export function victimIssuedHandle(
     return raw !== null && pointsAt(new Set(toks(unesc(raw))))
   }
   const respPointsAt = (f: FactExchange, got: ReadonlySet<string>): boolean =>
-    (short && respNamesShort(f) !== false) || respPointsAtMark(f, got)
+    (short && respNamesShort(f) !== false && !unborn(f)) || respPointsAtMark(f, got)
   // A short `vid` on the request's `rawReq` planes minus transport header values; a blind body names it.
   const reqNamesShort = (ex: TenancyCanaryExchange, f: FactExchange): boolean => {
     const r = cx.req(f)
@@ -1451,7 +1452,7 @@ export function victimIssuedHandle(
       (probePath0 !== '/' && fp.startsWith(`${probePath0}/`)) ||
       (modOwn ? respPointsAtMark(f, got) : respPointsAt(f, got)) ||
       pointsAt(new Set(req.flatMap(r => toks(r)))) ||
-      (short && !modOwn && reqNamesShort(ex, f)) ||
+      (short && !modOwn && !unborn(f) && reqNamesShort(ex, f)) ||
       [...got].some(pt) ||
       respRawVals(f).some(pt)
     )
@@ -1468,6 +1469,12 @@ export function victimIssuedHandle(
     precedes: (a: FactExchange, b: FactExchange) =>
       !!at.get(a) && !!at.get(b) && hostPrecedes(cx, at.get(a)!, at.get(b)!, 'fact_log'),
   }
+  // KFIX-D (R3-05): a pre-anchor safe read never points at a short `vid` a fresh `201` anchor first showed (`respPointsAt` / `tied`).
+  const unborn = preAnchorUnborn(idView, anchorF, vs, vid, isSafeRead, {
+    req: f => !exOf.get(f) || reqNamesShort(exOf.get(f)!, f),
+    resp: respNamesShort,
+    hdr: hdrNamesShort,
+  })
   const role = (run: boolean, f: FactExchange) =>
     run ? (x: string) => priorRoundIdSlot(idView, anchorF, issued, f, vid, x) : null
   const hop = (run: boolean) => (ex: TenancyCanaryExchange, f: FactExchange | undefined) =>

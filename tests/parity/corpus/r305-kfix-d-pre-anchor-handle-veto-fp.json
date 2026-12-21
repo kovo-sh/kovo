@@ -1,0 +1,205 @@
+{
+  "id": "r305-kfix-d-pre-anchor-handle-veto-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-pre-anchor-fresh-create-shared-org",
+  "description": "KFIX-D pin (R3-05). principal_b mints an org invite code (`POST /api/orgs/7/invites` -> 201), principal_a redeems it (`POST /api/invites/accept`, a 2xx write) and then makes an unrelated read carrying a principal_b-issued team slug whose body names the small integer 9. Only after both does principal_b create document 9 inside org 7 (`POST /api/orgs/7/docs` -> 201 with `Location: /api/orgs/7/docs/9`, the id first shown by its own response), and principal_a reads it. The fresh-create scoping (`handle-veto-pre-anchor.ts`) drops the unrelated pre-anchor read's coincidental mention of 9, but the pre-anchor accept write stays a redeemer under `mayFollow`: principal_a joined the org that later held the document, so the read must veto with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/handle-veto-pre-anchor.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A document created inside an org the second tenant joined first is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed; the second tenant redeemed an org invite before the victim tenant created the document in that org.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A document created inside an org the second tenant joined first is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-kfixd-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-kfixd-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_invite",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/7/invites",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"code\":\"inv5Rk9Tq2Wm7Zb\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "role": "member"
+      }
+    },
+    {
+      "id": "owner_me",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"team\":\"teamQ8x4Lp2Zr\"}"
+    },
+    {
+      "id": "a_accept",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/invites/accept",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "code": "inv5Rk9Tq2Wm7Zb"
+      }
+    },
+    {
+      "id": "a_stats",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/teamQ8x4Lp2Zr/stats",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"team\":\"teamQ8x4Lp2Zr\",\"open\":9}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/7/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/orgs/7/docs/9"
+      },
+      "body": "{\"id\":9,\"title\":\"kovo_tc_5b2e8d1f4a7c9e3b6d0f2a8c5e1b7d49\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b2e8d1f4a7c9e3b6d0f2a8c5e1b7d49"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":9,\"title\":\"kovo_tc_5b2e8d1f4a7c9e3b6d0f2a8c5e1b7d49\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.a_accept.status == 200), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "factLogSeq": {
+      "owner_invite": 1,
+      "owner_me": 2,
+      "a_accept": 3,
+      "a_stats": 4,
+      "setup": 5,
+      "prb": 6,
+      "anon": 7
+    },
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
