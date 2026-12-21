@@ -7,12 +7,14 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
 
-import { redact } from '../scripts/ci-auto-heal.mjs'
-import { lintWorkerBrief } from '../scripts/check-worker-brief.mjs'
+const { redact } = (await import('../scripts/ci-auto-heal.mjs' as string)) as { redact(s: string): string }
+const { lintWorkerBrief } = (await import('../scripts/check-worker-brief.mjs' as string)) as {
+  lintWorkerBrief(text: string): { findings: Array<{ id: string }> }
+}
 
 const SECRET = `ghp_${'A1b2C3d4E5'.repeat(3)}`
 const homeFindings = (text: string) =>
-  lintWorkerBrief(text).findings.filter((f: { id: string }) => f.id === 'hardcoded-home-repo-path')
+  lintWorkerBrief(text).findings.filter((f) => f.id === 'hardcoded-home-repo-path')
 
 it('a log line with a home worktree path passes the brief lint after redact, and the secret stays redacted', () => {
   const line =
@@ -28,6 +30,9 @@ it('a log line with a home worktree path passes the brief lint after redact, and
 })
 
 it('rewrites macOS and root homes, and leaves non-home absolute paths alone', () => {
-  assert.equal(redact('/Users/dev/foundry/x and /root/worktrees/y'), '~/foundry/x and ~/worktrees/y')
+  assert.equal(
+    redact('/Users/dev/foundry/x and /root/worktrees/y'),
+    '~/foundry/x and ~/worktrees/y',
+  )
   assert.equal(redact('/srv/root/x /tmp/kovo/home'), '/srv/root/x /tmp/kovo/home')
 })
