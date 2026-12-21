@@ -9,6 +9,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
+import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 
 /** Where a settlement slot (role / persona) was filled: a script role tag, `kovo.bind`, a host arm, or navigation. */
 export type SlotOrigin = 'role_tag' | 'bind' | 'host_arm' | 'navigation'
@@ -144,7 +145,7 @@ interface ReadbackShapeDiffFacts {
   readonly observedKeys: readonly string[]
 }
 
-/** A missing control leg, or the registered budget / timing boundary the round hit. */
+/** A missing control leg, the registered budget / timing boundary the round hit, or the settlement clock's end. */
 type ControlOrBudgetGap =
   | { readonly gap: 'missing_leg'; readonly leg: 'anon' | 'outsider' | 'control' }
   | {
@@ -154,6 +155,7 @@ type ControlOrBudgetGap =
       readonly limit: number
     }
   | { readonly gap: 'timing_window'; readonly windowMs: number; readonly observedMs: number }
+  | SettlementPhaseEndedGap
 
 interface ControlOrBudgetGapFacts {
   readonly kind: 'control_or_budget_gap'

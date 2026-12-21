@@ -35,6 +35,16 @@ export type SettlementPhaseBudget =
 export type SettlementPhaseEnd = 'deadline' | 'hold_lost' | 'cancelled'
 
 /**
+ * The durable sub-cause of a `settlement_phase_ended` rejection (a `control_or_budget_gap` fact): HOW the phase ended
+ * and WHICH budget bounded it, so an operator timeout, a barrier-hold expiry and a lost hold stay distinguishable.
+ */
+export interface SettlementPhaseEndedGap {
+  readonly gap: 'settlement_phase_ended'
+  readonly end: SettlementPhaseEnd
+  readonly budgetKind: SettlementPhaseBudget['kind']
+}
+
+/**
  * The clock ended the settlement phase (`settlement_clock_<end>`). A typed settlement-phase termination, never a
  * brokered-send transport failure or host glue: the round rejects through the ONE settlement mapping
  * (`settlementTransportRejection`) as `settlement_phase_ended` (`inconclusive`: the kernel never judged the claim).
@@ -49,6 +59,11 @@ export class ProveSettlementPhaseEndedError extends Error {
     this.reasonCode = `settlement_clock_${end}`
     this.end = end
     this.budget = budget
+  }
+
+  /** The phase end's typed sub-cause (`end` + `budget.kind`), carried on the durable rejection facts. */
+  gap(): SettlementPhaseEndedGap {
+    return { gap: 'settlement_phase_ended', end: this.end, budgetKind: this.budget.kind }
   }
 }
 
