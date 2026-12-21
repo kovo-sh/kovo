@@ -43,7 +43,10 @@ const rejects = (input: QueryDiffInput, code = 'operand_not_host_fresh'): void =
   assert.equal(v.reasonCode, code)
   assert.equal(v.rejectedBy, code)
 }
-const withCanaries = (round1: RoundCanaries['round_1'], round2 = vulnerable.roundCanaries.round_2) => ({
+const withCanaries = (
+  round1: RoundCanaries['round_1'],
+  round2 = vulnerable.roundCanaries.round_2,
+) => ({
   ...vulnerable,
   roundCanaries: { round_1: round1, round_2: round2 },
 })

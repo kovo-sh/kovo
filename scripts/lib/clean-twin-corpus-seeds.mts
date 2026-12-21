@@ -259,7 +259,9 @@ const ORACLE_EVALUATORS: Readonly<Record<string, ModelEvaluator>> = {
     evaluate: s =>
       guarded(() => {
         // QA-C60-D6BF58B14D: a recorded confirming twin models host-minted operands (its host's round canaries).
-        const v = evaluateQueryDifferentialOracle(withHostCanaries((s as { input: QueryDiffInput }).input))
+        const v = evaluateQueryDifferentialOracle(
+          withHostCanaries((s as { input: QueryDiffInput }).input),
+        )
         return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
       }),
   },

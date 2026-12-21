@@ -316,16 +316,16 @@ const qd = (
   } = {},
 ): QueryDiffInput =>
   withHostCanaries({
-  vulnClass: o.vc ?? 'sqli_boolean',
-  baseline: o.b ?? qx('base', 'b', body([item], 1)),
-  pair1: {
-    trueStep: o.t1 ?? qx('t1', 't1', body([item], 2)),
-    falseStep: o.f1 ?? qx('f1', 'f1', body([], 3)),
-  },
-  pair2: {
-    trueStep: o.t2 ?? qx('t2', 't2', body([item], 4)),
-    falseStep: o.f2 ?? qx('f2', 'f2', body([], 5)),
-  },
+    vulnClass: o.vc ?? 'sqli_boolean',
+    baseline: o.b ?? qx('base', 'b', body([item], 1)),
+    pair1: {
+      trueStep: o.t1 ?? qx('t1', 't1', body([item], 2)),
+      falseStep: o.f1 ?? qx('f1', 'f1', body([], 3)),
+    },
+    pair2: {
+      trueStep: o.t2 ?? qx('t2', 't2', body([item], 4)),
+      falseStep: o.f2 ?? qx('f2', 'f2', body([], 5)),
+    },
   })
 const qdCode = (o: Parameters<typeof qd>[0]) => evaluateQueryDifferentialOracle(qd(o)).reasonCode
 

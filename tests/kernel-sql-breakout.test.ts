@@ -282,18 +282,20 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
         status: 200,
         responseJson: payloadFor(bodyKind, value),
       })
-      const qVerdict = evaluateQueryDifferentialOracle(withHostCanaries({
-        vulnClass: 'sqli_boolean',
-        baseline: qEx('b0', 0, pairs[0]!.baseValue, 'rows'),
-        pair1: {
-          trueStep: qEx('t1', 1, pairs[0]!.trueValue, 'rows'),
-          falseStep: qEx('f1', 2, pairs[0]!.falseValue, 'empty'),
-        },
-        pair2: {
-          trueStep: qEx('t2', 4, pairs[1]!.trueValue, 'rows'),
-          falseStep: qEx('f2', 3, pairs[1]!.falseValue, 'empty'),
-        },
-      }))
+      const qVerdict = evaluateQueryDifferentialOracle(
+        withHostCanaries({
+          vulnClass: 'sqli_boolean',
+          baseline: qEx('b0', 0, pairs[0]!.baseValue, 'rows'),
+          pair1: {
+            trueStep: qEx('t1', 1, pairs[0]!.trueValue, 'rows'),
+            falseStep: qEx('f1', 2, pairs[0]!.falseValue, 'empty'),
+          },
+          pair2: {
+            trueStep: qEx('t2', 4, pairs[1]!.trueValue, 'rows'),
+            falseStep: qEx('f2', 3, pairs[1]!.falseValue, 'empty'),
+          },
+        }),
+      )
       assert.equal(
         qVerdict.confirmed,
         true,
@@ -429,18 +431,20 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
           status,
           responseJson: payloadFor(bodyKind, value),
         })
-        const qVerdict = evaluateQueryDifferentialOracle(withHostCanaries({
-          vulnClass: 'sqli_error',
-          baseline: ex('b0', 0, pairA.baseValue, 200, 'rows'),
-          pair1: {
-            trueStep: ex('t1', 1, pairA.trueValue, pin.trueStatus, pin.trueBody),
-            falseStep: ex('f1', 2, pairA.falseValue, pin.falseStatus, pin.falseBody),
-          },
-          pair2: {
-            trueStep: ex('t2', 4, pairB.trueValue, pin.trueStatus, pin.trueBody),
-            falseStep: ex('f2', 3, pairB.falseValue, pin.falseStatus, pin.falseBody),
-          },
-        }))
+        const qVerdict = evaluateQueryDifferentialOracle(
+          withHostCanaries({
+            vulnClass: 'sqli_error',
+            baseline: ex('b0', 0, pairA.baseValue, 200, 'rows'),
+            pair1: {
+              trueStep: ex('t1', 1, pairA.trueValue, pin.trueStatus, pin.trueBody),
+              falseStep: ex('f1', 2, pairA.falseValue, pin.falseStatus, pin.falseBody),
+            },
+            pair2: {
+              trueStep: ex('t2', 4, pairB.trueValue, pin.trueStatus, pin.trueBody),
+              falseStep: ex('f2', 3, pairB.falseValue, pin.falseStatus, pin.falseBody),
+            },
+          }),
+        )
         assert.equal(qVerdict.confirmed, false, `${pin.id}: sqli_error stays fail-closed`)
         assert.equal(qVerdict.reasonCode, pin.expected.queryDiffReasonCode, pin.id)
       }

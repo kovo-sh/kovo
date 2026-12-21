@@ -143,16 +143,16 @@ describe('n3 query-differential: a duplicate-key response arm is contradicted, n
   }
   const input = (trueBody: string): QueryDiffInput =>
     withHostCanaries({
-    vulnClass: 'sqli_boolean',
-    baseline: arm('b', 1, 'drill', HIT),
-    pair1: {
-      trueStep: arm('t1', 2, "drill' AND '7404'='7404' AND '7904'='7904'--", trueBody),
-      falseStep: arm('f1', 3, "drill' AND '7404'='7904' AND '7904'='7404'--", MISS),
-    },
-    pair2: {
-      trueStep: arm('t2', 5, "drill' AND '5126'='5126' AND '5826'='5826'--", trueBody),
-      falseStep: arm('f2', 4, "drill' AND '5126'='5826' AND '5826'='5126'--", MISS),
-    },
+      vulnClass: 'sqli_boolean',
+      baseline: arm('b', 1, 'drill', HIT),
+      pair1: {
+        trueStep: arm('t1', 2, "drill' AND '7404'='7404' AND '7904'='7904'--", trueBody),
+        falseStep: arm('f1', 3, "drill' AND '7404'='7904' AND '7904'='7404'--", MISS),
+      },
+      pair2: {
+        trueStep: arm('t2', 5, "drill' AND '5126'='5126' AND '5826'='5826'--", trueBody),
+        falseStep: arm('f2', 4, "drill' AND '5126'='5826' AND '5826'='5126'--", MISS),
+      },
     })
 
   test('TP twin: single-reading responses confirm', () => {

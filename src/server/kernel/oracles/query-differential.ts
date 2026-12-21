@@ -31,7 +31,10 @@ import {
   unicodeTokens,
   type DriftRead,
 } from '../../core/text/unicode-tokens.ts'
-import type { QuotientCanary, RoundCanaries } from '../causal/effects/observational-quotient-effect.ts'
+import type {
+  QuotientCanary,
+  RoundCanaries,
+} from '../causal/effects/observational-quotient-effect.ts'
 
 export type QueryDiffVulnClass = 'sqli_boolean' | 'sqli_error' | 'nosqli'
 
@@ -507,7 +510,10 @@ function operandTokenAsymmetric(
 const ROUND_CANARY_FLOOR_BITS = 16
 
 /** Group -> its concrete wire value (siblings JSON-encoded) and in-order word tokens (`\u0000` between siblings). */
-type OrderedGroups = ReadonlyMap<string, { readonly raw: string; readonly tokens: readonly string[] }>
+type OrderedGroups = ReadonlyMap<
+  string,
+  { readonly raw: string; readonly tokens: readonly string[] }
+>
 
 function orderedGroups(e: OperandRequest, leaves: readonly ConcreteLeaf[]): OrderedGroups | null {
   const tokens = new Map<string, string[]>()
@@ -516,7 +522,9 @@ function orderedGroups(e: OperandRequest, leaves: readonly ConcreteLeaf[]): Orde
     if (got) got.push('\u0000', ...unicodeTokens(l.value))
     else tokens.set(l.group, unicodeTokens(l.value))
   }
-  const out = new Map([...encodeGroups(leaves)].map(([g, raw]) => [g, { raw, tokens: tokens.get(g)! }]))
+  const out = new Map(
+    [...encodeGroups(leaves)].map(([g, raw]) => [g, { raw, tokens: tokens.get(g)! }]),
+  )
   const body = opaqueBody(e)
   if (body === null) return null
   if (body !== undefined) out.set(BODY_GROUP, { raw: body, tokens: unicodeTokens(body) })
@@ -543,12 +551,16 @@ function operandNotHostFresh(
     const fresh = new Set(unicodeTokens(c.value))
     if (fresh.size === 0 || [...fresh].some(w => baseTokens.has(w) || seen.has(w))) return true
     for (const w of fresh) seen.add(w)
-    const masked = (ts: readonly string[]): string => JSON.stringify(ts.map(w => (fresh.has(w) ? '' : w)))
-    const separating = [...new Set([...t.keys(), ...f.keys()])].filter(g => t.get(g)?.raw !== f.get(g)?.raw)
+    const masked = (ts: readonly string[]): string =>
+      JSON.stringify(ts.map(w => (fresh.has(w) ? '' : w)))
+    const separating = [...new Set([...t.keys(), ...f.keys()])].filter(
+      g => t.get(g)?.raw !== f.get(g)?.raw,
+    )
     if (separating.length === 0) return true
     for (const g of separating) {
       const [tg, fg] = [t.get(g)?.tokens ?? [], f.get(g)?.tokens ?? []]
-      if ([...fresh].some(w => !tg.includes(w) || !fg.includes(w)) || masked(tg) !== masked(fg)) return true
+      if ([...fresh].some(w => !tg.includes(w) || !fg.includes(w)) || masked(tg) !== masked(fg))
+        return true
     }
   }
   return false
@@ -758,7 +770,12 @@ export function evaluateQueryDifferentialOracle(input: QueryDiffInput): QueryDif
   const og = all.map((e, i) => orderedGroups(rq(e), [cb, ct1, cf1, ct2, cf2][i]!))
   if (!og.every(g => g !== null)) return no('input_over_cap', base)
   const rc: Partial<RoundCanaries> = input.roundCanaries ?? {}
-  if (operandNotHostFresh(og[0]!, [[og[1]!, og[2]!, rc.round_1], [og[3]!, og[4]!, rc.round_2]]))
+  if (
+    operandNotHostFresh(og[0]!, [
+      [og[1]!, og[2]!, rc.round_1],
+      [og[3]!, og[4]!, rc.round_2],
+    ])
+  )
     return no('operand_not_host_fresh', p2.trueStep)
   return verdict('confirmed', p2.falseStep.exchangeId, vc)
 }

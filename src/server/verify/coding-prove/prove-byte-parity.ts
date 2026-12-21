@@ -502,7 +502,8 @@ interface FreshWord {
  * Bits count a uniform draw per position (a byte mod 10 / 26 / 36 loses under 0.01 bits a char; the sum is floored).
  */
 function randomOperandValue(format: BooleanOperandFormat, shape?: string): FreshWord {
-  if (format === 'numeric') return { value: String(randomInt(100_000, 999_999)), bits: Math.log2(899_999) }
+  if (format === 'numeric')
+    return { value: String(randomInt(100_000, 999_999)), bits: Math.log2(899_999) }
   const bytes = randomBytes(8)
   let out = ALNUM_LEAD[bytes[0]! % ALNUM_LEAD.length]!
   let bits = Math.log2(ALNUM_LEAD.length)

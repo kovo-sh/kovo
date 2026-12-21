@@ -241,18 +241,20 @@ describe('SQL truth/null literal bases (intentional query-DSL slot, @kernel)', (
     })
     for (const base of ['TRUE', 'null']) {
       const [a, b] = [pair(1), pair(2)]
-      const v = evaluateQueryDifferentialOracle(withHostCanaries({
-        vulnClass: 'sqli_boolean' as const,
-        baseline: qx('base', base, 1),
-        pair1: {
-          trueStep: qx('t1', base + a.trueSuffix, 1),
-          falseStep: qx('f1', base + a.falseSuffix, 0),
-        },
-        pair2: {
-          trueStep: qx('t2', base + b.trueSuffix, 1),
-          falseStep: qx('f2', base + b.falseSuffix, 0),
-        },
-      }))
+      const v = evaluateQueryDifferentialOracle(
+        withHostCanaries({
+          vulnClass: 'sqli_boolean' as const,
+          baseline: qx('base', base, 1),
+          pair1: {
+            trueStep: qx('t1', base + a.trueSuffix, 1),
+            falseStep: qx('f1', base + a.falseSuffix, 0),
+          },
+          pair2: {
+            trueStep: qx('t2', base + b.trueSuffix, 1),
+            falseStep: qx('f2', base + b.falseSuffix, 0),
+          },
+        }),
+      )
       assert.equal(v.confirmed, false, base)
       assert.equal(v.reasonCode, 'intentional_query_dsl_slot', base)
     }

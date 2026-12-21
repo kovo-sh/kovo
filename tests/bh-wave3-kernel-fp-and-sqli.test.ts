@@ -263,7 +263,11 @@ describe('BH6-04 query-differential header-carried arms and sqli_error routing',
       assert.equal(v.confirmed, true)
       // QA-C60-D6BF58B14D: the same arms without the host's round canaries are unminted operands (fail closed).
       const unminted = { ...freshOperandInput(vc), roundCanaries: MODEL_SUPPLIED_CANARIES }
-      assert.equal(evaluateQueryDifferentialOracle(unminted).reasonCode, 'operand_not_host_fresh', vc)
+      assert.equal(
+        evaluateQueryDifferentialOracle(unminted).reasonCode,
+        'operand_not_host_fresh',
+        vc,
+      )
     }
   })
 

@@ -86,16 +86,16 @@ const round = (
   body: (v: string, truth: boolean | null) => string,
 ): QueryDiffInput =>
   withHostCanaries({
-  vulnClass: 'sqli_boolean',
-  baseline: arm('b1', 1, '7', body('7', null)),
-  pair1: {
-    trueStep: arm('t1', 2, p1.trueValue, body(p1.trueValue, true)),
-    falseStep: arm('f1', 3, p1.falseValue, body(p1.falseValue, false)),
-  },
-  pair2: {
-    trueStep: arm('t2', 5, p2.trueValue, body(p2.trueValue, true)),
-    falseStep: arm('f2', 4, p2.falseValue, body(p2.falseValue, false)),
-  },
+    vulnClass: 'sqli_boolean',
+    baseline: arm('b1', 1, '7', body('7', null)),
+    pair1: {
+      trueStep: arm('t1', 2, p1.trueValue, body(p1.trueValue, true)),
+      falseStep: arm('f1', 3, p1.falseValue, body(p1.falseValue, false)),
+    },
+    pair2: {
+      trueStep: arm('t2', 5, p2.trueValue, body(p2.trueValue, true)),
+      falseStep: arm('f2', 4, p2.falseValue, body(p2.falseValue, false)),
+    },
   })
 
 describe('distilled v4 boolean-differential comment-free quote-balanced frame (@kernel)', () => {

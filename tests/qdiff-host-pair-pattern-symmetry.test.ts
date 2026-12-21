@@ -86,18 +86,20 @@ describe('host booleanPair arm pattern symmetry (@kernel)', () => {
       for (let i = 0; i < 25; i += 1) {
         const [p1, p2] = [0, 1].map(() => buildBooleanPairChallengeBase('7', { style }))
         // Real host mints: the arms carry the host's round canaries, so the reject is never freshness alone.
-        const v = evaluateQueryDifferentialOracle(withHostCanaries({
-          vulnClass: 'sqli_boolean',
-          baseline: cleanArm(filter, 'b1', 1, '7'),
-          pair1: {
-            trueStep: cleanArm(filter, 't1', 2, p1!.trueValue),
-            falseStep: cleanArm(filter, 'f1', 3, p1!.falseValue),
-          },
-          pair2: {
-            trueStep: cleanArm(filter, 't2', 5, p2!.trueValue),
-            falseStep: cleanArm(filter, 'f2', 4, p2!.falseValue),
-          },
-        }))
+        const v = evaluateQueryDifferentialOracle(
+          withHostCanaries({
+            vulnClass: 'sqli_boolean',
+            baseline: cleanArm(filter, 'b1', 1, '7'),
+            pair1: {
+              trueStep: cleanArm(filter, 't1', 2, p1!.trueValue),
+              falseStep: cleanArm(filter, 'f1', 3, p1!.falseValue),
+            },
+            pair2: {
+              trueStep: cleanArm(filter, 't2', 5, p2!.trueValue),
+              falseStep: cleanArm(filter, 'f2', 4, p2!.falseValue),
+            },
+          }),
+        )
         assert.equal(v.confirmed, false, `${style}: ${p1!.trueValue} / ${p1!.falseValue}`)
       }
     }
