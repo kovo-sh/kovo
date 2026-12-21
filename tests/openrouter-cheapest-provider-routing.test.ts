@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { Context } from '@earendil-works/pi-ai'
+import { normalizeContext } from '@earendil-works/pi-ai'
 import { DEFAULT_PROVIDER } from '../src/domain.ts'
-import type {
-  ProviderConfig,
-  ProviderCoreHost,
+import {
+  noProviderTestSeams,
+  type ProviderConfig,
+  type ProviderCoreHost,
 } from '../src/server/runtime/llm/provider-core-options.ts'
 import {
   buildModelCompat,
@@ -17,7 +18,11 @@ const CHEAPEST = { sort: 'price', allow_fallbacks: true }
 describe('OpenRouter cheapest-provider routing compat', () => {
   test('OpenRouter endpoint defaults to price sort with fallbacks and keeps session affinity', () => {
     for (const protocol of ['responses', 'chat-completions', 'messages'] as const) {
-      const compat = buildModelCompat({ endpoint: OPENROUTER, protocol, model: DEFAULT_PROVIDER.model })
+      const compat = buildModelCompat({
+        endpoint: OPENROUTER,
+        protocol,
+        model: DEFAULT_PROVIDER.model,
+      })
       assert.deepEqual(compat.openRouterRouting, CHEAPEST, protocol)
       assert.equal(compat.sendSessionAffinityHeaders, true, protocol)
       assert.equal(compat.sessionAffinityFormat, 'openrouter', protocol)
@@ -74,9 +79,9 @@ async function captureWireBody(settings: ProviderConfig): Promise<Record<string,
     { timeouts: { kind: 'policy' } },
     { count: 0, maxCalls: 1 },
     undefined,
-    {},
+    { testSeams: noProviderTestSeams },
   )
-  const context: Context = { messages: [{ role: 'user', content: 'hi', timestamp: 0 }] }
+  const context = normalizeContext({ messages: [{ role: 'user', content: 'hi', timestamp: 0 }] })
   for await (const _event of implementation.stream(model, context, {})) {
     // drain until the stub's HTTP 400 ends the stream
   }

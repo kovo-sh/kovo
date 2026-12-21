@@ -110,7 +110,7 @@ export function buildModelCompat(
   }
 }
 
-type PayloadHook = (payload: unknown, model: Model<'openai-responses'>) => unknown
+type PayloadHook = (payload: unknown, model: Model<Api>) => unknown
 
 /**
  * pi-ai maps `compat.openRouterRouting` onto `provider` only for chat-completions; the Responses API ignores it, so
