@@ -171,7 +171,7 @@ export async function settleBlindExecSentinel(
     }
   }
   const last = settled[1]
-  if (last.kind === 'unarmed' || !last.result.ok)
+  if (last === undefined || last.kind === 'unarmed' || !last.result.ok)
     throw new TypeError('blind_exec settlement: unreachable refusal')
   count('confirmed.expression_eval_write')
   return confirmedSettlement(last.result.verdict.confirmed, path, 'expression_eval_write', {
