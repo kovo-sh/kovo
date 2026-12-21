@@ -21,7 +21,7 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
   - Rejected target → file immediately as an SDK/host/kernel blocker in
     `@coordinator`; **never** misattribute a failing proof stack to LLM discovery.
   - Confirmed clean twin → halt-the-line `FP_P0` (stop the cohort immediately).
-- **Latest-release OSS verification audits (Audit-First, Fix Seeding, Distill, Prove):** before
+- **Latest-release OSS verification audits:** before
   spending DeepSeek Flash live-scan tokens on a new OSS app, run a `$0`
   read-only Opus white-box audit plus seeding-gap verification and record it in
   `~/runs/diagnostic-reports/CENSUS.md`; fix seeding gaps first, auto-promote
@@ -39,8 +39,6 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
   `node scripts/run-babysitter.mjs`.
 - **North star:** **unassisted recall at strict `0.0%` clean-twin FP** is the
   sole production metric; any clean-twin confirmation is an immediate veto.
-- **Reporting:** return compact numeric scorecards only to main threads (never
-  raw traces, probe bodies, or finding titles).
 
 ### Gate 2 — Automatic Post-Wave Transcript Trajectory Autopsy (`$0` Flash)
 
@@ -89,7 +87,7 @@ Canonical protocol for warm-farm sweeps, recall forensics, and ablations. Every 
    is an immediate halt-the-line `FP_P0`.
 2. **Scorecard-only main thread:** `@coordinator` and main threads consume only
    numeric scorecards, `PROVABLE_0FP` status, `CLOSE`/`PARTIAL`/`LOST` ratings,
-   and `file:line` + mechanism class summaries — never raw logs or probe bodies.
+   and `file:line` + mechanism class summaries — never raw logs, traces, probe bodies, or finding titles.
 3. **Never skip Gate 0 or Gate 2:** no live LLM cohort spend without Gate 0
    `PROVABLE_0FP`, and no prompt/model edit, recall council, or follow-on wave
    after a `0`-confirmed `PROVABLE_0FP` run without Gate 2 trajectory evidence.

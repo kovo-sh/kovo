@@ -105,10 +105,7 @@ bash scripts/pool-join.sh kovo-worker-<N> --with-creds [--targets <csv>]
    `git -c credential.helper='!gh auth git-credential' ls-remote origin`), clone `~/guardian` and
    `~/foundry`, then run:
    ```bash
-   sandbox-dev npm ci
-   npm run worker:install
-   bash scripts/worker-source-hash.sh --tag kovo-worker:v4   # or npm run worker:build
-   npx playwright install chromium-headless-shell
+   bash scripts/dev-bootstrap.sh --no-provider-canary   # deps, worker deps, pinned browser, kovo-worker:v4, node preflight
    ```
 4. **Credentials & model pool:** Provision local `0600` provider keys (see §4), then seed and live-test the model pool:
    ```bash
@@ -120,8 +117,7 @@ bash scripts/pool-join.sh kovo-worker-<N> --with-creds [--targets <csv>]
    - `opencode`: install for Tier 5 fallback (`opencode-go/deepseek-v4.1-flash`).
 6. **Verification gate:**
    ```bash
-   node scripts/preflight-node-capabilities.ts --json
-   node scripts/preflight-provider-canary.mjs
+   bash scripts/dev-bootstrap.sh   # finished steps skip; now runs the provider canary
    node scripts/pool-scheduler.mjs status
    ```
 
