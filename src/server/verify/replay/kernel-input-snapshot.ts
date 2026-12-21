@@ -38,6 +38,9 @@ import { decodeKisMintCustody, encodeKisMintDraw, type KisMintCustodyFields } fr
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
 import { sealHostBindingLedger, type SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import { isKisBindingLedger } from './kis-binding-ledger-capsule.ts'
+import {
+  decodeKisTenantHierarchy, encodeKisTenantHierarchy, hydrateKisTenantHierarchy, type KisTenantHierarchy,
+} from './kis-tenant-hierarchy-codec.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import {
   headerContractRemintable, kisWireExchange, kisWireWitness, scenarioCapsuleParses,
@@ -153,6 +156,8 @@ export interface KisClaims extends Pick<TenancyCanaryInput, 'peerIsolation' | 'o
   readonly targetTenant?: string | null
   readonly readbackMarker?: string
   readonly readbackField?: string
+  /** DJ-GFT S3: the sealed tenant hierarchy (`kis-tenant-hierarchy-codec.ts`); absent = unattested / legacy. */
+  readonly tenantHierarchy?: KisTenantHierarchy
 }
 /** One own-FK write of a captured witness: its fact id and host-minted own canary. */
 interface KisOwnFkWriteClaim {
@@ -390,7 +395,7 @@ export function captureTenancyCanarySnapshot(
       ...(input.mutationCanary !== undefined ? { mutationCanary: input.mutationCanary } : {}),
       ...(input.secondaryFkField !== undefined ? { secondaryFkField: input.secondaryFkField } : {}),
       ...(w ? { secondaryFkAttachWitness: ownFkWitnessClaimOf(w) } : {}),
-      ...windowPremises(input),
+      ...windowPremises(input), ...encodeKisTenantHierarchy(input.tenantHierarchy),
     },
   })
 }
@@ -630,7 +635,7 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): WithRunGran
     ...(ex(c.after) ? { afterReadExchange: ex(c.after)! } : {}),
     ...hydrateOwnFkWitness(c.secondaryFkAttachWitness, ex),
     ...lists, ...windowPremises(c), ...(s.bindingLedger ? { bindingLedger: s.bindingLedger } : {}), // OB-W1D: re-sealed ledger
-    runGrantCustody: hydrateRunGrantCustody(s),
+    runGrantCustody: hydrateRunGrantCustody(s), tenantHierarchy: hydrateKisTenantHierarchy(c),
   }
 }
 
@@ -732,6 +737,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   const oobCustody = v.oracle === 'oob_custody'
   if (oobCustody !== isKisOobCustodyCapsule(v.oobCustody) || (!oobCustody && v.oobCustody !== undefined)) return null
   if (!scenarioCapsuleParses(v)) return null
+  // DJ-GFT S3: a recorded tenant hierarchy decodes strictly (canonical sorted pairs) or the capsule is refused.
+  if (decodeKisTenantHierarchy(v.claims).kind === 'malformed') return null
   // PGI E5: a recorded run-grant custody plane decodes whole (canonically re-encoded) or the capsule is refused.
   const custody = decodeCustodyPlane(v)
   if (custody.kind === 'malformed') return null

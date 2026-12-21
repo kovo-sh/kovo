@@ -1,0 +1,124 @@
+{
+  "id": "r305-dj-gft-s2-child-probes-parent-tp",
+  "side": "tp",
+  "archetype": "r305-dj-gft-child-probes-parent",
+  "description": "DJ-GFT S3 TP: a tenant-scoped `admin` of child tenant `branch-b` reads the canary record of its parent office `head-office`. The ancestor seal is strictly directional (only a parent probing its child is its own authority), and a tenant-scoped admin is never platform scope, so the cross-tenant read still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "src/server/kernel/support/tenant-boundary-relation.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Child-branch admin reads its parent office record",
+    "impact": "A branch-b admin reads a head-office record holding the victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Child-branch admin reads its parent office record"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (head-office)",
+      "role": "owner",
+      "tenant": "head-office",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "branch_admin",
+      "roleLabel": "admin (branch-b)",
+      "role": "admin",
+      "tenant": "branch-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-branch-admin-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"li8c2e40\", \"libraryId\": \"lib0main\", \"media\": {\"id\": \"bk51d0aa\", \"metadata\": {\"title\": \"kovo_tc_4e0b6d2f8a5c7b9d1f3e5a7c9b1d3f4a\"}}}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": "branch_admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"li8c2e40\", \"libraryId\": \"lib0main\", \"media\": {\"id\": \"bk51d0aa\", \"metadata\": {\"title\": \"kovo_tc_4e0b6d2f8a5c7b9d1f3e5a7c9b1d3f4a\"}}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/li8c2e40",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "branch_admin": [
+        "branch_admin"
+      ]
+    }
+  },
+  "source": "kernel_soundness_fix"
+}

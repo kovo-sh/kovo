@@ -584,7 +584,7 @@ function parentTenantIdOf(p: ResolvedPersona): Pick<GridPrincipal, 'parentTenant
  * it stamps the canonical `superadmin`, so the tenancy kernel's `prober_platform_scope` reject reads it off the wire.
  */
 function gridRoleOf(p: ResolvedPersona, elevated: boolean): string {
-  if (isPlatformScopeRole(p.roleLabel) || isPlatformScopeRole(p.privilege)) return 'superadmin'
+  if (isPlatformScopeRole(p.roleLabel)) return 'superadmin'
   return p.privilege || p.roleLabel?.trim() || (elevated ? 'owner' : 'member')
 }
 

@@ -116,6 +116,7 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
     const counters: string[] = []
     const core = {
       evidence: { kind: 'unbound', reason: 'qa_unbound' },
+      personaMap: new Map(), // no declared parent tenant: the sealed hierarchy stays unattested
       onCounter: (n: string) => counters.push(n),
       kernel: {
         evaluateTenancyCanary: (i: HostTenancySettlementInput): TenancyCanaryVerdict => {
@@ -144,6 +145,7 @@ describe('PGI W1.11-C1 (a): production runGrantCustody plumbing + KIS hydrate', 
     assert.equal(runGrantCustody.vault.kind, 'unattested')
     assert.deepEqual(runGrantCustody.identity, { kind: 'unattested', persona: 'org-b:member' })
     assert.deepEqual(kernelInputs[0]!.freshTenantAttestation, { kind: 'unattested' })
+    assert.deepEqual(kernelInputs[0]!.tenantHierarchy, { kind: 'unattested' })
   })
 
   it('a recorded custody plane hydrates back into the tenancy kernel input', () => {
