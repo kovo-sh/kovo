@@ -25,6 +25,7 @@ import {
   operationRequirement,
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
+import { USER_AGENT_BASELINE_REQUEST_HEADERS } from '../../core/http/credential-headers.ts'
 import { isHostCsrfScrubDigest } from '../support/host-csrf-placeholder.ts'
 import { responseLeaves, type ResponseCarrier } from '../support/response-leaves.ts'
 import { foldStatus } from '../support/typed-outcome.ts'
@@ -731,12 +732,19 @@ const PRIV_WORD_RE =
   /(?:^|[^a-z])(?:admin|administrator|owner|super_?admin|org_?admin|root|sys_?admin|sysadmin|staff|operator|privileg\w*|role|perm\w*)(?:$|[^a-z])/i
 const isPrivKey = (k: string): boolean => FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k)
 const isPrivText = (v: string): boolean => PRIV_WORD_RE.test(v)
-const SAFE_REQ_HDRS: ReadonlySet<string> = new Set(
-  (
-    'authorization cookie content-type content-length accept accept-encoding accept-language host ' +
-    'user-agent origin referer connection cache-control if-match if-none-match x-request-id x-csrf-token x-xsrf-token'
-  ).split(' '),
-)
+// @syntactic-regex: wire-grammar
+const SAFE_REQ_HDRS: ReadonlySet<string> = new Set([
+  ...USER_AGENT_BASELINE_REQUEST_HEADERS,
+  'authorization',
+  'cookie',
+  'content-type',
+  'content-length',
+  'if-match',
+  'if-none-match',
+  'x-request-id',
+  'x-csrf-token',
+  'x-xsrf-token',
+])
 /** The probe exchange's request method (the only field the PATCH parity reads off the transcript exchange). */
 type MethodOf = { readonly method: string }
 

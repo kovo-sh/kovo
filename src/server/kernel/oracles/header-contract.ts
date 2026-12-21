@@ -49,6 +49,7 @@ import {
 import {
   ANTI_FORGERY_HEADER_NAMES,
   isNonCredentialShapingHeader,
+  USER_AGENT_BASELINE_REQUEST_HEADERS,
 } from '../../core/http/credential-headers.ts'
 import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
@@ -126,18 +127,10 @@ const DIGEST_HEX_RE = /^[0-9a-f]{64}$/
  * is not what the victim's browser replays.
  */
 const BROWSER_SIMPLE_READ_HDRS: ReadonlySet<string> = new Set([
-  'accept',
-  'accept-language',
+  ...USER_AGENT_BASELINE_REQUEST_HEADERS,
+  'pragma',
   'content-language',
   'range',
-  'host',
-  'origin',
-  'referer',
-  'user-agent',
-  'connection',
-  'accept-encoding',
-  'cache-control',
-  'pragma',
   'dnt',
   'priority',
   'upgrade-insecure-requests',

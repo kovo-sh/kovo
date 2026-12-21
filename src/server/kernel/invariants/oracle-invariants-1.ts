@@ -2,6 +2,7 @@ import { isReadOnlyGraphqlPayload } from '../../protocol/graphql-document-ops.ts
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { stepBodyJson, UNREAD_BODY as UNREAD, type StepBody } from './impact-step-custody.ts'
 import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../support/typed-outcome.ts'
+import { isVolatileMetadataLeaf } from '../support/volatile-state-keys.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { statusFramesNoContent } from '../evidence-view/wire-completeness.ts'
 import {
@@ -469,10 +470,6 @@ export function isPriceField(path: string): boolean {
   return PRICE_FIELD_RE.test(lowerLeaf(path))
 }
 
-/** Volatile metadata leaves (`R3-C-2`: timestamps, versions, etags, trace ids, churn counters) excluded from `stateDelta`. */
-const VOLATILE_METADATA_FIELD_RE =
-  /^(?:(?:updated|modified|created|edited|touched|accessed|synced|refreshed|checked|seen|fetched|read|written|last_updated|last_modified|last_edited|last_accessed|last_seen|last_touched)_at|last_(?:modified|updated|edited|accessed|seen|synced|refreshed)(?:_time|_timestamp|_ms)?|(?:server_|client_|event_|record_|row_)?(?:timestamp|time_ms|epoch_ms|ts)|mtime|atime|ctime|(?:row_|lock_|optimistic_|entity_|record_|doc_|schema_|data_|object_)?(?:version|ver|rev|revision|generation)|e_?tag|__?v|__?rev|__?etag|__?ts|(?:request|req|trace|correlation|span|tx|transaction|audit|event|invocation|operation|call)_id|nonce|csrf_?token|xsrf_?token|seq(?:uence)?(?:_?(?:num|number|id|no))?|(?:update|edit|write|mutation|modify|access|view|hit|read|sync|monotonic)_(?:count|counter|num|number)|monotonic_?counter|checksum|digest)$/i
-
 /** Business-logic invariant leaves (`R3-C-2`: ledger/balance/refund/quota/redemption/inventory fields). */
 const BUSINESS_INVARIANT_FIELD_RE =
   /^(?:[a-z0-9]+_)*(?:cents|balance|credits?|debits?|refund(?:ed)?(?:_cents|_amount|_count)?|refunds?|discount(?:_cents|_amount)?|total(?:_cents|_amount)?|subtotal(?:_cents)?|paid(?:_cents|_amount)?|payout(?:_cents|_amount)?|withdraw(?:al|n)?(?:_cents|_amount)?|deposit(?:ed)?(?:_cents|_amount)?|bonus(?:_cents|_amount)?|reward(?:s|_points|_cents)?|points|wallet|funds|ledger|redeem(?:ed)?(?:_count|_coupons)?|redemptions?(?:_count)?|applied_coupons?|coupons?|vouchers?|uses(?:_remaining)?|remaining(?:_uses|_count|_balance|_credits|_quota|_stock|_quantity)?|used(?:_count)?|usage(?:_count)?|quota(?:_used|_remaining|_limit)?|limit|stock|inventory|quantity|qty|available(?:_qty|_stock|_count)?|reserved(?:_qty|_stock|_count)?|claimed(?:_count)?|claims?(?:_count)?|votes?(?:_count)?|grants?(?:_count)?|allocations?|consumed|spent|transfers?(?:_count)?)$/i
@@ -495,9 +492,9 @@ export function normalizeFieldLeaf(path: string): string {
 export function isVolatileMetadataField(path: string): boolean {
   const normalized = normalizeFieldLeaf(path)
   if (!normalized) return false
-  if (VOLATILE_METADATA_FIELD_RE.test(normalized)) return true
+  if (isVolatileMetadataLeaf(normalized)) return true
   const stripped = normalized.replace(/^_+/, '')
-  return stripped.length > 0 && stripped !== normalized && VOLATILE_METADATA_FIELD_RE.test(stripped)
+  return stripped.length > 0 && stripped !== normalized && isVolatileMetadataLeaf(stripped)
 }
 
 /** True when a flattened JSON path names a protected or business-logic invariant leaf (never volatile). */
