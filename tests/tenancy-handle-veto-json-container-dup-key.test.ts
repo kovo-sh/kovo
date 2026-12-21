@@ -108,6 +108,15 @@ describe('sibling-slot read: a stringified JSON container repeating a key is sti
     assert.equal(v.confirmed, true, `plain canary member: ${v.rejectedBy} (${v.reason})`)
   })
 
+  it('vetoes: a re-stringified, prefixed or clipped principal_b record (JSON.parse of the member is no container)', () => {
+    const rec = JSON.stringify({ id: 1, note: CANARY })
+    vetoes('re-stringified record', verdict(JSON.stringify(rec)))
+    vetoes('XSSI-prefixed record', verdict(`)]}'\n${rec}`))
+    vetoes('text-prefixed record', verdict(`rec=${rec}`))
+    vetoes('clipped record', verdict(rec.slice(0, -1)))
+    vetoes('pct-encoded record', verdict(encodeURIComponent(rec)))
+  })
+
   it('vetoes: the no-repeated-key control (stringified principal_b record)', () => {
     vetoes('unique-key object', verdict(JSON.stringify({ id: 1, note: CANARY })))
   })
