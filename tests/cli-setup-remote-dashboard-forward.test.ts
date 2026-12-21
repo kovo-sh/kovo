@@ -119,14 +119,19 @@ test('a local agent session gets no link: the first scan leads and kovo login --
 })
 
 test('a person whose agent drives setup is sent back to the agent, with kovo login for the dashboard', () => {
-  const report = readyReport({ env: {} }, { dashboardUrl: 'http://127.0.0.1:8000' }, 'person_with_agent')
+  const report = readyReport(
+    { env: {} },
+    { dashboardUrl: 'http://127.0.0.1:8000' },
+    'person_with_agent',
+  )
   assert.match(report.message, /^Kovo is ready\. Go back to your coding agent/)
   assert.match(report.message, /run `kovo login`/)
   assert.deepEqual(report.fixes, [])
 })
 
 test('a person setting up alone never reads "go back to your coding agent": the terminal names the next commands', () => {
-  for (const env of [{}, { SSH_CONNECTION: '1.2.3.4 5 10.0.0.5 22' }]) {
+  const envs: Record<string, string>[] = [{}, { SSH_CONNECTION: '1.2.3.4 5 10.0.0.5 22' }]
+  for (const env of envs) {
     const report = readyReport({ env }, { dashboardUrl: 'http://127.0.0.1:8000' }, 'person', 'ryan')
     assert.doesNotMatch(report.message, /coding agent|this chat/)
     assert.match(report.message, /`kovo persona add --help`.*`kovo scan`/)
@@ -139,5 +144,7 @@ test('a person setting up alone never reads "go back to your coding agent": the 
     'person',
     'ryan',
   )
-  assert.ok(remote.message.includes('`ssh -N -L 8000:127.0.0.1:8000 ryan@10.0.0.5` on your own computer'))
+  assert.ok(
+    remote.message.includes('`ssh -N -L 8000:127.0.0.1:8000 ryan@10.0.0.5` on your own computer'),
+  )
 })

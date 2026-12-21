@@ -10,7 +10,8 @@ function leaves(value: unknown, path: string, out: Leaf[]): Leaf[] {
   if (typeof value === 'string') out.push({ path, value })
   else if (Array.isArray(value)) value.forEach((item, i) => leaves(item, `${path}[${i}]`, out))
   else if (typeof value === 'object' && value !== null)
-    for (const [key, item] of Object.entries(value)) leaves(item, path ? `${path}.${key}` : key, out)
+    for (const [key, item] of Object.entries(value))
+      leaves(item, path ? `${path}.${key}` : key, out)
   return out
 }
 

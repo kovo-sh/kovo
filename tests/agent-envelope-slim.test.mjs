@@ -25,16 +25,25 @@ const SSH = { SSH_CONNECTION: '192.168.1.9 51000 10.0.0.5 22' }
 /** The SSH run that stops at `model_key` waiting for the user's key. */
 function remoteKeyHarness(t) {
   const h = harness(t)
-  h.setup.browserSignIn = async () => ({ kind: 'remote', reason: REMOTE_STEPS, action: REMOTE_STEPS, command: KEY_LINE })
+  h.setup.browserSignIn = async () => ({
+    kind: 'remote',
+    reason: REMOTE_STEPS,
+    action: REMOTE_STEPS,
+    command: KEY_LINE,
+  })
   return h
 }
 
 test('the repeat check flags a sentence said twice and passes each fact said once', () => {
   const sentence = 'x'.repeat(81)
-  assert.deepEqual(repeatedFacts({ data: { message: `Why: ${sentence}`, next: { reason: sentence } } }), [
-    'data.next.reason repeated in data.message',
-  ])
-  assert.deepEqual(repeatedFacts({ data: { message: sentence }, remediation: [{ message: 'y'.repeat(80) }] }), [])
+  assert.deepEqual(
+    repeatedFacts({ data: { message: `Why: ${sentence}`, next: { reason: sentence } } }),
+    ['data.next.reason repeated in data.message'],
+  )
+  assert.deepEqual(
+    repeatedFacts({ data: { message: sentence }, remediation: [{ message: 'y'.repeat(80) }] }),
+    [],
+  )
   // Exactly 80 characters is a name or a short command, not a fact.
   const short = 'z'.repeat(80)
   assert.deepEqual(repeatedFacts({ a: short, b: short }), [])
@@ -47,7 +56,11 @@ test('an SSH setup stopped at the key says each fact once; --full keeps every st
   assert.equal(slim.code, 3)
   assert.equal(slim.data.message, REMOTE_STEPS)
   assert.equal(slim.stdout.split(REMOTE_STEPS).length - 1, 1, 'the sentence appears once')
-  assert.deepEqual(slim.data.next, { kind: 'needs_human', step: 'model_key', command: 'kovo setup --json' })
+  assert.deepEqual(slim.data.next, {
+    kind: 'needs_human',
+    step: 'model_key',
+    command: 'kovo setup --json',
+  })
   assert.deepEqual(slim.data.done, ['preflight', 'runtime', 'start'])
   assert.deepEqual(slim.data.pending, ['model_key', 'app', 'lab_boot', 'ready'])
   assert.equal(slim.data.remote, true)
@@ -72,7 +85,11 @@ test('kovo status --json is slim, and kovo status --json --full returns the step
   await h.cli(['setup', '--json'], { env: SSH })
   const slim = await h.cli(['status', '--json'], { env: SSH })
   assert.equal(slim.envelope?.status, 'ok')
-  assert.deepEqual(slim.data.next, { kind: 'needs_human', step: 'model_key', command: 'kovo setup --json' })
+  assert.deepEqual(slim.data.next, {
+    kind: 'needs_human',
+    step: 'model_key',
+    command: 'kovo setup --json',
+  })
   assert.equal(slim.data.message, REMOTE_STEPS)
   assert.equal(slim.data.steps, undefined)
   assert.equal(slim.data.complete, false)
@@ -87,7 +104,11 @@ test('a reused sandbox notice stays in the slim envelope as data.runtimeNotice',
   const h = harness(t, 'darwin')
   const notice = 'Kovo reused the Colima VM an earlier install left behind; its Kovo data is kept.'
   const reused = { ...h.readyRuntime, reuse: { kind: 'reused', notice } }
-  h.setup.runtime = () => ({ install: async () => reused, detect: async () => reused, ensureRunning: async () => reused })
+  h.setup.runtime = () => ({
+    install: async () => reused,
+    detect: async () => reused,
+    ensureRunning: async () => reused,
+  })
   const done = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
   assert.equal(done.envelope?.status, 'ok', done.stdout)
   assert.equal(done.data.complete, true)
@@ -100,8 +121,12 @@ test('every agent-facing command says each fact once (the harness checks every -
   const h = harness(t)
   const done = await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
   assert.equal(done.envelope?.status, 'ok', done.stdout)
-  const longLines = ['error: '.padEnd(200, 'e'), 'listen EADDRINUSE: address already in use 0.0.0.0:3000'.repeat(2)]
-  const hint = 'The web service exited before it answered: check the start command and the port in the lab file.'
+  const longLines = [
+    'error: '.padEnd(200, 'e'),
+    'listen EADDRINUSE: address already in use 0.0.0.0:3000'.repeat(2),
+  ]
+  const hint =
+    'The web service exited before it answered: check the start command and the port in the lab file.'
   const failed = {
     kind: 'failed',
     stage: 'health',
@@ -111,14 +136,28 @@ test('every agent-facing command says each fact once (the harness checks every -
     blockedHosts: [],
   }
   mkdirSync(join(h.repo, '.kovo'), { recursive: true })
-  writeFileSync(join(h.repo, '.kovo', 'lab.json'), JSON.stringify({ vendors: { stripe: { uses: ['subscriptions'] } } }))
+  writeFileSync(
+    join(h.repo, '.kovo', 'lab.json'),
+    JSON.stringify({ vendors: { stripe: { uses: ['subscriptions'] } } }),
+  )
   const envelopes = {
     status: await h.cli(['status', '--json']),
-    'lab boot': await h.cli(['lab', 'boot', '--json', '--repo', h.repo], { setup: { labBoot: async () => failed } }),
+    'lab boot': await h.cli(['lab', 'boot', '--json', '--repo', h.repo], {
+      setup: { labBoot: async () => failed },
+    }),
     'lab down': await h.cli(['lab', 'down', '--json', '--repo', h.repo], {
       setup: { labDown: async () => ({ kind: 'removed', removed: ['web'] }) },
     }),
-    'lab vendor': await h.cli(['lab', 'vendor', 'stripe', '--use', 'off', '--json', '--repo', h.repo]),
+    'lab vendor': await h.cli([
+      'lab',
+      'vendor',
+      'stripe',
+      '--use',
+      'off',
+      '--json',
+      '--repo',
+      h.repo,
+    ]),
     persona: await h.cli(['persona', 'add', '--json', '--handle', 'Bad Handle']),
     uninstall: await h.cli(['uninstall', '--json', '--bogus']),
     scan: await h.cli(['scan', '--json', '--bogus']),
@@ -142,10 +181,17 @@ function homeDrivenBy(t, driver) {
 
 test('the Windows ready toast sends the user back to the agent only when an agent drives setup', async t => {
   const toasts = []
-  const deps = { notify: async (_ctx, title, body) => (toasts.push({ title, body }), { kind: 'toast' }) }
+  const deps = {
+    notify: async (_ctx, title, body) => (toasts.push({ title, body }), { kind: 'toast' }),
+  }
   const ctx = { now: () => 0 }
   const ready = { status: 'ok', message: 'Kovo is ready.', data: { complete: true } }
-  await notifyStopped(ctx, deps, ready, homeDrivenBy(t, { kind: 'agent', since: new Date(0).toISOString() }))
+  await notifyStopped(
+    ctx,
+    deps,
+    ready,
+    homeDrivenBy(t, { kind: 'agent', since: new Date(0).toISOString() }),
+  )
   await notifyStopped(ctx, deps, ready, homeDrivenBy(t, { kind: 'human' }))
   assert.equal(toasts[0].body, 'Go back to your coding agent to continue.')
   assert.doesNotMatch(toasts[1].body, /coding agent/)
