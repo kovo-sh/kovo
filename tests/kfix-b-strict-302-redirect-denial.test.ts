@@ -279,6 +279,60 @@ describe('KFIX-B strict non-canonical 302 denial in deniedReadPair (corpus pin +
   })
 })
 
+describe('KFIX-B2: a cookie-setting strict path-prefix 302 denial (no cookie name ever read)', () => {
+  const html = { 'content-type': 'text/html' }
+  const bounce = (cookie: string): Variant =>
+    denied302({ ...html, location: '/api/teams', 'set-cookie': cookie })
+
+  it('positive: flash / state cookie + post-denial live own read + no later prober 2xx leak confirms', () => {
+    for (const cookie of ['flash_msg=denied; Path=/', 'state_cookie=abc', 'a=1; HttpOnly']) {
+      const r = verdictOf({ ...bounce(cookie), side: 'tp' })
+      assert.equal(r.confirmed, true, `${cookie}: ${r.rejectedBy ?? ''} ${r.reason}`)
+    }
+  })
+
+  it('FP pin 1: session-clearing cookie with only a pre-denial own read is unproven', () => {
+    for (const cookie of ['sid=; Max-Age=0', 'flash_msg=denied; Path=/']) {
+      const r = verdictOf({ ...bounce(cookie), moveAfter: undefined })
+      assert.equal(r.confirmed, false, cookie)
+      assert.equal(r.subReason, 'small_int_fk_unproven', `${cookie}: ${r.reason}`)
+    }
+  })
+
+  it('FP pin 2: grant-minting cookie whose later prober retry at the denied path or Location leaks', () => {
+    const base = bounce('grant=abc; Path=/')
+    for (const [label, follow] of [
+      ['retry at denied path', { pathAndQuery: '/api/teams/42', body: '{"name":"Platform"}' }],
+      ['retry at denied path, query', { pathAndQuery: '/api/teams/42?x=1', body: '{}' }],
+      ['location lists key', { body: '{"teams":[{"id":17},{"id":42}]}' }],
+    ] as const) {
+      const r = verdictOf({
+        ...base,
+        replace: { ...base.replace, attacker_teams_follow: follow },
+      })
+      assert.equal(r.confirmed, false, label)
+    }
+    // The same retry with no cookie is the pre-KFIX-B2 leg: the cookie-only veto is what rejects above.
+    const quiet = denied302({ ...html, location: '/api/teams' })
+    const noCookie = verdictOf({
+      ...quiet,
+      side: 'tp',
+      replace: {
+        ...quiet.replace,
+        attacker_teams_follow: { pathAndQuery: '/api/teams/42', body: '{"name":"Platform"}' },
+      },
+    })
+    assert.equal(noCookie.confirmed, true, `${noCookie.rejectedBy ?? ''} ${noCookie.reason}`)
+  })
+
+  it('FP pin 3: an auth-sink 302 with Set-Cookie rejects even beside a post-denial own read', () => {
+    for (const location of ['/accounts/login/?next=/dashboard/', '/accounts/login/']) {
+      const r = verdictOf(denied302({ ...html, location, 'set-cookie': 'flash_msg=denied' }))
+      assert.equal(r.confirmed, false, location)
+    }
+  })
+})
+
 describe('strictDenialRedirect: the pure shared classifier', () => {
   const wire = (over: Partial<RedirectWire>): RedirectWire => ({
     origin: ORIGIN,
@@ -297,6 +351,8 @@ describe('strictDenialRedirect: the pure shared classifier', () => {
     assert.equal(hit(wire({ locations: [`${ORIGIN}/tasks`] }))?.pathname, '/tasks')
     const sink = hit(wire({ locations: ['/accounts/login/?next=/tasks/42/'] }), null)
     assert.equal(sink?.pathname, '/accounts/login/')
+    // KFIX-B2: a cookie-setting path-prefix bounce classifies; the leg proves liveness and no leak.
+    assert.equal(hit(wire({ setsCookie: true }))?.pathname, '/tasks/')
   })
 
   it('rejects canonical, alternate, deeper, multi-Location, cross-origin, Refresh, Set-Cookie and non-3xx', () => {
@@ -309,7 +365,10 @@ describe('strictDenialRedirect: the pure shared classifier', () => {
       ['cross origin', wire({ locations: ['http://other.invalid/tasks/'] })],
       ['scheme change', wire({ locations: ['https://127.0.0.1:4411/tasks/'] })],
       ['refresh', wire({ refreshes: 1 })],
-      ['set-cookie', wire({ setsCookie: true })],
+      [
+        'set-cookie login sink',
+        wire({ locations: ['/accounts/login/?next=/tasks/'], setsCookie: true }),
+      ],
       ['not a redirect', wire({ status: 403 })],
       ['key in query', wire({ locations: ['/tasks/?id=42'] })],
       ['bad escape', wire({ locations: ['/tasks/?q=%E0%A4%A'] })],
@@ -398,11 +457,16 @@ describe('denied_read_pair_gap: a strict denial redirect counts beside 403 / 404
       assert.notEqual(factsWith({ location })?.kind, 'denied_read_pair_gap', location)
   })
 
-  it('clean twin: a canonical, cross-origin or cookie-setting 302 still carries the next move', () => {
+  it('a cookie-setting path-prefix bounce is an observed denied read (KFIX-B2)', () => {
+    const headers = { location: '/fixture-a/projects/', 'set-cookie': 'flash_msg=denied; Path=/' }
+    assert.notEqual(factsWith(headers)?.kind, 'denied_read_pair_gap')
+  })
+
+  it('clean twin: a canonical, cross-origin or cookie-setting login-sink 302 still carries the next move', () => {
     const cases: readonly Readonly<Record<string, string>>[] = [
       { location: '/fixture-a/projects/7/' },
       { location: 'http://other.invalid/fixture-a/projects/' },
-      { location: '/fixture-a/projects/', 'set-cookie': 'sid=x' },
+      { location: '/accounts/login/?next=/fixture-a/projects/7', 'set-cookie': 'sid=x' },
       { location: '/fixture-a/projects/?id=7' },
     ]
     for (const headers of cases)
