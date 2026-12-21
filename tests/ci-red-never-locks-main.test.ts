@@ -58,7 +58,11 @@ const TYPECHECK_RED: GhFixture = {
  * `dispatchBody`: the stub kovo-dispatch.mjs body after it logs its argv (`LOCK` = the sandbox main-red.lock path,
  * `writeFileSync` in scope). The stub merge-stream.sh answers BLOCKED_RED_MAIN (exit 1) and logs its argv.
  */
-function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED, dispatchBody = 'process.exit(1)') {
+function sandbox(
+  t: TestContext,
+  fixture: GhFixture = TYPECHECK_RED,
+  dispatchBody = 'process.exit(1)',
+) {
   const dir = mkdtempSync(join(tmpdir(), 'ci-red-never-locks-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const root = join(dir, 'repo')
@@ -161,7 +165,8 @@ function sandbox(t: TestContext, fixture: GhFixture = TYPECHECK_RED, dispatchBod
   }
   const dispatches = () =>
     existsSync(dispatchLog) ? readFileSync(dispatchLog, 'utf8').trim().split('\n') : []
-  const merges = () => (existsSync(mergeLog) ? readFileSync(mergeLog, 'utf8').trim().split('\n') : [])
+  const merges = () =>
+    existsSync(mergeLog) ? readFileSync(mergeLog, 'utf8').trim().split('\n') : []
   const status = (json: boolean) => {
     const r = spawnSync(process.execPath, [DAEMON, '--status', ...(json ? ['--json'] : [])], {
       cwd: root,
@@ -426,16 +431,24 @@ describe('ci-auto-heal re-reads the red lock on every attempt', () => {
     const lock = readRedLock(sb.lockFile)
     assert.ok(lock, 'the operator lock is kept')
     assert.deepEqual(
-      sb.events(HEAL_STOPPED_RED_LOCK_EVENT).map(e => [e.attempt, e.stage, e.lockToken, e.lockSource]),
+      sb
+        .events(HEAL_STOPPED_RED_LOCK_EVENT)
+        .map(e => [e.attempt, e.stage, e.lockToken, e.lockSource]),
       [[2, 'lock_gate', lock.token, 'manual']],
     )
-    assert.match(r.stderr, new RegExp(`^HEAL_BLOCKED_OPERATOR_LOCK run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'))
+    assert.match(
+      r.stderr,
+      new RegExp(`^HEAL_BLOCKED_OPERATOR_LOCK run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'),
+    )
     const status = JSON.parse(sb.status(true)) as {
       ciRed: { lastHealStoppedRedLock: { runId: string; attempt: number; stage: string } | null }
     }
     const stop = status.ciRed.lastHealStoppedRedLock
     assert.deepEqual([stop?.runId, stop?.attempt, stop?.stage], [String(RUN_ID), 2, 'lock_gate'])
-    assert.match(sb.status(false), new RegExp(`^  heal_stopped_red_lock: run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'))
+    assert.match(
+      sb.status(false),
+      new RegExp(`^  heal_stopped_red_lock: run=${RUN_ID} attempt=2 stage=lock_gate`, 'm'),
+    )
   })
 
   it('a BLOCKED_RED_MAIN landing stops the loop at once: no further attempt, no owned fix, no escalation', t => {
@@ -447,9 +460,17 @@ describe('ci-auto-heal re-reads the red lock on every attempt', () => {
     assert.deepEqual([r.json.attempt, r.json.stage], [1, 'merge_blocked_red_main'])
     assert.equal(sb.dispatches().length, 1)
     assert.equal(sb.merges().length, 1)
-    assert.match(sb.merges()[0], /--clear-red-lock-if none /, 'no lock on disk when attempt 1 was gated')
+    assert.match(
+      sb.merges()[0],
+      /--clear-red-lock-if none /,
+      'no lock on disk when attempt 1 was gated',
+    )
     const st = sb.healState()
-    assert.deepEqual(attemptsOf(st), [[1, 'merge_blocked_red_main']], 'never counted as merge_rejected')
+    assert.deepEqual(
+      attemptsOf(st),
+      [[1, 'merge_blocked_red_main']],
+      'never counted as merge_rejected',
+    )
     assert.equal(st.runs[String(RUN_ID)].ownedFix, undefined)
     assert.deepEqual(sb.events('escalate'), [])
     assert.deepEqual(
