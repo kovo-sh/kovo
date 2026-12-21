@@ -177,24 +177,38 @@ export function loadKernelManifestStrict(
   )
 }
 
-/**
- * Read the manifest committed at a git ref. Returns `null` when the ref has no manifest (e.g.
- * pre-R3-04 history); throws `KernelManifestError` when it exists but is corrupt.
- */
-export function readKernelManifestAtGitRef(
-  rootDir: string,
-  ref: string,
-): ReadonlySet<string> | null {
-  let raw: string
+/** One git read for `readKernelManifestAtGitRef`: any failure throws (never read as "no manifest"). */
+function gitReadOrThrow(rootDir: string, args: readonly string[], label: string): string {
   try {
-    raw = execFileSync('git', ['show', `${ref}:${KERNEL_MANIFEST_REL_PATH}`], {
+    return execFileSync('git', args, {
       cwd: rootDir,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       maxBuffer: 16 * 1024 * 1024,
     })
-  } catch {
-    return null
+  } catch (err) {
+    const e = err as { stderr?: unknown; message?: unknown }
+    const stderr = typeof e.stderr === 'string' ? e.stderr.trim() : ''
+    const detail = stderr || (typeof e.message === 'string' ? e.message : String(err))
+    throw new KernelManifestError(label, `git ${args.join(' ')} failed: ${detail}`)
   }
-  return parseKernelManifestText(raw, `${ref}:${KERNEL_MANIFEST_REL_PATH}`)
+}
+
+/**
+ * Read the manifest committed at a git ref. Returns `null` only when the ref resolves to a commit whose
+ * tree has no manifest (e.g. pre-R3-04 history); throws `KernelManifestError` when the ref does not
+ * resolve, any git read fails, or the manifest exists but is not a blob or is corrupt.
+ */
+export function readKernelManifestAtGitRef(
+  rootDir: string,
+  ref: string,
+): ReadonlySet<string> | null {
+  const label = `${ref}:${KERNEL_MANIFEST_REL_PATH}`
+  const commit = gitReadOrThrow(rootDir, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`], label).trim()
+  const entry = gitReadOrThrow(rootDir, ['ls-tree', '-z', commit, '--', KERNEL_MANIFEST_REL_PATH], label)
+  const row = entry.split('\0').find(r => r.endsWith(`\t${KERNEL_MANIFEST_REL_PATH}`))
+  if (row === undefined) return null
+  if (row.split(' ')[1] !== 'blob') throw new KernelManifestError(label, `not a blob: ${row}`)
+  const raw = gitReadOrThrow(rootDir, ['show', `${commit}:${KERNEL_MANIFEST_REL_PATH}`], label)
+  return parseKernelManifestText(raw, label)
 }
