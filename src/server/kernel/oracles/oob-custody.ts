@@ -47,8 +47,11 @@ import {
 import { foldStatus } from '../support/typed-outcome.ts'
 import { internalGate, type InternalGate } from '../support/oob-internal-address-gate.ts'
 import { normalizeHttpOrigin } from './sca-corroborated-cve.ts'
+import type { OobBoundaryTier } from '../causal/effects/oob-blind-exec-effect.ts'
 
 export type { OobAddressClass, OobTriggerEvidence } from '../support/oob-custody-trigger.ts'
+/** The canonical causal tier union, re-exported until 2B-5 retires this oracle's copy. */
+export type { OobBoundaryTier } from '../causal/effects/oob-blind-exec-effect.ts'
 
 export type OobCustodyVulnClass = 'ssrf' | 'xxe' | 'blind_oob'
 
@@ -134,11 +137,6 @@ export interface OobCustodyInput {
   readonly trigger?: OobTriggerEvidence | null
 }
 
-export type OobBoundaryTier =
-  | 'response_secret_readback'
-  | 'internal_imds_boundary'
-  | 'internal_service_boundary'
-  | 'internal_redirect_boundary'
 
 export type OobCustodyReasonCode =
   | 'confirmed'

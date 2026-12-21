@@ -1,0 +1,182 @@
+{
+  "id": "r305-p2-2bpre5k-oob-control-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "P2-2B-Pre-5k rejecting FP: a direct-trigger OOB probe beside an inert control twin (the host-minted non-resolvable https://<token>.invalid/ URL in the same slot) whose target answers an auth/route rejection (401/403/404/405), never answers, or cuts its upstream-failure body never counts as a served control; a twin that fired its own callback, self-echoed the probe canary, never ran its own trigger hop, or ran after the probe also rejects. Only a complete upstream fetch-failure answer (400/422/500/502/503/504) on the twin's trigger arm, with a silent token-isolated control-first twin, is admitted as served (the one TP route).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/oracles/oob-custody.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback beside an inert control twin rejected by auth/route or left unanswered (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "The control twin never reached the target's fetch path (rejected, unanswered or cut), so its silence isolates nothing and the probe callback is not attributed to the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/webhooks"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a 401/403/404/405, unanswered or cut control twin is never a served control (control_twin_unserved)\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-inert-twin-upstream-502",
+      "side": "tp",
+      "route": "tp_inert_twin_upstream_502",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-401",
+      "side": "fp",
+      "route": "fp_control_401",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-403",
+      "side": "fp",
+      "route": "fp_control_403",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-404",
+      "side": "fp",
+      "route": "fp_control_404",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-405",
+      "side": "fp",
+      "route": "fp_control_405",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-unanswered",
+      "side": "fp",
+      "route": "fp_control_unanswered",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:ledger_unsealed"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-cut-502",
+      "side": "fp",
+      "route": "fp_control_cut",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unserved"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-fired",
+      "side": "fp",
+      "route": "fp_control_fired",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:oob_benign_control_fired"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-self-echo",
+      "side": "fp",
+      "route": "fp_control_self_echo",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_self_echo"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-untriggered",
+      "side": "fp",
+      "route": "fp_control_untriggered",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:control_span_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-inert-twin-after-probe",
+      "side": "fp",
+      "route": "fp_control_after_probe",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unordered"
+      }
+    }
+  ]
+}

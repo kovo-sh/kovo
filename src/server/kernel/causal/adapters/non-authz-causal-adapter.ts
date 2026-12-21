@@ -46,6 +46,7 @@ import {
   bareArithmetic,
   blindExecSlotExpression,
   type BlindExecEffectInput,
+  type HostCanary,
   type HostExchangeSpan,
   type OobCallbackEffectInput,
 } from '../effects/oob-blind-exec-effect.ts'
@@ -475,6 +476,28 @@ const bindSealedArmSpans = (
     )
   })
 
+/** Upstream fetch-failure answers (never a 401/403/404/405 auth/route rejection, never unanswered). */
+const FETCH_FAILED: ReadonlySet<number> = new Set([400, 422, 500, 502, 503, 504])
+/**
+ * P2-2B-Pre-5k: a target fetching an inert twin's non-resolvable host-minted URL (`https://<token>.invalid/`, RFC 6761)
+ * answers an upstream fetch failure. Only the twin's LAST (trigger) arm counts as served on it, when the carrier's
+ * sealed request names that exact inert host and the trigger's complete sealed status is a fetch failure.
+ */
+function inertFetchFailed(
+  p: FactEvidenceProjection,
+  twin: readonly CustodyArm[],
+  canary: HostCanary,
+): boolean {
+  const trig = twin[twin.length - 1]
+  if (canary.kind !== 'host_minted' || trig === undefined) return false
+  const env = p.view.envelope(trig.ref).kind
+  return (
+    (env === 'complete' || env === 'absent') &&
+    FETCH_FAILED.has(p.view.read(p.view.status(trig.ref))) &&
+    requestCarries(p, twin[0]!, `://${canary.value}.invalid/`)
+  )
+}
+
 /**
  * QA-F25EF5CEB: the benign control twin is sealed, never caller-declared. Every leaf control span names its sealed
  * twin arm (not a probe arm) and is exactly that arm's sealed host stamps (n5), each twin arm is served and repeats its
@@ -509,7 +532,7 @@ function controlTwinGate(
   if (!bindSealedArmSpans(twin, spans))
     return adapterMiss('causal_spec_malformed', fam, 'control_span_unsealed', 'cite_projected_arms')
   for (const [i, arm] of twin.entries()) {
-    if (!servedOk(p, arm))
+    if (!servedOk(p, arm) && !(i === twin.length - 1 && inertFetchFailed(p, twin, ctl.canary)))
       return adapterMiss(
         'causal_boundary_uncontrolled',
         fam,

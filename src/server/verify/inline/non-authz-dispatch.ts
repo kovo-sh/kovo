@@ -23,11 +23,8 @@ import {
   type ComputeExprStoredInput,
   type ComputeExprUnsat,
 } from '../../kernel/oracles/compute-expr.ts'
-import {
-  evaluateOobCustody,
-  type OobBoundaryTier,
-  type OobCustodyInput,
-} from '../../kernel/oracles/oob-custody.ts'
+import type { OobBoundaryTier } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
+import { evaluateOobCustody, type OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import {
   evaluateProtocolStateOracle,
   type ProtocolStateOracleRequest,

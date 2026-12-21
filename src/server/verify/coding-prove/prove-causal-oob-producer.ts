@@ -15,6 +15,7 @@ import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type {
   HostCanary,
   HostExchangeSpan,
+  OobBoundaryTier,
   OobListenerHit,
   OobListenerProtocol,
   OobTriggerShape,
@@ -22,7 +23,6 @@ import type {
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../kernel/index.ts'
 import type {
-  OobBoundaryTier,
   OobCustodyInput,
   OobReceiptCustodyBoundary,
 } from '../../kernel/oracles/oob-custody.ts'
