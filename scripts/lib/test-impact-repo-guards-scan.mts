@@ -18,6 +18,14 @@ import { SpecifierFolder } from './test-impact-url-fold.mts'
 export type EdgeKind = 'path' | 'directory' | 'import'
 /** Reason prefix of a spawned script's directory walk whose root the scan could not fold (unknown reach). */
 export const UNRESOLVED_WALK = 'lists an unresolved directory'
+/**
+ * Reason prefix of a program the scan cannot see into (no repo-script edge: `git ls-files`, a shell pipeline, an
+ * unresolved entrypoint) spawned over the repository: it may observe any path, an added root file included, and no
+ * edge bounds what it reads (unknown reach).
+ */
+export const OPAQUE_REPO_SPAWN = 'spawns an opaque program over the repo'
+/** Reason prefixes whose reach no edge bounds: any changed path may change the guard's verdict. */
+const UNBOUNDED_REACH = [UNRESOLVED_WALK, OPAQUE_REPO_SPAWN] as const
 
 /** One test's derivation: why it is always-on (empty: selectable), its edges, and the signatures it read. */
 export interface CacheEntry {
@@ -43,8 +51,11 @@ export interface RepoGuardScan {
   /** Sorted fast tests (the `listFastTests` universe) that read repository files beyond their own fixtures. */
   readonly tests: readonly string[]
   readonly edges: ReadonlyMap<string, CacheEntry['edges']>
-  /** Sorted guards (a subset of `tests`) that walk a directory whose root is unresolved: no edge bounds their reach. */
-  readonly unresolvedWalks: readonly string[]
+  /**
+   * Sorted guards (a subset of `tests`) whose reach no edge bounds: they walk a directory whose root is unresolved,
+   * or spawn an opaque program over the repository (`UNBOUNDED_REACH`).
+   */
+  readonly unboundedReach: readonly string[]
   /** Everything about the analysed tree this result depends on (the graph cache revalidates it on a hit). */
   readonly inputs: RepoGuardInputs
   /**
@@ -149,8 +160,8 @@ export function assembleRepoGuardScan(
       .filter(([, e]) => guard(e))
       .map(([t]) => t)
       .sort(),
-    unresolvedWalks: all
-      .filter(([, e]) => e.reasons.some(r => r.startsWith(UNRESOLVED_WALK)))
+    unboundedReach: all
+      .filter(([, e]) => e.reasons.some(r => UNBOUNDED_REACH.some(p => r.startsWith(p))))
       .map(([t]) => t)
       .sort(),
     inputs: { universe: [...universe], dirEdges, unversioned: [...unversioned].sort() },
