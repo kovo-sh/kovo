@@ -107,6 +107,7 @@ const liveSeam = (repoRoot: string, seedThrows = false) => {
   const surface = createSeamSurface({
     repoRoot,
     externalReport: null,
+    runtimeSpecRows: [],
     listTemplates: () => [],
     rolePairs: () => [],
     bump,

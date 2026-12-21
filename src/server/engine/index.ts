@@ -14,6 +14,7 @@ import type { HostFactLog } from '../host-fact-log.ts'
 import type { PersistedProveArtifact } from '../verify/coding-prove/prove-artifact.ts'
 import type { PersistHostConfirmedReceipt } from './coding-swarm/seam-host-receipt.ts'
 import type { SeedManifest } from './coding-swarm/shared-plane-surface.ts'
+import type { OpenapiRouteRow } from './coding-swarm/seam-surface.ts'
 import type { ProveOobCustodyPort } from '../verify/coding-prove/prove-host-ports.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
 import type { NamedSecret } from '../redact.ts'
@@ -131,6 +132,8 @@ export interface V9Option7ExecutionSeam {
     readonly externalReport?: ExternalReportIntake | null
     /** The run's stamped `--seed-manifest` (`readSeedManifestIntake`); absent/null => unseeded (arena cells). */
     readonly seedManifest?: SeedManifest | null
+    /** Phase-0 runtime-spec discovery's persisted `openapi` operations (`phase0OpenapiRowsOf`); absent => none. */
+    readonly runtimeSpecRows?: readonly OpenapiRouteRow[]
     /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
     readonly focusEndpoints?: readonly string[]
     readonly closeWorkerShellPool?: () => Promise<void>

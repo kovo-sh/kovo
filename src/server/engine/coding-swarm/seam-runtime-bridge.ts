@@ -438,6 +438,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     bump: st.bump,
     externalReport: seam.swarmRuntime?.externalReport ?? null, // operator `--report` (never benchmark-eligible)
     seedManifest: seam.swarmRuntime?.seedManifest ?? null, // verified `--seed-manifest` -> seed-manifest.json
+    runtimeSpecRows: seam.swarmRuntime?.runtimeSpecRows ?? [], // Phase-0 served-spec ops -> openapi-routes.jsonl
   })
   // Read-only `source_modules` telemetry over `repo-files.txt`: never seeds the ledger, so it never gates completion.
   const sourceModules = createSourceModulesTelemetry(surface.repoFiles, st.bump)

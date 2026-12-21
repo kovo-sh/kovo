@@ -51,6 +51,7 @@ async function seed(
   const surface = createSeamSurface({
     repoRoot,
     externalReport: null,
+    runtimeSpecRows: [],
     listTemplates: () => [],
     rolePairs: () => [],
     bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),
@@ -139,6 +140,7 @@ describe('code graph on the run-shared plane', () => {
     const surface = createSeamSurface({
       repoRoot: repo,
       externalReport: null,
+      runtimeSpecRows: [],
       listTemplates: () => [],
       rolePairs: () => [],
       bump: (name, delta = 1) => void (counters[name] = (counters[name] ?? 0) + delta),

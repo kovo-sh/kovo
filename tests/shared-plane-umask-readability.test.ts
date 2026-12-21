@@ -72,6 +72,7 @@ test('every host-written /kovo-shared file and subdir is container-readable unde
     await createSeamSurface({
       repoRoot: repo,
       externalReport: null,
+      runtimeSpecRows: [],
       listTemplates: () => [],
       rolePairs: () => [],
       bump: () => {},
