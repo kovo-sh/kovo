@@ -123,7 +123,10 @@ const isHostnameChar = (ch: string): boolean =>
 function hostOfHostPort(raw: string): string | null {
   const colon = raw.lastIndexOf(':')
   const port = colon < 0 ? '' : raw.slice(colon + 1)
-  const host = colon >= 0 && port.length > 0 && [...port].every(ch => ch >= '0' && ch <= '9') ? raw.slice(0, colon) : raw
+  const host =
+    colon >= 0 && port.length > 0 && [...port].every(ch => ch >= '0' && ch <= '9')
+      ? raw.slice(0, colon)
+      : raw
   return host.length > 0 && [...host].every(isHostnameChar) ? host : null
 }
 
