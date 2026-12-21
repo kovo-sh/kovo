@@ -167,7 +167,8 @@ function rawGqlEnvs(v: ProtocolRequestView): unknown[] | null {
         : null
 }
 /** Whether JSON wire text repeats an object key (lossless lexer); malformed text is left to the caller's own decode. */
-const repeatsWireJsonKey = (text: string): boolean => parseWireJsonText(text).kind === 'duplicate_key'
+const repeatsWireJsonKey = (text: string): boolean =>
+  parseWireJsonText(text).kind === 'duplicate_key'
 export function decodeRequestArgsMeta(
   req: ProtocolRequestInput,
   decoded: DecodedRequest,

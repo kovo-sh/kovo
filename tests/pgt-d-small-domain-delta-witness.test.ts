@@ -307,7 +307,8 @@ describe('PGT-D clean twins: every one rejects (0 FP)', () => {
   test('duplicate-key ownerAfter readback never reads a value', () => {
     const body = '{"id":"it-1","archived":false,"archived":true}'
     const r = transition({ ...ARCHIVE, afterOver: { responseBody: body } })
-    assert.equal(rejectedWhy(r), 'after_unserved')
+    // P0 c60-8b0e09c90d: the sealed decoder refuses the repeated key, so the delta leaf reads no after state.
+    assert.equal(rejectedWhy(r), 'effect_no_delta')
   })
   test('the probe body asked for a different value than the observed flip', () => {
     const r = transition({

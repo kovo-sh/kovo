@@ -40,7 +40,10 @@ describe('decodeRequestArgsMeta: repeated JSON keys fail closed', () => {
   })
 
   test('GraphQL object variables: a repeated variable fails closed, the unique twin decodes', () => {
-    const dup = post('/graphql', `{"query":${JSON.stringify(QUERY)},"variables":{"id":"1","id":"2"}}`)
+    const dup = post(
+      '/graphql',
+      `{"query":${JSON.stringify(QUERY)},"variables":{"id":"1","id":"2"}}`,
+    )
     const uniq = post('/graphql', JSON.stringify({ query: QUERY, variables: { id: '2' } }))
     assert.equal(transportOf(dup), 'graphql')
     assert.equal(meta(dup).decodeSucceeded, false)
@@ -57,7 +60,10 @@ describe('decodeRequestArgsMeta: repeated JSON keys fail closed', () => {
 
   test('GraphQL envelope: a repeated `query` member fails closed', () => {
     const shadow = 'query Q { item(id: "1") { id } }'
-    const dup = post('/graphql', `{"query":${JSON.stringify(shadow)},"query":${JSON.stringify(QUERY)}}`)
+    const dup = post(
+      '/graphql',
+      `{"query":${JSON.stringify(shadow)},"query":${JSON.stringify(QUERY)}}`,
+    )
     assert.equal(transportOf(dup), 'graphql')
     assert.equal(meta(dup).decodeSucceeded, false)
   })
