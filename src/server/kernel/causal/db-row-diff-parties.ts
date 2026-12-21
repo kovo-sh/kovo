@@ -29,6 +29,7 @@ import {
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
 import { bodyText, isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
+import { canaryTokensOf } from './db-row-ownership.ts'
 import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()
@@ -129,45 +130,66 @@ function cookieNames(p: FactEvidenceProjection, arm: CustodyArm): string | null 
   return JSON.stringify(names.sort())
 }
 
-/** `arm`'s response is a sealed non-redirect that sets no cookie (a replay never mints or swaps a session). */
-function settlesInPlace(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+/**
+ * How a re-send's response may settle: `in_place` (a byte replay: a sealed non-redirect that sets no cookie, so it never
+ * mints or swaps a session) or `as_of` (a rotated re-send: sets no cookie, and redirects only where `of` redirected too).
+ */
+export type ReplaySettle = 'in_place' | 'as_of'
+
+function settles(p: FactEvidenceProjection, arm: CustodyArm, of: CustodyArm, how: ReplaySettle) {
   const outcome = foldSealedOutcome(p.view, arm.ref)
-  if (outcome.kind === 'unsealed' || outcomeIsRedirect(outcome.outcome)) return false
+  if (outcome.kind === 'unsealed') return false
   const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
-  return !('kind' in cookies) && cookies.length === 0
+  if ('kind' in cookies || cookies.length !== 0) return false
+  if (!outcomeIsRedirect(outcome.outcome)) return true
+  if (how === 'in_place') return false
+  const ref = foldSealedOutcome(p.view, of.ref)
+  return ref.kind !== 'unsealed' && outcomeIsRedirect(ref.outcome)
 }
 
 /**
- * `arm` is a byte-exact replay of `of`: `of`'s own principal and sealed tenant (never a co-tenant) sent its operation on
- * the exact origin, method and path-and-query, with a whole, byte-equal request body, equal values on every request
- * header outside session capture and broker custody and the same request cookie names, answered with no redirect and no
- * `Set-Cookie`. It is the judged claim itself, never a grant: a follow / join smuggled in a body field, a shaping header
- * or a cookie differs.
+ * `arm` re-sends `of`'s request shape: `of`'s own principal and sealed tenant (never a co-tenant) sent its operation on
+ * the exact origin and method, with a whole request body on both sides, equal values on every request header outside
+ * session capture and broker custody and the same request cookie names, settling `how`. Returns both requests'
+ * path-and-query and whole bodies (`arm`'s first) for the caller's byte judgment; `null`: the shape differs.
  */
-export function byteReplay(p: FactEvidenceProjection, arm: CustodyArm, of: CustodyArm): boolean {
+export function replayRequests(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  of: CustodyArm,
+  how: ReplaySettle,
+): {
+  readonly path: readonly [string, string]
+  readonly body: readonly [string, string]
+} | null {
   const [a, b] = [arm.fact, of.fact]
-  if (a.exchangeId === b.exchangeId) return false
-  if (a.canonicalActor === null || b.canonicalActor === null) return false
-  if (norm(a.canonicalActor) !== norm(b.canonicalActor)) return false
-  if (a.tenant === null || b.tenant === null || norm(a.tenant) !== norm(b.tenant)) return false
-  if (!settlesInPlace(p, arm)) return false
+  if (a.exchangeId === b.exchangeId) return null
+  if (a.canonicalActor === null || b.canonicalActor === null) return null
+  if (norm(a.canonicalActor) !== norm(b.canonicalActor)) return null
+  if (a.tenant === null || b.tenant === null || norm(a.tenant) !== norm(b.tenant)) return null
+  if (!settles(p, arm, of, how)) return null
   const cookies = cookieNames(p, arm)
-  if (cookies === null || cookies !== cookieNames(p, of)) return false
-  const sameTarget =
-    sameOperation(arm, of) &&
-    a.origin === b.origin &&
-    a.method === b.method &&
-    a.pathAndQuery === b.pathAndQuery
-  if (!sameTarget) return false
-  const body = bodyText(p, arm, 'request')
-  if (body === null || body !== bodyText(p, of, 'request')) return false
+  if (cookies === null || cookies !== cookieNames(p, of)) return null
+  if (!sameOperation(arm, of) || a.origin !== b.origin || a.method !== b.method) return null
+  const [bodyA, bodyB] = [bodyText(p, arm, 'request'), bodyText(p, of, 'request')]
+  if (bodyA === null || bodyB === null) return null
   const [ha, hb] = [shapingHeaders(arm), shapingHeaders(of)]
-  return (
+  const headersEqual =
     ha !== null &&
     hb !== null &&
     ha.size === hb.size &&
     [...ha].every(([name, value]) => hb.get(name) === value)
-  )
+  return headersEqual ? { path: [a.pathAndQuery, b.pathAndQuery], body: [bodyA, bodyB] } : null
+}
+
+/**
+ * `arm` is a byte-exact replay of `of`: it re-sends `of`'s request shape (`replayRequests`) on the exact
+ * path-and-query with a byte-equal request body, answered with no redirect and no `Set-Cookie`. It is the judged claim
+ * itself, never a grant: a follow / join smuggled in a body field, a shaping header or a cookie differs.
+ */
+export function byteReplay(p: FactEvidenceProjection, arm: CustodyArm, of: CustodyArm): boolean {
+  const r = replayRequests(p, arm, of, 'in_place')
+  return r !== null && r.path[0] === r.path[1] && r.body[0] === r.body[1]
 }
 
 /** `arm`'s whole sealed wire, request and response value leaves (`null`: a side is not whole). */
@@ -219,8 +241,27 @@ export function identifies(who: PartyIdentities, value: string): boolean {
 }
 
 /**
+ * Every >= 127-bit lowercase-hex draw (`canaryTokensOf`) an owner party sent on the sealed run in a whole request's
+ * path, query or body (never a header or cookie): a value the owner chose, never an id the application issued another
+ * party.
+ */
+function ownerOriginated(input: PartySource, parties: readonly Party[]): ReadonlySet<string> {
+  const out = new Set<string>()
+  for (const x of input.run) {
+    const s = senderOf(x, parties)
+    if (s.kind !== 'party' || s.party.role !== 'owner') continue
+    for (const v of wholeWire(x)?.request ?? [])
+      if (v.plane !== 'request_header' && v.plane !== 'cookie')
+        for (const t of canaryTokensOf(v.value)) out.add(t)
+  }
+  return out
+}
+
+/**
  * `party`'s identities on the sealed run (module doc). `judged` are the exchanges the stage judges (the probe and the
- * discharging `peerOwn`): never an issuer of identity, nor is a byte-exact replay of one.
+ * discharging `peerOwn`): never an issuer of identity, nor is a byte-exact replay of one. DJ-DB-OWNERSHIP-PLANE G3a: a
+ * non-owner's served leaf that is (whole, or as its tail after the last `_`) a draw the owner itself sent
+ * (`ownerOriginated`: a prior round's disclosed canary) is the owner's value shown to it, never an id issued to it.
  */
 export function partyIdentitiesOf(
   input: PartySource,
@@ -245,6 +286,9 @@ export function partyIdentitiesOf(
   for (const r of own) for (const c of r.cells) if (c.value.kind === 'text') add(c.value.spelling)
   const attested = new Set(mailboxes)
   const judgedArms = input.run.filter(a => judged.has(a.fact.exchangeId))
+  const fromOwner = party.role === 'owner' ? new Set<string>() : ownerOriginated(input, parties)
+  const ownerDraw = (v: string): boolean =>
+    fromOwner.has(v) || fromOwner.has(v.slice(v.lastIndexOf('_') + 1))
   for (const x of input.run) {
     if (judged.has(x.fact.exchangeId)) continue
     const s = senderOf(x, parties)
@@ -257,7 +301,7 @@ export function partyIdentitiesOf(
     for (const v of w.response) {
       add(v.value)
       const f = foldedId(v.value)
-      const issued = isValidBaselineObjectId(v.value) && !foreignKeys.has(f)
+      const issued = isValidBaselineObjectId(v.value) && !foreignKeys.has(f) && !ownerDraw(v.value)
       if (issued && !sent.some(r => r.includes(f))) ids.add(f)
     }
   }

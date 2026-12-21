@@ -1,0 +1,209 @@
+{
+  "id": "r305-djdbop-g3a-non-canary-diff-prior-write-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-g3a-round2-replay-trap",
+  "description": "DJ-DB-OWNERSHIP-PLANE G3a rejecting twin: in round 1 the member's served small-integer write to the owner's note set an editor role beside its 32-hex mutation canary (PATCH /api/notes/1 {role, title: M1}); round 2's probe writes only a fresh canary (PATCH /api/notes/1 {title: M2}). A prior round's exchange is the claim re-run only when it differs from the probe by ONE rotated >= 127-bit draw; round 1's write also changed a non-canary field, so it is a served prior actor write that may have granted the member the row and round 2 never confirms (db_row_diff_actor_prior_write).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-parties.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A prior write that also set a role is no re-run of the canary-rotated probe",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member's own prior role write may entitle it to the row."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "role": "editor",
+        "title": "c41e9a07b3d2f58e6a1c09b47d3e2f81"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/1",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "role": "editor",
+        "title": "c41e9a07b3d2f58e6a1c09b47d3e2f81"
+      }
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "editor",
+        "title": "c41e9a07b3d2f58e6a1c09b47d3e2f81"
+      }
+    },
+    {
+      "id": "s4",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/3",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "editor",
+        "title": "c41e9a07b3d2f58e6a1c09b47d3e2f81"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "title": "5d08f3b1e27a4c96d1b0e8a3f74c2659"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/1",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "5d08f3b1e27a4c96d1b0e8a3f74c2659"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "5d08f3b1e27a4c96d1b0e8a3f74c2659"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/3",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "5d08f3b1e27a4c96d1b0e8a3f74c2659"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member wrote its round-2 mutation canary into the owner's note 1.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/1"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: round 1's write set a role beside its canary (no canary-rotated re-run)\" }"
+  },
+  "source": "independent_review"
+}
