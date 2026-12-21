@@ -1528,25 +1528,9 @@ export function validatedPremiseCalibration(
   ].map(at)
   const priv = ctx.graph.exchangesById.get(privFact.exchangeId)
   if (!own || !mem || !spec || !re || !ownAfter || !ownCol || !priv) return none
-  const cal = deriveVisibilityCalibration(
-    premise,
-    { ...ctx, requestTokens },
-    {
-      own,
-      mem,
-      spec,
-      re,
-      ownAfter,
-      ownCol,
-      priv,
-    },
-  )
-  return cal.kind === 'calibrated'
-    ? {
-        diff: 'leaf',
-        dcal: cal.bodyCalibration,
-        rowPath: cal.rowPath,
-        rowCalibration: cal.rowCalibration,
-      }
-    : none
+  const arms = { own, mem, spec, re, ownAfter, ownCol, priv }
+  const cal = deriveVisibilityCalibration(premise, { ...ctx, requestTokens }, arms)
+  if (cal.kind !== 'calibrated') return none
+  const { bodyCalibration: dcal, rowPath, rowCalibration } = cal
+  return { diff: 'leaf', dcal, rowPath, rowCalibration }
 }
