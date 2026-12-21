@@ -68,6 +68,11 @@ export type AddedCorpusScope =
   | {
       readonly kind: 'added-only'
       readonly routes: ReadonlyMap<string, ParityScopedRoute>
+      /**
+       * Parity shards owning none of the added cases: the shard formula partitions the corpus, so a shard's walk of
+       * `tests/parity/corpus` skips every added case. The only corpus-directory walkers the caller may drop.
+       */
+      readonly partitionedShards: ReadonlySet<string>
     }
   | { readonly kind: 'kernel-metadata'; readonly reason: string }
 
@@ -87,7 +92,8 @@ function caseTokens(root: string, file: string): string[] {
  * PARITY-PIN-SCOPE pick a: when EVERY changed file is a `tests/parity/corpus/<case>.json` absent from the git base
  * and a regular file on disk, each routes `scoped` to its owning cross-oracle parity shard, the shards' index pin,
  * the case's parity-pin guards (`pinGuards`: the corpus data route's suites), and the
- * fast tests naming the case (file name, stem, `id`, `oracle` / `family`). Anything else (no git base, a modified or
+ * fast tests naming the case (file name, stem, `id`, `oracle` / `family`). Every other walker of the corpus directory
+ * still observes the case: the caller seeds them from the import graph and drops only `partitionedShards`. Anything else (no git base, a modified or
  * deleted case, a pin signature or any other co-changed file, a non-contiguous shard set, a missing guard, an
  * unreadable case, a Git error) keeps the `kernel-metadata` route: all shards and the whole kernel/parity suite.
  */
@@ -124,6 +130,7 @@ export function addedCorpusScope(
     const indexPin = byIndex.get(0)!.replace(SHARD_SUFFIX_RE, '$1')
     const sources = new Map(tests.map(t => [t, readFileSync(join(root, t), 'utf8')]))
     const routes = new Map<string, ParityScopedRoute>()
+    const owning = new Set<string>()
     for (const f of changed) {
       const guards = [indexPin, ...pinGuards(f)]
       const missing =
@@ -134,8 +141,10 @@ export function addedCorpusScope(
       const tokens = caseTokens(root, f)
       const naming = tests.filter(t => tokens.some(tok => sources.get(t)!.includes(tok)))
       routes.set(f, { mode: 'scoped', tests: [shard, ...guards, ...naming] })
+      owning.add(shard)
     }
-    return { kind: 'added-only', routes }
+    const partitionedShards = new Set([...byIndex.values()].filter(s => !owning.has(s)))
+    return { kind: 'added-only', routes, partitionedShards }
   } catch (err) {
     return keep(`added-corpus check failed (fail-closed): ${(err as Error)?.message ?? err}`)
   }
