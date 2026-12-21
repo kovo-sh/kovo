@@ -85,6 +85,8 @@ export function isRejectReasonCode(v: string): v is RejectReasonCode {
  * c88 W0-A: the typed split of one `missing_role_restriction_premise` verdict (the coverage classifier's exact
  * `failedStage` table maps each host pre-kernel stage to its kind):
  *   - `premise_absent`             the kernel judged the round and found no host-verified role restriction
+ *   - `premise_unobserved`         the kernel's miss, but the host never checked restriction evidence (zero denial
+ *                                  witnesses, or the repo's auto-guard resolution missed): retryable, never settled
  *   - `anchor_candidate_rejected`  a white-box guard-anchor candidate was offered and rejected (`guard_anchor_*`)
  *   - `slot_unbound`               a premise-bearing slot the round does not carry (re-tag / re-supply it): retryable
  *   - `citation_unresolved`        the cited premise failed host resolution (re-cite it, re-mint the twin): retryable
@@ -94,6 +96,11 @@ export type HostRolePremiseGapKind = 'slot_unbound' | 'citation_unresolved' | 'w
 
 export type RolePremiseGap =
   | { readonly kind: 'premise_absent' }
+  | {
+      readonly kind: 'premise_unobserved'
+      readonly denialWitnessCount: number
+      readonly autoGuardUnresolved: string | null
+    }
   | { readonly kind: 'anchor_candidate_rejected'; readonly stage: string }
   | { readonly kind: HostRolePremiseGapKind; readonly stage: string }
 

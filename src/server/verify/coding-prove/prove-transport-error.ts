@@ -7,7 +7,10 @@ import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.t
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 import { egressDeniedCodeIn } from '../../boundary/transport/broker-lifecycle-custody.ts'
 import { errorCodeOf } from '../../core/coverage/prove-outcome-classifier.ts'
-import { ProveSettlementPhaseEndedError } from './prove-settlement-clock.ts'
+import {
+  ProveSettlementPhaseEndedError,
+  type SettlementPhaseEndedGap,
+} from './prove-settlement-clock.ts'
 import { rejectedSettlement, type SettlementRejection } from './prove-terminal-evidence.ts'
 
 /**
@@ -81,7 +84,14 @@ interface BrokeredSendRejection {
 /** Host settlement ended without a verdict: a brokered-send failure, or the settlement-phase clock ending it. */
 export type SettlementTransportRejection =
   | BrokeredSendRejection
-  | (SettlementRejection<'settlement_phase_ended'> & { readonly errorClass: 'sandbox_timeout' })
+  | (SettlementRejection<'settlement_phase_ended'> & {
+      readonly errorClass: 'sandbox_timeout'
+      /** The durable sub-cause: the clock's `end` and the bounding `budgetKind` (never only the hint prose). */
+      readonly facts: {
+        readonly kind: 'control_or_budget_gap'
+        readonly gap: SettlementPhaseEndedGap
+      }
+    })
 
 /**
  * Map an error escaping host settlement to a rejecting verdict (never confirms: the kernel never saw the settlement
@@ -100,6 +110,7 @@ export function settlementTransportRejection(
     return {
       ...rejectedSettlement(pathTemplate, 'settlement_phase_ended', hint),
       errorClass: 'sandbox_timeout',
+      facts: { kind: 'control_or_budget_gap', gap: err.gap() },
     }
   }
   if (!(err instanceof ProveHttpTransportError)) throw err

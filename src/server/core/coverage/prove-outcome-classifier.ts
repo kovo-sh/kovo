@@ -32,6 +32,12 @@ export interface ProveOutcomeEvidence {
   readonly errorClass?: ProofScriptErrorClass | undefined
   /** The prove host's preflight refusal: no round ran and zero requests were sent. */
   readonly preflightRefused?: true | undefined
+  /**
+   * The settled round's structured rejection facts (`ProveRejectionFactsWire`; `verify` owns the full witness union).
+   * Read ONLY to keep a kernel role-premise miss `open` when its `role_premise_gap` fact shows the restriction was never
+   * checked, so this read can never retire an obligation.
+   */
+  readonly rejectionFacts?: { readonly witness: { readonly kind: string } | null } | undefined
 }
 
 /**
@@ -252,28 +258,58 @@ export type RolePremiseGapStageOf<S extends string> = RolePremiseGapStage extend
     : never
   : never
 
+/** The host's `role_premise_gap` rejection fact fields the classifier reads (`null`: the round attached none). */
+function rolePremiseObservationOf(
+  outcome: ProveOutcomeEvidence,
+): { readonly denialWitnessCount: number; readonly autoGuardUnresolved: string | null } | null {
+  const witness: unknown = outcome.rejectionFacts?.witness
+  if (typeof witness !== 'object' || witness === null || !('fact' in witness)) return null
+  const fact: unknown = witness.fact
+  if (typeof fact !== 'object' || fact === null) return null
+  const f = fact as { kind?: unknown; denialWitnessCount?: unknown; autoGuardUnresolved?: unknown }
+  if (f.kind !== 'role_premise_gap' || typeof f.denialWitnessCount !== 'number') return null
+  const unresolved = f.autoGuardUnresolved
+  return {
+    denialWitnessCount: f.denialWitnessCount,
+    autoGuardUnresolved: typeof unresolved === 'string' ? unresolved : null,
+  }
+}
+
+/**
+ * The kernel's own premise miss: `premise_absent` only when the host actually checked restriction evidence (>= 1
+ * denial witness and a resolved auto-guard); zero witnesses or an auto-guard miss leave it `premise_unobserved`.
+ */
+function kernelPremiseMissOf(outcome: ProveOutcomeEvidence): RolePremiseGap {
+  const seen = rolePremiseObservationOf(outcome)
+  if (seen === null || (seen.denialWitnessCount > 0 && seen.autoGuardUnresolved === null))
+    return { kind: 'premise_absent' }
+  return { kind: 'premise_unobserved', ...seen }
+}
+
 /**
  * c88 W0-A: the typed split of a `missing_role_restriction_premise` verdict (`null` for any other verdict). Host
- * pre-kernel stages resolve by exact `failedStage` lookup; any other stage is the kernel's own settled absence.
+ * pre-kernel stages resolve by exact `failedStage` lookup; any other stage is the kernel's own miss, settled only when
+ * its restriction evidence was observed (`kernelPremiseMissOf`).
  */
 function rolePremiseGapOf(outcome: ProveOutcomeEvidence): RolePremiseGap | null {
   if (outcome.confirmed !== false || outcome.reasonCode !== ROLE_PREMISE_GAP_CODE) return null
   const stage = outcome.failedStage
-  if (typeof stage !== 'string') return { kind: 'premise_absent' }
+  if (typeof stage !== 'string') return kernelPremiseMissOf(outcome)
   if (anchorCandidateRejected(outcome)) return { kind: 'anchor_candidate_rejected', stage }
-  if (!Object.hasOwn(ROLE_PREMISE_GAP_STAGES, stage)) return { kind: 'premise_absent' }
+  if (!Object.hasOwn(ROLE_PREMISE_GAP_STAGES, stage)) return kernelPremiseMissOf(outcome)
   return { kind: ROLE_PREMISE_GAP_STAGES[stage as RolePremiseGapStage], stage }
 }
 
 /**
  * Total class of each role-premise gap kind. `premise_absent` is `not_applicable` only for a genuinely unguarded route
- * (the kernel judged it); an elevated writer has nothing to grant. A retryable slot gap or an unresolved citation
+ * (the kernel judged it over checked evidence; `premise_unobserved` stays `open`); an elevated writer has nothing to grant. A retryable slot gap or an unresolved citation
  * leaves the restriction unresolved, not absent: the obligation stays `open` for a re-supplied slot, a corrected
  * citation or a live denial witness.
  */
 const ROLE_PREMISE_GAP_CLASS: Readonly<Record<RolePremiseGap['kind'], 'not_applicable' | 'open'>> =
   Object.freeze({
     premise_absent: 'not_applicable',
+    premise_unobserved: 'open',
     writer_elevated: 'not_applicable',
     anchor_candidate_rejected: 'open',
     slot_unbound: 'open',
