@@ -2,7 +2,7 @@
   "id": "r305-p2-2bpre4k2-temporal-sealer-fp",
   "side": "fp",
   "archetype": "p2-2bpre4k2-temporal-revocation-scope",
-  "description": "P2-2B-Pre-4k2: the sealed temporal_revocation request cites a closed revocationScope (JUDGE-TEMPORAL-REVOCATION-KINDS) and may cite a read_replay_post_revoke effect. A credential_revoke (logout / token_revoke / password_reset / account_disable) keeps the strict 401 effect: a 403 only shows G0 lost a grant (revocation_effect_authz_only). password_reset / account_disable need the GEN10-W2 fresh-login pair: missing arms are uncited, and a fresh login the wire still grants is no revocation. A grant_or_share_revoke may take effect as 401 / 403 / 404 only beside a pre-grant 403 / 404 of the identical request, strictly before the revoker's served grant write, strictly before the served baseline, with the target's dynamic id named by the grant, the revoke and the replay: a missing pre-grant control or grant event is uncited and an out-of-order pre-grant control rejects. Rejecting variants: every fp pin. The tp pins (a token_revoke read replay with and without a re-login, a password_reset read replay with its refused fresh login, a share_revoke dose replay) confirm.",
+  "description": "P2-2B-Pre-4k2: the sealed temporal_revocation request cites a closed revocationScope (JUDGE-TEMPORAL-REVOCATION-KINDS) and may cite a read_replay_post_revoke effect. A credential_revoke (logout / token_revoke / password_reset / account_disable) keeps the strict 401 effect: a 403 only shows G0 lost a grant (revocation_effect_authz_only). password_reset / account_disable need the GEN10-W2 fresh-login pair: missing arms are uncited, and a fresh login the wire still grants is no revocation. A grant_or_share_revoke may take effect as 401 / 403 / 404 only beside a pre-grant 403 / 404 of the identical request, strictly before the revoker's served grant write, strictly before the served baseline, with the target's dynamic id named by the grant, the revoke and the replay: a missing pre-grant control or grant event is uncited and an out-of-order pre-grant control rejects. Rejecting variants: every fp pin. The tp pins (a token_revoke read replay with and without a re-login, a password_reset read replay with its refused fresh login, a share_revoke dose replay) confirm. R3-05 P0 41ef695507e5: a grant revoke 403 / 404 effect leaves G0 authenticated, so the pre-grant control must refuse the replay's own request; the grant-sibling-route-replay fp pins (a benign access-request write on a sibling route naming the same id after an enforced share revoke, 403 and 404 effects) reject pre_grant_control_not_bound.",
   "covers": {
     "files": [
       "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
@@ -3030,13 +3030,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -3065,7 +3066,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -3995,13 +3997,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -4030,7 +4033,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -4519,13 +4523,14 @@
           },
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -4554,7 +4559,8 @@
               }
             },
             "exchangeId": "ex-2",
-            "seq": 2
+            "seq": 2,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -5811,13 +5817,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -5846,7 +5853,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -6293,13 +6301,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -6328,7 +6337,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -6777,13 +6787,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -6812,7 +6823,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -7261,13 +7273,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 401,
             "responseHeaders": {
@@ -7296,7 +7309,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -7745,13 +7759,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g9"
+              "cookie": "sid=g9",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -7780,7 +7795,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -8229,13 +8245,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -8264,7 +8281,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -8713,13 +8731,14 @@
         "ledger": [
           {
             "origin": "https://app.example.test",
-            "method": "GET",
-            "pathAndQuery": "/api/polls/p-7",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/vote",
             "requestHeaders": {
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "cookie": "sid=g0"
+              "cookie": "sid=g0",
+              "content-type": "application/json"
             },
             "status": 403,
             "responseHeaders": {
@@ -8748,7 +8767,8 @@
               }
             },
             "exchangeId": "ex-1",
-            "seq": 1
+            "seq": 1,
+            "requestBody": "{}"
           },
           {
             "origin": "https://app.example.test",
@@ -10290,6 +10310,974 @@
         "confirmed": false,
         "rejectCode": "causal_boundary_uncontrolled",
         "reason": "fresh_login_denied"
+      }
+    },
+    {
+      "id": "p2-2bpre4k2-grant-sibling-route-replay-403",
+      "side": "fp",
+      "request": {
+        "family": "temporal_revocation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/shares",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"with\":\"u-v\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"title\":\"q\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/polls/p-7/shares/u-v",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/access-requests",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"accessRequests\":{\"count\":10}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/access-requests",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-8",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/access-requests",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-9",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/access-requests",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-10",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"accessRequests\":{\"count\":13}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-11",
+            "seq": 11
+          }
+        ],
+        "revoke": "ex-4",
+        "effectWitness": {
+          "kind": "served_then_denied",
+          "servedBefore": "ex-3",
+          "deniedAfter": "ex-5"
+        },
+        "postRevokeReplay": "ex-8",
+        "revocationScope": {
+          "kind": "grant_or_share_revoke",
+          "revocation": "share_revoke",
+          "preGrantControl": "ex-1",
+          "grantEvent": "ex-2"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "ex-6"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-7",
+            "readback": "ex-11",
+            "doses": [
+              "ex-8",
+              "ex-9",
+              "ex-10"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "accessRequests",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "pre_grant_control_not_bound"
+      }
+    },
+    {
+      "id": "p2-2bpre4k2-grant-sibling-route-replay-404",
+      "side": "fp",
+      "request": {
+        "family": "temporal_revocation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/shares",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"with\":\"u-v\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"title\":\"q\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "DELETE",
+            "pathAndQuery": "/api/polls/p-7/shares/u-v",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0"
+            },
+            "status": 404,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"nf\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/access-requests",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"accessRequests\":{\"count\":10}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/access-requests",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-8",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/access-requests",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-9",
+            "seq": 9
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/polls/p-7/access-requests",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=g0",
+              "content-type": "application/json"
+            },
+            "requestBody": "{}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-g0"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "g0",
+                  "atomHmacs": [
+                    "hmac-g0"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-10",
+            "seq": 10
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/polls/p-7",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"p-7\",\"accessRequests\":{\"count\":13}}",
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-owner"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "owner",
+                  "atomHmacs": [
+                    "hmac-owner"
+                  ]
+                }
+              }
+            },
+            "exchangeId": "ex-11",
+            "seq": 11
+          }
+        ],
+        "revoke": "ex-4",
+        "effectWitness": {
+          "kind": "served_then_denied",
+          "servedBefore": "ex-3",
+          "deniedAfter": "ex-5"
+        },
+        "postRevokeReplay": "ex-8",
+        "revocationScope": {
+          "kind": "grant_or_share_revoke",
+          "revocation": "share_revoke",
+          "preGrantControl": "ex-1",
+          "grantEvent": "ex-2"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "ex-6"
+        },
+        "effect": {
+          "kind": "count_dose",
+          "witness": {
+            "baseline": "ex-7",
+            "readback": "ex-11",
+            "doses": [
+              "ex-8",
+              "ex-9",
+              "ex-10"
+            ],
+            "otherWrites": [],
+            "magnitude": {
+              "kind": "host_randomized",
+              "dose": 3,
+              "lo": 1,
+              "hi": 16
+            },
+            "counter": [
+              "accessRequests",
+              "count"
+            ],
+            "direction": "increase"
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "pre_grant_control_not_bound"
       }
     }
   ]
