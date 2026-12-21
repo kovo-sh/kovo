@@ -32,11 +32,15 @@
  * The host never judges a status or a value: the kernel seals the ledger, mints every arm and decides. Each miss is a
  * typed `unarmed` reason.
  */
+import { headerCI } from '../../core/http/header-read.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { probeBodyCodecOf } from '../../kernel/causal/form-request-body.ts'
+import { decodeUrlencodedPlane } from '../../kernel/support/decoded-request-plane.ts'
 import type { SmallFieldDomain } from '../../kernel/causal/transition-value.ts'
 import {
   readCodecPath,
   type CodecDocument,
+  type CodecLeaf,
   type CodecPath,
   type ControlDomain,
 } from '../../kernel/causal/entity-binding.ts'
@@ -327,13 +331,41 @@ function probeFieldOf(
     case 'body_field': {
       const { fieldPath } = target
       const after = readback.kind === 'json' ? readCodecPath(readback, fieldPath) : null
-      const leaf =
-        after?.ok === true ? uniqueProbeValueLeaf(claim.probe.requestBody ?? '', after.leaf) : null
-      return { kind: 'request_path', path: leaf?.kind === 'unique' ? leaf.path : fieldPath }
+      if (after?.ok !== true) return { kind: 'request_path', path: fieldPath }
+      const leaf = uniqueProbeValueLeaf(claim.probe.requestBody ?? '', after.leaf)
+      if (leaf.kind === 'unique') return { kind: 'request_path', path: leaf.path }
+      // F2c: a urlencoded form body (`children[<pk>][archived]=true`) names the field at its one flat form key.
+      const form = uniqueFormProbeFieldPath(claim.probe, after.leaf)
+      return { kind: 'request_path', path: form ?? fieldPath }
     }
     default:
       return assertNever(intent, 'ProbeIntentCustody')
   }
+}
+
+/**
+ * F2c: the ONE urlencoded form parameter of `probe`'s body carrying `afterLeaf`'s text (`children[<pk>][archived]=true`
+ * for `true`, `children[<pk>][price]=137` for `137`), as the flat form-key path the kernel reads a form intent at. The
+ * body is read only through the kernel's own codecs (`probeBodyCodecOf`, `decodeUrlencodedPlane`); `null`: no
+ * urlencoded body, an unreadable plane, a `null` leaf, or no / several parameters (a value smuggled as a key or a
+ * repeated key counts) carrying it. The kernel re-judges the path against the sealed body (never coerced).
+ */
+export function uniqueFormProbeFieldPath(
+  probe: RecordedProveExchange,
+  afterLeaf: CodecLeaf,
+): CodecPath | null {
+  if (afterLeaf.kind === 'null' || probe.requestBody == null) return null
+  const codec = probeBodyCodecOf(headerCI(probe.requestHeaders, 'content-type'))
+  if (codec?.kind !== 'form_urlencoded') return null
+  const plane = decodeUrlencodedPlane(probe.requestBody, 'form')
+  if (plane.kind !== 'pairs') return null
+  const needle = String(afterLeaf.value)
+  const hits = plane.pairs.filter(([k, v]) => v === needle || k === needle)
+  const [only] = hits
+  if (only === undefined || hits.length > 1 || only[0] === needle) return null
+  const key = only[0].toLowerCase()
+  if (plane.pairs.filter(([k]) => k.toLowerCase() === key).length > 1) return null
+  return [{ kind: 'key', key: only[0] }]
 }
 
 /**

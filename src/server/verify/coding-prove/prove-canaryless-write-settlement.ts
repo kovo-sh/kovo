@@ -34,7 +34,9 @@
  * A setup-less round that minted an owner canary which never bound still settles here on such a planted anchor (the
  * planted row, not the unbound mint, is the owner object), and only then.
  * DJ-DBDIFF S2: where no owner anchor exists (a blind write), no owner readback does, or (DJ-BHW F2) the causal arming
- * names a producer miss (a map-key entity with no sealed key control), a probe the host bracketed with
+ * names a producer miss (a map-key entity with no sealed key control; F2c: a planted map-key probe with no citable
+ * pre-anchor key control is asked BEFORE any live arm, so none lands inside the bracket window; a missing planted re-read
+ * or an unbound entity tenant), a probe the host bracketed with
  * signed lab DB row snapshots (`prove-db-row-bracket.ts`) settles on the kernel's DB row-diff plane instead; with an
  * `unavailable` snapshot port (or no bracket) both exits stand exactly as before.
  * Here a typed-delta arm confirms ALONE (no legacy canary kernel behind it), so it must bind the entity's own tenant:
@@ -46,6 +48,7 @@ import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
 import {
   armCausalTenancyDelta,
+  bodyKeyControlUncitable,
   evaluateCausalProofWithKis,
   probeDeltaMint,
 } from './prove-causal-authz-settlement.ts'
@@ -121,6 +124,12 @@ export async function settleCanarylessCausalWrite(
   const { anchor: create, planted } = seeded
   const owner = toAuthenticatedPersona(create.actorPersona)
   if (owner === null) return unarmed('victim_setup_unauthenticated')
+  // F2c P0-B: a planted map-key probe with no citable pre-anchor key control can only miss causally; its DB row diff
+  // settles FIRST, before any live arm below (anon replay, broker readback) lands inside the bracket window (s0, s3).
+  if (planted && bodyKeyControlUncitable(core, state, create, probe)) {
+    const db = await dbRowDiff()
+    if (db !== null) return db
+  }
   // CONTROL_FIRST (`prove-control-first-arms.ts`): a pre-probe anonymous control is the cited one, never re-sent after.
   // Gap 2A Blocker 2: this claim confirms alone, so an unsafe probe's post-probe anonymous replay (one that may itself
   // commit) controls nothing (`control_after_probe`): no pre-probe one is a named miss, never a post-probe send.
@@ -157,13 +166,13 @@ export async function settleCanarylessCausalWrite(
       : reads.beforeRead
   if (reads.beforeRead === undefined || readback === undefined)
     return (await dbRowDiff()) ?? unarmed('owner_readback_missing')
-  if (baseline === undefined) return unarmed('planted_row_reread_missing')
+  if (baseline === undefined) return (await dbRowDiff()) ?? unarmed('planted_row_reread_missing')
   if (baseline !== reads.beforeRead)
     core.onCounter?.('coding_prove.causal_write.planted_row_reread_rebased')
   const claim = { probe, create, baseline, readback }
   const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'standalone' })
   if (arming.kind === 'armed' && arming.request.entityTenant === undefined)
-    return unarmed('entity_tenant_unbound')
+    return (await dbRowDiff()) ?? unarmed('entity_tenant_unbound')
   switch (arming.kind) {
     case 'not_applicable':
       return NOT_APPLICABLE
