@@ -472,7 +472,7 @@ test('M0: legacy http_chain replay is retired and sends no requests on a real re
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
   const origin = `http://127.0.0.1:${port}`
-  const grant = makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => true })
+  const grant = makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) })
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const backend = new LocalJqBackend()
   const signal = AbortSignal.timeout(20_000)

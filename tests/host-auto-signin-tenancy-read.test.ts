@@ -151,7 +151,7 @@ function harness(runId: string, mode: Mode, opts: { readonly loginProvider: bool
     allowLocalLab: false,
     maxRpsPerOrigin: 100,
     canRead: o => o === ORIGIN,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     personas: vault,
   }

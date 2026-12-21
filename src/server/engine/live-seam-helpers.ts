@@ -8,6 +8,9 @@
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import { authorizeStateChange, type StateChangeApprovalContext } from '../boundary/transport/approval-judge.ts'
 import type { BrokerAuditMeta, Grant } from '../boundary/transport/broker.ts'
+import {
+  sharedReconDestructiveRefused, STATE_CHANGE_APPROVED, tier3ApprovalRequired, type StateChangeDecision,
+} from '../boundary/transport/request-admission.ts'
 import { redact, type NamedSecret } from '../redact.ts'
 import type { Assignment, Run, Store } from '../store.ts'
 import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts'
@@ -51,32 +54,37 @@ function auditMetaDetail(meta: BrokerAuditMeta | undefined, secrets: readonly Na
 /** Public Tier-3 state change: active operator lease (shared `authorizeStateChange`, as v8), else Tier-3 `yolo` (never `prod_readonly`
  * or race/RCE/compressed/method-override shapes). Denials emit an explicit `state_change_requires_approval` event; never silent. */
 function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[], denied: Set<string>,
-  origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): boolean {
-  if (authorizeStateChange({ runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, leaseAuthorizes: host.storage.approvalLeaseAuthorizer(f.id) }).approved) return true
+  origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): StateChangeDecision {
+  const leaseAuthorizes = host.storage.approvalLeaseAuthorizer(f.id)
+  const leased = authorizeStateChange({
+    runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, leaseAuthorizes,
+  })
+  if (leased.approved) return STATE_CHANGE_APPROVED
   const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400), readOnlyEnv = f.environmentMode === 'prod_readonly'
   const hardEscalation = !c || Boolean(c.isRaceBurst || c.isRceProof || c.hasCompressedBody || c.hasMethodOverride), worker = host.storage.worker(assignmentId)
   if (f.capabilityTier >= 3 && f.approvalPolicy === 'yolo' && !readOnlyEnv && !hardEscalation && worker) {
     host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null, rationale: 'v9 Option 7 autonomous Tier-3 state change',
       requestPreview: preview, decision: 'approved', decidedBy: 'auto-yolo', riskLevel: 'medium', policyNote: 'Autonomous (yolo) policy on an approved in-scope origin; broker hard invariants enforced.', secrets })
-    return true
+    return STATE_CHANGE_APPROVED
   }
   const detail = readOnlyEnv ? 'prod_readonly environment never permits state changes' : f.capabilityTier < 3 ? 'run capability tier is below 3' : f.approvalPolicy === 'strict' ? 'strict approval policy'
     : f.approvalPolicy === 'yolo' ? 'request shape always requires explicit human approval' : 'no active approval lease for this route'
   const key = `${origin} ${method.toUpperCase()} ${pathAndQuery} ${detail}`
   if (!denied.has(key) && denied.size < 200 && denied.add(key)) host.storage.event(f.id, 'v9.state_change_denied', `v9 state change denied (${V9_STATE_CHANGE_DENIAL_CODE}): ${preview}`, { assignmentId, origin, method: method.toUpperCase(),
     path: redact(pathAndQuery, secrets).slice(0, 512), reason: V9_STATE_CHANGE_DENIAL_CODE, code: V9_STATE_CHANGE_DENIAL_CODE, detail })
-  return false
+  return tier3ApprovalRequired(origin, method, pathAndQuery, c)
 }
 
 /** Local-lab Tier-3 state change through the shared `authorizeStateChange` (as v8), so a shared explore/recon hop's
  * destructive write (`hopCustody: 'shared_explore'`) is refused and audited; an isolated prove round stays approved. */
 function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[],
-  origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): boolean {
-  if (!isLocalLabAllowed() || f.capabilityTier < 3 || (f.approvalPolicy ?? 'auto_review') === 'strict') return false
+  origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): StateChangeDecision {
+  if (!isLocalLabAllowed() || f.capabilityTier < 3 || (f.approvalPolicy ?? 'auto_review') === 'strict')
+    return tier3ApprovalRequired(origin, method, pathAndQuery, c)
   const verdict = authorizeStateChange({
     runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, localLabAutoApproval: true,
   })
-  if (!verdict.refusal) return verdict.approved
+  if (!verdict.refusal) return verdict.approved ? STATE_CHANGE_APPROVED : tier3ApprovalRequired(origin, method, pathAndQuery, c)
   const worker = host.storage.worker(assignmentId)
   const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
   if (worker) host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null,
@@ -86,7 +94,7 @@ function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: 
     { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
       reason: verdict.refusal.code, code: verdict.refusal.code, eligibilityCode: verdict.refusal.eligibilityCode,
       detail: verdict.refusal.reason })
-  return false
+  return sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal)
 }
 
 /**
@@ -122,13 +130,14 @@ export function buildV9Grant(
       try { const f = host.storage.run(run.id); return f.status === 'running' && permittedAtAdmission.has(origin) && host.permitted(f, origin) } catch { return false }
     },
     isStateChangeApproved: (origin, method, pathAndQuery, context) => {
-      if (host.signal.aborted) return false
+      const failClosed = (): StateChangeDecision => tier3ApprovalRequired(origin, method, pathAndQuery, context)
+      if (host.signal.aborted) return failClosed()
       try {
         const f = host.storage.run(run.id)
-        if (f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return false
+        if (f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return failClosed()
         if (allowLocalLab) return authorizeLocalLabStateChange(host, f, assignmentId, secrets, origin, method, pathAndQuery, context)
         return authorizePublicStateChange(host, f, assignmentId, secrets, deniedStateChanges, origin, method, pathAndQuery, context)
-      } catch { return false }
+      } catch { return failClosed() }
     },
     audit: (action, target, status, meta) => {
       const d = auditMetaDetail(meta, secrets), what = [d.method, d.path, 'on'].filter(Boolean).join(' ')

@@ -50,6 +50,7 @@ import {
   classifyRequestMutation,
   isDurableRouteLeaseEligible,
   RequestAdmissionEngine,
+  tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { cloneWorkerPersona } from '../src/server/session-isolation.ts'
@@ -389,7 +390,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
       scopePolicy: store.scopePolicy(runId),
       approvalPolicy: 'auto_review' as const,
       approvalLeases: store.approvalLeaseAuthorizer(runId),
-      isStateChangeApproved: () => false,
+      isStateChangeApproved: tier3ApprovalRequired,
     }
     const aliceDecision = engine.admit({
       origin: ORIGIN,
@@ -523,7 +524,7 @@ describe('R2-09 bounded scoped approval leases (formerly r2-09-lease-bounds)', (
       scopePolicy: store.scopePolicy(runId),
       approvalPolicy: 'auto_review' as const,
       approvalLeases: store.approvalLeaseAuthorizer(runId),
-      isStateChangeApproved: () => false,
+      isStateChangeApproved: tier3ApprovalRequired,
     }
 
     // Control: benign POST is allowed by durable lease.

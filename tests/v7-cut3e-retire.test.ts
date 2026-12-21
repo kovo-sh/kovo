@@ -45,7 +45,7 @@ test('Cut 3e: bare browser_chain is retired with zero browser execution', async 
     { id: 'p1', role: 'probe' as const, description: 'vuln', origin, pathAndQuery: '/vuln?q={{canary_token}}', action: 'dom_xss_sink_hook' as const },
   ]
   const backend = new LinuxWorkerBackend()
-  const grant = makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => true })
+  const grant = makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) })
 
   // 1. Bare browser_chain fails closed without touching browser
   const bare = await verifyReplaySpec({

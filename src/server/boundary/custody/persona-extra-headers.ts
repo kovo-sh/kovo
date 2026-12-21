@@ -31,10 +31,18 @@ export function basicAuthorizationValue(secret: string): string {
 }
 
 /** Hop-by-hop / framing headers an operator may never smuggle onto a persona. */
-const FORBIDDEN_EXTRA_HEADERS = new Set([
-  'host', 'content-length', 'connection', 'transfer-encoding', 'upgrade', 'keep-alive',
-  'te', 'trailer', 'proxy-authorization', 'proxy-connection',
-])
+const FORBIDDEN_EXTRA_HEADERS: Readonly<Record<string, true>> = {
+  host: true,
+  'content-length': true,
+  connection: true,
+  'transfer-encoding': true,
+  upgrade: true,
+  'keep-alive': true,
+  te: true,
+  trailer: true,
+  'proxy-authorization': true,
+  'proxy-connection': true,
+}
 
 /** Header names carrying the persona's primary credential, lower-cased. */
 function primaryCredentialHeaderNames(authKind: string, headerName?: string | null): string[] {
@@ -70,7 +78,7 @@ export function normalizePersonaExtraHeaders(
     if (!extraHeaderNamePattern.test(name)) {
       throw new Error(`Persona header name ${JSON.stringify(name.slice(0, 64))} is not a valid HTTP header name.`)
     }
-    if (FORBIDDEN_EXTRA_HEADERS.has(lower)) throw new Error(`Persona header "${name}" is not allowed.`)
+    if (Object.hasOwn(FORBIDDEN_EXTRA_HEADERS, lower)) throw new Error(`Persona header "${name}" is not allowed.`)
     if (primaryNames.includes(lower)) {
       throw new Error(`Persona header "${name}" duplicates the persona's primary credential header; put it in "secret".`)
     }

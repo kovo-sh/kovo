@@ -124,7 +124,7 @@ describe('Server Action 500s use the single status-only breaker exemption', () =
       allowLocalLab: false,
       maxRpsPerOrigin: 1_000,
       canRead: o => o === origin,
-      isStateChangeApproved: () => true,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
       audit: () => {},
     }
     const signal = AbortSignal.timeout(4_000)

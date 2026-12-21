@@ -253,7 +253,7 @@ describe('broker response cut at the body cap (real 127.0.0.1 server)', () => {
         allowLocalLab: true,
         maxRpsPerOrigin: 1000,
         personas: new Map([['alice', persona(origin)]]),
-        isStateChangeApproved: () => true,
+        isStateChangeApproved: () => ({ kind: 'approved' as const }),
         canRead: o => o === origin,
         audit: () => {},
       }

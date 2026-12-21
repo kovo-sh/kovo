@@ -189,7 +189,7 @@ function harness(
     allowLocalLab: false,
     maxRpsPerOrigin: 100,
     canRead: o => o === ORIGIN,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     personas: new Map(handles.map(handle => [handle, personaOf(handle)])),
   }

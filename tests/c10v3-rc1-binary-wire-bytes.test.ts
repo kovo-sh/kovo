@@ -75,7 +75,7 @@ function egressCtx(factLog: HostFactLog): V9EgressCtx {
     maxRpsPerOrigin: 300,
     allowLocalLab: true,
     canRead: o => o === origin,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     personas: new Map([[PERSONA, sibling as unknown as ResolvedPersona]]),
   }

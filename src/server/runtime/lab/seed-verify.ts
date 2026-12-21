@@ -15,6 +15,7 @@
  */
 import type { PersonaAuthTestOutcome } from '../../../domain/persona.ts'
 import { collectRecipeRefs, type SeedRecipeObject } from '../../../domain/seed-recipe.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import {
   captureScalar,
   expectContains,
@@ -29,8 +30,21 @@ import {
   type SeedResponse,
 } from './seed-apply.ts'
 
-/** Methods that never consume a finite-use object (RFC 9110 safe methods the recipe schema admits). */
-const NON_CONSUMING_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
+/** Whether a readback never consumes a finite-use object (RFC 9110 safe methods the recipe schema admits). */
+function isNonConsumingMethod(method: SeedRecipeObject['readback']['method']): boolean {
+  switch (method) {
+    case 'GET':
+    case 'HEAD':
+      return true
+    case 'POST':
+    case 'PUT':
+    case 'PATCH':
+    case 'DELETE':
+      return false
+    default:
+      return assertNever(method)
+  }
+}
 
 export type SeedForeignReadMode = { kind: 'probe' } | { kind: 'skip'; reason: string }
 
@@ -164,7 +178,7 @@ async function verifyOwnerReadbacks(
         `${path}.as`,
         'private readback must run as the owner',
       )
-    if (obj.uses !== undefined && !NON_CONSUMING_METHODS.has(obj.readback.method))
+    if (obj.uses !== undefined && !isNonConsumingMethod(obj.readback.method))
       throw seedDrift(
         'owner_readback',
         'FINITE_USE_MUTATING_READBACK',
@@ -189,7 +203,7 @@ async function verifySharedAudience(state: SeedApplyState): Promise<number> {
   for (const [index, obj] of state.recipe.objects.entries()) {
     if (obj.visibility !== 'shared') continue
     const path = `$.objects[${index}].readback`
-    if (obj.uses !== undefined && !NON_CONSUMING_METHODS.has(obj.readback.method))
+    if (obj.uses !== undefined && !isNonConsumingMethod(obj.readback.method))
       throw seedDrift(
         'shared_audience',
         'FINITE_USE_MUTATING_READBACK',

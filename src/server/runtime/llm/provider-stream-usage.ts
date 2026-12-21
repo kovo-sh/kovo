@@ -65,14 +65,20 @@ export function extractChatCompletionsToolCallDeltas(data: Record<string, unknow
   return { truncatedByLength, toolCalls }
 }
 
-const STREAM_DELTA_TEXT_EVENT_TYPES = new Set([
-  'response.output_text.delta',
-  'response.refusal.delta',
-  'response.reasoning_text.delta',
-  'response.reasoning_summary_text.delta',
-  'response.function_call_arguments.delta',
-  'response.custom_tool_call_input.delta',
-])
+/** Responses-protocol delta events whose `delta` string counts toward streamed output text. */
+function isTextDeltaEventType(type: string): boolean {
+  switch (type) {
+    case 'response.output_text.delta':
+    case 'response.refusal.delta':
+    case 'response.reasoning_text.delta':
+    case 'response.reasoning_summary_text.delta':
+    case 'response.function_call_arguments.delta':
+    case 'response.custom_tool_call_input.delta':
+      return true
+    default:
+      return false
+  }
+}
 
 function readFiniteNonNegativeNumber(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value) && value >= 0) return value
@@ -108,7 +114,7 @@ export class SseUsageAccumulator {
     const type = typeof data.type === 'string' ? data.type : ''
     if (Array.isArray(data.choices)) {
       this.streamedDeltaChars += collectChatCompletionsDeltaChars(data)
-    } else if (STREAM_DELTA_TEXT_EVENT_TYPES.has(type) && typeof data.delta === 'string') {
+    } else if (isTextDeltaEventType(type) && typeof data.delta === 'string') {
       this.streamedDeltaChars += data.delta.length
     } else if (type === 'content_block_delta') {
       const delta = fields(data.delta)

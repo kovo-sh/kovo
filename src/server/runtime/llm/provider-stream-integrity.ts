@@ -177,45 +177,45 @@ export function verifyOutboundProviderRequestIntegrity(
   return null
 }
 
-export const PROTECTED_INBOUND_PROTOCOL_FIELDS = new Set<string>([
-  'type',
-  'event',
-  'id',
-  'item_id',
-  'response_id',
-  'call_id',
-  'tool_use_id',
-  'index',
-  'output_index',
-  'content_index',
-  'summary_index',
-  'sequence_number',
-  'status',
-  'role',
-  'model',
-  'name',
-  'stop_reason',
-  'finish_reason',
-  'stop_sequence',
-  'object',
-  'phase',
-  'namespace',
-  'service_tier',
-  'created',
-  'created_at',
-  'encrypted_content',
-  'obfuscation',
-  'code',
-  'param',
-  'is_error',
-  'cache_control',
-  'tool_choice',
-  'tools',
-  'usage',
-  'incomplete_details',
-  'display',
-  'effort',
-])
+export const PROTECTED_INBOUND_PROTOCOL_FIELDS: Readonly<Record<string, true>> = {
+  type: true,
+  event: true,
+  id: true,
+  item_id: true,
+  response_id: true,
+  call_id: true,
+  tool_use_id: true,
+  index: true,
+  output_index: true,
+  content_index: true,
+  summary_index: true,
+  sequence_number: true,
+  status: true,
+  role: true,
+  model: true,
+  name: true,
+  stop_reason: true,
+  finish_reason: true,
+  stop_sequence: true,
+  object: true,
+  phase: true,
+  namespace: true,
+  service_tier: true,
+  created: true,
+  created_at: true,
+  encrypted_content: true,
+  obfuscation: true,
+  code: true,
+  param: true,
+  is_error: true,
+  cache_control: true,
+  tool_choice: true,
+  tools: true,
+  usage: true,
+  incomplete_details: true,
+  display: true,
+  effort: true,
+}
 
 const INBOUND_INTEGRITY_CONTAINER_FIELDS = [
   'response',
@@ -244,7 +244,7 @@ export function verifyInboundNodeIntegrity(
     return `${path}.keys`
   }
 
-  for (const fieldName of PROTECTED_INBOUND_PROTOCOL_FIELDS) {
+  for (const fieldName of Object.keys(PROTECTED_INBOUND_PROTOCOL_FIELDS)) {
     if (!Object.prototype.hasOwnProperty.call(origRec, fieldName)) continue
     const ov = ownValue(origRec, fieldName)
     const nv = ownValue(nextRec, fieldName)

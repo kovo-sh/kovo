@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { clipBytes } from './kovo-dispatch-compact-output.mts'
 import { repairFailureFingerprint } from './kovo-dispatch-repair-brief.mts'
 import { withoutInventoryLines } from './merge-gate-phases.mts'
+import { redact } from './log-redact.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
 import { neutralizeBriefWording } from './worker-brief-neutral.mts'
 import type { QueueEntry } from './merge-train-orphan-sweep.mts'
@@ -14,7 +15,10 @@ const LOG_TAIL_LINES = 60
 const errCode = (err: unknown) => (err as NodeJS.ErrnoException).code ?? ''
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
-/** The repair brief's merge-log excerpt: inventory lines dropped, the last lines each clipped to LINE_MAX_BYTES. */
+/**
+ * The repair brief's merge-log excerpt: inventory lines dropped, the last lines each clipped to LINE_MAX_BYTES, then
+ * redacted (home paths, secrets, ANSI) so the brief lint's home-path rule never refuses the repair job.
+ */
 export function orphanRepairLogTail(logPath: string | null): string {
   if (!logPath) return ''
   try {
@@ -22,11 +26,11 @@ export function orphanRepairLogTail(logPath: string | null): string {
     return withoutInventoryLines(readFileSync(logPath, 'utf8'))
       .split('\n')
       .slice(-LOG_TAIL_LINES)
-      .map(line => clipBytes(line))
+      .map(line => redact(clipBytes(line)))
       .join('\n')
       .trim()
   } catch (err) {
-    return `(merge log unreadable: ${errCode(err) || errText(err)})`
+    return redact(`(merge log unreadable: ${errCode(err) || errText(err)})`)
   }
 }
 
@@ -35,7 +39,7 @@ export function buildOrphanRepairBrief(
   entry: QueueEntry,
   { tail, kernelFiles }: { tail: string; kernelFiles: readonly string[] },
 ): string {
-  const summary = entry.failure?.summary || entry.reason || ''
+  const summary = redact(entry.failure?.summary || entry.reason || '')
   const fp = repairFailureFingerprint({
     detail: entry.status,
     merge: { line: summary, summary: tail },
@@ -47,7 +51,7 @@ export function buildOrphanRepairBrief(
     '',
     `The merge train marked this branch \`${entry.status}\` and no live dispatcher owns the stream.`,
     `Reason: ${summary || '(none recorded)'}`,
-    `Failed on main: ${entry.failedMainSha || '(unknown)'}; merge log: ${entry.logPath || '(none)'}`,
+    `Failed on main: ${entry.failedMainSha || '(unknown)'}; merge log: ${entry.logPath ? redact(entry.logPath) : '(none)'}`,
     '',
     ...list('Failing checks', fp.checks),
     ...list('Failing tests', fp.tests),

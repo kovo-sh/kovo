@@ -220,7 +220,7 @@ test('projectExchangeResult threads wire custody onto BrokerExchangeResult (real
     tier: 2,
     allowLocalLab: true,
     maxRpsPerOrigin: 100,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === origin,
     audit: () => {},
     personas: new Map([['jwt_user', persona]]),

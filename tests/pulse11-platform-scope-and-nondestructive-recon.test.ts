@@ -28,6 +28,11 @@ import {
 import { authorizeStateChange } from '../src/server/boundary/transport/approval-judge.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import {
+  sharedReconDestructiveRefused,
+  STATE_CHANGE_APPROVED,
+  tier3ApprovalRequired,
+} from '../src/server/boundary/transport/request-admission.ts'
 import { declaredGridRoleOf } from '../src/server/core/auth/declared-grid-role.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
@@ -186,14 +191,19 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
       canRead: o => new URL(o).origin === origin,
       audit: () => undefined,
       // The production grant shape: the local-lab auto-approval flag is decided by the host, custody rides the context.
-      isStateChangeApproved: (o, method, pathAndQuery, context) =>
-        authorizeStateChange({
+      isStateChangeApproved: (o, method, pathAndQuery, context) => {
+        const verdict = authorizeStateChange({
           origin: o,
           method,
           pathAndQuery,
           context,
           localLabAutoApproval: true,
-        }).approved,
+        })
+        if (verdict.approved) return STATE_CHANGE_APPROVED
+        return verdict.refusal
+          ? sharedReconDestructiveRefused(method, pathAndQuery, verdict.refusal)
+          : tier3ApprovalRequired(o, method, pathAndQuery, context)
+      },
     }
     const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
     t.after(() => broker.closeTransport())

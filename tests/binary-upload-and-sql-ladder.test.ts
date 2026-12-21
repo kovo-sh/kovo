@@ -22,7 +22,7 @@ function makeGrant(origin: string): Grant {
     maxRpsPerOrigin: 30,
     allowLocalLab: true,
     canRead: o => o === origin,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
   }
 }

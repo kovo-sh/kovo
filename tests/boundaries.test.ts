@@ -31,6 +31,7 @@ import { Store } from '../src/server/store.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 
 const northstar = 'https://northstar.example'
 const apiOrigin = 'https://api.northstar.example'
@@ -222,14 +223,18 @@ test('enforces Tiers 0-3 capabilities and Tier 3 HITL approval requests', async 
   await assert.rejects(
     broker.executeHttp(
       { origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
-      makeGrant({ tier: 3, isStateChangeApproved: () => false }),
+      makeGrant({ tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
       sig,
     ),
     err => err instanceof BrokerApprovalRequired,
   )
   const approvedRes = await broker.executeHttp(
     { origin: northstar, method: 'POST', pathAndQuery: '/state-probe' },
-    makeGrant({ tier: 3, isStateChangeApproved: (_o, m, p) => m === 'POST' && p === '/state-probe' }),
+    makeGrant({
+      tier: 3,
+      isStateChangeApproved: (o, m, p) =>
+        m === 'POST' && p === '/state-probe' ? { kind: 'approved' as const } : tier3ApprovalRequired(o, m, p),
+    }),
     sig,
   )
   assert.equal(approvedRes.status, 200)

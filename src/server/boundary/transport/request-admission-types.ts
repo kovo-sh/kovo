@@ -65,6 +65,7 @@ export type AdmissionReasonCode =
   | 'persona_required'
   | 'local_lab_redirect_escape'
   | 'approval_required'
+  | 'shared_recon_destructive_refused'
   | 'budget_exhausted'
   | 'rate_limited'
   | 'missing_grant'

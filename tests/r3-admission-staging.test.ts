@@ -18,6 +18,7 @@ import {
   classifyRequestMutation,
   isDurableRouteLeaseEligible,
   RequestAdmissionEngine,
+  tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import {
@@ -137,9 +138,9 @@ test('R3-H-1(a): derived staging_isolated + auto_review routes stagingProbeTag-b
     const derivedGrant = makeGrant({
       scopePolicy: scope,
       approvalPolicy: 'auto_review',
-      isStateChangeApproved: () => {
+      isStateChangeApproved: (o, m, p, c) => {
         hookCalls += 1
-        return false
+        return tier3ApprovalRequired(o, m, p, c)
       },
     })
     const decision = engine.admit(
@@ -209,9 +210,9 @@ test('R3-H-1(a): derived staging_isolated + auto_review drops ALL tag-based auto
     const grant = makeGrant({
       scopePolicy: scope,
       approvalPolicy: 'auto_review',
-      isStateChangeApproved: () => {
+      isStateChangeApproved: (o, m, p, c) => {
         hookCalls += 1
-        return false
+        return tier3ApprovalRequired(o, m, p, c)
       },
     })
     const decision = engine.admit(tc.req, grant)
@@ -226,9 +227,9 @@ test('R3-H-1(a): derived staging_isolated + auto_review drops ALL tag-based auto
     makeGrant({
       scopePolicy: scope,
       approvalPolicy: 'auto_review',
-      isStateChangeApproved: () => {
+      isStateChangeApproved: (o, m, p, c) => {
         readHookCalls += 1
-        return false
+        return tier3ApprovalRequired(o, m, p, c)
       },
     }),
   )
@@ -255,9 +256,9 @@ test('R3-H-1(a): derived staging_isolated + auto_review drops ALL tag-based auto
     makeGrant({
       scopePolicy: scope,
       approvalPolicy: undefined,
-      isStateChangeApproved: () => {
+      isStateChangeApproved: (o, m, p, c) => {
         explicitHookCalls += 1
-        return false
+        return tier3ApprovalRequired(o, m, p, c)
       },
     }),
   )
@@ -351,9 +352,9 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
             leaseCalls += 1
             return true
           },
-          isStateChangeApproved: () => {
+          isStateChangeApproved: (o, m, p, c) => {
             approvalCalls += 1
-            return false
+            return tier3ApprovalRequired(o, m, p, c)
           },
         }),
       )
@@ -382,7 +383,7 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
             prodLeaseCalls += 1
             return o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/')
           },
-          isStateChangeApproved: () => false,
+          isStateChangeApproved: tier3ApprovalRequired,
         }),
       )
       assert.equal(prodDecision.allowed, false, `${tc.label} prod_readonly policy=${String(approvalPolicy)}`)
@@ -406,9 +407,9 @@ test('R3-H-1(b): form & JSON _method=DELETE placed after 70 KiB filler are detec
             labLeaseCalls += 1
             return true
           },
-          isStateChangeApproved: () => {
+          isStateChangeApproved: (o, m, p, c) => {
             labApprovalCalls += 1
-            return false
+            return tier3ApprovalRequired(o, m, p, c)
           },
         }),
       )
@@ -513,7 +514,7 @@ test('R3-H-1(b): plain over-cap (>64 KiB), malformed JSON, and >4 MiB unscannabl
     makeGrant({
       scopePolicy: makeScope({ mode: 'staging_isolated' }),
       approvalPolicy: undefined,
-      isStateChangeApproved: () => false,
+      isStateChangeApproved: tier3ApprovalRequired,
     }),
   )
   assert.equal(overCapExplicitStaging.outcome, 'require_approval')

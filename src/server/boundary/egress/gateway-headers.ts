@@ -40,26 +40,26 @@ export function headersToRecord(initHeaders?: HeadersInit): Record<string, strin
 /** The canonical `core/js/proto-keys.ts` table under its egress header-parsing name (never a second copy). */
 export const RESERVED_PROTO_HEADER_KEYS: ReadonlySet<string> = RESERVED_PROTO_KEYS
 
-const SINGLE_VALUE_HTTP_HEADERS = new Set([
-  'age',
-  'authorization',
-  'content-length',
-  'content-type',
-  'etag',
-  'expires',
-  'from',
-  'host',
-  'if-modified-since',
-  'if-unmodified-since',
-  'last-modified',
-  'location',
-  'max-forwards',
-  'proxy-authorization',
-  'referer',
-  'retry-after',
-  'server',
-  'user-agent',
-])
+const SINGLE_VALUE_HTTP_HEADERS: Readonly<Record<string, true>> = {
+  age: true,
+  authorization: true,
+  'content-length': true,
+  'content-type': true,
+  etag: true,
+  expires: true,
+  from: true,
+  host: true,
+  'if-modified-since': true,
+  'if-unmodified-since': true,
+  'last-modified': true,
+  location: true,
+  'max-forwards': true,
+  'proxy-authorization': true,
+  referer: true,
+  'retry-after': true,
+  server: true,
+  'user-agent': true,
+}
 
 export function isReservedProtoHeaderKey(name: string): boolean {
   return RESERVED_PROTO_HEADER_KEYS.has(name.toLowerCase())
@@ -86,7 +86,7 @@ export function parseRawHeadersNullProto(
       else out['set-cookie'] = [value]
     } else if (lower === 'cookie') {
       out.cookie = out.cookie !== undefined ? `${out.cookie}; ${value}` : value
-    } else if (SINGLE_VALUE_HTTP_HEADERS.has(lower)) {
+    } else if (Object.hasOwn(SINGLE_VALUE_HTTP_HEADERS, lower)) {
       if (out[lower] === undefined) out[lower] = value
     } else {
       const existing = out[lower]

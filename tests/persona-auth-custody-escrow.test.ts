@@ -94,7 +94,7 @@ function setup(runId: string) {
     allowLocalLab: true,
     maxRpsPerOrigin: 300,
     tier: 3,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([['member', persona]]),
   }
   const events: { kind: string; detail: Record<string, unknown> }[] = []

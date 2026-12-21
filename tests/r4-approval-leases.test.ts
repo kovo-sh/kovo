@@ -34,7 +34,7 @@ import {
   evaluateLeaseEligibility,
   matchesApprovedEndpointPattern,
 } from '../src/server/approval-pattern.ts'
-import { RequestAdmissionEngine } from '../src/server/boundary/transport/request-admission.ts'
+import { RequestAdmissionEngine, tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../src/server/store.ts'
 
 const ORIGIN = 'https://app.r4-h1.example'
@@ -187,9 +187,9 @@ test('R4-H-1: active prefix OR host lease refuses high-risk paths, GraphQL mutat
       scopePolicy: store.scopePolicy(runId),
       approvalPolicy: 'auto_review' as const,
       approvalLeases: store.approvalLeaseAuthorizer(runId),
-      isStateChangeApproved: () => {
+      isStateChangeApproved: (o: string, m: string, p: string) => {
         counters.judgeHookCalls += 1
-        return false
+        return tier3ApprovalRequired(o, m, p)
       },
     }
 
@@ -426,7 +426,7 @@ test('R4-H-1: prod_readonly (readonly_environment) is NEVER overridden by route,
       leaseCallbackCalls += 1
       return store.leaseAuthorizes(runId, o, m, p, ph)
     },
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
   }
 
   for (const path of ['/api/v1/notes/42', '/api/v1/notes/new', '/api/profile']) {

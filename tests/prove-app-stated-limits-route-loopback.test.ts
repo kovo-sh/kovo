@@ -114,7 +114,7 @@ async function sandwich(app: RequestListener, steps: readonly Step[]) {
       maxRpsPerOrigin: 300,
       allowLocalLab: true,
       canRead: o => o === origin,
-      isStateChangeApproved: () => true,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
       audit: () => {},
       personas: new Map(personas.map(p => [p.handle, p])),
     }

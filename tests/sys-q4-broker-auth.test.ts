@@ -729,7 +729,7 @@ test('Q4.4: provenance-bound ephemeral signed tokens pass within same run with a
       ['alice', vaultAlice],
       ['admin_owner', adminPersona],
     ]),
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
   })
   const sig = AbortSignal.timeout(5_000)
 
