@@ -223,17 +223,19 @@ function roleDominanceWitnessOf(
 }
 
 /**
- * The live brokers of one declared round. Call BEFORE the round's first settlement: the role-denial ledger snapshot
- * taken here is what a later witness counts as new against.
+ * The live brokers of one declared round, each bound when its tactic table binds it (before the round's first
+ * settlement): the role-denial ledger snapshot taken at that bind is what a later witness counts as new against.
  */
 export function settlementBrokersOf(
   state: RoundState,
   ports: SettlementBrokerPorts,
 ): SettlementBrokers {
-  const probe = taggedProbeOf(state)
-  const before = probe === null ? null : memberWitnessKeys(ports.roleWitnesses, probe)
   return {
-    freshRebracket: freshRebracketOf(state, ports),
-    roleDominanceWitness: roleDominanceWitnessOf(state, ports, before),
+    freshRebracket: () => freshRebracketOf(state, ports),
+    roleDominanceWitness: () => {
+      const probe = taggedProbeOf(state)
+      const before = probe === null ? null : memberWitnessKeys(ports.roleWitnesses, probe)
+      return roleDominanceWitnessOf(state, ports, before)
+    },
   }
 }

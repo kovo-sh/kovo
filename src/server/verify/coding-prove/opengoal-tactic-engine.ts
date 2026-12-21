@@ -69,12 +69,15 @@ export type TacticDischarge =
   | { readonly kind: 'unavailable'; readonly reason: string }
 export type HostTacticTable = { readonly [T in HostTactic]: HostTacticBinding }
 
-/** The live host brokers a declared settlement binds (`opengoal-settlement-brokers.ts`; each re-sends at most once). */
+/**
+ * The live host brokers a declared settlement binds (`opengoal-settlement-brokers.ts`; each re-sends at most once).
+ * Each is bound only when the plan's table binds it, at table build (before the round's first settlement).
+ */
 export interface SettlementBrokers {
   /** The strict host-ordered fresh bracket around a fresh-minted re-send of the round's served write probe. */
-  readonly freshRebracket: (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly freshRebracket: () => (goal: OpenGoal) => Promise<TacticDischarge>
   /** A safe-read probe re-sent once a role-denial witness the settlement minted after it landed. */
-  readonly roleDominanceWitness: (goal: OpenGoal) => Promise<TacticDischarge>
+  readonly roleDominanceWitness: () => (goal: OpenGoal) => Promise<TacticDischarge>
 }
 
 /** What a settlement's tactic table may bind: live brokers, or none (a universal candidate's shared transcript). */
@@ -220,12 +223,12 @@ export function settlementTacticTableOf(
       ? anon
       : live === null
         ? shared
-        : { kind: 'broker', discharge: live.freshRebracket }
+        : { kind: 'broker', discharge: live.freshRebracket() }
   const role: HostTacticBinding = !roleBoundary(plan)
     ? none
     : live === null
       ? shared
-      : { kind: 'broker', discharge: live.roleDominanceWitness }
+      : { kind: 'broker', discharge: live.roleDominanceWitness() }
   return {
     NeedAnonControl: anon,
     NeedThirdTenantControl: none,

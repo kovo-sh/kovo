@@ -120,7 +120,7 @@ async function settleDeclared(
     onCounter,
   )
   const settle = () => dispatchArmedSettlement(plan, armed, onCounter)
-  // The live brokers snapshot the role-denial ledger BEFORE the first settlement (a later witness counts as new).
+  // The table binds its live brokers BEFORE the first settlement (a role-denial witness landing later counts as new).
   const deps: SettlementTacticDeps =
     transcript === 'live'
       ? {

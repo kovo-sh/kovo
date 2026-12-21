@@ -552,8 +552,8 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
   test('the production table binds live brokers for both; a universal candidate binds none', async () => {
     const calls: string[] = []
     const brokers = {
-      freshRebracket: async () => (calls.push('rebracket'), { kind: 'sent' as const }),
-      roleDominanceWitness: async () => (calls.push('role'), { kind: 'sent' as const }),
+      freshRebracket: () => async () => (calls.push('rebracket'), { kind: 'sent' as const }),
+      roleDominanceWitness: () => async () => (calls.push('role'), { kind: 'sent' as const }),
     }
     const live = { kind: 'live', brokers } as const
     for (const [initial, p, tactic] of [
@@ -949,7 +949,8 @@ describe('(7) NeedFreshRebracket: the live broker on a real loopback app (a prob
 /**
  * A member's `GET` probe settles first; the settlement's own one-shot parent-collection witness broker (the real
  * `ensureParentCollectionWitness`) then mints the owner / member pair AFTER it into the real live ledger. The live broker
- * (snapshot taken before the settlement) re-sends the safe probe once so that pair precedes it; a write is never re-sent.
+ * (bound, with its ledger snapshot, before the settlement) re-sends the safe probe once so that pair precedes it; a
+ * write is never re-sent.
  */
 async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, method = 'GET') {
   const origin = await startApp(t, allowed)
@@ -994,13 +995,14 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
     roleWitnesses,
     onCounter: name => void counters.push(name),
   }
-  const brokers = settlementBrokersOf(state, ports)
   const p = {
     kind: 'resolved',
     route: { canonical: 'intra_tenant_rbac', settlement: 'intra_tenant_rbac' },
     mode: undefined,
     anonControl: { kind: 'declined', reason: 'kernel_consumes_no_anon_control' },
   } as unknown as AutoArmerPlan
+  // The production table binds its broker (the ledger snapshot) before the settlement runs, as `settleDeclared` does.
+  const tactics = settlementTacticTableOf({ kind: 'live', brokers: settlementBrokersOf(state, ports) }, p)
   // The settlement's own witness broker, after the probe (it arms the NEXT round in the legacy flow).
   const memberAlive = loopbackPort(origin, (req, ex) => {
     wire.push(`${req.credKey} ${req.method} ${req.pathAndQuery} ${ex.status}`)
@@ -1034,7 +1036,7 @@ async function roleWitnessRound(t: TestContext, allowed: ReadonlySet<string>, me
   const loop = await runOpenGoalTactics({
     initial: gap,
     plan: p,
-    tactics: settlementTacticTableOf({ kind: 'live', brokers }, p),
+    tactics,
     rejudge: async () => ((rejudged += 1), gap),
     onCounter: name => void counters.push(name),
   })
