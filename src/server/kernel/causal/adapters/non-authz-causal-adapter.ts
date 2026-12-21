@@ -46,6 +46,7 @@ import {
   bareArithmetic,
   blindExecSlotExpression,
   type BlindExecEffectInput,
+  type HostCanary,
   type HostExchangeSpan,
   type OobCallbackEffectInput,
 } from '../effects/oob-blind-exec-effect.ts'
@@ -476,6 +477,28 @@ const bindSealedArmSpans = (
   })
 
 /**
+ * P2-2B-Pre-5k: a target fetching an inert twin's non-resolvable host-minted URL (`https://<token>.invalid/`, RFC 6761)
+ * answers a complete sealed upstream fetch failure (`error` 5xx, validation `refused` 400/422; never an auth/route
+ * rejection, unanswered or cut), served only on the twin's LAST (trigger) arm when its carrier names that inert host.
+ */
+function inertFetchFailed(
+  p: FactEvidenceProjection,
+  twin: readonly CustodyArm[],
+  canary: HostCanary,
+): boolean {
+  const trig = twin[twin.length - 1]
+  if (canary.kind !== 'host_minted' || trig === undefined) return false
+  const o = foldSealedOutcome(p.view, trig.ref)
+  const t = o.kind === 'other' && o.outcome.source === 'wire' ? o.outcome : null
+  const env = p.view.envelope(trig.ref).kind
+  return (
+    (env === 'complete' || env === 'absent') &&
+    (t?.kind === 'error' || (t?.kind === 'refused' && t.refusal === 'validation')) &&
+    requestCarries(p, twin[0]!, `://${canary.value}.invalid/`)
+  )
+}
+
+/**
  * QA-F25EF5CEB: the benign control twin is sealed, never caller-declared. Every leaf control span names its sealed
  * twin arm (not a probe arm) and is exactly that arm's sealed host stamps (n5), each twin arm is served and repeats its
  * probe counterpart's shape, the twin precedes the probe in sealed host order, its carrier's sealed request carries the
@@ -509,7 +532,7 @@ function controlTwinGate(
   if (!bindSealedArmSpans(twin, spans))
     return adapterMiss('causal_spec_malformed', fam, 'control_span_unsealed', 'cite_projected_arms')
   for (const [i, arm] of twin.entries()) {
-    if (!servedOk(p, arm))
+    if (!servedOk(p, arm) && !(i === twin.length - 1 && inertFetchFailed(p, twin, ctl.canary)))
       return adapterMiss(
         'causal_boundary_uncontrolled',
         fam,
