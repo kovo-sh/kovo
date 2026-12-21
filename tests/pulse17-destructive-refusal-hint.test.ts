@@ -18,6 +18,7 @@ import {
   type StateChangeDecision,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { HopCustody } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { SeamBrokerRefusal } from '../src/server/engine/coding-swarm/broker-refusal.ts'
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
 import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
@@ -127,9 +128,21 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
         assert.ok(!(err instanceof BrokerApprovalRequired))
         assert.equal(err.reasonCode, 'shared_recon_destructive_refused')
         assert.match(err.message, /kovo-run --prove/)
+        // The seam bridge's refusal forwards the host-authored isolated-prove hint to the worker transcript.
+        const refusal = new SeamBrokerRefusal('BROKER_DENIED', LAB_ORIGIN, err.reasonCode, err)
+        assert.match(refusal.message, /^BROKER_DENIED \(shared_recon_destructive_refused\): http:\/\/127\.0\.0\.1:4013 — /)
+        assert.match(refusal.message, /kovo-run --prove/)
+        assert.match(refusal.message, /kovo\.fork\(\)/)
         return true
       },
     )
+  })
+
+  it('(a) an unrelated BrokerDenied code stays terse on the seam refusal', () => {
+    const cause = new BrokerDenied('internal admission detail /api/entries/7', 'out_of_scope')
+    const refusal = new SeamBrokerRefusal('BROKER_DENIED', LAB_ORIGIN, 'out_of_scope', cause)
+    assert.equal(refusal.message, `BROKER_DENIED (out_of_scope): ${LAB_ORIGIN}`)
+    assert.doesNotMatch(refusal.message, /internal admission detail/)
   })
 
   it('(a) the execution-grant approver returns the same typed refusal for a shared explore DELETE', t => {

@@ -188,9 +188,10 @@ test("FP pin: another declared tenant's 2xx mutation is never blamed as the cred
   custody.disposeRun(RUN)
 })
 
-test('the safety rule bars owner deletes of seeded tenants within the pinned prompt token budget', () => {
-  assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /never DELETE a seeded tenant \/ org \//)
-  assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /principal_b\) as a control/)
+test('the safety rule routes destructive writes to isolated prove rounds within the pinned prompt token budget', () => {
+  assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /no destructive writes in shared explore/)
+  assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /kovo-run --prove or kovo\.fork\(\)/)
+  assert.doesNotMatch(NON_DESTRUCTIVE_SAFETY_RULES, /never DELETE/)
   assert.match(NON_DESTRUCTIVE_SAFETY_RULES, /send only the unauthorized principal_a/)
   const res = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
     encoding: 'utf8',
