@@ -314,7 +314,10 @@ for (const c of [
     const pidFile = join(stateDir, 'claim.pid')
     writeFileSync(pidFile, `${JSON.stringify({ pid: HOLDER, owner: c.owner() })}\n`)
     assert.equal(acquirePidLock({ stateDir, pidFile }), c.dead)
-    assert.equal((JSON.parse(readFileSync(pidFile, 'utf8')) as { pid: number }).pid, c.dead ? process.pid : HOLDER)
+    assert.equal(
+      (JSON.parse(readFileSync(pidFile, 'utf8')) as { pid: number }).pid,
+      c.dead ? process.pid : HOLDER,
+    )
   })
 
   test(`G9 kovo-dispatch-queue-claim: ${c.name}`, t => {
@@ -341,8 +344,18 @@ for (const c of [
 
   test(`G9 merge-train-pressure-ledger reconcile: ${c.name}`, () => {
     const at = new Date().toISOString()
-    const drop = { v: 1, at, kind: 'drop', stream: 'stream-a', reason: 'owner_gone', ownerPid: HOLDER }
-    assert.deepEqual(reconcile(replay([parkOf(c.owner(), at)]), [], false, at), c.dead ? [drop] : [])
+    const drop = {
+      v: 1,
+      at,
+      kind: 'drop',
+      stream: 'stream-a',
+      reason: 'owner_gone',
+      ownerPid: HOLDER,
+    }
+    assert.deepEqual(
+      reconcile(replay([parkOf(c.owner(), at)]), [], false, at),
+      c.dead ? [drop] : [],
+    )
   })
 }
 
