@@ -20,6 +20,7 @@
  * `RunActor` does ({@link releaseRunHostState}), removes the cell's repo mount and releases that listener lease
  * (idempotent); every per-cell counter lives on the returned handle.
  */
+import type { ProveForkUniversePort } from '../verify/coding-prove/prove-host-ports.ts'
 import { randomUUID } from 'node:crypto'
 import { constants as fsConstants, cpSync, mkdirSync, rmSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -233,6 +234,11 @@ export interface InProcessExecutionSeamOptions {
    * target). Omitted declares the target host-colocated (`host_local_tmp`, counted `seam.in_process.fs_sentinel_*`).
    */
   readonly fsSentinel?: SeamFsSentinelBinding
+  /**
+   * P5C: the lab fork universe `kovo.fork` / `kovo.raceFork` check out (a caller-owned `LabRunner.forkPortFor`-shaped
+   * port over the cell's target). Omitted: the cell binds none (`unavailable`, both fail closed as `fork_unavailable`).
+   */
+  readonly forkUniverse?: ProveForkUniversePort
   /**
    * Operator wire templates (`--templates-json`) seeded as session routes on the target origin: the seam vault, the
    * `/surface/` read and the projection list them beside the broker-observed catalog. A malformed template throws.
@@ -718,8 +724,8 @@ export async function createInProcessExecutionSeam(
       v9DbSnapshot: { kind: 'unavailable', reason: 'in_process_cell_no_lab_db' },
       // P8B-1: an in-process cell binds no lab ext host (a live session reads the run's SMTP / HTTP-sink planes).
       v9PlaneCaptures: { kind: 'unavailable', reason: 'in_process_cell_no_lab_ext' },
-      // P5C: nor a lab fork universe (a live session checks out the run's LabRunner forks).
-      v9ForkUniverse: { kind: 'unavailable', reason: 'in_process_cell_no_lab_fork' },
+      // P5C: a caller-bound fork universe, else none (a live session checks out the run's LabRunner forks).
+      v9ForkUniverse: opts.forkUniverse ?? { kind: 'unavailable', reason: 'in_process_cell_no_lab_fork' },
       ...(seedRoutes.length > 0 ? { routes: [...(live.routes ?? []), ...seedRoutes] } : {}),
     }
     // Fail closed: the seam must resolve exactly the declared source mode (a white-box cell never runs black-box).
