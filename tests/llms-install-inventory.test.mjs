@@ -52,7 +52,9 @@ function inventory() {
   return lines.flatMap(line => {
     const m = ITEM.exec(line)
     if (!m) return []
-    return [{ id: m[1], home: parseHome(m[2]), text: m[3], pins: [...m[3].matchAll(PIN)].map(p => p[1]) }]
+    return [
+      { id: m[1], home: parseHome(m[2]), text: m[3], pins: [...m[3].matchAll(PIN)].map(p => p[1]) },
+    ]
   })
 }
 
@@ -62,9 +64,15 @@ function homeText(home) {
     case 'core':
       return { label: 'docs/llms-install.md', text: core }
     case 'ref':
-      return { label: `docs/llms-install/${home.page}.md`, text: readFileSync(join(REF_DIR, `${home.page}.md`), 'utf8') }
+      return {
+        label: `docs/llms-install/${home.page}.md`,
+        text: readFileSync(join(REF_DIR, `${home.page}.md`), 'utf8'),
+      }
     case 'cli':
-      return { label: `packages/cli/src/${home.file}`, text: readFileSync(join(CLI_SRC, home.file), 'utf8') }
+      return {
+        label: `packages/cli/src/${home.file}`,
+        text: readFileSync(join(CLI_SRC, home.file), 'utf8'),
+      }
     case 'dropped':
       throw new Error('a dropped item has no home text')
     default:
@@ -76,7 +84,11 @@ test('the inventory parses: unique ids, known homes, and only dropped items with
   const items = inventory()
   assert.ok(items.length > 100, `parsed ${items.length} items`)
   const ids = items.map(i => i.id)
-  assert.deepEqual(ids.filter((id, n) => ids.indexOf(id) !== n), [], 'duplicate ids')
+  assert.deepEqual(
+    ids.filter((id, n) => ids.indexOf(id) !== n),
+    [],
+    'duplicate ids',
+  )
   for (const item of items) {
     switch (item.home.kind) {
       case 'dropped':
@@ -84,11 +96,17 @@ test('the inventory parses: unique ids, known homes, and only dropped items with
         assert.deepEqual(item.pins, [], `${item.id} is dropped, so nothing pins it`)
         break
       case 'ref':
-        assert.ok(refPages.includes(item.home.page), `${item.id}: no page docs/llms-install/${item.home.page}.md`)
+        assert.ok(
+          refPages.includes(item.home.page),
+          `${item.id}: no page docs/llms-install/${item.home.page}.md`,
+        )
         assert.ok(item.pins.length > 0, `${item.id} pins at least one phrase`)
         break
       case 'cli':
-        assert.ok(existsSync(join(CLI_SRC, item.home.file)), `${item.id}: no CLI file ${item.home.file}`)
+        assert.ok(
+          existsSync(join(CLI_SRC, item.home.file)),
+          `${item.id}: no CLI file ${item.home.file}`,
+        )
         assert.ok(item.pins.length > 0, `${item.id} pins at least one phrase`)
         break
       case 'core':
@@ -105,7 +123,8 @@ test('every core, reference and CLI item is present in its home', () => {
   for (const item of inventory()) {
     if (item.home.kind === 'dropped') continue
     const { label, text } = homeText(item.home)
-    for (const pin of item.pins) if (!squash(text).includes(squash(pin))) missing.push(`${item.id} (${label}): ${pin}`)
+    for (const pin of item.pins)
+      if (!squash(text).includes(squash(pin))) missing.push(`${item.id} (${label}): ${pin}`)
   }
   assert.deepEqual(missing, [])
 })
@@ -115,14 +134,29 @@ test('every reference page is a home for some item, and each links back to the c
   for (const page of refPages) {
     assert.ok(homes.has(page), `docs/llms-install/${page}.md holds no inventory item`)
     const text = readFileSync(join(REF_DIR, `${page}.md`), 'utf8')
-    assert.ok(text.includes(`${RAW}llms-install.md`), `${page}.md links the core guide by its raw URL`)
+    assert.ok(
+      text.includes(`${RAW}llms-install.md`),
+      `${page}.md links the core guide by its raw URL`,
+    )
   }
 })
 
-test('the core stays short and links every reference page by its absolute raw GitHub URL on main', () => {
-  const lines = core.trimEnd().split('\n').length
-  assert.ok(lines < 220, `the core guide has ${lines} lines`)
-  for (const page of refPages) assert.ok(core.includes(`${RAW}llms-install/${page}.md`), `core links ${page}.md`)
+test('the core is only the steps and links every reference page by its absolute raw GitHub URL on main', () => {
+  // Structure, not size: the core's sections are the ground rules and the steps, and its only code is the commands
+  // to run. Lab-file, seed and vendor examples (yaml, json) live on the reference pages.
+  assert.deepEqual(core.match(/^## .*/gm), [
+    '## Source',
+    '## Ground rules',
+    '## Step 1: run the installer',
+    '## Step 2: run `kovo setup --json` until it says `ok`',
+    '## Step 3: after a restart, or in a new session',
+    '## Step 4: choose the app and boot the lab',
+    '## Step 5: done, with the first scan in the chat',
+    '## Uninstall',
+  ])
+  assert.deepEqual([...new Set(core.match(/^```\w+/gm))].sort(), ['```powershell', '```sh'])
+  for (const page of refPages)
+    assert.ok(core.includes(`${RAW}llms-install/${page}.md`), `core links ${page}.md`)
   // Every link to a reference page is absolute: an agent fetches it on its own.
   assert.doesNotMatch(core, /\]\((?!https:)[^)]*llms-install\//)
 })

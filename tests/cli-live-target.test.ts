@@ -504,7 +504,10 @@ test('live defaults mirror the registered server budget and the guide teaches th
   assert.equal(liveTarget.LIVE_DEFAULT_MAX_RPS, defaultMaxRpsPerOrigin)
   assert.equal(liveTarget.LIVE_DEFAULT_BUDGET_PRESET, 'quick')
   const core = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
-  assert.ok(core.includes('Before you pass `--app-url`, read'), 'the core sends the agent to the live-app page')
+  assert.ok(
+    core.includes('Before you pass `--app-url`, read'),
+    'the core sends the agent to the live-app page',
+  )
   const guide = readFileSync(join(ROOT, 'docs', 'llms-install', 'live-app.md'), 'utf8')
   for (const pin of [
     '# Testing a live app, last resort',

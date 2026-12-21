@@ -505,7 +505,8 @@ test('committed_vendor_key stops firing once the variable is overridden in .kovo
 
 test('install guide: the agent fills vendors uses, relays vendor questions and never picks test mode', () => {
   const core = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8').replace(/\s+/g, ' ')
-  for (const pin of ['data.vendorQuestions', 'Never pick test mode for the user']) assert.ok(core.includes(pin), pin)
+  for (const pin of ['data.vendorQuestions', 'Never pick test mode for the user'])
+    assert.ok(core.includes(pin), pin)
   const page = readFileSync(join(ROOT, 'docs', 'llms-install', 'external-services.md'), 'utf8')
   const guide = page.replace(/[ \t]*\n(?!\n|#)[ \t]*/g, ' ')
   for (const pin of [

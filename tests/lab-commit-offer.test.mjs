@@ -41,5 +41,8 @@ test('a folder without git, an app without a lab, and a running URL get no offer
 })
 
 test('an unknown offer kind fails loudly instead of saying nothing', () => {
-  assert.throws(() => commitOfferText(/** @type {any} */ ({ kind: 'maybe' })), /Unexpected lab commit offer: maybe/)
+  assert.throws(
+    () => commitOfferText(/** @type {any} */ ({ kind: 'maybe' })),
+    /Unexpected lab commit offer: maybe/,
+  )
 })
