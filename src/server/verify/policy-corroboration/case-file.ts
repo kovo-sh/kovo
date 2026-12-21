@@ -10,7 +10,8 @@
  *   counterparty: ... | none                     (`none`: single-actor contracts, e.g. intra-tenant RBAC)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status and body preview
- *   observed denials (host-shuffled order; omitted when none): same-origin sibling routes where the broker recorded
+ *   observed denials (host-shuffled order; omitted when none; refusals sharing NO object id with the probe are a
+ *     separate `observed denials of OTHER objects` section, `DenialObjectRelation`): same-origin sibling routes where the broker recorded
  *     the actor, or a same-tenant peer of equal or HIGHER typed rank (a refusal of a more privileged peer binds this
  *     actor a fortiori; a lower-ranked peer's refusal never does), refused
  *     (401/403/404) while another persona was served (2xx) on the same route template; ONE refusal per route and
@@ -82,6 +83,8 @@ It may also list observed denials: other routes on the same origin where the rec
 a same-tenant persona of any rank (its own party line gives its role and rank), refused (401/403/404) while another
 persona was served (2xx). They are raw observations, not conclusions: a refusal of an equal-or-higher-ranked peer
 restricts this actor too, while a lower-ranked peer's refusal alone says nothing about this actor's own authority.
+Denials of OTHER objects are listed apart: their refused request shares no object id with the probe, so they refuse
+a different object (e.g. another team's record) and are never a policy denial on the probed object.
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
 Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
@@ -120,8 +123,18 @@ or metadata. Submit production code's decision for that branch as executedBranch
 restriction on that branch, or a same-entity sibling or shared policy restricting it, is bypassed or misapplied for this
 actor; explicitly_open_branch when the source deliberately routes this request onto a branch that skips the
 restriction by design (e.g. a lookup or options branch that serves dropdown values without the guard its other
-branches run); unspecified when the source states neither. public_lookup_or_form_defaults and explicitly_open_branch
-never pair with EXPLICIT_RESTRICTION_VIOLATED.
+branches run, or an unconditional read-open directory whose reads skip the guard its writes run);
+authorized_by_role_or_scope when the executed branch explicitly grants this actor's role or scope (e.g. a scoped
+role with an explicit action or field-read grant) this action or these fields — a guard on a sibling branch or
+another action (e.g. an edit refused to that role), or a filter on a different entity, never overrules that grant;
+unspecified when the source states none of these. Submit what the restriction you rely on restricts as
+restrictionBasis: same_entity_read_restricted when a read or query of the SAME entity / record type this exchange
+returned or mutated denies or filters out this actor class; explicit_read_grant_or_write_only when reads of that
+entity are granted unconditionally or explicitly to this actor and only writes are guarded (a read-open /
+write-restricted split); different_entity_only when the only restriction found filters or guards a different
+entity (e.g. a sibling model's scope); none when no restriction is found. public_lookup_or_form_defaults,
+explicitly_open_branch, authorized_by_role_or_scope and every restrictionBasis other than
+same_entity_read_restricted never pair with EXPLICIT_RESTRICTION_VIOLATED.
 Active runtime grants that justify INTENTIONALLY_OPEN_OR_UNSPECIFIED are: a verified capability/share token for
 this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
 actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
@@ -190,8 +203,16 @@ export interface CaseObservedExchange {
   readonly status: number
 }
 
+/**
+ * Whether a refusal names the probed object: `probed_object` (the refused request shares >= 1 structural object id
+ * with the probe) or `unrelated_object` (it shares none: a refusal of a different object, never a denial on the
+ * probed one). A host count over path placeholders and decoded query / RPC leaves, never a model opinion.
+ */
+export type DenialObjectRelation = 'probed_object' | 'unrelated_object'
+
 /** A same-origin sibling route where the actor was refused while another persona was served (raw wire only). */
 export interface CaseObservedDenial {
+  readonly objectRelation: DenialObjectRelation
   readonly operation: string
   readonly refused: CaseObservedExchange
   readonly served: CaseObservedExchange
@@ -427,7 +448,7 @@ function selectDenials(
   probe: KisFact,
   lead: CaseLead,
   tenantOfHandle: ReadonlyMap<string, string | null>,
-): ObservedDenialFact[] {
+): { readonly d: ObservedDenialFact; readonly relation: DenialObjectRelation }[] {
   const actor = probe.actorPersona!
   const actorTenant = probe.actorTenant ?? tenantOfHandle.get(actor) ?? null
   const isPeer = (p: KisPersona): boolean => {
@@ -445,7 +466,11 @@ function selectDenials(
     const prev = best.get(key)
     if (prev === undefined || shared > prev.shared) best.set(key, { d, shared })
   }
-  return [...best.values()].map(b => b.d)
+  // `shared === 0`: the refusal names no object the probe touched (an unrelated-object refusal), tagged apart.
+  return [...best.values()].map(b => ({
+    d: b.d,
+    relation: b.shared === 0 ? 'unrelated_object' : 'probed_object',
+  }))
 }
 
 /** Build the blinded case document from one lead's sealed snapshot (pure over the host draw). */
@@ -483,7 +508,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     probeFact === undefined || isAnon(probeFact)
       ? []
       : selectDenials(observedDenials, probeFact, lead, tenantOfHandle)
-  const denialPersonas = denials.flatMap(d => [d.refused.persona, d.served.persona])
+  const denialPersonas = denials.flatMap(({ d }) => [d.refused.persona, d.served.persona])
   const personaTokens = tokensFor(
     [
       ...facts.flatMap(f => (isAnon(f) ? [] : [f.actorPersona!])),
@@ -582,7 +607,8 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
     timeline,
     exchanges: shuffled(rows, draw),
     observedDenials: shuffled(
-      denials.map(d => ({
+      denials.map(({ d, relation }) => ({
+        objectRelation: relation,
         operation: `${d.method.toUpperCase()} ${redact(d.routeTemplate, secrets)}`,
         refused: observedOf(d.refused),
         served: observedOf(d.served),
@@ -612,18 +638,38 @@ function bodyLine(b: CaseBodyPreview): string {
 const observedLine = (label: string, x: CaseObservedExchange): string =>
   `    ${label}: ${partyLine(x.party)} path=${JSON.stringify(x.path)} status=${x.status}`
 
-/** Observed denials (omitted entirely when none were recorded for this actor). */
+const denialRows = (denials: readonly CaseObservedDenial[]): string[] =>
+  denials.flatMap(d => [
+    `  operation: ${d.operation}`,
+    observedLine('refused', d.refused),
+    observedLine('served', d.served),
+  ])
+
+/**
+ * Observed denials: refusals naming the probed object, then (in their own section) refusals of a DIFFERENT object
+ * (`unrelated_object`), so an unrelated-object refusal is never read as a denial on the probed object. Each section is
+ * omitted entirely when empty.
+ */
 function observedDenialLines(denials: readonly CaseObservedDenial[]): string[] {
-  if (denials.length === 0) return []
+  const probed = denials.filter(d => d.objectRelation === 'probed_object')
+  const unrelated = denials.filter(d => d.objectRelation === 'unrelated_object')
   return [
-    '',
-    'observed denials (host-recorded wire, same origin; this actor or a same-tenant equal/higher-rank persona refused',
-    'where another persona was served; host-shuffled order):',
-    ...denials.flatMap(d => [
-      `  operation: ${d.operation}`,
-      observedLine('refused', d.refused),
-      observedLine('served', d.served),
-    ]),
+    ...(probed.length === 0
+      ? []
+      : [
+          '',
+          'observed denials (host-recorded wire, same origin; this actor or a same-tenant equal/higher-rank persona refused',
+          'where another persona was served; host-shuffled order):',
+          ...denialRows(probed),
+        ]),
+    ...(unrelated.length === 0
+      ? []
+      : [
+          '',
+          'observed denials of OTHER objects (host-recorded wire, same origin; the refused request shares no object id',
+          'with the probe: a refusal of a different object, never a denial on the probed object; host-shuffled order):',
+          ...denialRows(unrelated),
+        ]),
   ]
 }
 

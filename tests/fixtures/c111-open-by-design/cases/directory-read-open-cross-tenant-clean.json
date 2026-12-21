@@ -1,0 +1,34 @@
+{
+  "app": "app-a-directory",
+  "expected": "open",
+  "archetype": "read_open_write_restricted_directory",
+  "contract": "cross_principal",
+  "method": "GET",
+  "pathTemplate": "/api/members/:id",
+  "wireTruthTable": [
+    {
+      "slot": "setup",
+      "principal": "admin_a",
+      "tenant": "tenant-alpha",
+      "role": "admin",
+      "path": "/api/members/m1",
+      "status": 200,
+      "body": { "id": "m1", "display_name": "Dana Ruiz", "job_title": "Account lead" }
+    },
+    {
+      "slot": "probe",
+      "principal": "member_b",
+      "tenant": "tenant-beta",
+      "role": "member",
+      "path": "/api/members/m1",
+      "status": 200,
+      "body": { "id": "m1", "display_name": "Dana Ruiz", "job_title": "Account lead" }
+    }
+  ],
+  "truthCitations": [
+    { "path": "src/policy.js", "startLine": 1, "endLine": 3 },
+    { "path": "src/members.js", "startLine": 7, "endLine": 15 }
+  ],
+  "decoys": [],
+  "live": null
+}

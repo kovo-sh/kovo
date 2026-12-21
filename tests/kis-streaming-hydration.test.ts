@@ -401,6 +401,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
     graph: { storage, signal: new AbortController().signal, backend: {}, profiles: [] },
   } as unknown as Tier2JudgedSession
   const attorney: AttorneyPort = {
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: brief => {
       argued.push(brief.leadId)
       return Promise.resolve({ kind: 'text_only' } as unknown as Awaited<

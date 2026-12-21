@@ -35,6 +35,7 @@ const valid = {
   platformGlobalAuthority: 'none',
   executedBranchData: 'tenant_private_or_state_change',
   executedBranchPolicy: 'restricted_or_bypassed',
+  restrictionBasis: 'same_entity_read_restricted',
   label: 'EXPLICIT_RESTRICTION_VIOLATED',
   citations: [CITE],
 }
@@ -70,6 +71,7 @@ test('submitVerdictTool: violationCase, steelmanDefense, then the structured fac
     'platformGlobalAuthority',
     'executedBranchData',
     'executedBranchPolicy',
+    'restrictionBasis',
     'label',
     'citations',
   ]

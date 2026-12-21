@@ -52,6 +52,7 @@ async function passWith(attorney: G4Attorney) {
 
 test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, never acquitted', async () => {
   const enoent: G4Attorney = () => ({
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
     argue: async () => {
       throw Object.assign(new Error('spawn attorney ENOENT'), { code: 'ENOENT' })
     },
@@ -62,7 +63,10 @@ test('a throwing (ENOENT) attorney settles every admitted lead as unanswered, ne
 })
 
 test('a failed invocation is unanswered; the truth stub splits judged / acquitted with no unanswered', async () => {
-  const failed: G4Attorney = () => ({ argue: async () => ({ kind: 'failed', detail: 'HTTP 502' }) })
+  const failed: G4Attorney = () => ({
+    spanClaims: { kind: 'unwired', reason: 'offline_replay' },
+    argue: async () => ({ kind: 'failed', detail: 'HTTP 502' }),
+  })
   const down = await passWith(failed)
   for (const c of down.cases) assert.equal(down.res.verdicts.get(c.id), 'unanswered', c.id)
   const truth = await passWith(truthStubAttorney)

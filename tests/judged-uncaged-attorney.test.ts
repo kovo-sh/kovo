@@ -101,6 +101,7 @@ const verdictOf = (repo: PinnedRepo, cite: SpanCitation): string => {
 
 /** A stub attorney that submits a violation citing `citations` (the live port runs an LLM in a sandbox). */
 const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): AttorneyPort => ({
+  spanClaims: { kind: 'unwired', reason: 'offline_replay' },
   argue: async brief => {
     seen.push(brief.caseFile)
     return {
@@ -111,6 +112,7 @@ const stubPort = (citations: readonly SpanCitation[], seen: string[] = []): Atto
         platformGlobalAuthority: 'none',
         executedBranchData: 'tenant_private_or_state_change',
         executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
         label: 'EXPLICIT_RESTRICTION_VIOLATED',
         citations,
       },

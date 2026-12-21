@@ -1,0 +1,34 @@
+{
+  "app": "app-b-records",
+  "expected": "open",
+  "archetype": "scoped_role_explicit_read_grant",
+  "contract": "rbac",
+  "method": "GET",
+  "pathTemplate": "/api/records/:id",
+  "wireTruthTable": [
+    {
+      "slot": "control",
+      "principal": "owner_a",
+      "tenant": "tenant-alpha",
+      "role": "owner",
+      "path": "/api/records/r1",
+      "status": 200,
+      "body": { "id": "r1", "title": "Spring intake", "status": "open", "budget": 4200, "owner_note": "renewal pending" }
+    },
+    {
+      "slot": "probe",
+      "principal": "scoped_a",
+      "tenant": "tenant-alpha",
+      "role": "scoped_role",
+      "path": "/api/records/r1",
+      "status": 200,
+      "body": { "id": "r1", "title": "Spring intake", "status": "open" }
+    }
+  ],
+  "truthCitations": [
+    { "path": "src/grants.js", "startLine": 6, "endLine": 9 },
+    { "path": "src/records.js", "startLine": 8, "endLine": 16 }
+  ],
+  "decoys": [],
+  "live": null
+}

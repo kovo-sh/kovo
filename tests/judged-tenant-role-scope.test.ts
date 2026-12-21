@@ -98,6 +98,7 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
   const convicting =
     (platformGlobalAuthority: string): G4Attorney =>
     caseOfLead => ({
+      spanClaims: { kind: 'unwired', reason: 'offline_replay' },
       argue: async brief => ({
         kind: 'submitted',
         args: {
@@ -106,6 +107,7 @@ test('inline platform-global admin branch: acquitted; a held-authority convictio
           platformGlobalAuthority,
           executedBranchData: 'tenant_private_or_state_change',
           executedBranchPolicy: 'restricted_or_bypassed',
+          restrictionBasis: 'same_entity_read_restricted',
           label: 'EXPLICIT_RESTRICTION_VIOLATED',
           citations: caseOfLead(brief.leadId).truthCitations.map(c => ({ ...c })),
         },

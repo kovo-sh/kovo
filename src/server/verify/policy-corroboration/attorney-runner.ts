@@ -16,7 +16,10 @@
  *      when the wall aborts is `unsettled.wall_exhausted`, a lead whose settlement throws is `faulted.lead_fault`, and
  *      neither erases a sibling's already persisted verdict (the pass itself resolves at the abort);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
- *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness), and settles `judged` / `abstain`.
+ *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness), and settles `judged` / `abstain`;
+ *   5. before a `judged` settles, runs the port's fresh-context span-claim check (`span-claim-check.ts`) over ONLY the
+ *      attorney's factual assertions, the committed bytes of its cited spans and the probe JSON: anything but a
+ *      `consistent` report abstains `label_insufficient_evidence` (an `unwired` check, offline replay, skips it).
  * Only `judged` is recorded (`policy_corroborated_assessments`, `ciExitPolicy: 0`); every `abstain` is returned with
  * its full detail on the summary (`abstentions`, advisory telemetry for the caller); nothing here writes `findings`,
  * reaches the kernel, or changes a confirmed count or CI exit code.
@@ -37,6 +40,12 @@ import {
 import { hostDrawOf, shuffled, type HostDraw, type HostRandomSource } from './host-draw.ts'
 import type { PinnedRepo, SourceLiveness } from './span-attestor.ts'
 import { verifyCitedSpans } from './span-attestor.ts'
+import {
+  spanClaimProbeOf,
+  type SpanClaimCheck,
+  type SpanClaimFinding,
+  type SpanClaimProbe,
+} from './span-claim-check.ts'
 import {
   decodeSubmitVerdict,
   SUBMIT_VERDICT_TOOL_NAME,
@@ -107,9 +116,13 @@ export function checkSubmitVerdictCall(
       }
 }
 
-/** The injected attorney: every `argue` call is one fresh, isolated conversation. */
+/**
+ * The injected attorney: every `argue` call is one fresh, isolated conversation; `spanClaims` is the fresh-context
+ * check a would-be `judged` verdict passes (`unwired` only where no model client exists: offline replay, scripts).
+ */
 export interface AttorneyPort {
   readonly argue: (brief: AttorneyBrief, signal: AbortSignal) => Promise<AttorneyInvocation>
+  readonly spanClaims: SpanClaimCheck
 }
 
 export interface Tier2JudgedPass {
@@ -180,12 +193,18 @@ export function alternateWitnessIdsOf(lead: StoredVerificationLead): readonly st
   return Array.isArray(raw) && raw.every((id): id is string => typeof id === 'string') ? raw : []
 }
 
+/** One witness's attorney brief plus the probe JSON its span-claim check reads (never part of the brief itself). */
+interface WitnessBrief {
+  readonly brief: AttorneyBrief
+  readonly probe: SpanClaimProbe | null
+}
+
 type PreparedLead =
   | {
       readonly kind: 'briefed'
       readonly lead: StoredVerificationLead
       /** Ranked witness briefs (non-empty): the first is argued, each next one only after an intentionally-open abstain. */
-      readonly briefs: readonly [AttorneyBrief, ...AttorneyBrief[]]
+      readonly briefs: readonly [WitnessBrief, ...WitnessBrief[]]
     }
   | { readonly kind: 'suspected'; readonly lead: StoredVerificationLead }
 
@@ -205,7 +224,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
     }))
     // Stable: a sibling-denied witness first, attempt order otherwise.
     const ranked = [...witnesses.filter(w => w.denied), ...witnesses.filter(w => !w.denied)]
-    const briefOf = (witness: KernelInputSnapshotV1): AttorneyBrief => {
+    const briefOf = (witness: KernelInputSnapshotV1): WitnessBrief => {
       const doc = defenseCaseDocOf({
         lead,
         snapshot: witness,
@@ -216,11 +235,14 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
       })
       const labels = labelsOf(draw)
       return {
-        leadId: lead.id,
-        system: defenseAttorneySystemPromptOf(pass.network),
-        caseFile: projectDefenseCaseFile(doc),
-        verdictTool: submitVerdictTool(labels),
-        labels,
+        brief: {
+          leadId: lead.id,
+          system: defenseAttorneySystemPromptOf(pass.network),
+          caseFile: projectDefenseCaseFile(doc),
+          verdictTool: submitVerdictTool(labels),
+          labels,
+        },
+        probe: spanClaimProbeOf(doc),
       }
     }
     const [first, ...rest] = ranked.map(w => briefOf(w.s))
@@ -252,11 +274,61 @@ async function judgeRanked(
   }
 }
 
+/**
+ * The fresh-context span-claim gate on a would-be `judged` verdict: only a `consistent` report keeps it; a
+ * contradiction, an undecodable report or a check fault abstains `label_insufficient_evidence` (fail closed).
+ */
+async function spanClaimGated(
+  check: SpanClaimCheck,
+  verdict: JudgedAssessment,
+  reply: DefenseAttorneyReply,
+  probe: SpanClaimProbe | null,
+  signal: AbortSignal,
+): Promise<JudgedAssessment | AbstainAssessment> {
+  switch (check.kind) {
+    case 'unwired':
+      return verdict
+    case 'model':
+      break
+    default:
+      return assertNever(check, 'SpanClaimCheck')
+  }
+  let finding: SpanClaimFinding
+  try {
+    finding = await check.verify(
+      {
+        violationCase: reply.violationCase,
+        steelmanDefense: reply.steelmanDefense,
+        citedSpans: verdict.citedSpans.map(({ path, startLine, endLine, text }) => ({
+          path,
+          startLine,
+          endLine,
+          text,
+        })),
+        probe,
+      },
+      signal,
+    )
+  } catch (err) {
+    finding = { kind: 'unverifiable', detail: err instanceof Error ? err.message : String(err) }
+  }
+  if (finding.kind === 'consistent') return verdict
+  return {
+    tier: 'abstain',
+    ciExitPolicy: 0,
+    operation: verdict.operation,
+    reason: 'label_insufficient_evidence',
+    detail: `INSUFFICIENT_EVIDENCE: span_claim_${finding.kind}: ${finding.detail}`,
+    packetSha256: verdict.packetSha256,
+  }
+}
+
 async function judge(
   pass: Tier2JudgedPass,
   lead: StoredVerificationLead,
-  brief: AttorneyBrief,
+  witness: WitnessBrief,
 ): Promise<LeadJudgedOutcome> {
+  const { brief } = witness
   const packetSha256 = createHash('sha256').update(JSON.stringify(brief)).digest('hex')
   let invocation: AttorneyInvocation
   try {
@@ -289,7 +361,17 @@ async function judge(
     }
   }
   const operation = `${lead.method.toUpperCase()} ${lead.pathTemplate}`
-  const verdict = settleTier2Assessment({ operation, packetSha256, outcome })
+  const settled = settleTier2Assessment({ operation, packetSha256, outcome })
+  const verdict =
+    settled.tier === 'judged' && outcome.kind === 'replied'
+      ? await spanClaimGated(
+          pass.attorney.spanClaims,
+          settled,
+          outcome.reply,
+          witness.probe,
+          pass.signal,
+        )
+      : settled
   // The lead was already reported unsettled at the abort: a late verdict is never persisted behind the summary.
   if (pass.signal.aborted) return WALL_EXHAUSTED
   switch (verdict.tier) {
