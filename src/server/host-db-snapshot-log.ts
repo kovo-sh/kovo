@@ -7,7 +7,8 @@
  * A capture that is not whole (`truncated` / `refused`) carries no rows at all, so no reader can credit a partial one.
  *
  * Integrity: `computeDbSnapshotDigest` is SHA-256 over a canonical encoding of the rows (object keys sorted, array
- * order kept); `signHostDbRowSnapshotFact` HMAC-SHA256-signs the whole fact (minus its signature) under the host key;
+ * order kept) and, when the host also read the row's grant frontier (`links`), of `{ rows, links }` together;
+ * `signHostDbRowSnapshotFact` HMAC-SHA256-signs the whole fact (minus its signature) under the host key;
  * `verifyHostDbRowSnapshotFact` checks it in constant time, and without a key (a replay outside host custody) still
  * requires a well-formed 256-bit signature. Pure and synchronous: no I/O, clock, randomness, or module-level state.
  */
@@ -28,12 +29,18 @@ export type DbRowValueClass =
 /**
  * Host custody of one row's owner, read through the catalog's foreign keys to the host's persona rows: `owned` (the FK
  * resolves to one host persona and its tenant), `owner_fk_foreign` (it resolves to a row the host does not custody),
- * `owner_fk_unproven` (the owner chain is ambiguous), `no_owner_fk` (the table has no owner FK: a shared / public row).
+ * `owner_fk_unproven` (the owner chain is ambiguous), `owner_identity_unresolved` (the FK resolves, but to an identity
+ * the host cannot pin to ONE persona and tenant: a multi-workspace or dual-tenant principal), `no_owner_fk` (the table
+ * has no owner FK: a shared / public row).
  */
 export type RowOwnerCustody =
   | { readonly kind: 'owned'; readonly principal: string; readonly tenant: string }
   | { readonly kind: 'owner_fk_foreign' }
-  | { readonly kind: 'owner_fk_unproven'; readonly reason: 'U4' | 'U5' | 'U6' }
+  | {
+      readonly kind: 'owner_fk_unproven'
+      readonly reason: 'U1' | 'U2' | 'U3' | 'U4' | 'U5' | 'U6' | 'U7'
+    }
+  | { readonly kind: 'owner_identity_unresolved' }
   | { readonly kind: 'no_owner_fk' }
 
 /** One cell: the catalog column, its catalog value class and its canonical spelling (or SQL `NULL`). */
@@ -52,11 +59,16 @@ export interface DbRowObservation {
   readonly cells: readonly DbCellObservation[]
 }
 
-/** A whole read (`complete`), or one that is not whole and carries no rows. */
+/**
+ * A whole read (`complete`), or one that is not whole and carries no rows. `links` (when the host read it): the judged
+ * row's grant frontier, i.e. the rows whose declared FKs point at it, its ancestor chain and the parties' identity
+ * rows. Absent on a read that never walked the frontier; when present the capture digest covers it.
+ */
 export type DbSnapshotCapture =
   | {
       readonly kind: 'complete'
       readonly rows: readonly DbRowObservation[]
+      readonly links?: readonly DbRowObservation[]
       readonly rowCount: number
       readonly digest: string
     }
@@ -66,10 +78,19 @@ export type DbSnapshotCapture =
     }
   | { readonly kind: 'refused'; readonly reason: string }
 
-/** One host-signed snapshot: its read span on the round's host counter, catalog scope and capture. */
+/** The bracket slot a snapshot was read for: a write bracket's four reads, or a read bracket's two. */
+export type DbSnapshotPhase = 's0' | 's1' | 's2' | 's3' | 'sPre' | 'sPost'
+
+/**
+ * One host-signed snapshot: its read span on the round's host counter, catalog scope and capture. `phase` (when the
+ * host stamped it) binds the snapshot to one bracket slot (`snapshotId` is then `<epochId>:<phase>`); `ownershipDigest`
+ * is the host's digest of the live owner / membership plane the read resolved custody against. Both are HMAC-signed.
+ */
 export interface HostDbRowSnapshotFact {
   readonly snapshotId: string
   readonly epochId: string
+  readonly phase?: DbSnapshotPhase
+  readonly ownershipDigest?: string
   readonly span: { readonly startOrder: number; readonly endOrder: number }
   readonly catalogDigest: string
   readonly tables: readonly string[]
@@ -86,17 +107,29 @@ function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`
 }
 
-/** SHA-256 (hex) of the canonical encoding of `rows`, in the order the host read them. */
-export function computeDbSnapshotDigest(rows: readonly DbRowObservation[]): string {
-  return createHash('sha256').update(canonicalJson(rows), 'utf8').digest('hex')
+/**
+ * SHA-256 (hex) of the canonical encoding of `rows`, in the order the host read them; with a grant frontier, of
+ * `{ rows, links }` (a frontier-free read keeps the rows-only digest every recorded capture carries).
+ */
+export function computeDbSnapshotDigest(
+  rows: readonly DbRowObservation[],
+  links?: readonly DbRowObservation[],
+): string {
+  const covered = links === undefined ? canonicalJson(rows) : canonicalJson({ rows, links })
+  return createHash('sha256').update(covered, 'utf8').digest('hex')
 }
 
 type UnsignedFact = Omit<HostDbRowSnapshotFact, 'hostSignature'>
 
-/** Exactly the signed members (a caller's extra members never ride into the HMAC). */
+/**
+ * Exactly the signed members (a caller's extra members never ride into the HMAC). `phase` / `ownershipDigest` ride it
+ * whenever defined; an undefined member drops out of the canonical encoding, so a fact without them signs as before.
+ */
 const unsignedOf = (fact: UnsignedFact): UnsignedFact => ({
   snapshotId: fact.snapshotId,
   epochId: fact.epochId,
+  ...(fact.phase === undefined ? {} : { phase: fact.phase }),
+  ...(fact.ownershipDigest === undefined ? {} : { ownershipDigest: fact.ownershipDigest }),
   span: fact.span,
   catalogDigest: fact.catalogDigest,
   tables: fact.tables,

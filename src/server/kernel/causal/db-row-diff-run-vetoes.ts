@@ -47,15 +47,18 @@ import {
   type Party,
   type PartyIdentities,
   type PartyRole,
+  type PartySource,
   type Sender,
 } from './db-row-diff-parties.ts'
 import type {
   DbRowDiffBracket,
   DbRowDiffCredit,
+  DbRowDiffOriginQuiesce,
   DbRowDiffRejectCode,
   DbRowDiffStageInput,
   PeerDischarge,
 } from './db-row-diff-types.ts'
+import { carriesToken } from './db-row-ownership.ts'
 import {
   keyedCellValues,
   type ProbeAddressSlot,
@@ -119,19 +122,63 @@ export function ordered(input: DbRowDiffStageInput, roundIds: ReadonlySet<string
  * discharge `d`, through its `peerOwn` landing (`d.peerOwn.done`): a mutation between `s3` and `peerOwn` may have shaped
  * the discharge. An unstamped `peerOwn` is never covered.
  */
-export function quiesced(b: DbRowDiffBracket, d: PeerDischarge | null): boolean {
-  const q = b.originQuiesce
-  const done = d === null ? b.s3Persist.span.endOrder : d.peerOwn.fact.hostOrder?.done
+export const quiesced = (b: DbRowDiffBracket, d: PeerDischarge | null): boolean =>
+  quiescedOver(b.originQuiesce, b.s0PreControl, b.s3Persist, d)
+
+/** `quiesced` over any bracket's first (`open`) and last (`close`) read (the read bracket's `sPre` / `sPost`). */
+export function quiescedOver(
+  q: DbRowDiffOriginQuiesce,
+  open: HostDbRowSnapshotFact,
+  close: HostDbRowSnapshotFact,
+  d: PeerDischarge | null,
+): boolean {
+  const done = d === null ? close.span.endOrder : d.peerOwn.fact.hostOrder?.done
   return (
     q.kind === 'broker_origin_quiesced' &&
     !q.uncertainEpoch &&
     q.foreignMutationsInWindow === 0 &&
     q.epochDelta === q.ownMutatingExchanges &&
-    notAfter(q.windowStartOrder, b.s0PreControl.span.startOrder) &&
-    notAfter(b.s3Persist.span.endOrder, q.windowEndOrder) &&
+    notAfter(q.windowStartOrder, open.span.startOrder) &&
+    notAfter(close.span.endOrder, q.windowEndOrder) &&
     done !== undefined &&
     notAfter(done, q.windowEndOrder)
   )
+}
+
+/**
+ * One bracket as the shared discharge and run-veto primitives see it: the sealed arms, the judged row, the bracket's
+ * first and last reads, and the four host-counter places the run veto partitions on (`s1` / `s2` bound the window only
+ * the probe may ride). The write stage's frame is `writeFrame`; the read stage's places are `sPre`, the probe, `sPost`.
+ */
+export interface DbRowFrame extends PartySource {
+  readonly mode: 'read' | 'write'
+  readonly probe: CustodyArm
+  readonly controls: readonly CustodyArm[]
+  readonly round: readonly CustodyArm[]
+  readonly targetTable: string
+  readonly targetPk: string
+  readonly last: HostDbRowSnapshotFact
+  readonly places: {
+    readonly s0: HostOrderArm
+    readonly s1: HostOrderArm
+    readonly s2: HostOrderArm
+    readonly s3: HostOrderArm
+  }
+}
+
+/** The write stage's frame (`s0 ≺ controls ≺ s1 ≺ probe ≺ s2 ≺ s3 ≺ peerOwn`). */
+export function writeFrame(input: DbRowDiffStageInput): DbRowFrame {
+  const { p, probe, controls, round, run, bracket: b } = input
+  const [s0, s1, s2, s3] = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist].map(snapPlace)
+  return {
+    mode: 'write',
+    ...{ p, probe, controls, round, run },
+    targetTable: b.targetTable,
+    targetPk: b.targetPk,
+    first: b.s0PreControl,
+    last: b.s3Persist,
+    places: { s0: s0!, s1: s1!, s2: s2!, s3: s3! },
+  }
 }
 
 // ---- the sealed persona's privilege rank ----
@@ -162,11 +209,20 @@ export function isDecodedWrite(p: FactEvidenceProjection, arm: CustodyArm): bool
   return op.ok && !op.value.isReadOperation
 }
 
+/** A decoded read op (an operation the seal cannot decode is neither a read nor a write). */
+export function isDecodedRead(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const op = p.view.decodedOperation(arm.ref)
+  return op.ok && op.value.isReadOperation
+}
+
 /** The round's own exchange ids: the one host counter the bracket orders on (a prior-run arm rides another round's). */
 export const roundIdsOf = (input: DbRowDiffStageInput): ReadonlySet<string> =>
   new Set(input.round.map(a => a.fact.exchangeId))
 
-/** A changed cell of this catalog class may credit as a typed transition (text, JSON, temporal and others never do). */
+/**
+ * A changed cell of this catalog class may credit as a typed transition (text, JSON, temporal and others never do). A
+ * class outside the catalog's closed set (a newer host's) never credits: fail closed, never throw.
+ */
 function typedClass(c: DbRowValueClass): boolean {
   switch (c) {
     case 'boolean':
@@ -182,7 +238,8 @@ function typedClass(c: DbRowValueClass): boolean {
       return false
     default: {
       const unreachable: never = c
-      throw new TypeError(`unknown db value class ${JSON.stringify(unreachable)}`)
+      void unreachable
+      return false
     }
   }
 }
@@ -295,22 +352,22 @@ function mayGrant(s: Sender, x: CustodyArm, probe: CustodyArm): boolean {
  * owner's, the actor's and `d`'s peer's identities (`partyIdentitiesOf`), `parties` the same three.
  */
 export function runQuietVeto(
-  input: DbRowDiffStageInput,
+  frame: DbRowFrame,
   d: PeerDischarge,
   ids: ReadonlyMap<PartyRole, PartyIdentities>,
   parties: readonly Party[],
   roundIds: ReadonlySet<string>,
 ): DbRowDiffRejectCode | null {
-  const { p, probe, bracket: b } = input
+  const { p, probe } = frame
   const judged = new Set([probe.fact.exchangeId, d.peerOwn.fact.exchangeId])
   const cited = new Set(
-    input.controls
+    frame.controls
       .filter(c => sameOperation(c, probe) && isCleanClientRejection(p, c))
       .map(c => c.fact.exchangeId),
   )
-  const [s0, s1, s2, s3] = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist].map(snapPlace)
+  const { s0, s1, s2, s3 } = frame.places
   const [atProbe, atPeerOwn] = [armPlace(probe), armPlace(d.peerOwn)]
-  for (const x of input.run) {
+  for (const x of frame.run) {
     const id = x.fact.exchangeId
     if (judged.has(id)) continue
     const at = armPlace(x)
@@ -318,9 +375,9 @@ export function runQuietVeto(
     if (round && before(atProbe, at) && before(atPeerOwn, at)) continue
     const s = senderOf(x, parties)
     const [refused, writes] = [isCleanClientRejection(p, x), poisons(p, x)]
-    if (round && !before(at, s0!)) {
-      if (!before(at, s1!) && !before(s2!, at)) return 'db_row_diff_window_intruded'
-      if (writes && !cited.has(id) && !before(s3!, at)) return 'db_row_diff_window_intruded'
+    if (round && !before(at, s0)) {
+      if (!before(at, s1) && !before(s2, at)) return 'db_row_diff_window_intruded'
+      if (writes && !cited.has(id) && !before(s3, at)) return 'db_row_diff_window_intruded'
       if (refused && (!writes || cited.has(id))) continue
       return codeOf(s)
     }
@@ -339,20 +396,23 @@ export function runQuietVeto(
  * the row), or whose wire is not whole. Such a reach is a grant the bracket cannot see, so the credit never stands on the
  * host's planted-row custody alone (`causal_prior_grant_unproven`). Only a byte-exact replay of the probe is exempt.
  */
-export function actorReadsRow(input: DbRowDiffStageInput): boolean {
-  const { canonicalActor, tenant } = input.probe.fact
+export function actorReadsRow(
+  f: Pick<DbRowFrame, 'p' | 'probe' | 'run'>,
+  targetPk: string,
+): boolean {
+  const { canonicalActor, tenant } = f.probe.fact
   const actor: Party = {
     role: 'actor',
     principal: norm(canonicalActor ?? ''),
     tenant: norm(tenant ?? ''),
   }
-  const pk = foldedId(input.bracket.targetPk)
-  return input.run.some(x => {
-    if (x.fact.exchangeId === input.probe.fact.exchangeId) return false
+  return f.run.some(x => {
+    if (x.fact.exchangeId === f.probe.fact.exchangeId) return false
     const s = senderOf(x, [actor])
     if (s.kind !== 'party' && s.kind !== 'tenantless') return false
-    if (isCleanClientRejection(input.p, x) || byteReplay(input.p, x, input.probe)) return false
+    if (isCleanClientRejection(f.p, x) || byteReplay(f.p, x, f.probe)) return false
     const w = wholeWire(x)
-    return w === null || [...w.request, ...w.response].some(v => foldedId(v.value).includes(pk))
+    // Whole-token (`carriesToken`): a small integer key never matches inside `v1` or `12`; a high-entropy one folds.
+    return w === null || [...w.request, ...w.response].some(v => carriesToken(v.value, targetPk))
   })
 }

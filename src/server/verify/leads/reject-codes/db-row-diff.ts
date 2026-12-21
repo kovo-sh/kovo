@@ -36,6 +36,18 @@ const KERNEL = {
   db_row_diff_unattributed_change: 'flash_suppliable',
   db_row_diff_calibration_unsound: 'flash_suppliable',
   db_row_diff_actor_principal_value: 'flash_suppliable',
+  // DJ-DB-OWNERSHIP-PLANE S1 (`db-row-ownership.ts`, `db-row-read-stage.ts`): a phase-unbound read is an integrity
+  // fault of the host's bracket; every other reject names evidence a fresh bracket (a fresh canary) re-witnesses.
+  db_row_diff_snapshot_phase_mismatch: 'integrity',
+  db_row_diff_canary_unlocated: 'flash_suppliable',
+  db_row_diff_ownership_digest_mismatch: 'flash_suppliable',
+  db_row_diff_party_identity_unresolved: 'flash_suppliable',
+  db_row_diff_grant_frontier_moved: 'flash_suppliable',
+  db_row_diff_read_not_revealed: 'flash_suppliable',
+  db_row_diff_probe_echoes_canary: 'flash_suppliable',
+  db_row_diff_anon_not_denied: 'flash_suppliable',
+  db_row_diff_public_or_shared: 'flash_suppliable',
+  db_row_diff_small_int_slot_unbound: 'flash_suppliable',
 } as const satisfies Record<DbRowDiffRejectCode, NonRefutedRejectClass>
 
 /**

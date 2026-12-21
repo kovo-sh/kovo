@@ -32,13 +32,7 @@
  * credits are retired; a bracket carrying a calibration fails closed. The sealer lets a credit stand only under the
  * host's fresh-tenant attestation or its planted-row custody of the row (`actorReadsRow` vetoes).
  */
-import {
-  computeDbSnapshotDigest,
-  verifyHostDbRowSnapshotFact,
-  type DbCellObservation,
-  type DbRowObservation,
-  type HostDbRowSnapshotFact,
-} from '../../host-db-snapshot-log.ts'
+import type { DbCellObservation } from '../../host-db-snapshot-log.ts'
 import { candidateDischarges, isServed } from './db-row-diff-controls.ts'
 import {
   contentLeaves,
@@ -53,6 +47,14 @@ import {
 } from './db-row-diff-parties.ts'
 import { dbRowDiffEvaluation } from './db-row-diff-evaluation.ts'
 import {
+  actorLinked,
+  rowKey,
+  verifyDbRowOwnership,
+  victimOwner,
+  type IndexedRow,
+  type IndexedSnapshot,
+} from './db-row-ownership.ts'
+import {
   keyNamesRow,
   probeAddressSlot,
   type ProbeAddressSlot,
@@ -66,6 +68,7 @@ import {
   roundIdsOf,
   runQuietVeto,
   typedCredit,
+  writeFrame,
   type ProbeRequestValues,
 } from './db-row-diff-run-vetoes.ts'
 import type {
@@ -79,61 +82,10 @@ import type {
 type Code = DbRowDiffRejectCode
 type Cell = DbCellObservation['value']
 
-interface IndexedRow {
-  readonly row: DbRowObservation
-  readonly cells: ReadonlyMap<string, DbCellObservation>
-}
-interface IndexedSnapshot {
-  readonly fact: HostDbRowSnapshotFact
-  readonly rows: ReadonlyMap<string, IndexedRow>
-}
-
 const reject = (reasonCode: Code): DbRowDiffStageOutcome =>
   Object.freeze({ confirmed: false, reasonCode })
-const rowKey = (table: string, pk: string): string => JSON.stringify([table, pk])
 const sameCell = (a: Cell, b: Cell): boolean =>
   a.kind === b.kind && (a.kind === 'null' || (b.kind === 'text' && a.spelling === b.spelling))
-
-// ---- snapshot integrity ----
-
-/** One signed, complete, digest-bound snapshot indexed by row key and column (`Code`: the first integrity miss). */
-function indexSnapshot(
-  s: HostDbRowSnapshotFact,
-  signingKey: string | null,
-): IndexedSnapshot | Code {
-  const capture = s.capture
-  if (capture.kind !== 'complete') return 'db_row_diff_snapshot_truncated'
-  if (!verifyHostDbRowSnapshotFact(s, signingKey)) return 'db_row_diff_snapshot_unsigned'
-  if (
-    capture.rowCount !== capture.rows.length ||
-    capture.digest !== computeDbSnapshotDigest(capture.rows)
-  )
-    return 'db_row_diff_snapshot_digest_mismatch'
-  const rows = new Map<string, IndexedRow>()
-  for (const row of capture.rows) {
-    if (!s.tables.includes(row.table)) return 'db_row_diff_scope_mismatch'
-    const key = rowKey(row.table, row.pk)
-    if (rows.has(key) || (row.presence === 'absent' && row.cells.length !== 0))
-      return 'db_row_diff_snapshot_ambiguous'
-    const cells = new Map<string, DbCellObservation>()
-    for (const cell of row.cells) {
-      if (cells.has(cell.column)) return 'db_row_diff_snapshot_ambiguous'
-      cells.set(cell.column, cell)
-    }
-    rows.set(key, { row, cells })
-  }
-  return { fact: s, rows }
-}
-
-/** Two reads hold the identical row-key set (a row read in one and not the other is not one bracket's read). */
-const sameRowKeys = (a: IndexedSnapshot, b: IndexedSnapshot): boolean =>
-  a.rows.size === b.rows.size && [...a.rows.keys()].every(k => b.rows.has(k))
-
-const sameScope = (a: HostDbRowSnapshotFact, b: HostDbRowSnapshotFact): boolean =>
-  a.epochId === b.epochId &&
-  a.catalogDigest === b.catalogDigest &&
-  a.tables.length === b.tables.length &&
-  a.tables.every((t, i) => b.tables[i] === t)
 
 /**
  * The non-temporal columns whose value differs between two present reads of one row (`'scope'`: the reads disagree on
@@ -200,58 +152,25 @@ interface Bracketed {
   readonly s3: IndexedSnapshot
 }
 
+/** The four bracket reads through the shared ownership core (integrity, phase, live ownership, frontier). */
 function integrity(b: DbRowDiffBracket, signingKey: string | null): Bracketed | Code {
-  const facts = [b.s0PreControl, b.s1PreProbe, b.s2PostProbe, b.s3Persist] as const
-  const indexed: IndexedSnapshot[] = []
-  for (const f of facts) {
-    const s = indexSnapshot(f, signingKey)
-    if (typeof s === 'string') return s
-    indexed.push(s)
-  }
-  if (!facts.every(f => sameScope(f, b.s0PreControl))) return 'db_row_diff_scope_mismatch'
-  if (new Set(facts.map(f => f.snapshotId)).size !== facts.length) return 'db_row_diff_arm_reused'
-  const [s0, s1, s2, s3] = indexed as [
+  const v = verifyDbRowOwnership({
+    slots: [
+      { fact: b.s0PreControl, phase: 's0' },
+      { fact: b.s1PreProbe, phase: 's1' },
+      { fact: b.s2PostProbe, phase: 's2' },
+      { fact: b.s3Persist, phase: 's3' },
+    ],
+    signingKey,
+  })
+  if (v.kind === 'rejected') return v.reasonCode
+  const [s0, s1, s2, s3] = v.reads as [
     IndexedSnapshot,
     IndexedSnapshot,
     IndexedSnapshot,
     IndexedSnapshot,
   ]
-  if (![s1, s2, s3].every(s => sameRowKeys(s0, s))) return 'db_row_diff_scope_mismatch'
   return { s0, s1, s2, s3 }
-}
-
-/** The row's owner custody, identical in `s0` and `s1` (`Code`: unattested, or the actor's own tenant). */
-function victimOwner(r0: DbRowObservation, r1: DbRowObservation, actor: Owner): Owner | Code {
-  const [a, b] = [r0.owner, r1.owner]
-  if (a.kind !== 'owned' || b.kind !== 'owned') return 'db_row_diff_row_owner_unattested'
-  const owner = { principal: norm(a.principal), tenant: norm(a.tenant) }
-  if (owner.principal !== norm(b.principal) || owner.tenant !== norm(b.tenant))
-    return 'db_row_diff_row_owner_unattested'
-  if (owner.principal === actor.principal || owner.tenant === actor.tenant)
-    return 'db_row_diff_row_owned_by_actor'
-  return owner
-}
-
-/**
- * B1 / S9: the judged row already links the actor before the probe: some `r0` / `r1` text cell of any value class
- * identifies the actor (`identifies`: its high-entropy id under the fold, its handle, a low-entropy key of a row it holds
- * in `s0`, or its mailbox: a prior membership or assignment the probe never made, a JSON / array / CSV list member);
- * S8: so does any other `s0` row carrying both the judged row's key and an actor identity (a planted join / share row).
- */
-function actorLinked(
-  s0: IndexedSnapshot,
-  pre: readonly IndexedRow[],
-  actorIds: PartyIdentities,
-  targetPk: string,
-): boolean {
-  const target = foldedId(targetPk)
-  const text = (r: IndexedRow): readonly string[] =>
-    r.row.cells.flatMap(({ value: v }) => (v.kind === 'text' ? [v.spelling] : []))
-  const links = (r: IndexedRow): boolean => text(r).some(v => identifies(actorIds, v))
-  if (pre.some(links)) return true
-  return [...s0.rows.values()].some(
-    r => !pre.includes(r) && text(r).some(v => foldedId(v).includes(target)) && links(r),
-  )
 }
 
 /** Any other row the owner (principal or tenant) holds moved non-temporally between `s0` and `s1` (appears: unread). */
@@ -345,25 +264,28 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   if (r0.row.presence !== 'present' || r1.row.presence !== 'present')
     return reject('db_row_diff_target_not_preexisting')
   if (input.victimTenancy !== 'cross_tenant') return reject('db_row_diff_row_owned_by_actor')
-  const owner = victimOwner(r0.row, r1.row, actor)
+  const owner = victimOwner([r0.row, r1.row], actor)
   if (typeof owner === 'string') return reject(owner)
+  const frame = writeFrame(input)
   // The actor's identity never depends on a discharge: no peer exchange is the actor's (`thirdTenant`).
   const pair: readonly Party[] = [
     { role: 'owner', ...owner },
     { role: 'actor', ...actor },
   ]
-  const actorIds = partyIdentitiesOf(input, pair[1]!, pair, new Set([probe.fact.exchangeId]))
-  if (actorLinked(br.s0, [r0, r1], actorIds, b.targetPk))
+  const probed = new Set([probe.fact.exchangeId])
+  const actorIds = partyIdentitiesOf(frame, pair[1]!, pair, probed)
+  const ownerIds = partyIdentitiesOf(frame, pair[0]!, pair, probed)
+  if (actorLinked(br.s0, [r0, r1], { actor, owner, actorIds, ownerIds }, b.targetPk))
     return reject('db_row_diff_row_owner_unattested')
   if (targetAmbiguous(br.s0, b, values, slot, owner)) return reject('db_row_diff_target_ambiguous')
   // S9: judged before any discharge or credit (a `peerOwn` replaying a self-naming body never speaks first).
   if (!contrastNeutral(input, br.s0, r1, r2, { owner, actor }, actorIds))
     return reject('db_row_diff_actor_principal_value')
-  const candidates = candidateDischarges(input, owner, actor, slot)
+  const candidates = candidateDischarges(frame, owner, actor, slot)
   if (candidates.length === 0) return reject('db_row_diff_control_not_denied')
   const vetoes = candidates.map(
     c =>
-      runQuietVeto(input, c.d, c.ids, c.parties, roundIds) ??
+      runQuietVeto(frame, c.d, c.ids, c.parties, roundIds) ??
       (quiesced(b, c.d) ? null : 'db_row_diff_origin_not_quiesced'),
   )
   if (!vetoes.includes(null)) return reject(vetoes.find(v => v !== null)!)

@@ -17,7 +17,7 @@
  * attested tenant, or one matching two parties, is `tenantless` (it may be any party's co-tenant).
  */
 import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
-import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
@@ -29,7 +29,6 @@ import {
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
 import { bodyText, isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
-import type { DbRowDiffStageInput } from './db-row-diff-types.ts'
 import { exchangeValuePlanes, type WirePlaneValue } from './wire-value-planes.ts'
 
 export const norm = (s: string): string => s.trim().toLowerCase()
@@ -224,12 +223,12 @@ export function identifies(who: PartyIdentities, value: string): boolean {
  * discharging `peerOwn`): never an issuer of identity, nor is a byte-exact replay of one.
  */
 export function partyIdentitiesOf(
-  input: DbRowDiffStageInput,
+  input: PartySource,
   party: Party,
   parties: readonly Party[],
   judged: ReadonlySet<string>,
 ): PartyIdentities {
-  const s0 = input.bracket.s0PreControl.capture
+  const s0 = input.first.capture
   const rows = s0.kind === 'complete' ? s0.rows : []
   const own = rows.filter(r => holds(r, party))
   const others = parties.filter(o => o.role !== party.role)
@@ -271,6 +270,16 @@ export function partyIdentitiesOf(
     // A lossy wire may have shown the party any mailbox: no mailbox is exempt then (fail closed).
     ownMailboxes: mailboxes === null ? new Set<string>() : attested,
   }
+}
+
+/**
+ * Where a bracket's party identities are read from: the sealed projection, the whole sealed run and the bracket's first
+ * host read (a write bracket's `s0PreControl`, a read bracket's `sPre`).
+ */
+export interface PartySource {
+  readonly p: FactEvidenceProjection
+  readonly run: readonly CustodyArm[]
+  readonly first: HostDbRowSnapshotFact
 }
 
 /** The union of every party's identities but the sender's own (a non-party sender: every party's). */
