@@ -1,0 +1,162 @@
+{
+  "id": "r305-djdbop-g1-owner-create-then-share-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-g1-owner-create-exemption-trap",
+  "description": "DJ-DB-OWNERSHIP-PLANE G1 rejecting twin: the owner creates a fresh note over HTTP carrying the host's 32-hex canary and then, still before the bracket's first read, shares that note (a second served owner write that carries no canary). The fresh-create exemption covers only the round's ONE canary-carrying owner create; the share is a served owner write that may have granted the member the row, so the member's served read never confirms (db_row_diff_victim_wire_write).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An owner create followed by a share is no unentitled cross-tenant read",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner's own share may entitle the actor to the row."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43\"}",
+      "requestJson": {
+        "title": "roadmap",
+        "secret": "e83b1f6a20d94c7e5b1a3f08c26d9e47"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43/share",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43\",\"title\":\"roadmap\",\"secret\":\"e83b1f6a20d94c7e5b1a3f08c26d9e47\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/8a1f6d2c-3e7b-4c95-a0d4-7f2e9b1c5a68",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"8a1f6d2c-3e7b-4c95-a0d4-7f2e9b1c5a68\",\"title\":\"peer notes\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the owner's freshly created note canary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/4c9e2a71-6b3d-4f8a-9e15-2d7c0b6a8f43"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the owner shared the created note before the bracket (a second owner write)\" }"
+  },
+  "source": "independent_review"
+}

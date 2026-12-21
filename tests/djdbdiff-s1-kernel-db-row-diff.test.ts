@@ -761,15 +761,19 @@ describe('DJ-DBDIFF S1 fix-forward: control and probe bind to the judged row', (
     assert.equal(miss(r).reason, 'db_row_diff_target_unobserved')
   })
 
-  test('clean twin: a low-entropy serial key never addresses the row, even in the request target', () => {
+  test('clean twin: a low-entropy serial key never credits a write without a mutation canary (G1)', () => {
     const own = wire(ACTOR, 'PATCH', '/api/records/8?page=5', 200, { assignee_id: ASSIGNEE_1 })
-    for (const probe of [
-      wire(ACTOR, 'PATCH', '/api/records/5', 200, { assignee_id: ASSIGNEE_1 }),
-      own,
-    ]) {
+    for (const [probe, reason] of [
+      [
+        wire(ACTOR, 'PATCH', '/api/records/5', 200, { assignee_id: ASSIGNEE_1 }),
+        'db_row_diff_unattributed_change',
+      ],
+      // The actor's own row 8 with `5` on a query slot: no peer run swaps that slot alone.
+      [own, 'db_row_diff_control_not_denied'],
+    ] as const) {
       const r = settle({ pk: '5', probe, ...relinked })
       assert.equal(r.confirmed, false)
-      assert.equal(miss(r).reason, 'db_row_diff_target_unobserved')
+      assert.equal(miss(r).reason, reason)
     }
   })
 

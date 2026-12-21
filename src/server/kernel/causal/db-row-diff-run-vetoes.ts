@@ -14,7 +14,10 @@
  *  - (b) strictly before `s0` or on a prior run's counter (stamps never compared across rounds): a clean refusal or a
  *    byte-exact replay of the probe or `peerOwn` passes; a served write that may grant (by a party, a `tenantless`
  *    sender, or a stranger not ranked below / equal to the actor) vetoes; so does any exchange whose wire mentions
- *    another party's id, handle or mailbox (`crossMentions`: a share link, an invite).
+ *    another party's id, handle or mailbox (`crossMentions`: a share link, an invite). G1: the owner's ONE fresh create
+ *    of the judged row (`ownerCreates`) is no grant: a served owner write strictly before `s0` whose whole request
+ *    carries a >= 127-bit host canary (the round's: the read canary or a target-row canary; a prior round's: any) and
+ *    never the row's key, the round's only such owner write, still judged by `crossMentions` (it names no other party).
  * `actorReadsRow` scans the whole run for the actor already reaching the row (the sealer's prior-grant premise).
  */
 import type {
@@ -58,7 +61,7 @@ import type {
   DbRowDiffStageInput,
   PeerDischarge,
 } from './db-row-diff-types.ts'
-import { carriesToken } from './db-row-ownership.ts'
+import { canaryTokensOf, carriesToken, uniformCanaryBits } from './db-row-ownership.ts'
 import {
   keyedCellValues,
   type ProbeAddressSlot,
@@ -348,8 +351,58 @@ function mayGrant(s: Sender, x: CustodyArm, probe: CustodyArm): boolean {
 }
 
 /**
+ * The judged row's host canaries an owner's fresh create of it carries: `targetCanaries` are the >= 127-bit draws the
+ * bracket's first read holds in the row's own cells (a read bracket adds its located canary); `targetPk` its key.
+ */
+export interface OwnerCreateExemption {
+  readonly targetCanaries: readonly string[]
+  readonly targetPk: string
+}
+
+/**
+ * The owner's fresh creates of the judged row (module doc, G1): a served owner write strictly before `s0` (or on a
+ * prior round's counter) whose whole request carries a host canary (the round's own exchange: one of
+ * `e.targetCanaries` verbatim; a prior round's: any >= 127-bit draw) and never names `e.targetPk` (a high-entropy key
+ * in any spelling, a small integer key as a whole path / query / body token). The round contributes at most ONE: two
+ * such writes (a create and a share) exempt neither. The caller still judges each by `crossMentions`.
+ */
+function ownerCreates(
+  frame: DbRowFrame,
+  parties: readonly Party[],
+  roundIds: ReadonlySet<string>,
+  judged: ReadonlySet<string>,
+  e: OwnerCreateExemption,
+): ReadonlySet<string> {
+  const { p } = frame
+  const canaries = e.targetCanaries.filter(c => uniformCanaryBits(c) !== null)
+  const high = isValidBaselineObjectId(e.targetPk)
+  const [round, prior]: [string[], string[]] = [[], []]
+  for (const x of frame.run) {
+    const id = x.fact.exchangeId
+    if (judged.has(id) || !poisons(p, x) || isCleanClientRejection(p, x)) continue
+    const s = senderOf(x, parties)
+    if (s.kind !== 'party' || s.party.role !== 'owner') continue
+    const inRound = roundIds.has(id)
+    if (inRound && !before(armPlace(x), frame.places.s0)) continue
+    const w = wholeWire(x)
+    if (w === null) continue
+    const sent = w.request.map(v => v.value)
+    const minted = inRound
+      ? canaries.some(c => sent.some(v => v.includes(c)))
+      : sent.some(v => canaryTokensOf(v).length !== 0)
+    const addressed = w.request.filter(
+      v => high || (v.plane !== 'request_header' && v.plane !== 'cookie'),
+    )
+    if (!minted || addressed.some(v => carriesToken(v.value, e.targetPk))) continue
+    ;(inRound ? round : prior).push(id)
+  }
+  return new Set([...prior, ...(round.length === 1 ? round : [])])
+}
+
+/**
  * The run is quiet around discharge `d` (module doc): `null`, or the first vetoing exchange's reject. `ids` indexes the
- * owner's, the actor's and `d`'s peer's identities (`partyIdentitiesOf`), `parties` the same three.
+ * owner's, the actor's and `d`'s peer's identities (`partyIdentitiesOf`), `parties` the same three; `exemption` names
+ * the judged row's canaries and key for the owner's fresh create (`ownerCreates`).
  */
 export function runQuietVeto(
   frame: DbRowFrame,
@@ -357,9 +410,11 @@ export function runQuietVeto(
   ids: ReadonlyMap<PartyRole, PartyIdentities>,
   parties: readonly Party[],
   roundIds: ReadonlySet<string>,
+  exemption: OwnerCreateExemption,
 ): DbRowDiffRejectCode | null {
   const { p, probe } = frame
   const judged = new Set([probe.fact.exchangeId, d.peerOwn.fact.exchangeId])
+  const creates = ownerCreates(frame, parties, roundIds, judged, exemption)
   const cited = new Set(
     frame.controls
       .filter(c => sameOperation(c, probe) && isCleanClientRejection(p, c))
@@ -382,7 +437,7 @@ export function runQuietVeto(
       return codeOf(s)
     }
     if (refused || byteReplay(p, x, probe) || byteReplay(p, x, d.peerOwn)) continue
-    if (writes && mayGrant(s, x, probe)) return codeOf(s)
+    if (writes && mayGrant(s, x, probe) && !creates.has(id)) return codeOf(s)
     const own = s.kind === 'party' ? (ids.get(s.party.role) ?? null) : null
     if (crossMentions(x, othersOf(ids, s), own)) return codeOf(s)
   }

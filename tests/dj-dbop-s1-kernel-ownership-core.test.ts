@@ -320,7 +320,8 @@ describe('CE-12: the canary duplicated into a second cell', () => {
       reasonOf(settle({ target: { sPre: twice, sPost: twice } })),
       'db_row_diff_canary_unlocated',
     )
-    const weak = 'a3f19c0e7b5d42e8916c3d0a5f7b2e4c'
+    // G1: 31 hex chars are 123 honest bits, below the 127-bit bar a 16-byte (32-hex) host draw meets.
+    const weak = 'a3f19c0e7b5d42e8916c3d0a5f7b2e4'
     assert.equal(reasonOf(settle({ canary: weak })), 'db_row_diff_canary_unlocated')
     const gone = { ...recordCells(), secret: ['text', 'rotated'] as const }
     assert.equal(reasonOf(settle({ target: { sPost: gone } })), 'db_row_diff_canary_unlocated')

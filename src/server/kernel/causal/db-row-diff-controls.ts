@@ -25,11 +25,6 @@
  */
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import { sameKeyCarrier } from '../support/key-address-planes.ts'
-import {
-  extractRequestAddressSurface,
-  type RequestAddressSurface,
-} from '../support/object-address.ts'
-import { foldRequestHeaders } from '../support/object-address-planes.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -54,6 +49,7 @@ import {
   type PartyRole,
 } from './db-row-diff-parties.ts'
 import { probeAddressSlot, type ProbeAddressSlot } from './db-row-diff-request-values.ts'
+import { addressSurfaceOf, smallIntAddressSlot } from './db-row-ownership.ts'
 import {
   armPlace,
   before,
@@ -158,23 +154,6 @@ function peerTwinOf(slot: ProbeAddressSlot, targetPk: string, peerPk: string): C
   }
 }
 
-/** `arm`'s decoded request address surface (`object-address.ts`; `null`: a plane is undecidable or the body lossy). */
-export function addressSurfaceOf(
-  p: FactEvidenceProjection,
-  arm: CustodyArm,
-): Extract<RequestAddressSurface, { readonly kind: 'decoded' }> | null {
-  const body = bodyText(p, arm, 'request')
-  if (body === null) return null
-  const surface = extractRequestAddressSurface({
-    method: arm.fact.method,
-    target: arm.fact.pathAndQuery,
-    headers: foldRequestHeaders(arm.fact.requestHeaders),
-    attestedAuthHeaders: arm.fact.attestedAuthHeaders,
-    body: body === '' ? null : body,
-  })
-  return surface.kind === 'decoded' ? surface : null
-}
-
 /**
  * `text` with every occurrence of `from` swapped for `to` (`carriesToken`'s grammar: a high-entropy id literally, any
  * other key only as one whole letter / digit run), and how many it swapped.
@@ -232,7 +211,11 @@ function targetSlotSwap(
       swapped += 1
     } else if (x.exact !== y.exact) return false
   }
-  if (swapped === 0 || (!isValidBaselineObjectId(targetPk) && swapped !== 1)) return false
+  if (swapped === 0) return false
+  // G1: a small integer key swaps on ONE slot, and the peer's own key binds `own`'s one slot alone (`/v7/items/7`
+  // names two objects): the same slot judge the stages hold the probe to (`smallIntAddressSlot`).
+  const small = !isValidBaselineObjectId(targetPk)
+  if (small && (swapped !== 1 || smallIntAddressSlot(p, own, pk) === null)) return false
   const [probeBody, ownBody] = [bodyText(p, probe, 'request'), bodyText(p, own, 'request')]
   if (probeBody === null || ownBody === null) return false
   return (
