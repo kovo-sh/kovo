@@ -76,12 +76,17 @@ function deniedReason(decision: StateChangeDecision): string {
   return decision.kind === 'approved' ? 'approved' : decision.reason
 }
 
-function assertProveHint(decision: StateChangeDecision): void {
+function assertProveHint(
+  decision: StateChangeDecision,
+  alternative: 'prove_or_fork' | 'prove_only' = 'prove_or_fork',
+): void {
   assert.equal(decision.kind, 'denied')
   if (decision.kind !== 'denied') return
   assert.equal(decision.reason, 'shared_recon_destructive_refused')
   assert.match(decision.message, /kovo-run --prove/)
-  assert.match(decision.message, /kovo\.fork\(\)/)
+  if (alternative === 'prove_or_fork') assert.match(decision.message, /kovo\.fork\(\)/)
+  // `Execution` worker grants bind no lab fork universe: the hint never recommends `kovo.fork()` there.
+  else assert.doesNotMatch(decision.message, /kovo\.fork/)
   assert.match(decision.message, /DELETE/)
   assert.doesNotMatch(decision.message, /Tier 3 operator approval required/)
 }
@@ -172,7 +177,7 @@ describe('PULSE17 typed shared-explore destructive refusal', () => {
       typeof grantStateChangeApprover
     >[3]
     const approve = grantStateChangeApprover(execCtx, job, run, project, true, () => [])
-    assertProveHint(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore')))
+    assertProveHint(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('shared_explore')), 'prove_only')
     assert.equal(
       deniedReason(approve(LAB_ORIGIN, 'DELETE', '/api/entries/7', ctx('isolated_prove'))),
       'approved',

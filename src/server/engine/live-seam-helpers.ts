@@ -150,7 +150,8 @@ export function buildV9Grant(
       try {
         const f = host.storage.run(run.id)
         if (f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return failClosed()
-        if (allowLocalLab) return authorizeLocalLabStateChange(host, f, assignmentId, secrets, reconAlternative, origin, method, pathAndQuery, context)
+        if (allowLocalLab)
+          return authorizeLocalLabStateChange(host, f, assignmentId, secrets, reconAlternative, origin, method, pathAndQuery, context)
         return authorizePublicStateChange(host, f, assignmentId, secrets, deniedStateChanges, origin, method, pathAndQuery, context)
       } catch { return failClosed() }
     },

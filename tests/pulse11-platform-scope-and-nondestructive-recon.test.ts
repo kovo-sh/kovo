@@ -283,16 +283,27 @@ describe('local-lab shared explore/recon hops never destroy seeded world state',
     assert.ok(verdict.refusal)
     const refusal = verdict.refusal
     const messageOf = (alternative: ReconIsolatedAlternative): string => {
-      const decision = sharedReconDestructiveRefused('delete', '/api/entries/7', refusal, alternative)
+      const decision = sharedReconDestructiveRefused(
+        'delete',
+        '/api/entries/7',
+        refusal,
+        alternative,
+      )
       assert.equal(decision.kind, 'denied')
       assert.equal(decision.reason, 'shared_recon_destructive_refused')
       return decision.message
     }
     const forkable = messageOf('prove_or_fork')
     assert.match(forkable, /DELETE \/api\/entries\/7 is structural_mutation/)
-    assert.match(forkable, /`kovo-run --prove` round or a `kovo\.fork\(\)` probe fork so the seeded world/)
+    assert.match(
+      forkable,
+      /`kovo-run --prove` round or a `kovo\.fork\(\)` probe fork so the seeded world/,
+    )
     const unforkable = messageOf('prove_only')
-    assert.match(unforkable, /Re-send it inside an isolated `kovo-run --prove` round so the seeded world state/)
+    assert.match(
+      unforkable,
+      /Re-send it inside an isolated `kovo-run --prove` round so the seeded world state/,
+    )
     assert.doesNotMatch(unforkable, /fork/)
 
     const fork = async () => ({ kind: 'unavailable' as const, reason: 'engine_unforkable' })
