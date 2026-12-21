@@ -35,11 +35,9 @@ export const CODING_SWARM_HOST_BUILTINS: ReadonlySet<string> = new Set<string>(H
 export const isCodingSwarmHostBuiltin = (word: string): word is CodingSwarmHostBuiltin =>
   CODING_SWARM_HOST_BUILTINS.has(word)
 
-const TRANSCRIPT_BUILTINS: ReadonlySet<string> = new Set([
-  ...CODING_SWARM_HOST_BUILTINS,
-  'kovo-http',
-  'kovo-prove',
-])
+/** Builtin names a stored transcript may hold: the served host builtins plus the retired `kovo-http` / `kovo-prove`. */
+const isTranscriptBuiltin = (word: string): boolean =>
+  isCodingSwarmHostBuiltin(word) || word === 'kovo-http' || word === 'kovo-prove'
 
 /**
  * One host builtin invocation visible in a `relay` command line (served through the relay when the shell runs it).
@@ -120,7 +118,7 @@ function devNullTarget(s: string, at: number): number {
  */
 function lex(
   command: string,
-  builtins: ReadonlySet<string>,
+  isBuiltin: (word: string) => boolean,
 ):
   | { segments: Segment[]; operators: Operator[]; bodySpans: Array<readonly [number, number]> }
   | { error: string } {
@@ -142,7 +140,7 @@ function lex(
   let has = false
   let i = 0
   const seg = (): Segment => segments[segments.length - 1]!
-  const boardProse = builtins.has('kovo-board')
+  const boardProse = isBuiltin('kovo-board')
   const flush = (): void => {
     if (has) seg().words.push(cur)
     if (has && boardProse && !seg().prose) seg().prose = isBoardProseHead(seg().words)
@@ -157,7 +155,7 @@ function lex(
   }
   const markUnsafe = (): void => {
     // A redirection or substitution immediately after a builtin name still belongs to that invocation.
-    if (seg().words.length === 0 && builtins.has(cur)) flush()
+    if (seg().words.length === 0 && isBuiltin(cur)) flush()
     seg().unsafeSyntax = true
   }
   const pushOp = (op: Operator, offset = i): void => {
@@ -247,7 +245,7 @@ function lex(
       const delimiter = readWord()
       if (delimiter === null)
         return { error: "bash: malformed heredoc operator (expected <<'EOF')" }
-      const builtin = builtins.has(unwrapCommandPrefix(seg().words)[0] ?? '')
+      const builtin = isBuiltin(unwrapCommandPrefix(seg().words)[0] ?? '')
       pending.push({ delimiter, stripTabs, segment: seg(), builtin })
     } else if (
       cur === '2' &&
@@ -340,7 +338,7 @@ function lex(
  * own quote check to report.
  */
 export function stripHeredocBodies(command: string): string {
-  const lexed = lex(command, NO_BUILTINS)
+  const lexed = lex(command, noBuiltin)
   if ('error' in lexed || lexed.bodySpans.length === 0) return command
   let out = ''
   let from = 0
@@ -351,7 +349,7 @@ export function stripHeredocBodies(command: string): string {
   return out + command.slice(from)
 }
 
-const NO_BUILTINS: ReadonlySet<string> = new Set()
+const noBuiltin = (_word: string): boolean => false
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
 
@@ -365,33 +363,43 @@ function isBoardProseHead(words: readonly string[]): boolean {
   )
 }
 
-/** `timeout` options that take no operand / one operand (GNU coreutils grammar). */
-const TIMEOUT_FLAGS: ReadonlySet<string> = new Set([
-  '--preserve-status',
-  '--foreground',
-  '-v',
-  '--verbose',
-])
-const TIMEOUT_OPERAND_FLAGS: ReadonlySet<string> = new Set(['-k', '-s', '--kill-after', '--signal'])
 const TIMEOUT_INLINE_OPTION = /^(?:--kill-after=|--signal=|-k\S|-s\S)/
 const TIMEOUT_DURATION = /^\d+(?:\.\d+)?[smhd]?$/
 const ENV_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
+
+/** Operands one `timeout` option word consumes after itself (GNU coreutils grammar), or `null` for a non-option. */
+function timeoutOptionOperands(word: string): 0 | 1 | null {
+  switch (word) {
+    case '--preserve-status':
+    case '--foreground':
+    case '-v':
+    case '--verbose':
+      return 0
+    case '-k':
+    case '-s':
+    case '--kill-after':
+    case '--signal':
+      return 1
+    default:
+      return TIMEOUT_INLINE_OPTION.test(word) ? 0 : null
+  }
+}
 
 /** Words after one `timeout [opts] DURATION` prefix, or `null` when `words` does not start with a well-formed one. */
 function afterTimeoutPrefix(words: readonly string[]): readonly string[] | null {
   let i = 1
   while (i < words.length) {
-    const w = words[i]!
-    if (TIMEOUT_FLAGS.has(w) || TIMEOUT_INLINE_OPTION.test(w)) i += 1
-    else if (TIMEOUT_OPERAND_FLAGS.has(w)) i += 2
-    else break
+    const operands = timeoutOptionOperands(words[i]!)
+    if (operands === null) break
+    i += 1 + operands
   }
   const duration = words[i]
   return duration !== undefined && TIMEOUT_DURATION.test(duration) ? words.slice(i + 1) : null
 }
 
 /** Operand-free exec wrappers (`time [-p]`, `command`, `nohup`): inert in front of a host-side builtin. */
-const BARE_WRAPPERS: ReadonlySet<string> = new Set(['time', 'command', 'nohup'])
+const isBareWrapper = (word: string | undefined): boolean =>
+  word === 'time' || word === 'command' || word === 'nohup'
 
 /**
  * Peel shell wrapper prefixes (`timeout [-k D] [-s SIG] D`, `env [KEY=VAL ...]`, bare `KEY=VAL ...` assignments,
@@ -411,7 +419,7 @@ function unwrapCommandPrefix(words: readonly string[]): readonly string[] {
       let i = cur[0] === 'env' ? 1 : 0
       while (i < cur.length && ENV_ASSIGNMENT.test(cur[i]!)) i += 1
       cur = cur.slice(i)
-    } else if (BARE_WRAPPERS.has(cur[0] ?? '')) {
+    } else if (isBareWrapper(cur[0])) {
       // `command -v X` / `time -f F` query or reformat instead of running X: only `time -p` is peeled.
       cur = cur.slice(cur[0] === 'time' && cur[1] === '-p' ? 2 : 1)
     } else {
@@ -458,18 +466,15 @@ function closingDoubleQuote(s: string, from: number): number {
 
 /** The builtin names one parse mode recognizes, plus the guard narrowing a word to them. */
 interface BuiltinVocabulary<B extends string> {
-  readonly names: ReadonlySet<string>
   readonly is: (word: string) => word is B
 }
 
 const EXECUTE_VOCABULARY: BuiltinVocabulary<CodingSwarmHostBuiltin> = {
-  names: CODING_SWARM_HOST_BUILTINS,
   is: isCodingSwarmHostBuiltin,
 }
 
 const TRANSCRIPT_VOCABULARY: BuiltinVocabulary<string> = {
-  names: TRANSCRIPT_BUILTINS,
-  is: (word): word is string => TRANSCRIPT_BUILTINS.has(word),
+  is: (word): word is string => isTranscriptBuiltin(word),
 }
 
 /**
@@ -504,7 +509,7 @@ function parseWith<B extends string>(
 ): ParsedCodingSwarmCommand<B> {
   const trimmed = command.trim()
   if (!trimmed) return usage('bash: empty command')
-  const lexed = lex(trimmed, vocabulary.names)
+  const lexed = lex(trimmed, vocabulary.is)
   if ('error' in lexed) {
     // A malformed command whose first word is not a host builtin is the real shell's job to report.
     const head = unwrapCommandPrefix(trimmed.split(/[\s|&;<>]+/))[0] ?? ''

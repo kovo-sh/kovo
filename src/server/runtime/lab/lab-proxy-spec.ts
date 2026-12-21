@@ -113,28 +113,50 @@ export const LAB_PATHS = {
   proxyPrefix: LAB_PROXY_DIR_PREFIX,
 } as const
 
-const FORBIDDEN_ENV_KEYS: ReadonlySet<string> = new Set([
-  'LD_PRELOAD',
-  'LD_LIBRARY_PATH',
-  'LD_AUDIT',
-  'LD_DEBUG',
-  'PATH',
-  'NODE_OPTIONS',
-  'NODE_EXTRA_CA_CERTS',
-  'PYTHONPATH',
-  'PYTHONSTARTUP',
-  'PYTHONHOME',
-  'PERL5OPT',
-  'RUBYOPT',
-  'BASH_ENV',
-  'ENV',
-  'IFS',
-  'GCONV_PATH',
-  'DYLD_INSERT_LIBRARIES',
-  'DYLD_LIBRARY_PATH',
-  'HOSTALIASES',
-  'OPENSSL_CONF',
-])
+type ForbiddenEnvKey =
+  | 'LD_PRELOAD'
+  | 'LD_LIBRARY_PATH'
+  | 'LD_AUDIT'
+  | 'LD_DEBUG'
+  | 'PATH'
+  | 'NODE_OPTIONS'
+  | 'NODE_EXTRA_CA_CERTS'
+  | 'PYTHONPATH'
+  | 'PYTHONSTARTUP'
+  | 'PYTHONHOME'
+  | 'PERL5OPT'
+  | 'RUBYOPT'
+  | 'BASH_ENV'
+  | 'ENV'
+  | 'IFS'
+  | 'GCONV_PATH'
+  | 'DYLD_INSERT_LIBRARIES'
+  | 'DYLD_LIBRARY_PATH'
+  | 'HOSTALIASES'
+  | 'OPENSSL_CONF'
+/** Loader / interpreter / resolver env keys that never reach a lab container (bar heap-only `NODE_OPTIONS`). */
+const FORBIDDEN_ENV_KEY: Readonly<Record<ForbiddenEnvKey, true>> = {
+  LD_PRELOAD: true,
+  LD_LIBRARY_PATH: true,
+  LD_AUDIT: true,
+  LD_DEBUG: true,
+  PATH: true,
+  NODE_OPTIONS: true,
+  NODE_EXTRA_CA_CERTS: true,
+  PYTHONPATH: true,
+  PYTHONSTARTUP: true,
+  PYTHONHOME: true,
+  PERL5OPT: true,
+  RUBYOPT: true,
+  BASH_ENV: true,
+  ENV: true,
+  IFS: true,
+  GCONV_PATH: true,
+  DYLD_INSERT_LIBRARIES: true,
+  DYLD_LIBRARY_PATH: true,
+  HOSTALIASES: true,
+  OPENSSL_CONF: true,
+}
 
 /**
  * The only admitted `NODE_OPTIONS` shape: numeric V8 heap-sizing flags. Module preloading (`--require` / `--import` /
@@ -143,26 +165,42 @@ const FORBIDDEN_ENV_KEYS: ReadonlySet<string> = new Set([
 const NODE_OPTIONS_HEAP_SIZING_ONLY =
   /^--max-(?:old|semi)-space-size=[0-9]+(?:\s+--max-(?:old|semi)-space-size=[0-9]+)*$/
 
-/** True when `key=value` must never reach a lab container ({@link FORBIDDEN_ENV_KEYS}, bar heap-only `NODE_OPTIONS`). */
+/** True when `key=value` must never reach a lab container ({@link FORBIDDEN_ENV_KEY}, bar heap-only `NODE_OPTIONS`). */
 export function isForbiddenLabEnvEntry(key: string, value: string): boolean {
-  if (!FORBIDDEN_ENV_KEYS.has(key)) return false
+  if (!Object.hasOwn(FORBIDDEN_ENV_KEY, key)) return false
   return !(key === 'NODE_OPTIONS' && NODE_OPTIONS_HEAP_SIZING_ONLY.test(value))
 }
 
-export const FORBIDDEN_COMPOSE_KEYS = new Set([
-  'privileged',
-  'network_mode',
-  'cap_add',
-  'ports',
-  'devices',
-  'pid',
-  'ipc',
-  'uts',
-  'userns_mode',
-  'security_opt',
-  'sysctls',
-  'extra_hosts',
-])
+type ForbiddenComposeKey =
+  | 'privileged'
+  | 'network_mode'
+  | 'cap_add'
+  | 'ports'
+  | 'devices'
+  | 'pid'
+  | 'ipc'
+  | 'uts'
+  | 'userns_mode'
+  | 'security_opt'
+  | 'sysctls'
+  | 'extra_hosts'
+/** Compose service keys that widen container privilege or host reach; rejected unless empty / `privileged: false`. */
+const FORBIDDEN_COMPOSE_KEY: Readonly<Record<ForbiddenComposeKey, true>> = {
+  privileged: true,
+  network_mode: true,
+  cap_add: true,
+  ports: true,
+  devices: true,
+  pid: true,
+  ipc: true,
+  uts: true,
+  userns_mode: true,
+  security_opt: true,
+  sysctls: true,
+  extra_hosts: true,
+}
+export const isForbiddenComposeKey = (key: string): key is ForbiddenComposeKey =>
+  Object.hasOwn(FORBIDDEN_COMPOSE_KEY, key)
 
 /** Operator override for the lab container uid:gid. Must be a non-root numeric user. */
 export const LAB_CONTAINER_USER_ENV = 'KOVO_LAB_USER'
@@ -234,33 +272,58 @@ const SAFE_VOLUME_TARGET = /^(?:\/[A-Za-z0-9_][A-Za-z0-9._-]{0,127}){1,16}$/
  * reserved but an application config directory below it (`/etc/<app>`) is admitted, except the engine-managed and
  * account-database files a volume would shadow.
  */
-const RESERVED_VOLUME_TARGET_ROOTS: ReadonlySet<string> = new Set([
-  'app',
-  'bin',
-  'boot',
-  'dev',
-  'lib',
-  'lib32',
-  'lib64',
-  'libx32',
-  'proc',
-  'run',
-  'sbin',
-  'sys',
-  'tmp',
-  'usr',
-])
-const RESERVED_ETC_ENTRIES: ReadonlySet<string> = new Set([
-  'hostname',
-  'hosts',
-  'resolv.conf',
-  'passwd',
-  'shadow',
-  'gshadow',
-  'group',
-  'sudoers',
-  'sudoers.d',
-])
+type ReservedVolumeTargetRoot =
+  | 'app'
+  | 'bin'
+  | 'boot'
+  | 'dev'
+  | 'lib'
+  | 'lib32'
+  | 'lib64'
+  | 'libx32'
+  | 'proc'
+  | 'run'
+  | 'sbin'
+  | 'sys'
+  | 'tmp'
+  | 'usr'
+const RESERVED_VOLUME_TARGET_ROOT: Readonly<Record<ReservedVolumeTargetRoot, true>> = {
+  app: true,
+  bin: true,
+  boot: true,
+  dev: true,
+  lib: true,
+  lib32: true,
+  lib64: true,
+  libx32: true,
+  proc: true,
+  run: true,
+  sbin: true,
+  sys: true,
+  tmp: true,
+  usr: true,
+}
+type ReservedEtcEntry =
+  | 'hostname'
+  | 'hosts'
+  | 'resolv.conf'
+  | 'passwd'
+  | 'shadow'
+  | 'gshadow'
+  | 'group'
+  | 'sudoers'
+  | 'sudoers.d'
+const RESERVED_ETC_ENTRY: Readonly<Record<ReservedEtcEntry, true>> = {
+  hostname: true,
+  hosts: true,
+  'resolv.conf': true,
+  passwd: true,
+  shadow: true,
+  gshadow: true,
+  group: true,
+  sudoers: true,
+  'sudoers.d': true,
+}
 
 /**
  * A data directory BELOW the conventional `/usr/src/app` image `WORKDIR` (`/usr/src/app/<dir>...`): the rest of
@@ -287,9 +350,9 @@ export function assertSafeLabNamedVolumeMount(
   if (
     !SAFE_VOLUME_TARGET.test(mount.target) ||
     segments.some(segment => segment === '.' || segment === '..') ||
-    (RESERVED_VOLUME_TARGET_ROOTS.has(segments[0] ?? '') && !isWorkdirDataTarget(segments)) ||
+    (Object.hasOwn(RESERVED_VOLUME_TARGET_ROOT, segments[0] ?? '') && !isWorkdirDataTarget(segments)) ||
     (segments[0] === 'etc' &&
-      (segments.length < 2 || RESERVED_ETC_ENTRIES.has(segments[1] ?? ''))) ||
+      (segments.length < 2 || Object.hasOwn(RESERVED_ETC_ENTRY, segments[1] ?? ''))) ||
     (segments[0] === 'var' && segments[1] === 'run')
   ) {
     throw new Error(

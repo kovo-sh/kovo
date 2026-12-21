@@ -32,16 +32,28 @@ export type Frame = { lines: string[]; data: Fields | '[DONE]' | undefined }
 
 export const replacement = '[redacted]'
 const rawCookieField = /^(?:cookie|set-cookie)$/i
-const toolArgHeaderMapKeys = new Set(['headers', 'reqHeaders', 'requestHeaders', 'upgradeHeaders'])
+/** Probe tool-argument fields whose value is an HTTP header map (explicit probe cookies inside stay intact). */
+const isToolArgHeaderMapKey = (key: string): boolean =>
+  key === 'headers' || key === 'reqHeaders' || key === 'requestHeaders' || key === 'upgradeHeaders'
 type FragmentMode = 'text' | 'json_args' | 'raw_args'
-const messageEvents = new Set([
-  'message_start',
-  'message_delta',
-  'message_stop',
-  'content_block_start',
-  'content_block_delta',
-  'content_block_stop',
-])
+
+/** Anthropic Messages SSE event names whose `event:` line must match the payload `type`. */
+type MessagesEvent =
+  | 'message_start'
+  | 'message_delta'
+  | 'message_stop'
+  | 'content_block_start'
+  | 'content_block_delta'
+  | 'content_block_stop'
+const MESSAGES_EVENT: Readonly<Record<MessagesEvent, true>> = {
+  message_start: true,
+  message_delta: true,
+  message_stop: true,
+  content_block_start: true,
+  content_block_delta: true,
+  content_block_stop: true,
+}
+const isMessagesEvent = (name: string): name is MessagesEvent => Object.hasOwn(MESSAGES_EVENT, name)
 /**
  * Responses delta event → the independently reassembled stream it extends. A stream is keyed by
  * `output_index` plus the part-index field (`content_index` / `summary_index`) and channel, so
@@ -90,7 +102,7 @@ function sanitizeToolArgumentValue(
       setOwnProperty(out, fieldKey, replacement)
       continue
     }
-    const childInHeaders = inHeadersMap || toolArgHeaderMapKeys.has(fieldKey)
+    const childInHeaders = inHeadersMap || isToolArgHeaderMapKey(fieldKey)
     setOwnProperty(out, fieldKey, sanitizeToolArgumentValue(item, key, secrets, childInHeaders))
   }
   return out
@@ -113,35 +125,67 @@ function redactArguments(value: string, key: string, secrets: readonly NamedSecr
   return safe === JSON.stringify(parsed) ? value : safe
 }
 
-export const STRUCTURED_ITEM_TYPES = new Set([
-  'message',
-  'function_call',
-  'custom_tool_call',
-  'function_call_output',
-  'custom_tool_call_output',
-  'reasoning',
-  'additional_tools',
-  'configuration_update',
-  'tool_search_call',
-  'tool_search_output',
-  'tool_addition',
-  'tool_removal',
-])
+/** Responses / Messages structured item `type` discriminants the scrubber walks as one item. */
+export type StructuredItemType =
+  | 'message'
+  | 'function_call'
+  | 'custom_tool_call'
+  | 'function_call_output'
+  | 'custom_tool_call_output'
+  | 'reasoning'
+  | 'additional_tools'
+  | 'configuration_update'
+  | 'tool_search_call'
+  | 'tool_search_output'
+  | 'tool_addition'
+  | 'tool_removal'
+const STRUCTURED_ITEM_TYPE: Readonly<Record<StructuredItemType, true>> = {
+  message: true,
+  function_call: true,
+  custom_tool_call: true,
+  function_call_output: true,
+  custom_tool_call_output: true,
+  reasoning: true,
+  additional_tools: true,
+  configuration_update: true,
+  tool_search_call: true,
+  tool_search_output: true,
+  tool_addition: true,
+  tool_removal: true,
+}
+export const isStructuredItemType = (type: string): type is StructuredItemType =>
+  Object.hasOwn(STRUCTURED_ITEM_TYPE, type)
 
-export const CONTENT_BLOCK_TYPES = new Set([
-  'text',
-  'input_text',
-  'output_text',
-  'summary_text',
-  'refusal',
-  'thinking',
-  'redacted_thinking',
-  'tool_use',
-  'tool_result',
-  'document',
-  'image',
-  'input_image',
-])
+/** Content block / part `type` discriminants the scrubber walks as one block. */
+export type ContentBlockType =
+  | 'text'
+  | 'input_text'
+  | 'output_text'
+  | 'summary_text'
+  | 'refusal'
+  | 'thinking'
+  | 'redacted_thinking'
+  | 'tool_use'
+  | 'tool_result'
+  | 'document'
+  | 'image'
+  | 'input_image'
+const CONTENT_BLOCK_TYPE: Readonly<Record<ContentBlockType, true>> = {
+  text: true,
+  input_text: true,
+  output_text: true,
+  summary_text: true,
+  refusal: true,
+  thinking: true,
+  redacted_thinking: true,
+  tool_use: true,
+  tool_result: true,
+  document: true,
+  image: true,
+  input_image: true,
+}
+export const isContentBlockType = (type: string): type is ContentBlockType =>
+  Object.hasOwn(CONTENT_BLOCK_TYPE, type)
 
 function prepareFragments(
   items: Fragment[],
@@ -444,10 +488,6 @@ export function prepareDeltas(
 }
 
 const nonEmptyString = (v: unknown): boolean => typeof v === 'string' && v.length > 0
-const RESPONSES_TERMINAL_EVENTS: ReadonlySet<string> = new Set([
-  'response.completed',
-  'response.incomplete',
-])
 
 /**
  * Per-attempt response-signal observer over parsed inbound frames (all three wire protocols). Refusal parts and a
@@ -473,7 +513,7 @@ export class SseResponseSignalTracker {
       this.explicitRefusal = true
     else if (type === 'response.output_item.added' || type === 'response.output_item.done')
       this.feedResponsesItem(fields(data.item))
-    else if (RESPONSES_TERMINAL_EVENTS.has(type)) {
+    else if (type === 'response.completed' || type === 'response.incomplete') {
       const response = fields(data.response) ?? {}
       const output = Array.isArray(response.output) ? response.output : []
       for (const item of output) this.feedResponsesItem(fields(item))
@@ -551,7 +591,7 @@ export function readFrame(text: string, protocol: ProviderSettings['protocol']):
         .findLast(line => line === 'event' || line.startsWith('event:'))
         ?.slice(6)
         .replace(/^ /, '') ?? ''
-    if ((messageEvents.has(event) || messageEvents.has(String(data.type))) && data.type !== event) {
+    if ((isMessagesEvent(event) || isMessagesEvent(String(data.type))) && data.type !== event) {
       throw new Error('The model returned a mismatched Messages event.')
     }
   }

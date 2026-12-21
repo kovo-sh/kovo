@@ -9,7 +9,7 @@
  */
 import type { ComposeServiceSource } from '../../compose-parse.ts'
 import {
-  FORBIDDEN_COMPOSE_KEYS,
+  isForbiddenComposeKey,
   LabBootError,
   SAFE_SERVICE_NAME,
   assertSafeLabImageReference,
@@ -55,7 +55,7 @@ function rejectForbiddenKeys(source: ComposeServiceSource): void {
         `${lower} are not supported; pass values through environment or env_file`,
       )
     }
-    if (lower === 'ports' || !FORBIDDEN_COMPOSE_KEYS.has(lower)) continue
+    if (lower === 'ports' || !isForbiddenComposeKey(lower)) continue
     const value = config[key]
     const isEmptyList = Array.isArray(value) && value.length === 0
     const isFalseFlag = lower === 'privileged' && (value === false || value === 'false')

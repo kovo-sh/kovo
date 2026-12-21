@@ -18,7 +18,7 @@ import {
 } from './runtime/lab/lab-proxy-egress-sink.ts'
 import { labOwnerLabelArgs } from './runtime/lab/lab-proxy-container-args.ts'
 import {
-  FORBIDDEN_COMPOSE_KEYS,
+  isForbiddenComposeKey,
   LAB_CONTAINER_USER_ENV,
   LAB_LABELS,
   LAB_PROXY_DIR_PREFIX,
@@ -128,7 +128,7 @@ export function validateRawServiceObject(raw: Record<string, unknown>, fallbackN
 
   for (const key of Object.keys(raw)) {
     const lower = key.toLowerCase()
-    if (FORBIDDEN_COMPOSE_KEYS.has(lower)) {
+    if (isForbiddenComposeKey(lower)) {
       const val = raw[key]
       const isEmptyList = Array.isArray(val) && val.length === 0
       const isFalseFlag = lower === 'privileged' && (val === false || val === 'false')
