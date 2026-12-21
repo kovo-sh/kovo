@@ -49,11 +49,11 @@ export const KOVO_RUN_FLAG_SPEC: Readonly<
   prove: {
     arg: '[<oracle>]',
     help:
-      'prove mode: settle the script via the kernel; omit <oracle> to settle the kovo.prove({ probe }) call through ' +
-      'the one oracle its sealed facts admit (fails closed unless exactly one oracle confirms)',
+      'legacy alias of the proof mode (--prove <o> = --oracle <o>): a script calling kovo.prove({ probe }) already ' +
+      'settles via the kernel through the one oracle its sealed facts admit (fails closed unless exactly one confirms)',
     modes: ['prove'],
   },
-  mode: { arg: '<mode>', help: 'oracle mode (needs --prove <oracle>)', modes: ['prove'] },
+  mode: { arg: '<mode>', help: 'oracle mode (needs --oracle <o>)', modes: ['prove'] },
   from: { arg: 'r<N>', help: 'replay explore script r<N> as the proof script', modes: ['prove'] },
   op: { arg: '<opId>', help: 'operation id the proof targets', modes: ['prove'] },
   path: { arg: '<targetPath>', help: 'target path the proof targets', modes: ['prove'] },
@@ -118,15 +118,20 @@ export const flagUsage = (f: KovoRunFlag): string => {
   return arg === null ? `--${f}` : `--${f} ${arg}`
 }
 
+/** The `--prove <oracle>` alias that names one oracle family (`engine/coding-swarm/kovo-run-render.ts` rewrites it). */
+export const KOVO_RUN_ORACLE_FLAG = '--oracle'
+
 /**
- * What follows `kovo-run --prove` (`[<oracle>] [--mode <mode>] ...`), every optional flag included. Callers keep the
- * literal `kovo-run --prove` text so `check-seam-reachability.ts` statically sees the documented verdict mode.
+ * What follows `kovo-run` for every script run (`[--oracle <o>] [--mode <mode>] ... [--json]`): the ONE synopsis of the
+ * unified command. A script that calls `kovo.prove(...)` (or names `--oracle <o>`) settles as a kernel verdict; any
+ * other script explores once. The proof-only flags (`--mode`, `--from`, ...) take `--oracle <o>` or the legacy
+ * `--prove [<oracle>]` alias, which stays accepted verbatim (`KOVO_RUN_FLAG_SPEC.prove`).
  */
-export function renderKovoRunProveArgs(): string {
-  const optional = KOVO_RUN_FLAGS.filter(
-    f => f !== 'prove' && kovoRunFlagAllowsMode(f, 'prove'),
+export function renderKovoRunArgs(): string {
+  const flags = KOVO_RUN_FLAGS.filter(
+    f => f !== 'prove' && (kovoRunFlagAllowsMode(f, 'prove') || kovoRunFlagAllowsMode(f, 'explore')),
   ).map(f => `[${flagUsage(f)}]`)
-  return [KOVO_RUN_FLAG_SPEC.prove.arg, ...optional].join(' ')
+  return [`[${KOVO_RUN_ORACLE_FLAG} <o>]`, ...flags].join(' ')
 }
 
 /** What follows `kovo-run` for the zero-send premise query (`--premise '<METHOD> <path>' --as <persona> ...`). */
@@ -137,18 +142,12 @@ export function renderKovoRunPremiseArgs(): string {
   return [flagUsage('premise'), flagUsage('as'), ...optional].join(' ')
 }
 
-export function renderKovoRunExploreArgs(): string {
-  return KOVO_RUN_FLAGS.filter(f => kovoRunFlagAllowsMode(f, 'explore'))
-    .map(f => `[${flagUsage(f)}]`)
-    .join(' ')
-}
-
 /** The one-line recipe of one registry mode contract: flags, mints, role chronology, anon control, params. */
 export function renderOracleRecipe(canonical: string, m: OracleModeSpec): string {
   const roles = m.chronologyGroups.map(g => g.join(' ')).join(' > ')
   const optional = m.optionalRoles.length > 0 ? ` ? ${m.optionalRoles.join(' ')}` : ''
   const parts = [
-    `kovo-run --prove ${canonical} --mode ${m.mode}`,
+    `kovo-run ${KOVO_RUN_ORACLE_FLAG} ${canonical} --mode ${m.mode}`,
     `mint ${m.requiredMints.length > 0 ? m.requiredMints.join(' ') : '(none)'}`,
     `roles ${roles}${optional}`,
     ...(m.requiresAnonControl ? ['+anon denied control'] : []),

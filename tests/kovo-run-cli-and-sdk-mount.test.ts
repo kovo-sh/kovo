@@ -164,7 +164,7 @@ describe('first-miss zero-turn recipe card', () => {
     assert.equal(first.exitCode, 1)
     assert.match(
       first.recipe ?? '',
-      /^kovo-run --prove cross_tenant_read --mode read \| mint victimCanary/,
+      /^kovo-run --oracle cross_tenant_read --mode read \| mint victimCanary/,
     )
     assert.ok(first.text.split('\n').includes(`recipe: ${first.recipe}`))
     assert.equal(renderProveRun(req, rejection(['victimSetup']), cards).recipe, undefined)

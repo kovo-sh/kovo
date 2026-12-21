@@ -23,9 +23,8 @@ import {
 } from '../../core/budgets/run-safety-budgets-shell.ts'
 import type { RuntimeSandboxExecResult } from '../../core/ports/kovo-scan-runtime.ts'
 import {
-  renderKovoRunExploreArgs,
+  renderKovoRunArgs,
   renderKovoRunPremiseArgs,
-  renderKovoRunProveArgs,
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { KOVO_LOGIN_AS_FORM } from '../../verify/coding-prove/sdk-inline-forms.ts'
 import type { AttorneyNetwork } from '../../verify/policy-corroboration/case-file.ts'
@@ -100,7 +99,7 @@ export type KovoRunOrigin =
 
 /** Host-side handlers behind the tool surface (bound per worker session). */
 export interface CodingSwarmToolHandlers {
-  /** `kovo-run` explore (no `--prove`) or prove mode; the script arrives on `stdin` (heredoc or argument). */
+  /** `kovo-run` explore or proof (`kovo-run-unified-route.ts`); the script arrives on `stdin` (heredoc or argument). */
   kovoRun(
     argv: string[],
     stdin: string | undefined,
@@ -128,12 +127,12 @@ const BASH_TOOL: SwarmLlmToolDef = {
     description: [
       'Run a command line.',
       // The `runToolCallBatch` scheduling contract (`codingSwarmCallScheduling`), stated once.
-      'Several bash calls in one turn run concurrently; results return in call order. A kovo-run --prove call ' +
-        'or a compound command invoking a host builtin runs alone, in call order.',
+      'Several bash calls in one turn run concurrently; results return in call order. A kovo-run proof call ' +
+        '(a kovo.prove script, --oracle) or a compound command invoking a host builtin runs alone, in call order.',
       'Host builtins:',
-      `  kovo-run ${renderKovoRunExploreArgs()} <<'EOF' ... EOF   explore: run a kovo.* script once (never settles);`,
-      '    output is tagged [r<N>]',
-      `  kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' script]   verdict (kernel-settled)`,
+      `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF   run a kovo.* script:`,
+      '    a script calling kovo.prove(...) or naming --oracle <o> is a verdict (two kernel-settled rounds); any',
+      '    other script explores once (never settles; output tagged [r<N>]). Legacy alias: kovo-run --prove [<oracle>]',
       `  kovo-run ${renderKovoRunPremiseArgs()}   0-request RBAC premise query (JSON)`,
       renderKovoRunDiscoveryLine(),
       KOVO_LOGIN_AS_FORM,

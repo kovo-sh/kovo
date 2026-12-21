@@ -1,8 +1,9 @@
 /**
  * `kovo.prove({ probe, control?, setup?, observe?, before?, after?, witness? })` (`layer: verify`): the universal proof
- * marker. The script names the ONE probe (and optionally its control, owner readbacks and typed witness) once; a bare
- * `kovo-run --prove` (no `<oracle>` token) then settles the round through the oracle its host-sealed facts admit
- * (`prove-host-settlement.ts`), failing closed unless exactly one oracle confirms. Never a verdict, never a forged or
+ * marker. The script names the ONE probe (and optionally its control, owner readbacks and typed witness) once; plain
+ * `kovo-run` routes a script calling it to the proof rounds (`kovo-run-unified-route.ts`: no `--prove` flag needed) and
+ * settles them through the oracle its host-sealed facts admit (`prove-host-settlement.ts`), failing closed unless
+ * exactly one oracle confirms. Never a verdict, never a forged or
  * re-sent exchange: every arm is a recorded round exchange the untouched kernel judges.
  *
  *   - `probe` / `control`: a thunk (`() => user.fetch(...)`) or an already recorded response / exchange id. Thunks run
@@ -52,7 +53,7 @@ const PROVE_USAGE =
   '| controlResponse, observe?: () => owner.fetch(readUrl), setup?: () => owner.fetch(url, plantInit) | plantResponse, ' +
   'before?: () => owner.fetch(readUrl) | readResponse, after?: () => owner.fetch(readUrl) | readResponse, ' +
   `witness?: { kind: '${PROVE_WITNESS_KINDS.join("' | '")}' } | '<kind>' }); ` +
-  'then run it with a bare kovo-run --prove (no oracle)'
+  'plain kovo-run runs the script as a proof (no --prove flag, no oracle name)'
 
 const PROVE_KEYS = ['probe', 'control', 'setup', 'observe', 'before', 'after', 'witness'] as const
 
