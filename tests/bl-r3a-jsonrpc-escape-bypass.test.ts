@@ -14,12 +14,25 @@ import type { LeaseEligibilityScope } from '../src/server/approval-pattern.ts'
 const JSON_HEADERS = { 'content-type': 'application/json' }
 const SCOPES: readonly LeaseEligibilityScope[] = ['route', 'prefix', 'host_nondestructive', 'any']
 
-function lease(scope: LeaseEligibilityScope, body: string, headers: Record<string, string> = JSON_HEADERS) {
-  return evaluateLeaseEligibility({ method: 'POST', pathAndQuery: '/api/v1/rpc', body, headers, scope })
+function lease(
+  scope: LeaseEligibilityScope,
+  body: string,
+  headers: Record<string, string> = JSON_HEADERS,
+) {
+  return evaluateLeaseEligibility({
+    method: 'POST',
+    pathAndQuery: '/api/v1/rpc',
+    body,
+    headers,
+    scope,
+  })
 }
 
 const LITERAL = '{"jsonrpc":"2.0","method":"admin.delete"}'
-const ESCAPED = ['{"j\\u0073onrpc":"2.0","method":"admin.delete"}', '{"\\u006a\\u0073onrpc":"2.0","method":"admin.delete"}']
+const ESCAPED = [
+  '{"j\\u0073onrpc":"2.0","method":"admin.delete"}',
+  '{"\\u006a\\u0073onrpc":"2.0","method":"admin.delete"}',
+]
 
 test('escaped jsonrpc keys classify identically to the literal key on every scope', () => {
   for (const scope of SCOPES) {
@@ -28,14 +41,20 @@ test('escaped jsonrpc keys classify identically to the literal key on every scop
     assert.equal(literal.code, 'jsonrpc_mutation')
     for (const body of ESCAPED) {
       assert.deepEqual(lease(scope, body), literal, `${scope}: ${body}`)
-      assert.deepEqual(lease(scope, `[${body}]`), lease(scope, `[${LITERAL}]`), `${scope}: batch ${body}`)
+      assert.deepEqual(
+        lease(scope, `[${body}]`),
+        lease(scope, `[${LITERAL}]`),
+        `${scope}: batch ${body}`,
+      )
     }
   }
 })
 
 test('non-JSON and non-JSON-RPC bodies stay outside the JSON-RPC classifier', () => {
   for (const body of ['{"name":"widget","count":2}', '[{"name":"widget"}]', 'name=widget']) {
-    const headers = body.startsWith('name=') ? { 'content-type': 'application/x-www-form-urlencoded' } : JSON_HEADERS
+    const headers = body.startsWith('name=')
+      ? { 'content-type': 'application/x-www-form-urlencoded' }
+      : JSON_HEADERS
     assert.deepEqual(lease('route', body, headers), { eligible: true }, body)
     assert.notEqual(lease('prefix', body, headers).code, 'jsonrpc_mutation', body)
   }
