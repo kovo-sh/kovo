@@ -21,6 +21,8 @@ import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { acquireRunLock, bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
+import { readLiveDag } from '../scripts/lib/coord-backlog-drainer-live-dag.mts'
+import { scanCriticalPathStragglers } from '../scripts/lib/velocity-watchdog-straggler.mts'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import * as dagInbox from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
 import * as priority from '../scripts/lib/pool-scheduler-priority.mts'
@@ -226,6 +228,57 @@ test('G9: ownerAlive proves a reused PID / another boot / a gone PID dead', onLi
   assert.equal(ownerAlive(peer.pid, { ...id, pidStart: '1' }), false, 'PID reused on this boot')
   assert.equal(ownerAlive(deadPid(), id), false)
   assert.equal(ownerAlive('42', id), false)
+})
+
+test('G9: dag-run readers drop a run whose owner PID was recorded on another boot', onLinux, t => {
+  const runs = tmp(t, 'dag-readers')
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
+  const node = (stream: string) => ({
+    id: stream,
+    status: 'active',
+    stream,
+    lease: [`src/${stream}.ts`],
+    dependsOn: [],
+  })
+  const run = (runId: string, owner: unknown) => {
+    mkdirSync(join(runs, runId), { recursive: true })
+    const meta = { version: 1, runId, pid: peer.pid, owner, repo: ROOT, closed: false }
+    const nodes = [node(runId), { ...node(`${runId}-w1`), status: 'pending', dependsOn: [runId] }]
+    const wait = { ...node(`${runId}-w2`), status: 'pending', dependsOn: [`${runId}-w1`] }
+    writeFileSync(
+      join(runs, runId, 'meta.json'),
+      JSON.stringify({ ...meta, appendDeadlineTs: null, nodes: [...nodes, wait] }),
+    )
+  }
+  run('live', id)
+  run('legacy', undefined)
+  run('rebooted', { ...id, bootId: 'old-boot' })
+  run('reused', { ...id, pidStart: '1' })
+  const busy = readLiveDag(runs).busyJobs.map(j => j.stream)
+  assert.deepEqual([...new Set(busy)].sort(), [
+    'legacy',
+    'legacy-w1',
+    'legacy-w2',
+    'live',
+    'live-w1',
+    'live-w2',
+  ])
+  const now = Date.now()
+  const rows = ['live', 'legacy', 'rebooted', 'reused'].map(stream => ({
+    status: 'running',
+    stream,
+    startedAt: new Date(now - 3_600_000).toISOString(),
+  }))
+  const stragglers = scanCriticalPathStragglers({
+    dagRunsDir: runs,
+    registryRows: rows,
+    nowMs: now,
+    isAlive: () => true,
+    stragglerThresholdMs: 60_000,
+    commitProbe: () => null,
+  }).map(s => s.job)
+  assert.deepEqual(stragglers.sort(), ['legacy', 'live'])
 })
 
 test(
