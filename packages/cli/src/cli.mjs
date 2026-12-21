@@ -112,7 +112,7 @@ Stop the stack. Data volumes (projects, runs, findings) are kept unless --volume
       'skip-model-key': bool, 'model-key': bool, 'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str,
     },
-    run: cmdSetup,
+    run: (ctx, flags, overrides) => cmdSetup(ctx, flags, overrides.setup),
     help: `Usage: kovo setup [--json] [--resume]
 
 Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an app.
@@ -132,16 +132,22 @@ Use --reset to clear setup progress and start the steps again.`,
   },
   status: {
     options: { ...DIR, url: str, json: bool },
-    run: (ctx, flags, setup) => flags.url ? cmdStatus(ctx, flags) : cmdSetupStatus(ctx, flags, setup),
+    run: (ctx, flags, overrides) => flags.url ? cmdStatus(ctx, flags) : cmdSetupStatus(ctx, flags, overrides.setup),
     help: `Usage: kovo status [--json] [--dir <path>]
 
 Show setup progress and the next command. Pass --url <url> for the stack health report.`,
   },
   lab: {
     subcommands: {
-      boot: { options: { json: bool, repo: str, 'compose-file': str, service: str, port: str }, run: cmdLabBoot },
-      down: { options: { json: bool, repo: str }, run: cmdLabDown },
-      vendor: { options: { json: bool, repo: str, use: str }, run: cmdLabVendor },
+      boot: {
+        options: { json: bool, repo: str, 'compose-file': str, service: str, port: str },
+        run: (ctx, flags, _positionals, overrides) => cmdLabBoot(ctx, flags, overrides.setup),
+      },
+      down: { options: { json: bool, repo: str }, run: (ctx, flags, _positionals, overrides) => cmdLabDown(ctx, flags, overrides.setup) },
+      vendor: {
+        options: { json: bool, repo: str, use: str },
+        run: (ctx, flags, positionals, overrides) => cmdLabVendor(ctx, flags, overrides.setup, positionals),
+      },
     },
     help: `Usage:
   kovo lab boot [--json] [--repo <path>] [--compose-file <path>] [--service <name> --port <n>]
@@ -283,7 +289,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
           'login-url': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
         },
-        run: cmdPersonaAdd,
+        run: (ctx, flags, positionals, overrides) => cmdPersonaAdd(ctx, flags, positionals, overrides.personaIo),
       },
       remove: { options: { ...DIR, ...CONN, project: str, json: bool }, run: cmdPersonaRemove },
       test: { options: { ...DIR, ...CONN, project: str, origin: str, 'verify-path': str, json: bool }, run: cmdPersonaTest },
@@ -424,7 +430,8 @@ export async function runCli(argv, overrides = {}) {
       if (sub === 'list' && positionals.length) throw new CliError(`Unexpected argument "${positionals[0]}".`)
       const maxPositionals = subSpec.positionals ?? 1
       if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
-      return await subSpec.run(ctx, normalizeFlags(values), command === 'lab' ? overrides.setup : positionals, positionals)
+      // One shape for every subcommand: (ctx, flags, positionals, overrides); entries adapt it to their own signature.
+      return await subSpec.run(ctx, normalizeFlags(values), positionals, overrides)
     }
 
     const { values } = parse(rest, spec.options, false)
@@ -432,8 +439,8 @@ export async function runCli(argv, overrides = {}) {
       ctx.out(spec.help)
       return 0
     }
-    const onboarding = command === 'setup' || command === 'status'
-    return await spec.run(ctx, normalizeFlags(values), onboarding ? overrides.setup : [])
+    // One shape for every command: (ctx, flags, overrides); entries that need a seam read it from overrides.
+    return await spec.run(ctx, normalizeFlags(values), overrides)
   } catch (error) {
     if (onboardingJson && error instanceof CliError) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null

@@ -663,6 +663,7 @@ argument, and never ask for it in chat:
   alice@example.com --json`
 - Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
   `--kind header --header-name X-Api-Key` instead of `--kind login --email …`
+- Sign-in page not at the app root: pass its absolute URL, e.g. `--login-url http://web:3000/account/login`.
 - Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
   `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
 
