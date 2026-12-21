@@ -23,8 +23,12 @@
  * - `secondary_fk_swap`: a `parent_fk` candidate whose ONE parent value is swapped for the peer row's parent on the SAME
  *   declared FK edge (`fkCol` -> `parentTable`); every other byte stays the actor's.
  *
- * A remapped write carries a fresh `mutationCanary` in place of the explore-minted canary its body carried exactly once
- * (no canary slot: no candidate). `DELETE` is never a candidate (`delete_never_autonomous`): the bracket can never seal
+ * A remapped write carries a fresh `mutationCanary` in place of the explore-minted canary its body carried exactly once;
+ * a write carrying no explore canary takes it in its FIRST non-key string leaf instead (`leafSlotOf`: JSON document
+ * order, or form field order; a key is an address key or any sealed row / parent key), so a plain explore write is
+ * replayable too: the leaf's own value is never re-sent, and the untouched DB row-diff bracket confirms only a fresh
+ * canary the target actually persisted onto the peer row (a clean twin that refuses or drops it rejects). No canary and
+ * no such leaf: no candidate (`no_mutation_canary_slot`). `DELETE` is never a candidate (`delete_never_autonomous`): the bracket can never seal
  * an autonomous replay's row disappearance as its own effect (CE-7, `checkAutoReplayDbDiffWindow`), so a host-sent
  * `DELETE` would only destroy a row unprovably. No replay targets a row another sealed row's FK edge anchors (a tenant
  * root / org row); every replay passes `evaluateAutoReplayCustody` on its remapped bytes, so the session custody veto
@@ -34,6 +38,8 @@ import type { ExploreWriteReplay } from '../../core/ports/explore-auto-matrix.ts
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { sealedPlantedRowOf, type PlantedFkEdge, type SealedPlantedRow } from '../../../domain.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { isSmallIntFkId } from './prove-secondary-fk-int-control.ts'
@@ -84,7 +90,7 @@ export interface WriteReplayCandidate {
   readonly actor: CodingProvePersonaInfo
   readonly exchange: PlantedReadbackExchange
   readonly address: WriteReplayAddress
-  /** The explore-minted canary the body carried exactly once. */
+  /** The slot the body carries exactly once: the explore-minted canary, or the host's leaf slot (`leafSlotOf`). */
   readonly canary: string
   readonly dedupKey: string
 }
@@ -228,6 +234,75 @@ function canaryOf(e: PlantedReadbackExchange, canaries: readonly string[]): stri
   return body.indexOf(c) === body.lastIndexOf(c) ? c : null
 }
 
+/** The host's leaf slot spelling: ASCII word bytes only (verbatim in JSON and form bodies), never a canary itself. */
+const LEAF_SLOT = 'kovo_leaf_slot'
+
+/** The first leaf slot spelling `body` never carries (the slot must be the ONE spelling of itself in the body). */
+function freshLeafSlot(body: string): string {
+  let slot = LEAF_SLOT
+  for (let n = 0; body.includes(slot); n++) slot = `${LEAF_SLOT}_${n}`
+  return slot
+}
+
+/** The key path of the first string leaf of `v` (document order) `isKey` does not claim, or `null`. */
+function writableLeafOf(
+  v: unknown,
+  isKey: (s: string) => boolean,
+  at: readonly (string | number)[] = [],
+): readonly (string | number)[] | null {
+  if (typeof v === 'string') return isKey(v) ? null : at
+  const entries: [string | number, unknown][] = Array.isArray(v)
+    ? v.map((x, i) => [i, x])
+    : v !== null && typeof v === 'object'
+      ? Object.entries(v)
+      : []
+  for (const [k, x] of entries) {
+    const hit = writableLeafOf(x, isKey, [...at, k])
+    if (hit !== null) return hit
+  }
+  return null
+}
+
+/** The form body with its first non-key field value re-spelled `slot`, every other raw byte kept (`null`: none). */
+function formWithSlot(body: string, isKey: (s: string) => boolean, slot: string): string | null {
+  const plane = parseDecodedFormUrlEncodedPlane(body)
+  if (plane.kind !== 'unique') return null
+  const segments = body.split('&')
+  const live = indicesOf(segments, s => s.length > 0)
+  const field = plane.entries.findIndex(([, value]) => !isKey(value))
+  if (field < 0) return null
+  const i = live[field]!
+  const raw = segments[i]!
+  const eq = raw.indexOf('=')
+  segments[i] = `${eq < 0 ? raw : raw.slice(0, eq)}=${slot}`
+  return segments.join('&')
+}
+
+/**
+ * A write carrying no explore canary, its FIRST non-key string leaf re-spelled as a host leaf slot (module doc): a
+ * losslessly decoded JSON body (`jsonBodyOf`) re-serialized with the slot leaf, else a unique form body with only that
+ * field's raw value replaced. `null`: no such leaf, an undecodable body, or a slot not spelled exactly once.
+ */
+function leafSlotOf(
+  e: PlantedReadbackExchange,
+  isKey: (s: string) => boolean,
+): { readonly exchange: PlantedReadbackExchange; readonly slot: string } | null {
+  const body = e.requestBody ?? ''
+  if (body === '') return null
+  const slot = freshLeafSlot(body)
+  const json = jsonBodyOf(e)
+  let next: string | null = null
+  if (json !== undefined) {
+    const path = writableLeafOf(json, isKey)
+    next = path === null ? null : JSON.stringify(setLeaf(json, path, slot))
+  } else if (hasMediaType(e.requestHeaders, 'application/x-www-form-urlencoded')) {
+    next = formWithSlot(body, isKey, slot)
+  }
+  if (next === null || next.indexOf(slot) !== next.lastIndexOf(slot) || !next.includes(slot))
+    return null
+  return { exchange: { ...e, requestBody: next }, slot }
+}
+
 /** Capture: every deduplicated live `2xx` write addressing one of its actor's own sealed rows (module doc). */
 function candidatesOf(input: WriteReplayPlanInput): {
   readonly candidates: WriteReplayCandidate[]
@@ -235,8 +310,13 @@ function candidatesOf(input: WriteReplayPlanInput): {
   readonly unaddressable: WriteReplayUnaddressable[]
 } {
   const allPks = new Map<string, number>()
+  const sealedKeys = new Set<string>()
   for (const p of input.personas)
-    for (const r of sealedRowsOf(p)) allPks.set(r.pk, (allPks.get(r.pk) ?? 0) + 1)
+    for (const r of sealedRowsOf(p)) {
+      allPks.set(r.pk, (allPks.get(r.pk) ?? 0) + 1)
+      for (const k of [r.pk, ...r.fkParents.map(f => f.parentPk)]) sealedKeys.add(k)
+    }
+  const isKey = (v: string): boolean => isAddressKey(v) || sealedKeys.has(v)
   const seen = new Set<string>()
   const candidates: WriteReplayCandidate[] = []
   const refused: WriteReplayRefusal[] = []
@@ -268,11 +348,15 @@ function candidatesOf(input: WriteReplayPlanInput): {
       continue
     }
     const canary = canaryOf(e, input.canaries)
-    if (canary === null) {
+    // The leaf slot serves only a body carrying NO explore canary: an ambiguous canary is never re-sent beside it.
+    const carries = input.canaries.some(c => c !== '' && (e.requestBody ?? '').includes(c))
+    const slotted =
+      canary !== null ? { exchange: e, slot: canary } : carries ? null : leafSlotOf(e, isKey)
+    if (slotted === null) {
       refused.push('no_mutation_canary_slot')
       continue
     }
-    candidates.push({ actor, exchange: e, address, canary, dedupKey })
+    candidates.push({ actor, exchange: slotted.exchange, address, canary: slotted.slot, dedupKey })
   }
   return { candidates, refused, unaddressable }
 }

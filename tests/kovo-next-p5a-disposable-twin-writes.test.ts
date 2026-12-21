@@ -154,8 +154,8 @@ describe('P5A WriteReplayCandidate capture, dedup and pk remap', () => {
     assert.deepEqual(out.refused, ['no_untouched_peer_row'])
   })
 
-  it('clean twin: no explore canary slot in the body is no candidate (no fresh mutationCanary to inject)', () => {
-    const out = plan({ wire: [write('PATCH', `/api/notes/${PK.alice}`, '{"title":"x"}')] })
+  it('clean twin: no explore canary and no writable string leaf is no candidate (no slot to inject)', () => {
+    const out = plan({ wire: [write('PATCH', `/api/notes/${PK.alice}`, '{"done":true,"rank":3}')] })
     assert.deepEqual(out.rows, [])
     assert.deepEqual(out.refused, ['no_mutation_canary_slot'])
   })
@@ -510,5 +510,87 @@ describe('F3 pk_unaddressable: an own key named without a unique address is refu
     const w = write('PATCH', '/api/projects/11/items/2', `{"title":"${CANARY}"}`)
     const out = planI({ wire: [w, { ...w, exchangeId: 'ex-2', seq: 2 }] })
     assert.deepEqual(out, unaddressable('items'))
+  })
+})
+
+describe('S4 leaf canary: a plain explore write (no explore canary) takes the fresh canary in one string leaf', () => {
+  const FRESH = 'kovo_mc_ffeeddccbbaa99887766554433221100'
+  const NOTE = write('PUT', '/api/items/2', '{"note":"hello"}')
+
+  it('true positive: PUT /api/items/2 {"note":"hello"} remaps onto bob`s row 5, the leaf value cut out', async () => {
+    const out = planI({ wire: [NOTE] })
+    assert.deepEqual(out.refused, [])
+    assert.equal(out.rows.length, 1)
+    const [row] = out.rows
+    assert.equal(row!.owner.id, 'bob')
+    assert.equal(row!.url, `${ORIGIN}/api/items/5`)
+    assert.equal(row!.replay.remap, 'sibling_replay')
+    assert.deepEqual(row!.replay.body, {
+      kind: 'canary_swap',
+      contentType: 'application/json',
+      before: '{"note":"',
+      after: '"}',
+    })
+    await withLoopbackApp('vulnerable', async (origin, db) => {
+      assert.equal(await sendReplay(origin, row!, FRESH), 200)
+      assert.equal(db.get('items/5')!.body, `{"note":"${FRESH}"}`, 'the fresh canary lands in bob`s row')
+      assert.equal(db.get('items/2')!.body, '', 'alice`s own row is never re-sent')
+    })
+  })
+
+  it('clean twin: the same planned PUT bytes leave every row without the fresh canary (0 FP)', async () => {
+    const [row] = planI({ wire: [NOTE] }).rows
+    await withLoopbackApp('clean_twin', async (origin, db) => {
+      assert.equal(await sendReplay(origin, row!, FRESH), 404)
+      assert.ok([...db.values()].every(r => !r.body.includes(FRESH)), 'no row carries the canary')
+    })
+  })
+
+  it('clean twin: DELETE stays delete_never_autonomous even with a writable leaf in its body', () => {
+    const out = planI({ wire: [write('DELETE', '/api/items/2', '{"note":"hello"}')] })
+    assert.deepEqual(out.rows, [])
+    assert.deepEqual(out.refused, ['delete_never_autonomous'])
+  })
+
+  it('key leaves are never the slot: the own pk leaf is kept, the first non-key leaf takes the canary', () => {
+    const out = planI({ wire: [write('PUT', '/api/items/2', '{"id":"2","note":"hello","tag":"x"}')] })
+    assert.deepEqual(out.rows[0]!.replay.body, {
+      kind: 'canary_swap',
+      contentType: 'application/json',
+      before: '{"id":"2","note":"',
+      after: '","tag":"x"}',
+    })
+  })
+
+  it('a form body keeps every other raw byte: only the first non-key field value is the slot', () => {
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    const w = write('PUT', '/api/items/2', 'rank=1&note=hello+there&tag=x', {
+      requestHeaders: form,
+      rawRequestHeaders: form,
+    })
+    assert.deepEqual(planI({ wire: [w] }).rows[0]!.replay.body, {
+      kind: 'canary_swap',
+      contentType: 'application/x-www-form-urlencoded',
+      before: 'rank=1&note=',
+      after: '&tag=x',
+    })
+  })
+
+  it('clean twin: an explore canary carried twice is no slot (never re-sent beside a leaf slot)', () => {
+    const out = planI({ wire: [write('PUT', '/api/items/2', `{"a":"${CANARY}","b":"${CANARY}","c":"x"}`)] })
+    assert.deepEqual(out.rows, [])
+    assert.deepEqual(out.refused, ['no_mutation_canary_slot'])
+  })
+
+  it('clean twin: a repeated-key JSON body or a duplicate-key form body carries no leaf slot', () => {
+    const form = { 'content-type': 'application/x-www-form-urlencoded' }
+    const out = planI({
+      wire: [
+        write('PUT', '/api/items/2', '{"note":"a","note":"b"}'),
+        write('PATCH', '/api/items/2', 'note=a&note=b', { requestHeaders: form }),
+      ],
+    })
+    assert.deepEqual(out.rows, [])
+    assert.deepEqual(out.refused, ['no_mutation_canary_slot', 'no_mutation_canary_slot'])
   })
 })
