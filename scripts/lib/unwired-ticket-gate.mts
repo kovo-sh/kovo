@@ -13,13 +13,14 @@
  */
 import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
 import { gitOut } from './merge-infra-git.mts'
+import { MergeInfraFault } from './merge-train-thrown-fail.mts'
 
 export const ALLOW_UNWIRED_TICKET_TRAILER = 'Allow-unwired-ticket'
 export const TICKETED_ADDITIONS_FIELD = 'ticketedAdditions'
 
 type Env = Record<string, string | undefined>
 
-/** Every `Allow-unwired-ticket:` value in `base..head` commit bodies. Throws on a git fault or an unreadable log. */
+/** Every `Allow-unwired-ticket:` value in `base..head` commit bodies. Throws `MergeInfraFault` on a git fault or an unreadable log. */
 export function allowedUnwiredTickets(
   repo: string,
   base: string,
@@ -29,7 +30,10 @@ export function allowedUnwiredTickets(
   const out = gitOut(repo, ['log', ...COMMIT_BODY_LOG_ARGS, `${base}..${head}`], env)
   const commits = parseCommitTrailerLog(out, ALLOW_UNWIRED_TICKET_TRAILER)
   if (commits === null)
-    throw new Error(`unreadable git log ${base}..${head} (record without a commit sha)`)
+    throw new MergeInfraFault(
+      'no_verdict',
+      `unreadable git log ${base}..${head} (record without a commit sha)`,
+    )
   return new Set(commits.flatMap(c => c.values).filter(v => v !== ''))
 }
 
