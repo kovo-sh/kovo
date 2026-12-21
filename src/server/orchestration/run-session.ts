@@ -425,7 +425,10 @@ export function openRunSession(
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
   const dbPrewarm = new AbortController()
   // `kovo.fork`: the run's booted / adopted lab, else (`--local-lab --origin`) the attached stack itself.
-  const forkScope = labRunAttachScope(labRunner?.oobPeerTopologyFor(run.id) !== undefined, primaryOrigin)
+  const forkScope = labRunAttachScope(
+    labRunner?.oobPeerTopologyFor(run.id) !== undefined,
+    primaryOrigin,
+  )
   const forkUniverse = runForkUniverseBinding(labRunner, run.id, forkScope)
   const dbSnapshot = runDbSnapshotBinding(
     labRunner?.oobPeerTopologyFor(run.id),

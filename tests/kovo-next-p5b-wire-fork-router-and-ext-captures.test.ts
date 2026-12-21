@@ -442,23 +442,30 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
   const planeCaptures = fakePlaneCaptures()
   let closes = 0
   const endpoint = { socketPath: '/nonexistent.sock', loopback: null }
-  await runner.bindExternalServices('run-ext-planes', {
-    endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
-    canonical: [],
-    planeCaptures,
-    attachSensors: async () => undefined,
-    close: async () => {
-      closes += 1
+  await runner.bindExternalServices(
+    'run-ext-planes',
+    {
+      endpoints: { oidc: endpoint, smtp: endpoint, http: endpoint },
+      canonical: [],
+      planeCaptures,
+      attachSensors: async () => undefined,
+      close: async () => {
+        closes += 1
+      },
     },
-  }, { kind: 'lab' })
+    { kind: 'lab' },
+  )
   const bound = runner.extPlaneCapturesFor('run-ext-planes')
   assert.equal(bound.kind, 'bound')
   if (bound.kind === 'bound') assert.equal(bound.port, planeCaptures)
   await runner.stopLabTarget('run-ext-planes')
   assert.equal(closes, 1)
   assert.equal(runner.extPlaneCapturesFor('run-ext-planes').kind, 'unbound')
-  assert.deepEqual(await runner.forkPortFor('run-ext-planes', { kind: 'lab' }).fork(AbortSignal.timeout(1_000)), {
-    kind: 'unavailable',
-    reason: 'no_lab_target',
-  })
+  assert.deepEqual(
+    await runner.forkPortFor('run-ext-planes', { kind: 'lab' }).fork(AbortSignal.timeout(1_000)),
+    {
+      kind: 'unavailable',
+      reason: 'no_lab_target',
+    },
+  )
 })
