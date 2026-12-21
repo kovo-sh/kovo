@@ -795,7 +795,9 @@ describe('DJ-RCP S1 sealedLineage / creditPlane on the sealed view', () => {
     const rolledProbe = rolledRead.at('prober_tasks_before'),
       rolledDenied = rolledRead.at('prober_team_denied')
     assert.equal(
-      gapOf(sealedLineage(rolledRead.view, rolledRead.ledger, rolledProbe, rolledDenied, rolledProbe)),
+      gapOf(
+        sealedLineage(rolledRead.view, rolledRead.ledger, rolledProbe, rolledDenied, rolledProbe),
+      ),
       'leg_spans_transition',
     )
     assert.equal(
