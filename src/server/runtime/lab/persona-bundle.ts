@@ -16,6 +16,7 @@ import {
   personaLoginConfigSchema,
   personaPlatformScopeSchema,
   personaPrivilegeSchema,
+  personaTenantRefSchema,
   scopedAssetOrigin,
   shortText,
 } from '../../../domain.ts'
@@ -52,6 +53,8 @@ interface PersonaBundleEntryBase {
   handle: string
   roleLabel: string
   tenantRef: string | null
+  /** Operator-declared parent tenant (`Persona.parentTenantRef`); `null` = undeclared. */
+  parentTenantRef: string | null
   privilege: PersonaPrivilege | null
   /** Operator-declared platform-wide (cross-tenant by design) scope; absent = undeclared (`Persona.platformScope`). */
   platformScope?: boolean
@@ -93,6 +96,7 @@ const entryBaseShape = {
   handle: personaHandle,
   roleLabel: shortText.optional(),
   tenantRef: nullableTrimmed,
+  parentTenantRef: personaTenantRefSchema,
   privilege: personaPrivilegeSchema,
   platformScope: personaPlatformScopeSchema,
   originAllowlist: z.array(scopedAssetOrigin).min(1),
@@ -237,6 +241,7 @@ function parseEntry(filePath: string, index: number, raw: unknown): PersonaBundl
     handle: entry.handle,
     roleLabel: entry.roleLabel ?? entry.handle,
     tenantRef: entry.tenantRef ?? null,
+    parentTenantRef: entry.parentTenantRef ?? null,
     privilege: entry.privilege ?? null,
     ...(entry.platformScope !== undefined ? { platformScope: entry.platformScope } : {}),
     originAllowlist: entry.originAllowlist,
