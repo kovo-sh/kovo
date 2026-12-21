@@ -134,7 +134,6 @@ function claims(t: TestContext): { state: string; dir: string } {
   return { state, dir }
 }
 
-
 for (const [label, text] of [
   ['zero-length', ''],
   ['torn', '{"pid":'],
@@ -183,7 +182,6 @@ test("a torn record under this process's own pid is never its live claim: pruned
 const LOCK_FILES = ['scripts/lib/widget-core.mts']
 
 const lockDir = scratch
-
 
 const take = (dir: string, owner: string, pid: number) =>
   acquireSubsystemLock({

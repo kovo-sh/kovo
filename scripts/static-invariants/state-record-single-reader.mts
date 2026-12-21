@@ -15,10 +15,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
-import {
-  isTransparentExpressionWrapper,
-  unwrapExpression,
-} from '../lib/ts-unwrap-expression.mts'
+import { isTransparentExpressionWrapper, unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOTS = ['scripts', 'src', 'worker'] as const
 const READER = 'scripts/lib/state-record-read.mts'
