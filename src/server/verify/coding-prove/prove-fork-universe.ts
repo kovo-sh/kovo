@@ -61,10 +61,17 @@ interface ForkProbeSend {
   readonly status: number
 }
 
-/** The round's fork ledger (`RoundState.fork`): where new hops dial, and which recorded exchanges dialed a fork. */
+/**
+ * The round's fork ledger (`RoundState.fork`): where new hops dial, and which recorded exchanges dialed a fork. A round
+ * that enters a fork runs its WHOLE wire on forks: the entry must precede the round's first exchange, and once used, no
+ * hop of the round (a later script hop, a host settlement replay or cleanup) dials the live target again, so no host
+ * arm ever pairs a fork exchange with a live one (or replays it against a universe that never held its state).
+ */
 export interface RoundForkLedger {
-  /** `true` from a `kovo.fork` / `kovo.raceFork` entry until its last fork is disposed (refuses a second entry). */
+  /** `true` from a `kovo.fork` / `kovo.raceFork` entry until its last fork is disposed (refuses a nested entry). */
   entered: boolean
+  /** `true` once the round entered its one fork scope (never reset: refuses a second entry and every live hop). */
+  used: boolean
   active: HopDial
   readonly scopes: ForkScopedExchange[]
   /** The active probe fork's answered hops in record order (cleared when the probe fork is disposed). */
@@ -73,13 +80,22 @@ export interface RoundForkLedger {
 
 export const newRoundForkLedger = (): RoundForkLedger => ({
   entered: false,
+  used: false,
   active: CANONICAL_DIAL,
   scopes: [],
   probeSends: [],
 })
 
-/** The dial a hop prepared now rides. */
-export const roundHopDialOf = (state: Pick<RoundState, 'fork'>): HopDial => state.fork.active
+const FORKED_ROUND_LIVE_HOP =
+  'fork_scope_unsupported — this round ran on a fork universe: no later hop may reach the live target'
+
+/** The dial a hop prepared now rides (a live hop of a round that already used its fork scope fails closed). */
+export function roundHopDialOf(state: Pick<RoundState, 'fork'>): HopDial {
+  const { active, used } = state.fork
+  if (active.kind === 'canonical' && used)
+    throw forkMisuse('kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+  return active
+}
 
 /** The transport request field of a hop's dial (`{}`: the canonical dial). */
 export const forkDialWireOf = (dial: HopDial): { readonly forkDial?: RuntimeForkDial } =>
@@ -103,9 +119,9 @@ export function recordForkScope(
 const forkMisuse = (entry: string, problem: string, usage: string, code = 'sandbox_api_misuse') =>
   new ProveSandboxApiMisuseError(`${entry}: ${problem}`, usage, code)
 
-/** Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`) while a fork is entered. */
+/** Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`) in a round that entered a fork. */
 export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
-  if (!state.fork.entered) return
+  if (!state.fork.entered && !state.fork.used) return
   const problem = 'fork_scope_unsupported — only kovo.http / kovo.sync hops dial the fork universe'
   throw forkMisuse(entry, problem, KOVO_FORK_USAGE, 'fork_scope_unsupported')
 }
@@ -164,15 +180,25 @@ async function onFork<T>(
   }
 }
 
-/** Enter the round's one fork scope (a second, nested or concurrent entry fails closed as `fork_nested`). */
+/**
+ * Enter the round's one fork scope: a nested, concurrent or second entry fails closed as `fork_nested`, an entry after
+ * the round already recorded a live exchange as `fork_scope_unsupported` (wrap the round's whole script instead).
+ */
 async function withForkEntry<T>(
-  state: Pick<RoundState, 'fork'>,
+  state: Pick<RoundState, 'fork' | 'exchanges'>,
   entry: string,
   usage: string,
   body: () => Promise<T>,
 ): Promise<T> {
-  if (state.fork.entered) throw forkMisuse(entry, 'fork_nested — a fork is already entered', usage)
+  if (state.fork.entered || state.fork.used)
+    throw forkMisuse(entry, 'fork_nested — the round already entered its one fork scope', usage)
+  if (state.exchanges.length > 0) {
+    const problem =
+      'fork_scope_unsupported — enter the fork before the round sends its first request'
+    throw forkMisuse(entry, problem, usage, 'fork_scope_unsupported')
+  }
   state.fork.entered = true
+  state.fork.used = true
   try {
     return await body()
   } finally {
@@ -183,7 +209,7 @@ async function withForkEntry<T>(
 /** `kovo.fork(fn)`: run `fn` on one fresh probe fork of the booted target; resolves to `fn`'s result. */
 export function runInFork(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
-  state: Pick<RoundState, 'fork' | 'signal'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'exchanges'>,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,
 ): Promise<unknown> {
@@ -198,7 +224,7 @@ export function runInFork(
 /** `kovo.raceFork(fn)`: `fn('serial')` on one fresh fork, then `fn('parallel')` on another (never interleaved). */
 export function runRaceFork(
   core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
-  state: Pick<RoundState, 'fork' | 'signal'>,
+  state: Pick<RoundState, 'fork' | 'signal' | 'exchanges'>,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) => Promise<unknown>,
 ): Promise<void> {

@@ -10,7 +10,8 @@
  *       runs on a sibling fork that replays the probe fork's earlier hops, so a value-gated consumer confirms while a
  *       value-blind AND a state-gated value-blind clean twin never do (0 FP); a diverged replay refuses the chain; the
  *       decoy never reaches the probe universe; every fork is disposed;
- *   (4) fail closed: no fork universe, nesting, and a non-HTTP plane inside a fork reject; straddling chains refuse.
+ *   (4) fail closed: a fork round runs its whole wire on forks — no fork universe, nesting, a second fork, a live hop or
+ *       non-HTTP plane after fork use, and entry after a live exchange all reject; straddling chains refuse.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -32,6 +33,7 @@ import { settleChainReceipt } from '../src/server/verify/coding-prove/prove-chai
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   assertCanonicalUniverse,
+  chainForkScopeRefusalOf,
   forkFreshStateOf,
   runInFork,
 } from '../src/server/verify/coding-prove/prove-fork-universe.ts'
@@ -478,27 +480,46 @@ describe('P5C kovo.fork chain ablation isolation (paired vulnerable / clean twin
     assert.deepEqual([...h.forks.disposed].sort(), [...h.forks.checkouts].sort())
   })
 
-  it('a chain straddling the live target and a probe fork refuses before the kernel', async () => {
+  it('a round that already touched the live target cannot enter a fork; a straddling chain refuses', async () => {
     const h = chainHarness('gated')
     declareRoundChain(h.state, [], () => {})
-    const issued = await hop(h, '/issue', 'anonymous')
-    appendChainHop(h.state, issued)
-    const ports = { maskMinted: (t: string) => t, plane: chainPlaneBindPortsOf(h.core, h.state) }
-    const token = bindChainValueFromHop(h.state, issued, '/token', undefined, ports)
-    await runInFork(
-      h.core,
-      h.state,
-      async () => {
-        appendChainHop(h.state, await hop(h, `/act?token=${token}`))
-      },
-      fn => Promise.resolve(fn()),
+    appendChainHop(h.state, await hop(h, '/issue', 'anonymous'))
+    await assert.rejects(
+      runInFork(
+        h.core,
+        h.state,
+        () => 1,
+        fn => Promise.resolve(fn()),
+      ),
+      /fork_scope_unsupported/,
     )
-    const out = settleChainReceipt(h.core, h.state, REJECTED, 'bfla')
-    assert.equal(out.confirmed, false)
-    assert.ok(
-      h.counters.some(c => c.endsWith('chain_fork_scope_split')),
-      h.counters.join(','),
+    assert.equal(h.forks.checkouts.length, 0)
+    const probe = (exchangeId: string, forkId = 'p1') => ({
+      exchangeId,
+      forkId,
+      role: 'probe' as const,
+    })
+    const ablation = (exchangeId: string, forkId: string) => ({
+      exchangeId,
+      forkId,
+      role: 'ablation' as const,
+    })
+    assert.equal(chainForkScopeRefusalOf([], ['a', 'b'], ['d']), null)
+    assert.equal(
+      chainForkScopeRefusalOf([probe('a'), probe('b'), ablation('d', 's1')], ['a', 'b'], ['d']),
+      null,
     )
+    assert.match(
+      chainForkScopeRefusalOf([probe('b')], ['a', 'b'], []) ?? '',
+      /one kovo\.fork\(\) probe fork/,
+    )
+    assert.match(chainForkScopeRefusalOf([ablation('d', 's1')], ['a'], ['d']) ?? '', /live target/)
+    assert.match(
+      chainForkScopeRefusalOf([probe('a'), ablation('d', 'p1')], ['a'], ['d']) ?? '',
+      /own sibling fork/,
+    )
+    const race = { exchangeId: 'a', forkId: 'r1', role: 'race_parallel' as const }
+    assert.match(chainForkScopeRefusalOf([race], ['a'], []) ?? '', /one kovo\.fork\(\) probe fork/)
   })
 })
 
@@ -536,8 +557,18 @@ describe('P5C fail-closed fork scope', () => {
     assert.equal(inner, 'done')
     assert.equal(h.forks.checkouts.length, 1)
     assert.deepEqual(h.forks.disposed, h.forks.checkouts)
-    assert.doesNotThrow(() => assertCanonicalUniverse(h.state, 'kovo.ws'))
     assert.equal(h.state.fork.active.kind, 'canonical')
+    assert.throws(() => assertCanonicalUniverse(h.state, 'kovo.ws'), /fork_scope_unsupported/)
+    await assert.rejects(hop(h, '/issue', 'anonymous'), /fork_scope_unsupported/)
+    await assert.rejects(
+      runInFork(
+        h.core,
+        h.state,
+        () => 3,
+        fn => Promise.resolve(fn()),
+      ),
+      /fork_nested/,
+    )
   })
 
   it('a race run straddling universes or twins binds no fork fresh state', () => {

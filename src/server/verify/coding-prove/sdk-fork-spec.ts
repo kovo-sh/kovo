@@ -9,8 +9,8 @@ export const FORK_MEMBER: SdkMemberSpec = {
   type: '<T>(fn: () => Promise<T> | T) => Promise<T>',
   doc: [
     "Run `fn`'s `fetch` / `kovo.sync` hops on a fresh copy of the booted target (always disposed), URLs unchanged:",
-    'wrap destructive chains. Chain decoys inside it run on their own replayed sibling copy. `kovo.ws` /',
-    '`kovo.browser` inside it, nesting, or a run without a lab copy reject (`fork_unavailable`).',
+    'wrap the whole round (no request before it, none after it). Chain decoys run on their own replayed sibling',
+    'copy. `kovo.ws` / `kovo.browser`, nesting, or a run without a lab copy reject (`fork_unavailable`).',
   ],
   optional: false,
 }
@@ -20,6 +20,7 @@ export const RACE_FORK_MEMBER: SdkMemberSpec = {
   doc: [
     "Race twins on two fresh target copies: `fn('serial')` then `fn('parallel')`. Each call binds its own",
     '`freshState` setup, then fires the race as one `kovo.sync` (parallel) or awaited one by one (serial).',
+    'Like `kovo.fork`, it wraps the whole round.',
   ],
   optional: false,
 }
