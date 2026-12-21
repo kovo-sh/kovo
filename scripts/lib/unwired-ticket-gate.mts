@@ -28,12 +28,16 @@ export function allowedUnwiredTickets(
 ): ReadonlySet<string> {
   const out = gitOut(repo, ['log', ...COMMIT_BODY_LOG_ARGS, `${base}..${head}`], env)
   const commits = parseCommitTrailerLog(out, ALLOW_UNWIRED_TICKET_TRAILER)
-  if (commits === null) throw new Error(`unreadable git log ${base}..${head} (record without a commit sha)`)
+  if (commits === null)
+    throw new Error(`unreadable git log ${base}..${head} (record without a commit sha)`)
   return new Set(commits.flatMap(c => c.values).filter(v => v !== ''))
 }
 
 /** A row whose `ticket` the given trailer set authorizes. */
-export function ticketAuthorized(row: { readonly ticket?: unknown }, allowed: ReadonlySet<string>): boolean {
+export function ticketAuthorized(
+  row: { readonly ticket?: unknown },
+  allowed: ReadonlySet<string>,
+): boolean {
   return typeof row.ticket === 'string' && allowed.has(row.ticket.trim())
 }
 

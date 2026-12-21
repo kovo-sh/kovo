@@ -95,8 +95,9 @@ function trainReset(r: ReturnType<typeof repo>) {
   )
   assert.equal(p.status, 0, `${p.stdout}\n${p.stderr}`)
   const tip = p.stdout.trim().split('\n').at(-1)!
-  const keys = (JSON.parse(r.git('show', `${tip}:${BASELINE}`)) as { ticketedAdditions?: Row[] })
-    .ticketedAdditions?.map(x => x.key)
+  const keys = (
+    JSON.parse(r.git('show', `${tip}:${BASELINE}`)) as { ticketedAdditions?: Row[] }
+  ).ticketedAdditions?.map(x => x.key)
   return { keys, stderr: p.stderr }
 }
 
@@ -104,7 +105,10 @@ test('(a) a new ticketedAdditions row without an Allow-unwired-ticket trailer fa
   const r = repo(t, [OLD, NEW], 'feat: park an export')
   const res = checkUnwired(r.dir)
   assert.equal(res.code, 1, res.out)
-  assert.match(res.out, /ticketedAdditions \+ src\/b\.ts::fresh \(ticket T-NEW: no 'Allow-unwired-ticket: T-NEW'/)
+  assert.match(
+    res.out,
+    /ticketedAdditions \+ src\/b\.ts::fresh \(ticket T-NEW: no 'Allow-unwired-ticket: T-NEW'/,
+  )
   // A trailer naming a different ticket authorizes nothing.
   const other = repo(t, [OLD, NEW], 'feat: park\n\nAllow-unwired-ticket: T-OTHER')
   assert.equal(checkUnwired(other.dir).code, 1)
@@ -113,7 +117,10 @@ test('(a) a new ticketedAdditions row without an Allow-unwired-ticket trailer fa
 test('(a) the merge-train reset never carries an unauthorized new row onto the base copy', t => {
   const { keys, stderr } = trainReset(repo(t, [OLD, NEW], 'feat: park an export'))
   assert.deepEqual(keys, [OLD.key])
-  assert.match(stderr, /GENERATED_RESET_TICKET_REFUSED field=ticketedAdditions key=src\/b\.ts::fresh ticket=T-NEW/)
+  assert.match(
+    stderr,
+    /GENERATED_RESET_TICKET_REFUSED field=ticketedAdditions key=src\/b\.ts::fresh ticket=T-NEW/,
+  )
 })
 
 test('(b) a matching Allow-unwired-ticket trailer admits the new row in both gates', t => {
@@ -126,7 +133,10 @@ test('(b) a matching Allow-unwired-ticket trailer admits the new row in both gat
 })
 
 test('(b) the manual --allow-new-ticketed-addition opt-in admits the row without a trailer', t => {
-  const res = checkUnwired(repo(t, [OLD, NEW], 'chore: manual').dir, '--allow-new-ticketed-addition')
+  const res = checkUnwired(
+    repo(t, [OLD, NEW], 'chore: manual').dir,
+    '--allow-new-ticketed-addition',
+  )
   assert.equal(res.code, 0, res.out)
 })
 
