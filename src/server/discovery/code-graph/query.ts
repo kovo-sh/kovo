@@ -5,131 +5,22 @@
  * Closures (`--depth all`, `path`, `subclasses`) are breadth-first walks with a visited set, so they terminate on
  * cycles without any hop ceiling. Ambiguous (unresolved) call names are reported on stderr as a frontier.
  */
-import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
+import {
+  DEF,
+  DEF_COLS,
+  maxHops,
+  parseGrepLine,
+  QuerySession,
+  usage,
+  type Cmd,
+  type DefRow,
+} from './query-session.ts'
 import { CODE_GRAPH_SCHEMA_HINT, rowOf, rowsOf } from './schema.ts'
-import type { QueryOptions, QueryOutput, WalkDepth } from './types.ts'
-
-interface DefRow {
-  readonly id: number
-  readonly path: string
-  readonly name_line: number
-  readonly qualname: string
-}
-
-const DEF_COLS = 'd.id, d.path, d.line AS name_line, d.qualname'
-const DEF = { id: 'int', path: 'str', name_line: 'int', qualname: 'str' } as const
-
-/** A row a query's own key guarantees (meta root, a def id taken from an edge). */
-function must(row: Record<string, SQLOutputValue> | undefined, what: string) {
-  if (!row) throw new Error(`code-graph: missing ${what}`)
-  return row
-}
-
-const maxHops = (depth: WalkDepth, commandDefault: number): number => {
-  switch (depth.kind) {
-    case 'hops':
-      return depth.n
-    case 'all':
-      return Number.POSITIVE_INFINITY
-    case 'command_default':
-      return commandDefault
-  }
-}
-
-/** Parse one `rg -n` / `grep -n` line (`path:line:text`) into its path and line. */
-function parseGrepLine(raw: string): { readonly path: string; readonly line: number } | null {
-  const a = raw.indexOf(':')
-  if (a <= 0) return null
-  const b = raw.indexOf(':', a + 1)
-  const line = Number(raw.slice(a + 1, b === -1 ? raw.length : b))
-  return Number.isInteger(line) && line >= 1 ? { path: raw.slice(0, a), line } : null
-}
-
-class QuerySession {
-  readonly out: string[] = []
-  readonly err: string[] = []
-  private readonly root: string
-  private readonly sourceCache = new Map<string, readonly string[]>()
-
-  readonly db: DatabaseSync
-  readonly opts: QueryOptions
-
-  constructor(db: DatabaseSync, opts: QueryOptions) {
-    this.db = db
-    this.opts = opts
-    const row = db.prepare("SELECT value FROM meta WHERE key = 'root'").get()
-    this.root = rowOf(must(row, 'meta root'), { value: 'str' }).value
-  }
-
-  emit(json: object, text: string): void {
-    this.out.push(this.opts.json ? JSON.stringify(json) : text)
-  }
-
-  src(path: string, line: number): string {
-    let lines = this.sourceCache.get(path)
-    if (!lines) {
-      const abs = join(this.root, path)
-      lines = existsSync(abs) ? readFileSync(abs, 'utf8').split('\n') : []
-      this.sourceCache.set(path, lines)
-    }
-    return (lines[line - 1] ?? '').trim()
-  }
-
-  enclosing(path: string, line: number): DefRow[] {
-    const stmt = this.db.prepare(
-      `SELECT ${DEF_COLS} FROM defs d WHERE d.path = ? AND ? BETWEEN d.start_line AND d.end_line
-       ORDER BY d.start_line DESC, d.end_line ASC LIMIT 1`,
-    )
-    return rowsOf(stmt.all(path, line), DEF)
-  }
-
-  /** `path:line` -> enclosing def; `dir/` or `file` path prefix; `Owner.name` / qualname; plain name. */
-  resolveTarget(target: string): DefRow[] {
-    const loc = parseGrepLine(target)
-    if (loc && loc.path.length + 1 + String(loc.line).length === target.length) {
-      return this.enclosing(loc.path, loc.line)
-    }
-    const q = (where: string, ...args: string[]): DefRow[] =>
-      rowsOf(
-        this.db
-          .prepare(`SELECT ${DEF_COLS} FROM defs d WHERE ${where} ORDER BY d.path, d.line`)
-          .all(...args),
-        DEF,
-      )
-    if (target.includes('/')) {
-      let clean = target.startsWith('./') ? target.slice(2) : target
-      while (clean.startsWith('/')) clean = clean.slice(1)
-      while (clean.endsWith('/')) clean = clean.slice(0, -1)
-      const rows = q(`d.path = ? OR d.path LIKE (? || '/%')`, clean, clean)
-      if (rows.length > 0) return rows
-    }
-    if (target.includes('.')) {
-      const rows = q(`d.qualname = ? OR (d.owner || '.' || d.name) = ?`, target, target)
-      if (rows.length > 0) return rows
-    }
-    return q('d.name = ?', target)
-  }
-
-  defLine(r: DefRow, facts: string): string {
-    return `${r.path}:${r.name_line}: ${this.src(r.path, r.name_line)}  # ${facts}`
-  }
-
-  defById(id: number): DefRow {
-    const row = this.db.prepare(`SELECT ${DEF_COLS} FROM defs d WHERE d.id = ?`).get(id)
-    return rowOf(must(row, `def ${id}`), DEF)
-  }
-}
-
-type Cmd = (s: QuerySession, args: readonly string[]) => 0 | 1 | 2
-
-const usage = (s: QuerySession, msg: string): 2 => {
-  s.err.push(`kovo-graph: ${msg}`)
-  return 2
-}
+import type { QueryOptions, QueryOutput } from './types.ts'
 
 const symbols: Cmd = (s, [target]) => {
   if (!target) return usage(s, 'symbols requires <name|Owner.name|dir/prefix|path:line|->')
