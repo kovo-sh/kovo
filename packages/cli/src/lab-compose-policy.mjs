@@ -401,7 +401,7 @@ export function labComposeViolations(model, { root, hostRoot, project, text }) {
  * `hostname` (with `domainname` when set) and each network alias.
  * @param {string} name @param {any} svc @returns {{ key: string | null, dns: string }[]}
  */
-function labDnsNames(name, svc) {
+export function labDnsNames(name, svc) {
   const out = [{ key: null, dns: name }]
   const text = v => typeof v === 'string' && v !== ''
   if (text(svc.container_name)) out.push({ key: 'container_name', dns: svc.container_name })

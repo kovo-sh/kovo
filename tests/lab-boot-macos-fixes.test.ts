@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { harness } from './helpers/cli-setup-harness.ts'
 
 const PKG_SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
@@ -139,7 +140,7 @@ function world(f: F, s: Scenario) {
         composeFile: lab.LAB_COMPOSE_FILE,
         service,
         port,
-        engine,
+        engine: withEgressFakes(engine),
         rpc,
         home: f.home,
         enableLocalLab: async () => assert.fail('consent already given'),
@@ -203,8 +204,9 @@ test('several candidate ports: the one answering HTTP is the entry; a database p
   const ready = await w.boot()
   assert.equal(ready.kind, 'ready')
   assert.equal(ready.origin, f.origin('web', 3000))
-  const aliases = JSON.parse(w.override()).services
-  assert.deepEqual(Object.keys(aliases).sort(), ['db', 'web'])
+  const overridden: Record<string, any> = JSON.parse(w.override()).services
+  const aliased = Object.keys(overridden).filter(name => overridden[name].networks?.default?.aliases)
+  assert.deepEqual(aliased.sort(), ['db', 'web'])
   assert.equal(lab.readLabRecord(f.home, f.project).restore.service, 'web')
 
   const both = await world(f, { model: m }).boot()

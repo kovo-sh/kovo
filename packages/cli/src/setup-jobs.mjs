@@ -511,12 +511,14 @@ export function labData(result) {
           hostPorts: result.hostPorts,
           externalServices: result.externalServices,
           warnings: result.warnings,
+          blockedHosts: result.blockedHosts,
         }
       return {
         health,
         logs: result.services.map(({ name, logTail }) => ({ name, lines: logTail })),
         stage: result.stage,
         fixBy: result.fixBy,
+        blockedHosts: result.blockedHosts,
       }
     }
     default:

@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PKG_SRC = join(ROOT, 'packages', 'cli', 'src')
@@ -122,7 +123,7 @@ function fakeEngine(
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }
-  return { engine, probes }
+  return { engine: withEgressFakes(engine), probes }
 }
 
 function boot(f: ReturnType<typeof fixture>, engine: unknown, now: () => number = () => 0) {

@@ -458,9 +458,15 @@ List every real host the lab app still calls in `.kovo/lab.json`. Keys go in `.k
 { "externalServices": [{ "name": "Maps", "host": "maps.example.com", "mode": "test" }] }
 ```
 
-`mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. The lab network can
-reach the internet today: Kovo does not yet limit lab traffic to the listed hosts, so list every one of them. Kovo's
-own probes only ever target the app.
+`mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. A lab reaches only
+hosts someone allowed: its own services, Kovo's fakes, the hosts listed here, and package registries (npm, PyPI, Go,
+crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine mirrors) while images build. Kovo makes the lab networks
+internal and adds its own `kovo-egress` service, an HTTP proxy that is the only way out; every app service gets
+`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` (and `NODE_USE_ENV_PROXY=1` for Node), and ports the lab publishes are
+served by `kovo-egress`. A call to any other host fails, and `kovo lab boot --json` lists it in `data.blockedHosts`
+(`[{ "host", "phase": "build" | "runtime", "count" }]`) without failing the boot: point the app at a fake, or list
+the host here if the app really needs it. An app that ignores the proxy variables cannot reach any outside host.
+Kovo's own probes only ever target the app.
 
 ### Boot the lab
 

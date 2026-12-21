@@ -24,6 +24,7 @@ import {
   serviceStates,
   unreachableHint,
 } from './lab-boot.mjs'
+import { runtimeEgressReport } from './lab-egress.mjs'
 import { readLabManifest, readLabSecrets, scrubLabSecrets } from './lab-repo-config.mjs'
 
 /**
@@ -100,7 +101,7 @@ export function loopbackPortOpen(port) {
 export async function labRestore(ctx, input) {
   const manifest = readLabManifest(input.repo)
   if (manifest.kind === 'invalid')
-    return { kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint: manifest.reason }
+    return { kind: 'failed', stage: 'validate', fixBy: 'compose_file', services: [], hint: manifest.reason, blockedHosts: [] }
   const result = await restoreLab(ctx, input, manifest.externalServices)
   return scrubLabSecrets(result, readLabSecrets(input.repo))
 }
@@ -113,7 +114,7 @@ async function restoreLab(ctx, input, externalServices) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
-  const fail = (stage, fixBy, services, hint) => ({ kind: 'failed', stage, fixBy, services, hint })
+  const fail = (stage, fixBy, services, hint) => ({ kind: 'failed', stage, fixBy, services, hint, blockedHosts: [] })
   if (record === null || record.restore === null)
     return fail('start', 'kovo', [], `Kovo has no record of how this lab was started. ${REBOOT}.`)
   const spec = record.restore
@@ -155,6 +156,8 @@ async function restoreLab(ctx, input, externalServices) {
     return fail('health', fixBy, [{ name: spec.service, healthy: false, logTail }], hint)
   }
   const services = readyServices(await serviceStates(lab))
-  // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab.
-  return { kind: 'ready', origin: record.origin, projectId: record.projectId, services, externalServices, warnings: [] }
+  // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
+  // restored lab runs the egress gate the boot recorded in its override.
+  const { blockedHosts, warnings } = await runtimeEgressReport(lab)
+  return { kind: 'ready', origin: record.origin, projectId: record.projectId, services, externalServices, warnings, blockedHosts }
 }

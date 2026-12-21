@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const PKG_SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
 const lab: any = await import(pathToFileURL(join(PKG_SRC, 'lab-boot.mjs')).href)
@@ -36,7 +37,7 @@ function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Re
   const calls: string[] = []
   return {
     calls,
-    engine: {
+    engine: withEgressFakes({
       kovoProject: 'kovo',
       compose: async (_args: string[]): Promise<Res> => buildResult,
       docker: async (args: string[]) => {
@@ -46,7 +47,7 @@ function fakeEngine(memTotal: string, containers: string[] = [], buildResult: Re
         if (args[0] === 'inspect') return ok(`${containers.join('\n')}\n`)
         return assert.fail(`unexpected docker ${args.join(' ')}`)
       },
-    },
+    }),
   }
 }
 
