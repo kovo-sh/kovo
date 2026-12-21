@@ -35,6 +35,7 @@ export function workerAssignmentIdOf(
   if (caller === undefined) return sessionAssignmentId
   switch (caller.kind) {
     case 'run_session':
+    case 'root_agent':
       return sessionAssignmentId
     case 'swarm_worker':
       return `${sessionAssignmentId}::w:${caller.workerId}`
@@ -55,6 +56,7 @@ export function callerWorkerIdOf(
     case 'run_session':
       return sessionWorkerId
     case 'swarm_worker':
+    case 'root_agent':
       return caller.workerId
     case 'post_worker_adjudicator':
       return `adjudicator:${caller.leadId}`
@@ -74,6 +76,7 @@ export function roundCancelOf(
   if (caller === undefined) return runSignal
   switch (caller.kind) {
     case 'run_session':
+    case 'root_agent':
       return runSignal
     case 'swarm_worker':
     case 'post_worker_adjudicator':
@@ -102,6 +105,24 @@ export function withWorkerIdentity(
     lane,
     refusedWrites,
   })
+  return stampCaller(rt, caller)
+}
+
+/**
+ * W5-5: the Root session's runtime view: every send / round it starts is stamped `root_agent` (the run-session
+ * assignment and run signal, no lane), so a shared-explore write refusal lands on the board as an open obligation
+ * through `refusedWrites` instead of dying in the Root's script.
+ */
+export function withRootIdentity(
+  rt: MinimalSwarmRuntime,
+  workerId: string,
+  refusedWrites: RefusedWriteSink,
+): MinimalSwarmRuntime {
+  return stampCaller(rt, Object.freeze({ kind: 'root_agent', workerId, refusedWrites }))
+}
+
+/** `rt` with `caller` stamped on every broker send, proof round and explore round (ports otherwise identical). */
+function stampCaller(rt: MinimalSwarmRuntime, caller: RuntimeRoundCaller): MinimalSwarmRuntime {
   const { broker, kernel } = rt
   return {
     ...rt,
@@ -196,6 +217,7 @@ export function laneHopOf(
   if (caller === undefined) return 'unlaned'
   switch (caller.kind) {
     case 'run_session':
+    case 'root_agent':
     case 'post_worker_adjudicator':
       return 'unlaned'
     case 'swarm_worker':

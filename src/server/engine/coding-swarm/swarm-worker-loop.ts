@@ -56,7 +56,7 @@ import { errorSummary, type SwarmWorkspace } from './run-artifacts.ts'
 import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import type { OpenBoardLead } from './root-finish-telemetry.ts'
-import { openBoardLeadsSince } from './board-lead-claims.ts'
+import { idleSlotOpenLeads, openBoardLeadsSince } from './board-lead-claims.ts'
 import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type {
   RootIdleSurfaceFacts,
@@ -463,7 +463,12 @@ export class SwarmWorkerPool {
   ): Promise<RootWaitDelivery> {
     let result: SwarmWaitResult
     try {
-      result = { ...(await this.wait(this.o.signal, waitSec)), idleSurface: idleSurface() }
+      const waited = await this.wait(this.o.signal, waitSec)
+      const surface = idleSurface()
+      const events = () => this.o.board.readDeltaSince(0).events
+      const openLeads = idleSlotOpenLeads(waited, surface?.slots === 'idle', events)
+      if (openLeads !== waited.openLeads) this.o.counter('root.idle_open_leads_resurfaced')
+      result = { ...waited, openLeads, idleSurface: surface }
     } catch (err) {
       if (err instanceof RangeError) return { text: err.message, reports: 0, openLeads: 0 }
       throw err

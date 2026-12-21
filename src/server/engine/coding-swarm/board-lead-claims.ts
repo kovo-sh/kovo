@@ -11,6 +11,7 @@
 import { assertNever } from './seam-contracts.ts'
 import type { OpenBoardLead } from './root-finish-telemetry.ts'
 import {
+  isWholeTargetArea,
   leaseAreasOverlap,
   operationMatchesLeadRoute,
   type SwarmBoardEvent,
@@ -73,8 +74,13 @@ export function boardLeadClaims(events: readonly SwarmBoardEvent[]): BoardLeadSt
   type Row = { lead: BoardLead; claim: BoardLeadClaim; claimSeq: number; attempt: Attempt | null }
   const runningVerify = new Map<string, string>()
   const leads: Row[] = []
+  // A `whole-target` lead reaches every overlapping verify worker, but only a whole-target worker covers it: a
+  // sub-area worker that never touched the lead's surface must not hide it from `openLeads` (W5-5).
   const reaches = (lead: BoardLead, workerId: string, area: string): boolean =>
-    lead.workerId !== workerId && leaseAreasOverlap(lead.targetArea, area)
+    lead.workerId !== workerId &&
+    (isWholeTargetArea(lead.targetArea)
+      ? isWholeTargetArea(area)
+      : leaseAreasOverlap(lead.targetArea, area))
   /** A running overlapping `verify` worker, else the latest attempt, else `open`. */
   const uncoveredClaimOf = (lead: BoardLead, attempt: Attempt | null): BoardLeadClaim => {
     for (const [workerId, held] of runningVerify)
@@ -154,6 +160,19 @@ export function openBoardLeadsSince(
   const now = boardLeadClaims(events).filter(l => leadUnclaimed(l.claim))
   const changed = now.filter(l => l.claimSeq > cursor)
   return { openLeadCount: now.length, openLeads: unclaimedBoardLeads(changed) }
+}
+
+/**
+ * W5-5: the `openLeads` a `wait_for_workers` result carries. On an idle worker slot with unclaimed leads but no delta
+ * since the previous wait, every unclaimed lead re-surfaces, so the Root sees the actionable list whenever a slot frees.
+ */
+export function idleSlotOpenLeads(
+  delta: OpenBoardLeadsDelta,
+  slotIdle: boolean,
+  events: () => readonly SwarmBoardEvent[],
+): readonly OpenBoardLead[] {
+  if (!slotIdle || delta.openLeadCount === 0 || delta.openLeads.length > 0) return delta.openLeads
+  return unclaimedBoardLeads(boardLeadClaims(events()))
 }
 
 /** The unclaimed leads' board rows (the note fields without its `kind` / `audience` tags), in board order. */

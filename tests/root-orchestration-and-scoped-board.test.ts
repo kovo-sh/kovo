@@ -1,9 +1,40 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
 import { resolveMaxSubWorkers } from '../src/server/core/budgets/run-safety-budgets-workload.ts'
 import type { KovoConcurrencyTopology } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { openBoardLeadsSince } from '../src/server/engine/coding-swarm/board-lead-claims.ts'
+import {
+  recordSharedReconRefusal,
+  SeamBrokerRefusal,
+} from '../src/server/engine/coding-swarm/broker-refusal.ts'
+import { renderWorkerFocusLines } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import {
+  RefusedWriteFrontier,
+  refusedWriteLeadSink,
+} from '../src/server/engine/coding-swarm/refused-write-lead.ts'
+import {
+  UNTRACKED_COVERAGE_FACTS,
+  withRefusedWriteFrontier,
+} from '../src/server/engine/coding-swarm/root-coverage-frontier.ts'
+import type { RootIdleSurfaceFacts } from '../src/server/engine/coding-swarm/root-idle-surface.ts'
+import {
+  callerWorkerIdOf,
+  laneHopOf,
+  roundCancelOf,
+  withRootIdentity,
+  workerAssignmentIdOf,
+} from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
+import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import {
+  createSwarmRunLedger,
+  type MinimalSwarmRuntime,
+} from '../src/server/engine/coding-swarm/worker-loop.ts'
+import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   RootOrchestrator,
   type RootOrchestrationHost,
@@ -16,6 +47,7 @@ import {
   leaseAreasOverlap,
   renderSwarmBoardEvent,
   SwarmBoard,
+  WHOLE_TARGET_LEASE_AREA,
 } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmToolCall } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
@@ -429,5 +461,141 @@ describe('c90 M4-A: zero-lease audit workers and coverage-aware open board leads
       [2, 6],
       "w3's proving stop without a confirmation settles neither lead",
     )
+  })
+})
+
+describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfacing, out-of-lens hand-off', () => {
+  const ORIGIN = 'http://127.0.0.1:4013'
+
+  it("the Root's refused DELETE becomes a board lead and a tier0Open obligation (root_agent caller)", async () => {
+    const board = new SwarmBoard(() => assert.fail('no truncation expected'))
+    const frontier = new RefusedWriteFrontier()
+    const counters: string[] = []
+    const sink = refusedWriteLeadSink(board, frontier, 'root', n => void counters.push(n))
+    const sent: unknown[] = []
+    const base = {
+      broker: { send: async (_persona: string, req: unknown) => void sent.push(req) },
+      kernel: {
+        runProofScript: async (input: unknown) => void sent.push(input),
+        runExploreScript: async (input: unknown) => void sent.push(input),
+      },
+    } as unknown as MinimalSwarmRuntime
+    const rootRt = withRootIdentity(base, 'root', sink)
+    await rootRt.broker.send('alice', { method: 'DELETE', url: `${ORIGIN}/api/items/12` })
+    const caller = (sent[0] as { caller: RuntimeRoundCaller }).caller
+    assert.equal(caller.kind, 'root_agent')
+    // The Root keeps the run-session assignment and run signal; it holds no tenant lane.
+    const run = new AbortController().signal
+    assert.equal(workerAssignmentIdOf('sess', caller), 'sess')
+    assert.equal(callerWorkerIdOf(caller, 'root'), 'root')
+    assert.equal(roundCancelOf(run, caller), run)
+    assert.equal(laneHopOf(caller, 't1'), 'unlaned')
+    const refusal = new SeamBrokerRefusal('BROKER_DENIED', ORIGIN, 'shared_recon_destructive_refused')
+    recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12')
+    const open = withRefusedWriteFrontier(UNTRACKED_COVERAGE_FACTS, frontier).openFrontier()
+    assert.deepEqual(
+      open.tier0Open.map(l => l.key),
+      ['refused_write:DELETE /api/items/{id}'],
+    )
+    const leads = openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads
+    assert.deepEqual(
+      leads.map(l => [l.workerId, l.targetArea, l.route]),
+      [['root', 'api/items/{id}', 'DELETE /api/items/{id}']],
+    )
+    assert.deepEqual(counters, ['board.refused_write_posted'])
+  })
+
+  it("a 'whole-target' lead reaches running verify workers but only a whole-target worker covers it", () => {
+    assert.equal(leaseAreasOverlap(WHOLE_TARGET_LEASE_AREA, 'src/api'), true)
+    assert.equal(leaseAreasOverlap('src/api', ` ${WHOLE_TARGET_LEASE_AREA} `), true)
+    assert.equal(leaseAreasOverlap('src/api', 'web'), false)
+    const board = new SwarmBoard(() => {})
+    assert.equal(board.claimArea('w1', 'src/api'), true)
+    board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/api' })
+    const lead = board.postLead('host', WHOLE_TARGET_LEASE_AREA, 'cross-principal 2xx on GET /api/x')
+    assert.equal(lead.kind, 'posted')
+    const delivered = board.readScopedDeltaFor('w1', 0).events
+    assert.ok(
+      delivered.some(e => e.kind === 'note' && e.audience === 'lead'),
+      'the whole-target lead reaches the running sub-area verify worker',
+    )
+    const open = () =>
+      openBoardLeadsSince(board.readDeltaSince(0).events, 0).openLeads.map(l => l.targetArea)
+    assert.deepEqual(open(), [WHOLE_TARGET_LEASE_AREA], 'a sub-area verify worker never covers it')
+    board.recordWorkerLifecycle('w1', { phase: 'stopped', reason: 'finished', proveCalls: 0 })
+    board.recordWorkerLifecycle('w2', {
+      phase: 'spawned',
+      mode: 'verify',
+      area: WHOLE_TARGET_LEASE_AREA,
+    })
+    assert.deepEqual(open(), [], 'a whole-target verify worker covers it')
+  })
+
+  it('an idle worker slot re-surfaces every unclaimed lead when none changed since the last wait', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'w5-5-idle-'))
+    const controller = new AbortController()
+    const board = new SwarmBoard(() => {})
+    const counters: string[] = []
+    const pool = new SwarmWorkerPool({
+      // No worker is launched: the pool only reads the board.
+      rt: { telemetry: { recordCounter: () => {} } } as unknown as MinimalSwarmRuntime,
+      llm: { complete: async () => assert.fail('no LLM call expected') },
+      board,
+      refusedWrites: new RefusedWriteFrontier(),
+      ledger: createSwarmRunLedger(),
+      target: 'http://127.0.0.1:9/',
+      sessionPrefix: 'w5-5',
+      signal: controller.signal,
+      admitTurn: () => true,
+      budgetUsd: 1,
+      deadlineMs: () => null,
+      contextWindow: 200_000,
+      toolOutputMaxBytes: 64_000,
+      scratchRoot: dir,
+      counter: n => void counters.push(n),
+      failRun: err => {
+        throw err
+      },
+      now: Date.now,
+    })
+    const idle = { slots: 'idle' } as RootIdleSurfaceFacts
+    const busy = { slots: 'busy', noWriteSiblingOps: [] } as unknown as RootIdleSurfaceFacts
+    const leadsOf = async (surface: RootIdleSurfaceFacts | null) => {
+      const r = JSON.parse((await pool.waitForWorkers(0.01, () => surface)).text) as {
+        openLeadCount: number
+        openLeads: { seq: number }[]
+      }
+      return [r.openLeadCount, r.openLeads.map(l => l.seq)]
+    }
+    try {
+      board.postLead('w9', 'src/billing', 'tenant id flows unchecked')
+      assert.deepEqual(await leadsOf(null), [1, [1]], 'a new lead is delivered once')
+      assert.deepEqual(await leadsOf(busy), [1, []], 'busy slots: no re-delivery')
+      assert.deepEqual(await leadsOf(null), [1, []])
+      assert.deepEqual(await leadsOf(idle), [1, [1]], 'an idle slot re-surfaces the unclaimed lead')
+      assert.deepEqual(counters.filter(n => n === 'root.idle_open_leads_resurfaced').length, 1)
+    } finally {
+      controller.abort()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('a lens-scoped worker brief carries the one-line out-of-lens hand-off; a lens-less one does not', () => {
+    const handoff =
+      'If you spot a concrete defect outside your lens, post it with ' +
+      "`kovo-board lead <area> --route 'METHOD /path' <text>` so another lane verifies it."
+    const lensed = renderWorkerFocusLines({ lens: 'cross_tenant', attempt: null, leadLine: null })
+    assert.equal(lensed.at(-1), handoff)
+    assert.equal(lensed.filter(l => l === handoff).length, 1)
+    const plain = renderWorkerFocusLines({ lens: null, attempt: null, leadLine: '#3 lead x' })
+    assert.ok(!plain.includes(handoff))
+  })
+
+  it('the KV-cached session prompts stay at the exact token budget (2139/1698/1940)', () => {
+    const r = spawnSync(process.execPath, ['scripts/lib/session-prompt-token-budget.mts'], {
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /"root":2139,"child_audit":1698,"child_verify":1940/)
   })
 })

@@ -247,11 +247,20 @@ export function canonicalLeaseArea(raw: string): string | null {
   return segments.join('/')
 }
 
+/** W5-5: the whole-target wildcard area (the Root's own and its host wire-fact leads'): it overlaps every area. */
+export const WHOLE_TARGET_LEASE_AREA = 'whole-target'
+
+/** Is `area` the whole-target wildcard (canonical or trimmed legacy text)? */
+export const isWholeTargetArea = (area: string): boolean =>
+  (canonicalLeaseArea(area) ?? area.trim()) === WHOLE_TARGET_LEASE_AREA
+
 /**
  * Two lease areas conflict when one is a whole-segment prefix of the other (`src/api` vs `src/api/users`, never
- * `src/api` vs `src/apiv2`). A non-canonical (legacy label) area compares by its trimmed text.
+ * `src/api` vs `src/apiv2`), or when either is the `WHOLE_TARGET_LEASE_AREA` wildcard. A non-canonical (legacy label)
+ * area compares by its trimmed text.
  */
 export function leaseAreasOverlap(a: string, b: string): boolean {
+  if (isWholeTargetArea(a) || isWholeTargetArea(b)) return true
   const sa = (canonicalLeaseArea(a) ?? a.trim()).split('/')
   const sb = (canonicalLeaseArea(b) ?? b.trim()).split('/')
   const shared = Math.min(sa.length, sb.length)
