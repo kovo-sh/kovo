@@ -17,7 +17,8 @@
  *    key (`probeAddressSlot`, `db-row-diff-request-values.ts`; never a body value leaf), unambiguous across tables, the
  *    actor's own rows and, for a body key, every key and value the request carries;
  *  - controls: a cited third-tenant peer's bound denial of the probe's own request, whose served own-row run of that
- *    request follows `s3` (`candidateDischarges`, `db-row-diff-controls.ts`);
+ *    request follows `s3` (`candidateDischarges`, `db-row-diff-controls.ts`), the peer sharing every mailbox domain the
+ *    actor and the owner share (P2-2A4 `P1-03`, `controlSharesPartyDomains`);
  *  - the run is quiet around that discharge (`runQuietVeto`, `db-row-diff-run-vetoes.ts`: ONE total three-region veto
  *    over every sealed exchange, prior rounds included) and the broker attests the origin quiesced over
  *    `[s0, peerOwn]`; the row does not move across the controls (`s0 → s1`), nor does any other owner row (ambient
@@ -65,6 +66,7 @@ import {
   probeAddressSlot,
   type ProbeAddressSlot,
 } from './db-row-diff-request-values.ts'
+import { controlSharesPartyDomains } from './db-row-read-stage.ts'
 import {
   isDecodedWrite,
   keyPlaneNames,
@@ -349,7 +351,9 @@ export function evaluateDbRowDiffStage(input: DbRowDiffStageInput): DbRowDiffSta
   // S9: judged before any discharge or credit (a `peerOwn` replaying a self-naming body never speaks first).
   if (!contrastNeutral(input, br.s0, r1, r2, { owner, actor }, actorIds))
     return reject('db_row_diff_actor_principal_value')
-  const candidates = candidateDischarges(frame, owner, actor, slot)
+  const candidates = candidateDischarges(frame, owner, actor, slot).filter(c =>
+    controlSharesPartyDomains(br.s0, c),
+  )
   if (candidates.length === 0) return reject('db_row_diff_control_not_denied')
   const exemption: OwnerCreateExemption = {
     targetCanaries: textOf(r0).flatMap(canaryTokensOf),
