@@ -270,7 +270,9 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
     const denied = c?.ledger?.[2]
     return (
       denied !== undefined &&
-      (denied.method !== 'GET' || String(denied.pathAndQuery).endsWith('-sibling'))
+      (denied.method !== 'GET' ||
+        String(denied.pathAndQuery).endsWith('-sibling') ||
+        String(denied.pathAndQuery).endsWith('/settings'))
     )
   },
   moveProbeBeforeMemberRefusal: s =>

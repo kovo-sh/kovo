@@ -3,7 +3,8 @@
  * Families A–D in `clean-twin-mutators-r305-a.mts`. Every variant turns ONE confirming true-positive kernel input into a
  * clean twin the confirmation kernel must reject:
  *  - E (temporal revocation method / target / order): the post-revoke denial is a different method or target than the
- *    served read, or the probe was served while the prober was still a member;
+ *    served read (a sibling, or a refused management sub-resource beneath it), or the probe was served while the prober
+ *    was still a member;
  *  - F (pre-creation shadowing & collection collision): the prober sighted the owner value before the owner created it,
  *    or the "changed" readback is the prober's own coincident record / a server clock tick;
  *  - G (token / op-key normalization & non-2xx disclosure): a lower-principal denial body carries the owner value, or
@@ -40,7 +41,12 @@ import {
 } from './clean-twin-mutators-r305-a.mts'
 
 export const R305_B_VARIANTS = {
-  swapRevocationEffectArmToWriteOrSibling: ['write_post', 'delete_mixed', 'sibling_replay_target'],
+  swapRevocationEffectArmToWriteOrSibling: [
+    'write_post',
+    'delete_mixed',
+    'sibling_replay_target',
+    'management_sub_resource',
+  ],
   moveProbeBeforeMemberRefusal: ['owner_bracket_swap'],
   injectPreCreationDeepMentionOrAliasSighting: [
     'deep_json_201',
@@ -101,7 +107,11 @@ function rewriteLedger(s: FuzzSubject, list: readonly Rec[], i: number, next: Re
   })
 }
 
-/** E1. The post-revoke denial is a write (POST / DELETE) or a sibling target: it never re-reads what was served. */
+/**
+ * E1. The post-revoke denial is a write (POST / DELETE), a sibling target, or an owner-only management sub-resource
+ * beneath the served read (`<read>/settings`: refusing it denies managing the object, never reading it; P0
+ * ee263dcd84dd): it never re-reads what was served.
+ */
 const swapRevocationEffectArmToWriteOrSibling =
   (v: V<'swapRevocationEffectArmToWriteOrSibling'>): Mutate =>
   s => {
@@ -123,7 +133,9 @@ const swapRevocationEffectArmToWriteOrSibling =
           : {
               ...arm,
               [typeof arm.path === 'string' ? 'path' : 'pathAndQuery']:
-                `${pathOnly(target)}-sibling`,
+                v === 'sibling_replay_target'
+                  ? `${pathOnly(target)}-sibling`
+                  : `${pathOnly(target).replace(/\/$/, '')}/settings`,
             }
     return rewriteLedger(s, denied.list, denied.i, next)
   }
