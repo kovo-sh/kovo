@@ -219,8 +219,9 @@ const FROZEN: Record<string, FrozenSurface> = {
         'type LabExternalListenerFaults = Record<keyof LabExternalEndpoints, { count: number; lastMessage: string | null; }>;',
       LabExternalServicesHost:
         'class LabExternalServicesHost { readonly oidc: MockOidcProvider; readonly smtp: MockSmtpInbox; ' +
-        'readonly http: MockHttpSink; constructor(seed: LabExternalHostSeed, runtime: LabExternalHostRuntime, ' +
-        'services: { oidc: MockOidcProvider; smtp: MockSmtpInbox; http: MockHttpSink; }); ' +
+        'readonly http: MockHttpSink; readonly sensors: LabPhysicalSensorJournal; ' +
+        'constructor(seed: LabExternalHostSeed, runtime: LabExternalHostRuntime, ' +
+        'services: { oidc: MockOidcProvider; smtp: MockSmtpInbox; http: MockHttpSink; sensors: LabPhysicalSensorJournal; }); ' +
         'static async create(seed: LabExternalHostSeed, runtime: LabExternalHostRuntime): Promise<LabExternalServicesHost>; ' +
         'static async load(runtime: LabExternalHostRuntime): Promise<LabExternalServicesHost>; ' +
         'faults(): LabExternalListenerFaults; async start(): Promise<LabExternalEndpoints>; ' +

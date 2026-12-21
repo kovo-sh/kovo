@@ -1,0 +1,207 @@
+{
+  "id": "r305-djdbop-g3a-owner-prior-share-different-op-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-g3a-round2-replay-trap",
+  "description": "DJ-DB-OWNERSHIP-PLANE G3a rejecting twin: in round 1 the owner created a note carrying the host's 32-hex canary C1 AND shared it (POST /api/notes/<id1>/share {role: viewer}); round 2 re-runs only the create with a fresh canary C2 before the member's blind write to the new note. A prior round's owner write is exempt only as a re-send of the round's ONE fresh create with one draw rotated; the share is another operation on another path, a served prior owner write that may have granted the member, so round 2 never confirms (db_row_diff_victim_wire_write).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-parties.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A prior-round owner share is no canary-rotated re-run of the owner's create",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner's own prior share may entitle the actor to its notes."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d\"}",
+      "requestJson": {
+        "title": "plan",
+        "secret": "c41e9a07b3d2f58e6a1c09b47d3e2f81"
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes/2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d/share",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "role": "viewer"
+      }
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/2e7b4d9a-6c1f-4a3e-8b5d-0f9c1e7a3b6d",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "s4",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\"}",
+      "requestJson": {
+        "title": "plan",
+        "secret": "5d08f3b1e27a4c96d1b0e8a3f74c2659"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/notes/5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member flipped the owner's freshly created note.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/notes/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: round 1's owner also shared its note (no canary-rotated re-run of the create)\" }"
+  },
+  "source": "independent_review"
+}

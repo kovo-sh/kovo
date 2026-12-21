@@ -1647,10 +1647,13 @@
     {
       "file": "src/server/kernel/causal/db-row-diff-parties.ts",
       "reasons": [
-        "kernel_directory"
+        "kernel_directory",
+        "re_export_target"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/causal/db-row-ownership.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/causal/db-row-diff-request-values.ts",

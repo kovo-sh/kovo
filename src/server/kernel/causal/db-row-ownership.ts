@@ -31,7 +31,6 @@ import {
 } from '../support/object-address.ts'
 import { foldRequestHeaders } from '../support/object-address-planes.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
-import { uniformSpanBits } from '../support/uniform-span-bits.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
 import { bodyText } from './adapters/authz-causal-bridge-helpers.ts'
@@ -43,6 +42,8 @@ import {
   type Owner,
   type PartyIdentities,
 } from './db-row-diff-parties.ts'
+
+export { canaryTokensOf, uniformCanaryBits } from './db-row-diff-parties.ts'
 import type { ProbeAddressSlot } from './db-row-diff-request-values.ts'
 import type { DbRowDiffRejectCode } from './db-row-diff-types.ts'
 
@@ -290,47 +291,7 @@ export function locateByCanary(s: IndexedSnapshot, canary: string): IndexedRow |
   return s.rows.has(rowKey(hit.row.table, hit.row.pk)) ? hit : null
 }
 
-// ---- G1: the ONE canary entropy judge and the ONE small-integer slot judge ----
-
-const HEX = '0123456789abcdef'
-/** The host's 16-byte draw: 32 hex chars are `127` honest bits (`uniformSpanBits`), so the bar is 127. */
-const CANARY_FLOOR_BITS = 127
-/** A uniform draw of the bar's length spans many code points; a trivial or periodic string does not. */
-const CANARY_MIN_DISTINCT = 8
-
-/**
- * `token`'s honest uniform bits as ONE host draw, or `null` below the 127-bit bar: an all-lowercase-hex token over 16
- * code points (32+ chars: 127+ bits; 31 chars: 123), the one alphabet every host canary draw is laid out in
- * (`randomBytes(n).toString('hex')`: the mint grammar of `formatted-canary-custody.ts`, the DB plane's canary token).
- * No wider alphabet is credited: a run over `[A-Za-z0-9_-]` is any identifier or word (`quarterly_revenue_summary`),
- * so its length bounds nothing about its entropy. Fewer than 8 distinct code points is no draw.
- */
-export function uniformCanaryBits(token: string): number | null {
-  const chars = [...token]
-  if (new Set(chars).size < CANARY_MIN_DISTINCT || !chars.every(ch => HEX.includes(ch))) return null
-  const bits = uniformSpanBits(HEX.length, chars.length)
-  return bits !== null && bits >= CANARY_FLOOR_BITS ? bits : null
-}
-
-/** Maximal runs of `v` over `alphabet`'s code points. */
-function runsOver(v: string, alphabet: string): string[] {
-  const out: string[] = []
-  let run = ''
-  for (const ch of v) {
-    if (alphabet.includes(ch)) {
-      run += ch
-    } else if (run !== '') {
-      out.push(run)
-      run = ''
-    }
-  }
-  return run === '' ? out : [...out, run]
-}
-
-/** Every maximal lowercase-hex run of `v` that is a >= 127-bit draw (`uniformCanaryBits`). */
-export function canaryTokensOf(v: string): readonly string[] {
-  return [...new Set(runsOver(v, HEX))].filter(t => uniformCanaryBits(t) !== null)
-}
+// ---- G1: the ONE small-integer slot judge (the ONE canary entropy judge lives in `db-row-diff-parties.ts`) ----
 
 /** `arm`'s decoded request address surface (`object-address.ts`; `null`: a plane is undecidable or the body lossy). */
 export function addressSurfaceOf(

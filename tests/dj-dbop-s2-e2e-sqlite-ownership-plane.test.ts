@@ -470,22 +470,13 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: FRESH_READ })
     for (const c of ['opened', 'sPre.complete', 'sPost.complete', 'peer_own_sent'])
       assert.equal(r.counters.get(`coding_prove.db_row_read.${c}`), 2, `${c}: ${dump(r)}`)
-    // G1: bob's one fresh canary-carrying create is no grant, so round 1 confirms on the DB read stage.
-    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 1, dump(r))
-    assert.equal(
-      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_victim_wire_write'),
-      undefined,
-      dump(r),
-    )
-    // OPEN GAP (pinned, kernel identity harvest): round 2 re-runs the create (a new note); `partyIdentitiesOf` counts
-    // round 1's disclosed canary as an id issued to the actor, and bob's round-1 note sits on the new note's frontier
-    // (through bob's `users` row), so `actorLinked` refuses round 2. Never an FP.
-    assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(
-      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested'),
-      1,
-      dump(r),
-    )
+    // G1: bob's one fresh canary-carrying create is no grant. G3a: round 2 re-runs the create (a new note); round 1's
+    // disclosed canary is bob's own value (never an id issued to the actor) and round 1's create is the same create
+    // with its canary rotated, so both rounds confirm on the DB read stage.
+    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 2, dump(r))
+    assert.equal(r.out.confirmed, true, dump(r))
+    for (const v of ['db_row_diff_victim_wire_write', 'db_row_diff_row_owner_unattested'])
+      assert.equal(r.counters.get(`coding_prove.db_row_read.vetoed.${v}`), undefined, dump(r))
   })
 
   it('TP-1b: a planted `bounded_text` (22-char base64url) canary is cleanly refused under the hex-only seal', async t => {
@@ -545,17 +536,16 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
   it('TP-3b: a small-integer note write carrying a fresh mutation canary confirms on the DB write stage', async t => {
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script: SMALL_INT_WRITE })
     // G2: the small-int key on ONE terminal request-target slot plus the probe's fresh mutationCanary opens the write
-    // bracket; carol's slot-scoped own-row run (`/api/notes/3`) discharges, and round 1 confirms on the kernel's
-    // small-int credit (the changed title carries the canary).
+    // bracket; carol's slot-scoped own-row run (`/api/notes/3`) discharges on the kernel's small-int credit (the
+    // changed title carries the canary). G3a: round 2's probe carries a fresh mint, and round 1's served write and peer
+    // run are the same claim with that one draw rotated (`sameProbeReplay`), so both rounds confirm.
     for (const c of ['opened', 'armed', 'peer_own_sent'])
       assert.equal(r.counters.get(`coding_prove.db_row_bracket.${c}`), 2, `${c}: ${dump(r)}`)
-    assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 1, dump(r))
-    // OPEN GAP (pinned, kernel run veto): round 2's probe carries a fresh mint, so round 1's served write is no
-    // byte-exact replay of it and reads as the actor's prior write (`db_row_diff_actor_prior_write`). Never an FP.
-    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 2, dump(r))
+    assert.equal(r.out.confirmed, true, dump(r))
     assert.equal(
       r.counters.get('coding_prove.causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'),
-      1,
+      undefined,
       dump(r),
     )
   })

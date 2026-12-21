@@ -11,6 +11,7 @@
 import { z } from 'zod'
 import { CaptureRing } from './ext-mock-http.ts'
 import type { CaptureRingTelemetry } from './ext-mock-http.ts'
+import type { LabPhysicalSensorJournal, LabSensorPeer } from './physical-sensor-envelope.ts'
 
 export interface CapturedMail {
   seq: number
@@ -79,18 +80,25 @@ export class MockSmtpInbox {
   readonly #ring: CaptureRing<CapturedMail>
   readonly #nowMs: () => number
   readonly #errors: Record<SmtpProtocolErrorCode, number>
+  readonly #sensors: LabPhysicalSensorJournal
 
   constructor(
     ring: CaptureRing<CapturedMail>,
     errors: Record<SmtpProtocolErrorCode, number>,
     nowMs: () => number,
+    sensors: LabPhysicalSensorJournal,
   ) {
     this.#ring = ring
     this.#errors = errors
     this.#nowMs = nowMs
+    this.#sensors = sensors
   }
 
-  static create(captureBudgetBytes: number, nowMs: () => number): MockSmtpInbox {
+  static create(
+    captureBudgetBytes: number,
+    nowMs: () => number,
+    sensors: LabPhysicalSensorJournal,
+  ): MockSmtpInbox {
     const errors = {
       line_too_long: 0,
       message_too_large: 0,
@@ -102,15 +110,21 @@ export class MockSmtpInbox {
       new CaptureRing('smtp_inbox', captureBudgetBytes, mailBuckets),
       errors,
       nowMs,
+      sensors,
     )
   }
 
-  static restore(raw: unknown, nowMs: () => number): MockSmtpInbox {
+  static restore(
+    raw: unknown,
+    nowMs: () => number,
+    sensors: LabPhysicalSensorJournal,
+  ): MockSmtpInbox {
     const state = inboxStateSchema.parse(raw)
     return new MockSmtpInbox(
       CaptureRing.restore('smtp_inbox', state.ring, mailSchema, mailBuckets),
       { ...state.protocolErrors },
       nowMs,
+      sensors,
     )
   }
 
@@ -118,9 +132,9 @@ export class MockSmtpInbox {
     return this.#ring.budgetBytes
   }
 
-  /** New per-connection protocol session bound to this inbox. */
-  openSession(hostname: string): SmtpSession {
-    return new SmtpSession(this, hostname)
+  /** New per-connection protocol session bound to this inbox and its kernel-attested peer. */
+  openSession(hostname: string, peer: LabSensorPeer): SmtpSession {
+    return new SmtpSession(this, hostname, peer)
   }
 
   /** Host-only: retained mail matching the filter (oldest first); a match the ring may have evicted raises drift. */
@@ -165,16 +179,20 @@ export class MockSmtpInbox {
     this.#errors[code] += 1
   }
 
-  /** Admits one completed transaction; returns the queued seq or null when it alone exceeds the budget. */
+  /**
+   * Admits one completed transaction; returns the queued seq or null when it alone exceeds the budget. An admitted
+   * mail also lands as an `smtp_delivery` physical sensor envelope.
+   */
   capture(
     envelope: { mailFrom: string; rcptTo: string[] },
     data: Buffer,
     envelopeBytes: number,
+    peer: LabSensorPeer,
   ): number | null {
     const raw = data.toString('latin1')
     const headers = parseHeaders(headerBlock(raw))
     const receivedAtMs = this.#nowMs()
-    return this.#ring.append(Math.max(envelopeBytes + data.length, 1), seq => ({
+    const seq = this.#ring.append(Math.max(envelopeBytes + data.length, 1), seq => ({
       seq,
       mailFrom: envelope.mailFrom,
       rcptTo: [...envelope.rcptTo],
@@ -183,6 +201,14 @@ export class MockSmtpInbox {
       raw,
       receivedAtMs,
     }))
+    if (seq !== null) {
+      const { mailFrom, rcptTo } = envelope
+      this.#sensors.record(
+        { kind: 'smtp_delivery', mailSeq: seq, mailFrom, rcptTo: [...rcptTo], peer },
+        { kind: 'bytes', bytes: data },
+      )
+    }
+    return seq
   }
 }
 
@@ -193,6 +219,7 @@ class SmtpSession {
   readonly #inbox: MockSmtpInbox
   readonly #hostname: string
   readonly #budget: number
+  readonly #peer: LabSensorPeer
   #greeted = false
   #mailFrom: string | null = null
   #rcptTo: string[] = []
@@ -204,9 +231,10 @@ class SmtpSession {
   #pendingOverflow = false
   #closed = false
 
-  constructor(inbox: MockSmtpInbox, hostname: string) {
+  constructor(inbox: MockSmtpInbox, hostname: string, peer: LabSensorPeer) {
     this.#inbox = inbox
     this.#hostname = hostname
+    this.#peer = peer
     this.#budget = inbox.captureBudgetBytes
   }
 
@@ -303,7 +331,7 @@ class SmtpSession {
       this.#rcptTo.reduce((sum, r) => sum + Buffer.byteLength(r), 0)
     const seq = mode.oversize
       ? null
-      : this.#inbox.capture(envelope, Buffer.concat(mode.chunks), envelopeBytes)
+      : this.#inbox.capture(envelope, Buffer.concat(mode.chunks), envelopeBytes, this.#peer)
     this.#resetTransaction()
     if (seq === null)
       this.#reject(out, 'message_too_large', '552 5.3.4 Message size exceeds the capture budget')

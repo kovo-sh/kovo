@@ -130,17 +130,16 @@ export interface BoundaryActor {
   readonly actorPersona?: string | null
   readonly actorTenant?: string | null
   readonly actorRole?: string | null
-  /**
-   * Host-attested (vault `platformScope`) platform scope of the actor; absent on legacy string-only vaults, whose
-   * `actorRole` platform-scope token ({@link isPlatformScopeToken}) still seals them.
-   */
-  readonly actorPlatformScope?: boolean
   readonly credentialFingerprint?: string | null
 }
 
-/** True when an actor holds platform scope: the host-attested typed flag, or the legacy platform-scope role token. */
-const holdsPlatformScope = (ex: BoundaryActor): boolean =>
-  ex.actorPlatformScope === true || isPlatformScopeToken(ex.actorRole)
+/**
+ * True when an actor holds platform scope: its host-recorded `actorRole` names the one platform-scope token
+ * ({@link isPlatformScopeToken}). pmr-971f05dc5887: the ONE seal path; every member read here is one the host's
+ * exchange producers set (the vault's typed `platformScope` flag is not on the exchange, so no optional kernel field
+ * silently falls back for it).
+ */
+const holdsPlatformScope = (ex: BoundaryActor): boolean => isPlatformScopeToken(ex.actorRole)
 
 /** The boundary party of an oracle-shaped actor (anonymous when persona / tenant / role is public). */
 export function boundaryPartyOf(ex: BoundaryActor): BoundaryParty {
@@ -214,7 +213,7 @@ export function isAncestorTenant(
 
 /**
  * DJ-GFT S3 (fail closed): `prober_platform_scope` when the prober, or any exchange of the pool sent by the same
- * principal, holds platform scope (`actorPlatformScope`, or an `isPlatformScopeToken` role). The principal is keyed by its non-empty,
+ * principal, holds platform scope (an `isPlatformScopeToken` role). The principal is keyed by its non-empty,
  * non-public `actorPersona` OR its non-empty `credentialFingerprint` (never its tenant, so a wider match only rejects
  * more): a platform-scope role the prober shows anywhere in the round is never a cross-tenant isolation break.
  */

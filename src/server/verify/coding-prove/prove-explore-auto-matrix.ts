@@ -18,6 +18,7 @@ import type {
   AutoMatrixLeakCell,
   ExploreAutoMatrixAdmission,
   ExploreAutoMatrixRow,
+  ExploreWriteReplay,
 } from '../../core/ports/explore-auto-matrix.ts'
 import type {
   ExploreScriptOutcome,
@@ -31,6 +32,9 @@ import { collectPhysicalEffectRows, type ExploreReplayLedger } from './wire-repl
 
 /** The oracle + mode a `canary_bytes` row settles under (the read matrix's own `tenancy_canary` read). */
 const AUTO_MATRIX_PROOF = { oracle: 'tenancy_canary', mode: 'read' } as const
+
+/** The oracle + mode a `write_replay` row settles under (the DB row-diff bracket around its one probe). */
+const WRITE_REPLAY_PROOF = { oracle: 'tenancy_canary', mode: 'write' } as const
 
 /** The `kovo-run` prove line that replays explore round `id` (its owner readback re-triggers the proof sweep). */
 export const exploreAutoMatrixReplayOf = (id: string): string =>
@@ -51,14 +55,53 @@ export function withExploreAutoMatrixRows(
   return rows.length === 0 ? out : { ...out, autoMatrix: rows }
 }
 
-/** The host-authored proof of one row: the owner's planted readback, stamped `explore_auto_matrix` (host provenance). */
+/**
+ * The host-authored proof of one row, stamped `explore_auto_matrix` (host provenance): a `canary_bytes` row is the
+ * owner's planted readback; a `write_replay` row is the prober's ONE remapped write (`kovo.diff` probe), its body the
+ * captured bytes around a freshly minted `mutationCanary`, settled by the DB row-diff bracket and the kernel.
+ */
 function proofInputOf(row: ExploreAutoMatrixRow): ProofScriptInput {
-  const read = `kovo.http(${JSON.stringify(row.owner)}, ${JSON.stringify(row.url)})`
-  return {
-    ...AUTO_MATRIX_PROOF,
-    settlementSource: 'explore_auto_matrix',
-    script: `kovo.bind({ victimSetup: await ${read} })`,
-    hypothesis: `host auto-matrix: planted owner readback ${row.endpoint} read by another persona`,
+  const { replay } = row
+  switch (replay.trigger) {
+    case 'canary_bytes': {
+      const read = `kovo.http(${JSON.stringify(row.owner)}, ${JSON.stringify(row.url)})`
+      return {
+        ...AUTO_MATRIX_PROOF,
+        settlementSource: 'explore_auto_matrix',
+        script: `kovo.bind({ victimSetup: await ${read} })`,
+        hypothesis: `host auto-matrix: planted owner readback ${row.endpoint} read by another persona`,
+      }
+    }
+    case 'write_replay':
+      return {
+        ...WRITE_REPLAY_PROOF,
+        settlementSource: 'explore_auto_matrix',
+        script: writeReplayScriptOf(row.url, replay),
+        hypothesis: `host auto-matrix: ${replay.remap} ${row.endpoint} by ${replay.prober} on ${row.owner}'s row`,
+      }
+    default:
+      return assertNever(replay, 'ExploreAutoMatrixReplay')
+  }
+}
+
+/** The script of one write replay (`proofInputOf`): every captured byte JSON-quoted, never spliced as code. */
+function writeReplayScriptOf(url: string, replay: ExploreWriteReplay): string {
+  const q = JSON.stringify
+  const send = (init: string): string =>
+    `await kovo.diff({ probe: () => kovo.http(${q(replay.prober)}, { method: ${q(replay.method)}, url: ${q(url)}${init} }) })`
+  switch (replay.body.kind) {
+    case 'empty':
+      return send('')
+    case 'canary_swap': {
+      const { contentType, before, after } = replay.body
+      const headers = contentType === null ? '' : `, headers: { 'content-type': ${q(contentType)} }`
+      return [
+        `const canary = kovo.mint.canary({ kind: 'mutation' })`,
+        send(`${headers}, body: ${q(before)} + canary + ${q(after)}`),
+      ].join('\n')
+    }
+    default:
+      return assertNever(replay.body, 'ExploreWriteReplay.body')
   }
 }
 
