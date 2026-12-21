@@ -9,9 +9,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { lintWorkerBrief } from '../scripts/check-worker-brief.mjs'
-import { buildOrphanRepairBrief, orphanRepairLogTail } from '../scripts/lib/merge-train-orphan-brief.mts'
+import {
+  buildOrphanRepairBrief,
+  orphanRepairLogTail,
+} from '../scripts/lib/merge-train-orphan-brief.mts'
 import type { QueueEntry } from '../scripts/lib/merge-train-orphan-sweep.mts'
+
+const { lintWorkerBrief } = (await import('../scripts/check-worker-brief.mjs' as string)) as {
+  lintWorkerBrief(text: string): { findings: Array<{ id: string }> }
+}
 
 // Assembled at runtime so this file never itself quotes a literal devbox home path.
 const HOME_WT = ['', 'home', 'devbox-user', 'guardian', '.worktrees', 'agents-x'].join('/')
@@ -49,7 +55,10 @@ describe('orphan-repair brief redaction', () => {
       updatedAt: '2026-01-01T00:00:00Z',
     }
     const unredacted = `merge log: ${entry.logPath}\n${HOME_WT}/scripts/lib/x.mts`
-    assert.ok(homePathFindings(unredacted).length > 0, 'fixture must trip the home-path rule unredacted')
+    assert.ok(
+      homePathFindings(unredacted).length > 0,
+      'fixture must trip the home-path rule unredacted',
+    )
 
     const brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: [] })
     assert.deepEqual(homePathFindings(brief), [])
