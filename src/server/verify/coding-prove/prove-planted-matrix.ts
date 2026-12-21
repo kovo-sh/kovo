@@ -27,6 +27,7 @@ import {
   plantedRowSlotOf,
   requestCarriesMarker,
   type MarkerSendRecord,
+  type PlantedReadbackExchange,
   type PlantedSeedMarker,
 } from './prove-db-plant-binding.ts'
 import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
@@ -113,7 +114,7 @@ export type OwnerReadbackAdmission =
  */
 export function ownerReadbackAdmission(
   markers: readonly PlantedSeedMarker[],
-  e: RecordedProveExchange,
+  e: PlantedReadbackExchange,
 ): OwnerReadbackAdmission {
   const seen = markers.filter(m => e.responseBody.includes(m.plaintext))
   const admitted = seen.filter(m => isPlantedOwnerReadback(m, e))

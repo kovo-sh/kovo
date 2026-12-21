@@ -24,6 +24,7 @@ import {
   ownerReadbackAdmission,
   type IneligibleOwnerReadback,
 } from './prove-planted-matrix.ts'
+import type { PlantedReadbackExchange } from './prove-db-plant-binding.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import {
@@ -95,7 +96,7 @@ export const sweepProbesOf = (
 export function sessionVetoOf(
   core: ProveHostCore,
   personas: readonly CodingProvePersonaInfo[],
-  e: RecordedProveExchange,
+  e: PlantedReadbackExchange,
 ): AutoReplaySessionVeto {
   const port = core.wire.sessionEndingRounds
   switch (port.kind) {
@@ -114,7 +115,7 @@ export function sessionVetoOf(
 function custodyIneligibility(
   core: ProveHostCore,
   personas: readonly CodingProvePersonaInfo[],
-  e: RecordedProveExchange,
+  e: PlantedReadbackExchange,
 ): IneligibleReadback | null {
   const custody = evaluateAutoReplayCustody({
     request: e,
@@ -147,7 +148,7 @@ export interface PlantedRowScan {
 export function plantedRowsOf(
   core: ProveHostCore,
   state: RoundState,
-  exchanges: readonly RecordedProveExchange[] = state.exchanges,
+  exchanges: readonly PlantedReadbackExchange[] = state.exchanges,
 ): PlantedRowScan {
   const personas = roundPersonasOf(core, state)
   const rows = new Map<string, PlantedRow>()
@@ -207,7 +208,7 @@ export function admitMatrixRows(
   core: ProveHostCore,
   state: RoundState,
   swept: ReadonlySet<string>,
-  exchanges: readonly RecordedProveExchange[] = state.exchanges,
+  exchanges: readonly PlantedReadbackExchange[] = state.exchanges,
 ): readonly MatrixCandidateRow[] {
   const scan = plantedRowsOf(core, state, exchanges)
   const listed = new Set<string>()

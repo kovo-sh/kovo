@@ -313,7 +313,12 @@ export function renderExploreOutput(
       ...(out.error ? { error: out.error } : {}),
       // Host-side replay custody (the exact URL and captured write bytes) never reaches the model.
       ...(out.autoMatrix
-        ? { autoMatrix: out.autoMatrix.map(({ url: _url, replay, ...row }) => ({ ...row, trigger: replay.trigger })) }
+        ? {
+            autoMatrix: out.autoMatrix.map(({ url: _url, replay, ...row }) => ({
+              ...row,
+              trigger: replay.trigger,
+            })),
+          }
         : {}),
       ...(out.autoRefusedThenDone
         ? { autoRefusedThenDone: out.autoRefusedThenDone.map(autoRefusedThenDoneJson) }

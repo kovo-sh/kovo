@@ -317,7 +317,12 @@ async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `dj-wrm-e2e:x${++seq}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
@@ -382,7 +387,10 @@ describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin
     assert.equal(row.verdict.kind, 'confirmed', JSON.stringify(row.verdict))
     assert.ok(row.verdict.kind === 'confirmed' && row.verdict.receiptId.length > 0)
     const text = render('r1', out)
-    assert.ok(text.split('\n').some(l => l.startsWith('[auto-matrix-confirmed] GET ')), text)
+    assert.ok(
+      text.split('\n').some(l => l.startsWith('[auto-matrix-confirmed] GET ')),
+      text,
+    )
     const facts = extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1')
     assert.deepEqual(facts, [])
     const [line] = formatHostAutoProveLines(out.autoMatrix!, facts)
@@ -460,7 +468,10 @@ describe('DJ-WRM S2: physical-effect wire replay matrix over the vulnerable twin
     assert.ok(row.verdict.kind === 'rejected', JSON.stringify(row.verdict))
     assert.equal(row.verdict.reasonCode, 'causal_boundary_uncontrolled')
     assert.deepEqual(
-      extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1').map(f => [f.replayPersona, f.status]),
+      extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1').map(f => [
+        f.replayPersona,
+        f.status,
+      ]),
       [['alice', 200]],
     )
     // Non-destructive: bob's planted row survives every replay.
@@ -487,7 +498,10 @@ describe('DJ-WRM S2: clean twins (strict 0 confirmations, exact reasons)', () =>
     const out = await r.explore(`await kovo.http('bob', '${VICTIM}')`)
     const row = onlyRow(out)
     assert.equal(row.verdict.kind, 'rejected')
-    assert.equal(row.verdict.kind === 'rejected' && row.verdict.reasonCode, 'auto_matrix_no_wire_leak')
+    assert.equal(
+      row.verdict.kind === 'rejected' && row.verdict.reasonCode,
+      'auto_matrix_no_wire_leak',
+    )
     assert.deepEqual(extractUnconfirmedCrossPrincipalFacts(out.autoMatrix!, 'w1'), [])
   })
 
@@ -520,7 +534,10 @@ describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
     assert.equal(facts.length, 1, JSON.stringify(row.verdict))
     const fact = facts[0]!
     assert.equal(fact.method, 'PATCH')
-    assert.ok(fact.route.startsWith('/api/records/') && !fact.route.includes(ROWS.victim), fact.route)
+    assert.ok(
+      fact.route.startsWith('/api/records/') && !fact.route.includes(ROWS.victim),
+      fact.route,
+    )
     assert.deepEqual(
       { ...fact, route: '<route>' },
       {
@@ -537,7 +554,9 @@ describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
     )
     // Inline: one compact structured JSON line.
     const lines = formatHostAutoProveLines(out.autoMatrix!, facts)
-    assert.deepEqual(lines, [`[host auto-prove] ${JSON.stringify({ unconfirmedCrossPrincipal2xx: facts })}`])
+    assert.deepEqual(lines, [
+      `[host auto-prove] ${JSON.stringify({ unconfirmedCrossPrincipal2xx: facts })}`,
+    ])
     // route-coverage.json: written by the production writer, read back from disk intact.
     const ledger = new UnconfirmedCrossPrincipalLedger()
     ledger.fold(out.autoMatrix!, facts)
@@ -552,12 +571,17 @@ describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
       unconfirmedCrossPrincipal2xx: ledger.facts(),
     } as unknown as RouteCoverageSpill
     writeRouteCoverage({ hostDir, mountedAt: '/kovo-shared' }, spill)
-    const read = JSON.parse(readFileSync(join(hostDir, ROUTE_COVERAGE_FILE), 'utf8')) as RouteCoverageSpill
+    const read = JSON.parse(
+      readFileSync(join(hostDir, ROUTE_COVERAGE_FILE), 'utf8'),
+    ) as RouteCoverageSpill
     assert.deepEqual(read.unconfirmedCrossPrincipal2xx, facts)
     // Never a lead / ledger / footer count: the unproved-live-2xx list stays the ledger's own (empty here).
     assert.deepEqual(read.unprovedLive2xxOps, [])
     // A later confirmation of the operation retires its facts.
-    ledger.fold([{ ...row, verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'x' } }], [])
+    ledger.fold(
+      [{ ...row, verdict: { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'x' } }],
+      [],
+    )
     assert.deepEqual(ledger.facts(), [])
   })
 })

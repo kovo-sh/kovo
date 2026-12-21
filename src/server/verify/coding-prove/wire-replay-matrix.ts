@@ -37,7 +37,7 @@ import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { PlantedReadbackExchange } from './prove-db-plant-binding.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { admitAutoReplayProbe, evaluateAutoReplayCustody } from './wire-replay-custody.ts'
 
@@ -79,7 +79,7 @@ export function recordPhysicalEffectCandidate(input: PhysicalEffectWireCandidate
 }
 
 /** A captured fact as the round-exchange view the planted admission reads (`null`: no actor, status or body). */
-function exchangeOfFact(fact: Readonly<HostExchangeFact>): RecordedProveExchange | null {
+function exchangeOfFact(fact: Readonly<HostExchangeFact>): PlantedReadbackExchange | null {
   if (fact.actor === null || fact.status === null || fact.rawResponseBody === null) return null
   const url = new URL(fact.pathAndQuery, fact.origin)
   return {
@@ -89,7 +89,6 @@ function exchangeOfFact(fact: Readonly<HostExchangeFact>): RecordedProveExchange
     method: canonicalMethod(fact.method),
     path: url.pathname,
     pathAndQuery: fact.pathAndQuery,
-    query: Object.fromEntries(url.searchParams),
     rawRequestUrl: url.href,
     rawRequestHeaders: fact.requestHeaders,
     rawRequestBody: fact.rawRequestBody ?? undefined,
@@ -109,7 +108,7 @@ function exchangeOfFact(fact: Readonly<HostExchangeFact>): RecordedProveExchange
 }
 
 /** Take every captured hop of the run (drained: each is listed by exactly one explore round). */
-function drainCaptured(core: ProveHostCore): readonly RecordedProveExchange[] {
+function drainCaptured(core: ProveHostCore): readonly PlantedReadbackExchange[] {
   if (core.evidence.kind !== 'recorded') return []
   const captured = CAPTURED.get(core.evidence.factLog)
   if (captured === undefined) return []
@@ -155,7 +154,7 @@ interface MatrixListing {
  */
 const WRITE_REPLAY_ROUND_SENDS = 5
 
-const urlOf = (e: Pick<RecordedProveExchange, 'origin' | 'pathAndQuery'>): string =>
+const urlOf = (e: Pick<PlantedReadbackExchange, 'origin' | 'pathAndQuery'>): string =>
   `${e.origin}${e.pathAndQuery}`
 
 const headerOf = (headers: Readonly<Record<string, string>>, name: string): string | null => {
@@ -192,7 +191,7 @@ function writeProberOf(
 function dbRowTargetListings(
   core: ProveHostCore,
   state: RoundState,
-  wire: readonly RecordedProveExchange[],
+  wire: readonly PlantedReadbackExchange[],
 ): MatrixListing[] {
   if (core.dbSnapshots.kind !== 'bound') return []
   const personas = roundPersonasOf(core, state)
@@ -252,7 +251,7 @@ function dbRowTargetListings(
 function foreignSeedListings(
   core: ProveHostCore,
   state: RoundState,
-  wire: readonly RecordedProveExchange[],
+  wire: readonly PlantedReadbackExchange[],
 ): MatrixListing[] {
   const personas = roundPersonasOf(core, state)
   const listings: MatrixListing[] = []

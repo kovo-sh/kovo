@@ -106,7 +106,10 @@ export class UnconfirmedCrossPrincipalLedger {
   readonly #facts = new Map<string, UnconfirmedCrossPrincipalFact>()
 
   /** Fold one round's settled rows and their extracted facts. */
-  fold(rows: readonly ExploreAutoMatrixRow[], facts: readonly UnconfirmedCrossPrincipalFact[]): void {
+  fold(
+    rows: readonly ExploreAutoMatrixRow[],
+    facts: readonly UnconfirmedCrossPrincipalFact[],
+  ): void {
     for (const f of facts) this.#facts.set(factKeyOf(f), f)
     for (const row of rows) {
       const op = row.verdict.kind === 'confirmed' ? routeOf(row.endpoint) : null
