@@ -89,7 +89,9 @@ const specWithServer = (url: string): string =>
 describe('foldServedSpecs: mount projection + out-of-scope server origin rebind', () => {
   it('rebinds a placeholder server origin to the target and keeps the mounted pathname', () => {
     const h = harness()
-    h.fold([h.ex('/openapi.json', 200, specWithServer('https://placeholder.invalid/app-context/api'))])
+    h.fold([
+      h.ex('/openapi.json', 200, specWithServer('https://placeholder.invalid/app-context/api')),
+    ])
     assert.deepEqual(h.ledger.probeCoverage().unprobedRoutes, [
       'DELETE /app-context/api/items/:id',
       'GET /app-context/api/items/:id',
@@ -175,7 +177,11 @@ describe('Phase-0 runtime spec rows seed openapi-routes.jsonl before turn 1', ()
     assert.equal(rows[1]!.pathTemplate, 'http://127.0.0.3:7000/rpc/items')
   })
 
-  const seed = async (repoRoot: string | null, rows: readonly OpenapiRouteRow[], shared: string) => {
+  const seed = async (
+    repoRoot: string | null,
+    rows: readonly OpenapiRouteRow[],
+    shared: string,
+  ) => {
     const counters: Record<string, number> = {}
     const surface = createSeamSurface({
       repoRoot,
@@ -217,6 +223,9 @@ describe('Phase-0 runtime spec rows seed openapi-routes.jsonl before turn 1', ()
     await seed(repo, rows, shared)
     const lines = readFileSync(join(shared, OPENAPI_ROUTES_DOC), 'utf8').trim().split('\n')
     const keys = lines.map(l => (JSON.parse(l) as OpenapiRouteRow).opKey)
-    assert.deepEqual(keys, ['http:GET /api/v1/orders/:orderId', 'http:POST http://127.0.0.3:7000/rpc/items'])
+    assert.deepEqual(keys, [
+      'http:GET /api/v1/orders/:orderId',
+      'http:POST http://127.0.0.3:7000/rpc/items',
+    ])
   })
 })

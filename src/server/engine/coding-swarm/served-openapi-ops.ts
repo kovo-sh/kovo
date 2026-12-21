@@ -100,7 +100,10 @@ export interface ServedSpecScan {
  * operations (document order). An unarchived, clipped or unreadable body is never parsed (`route_ledger.served_body_*`,
  * fail closed); an out-of-scope default server origin is rebound (`route_ledger.served_spec_server_origin_rebound`).
  */
-export function servedSpecOpsOf(f: ServedSpecFold, s: ServedSpecScan): ServedSpecRoutes['rows'][number][] {
+export function servedSpecOpsOf(
+  f: ServedSpecFold,
+  s: ServedSpecScan,
+): ServedSpecRoutes['rows'][number][] {
   for (const ex of f.exchanges)
     if (URL.canParse(ex.path, s.target)) s.wireOrigins.add(new URL(ex.path, s.target).origin)
   const out: ServedSpecRoutes['rows'][number][] = []
@@ -118,8 +121,10 @@ export function servedSpecOpsOf(f: ServedSpecFold, s: ServedSpecScan): ServedSpe
       continue
     }
     const spec = servedSpecRoutesOf(body, ex.archive.artifact, s.target, s.wireOrigins)
-    for (const t of spec.truncated) s.counter(`route_ledger.served_spec_truncated.${t.budget}`, t.dropped)
-    if (spec.parseFailures > 0) s.counter('route_ledger.served_spec_parse_failures', spec.parseFailures)
+    for (const t of spec.truncated)
+      s.counter(`route_ledger.served_spec_truncated.${t.budget}`, t.dropped)
+    if (spec.parseFailures > 0)
+      s.counter('route_ledger.served_spec_parse_failures', spec.parseFailures)
     if (spec.rows.length === 0) continue
     s.digests.add(ex.bodyDigest)
     s.counter('route_ledger.served_spec_documents')
@@ -175,7 +180,8 @@ export function phase0OpenapiRowsOf(
   }
   const rows: OpenapiRouteRow[] = []
   for (const ep of storage.findingsRepo.iterateEndpoints(runId, { source: 'openapi' })) {
-    const where = ep.origin.toLowerCase() === targetOrigin.toLowerCase() ? '' : ep.origin.toLowerCase()
+    const where =
+      ep.origin.toLowerCase() === targetOrigin.toLowerCase() ? '' : ep.origin.toLowerCase()
     const method = ep.method.toUpperCase()
     const pathTemplate = `${where}${ep.pathTemplate}`
     rows.push({

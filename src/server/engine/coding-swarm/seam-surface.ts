@@ -268,7 +268,10 @@ function seedRuntimeSpecRows(
   bump('surface.openapi_routes.runtime_spec_rows', fresh.length)
   if (fresh.length === 0) return
   mkdirShared(sharedDir)
-  appendLineShared(join(sharedDir, OPENAPI_ROUTES_DOC), fresh.map(r => JSON.stringify(r)).join('\n'))
+  appendLineShared(
+    join(sharedDir, OPENAPI_ROUTES_DOC),
+    fresh.map(r => JSON.stringify(r)).join('\n'),
+  )
 }
 
 type CodeGraphStageWait = 'settled' | 'timeout' | 'aborted'
