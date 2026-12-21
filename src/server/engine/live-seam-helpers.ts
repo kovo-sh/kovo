@@ -51,6 +51,26 @@ function authorizePublicStateChange(host: LiveRunGraph, f: Run, assignmentId: st
   return false
 }
 
+/** Local-lab Tier-3 state change through the shared `authorizeStateChange` (as v8), so a shared explore/recon hop's
+ * destructive write (`hopCustody: 'shared_explore'`) is refused and audited; an isolated prove round stays approved. */
+function authorizeLocalLabStateChange(host: LiveRunGraph, f: Run, assignmentId: string, secrets: readonly NamedSecret[],
+  origin: string, method: string, pathAndQuery: string, c?: StateChangeApprovalContext): boolean {
+  if (!isLocalLabAllowed() || f.capabilityTier < 3 || (f.approvalPolicy ?? 'auto_review') === 'strict') return false
+  const verdict = authorizeStateChange({
+    runId: f.id, origin, method, pathAndQuery, scopeRevision: f.scopeRevision, context: c ?? null, localLabAutoApproval: true,
+  })
+  if (!verdict.refusal) return verdict.approved
+  const worker = host.storage.worker(assignmentId)
+  const preview = redact(`${method.toUpperCase()} ${origin}${pathAndQuery}`, secrets).slice(0, 400)
+  if (worker) host.storage.recordAutoApprovalDecision(f, worker, { origin, method, pathAndQuery, personaHandle: c?.personaHandle ?? null,
+    rationale: 'v9 local-lab shared explore hop state change', requestPreview: preview, decision: 'denied', decidedBy: 'auto-review:local-lab',
+    riskLevel: 'high', policyNote: `${verdict.refusal.code}: ${verdict.refusal.reason}`, secrets })
+  else host.storage.event(f.id, 'v9.state_change_denied', `v9 local-lab recon state change refused (${verdict.refusal.code}): ${preview}`,
+    { assignmentId, origin, method: method.toUpperCase(), path: redact(pathAndQuery, secrets).slice(0, 512),
+      code: verdict.refusal.code, detail: verdict.refusal.reason })
+  return false
+}
+
 /**
  * Connect ports the broker must admit for the approved origins: once any names an explicit non-default port (an `:8443`
  * target), every approved origin's effective port — so the explicit target is admitted and the default-port origins are
@@ -88,7 +108,7 @@ export function buildV9Grant(
       try {
         const f = host.storage.run(run.id)
         if (f.status !== 'running' || !permittedAtAdmission.has(origin) || !host.permitted(f, origin)) return false
-        if (allowLocalLab) return isLocalLabAllowed() && f.capabilityTier >= 3 && (f.approvalPolicy ?? 'auto_review') !== 'strict'
+        if (allowLocalLab) return authorizeLocalLabStateChange(host, f, assignmentId, secrets, origin, method, pathAndQuery, context)
         return authorizePublicStateChange(host, f, assignmentId, secrets, deniedStateChanges, origin, method, pathAndQuery, context)
       } catch { return false }
     },
