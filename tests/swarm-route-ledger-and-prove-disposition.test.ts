@@ -224,6 +224,7 @@ describe('(b) foldExploreRound host notes', () => {
           workerId: 'w3',
           signal: new AbortController().signal,
           lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
+          refusedWrites: { refusedWrite: () => {} },
         },
       },
       outcome: outcome([ex('member', 'PATCH', '/api/items/2', 200)]),

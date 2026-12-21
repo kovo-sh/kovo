@@ -123,6 +123,15 @@ export type RuntimeHostCookieCustody =
 export type HopCustody = 'isolated_prove' | 'shared_explore'
 
 /**
+ * A swarm worker's sink for a write the shared explore/recon hop refused before the wire
+ * (`shared_recon_destructive_refused`): the seam bridge hands it the raw method and normalized route shape, the
+ * engine records it as an open board obligation so the Root routes it to an isolated prove round.
+ */
+export interface RefusedWriteSink {
+  refusedWrite(method: string, routeShape: string): void
+}
+
+/**
  * C93 M1: the host-stamped (never script-supplied) caller of a send / round: the run session itself, or one coding-swarm
  * worker, attributed under its own broker assignment (jar budget + quiesce) whose proof rounds abort on its own `signal`.
  */
@@ -134,6 +143,8 @@ export type RuntimeRoundCaller =
       readonly signal: AbortSignal
       /** Host-isolation M3: the disjoint tenant pair this worker holds while it runs (`seam-worker-identity.ts`). */
       readonly lane: WorkerTenantLane
+      /** The host sink for this worker's typed shared-explore write refusals (one open board obligation each). */
+      readonly refusedWrites: RefusedWriteSink
     }
   /**
    * The Tier 2 Defense-Attorney's read-only explore round after every worker settled (`post-worker-adjudicator.ts`):

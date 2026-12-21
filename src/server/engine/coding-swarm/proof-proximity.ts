@@ -73,7 +73,7 @@ function frontierEvidenceOf(routes: RouteCoverageFacts): FrontierEvidence[] {
   for (const u of routes.unprovedLive2xxOps)
     keep({ kind: 'unproved_2xx', op: u.op, strata2xx: u.strata2xx.length })
   for (const g of routes.routeStrataGaps)
-    if (g.kind === 'missing_strata') keep({ kind: 'observed', op: g.op })
+    if (g.kind !== 'no_write_sibling') keep({ kind: 'observed', op: g.op })
   for (const n of routes.notFoundOnlyRoutes) keep({ kind: 'observed', op: n.op })
   for (const op of routes.unprobedRoutes) keep({ kind: 'unprobed', op })
   return [...byOp.values()]

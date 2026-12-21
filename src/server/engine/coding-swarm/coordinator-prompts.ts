@@ -111,8 +111,11 @@ function laneShapeLine(mode: TargetMode): string {
     'repository understanding and cache across related routes, rather than many short-lived single-route workers.'
   if (mode.kind === 'blackbox') return depth
   return (
-    'Lane roles: audit workers systematically review source across modules for authorization flaws (cross-tenant ' +
-    'access, privilege escalation, missing guards) and post leads; verify workers prove or falsify concrete ' +
+    'Lane roles: audit workers systematically review source across modules for every Critical / High class — ' +
+    'authorization and unauthenticated handlers (cross-tenant access, privilege escalation, missing guards), ' +
+    'expression / command / query evaluation (compute_expr, query_differential), stored client-side script ' +
+    '(browser_exec), unauthenticated file exposure and outbound fetch custody (oob_custody) — and post leads; ' +
+    'verify workers prove or falsify concrete ' +
     'candidate endpoints. With source available, pair 1-2 deep audit lanes alongside the verify lanes instead of a ' +
     `verify-only fan-out. ${depth}`
   )

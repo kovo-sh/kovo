@@ -113,6 +113,7 @@ const worker = (workerId: string): RuntimeRoundCaller => ({
   workerId,
   signal: new AbortController().signal,
   lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
+  refusedWrites: { refusedWrite: () => {} },
 })
 
 describe('live egress: per-worker worker_id attribution', () => {

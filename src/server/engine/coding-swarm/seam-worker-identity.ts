@@ -18,6 +18,7 @@
 import type {
   KernelExploreInput,
   ProofScriptInput,
+  RefusedWriteSink,
   RuntimeRoundCaller,
   WorkerTenantLane,
 } from '../../core/ports/kovo-scan-runtime.ts'
@@ -84,15 +85,23 @@ export function roundCancelOf(
 
 /**
  * One pool worker's runtime view: identical ports, every send / round it starts stamped with its caller, whose
- * `signal` is the child's composed `AbortSignal.any([runSignal, childController.signal])`.
+ * `signal` is the child's composed `AbortSignal.any([runSignal, childController.signal])` and whose `refusedWrites`
+ * records each shared-explore write refusal as an open board obligation.
  */
 export function withWorkerIdentity(
   rt: MinimalSwarmRuntime,
   workerId: string,
   signal: AbortSignal,
   lane: WorkerTenantLane,
+  refusedWrites: RefusedWriteSink,
 ): MinimalSwarmRuntime {
-  const caller: RuntimeRoundCaller = Object.freeze({ kind: 'swarm_worker', workerId, signal, lane })
+  const caller: RuntimeRoundCaller = Object.freeze({
+    kind: 'swarm_worker',
+    workerId,
+    signal,
+    lane,
+    refusedWrites,
+  })
   const { broker, kernel } = rt
   return {
     ...rt,

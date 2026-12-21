@@ -71,6 +71,7 @@ async function harness(t: TestContext, run: AbortController) {
       workerId,
       signal,
       { kind: 'shared_fallback', reason: 'no_tenant_pair' },
+      { refusedWrite: () => {} },
     )
     const prove = (path: string) =>
       rt.kernel.runProofScript({
@@ -172,6 +173,7 @@ test('roundCancelOf: run-session rounds ride the run signal; a worker composes i
     workerId: 'w',
     signal: child.signal,
     lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
+    refusedWrites: { refusedWrite: () => {} },
   }
   assert.equal(roundCancelOf(run.signal, undefined), run.signal)
   assert.equal(roundCancelOf(run.signal, { kind: 'run_session' }), run.signal)

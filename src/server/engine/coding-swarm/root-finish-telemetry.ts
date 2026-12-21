@@ -176,7 +176,7 @@ export interface RootFooterFacts {
   readonly unprobedWriteRoutes: number
   /** `RouteCoverageFacts.notFoundOnlyRoutes` rows (`notfound_only_routes`). */
   readonly notFoundOnlyRoutes: number
-  /** Distinct operations with a `no_write_sibling` `RouteCoverageFacts.routeStrataGaps` row (`no_write_sibling`). */
+  /** Distinct `no_write_sibling` + `observed_read_only_id_route` `routeStrataGaps` ops (`no_write_sibling`). */
   readonly noWriteSiblingOps: number
   /** The first `RouteCoverageFacts.thrashRoutes` row as `N(op)` (`prove_thrash_max`; `null`: none). */
   readonly topThrash: string | null
@@ -449,9 +449,13 @@ export const noWriteSiblingRowsOf = (f: RouteLedgerCoverage): NoWriteSiblingRow[
     g.kind === 'no_write_sibling' ? [{ op: g.op, unsentWriteSiblings: g.unsentWriteSiblings }] : [],
   )
 
-/** Distinct live-`2xx` GETs with an unsent write sibling (the footer's `no_write_sibling`). */
+/** Spec-less live-`2xx` id GETs no state-changing method was sent on (`observed_read_only_id_route` rows). */
+export const observedReadOnlyIdRoutesOf = (f: RouteLedgerCoverage): string[] =>
+  strataGapOps(f, 'observed_read_only_id_route')
+
+/** Distinct live-`2xx` GETs with an unsent (discovered or, spec-less, wire-observed) write sibling (`no_write_sibling`). */
 export const noWriteSiblingOpCount = (f: RouteLedgerCoverage): number =>
-  noWriteSiblingOpsOf(f).length
+  noWriteSiblingOpsOf(f).length + observedReadOnlyIdRoutesOf(f).length
 
 /**
  * Atomically (re)write `route-coverage.json` (every field of `facts`: a coordinator host's `RouteCoverageSpill` adds

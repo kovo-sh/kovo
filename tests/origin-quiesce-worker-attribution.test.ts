@@ -58,6 +58,7 @@ const worker = (workerId: string): RuntimeRoundCaller => ({
   workerId,
   signal: LIVE,
   lane: SHARED,
+  refusedWrites: { refusedWrite: () => {} },
 })
 
 const grant: Grant = {
@@ -156,8 +157,8 @@ describe('C93 M1 per-worker assignment identity', () => {
       },
     })
     const [a, b] = [
-      withWorkerIdentity(rt, 'w-1', LIVE, SHARED),
-      withWorkerIdentity(rt, 'w-2', LIVE, SHARED),
+      withWorkerIdentity(rt, 'w-1', LIVE, SHARED, { refusedWrite: () => {} }),
+      withWorkerIdentity(rt, 'w-2', LIVE, SHARED, { refusedWrite: () => {} }),
     ]
     await Promise.all([
       a.broker.send('anonymous', { method: 'GET', url: `${ORIGIN}/` }),

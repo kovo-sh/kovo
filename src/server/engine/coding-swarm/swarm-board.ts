@@ -584,6 +584,11 @@ export class SwarmBoard {
     if (this.factPlane.kind === 'bound') this.factPlane.plane.count(name)
   }
 
+  /** `true` once `dispose()` ran: a late host writer checks it instead of throwing into its caller's path. */
+  isDisposed(): boolean {
+    return this.disposed
+  }
+
   /** An untargeted Root-only note: full-board readers (the Root) see it; scoped worker deltas do not. */
   postNote(workerId: string, text: string): SwarmBoardEvent {
     return this.appendNote('postNote', workerId, text, { audience: 'board' })
