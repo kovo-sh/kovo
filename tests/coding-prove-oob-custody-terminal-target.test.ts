@@ -12,7 +12,7 @@
  *   (e) an `oob_custody` round that never calls `kovo.mint('oobCanary')` rejects `oob_missing_live_mint` + usage.
  *   (f) a compiled two-step `ctx.prove.oob` create -> trigger round (per-arm `{{created.id}}` continuation, independent
  *       live + inert carriers) confirms on a vulnerable target, rejects on a silent clean twin (0 FP), and a missing
- *       inert carrier rejects `oob_missing_inert_control` with the assembly-eligibility diagnostic.
+ *       inert carrier rejects `oob_control_missing` with the assembly-eligibility diagnostic.
  */
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
@@ -332,7 +332,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       PROBE_FIRST_SCRIPT,
     )
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_inert_control_fetched')
+    assert.equal(outcome.reasonCode, 'oob_benign_control_fired')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
@@ -344,7 +344,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       PROBE_FIRST_SCRIPT,
     )
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(outcome.reasonCode, 'oob_no_connection_hit')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
@@ -408,11 +408,11 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('T7: the identical two-step flow on a silent clean twin rejects (0 FP)', async () => {
     const { outcome, factLog } = await proveOob('oob-two-step-clean', 'clean', 150, twoStepScript())
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(outcome.reasonCode, 'oob_no_connection_hit')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('T8: a two-step callback with no inert carrier sent rejects oob_missing_inert_control + arm hint', async () => {
+  it('T8: a two-step callback with no inert carrier sent rejects oob_control_missing + arm hint', async () => {
     const script = `
       const live = kovo.mint('oobCanary')
       kovo.mint('oobCanary', { carrier: 'inert' })
@@ -429,7 +429,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       script,
     )
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_missing_inert_control')
+    assert.equal(outcome.reasonCode, 'oob_control_missing')
     const hint = outcome.hint ?? ''
     assert.match(hint, /minted but never sent in a recorded request/)
     assert.match(hint, /create -> trigger flow run the control arm's create/)
@@ -440,7 +440,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('a clean twin that never fetches rejects (0 FP) and records no OOB event', async () => {
     const { outcome, factLog } = await proveOob('oob-clean', 'clean', 150)
     assert.equal(outcome.confirmed, false)
-    assert.equal(outcome.reasonCode, 'oob_no_hit')
+    assert.equal(outcome.reasonCode, 'oob_no_connection_hit')
     assert.equal(factLog.listOobEvents().length, 0)
   })
 

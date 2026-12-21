@@ -8,7 +8,7 @@
  *   (a) a target that follows the broker's `302 Location` into the private internal listener, with no refused
  *       direct-internal twin, fails closed as `oob_redirect_direct_internal_unrefused` (the by-design fetcher shape);
  *   (b) a target that does not follow the 302 rejects as `oob_external_blind_webhook_only`, and a silent clean twin
- *       rejects `oob_no_hit` (0 FP);
+ *       rejects `oob_no_connection_hit` (0 FP);
  *   (c) the host-held sentinel never reaches the script's mint value, the prove outcome, or any request plane.
  */
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
@@ -265,7 +265,7 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
     const { outcome, tiers } = await prove('oob-3xx-clean', 'clean')
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.deepEqual(tiers, [])
   })
 })

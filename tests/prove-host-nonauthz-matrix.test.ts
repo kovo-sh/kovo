@@ -395,7 +395,7 @@ const CELLS: readonly MatrixCell[] = [
     // kernel confirms the followed 3xx into a private sentinel. The clean twin refuses the off-allowlist host.
     overlapCleanDrain: true,
     kind: 'wired',
-    cleanReasons: ['oob_no_hit'],
+    cleanReasons: ['oob_no_connection_hit'],
   },
   {
     id: 'file_boundary/out_of_root_read planted sentinel',

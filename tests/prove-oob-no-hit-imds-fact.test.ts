@@ -1,8 +1,8 @@
 /**
- * Rung-1 loopback (< 5s): a 0-callback `oob_no_hit` round surfaces its live callback base as a host fact.
+ * Rung-1 loopback (< 5s): a 0-callback `oob_no_connection_hit` round surfaces its live callback base as a host fact.
  *
  *   A silent 127.0.0.1 target never fetches the live canary, so the broker drain sees 0 callbacks and the kernel
- *   rejects `oob_no_hit` (0 FP). The host hint then names the live callback base origin (secret-free, flagged
+ *   rejects `oob_no_connection_hit` (0 FP). The host hint then names the live callback base origin (secret-free, flagged
  *   host-loopback) and points at `kovo.mint('oobCanary', { carrier: 'imds' })` only when the broker can mint it.
  */
 import assert from 'node:assert/strict'
@@ -149,11 +149,11 @@ async function proveSilent(runId: string, oobBroker: ProveOobBroker) {
   return { outcome, factLog }
 }
 
-describe('oob_no_hit (0 broker callbacks) surfaces the live callback base host fact', () => {
+describe('oob_no_connection_hit (0 broker callbacks) surfaces the live callback base host fact', () => {
   it("names the host-loopback callback base and points at carrier: 'imds' when the broker can mint it", async () => {
     const { outcome, factLog } = await proveSilent('oob-no-hit-imds', broker)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
     const base = broker.listenerInfo().effectiveBaseUrl
     assert.ok(base)
@@ -166,7 +166,7 @@ describe('oob_no_hit (0 broker callbacks) surfaces the live callback base host f
   it("without an internal metadata base it states the base fact and never suggests carrier: 'imds'", async () => {
     const { outcome, factLog } = await proveSilent('oob-no-hit-no-imds', noImdsBroker())
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
     const hint = outcome.hint ?? ''
     assert.match(hint, /Live callback base\(s\) the target was given: http:\/\/127\.0\.0\.1:\d+ \(/)

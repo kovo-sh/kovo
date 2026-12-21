@@ -1,5 +1,5 @@
 /**
- * Rung-1 loopback (< 5s): 0-callback `oob_no_hit` rounds surface raw host facts, never a relaxed verdict.
+ * Rung-1 loopback (< 5s): 0-callback `oob_no_connection_hit` rounds surface raw host facts, never a relaxed verdict.
  *
  *   - Probe drew a 4xx: the hint carries `probeRejectedHttpStatus=<status>, mintedCarrierScheme=http` (the target
  *     refused the request carrying the live URL itself, before any outbound fetch the broker could observe).
@@ -114,7 +114,7 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
   }
 }
 
-async function proveSilent(runId: string, host: string, path: string, code = /oob_no_hit/) {
+async function proveSilent(runId: string, host: string, path: string, code = /oob_no_connection_hit/) {
   using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
   const targetOrigin = `http://${host}:${targetPort}`
   const factLog = createProveHostFactLog()
@@ -137,7 +137,7 @@ async function proveSilent(runId: string, host: string, path: string, code = /oo
   return outcome.hint ?? ''
 }
 
-describe('0-callback oob_no_hit host diagnostics', () => {
+describe('0-callback oob_no_connection_hit host diagnostics', () => {
   it('surfaces probeRejectedHttpStatus + mintedCarrierScheme when the probe drew a 4xx', async () => {
     const hint = await proveSilent('oob-probe-400', '127.0.0.1', '/strict')
     assert.match(hint, /probeRejectedHttpStatus=400, mintedCarrierScheme=http:/)

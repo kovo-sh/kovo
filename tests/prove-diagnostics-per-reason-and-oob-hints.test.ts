@@ -3,7 +3,7 @@
  *
  *   - Per-reason: the `rejected:` line names the reason + stage and whether the contract holds a fix (a landed
  *     write on a cross-tenant `tenancy` claim included), never a credential.
- *   - `oob_no_hit` with a hand-written loopback / internal URL in the probe (not a host OOB canary) says the broker
+ *   - `oob_no_connection_hit` with a hand-written loopback / internal URL in the probe (not a host OOB canary) says the broker
  *     never observes such a fetch and names the host internal sentinel; a canary-only probe gets no such fact.
  */
 import assert from 'node:assert/strict'
@@ -234,12 +234,12 @@ async function proveSilent(runId: string, probeJson: string): Promise<string> {
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script: SCRIPT(probeJson) })
   assert.equal(outcome.confirmed, false)
-  assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+  assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
   assert.equal(factLog.listOobEvents().length, 0, 'never an OOB event (0 FP)')
   return outcome.hint ?? ''
 }
 
-describe('oob_no_hit: hand-written loopback / internal URL in the probe', () => {
+describe('oob_no_connection_hit: hand-written loopback / internal URL in the probe', () => {
   it('names the unminted internal origin and the host internal sentinel', async () => {
     const hint = await proveSilent(
       'oob-unminted-internal',

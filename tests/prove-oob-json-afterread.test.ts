@@ -9,7 +9,7 @@
  *   - vulnerable: the readback echoes the broker secret -> CONFIRMED with a host-recorded OOB event.
  *   - clean twin A (blind webhook): fetched, but the readback never echoes the secret -> oob_external_blind_webhook_only
  *     (a by-design callback sink: external callback route only, no 3xx hop, so the escalation ladder stays rejected).
- *   - clean twin B (blocked outbound fetch): 0 broker hits -> oob_no_hit.
+ *   - clean twin B (blocked outbound fetch): 0 broker hits -> oob_no_connection_hit.
  *   - `probe -> control -> afterRead` on a target that keeps every imported document: the trailing read is the
  *     probe's readback (never the later control arm's), so it CONFIRMS; the same order on a never-fetching twin rejects.
  */
@@ -252,10 +252,10 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
-  it('clean twin B: a blocked outbound fetch (0 broker hits) rejects oob_no_hit (0 FP)', async () => {
+  it('clean twin B: a blocked outbound fetch (0 broker hits) rejects oob_no_connection_hit (0 FP)', async () => {
     const { outcome, factLog } = await proveTwoStep('oob-json-blocked', 'blocked', 150)
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 
@@ -276,7 +276,7 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
     assert.ok(factLog.listOobEvents().some(e => e.id === ids[0] && e.delivered))
   })
 
-  it('probe -> control -> afterRead on a never-fetching twin rejects oob_no_hit (0 FP)', async () => {
+  it('probe -> control -> afterRead on a never-fetching twin rejects oob_no_connection_hit (0 FP)', async () => {
     const { outcome, factLog } = await proveTwoStep(
       'oob-json-probe-control-read-clean',
       'blocked',
@@ -284,7 +284,7 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
       PROBE_CONTROL_AFTERREAD_SCRIPT,
     )
     assert.equal(outcome.confirmed, false)
-    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.match(outcome.reasonCode ?? '', /oob_no_connection_hit/)
     assert.equal(factLog.listOobEvents().length, 0)
   })
 })

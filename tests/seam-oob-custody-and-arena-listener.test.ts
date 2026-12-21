@@ -131,7 +131,7 @@ describe('in-process seam OOB custody through a real CanaryBroker', () => {
     })()
     assert.equal(PROVE_OOB_DRAIN_WINDOW.ms, PROVE_OOB_DRAIN_MS, 'the narrowed window is restored')
     assert.equal(clean.confirmed, false)
-    assert.equal(clean.reasonCode, 'oob_no_hit')
+    assert.equal(clean.reasonCode, 'oob_no_connection_hit')
     assert.match(
       clean.hint ?? '',
       /already returns a complete live http:\/\/\.\.\. callback URL: pass it verbatim/,
