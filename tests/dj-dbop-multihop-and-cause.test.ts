@@ -119,11 +119,13 @@ describe('E1: multi-hop walked LiveOwnershipProof', () => {
         { table: 'tenants', pk: '2' },
       ],
     })
+    const plant = plantOf(file)
     const out = await captureDbRowSnapshot(
-      plantOf(file),
+      plant,
       [{ table: 'reviews', pk: '5', owner: BOB }],
       CTX,
       signal(),
+      await plant.introspect(signal()),
     )
     assert.equal(out.capture.kind, 'complete')
     assert.deepEqual(out.ownerProofs.get(JSON.stringify(['reviews', '5'])), custody.proof)

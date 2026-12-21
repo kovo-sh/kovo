@@ -243,14 +243,14 @@ async function captureRead(
 async function preWindowLocated(
   core: ProveHostCore,
   state: RoundState,
+  hop: PreProbeHop,
   signal: AbortSignal,
 ): Promise<PreWindowLocated> {
   const replayed = REPLAY_LOCATED.get(state)
+  // No fresh canary and no planted key the hop addresses: `readTargetOf` could name no row, so nothing is read.
+  const gate = { kind: 'when_addressed', addresses: (pk: string) => addresses(hop, pk) } as const
   if (replayed === undefined)
-    return {
-      kind: 'fresh',
-      located: await locatedTargetsOf(core, state, signal, { kind: 'every_round' }),
-    }
+    return { kind: 'fresh', located: await locatedTargetsOf(core, state, signal, gate) }
   REPLAY_LOCATED.delete(state)
   return { kind: 'replay', ...replayed }
 }
@@ -294,7 +294,7 @@ export async function bracketDbRowReadPreWindow(
     intent.kind === 'tenancy' &&
     intent.mode === 'read'
   const found: PreWindowLocated = eligible
-    ? await preWindowLocated(core, state, signal)
+    ? await preWindowLocated(core, state, hop, signal)
     : { kind: 'fresh', located: [] }
   const located = found.located
   const hit = preWindowTargetOf(found, hop)
