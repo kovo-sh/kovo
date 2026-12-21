@@ -35,7 +35,13 @@ function tree(files: Record<string, string>): string {
 
 async function check(exportName: string, files: Record<string, string>) {
   const rule = { kind: 'production_caller', file: 'src/kernel/witness.ts', export: exportName }
-  const text = ['## Deliverable Check', '', '```json', JSON.stringify({ must_exist: [rule] }), '```']
+  const text = [
+    '## Deliverable Check',
+    '',
+    '```json',
+    JSON.stringify({ must_exist: [rule] }),
+    '```',
+  ]
   const parsed = parseDeliverableCheck(text.join('\n'))
   if (parsed.kind !== 'present') throw new Error(JSON.stringify(parsed))
   return evaluateDeliverableCheck(parsed.manifest, tree(files))
@@ -104,7 +110,10 @@ describe('production_caller counts type-only imports of type exports', () => {
         'export const premise = (w: VerifiedWitness): string => w.id\n',
     })
     assert.equal(f?.code, 'DELIVERABLE_MISSING')
-    assert.match(f!.detail, /no production caller.*only test callers: src\/verify\/premise-query\.test\.ts:2/)
+    assert.match(
+      f!.detail,
+      /no production caller.*only test callers: src\/verify\/premise-query\.test\.ts:2/,
+    )
   })
 
   it('fails: a type-only import of a type export with no reference', async () => {
