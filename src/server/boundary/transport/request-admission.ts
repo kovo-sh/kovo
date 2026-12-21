@@ -26,6 +26,7 @@ import type {
   RequestAdmissionEngineOptions,
 } from './request-admission-types.ts'
 import type { StateChangeApprovalContext } from './approval-judge.ts'
+import type { SharedReconStateChangeRefusal } from './approval-judge-state-change.ts'
 
 export type {
   AdmissionBudgetContext,
@@ -111,7 +112,58 @@ export interface AdmissionGrant {
     method: string,
     pathAndQuery: string,
     context?: StateChangeApprovalContext,
-  ) => boolean
+  ) => StateChangeDecision
+}
+
+/**
+ * Typed Tier-3 state-change decision returned by every grant approver. A local-lab shared explore/recon hop's destructive
+ * write is a typed refusal (`shared_recon_destructive_refused`, admission `deny` + isolated-prove guidance), never the
+ * operator-approval prompt; every other denial stays fail-closed as `tier3_approval_required`.
+ */
+export type StateChangeDecision =
+  | { readonly kind: 'approved' }
+  | {
+      readonly kind: 'denied'
+      readonly reason: 'shared_recon_destructive_refused'
+      readonly message: string
+    }
+  | {
+      readonly kind: 'denied'
+      readonly reason: 'tier3_approval_required'
+      readonly message: string
+    }
+
+export const STATE_CHANGE_APPROVED: StateChangeDecision = Object.freeze({ kind: 'approved' })
+
+/** Fail-closed Tier-3 denial: the request needs an operator approval (lease, single-use grant, or yolo policy). */
+export function tier3ApprovalRequired(
+  origin: string,
+  method: string,
+  pathAndQuery: string,
+  context?: StateChangeApprovalContext,
+): StateChangeDecision {
+  const shownMethod = context?.effectiveMethod ?? method.toUpperCase()
+  return {
+    kind: 'denied',
+    reason: 'tier3_approval_required',
+    message: `Tier 3 operator approval required for ${shownMethod} ${origin}${pathAndQuery}`,
+  }
+}
+
+/** Typed local-lab shared-explore refusal carrying the isolated-prove guidance the worker acts on. */
+export function sharedReconDestructiveRefused(
+  method: string,
+  pathAndQuery: string,
+  refusal: SharedReconStateChangeRefusal,
+): StateChangeDecision {
+  return {
+    kind: 'denied',
+    reason: 'shared_recon_destructive_refused',
+    message:
+      `${refusal.code}: destructive DELETE/state-change probes are disallowed in shared explore ` +
+      `(${method.toUpperCase()} ${pathAndQuery} is ${refusal.eligibilityCode}). Re-send it inside an isolated ` +
+      '`kovo-run --prove` round or a `kovo.fork()` probe fork so the seeded world state survives recon.',
+  }
 }
 
 export function hasDestructiveContent(text: string): boolean {

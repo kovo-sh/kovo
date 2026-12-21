@@ -92,7 +92,7 @@ async function proveDelete(t: Pick<TestContext, 'after'>) {
     origin,
     tier: 3,
     allowLocalLab: true,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     maxRpsPerOrigin: 1000,
     canRead: o => new URL(o).origin === origin,
     audit: () => undefined,

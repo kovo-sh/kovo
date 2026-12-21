@@ -148,7 +148,7 @@ async function harness(t: { after: (fn: () => unknown) => void }) {
     origin,
     tier: 3,
     allowLocalLab: true,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === origin,
     audit: () => {},
   }

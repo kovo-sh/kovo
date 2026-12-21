@@ -68,7 +68,7 @@ function grantFor(origin: string, seen: SeenEvent[] | null): Grant {
     allowLocalLab: true,
     maxRpsPerOrigin: 100,
     personas: new Map([[HANDLE, persona]]),
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === origin,
     audit: () => {},
     ...(storage ? { storage } : {}),

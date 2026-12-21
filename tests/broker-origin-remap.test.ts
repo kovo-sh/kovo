@@ -92,7 +92,7 @@ function grantFor(
     tier: 3,
     allowLocalLab: true,
     maxRpsPerOrigin: 100,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => readable.includes(o),
     audit: () => {},
     ...(originRemap ? { originRemap } : {}),

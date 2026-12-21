@@ -57,7 +57,7 @@ function makeGrant(options: { runId: string; storage?: SecondOrderStore }): Gran
     tier: 3,
     maxRpsPerOrigin: 100_000,
     canRead: (o: string) => o === APP_ORIGIN,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     scopePolicy: makeScopePolicy(options.runId),
     ...(options.storage ? { storage: options.storage } : {}),

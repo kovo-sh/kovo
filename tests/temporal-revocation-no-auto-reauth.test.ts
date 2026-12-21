@@ -194,7 +194,7 @@ async function runTwin(revokedStillAccepted: boolean, path: 'seam' | 'gate6') {
     maxRpsPerOrigin: 100,
     canRead: o => o === ORIGIN,
     // The operator approved this round's revocation (logout) write.
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     personas: new Map([[PERSONA, persona]]),
   }

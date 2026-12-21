@@ -21,6 +21,7 @@ import { ScopedBrowser } from '../src/server/boundary/browser/scoped-browser.ts'
 import { LinuxWorkerBackend } from '../src/server/runtime/sandbox/worker-backend.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
+import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
@@ -441,7 +442,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
     await assert.rejects(
       broker.executeHttp(
         { origin, method: 'POST', pathAndQuery: '/api/upload/inline', multipartParts: benignPart },
-        makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => false }),
+        makeLabGrant(origin, { tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
         sig,
       ),
       BrokerApprovalRequired,
@@ -461,7 +462,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
             pathAndQuery: '/api/upload/inline',
             multipartParts: [{ name: 'file', filename: 'test.txt', contentType: 'text/plain', content: badPayload }],
           },
-          makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => true }),
+          makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
           sig,
         ),
         BrokerDenied,
@@ -478,7 +479,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
           pathAndQuery: '/api/upload/inline',
           multipartParts: [{ name: 'file', filename: 'oversize.txt', contentType: 'text/plain', content: 'A'.repeat(256 * 1024 + 1) }],
         },
-        makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => true }),
+        makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         sig,
       ),
       BrokerDenied,
@@ -537,7 +538,7 @@ test('v3 upload: Tier 3 gating, webshell & 256 KiB rejection, and upload_probe i
       spec: makeUploadSpec('/api/upload/inline'),
       broker,
       backend,
-      grant: makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => true }),
+      grant: makeLabGrant(origin, { tier: 3, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
       signal: sig,
     })
     assert.equal(uploadRetired.verdict, 'dismissed')

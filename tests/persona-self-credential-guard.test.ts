@@ -63,7 +63,7 @@ function harness(reauth?: () => Promise<ReauthOutcome>) {
     maxRpsPerOrigin: 50,
     canRead: o => o === APP_ORIGIN,
     audit: () => {},
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([
       ['owner', bearer('owner', 'owner_tok_aaaaaaaaaaaa')],
       ['member', bearer('member', 'member_tok_cccccccccccc')],

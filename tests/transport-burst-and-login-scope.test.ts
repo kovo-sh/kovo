@@ -171,7 +171,7 @@ function loginScopeHarness() {
     allowLocalLab: false,
     maxRpsPerOrigin: 100,
     canRead: o => o === RETEST_ORIGIN,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     personas: new Map([
       ['alice', personaOf('alice', 'member')],

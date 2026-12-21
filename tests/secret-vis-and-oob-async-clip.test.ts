@@ -145,7 +145,7 @@ describe('broker projection carries the cross-persona witness (real 127.0.0.1 se
           ['alice', persona('alice', ALICE_KEY)],
           ['bob', persona('bob', BOB_KEY)],
         ]),
-        isStateChangeApproved: () => true,
+        isStateChangeApproved: () => ({ kind: 'approved' as const }),
         canRead: o => o === origin,
         audit: () => {},
       }

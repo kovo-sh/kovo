@@ -28,7 +28,7 @@ import {
   matchesApprovedEndpointPattern,
   normalizeApprovalPathPattern,
 } from '../../src/server/approval-pattern.ts'
-import { RequestAdmissionEngine } from '../../src/server/boundary/transport/request-admission.ts'
+import { RequestAdmissionEngine, tier3ApprovalRequired } from '../../src/server/boundary/transport/request-admission.ts'
 import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 
@@ -535,7 +535,7 @@ test('scope=host_nondestructive covers POST/PUT/PATCH on origin, refuses DELETE/
     scopePolicy: store.scopePolicy(runId),
     approvalPolicy: 'auto_review' as const,
     approvalLeases: store.approvalLeaseAuthorizer(runId),
-    isStateChangeApproved: () => false,
+    isStateChangeApproved: tier3ApprovalRequired,
   }
 
   // Benign POST on approved host IS allowed by host lease

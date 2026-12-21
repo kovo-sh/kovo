@@ -5,6 +5,7 @@
  * lease + sandbox allowlist contract (step 9), and the Tier 3 state-change approval gate.
  */
 import type { CapabilityTier } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { containsWebshellSignature } from '../../../replay-spec.ts'
 import { computeApprovalHeadersDigest } from '../../approval-pattern.ts'
 import type { LeaseMatchContext } from '../../approval-pattern.ts'
@@ -18,7 +19,7 @@ import type {
   detectMultipartRequest,
   StateChangeApprovalContext,
 } from './approval-judge.ts'
-import type { AdmissionGrant } from './request-admission.ts'
+import type { AdmissionGrant, StateChangeDecision } from './request-admission.ts'
 import {
   isSyntheticAuthMutation,
   resolveSyntheticApiKeyHeaderName,
@@ -607,26 +608,49 @@ export function admitStateChange(
         ...(request.hopCustody !== undefined ? { hopCustody: request.hopCustody } : {}),
       }
       if (evaluateConsuming) {
-        const approved = grant.isStateChangeApproved
+        const decision: StateChangeDecision = grant.isStateChangeApproved
           ? grant.isStateChangeApproved(initialOrigin, normalizedMethod, canonical, approvalContext)
           : localLab
-        if (!approved) {
-          return build(
-            'require_approval',
-            'approval_required',
-            request.redirectHop ? 'tier3_redirect_approval_required' : 'tier3_approval_required',
-            request.redirectHop
-              ? `Approval required for state-changing redirect ${classification.effectiveMethod} ${canonical}.`
-              : `Tier 3 operator approval required for ${classification.effectiveMethod} ${initialOrigin}${canonical}`,
-            {
-              normalizedOrigin: initialOrigin,
-              normalizedPath,
-              localLab,
-              parsedUrl: url,
-              classification,
-              approvalContext,
-            },
-          )
+            ? { kind: 'approved' }
+            : {
+                kind: 'denied',
+                reason: 'tier3_approval_required',
+                message: `Tier 3 operator approval required for ${classification.effectiveMethod} ${initialOrigin}${canonical}`,
+              }
+        const denialFacts = {
+          normalizedOrigin: initialOrigin,
+          normalizedPath,
+          localLab,
+          parsedUrl: url,
+          classification,
+          approvalContext,
+        }
+        if (decision.kind === 'denied') {
+          switch (decision.reason) {
+            case 'shared_recon_destructive_refused':
+              // Operator approval can never admit this hop: refuse it typed, with the isolated-prove guidance.
+              return build(
+                'deny',
+                'shared_recon_destructive_refused',
+                'shared_recon_destructive_refused',
+                decision.message,
+                denialFacts,
+              )
+            case 'tier3_approval_required':
+              return build(
+                'require_approval',
+                'approval_required',
+                request.redirectHop
+                  ? 'tier3_redirect_approval_required'
+                  : 'tier3_approval_required',
+                request.redirectHop
+                  ? `Approval required for state-changing redirect ${classification.effectiveMethod} ${canonical}.`
+                  : decision.message,
+                denialFacts,
+              )
+            default:
+              return assertNever(decision)
+          }
         }
         approvedReasonCode = grant.isStateChangeApproved
           ? 'allowed_state_change_approved'

@@ -4003,7 +4003,7 @@ describe('Tier 3 — Cross-Feature Full E2E Workflows (28 cases)', () => {
           ],
         },
         broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
-        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => true }),
+        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4736,7 +4736,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
           ],
         },
         broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
-        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => true }),
+        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),
     )
@@ -4753,7 +4753,7 @@ describe('Tier 4 — Concurrency, Crash Recovery, Stress & Real-World E2E (14 ca
           postCheckStep: { id: 'chk', role: 'probe', description: 'Check credits', request: { origin: fx.origin, method: 'GET', pathAndQuery: '/wallet', persona: 'persona_a' } },
         },
         broker: new RequestBroker({ rejectUnauthorized: false }), backend: new LinuxWorkerBackend(),
-        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => true }),
+        grant: makeLabGrant(fx.origin, { tier: 3, personas: personaMap, isStateChangeApproved: () => ({ kind: 'approved' as const }) }),
         signal: AbortSignal.timeout(30_000),
       }),
     )

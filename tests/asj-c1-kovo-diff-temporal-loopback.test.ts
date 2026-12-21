@@ -188,7 +188,7 @@ async function runTwin(revokedStillAccepted: boolean, script: string, label: str
     allowLocalLab: false,
     maxRpsPerOrigin: 100,
     canRead: o => o === ORIGIN,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
     personas: new Map([[PERSONA, persona]]),
   }

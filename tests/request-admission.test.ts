@@ -8,6 +8,7 @@ import {
   inspectJsonRpcPayload,
   matchesSandboxWriteAllowlist,
   RequestAdmissionEngine,
+  tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
@@ -294,7 +295,7 @@ test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durab
   // Tier 3 autonomous: exact approval hook -> require_approval vs allow
   const t3Unapproved = engine.admit(
     { origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items', body: '{"x":1}' },
-    makeGrant({ tier: 3, isStateChangeApproved: () => false }),
+    makeGrant({ tier: 3, isStateChangeApproved: tier3ApprovalRequired }),
   )
   assert.equal(t3Unapproved.outcome, 'require_approval')
   assert.equal(t3Unapproved.reasonCode, 'approval_required')
@@ -305,7 +306,7 @@ test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durab
   const prodLeasedGrant = makeGrant({
     tier: 3,
     scopePolicy: makeScope({ mode: 'prod_readonly' }),
-    isStateChangeApproved: () => false,
+    isStateChangeApproved: tier3ApprovalRequired,
     approvalLeases: (o, m, p) => o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/'),
   })
   const prodLeasedDenied = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, prodLeasedGrant)
@@ -337,7 +338,7 @@ test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durab
     tier: 3,
     scopePolicy: makeScope({ mode: 'staging_isolated' }),
     approvalPolicy: 'auto_review',
-    isStateChangeApproved: () => false,
+    isStateChangeApproved: tier3ApprovalRequired,
     approvalLeases: (o, m, p) => o === APP_ORIGIN && m === 'POST' && p.startsWith('/api/items/'),
   })
   const leasedOk = engine.admit({ origin: APP_ORIGIN, method: 'POST', pathAndQuery: '/api/items/42', body: '{"x":1}' }, stagingLeasedGrant)
@@ -348,9 +349,9 @@ test('RequestAdmissionEngine enforces Tier 0/1/2/3, sandboxWriteAllowlist, durab
   let approvalCalls = 0
   const hookedGrant: AdmissionGrant = makeGrant({
     tier: 3,
-    isStateChangeApproved: () => {
+    isStateChangeApproved: (o, m, p, c) => {
       approvalCalls += 1
-      return true
+      return { kind: 'approved' as const }
     },
   })
   const budgetEngine = new RequestAdmissionEngine({

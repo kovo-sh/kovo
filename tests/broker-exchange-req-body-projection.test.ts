@@ -94,7 +94,7 @@ function grantFor(origin: string): Grant {
     allowLocalLab: true,
     maxRpsPerOrigin: 100,
     personas: new Map([['req_body_user', persona(origin)]]),
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === origin,
     audit: () => {},
   }

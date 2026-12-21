@@ -178,7 +178,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
       maxRpsPerOrigin: 300,
       allowLocalLab: true,
       canRead: o => o === origin,
-      isStateChangeApproved: () => true,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
       audit: () => {},
       personas: new Map([[persona.handle, persona]]),
     }

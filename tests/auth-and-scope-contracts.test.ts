@@ -34,6 +34,7 @@ import {
   classifyRequestMutation,
   RequestAdmissionEngine,
   resolveGrantApprovalContext,
+  tier3ApprovalRequired,
 } from '../src/server/boundary/transport/request-admission.ts'
 import type { AdmissionGrant } from '../src/server/boundary/transport/request-admission.ts'
 import { tenantTagForRun } from '../src/server/core/scope/policy.ts'
@@ -51,7 +52,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       tier: 2,
       allowLocalLab: false,
       canRead: candidate => candidate === origin,
-      isStateChangeApproved: () => false,
+      isStateChangeApproved: tier3ApprovalRequired,
       audit: () => {},
     }
   }
@@ -191,9 +192,9 @@ describe('fail-closed approval judge, breaker, and admission', () => {
       allowLocalLab: false,
       approvalPolicy: 'auto_review',
       canRead: o => o === APP_ORIGIN,
-      isStateChangeApproved: (_origin, _method, _path, ctx) => {
+      isStateChangeApproved: (origin, method, path, ctx) => {
         seenHostFloor = ctx?.hostFloor
-        return false
+        return tier3ApprovalRequired(origin, method, path, ctx)
       },
     }
     const decision = engine.admit(
@@ -439,9 +440,9 @@ describe('fail-closed approval judge, breaker, and admission', () => {
           scopePolicy,
           storage: brokenStore,
           canRead: o => o === APP_ORIGIN,
-          isStateChangeApproved: () => {
+          isStateChangeApproved: (o, m, p, c) => {
             approvalHookCalls += 1
-            return false
+            return tier3ApprovalRequired(o, m, p, c)
           },
         },
       )
@@ -511,9 +512,11 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
       return { status: 200, headers: { 'content-type': 'text/plain' }, body: 'ok' }
     })
     const grant = makeGrant({
-      isStateChangeApproved: (_origin, _method, pathAndQuery) => {
+      isStateChangeApproved: (origin, method, pathAndQuery, c) => {
         hookPaths.push(pathAndQuery)
         return pathAndQuery === '/safe-update'
+          ? { kind: 'approved' as const }
+          : tier3ApprovalRequired(origin, method, pathAndQuery, c)
       },
     })
 
@@ -547,9 +550,11 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     const approved = new Set(['/safe-update', '/dangerous-delete?mode=apply'])
     const seenContexts: StateChangeApprovalContext[] = []
     const grant = makeGrant({
-      isStateChangeApproved: (_origin, _method, pathAndQuery, context) => {
+      isStateChangeApproved: (origin, method, pathAndQuery, context) => {
         if (context) seenContexts.push(context)
         return approved.has(pathAndQuery)
+          ? { kind: 'approved' as const }
+          : tier3ApprovalRequired(origin, method, pathAndQuery, context)
       },
     })
 
@@ -584,9 +589,9 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
       return { status: 200, headers: { 'content-type': 'text/html' }, body: 'ok' }
     })
     const grant = makeGrant({
-      isStateChangeApproved: () => {
+      isStateChangeApproved: (o, m, p, c) => {
         hookCalls += 1
-        return false
+        return tier3ApprovalRequired(o, m, p, c)
       },
     })
 
@@ -628,9 +633,9 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
         // DD-07: the retired legacy predicate (still smuggled in by stale JS grant builders) must
         // never authorize anything by itself.
         ...RETIRED_IDEMPOTENT_POST_PREDICATE,
-        isStateChangeApproved: () => {
+        isStateChangeApproved: (o, m, p, c) => {
           hookCalls += 1
-          return false
+          return tier3ApprovalRequired(o, m, p, c)
         },
       })
       await assert.rejects(
@@ -680,9 +685,11 @@ describe('redirect, state-change, and approved-pattern scoping', () => {
     })
     let hookCalls = 0
     const grant = makeGrant({
-      isStateChangeApproved: (_origin, _method, pathAndQuery, context) => {
+      isStateChangeApproved: (origin, method, pathAndQuery, context) => {
         hookCalls += 1
         return pathAndQuery === '/api/query' && context?.body === '{"action":"update"}'
+          ? { kind: 'approved' as const }
+          : tier3ApprovalRequired(origin, method, pathAndQuery, context)
       },
     })
 

@@ -50,7 +50,7 @@ describe('RequestBroker isolated control sessions (H1/H2)', () => {
       maxRpsPerOrigin: 50,
       personas,
       canRead: origin => origin === targetOrigin,
-      isStateChangeApproved: () => true,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
       audit: () => undefined,
       ...overrides,
     }

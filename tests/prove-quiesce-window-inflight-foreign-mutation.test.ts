@@ -107,7 +107,7 @@ function liveTransport(origin: string, factLog: HostFactLog) {
     maxRpsPerOrigin: 300,
     allowLocalLab: true,
     canRead: o => o === origin,
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     audit: () => {},
   }
   let n = 0

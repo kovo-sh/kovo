@@ -191,7 +191,7 @@ function makeGrant(personas: Grant['personas']): Grant {
     maxRpsPerOrigin: 50,
     canRead: o => o === ORIGIN,
     audit: () => {},
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas,
   }
 }
@@ -991,7 +991,7 @@ describe('shared H1/H2 CSRF carrier binder', () => {
       tier: 3,
       allowLocalLab: true,
       maxRpsPerOrigin: 100,
-      isStateChangeApproved: () => true,
+      isStateChangeApproved: () => ({ kind: 'approved' as const }),
       canRead: o => o === origin,
       audit: () => {},
     }

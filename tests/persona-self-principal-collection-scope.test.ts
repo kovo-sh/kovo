@@ -112,7 +112,7 @@ test('broker loopback: device 2 reaches the app, the persona own user record 2 i
     ...{ origin: ORIGIN, tier: 3, allowLocalLab: false, maxRpsPerOrigin: 50 },
     canRead: o => o === ORIGIN,
     audit: () => {},
-    isStateChangeApproved: () => true,
+    isStateChangeApproved: () => ({ kind: 'approved' as const }),
     personas: new Map([
       ['owner', persona('owner', 'owner_tok_aaaa')],
       ['member', persona('member', 'member_tok_cccc')],
