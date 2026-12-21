@@ -559,7 +559,8 @@ export function carriedElsewhere(
       heads = [headerTokens(fy.requestHeaders), headerTokens(fy.responseHeaders)]
     if (opaqueRequest(sent) || got === null || heads.some(h => h === null)) return true
     const texts = [y.path, fy.pathAndQuery, sent.kind === 'wire' ? sent.text : '', got]
-    for (const j of [y.responseJson, fy.requestJson, fy.args]) texts.push(safeSerialize(j))
+    for (const j of [y.responseJson, sent.kind === 'wire' ? sent.json : null, fy.args])
+      texts.push(safeSerialize(j))
     const folded = [...texts, ...heads.flat()].flatMap(t =>
       t ? [t.toLowerCase(), percentDecode(t).toLowerCase()] : [],
     )
