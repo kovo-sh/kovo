@@ -137,7 +137,6 @@ export interface OobCustodyInput {
   readonly trigger?: OobTriggerEvidence | null
 }
 
-
 export type OobCustodyReasonCode =
   | 'confirmed'
   | 'oob_unsupported_class'

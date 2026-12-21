@@ -476,12 +476,10 @@ const bindSealedArmSpans = (
     )
   })
 
-/** Upstream fetch-failure answers (never a 401/403/404/405 auth/route rejection, never unanswered). */
-const FETCH_FAILED: ReadonlySet<number> = new Set([400, 422, 500, 502, 503, 504])
 /**
  * P2-2B-Pre-5k: a target fetching an inert twin's non-resolvable host-minted URL (`https://<token>.invalid/`, RFC 6761)
- * answers an upstream fetch failure. Only the twin's LAST (trigger) arm counts as served on it, when the carrier's
- * sealed request names that exact inert host and the trigger's complete sealed status is a fetch failure.
+ * answers a complete sealed upstream fetch failure (`error` 5xx, validation `refused` 400/422; never an auth/route
+ * rejection, unanswered or cut), served only on the twin's LAST (trigger) arm when its carrier names that inert host.
  */
 function inertFetchFailed(
   p: FactEvidenceProjection,
@@ -490,10 +488,12 @@ function inertFetchFailed(
 ): boolean {
   const trig = twin[twin.length - 1]
   if (canary.kind !== 'host_minted' || trig === undefined) return false
+  const o = foldSealedOutcome(p.view, trig.ref)
+  const t = o.kind === 'other' && o.outcome.source === 'wire' ? o.outcome : null
   const env = p.view.envelope(trig.ref).kind
   return (
     (env === 'complete' || env === 'absent') &&
-    FETCH_FAILED.has(p.view.read(p.view.status(trig.ref))) &&
+    (t?.kind === 'error' || (t?.kind === 'refused' && t.refusal === 'validation')) &&
     requestCarries(p, twin[0]!, `://${canary.value}.invalid/`)
   )
 }

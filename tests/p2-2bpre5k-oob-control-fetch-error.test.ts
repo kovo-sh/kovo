@@ -105,7 +105,11 @@ interface DirectOpts {
 function direct(o: DirectOpts = {}): OobCustodyCausalRequest {
   const ctrlStamps = o.ctrlStamps ?? [100, 110]
   const rows = ledger([
-    ['ctrl', store(o.ctrlUrls ?? [INERT_URL], o.ctrl ?? { kind: 'status', status: 502 }), ctrlStamps],
+    [
+      'ctrl',
+      store(o.ctrlUrls ?? [INERT_URL], o.ctrl ?? { kind: 'status', status: 502 }),
+      ctrlStamps,
+    ],
     ['probe', store([`${LISTENER}/cb/${PROBE_TOKEN}`]), [200, 210]],
   ])
   const callback: OobCallbackEffectInput = {
@@ -118,7 +122,11 @@ function direct(o: DirectOpts = {}): OobCustodyCausalRequest {
     },
     addressClass: 'unattested',
     listener: { hits: o.hits ?? [probeHit], watchUntilMs: 400 },
-    boundary: { kind: 'tier_attested', tier: 'internal_service_boundary', probeExchangeId: 'probe' },
+    boundary: {
+      kind: 'tier_attested',
+      tier: 'internal_service_boundary',
+      probeExchangeId: 'probe',
+    },
   }
   return {
     family: 'oob_custody',
@@ -230,7 +238,10 @@ describe('P2-2B-Pre-5k: inert control twin upstream fetch failure (corpus pins)'
     const routes = corpus.sealedControlPins.map(p => p.route)
     assert.deepEqual(new Set(routes), new Set(Object.keys(ROUTES)))
     assert.equal(corpus.sealedControlPins.filter(p => p.side === 'tp').length, 1)
-    assert.equal((readRepoJson(`tests/parity/pin-signatures/${CASE}.json`) as { id: string }).id, CASE)
+    assert.equal(
+      (readRepoJson(`tests/parity/pin-signatures/${CASE}.json`) as { id: string }).id,
+      CASE,
+    )
   })
   for (const pin of corpus.sealedControlPins) {
     test(`${pin.side.toUpperCase()} ${pin.id}`, () => {
@@ -244,8 +255,8 @@ describe('P2-2B-Pre-5k: inert control twin upstream fetch failure (corpus pins)'
 const UNSERVED = 'causal_boundary_uncontrolled:control_twin_unserved'
 
 describe('P2-2B-Pre-5k: the fetch-failure admission stays narrow', () => {
-  test('every listed upstream fetch-failure status on the inert direct twin confirms', () => {
-    for (const status of [400, 422, 500, 503, 504]) {
+  test('every upstream fetch-failure answer (5xx, 400/422) on the inert direct twin confirms', () => {
+    for (const status of [400, 422, 500, 501, 503, 504, 599]) {
       const r = settleCausalProofRequest(direct({ ctrl: { kind: 'status', status } }))
       assert.equal(r.ok, true, `status ${status}: ${JSON.stringify(r)}`)
     }
@@ -257,7 +268,7 @@ describe('P2-2B-Pre-5k: the fetch-failure admission stays narrow', () => {
   })
 
   test('other non-ok answers on the inert twin stay unserved', () => {
-    for (const status of [302, 409, 429, 501]) {
+    for (const status of [302, 409, 410, 412, 429, 451]) {
       const r = settleCausalProofRequest(direct({ ctrl: { kind: 'status', status } }))
       assert.equal(reasonOf(r), UNSERVED, `status ${status}`)
     }
