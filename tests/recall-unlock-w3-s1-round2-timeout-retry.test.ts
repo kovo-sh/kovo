@@ -128,7 +128,10 @@ test('(a) Round 1 confirmed + Round 2 sandbox_timeout: one 2x retry confirms Rou
 })
 
 test('(a2) a settlement_phase_ended Round 2 is retried the same way', async () => {
-  const h = harness([{ settle: CONFIRMED }, { settle: PHASE_ENDED }, { settle: CONFIRMED }], UNBOUNDED)
+  const h = harness(
+    [{ settle: CONFIRMED }, { settle: PHASE_ENDED }, { settle: CONFIRMED }],
+    UNBOUNDED,
+  )
   const [, a2] = await h.prove(1_000)
   assert.equal(a2.result.confirmed, true)
   assert.equal(h.timeouts.length, 3)
@@ -189,10 +192,10 @@ test('(c2) a Round 2 after a REJECTED Round 1 is never retried', async () => {
 
 test('(d) the retry budget is clamped to the remaining run deadline', async () => {
   const deadline = Date.now() + 700
-  const h = harness(
-    [{ settle: CONFIRMED }, { script: SANDBOX_TIMEOUT }, { settle: CONFIRMED }],
-    { kind: 'bounded', deadlineMs: () => deadline },
-  )
+  const h = harness([{ settle: CONFIRMED }, { script: SANDBOX_TIMEOUT }, { settle: CONFIRMED }], {
+    kind: 'bounded',
+    deadlineMs: () => deadline,
+  })
   const [, a2] = await h.prove(1_000)
   assert.equal(a2.result.confirmed, true)
   const retry = h.timeouts[2]!
