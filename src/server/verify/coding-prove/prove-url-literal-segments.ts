@@ -12,7 +12,11 @@
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
 /** What JS template interpolation renders for `undefined`, `null` and `NaN` values. */
-export const JS_STRINGIFIED_SEGMENTS: ReadonlySet<string> = new Set(['undefined', 'null', 'NaN'])
+export const JS_STRINGIFIED_SEGMENTS: Readonly<Record<'undefined' | 'null' | 'NaN', true>> = {
+  undefined: true,
+  null: true,
+  NaN: true,
+}
 
 const STRINGIFIED_SEGMENT_USAGE =
   'build request paths from resolved values; for a deliberate literal probe percent-encode the segment ' +
@@ -32,7 +36,7 @@ function rawPathOf(url: string): string {
 /** The first raw path segment of `url` that is exactly a JS-stringified nullish value, or `null` when none. */
 export function stringifiedNullishSegmentOf(url: string): string | null {
   for (const segment of rawPathOf(url).split('/')) {
-    if (JS_STRINGIFIED_SEGMENTS.has(segment)) return segment
+    if (Object.hasOwn(JS_STRINGIFIED_SEGMENTS, segment)) return segment
   }
   return null
 }

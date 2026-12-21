@@ -359,6 +359,20 @@ export function agentProofAttribution(vulnClass: string): {
 }
 
 /** v6 Phase 1: map a deterministic probe class to the specialist category it best belongs to. */
+/** Canary-purpose variant segments (`ssrf:http`, `xxe:general_entity`): never an SSRF param name. */
+const OOB_PURPOSE_VARIANTS: Readonly<
+  Record<'http' | 'dns' | 'header' | 'custom' | 'general_entity' | 'param_entity' | 'svg_dtd' | 'prove_oob', true>
+> = {
+  http: true,
+  dns: true,
+  header: true,
+  custom: true,
+  general_entity: true,
+  param_entity: true,
+  svg_dtd: true,
+  prove_oob: true,
+}
+
 /**
  * Classify a probe-minted canary purpose (`engine:ssrf:<param> (origin)`, `ssrf:<param>:http
  * (origin)`, `xxe:general_entity (origin)`). Anything else (JWT/JKU, template, auth canaries) is
@@ -373,18 +387,8 @@ export function probeCanaryClass(
   if (!match) return null
   const vulnClass = match[1] as 'ssrf' | 'xxe'
   const segment = match[2] ?? ''
-  const variant = new Set([
-    'http',
-    'dns',
-    'header',
-    'custom',
-    'general_entity',
-    'param_entity',
-    'svg_dtd',
-    'prove_oob',
-  ])
   const param =
-    vulnClass === 'ssrf' && segment && !variant.has(segment)
+    vulnClass === 'ssrf' && segment && !Object.hasOwn(OOB_PURPOSE_VARIANTS, segment)
       ? (segment.split(':')[0] ?? null)
       : null
   return { vulnClass, origin, param: param || null }

@@ -53,11 +53,15 @@ const REPLAY_USAGE =
  * The capturing page's own navigation context: Fetch forbidden request-header names Chromium set for THAT page (its
  * document url and origin). The host derives the replaying persona's own, so the victim page's url never rides.
  */
-// @syntactic-regex: Fetch forbidden request-header names (wire syntax, no vocabulary)
-const CAPTURING_PAGE_CONTEXT_HEADERS: ReadonlySet<string> = new Set(['origin', 'referer'])
+const isCapturingPageContextHeader = (lowerName: string): boolean =>
+  lowerName === 'origin' || lowerName === 'referer'
 
 /** `init` keys a replay takes: header overrides, the anti-forgery mode and the Fetch redirect mode. */
-const REPLAY_INIT_KEYS: ReadonlySet<string> = new Set(['headers', 'csrf', 'redirect'])
+const REPLAY_INIT_KEYS: Readonly<Record<'headers' | 'csrf' | 'redirect', true>> = {
+  headers: true,
+  csrf: true,
+  redirect: true,
+}
 
 const replayMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`user.fetch(request): ${problem}`, REPLAY_USAGE)
@@ -339,7 +343,7 @@ function replayHeadersOf(
   const headers = new Map<string, readonly [string, string]>()
   for (const [name, value] of Object.entries(forwarded)) {
     const lower = name.toLowerCase()
-    if (FORBIDDEN_CALLER_HEADERS.test(lower) || CAPTURING_PAGE_CONTEXT_HEADERS.has(lower)) continue
+    if (FORBIDDEN_CALLER_HEADERS.test(lower) || isCapturingPageContextHeader(lower)) continue
     if (ANTI_FORGERY_HEADER_NAMES.includes(lower)) continue
     if (carriesAny(value, secrets.all)) continue
     headers.set(lower, [name, value])
@@ -359,7 +363,7 @@ export function resolvePageRequestReplay(
   ctx: PageRequestReplayContext,
 ): PageRequestReplay {
   if (init !== undefined && !isRecord(init)) throw replayMisuse('init must be an options object')
-  const unknownKeys = Object.keys(init ?? {}).filter(k => !REPLAY_INIT_KEYS.has(k))
+  const unknownKeys = Object.keys(init ?? {}).filter(k => !Object.hasOwn(REPLAY_INIT_KEYS, k))
   if (unknownKeys.length > 0)
     throw replayMisuse(
       `init.${unknownKeys.join(', init.')} is not a replay option: a captured request replays its own method, url ` +

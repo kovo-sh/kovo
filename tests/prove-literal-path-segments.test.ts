@@ -17,7 +17,7 @@ const OK: readonly { status: number }[] = [{ status: 201 }, { status: 200 }]
 
 describe('prove literal path segments', () => {
   it('flags exact stringified nullish path segments', () => {
-    assert.deepEqual([...JS_STRINGIFIED_SEGMENTS].sort(), ['NaN', 'null', 'undefined'])
+    assert.deepEqual(Object.keys(JS_STRINGIFIED_SEGMENTS).sort(), ['NaN', 'null', 'undefined'])
     const rejected: readonly [string, string][] = [
       ['/links/undefined', 'undefined'],
       ['/links/null/edit', 'null'],

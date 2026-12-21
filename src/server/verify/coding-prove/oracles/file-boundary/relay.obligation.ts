@@ -61,10 +61,8 @@ export function fileBoundaryReadFacts(
 }
 
 /** Kernel read misses whose repair is the host's own facts about the variant (never a hardcoded traversal hint). */
-const READ_MISS_CODES: ReadonlySet<FileBoundaryReasonCode> = new Set([
-  'variant_not_2xx',
-  'sentinel_absent_from_variant',
-])
+const isReadMiss = (code: FileBoundaryReasonCode): boolean =>
+  code === 'variant_not_2xx' || code === 'sentinel_absent_from_variant'
 
 /** Relay a `file_boundary` kernel verdict: confirmed evidence, or the keyed repair hint / host read facts. */
 export function relayFileBoundary(
@@ -76,7 +74,7 @@ export function relayFileBoundary(
   const pathTemplate = normalizePathTemplate(variant.path)
   if (!v.confirmed) {
     const facts =
-      readFacts && v.rejectedBy && READ_MISS_CODES.has(v.rejectedBy) ? readFacts() : null
+      readFacts && v.rejectedBy && isReadMiss(v.rejectedBy) ? readFacts() : null
     const fix =
       facts ??
       ((v.rejectedBy && FILE_BOUNDARY_FIX[v.rejectedBy]) ||

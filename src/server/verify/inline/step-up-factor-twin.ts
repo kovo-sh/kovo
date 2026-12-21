@@ -34,7 +34,8 @@ export const STEP_UP_FACTOR_TWIN_GAP =
   'retyped field, added array element, added auth / CSRF / conditional header) never attests the factor'
 
 /** Body framing headers: they follow the body bytes, so a factor field may change them. */
-const FRAMING_HEADERS: ReadonlySet<string> = new Set(['content-length', 'content-type'])
+const isFramingHeader = (lowerName: string): boolean =>
+  lowerName === 'content-length' || lowerName === 'content-type'
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -102,7 +103,7 @@ const headerNames = (f: Fact): ReadonlySet<string> =>
   new Set(
     Object.keys(f.requestHeaders)
       .map(k => k.toLowerCase())
-      .filter(k => !FRAMING_HEADERS.has(k)),
+      .filter(k => !isFramingHeader(k)),
   )
 
 /** Lowercase-name header lookup over the recorded wire (`''` when absent). */

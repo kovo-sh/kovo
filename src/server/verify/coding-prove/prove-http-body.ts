@@ -51,13 +51,16 @@ export class ProveHttpBodyError extends TypeError {
 
 const TEXT_KEYS = ['value', 'content'] as const
 const BYTE_KEYS = ['base64', 'contentBase64'] as const
-const PART_KEYS: ReadonlySet<string> = new Set([
-  'name',
-  ...TEXT_KEYS,
-  ...BYTE_KEYS,
-  'filename',
-  'contentType',
-])
+type PartKey = 'name' | (typeof TEXT_KEYS)[number] | (typeof BYTE_KEYS)[number] | 'filename' | 'contentType'
+const PART_KEYS: Readonly<Record<PartKey, true>> = {
+  name: true,
+  value: true,
+  content: true,
+  base64: true,
+  contentBase64: true,
+  filename: true,
+  contentType: true,
+}
 const HEADER_BREAK_RE = /[\r\n\0]/
 /** Curl-style `@<path>` file reference: the sandbox never reads the host filesystem. */
 const FILE_REF_RE = /^@(?:~?\/|\.{1,2}\/|[A-Za-z]:[\\/])/
@@ -122,10 +125,10 @@ function parsePart(raw: unknown, index: number): ParsedPart {
     throw new ProveHttpBodyError('invalid_multipart', `${at} must be an object`)
   for (const key of Object.keys(raw)) {
     if (key === 'filePath') throw fileRefMisuse(`${at}.${key}`)
-    if (!PART_KEYS.has(key)) {
+    if (!Object.hasOwn(PART_KEYS, key)) {
       throw new ProveHttpBodyError(
         'invalid_multipart',
-        `${at}.${key} is not supported (in-memory parts only: ${[...PART_KEYS].join(', ')})`,
+        `${at}.${key} is not supported (in-memory parts only: ${Object.keys(PART_KEYS).join(', ')})`,
       )
     }
   }

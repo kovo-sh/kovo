@@ -7,11 +7,25 @@
  * `application/x-www-form-urlencoded` or `multipart/form-data` text body by its `content-type` framing.
  */
 import { decodeWireEnvelope } from '../../protocol/slot-codec.ts'
+import type { WireEnvelopeFormat } from '../../protocol/slot-codec.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { replayProveWireBody } from './prove-wire-body.ts'
 
 /** Wire-codec body formats whose top-level body slots are named form fields. */
-const FORM_FIELD_FORMATS: ReadonlySet<string> = new Set(['form-urlencoded', 'multipart'])
+const NAMES_FORM_FIELDS: Readonly<Record<WireEnvelopeFormat, boolean>> = {
+  'form-urlencoded': true,
+  multipart: true,
+  json: false,
+  jsonrpc: false,
+  'graphql-json': false,
+  'graphql-raw': false,
+  'next-flight-array': false,
+  'next-flight-multipart': false,
+  'trpc-json': false,
+  'trpc-superjson': false,
+  'trpc-batch': false,
+  empty: false,
+}
 
 const isPlainObject = (v: unknown): v is object =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -25,7 +39,7 @@ function formFieldNamesOf(ex: RecordedProveExchange): string[] {
     headers: ex.requestHeaders,
     body: ex.requestBody,
   })
-  if (!FORM_FIELD_FORMATS.has(tree.format)) return []
+  if (!NAMES_FORM_FIELDS[tree.format]) return []
   return [...new Set((tree.nodes.get('body')?.children ?? []).map(slot => slot.name))]
 }
 
