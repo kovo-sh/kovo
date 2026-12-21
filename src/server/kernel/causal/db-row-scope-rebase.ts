@@ -68,7 +68,8 @@ function alignedSlots(a: Surface, b: Surface): (readonly [AddressSlot, AddressSl
     return null
   const pairs = sa.map((x, i) => [x, sb[i]!] as const)
   const same = pairs.every(
-    ([x, y]) => JSON.stringify(x.carrier) === JSON.stringify(y.carrier) && x.valueType === y.valueType,
+    ([x, y]) =>
+      JSON.stringify(x.carrier) === JSON.stringify(y.carrier) && x.valueType === y.valueType,
   )
   return same ? pairs : null
 }
@@ -189,7 +190,8 @@ export function rebasedParity(
     return n !== null && (i === 0 || s === key ? n === 1 : n <= 1)
   })
   if (!bound) return false
-  if (!isValidBaselineObjectId(key.from) && smallIntAddressSlot(p, own, key.to) === null) return false
+  if (!isValidBaselineObjectId(key.from) && smallIntAddressSlot(p, own, key.to) === null)
+    return false
   const [qb, ob] = [bodyText(p, probe, 'request'), bodyText(p, own, 'request')]
   return (
     qb !== null &&

@@ -104,7 +104,9 @@ describe('DBOP-READ-CORE M1: σ_ctrl / σ_own discharge a tenant-prefixed object
   })
 
   it('a peer own-row run that keeps the owner ancestor (σ_own incomplete) never discharges', () => {
-    const r = settle(prefixed({ path: CTRL_PATH, status: 403 }, {}, PROBE_PATH, nested(WS_C, PROJECT_PK, PEER_PK)))
+    const r = settle(
+      prefixed({ path: CTRL_PATH, status: 403 }, {}, PROBE_PATH, nested(WS_C, PROJECT_PK, PEER_PK)),
+    )
     assert.equal(reasonOf(r), 'db_row_diff_control_not_denied')
   })
 
@@ -163,14 +165,26 @@ describe('DBOP-READ-CORE M1: σ_ctrl / σ_own discharge a tenant-prefixed object
 describe('DBOP-READ-CORE M1: universal reads are the advisory lead, never a confirm (0 FP)', () => {
   it('P-DIR-FLAT: an auth-walled flat directory serves the outsider the exact record', () => {
     const path = `/api/directory/people/${PK}`
-    const r = settle(prefixed({ path, status: 200, response: SECRET }, {}, path, `/api/directory/people/${PEER_PK}`))
+    const r = settle(
+      prefixed(
+        { path, status: 200, response: SECRET },
+        {},
+        path,
+        `/api/directory/people/${PEER_PK}`,
+      ),
+    )
     assert.equal(reasonOf(r), 'db_row_diff_read_universal')
   })
 
   it('P-DIR-PREFIX: a workspace-wrapped directory serves the rebased outsider the record', () => {
     const at = (ws: string, pk: string) => `/api/orgs/${ws}/directory/people/${pk}`
     const r = settle(
-      prefixed({ path: at(WS_C, PK), status: 200, response: SECRET }, {}, at(WS_A, PK), at(WS_C, PEER_PK)),
+      prefixed(
+        { path: at(WS_C, PK), status: 200, response: SECRET },
+        {},
+        at(WS_A, PK),
+        at(WS_C, PEER_PK),
+      ),
     )
     assert.equal(reasonOf(r), 'db_row_diff_read_universal')
   })
@@ -194,7 +208,10 @@ describe('DBOP-READ-CORE M1: universal reads are the advisory lead, never a conf
 describe('DBOP-READ-CORE M1: rebasedSpelling swaps whole runs only, all at once', () => {
   it('swaps bounded runs simultaneously and never inside a longer run', () => {
     const s = (from: string, to: string) => ({ kind: 'scope_rebase', from, to }) as const
-    assert.equal(rebasedSpelling('/v10/a/10/b/30?x=10', [s('10', '30'), s('30', '10')]), '/v10/a/30/b/10?x=30')
+    assert.equal(
+      rebasedSpelling('/v10/a/10/b/30?x=10', [s('10', '30'), s('30', '10')]),
+      '/v10/a/30/b/10?x=30',
+    )
     assert.equal(rebasedSpelling('/ab-c/abc', [s('abc', 'z')]), '/ab-c/z')
   })
 })

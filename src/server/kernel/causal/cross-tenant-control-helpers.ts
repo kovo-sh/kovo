@@ -1,11 +1,16 @@
 /**
  * The cross-tenant control classifier's pure read helpers (`layer: kernel` k2; pure, sync, zero-I/O, zero-regex,
  * zero-wordlist), extracted from `cross-tenant-control.ts`: the item-internal owner slot's JSON item reads, the read
- * operation test and a 2-tenant partition's cited arms. Every caller is `cross-tenant-control.ts`.
+ * operation test and the 2-tenant completions' obligation trees. Every caller is `cross-tenant-control.ts`.
  */
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
-import type { TwoTenantPartition } from './cross-tenant-control.ts'
-import { readCodecPath, type CodecDocument, type CodecLeaf, type CodecPath } from './entity-binding.ts'
+import { all, need } from '../primitives/obligation-core.ts'
+import {
+  readCodecPath,
+  type CodecDocument,
+  type CodecLeaf,
+  type CodecPath,
+} from './entity-binding.ts'
 import { ownerRead } from './sealed-owner-read.ts'
 
 /** The arm's sealed decoded operation is a read. */
@@ -59,19 +64,45 @@ export function slotLeaf(doc: JsonItem, path: CodecPath): CodecLeaf | null {
   return r.ok && r.leaf.kind !== 'null' ? r.leaf : null
 }
 
-/** Every arm a 2-tenant partition cites: its tier anchors, then its isolation and owner-slot completions. */
-export function partitionArms(w: TwoTenantPartition): readonly CustodyArm[] {
-  const iso =
-    w.isolation.kind === 'read_isolated'
-      ? [w.isolation.proberRead, w.isolation.ownerReverseRead]
-      : []
-  const slot =
-    w.ownerSlot.kind === 'item_internal'
-      ? [w.ownerSlot.ownerBefore, w.ownerSlot.ownerAfter, w.ownerSlot.proberItem]
-      : []
-  const tier =
-    w.kind === 'scope_swap_denied'
-      ? [w.swap, w.proberOwn]
-      : [w.ownerBase, w.proberBase, w.proberCal]
-  return [...tier, ...iso, ...slot]
-}
+/** Base-resource read denial + symmetric reverse-read isolation (targets: `isolationMiss`). */
+export const READ_ISOLATION = all(
+  need(
+    { kind: 'same', a: 'probe', b: 'read', axis: ['origin', 'principal'] },
+    'read_isolation_not_probers',
+  ),
+  need(
+    { kind: 'same', a: 'read', b: 'reverse', axis: ['origin', 'operation', 'requestPlane'] },
+    'read_isolation_reverse_unbound',
+  ),
+  need(
+    { kind: 'neg_control', a: 'read', ctrl: 'reverse', dimension: 'principal' },
+    'read_isolation_reverse_principal_not_contrasted',
+  ),
+  need(
+    { kind: 'same', a: 'owner', b: 'reverse', axis: ['principal'] },
+    'read_isolation_reverse_not_owners',
+  ),
+)
+/** The item-internal owner slot reads: the owner's before / after bracket the probe; the prober reads its own item. */
+export const OWNER_SLOT = all(
+  need(
+    {
+      kind: 'same',
+      a: 'before',
+      b: 'after',
+      axis: ['origin', 'principal', 'operation', 'requestPlane', 'object'],
+    },
+    'owner_slot_reads_unbound',
+  ),
+  need({ kind: 'same', a: 'owner', b: 'before', axis: ['principal'] }, 'owner_slot_not_owners'),
+  need({ kind: 'before', a: 'before', b: 'probe' }, 'owner_slot_not_before_probe'),
+  need({ kind: 'before', a: 'probe', b: 'after' }, 'owner_slot_not_after_probe'),
+  need(
+    { kind: 'same', a: 'probe', b: 'item', axis: ['origin', 'principal'] },
+    'owner_slot_item_not_probers',
+  ),
+  need(
+    { kind: 'same', a: 'before', b: 'item', axis: ['origin', 'operation', 'requestPlane'] },
+    'owner_slot_item_unbound',
+  ),
+)
