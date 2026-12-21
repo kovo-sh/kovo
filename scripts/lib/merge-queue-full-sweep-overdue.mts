@@ -176,8 +176,7 @@ function memoLandedOwed(repo: string, stateDir: string): () => readonly Schedule
     const sameLedger = memo?.ledger === ledger
     const owed = memo && sameLedger ? memo.owed : owedFullSweeps(repo, stateDir)
     const heads = baseHeadsStamp(repo, owed)
-    const landed =
-      memo && sameLedger && memo.heads === heads ? memo.landed : landedOf(repo, owed)
+    const landed = memo && sameLedger && memo.heads === heads ? memo.landed : landedOf(repo, owed)
     memo = { ledger, owed, heads, landed }
     return landed
   }

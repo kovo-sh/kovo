@@ -102,16 +102,13 @@ test('two landings ledger two scheduled rows and spawn no runner; one timer run 
   const swept = fx.ledger().filter(r => r.event === 'started' || r.event === 'passed')
   assert.deepEqual(
     swept.map(r => [r.event, r.sha]),
-    [
-      ['started', fx.tip2],
-      ['passed', fx.tip2],
-    ],
-    'only the newest owed head is swept',
+    [['passed', fx.tip2]],
+    'only the newest owed head is swept (its settled `started` row is compacted away)',
   )
   const idle = fx.run()
   assert.equal(idle.status, 0, idle.stderr)
   assert.equal(
-    fx.ledger().filter(r => r.event === 'started').length,
+    fx.ledger().filter(r => r.event === 'passed').length,
     1,
     'the newest head settled both landings: the next timer run is idle',
   )

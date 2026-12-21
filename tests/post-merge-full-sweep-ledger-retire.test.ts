@@ -235,7 +235,16 @@ test('(e) compaction drops subsumed conclusive rows and settled history; regress
   const owedBefore = owedFullSweeps(fx.repo, fx.stateDir).map(r => r.sha)
   assert.deepEqual(owedBefore, [offBase, c4])
 
-  const run = fx.spawn([RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir])
+  const run = fx.spawn([
+    RUNNER,
+    'run',
+    '--repo',
+    fx.repo,
+    '--base',
+    'main',
+    '--state-dir',
+    fx.stateDir,
+  ])
   assert.equal(run.status, 0, run.stderr)
   assert.match(run.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/)
   assert.deepEqual(
@@ -251,5 +260,4 @@ test('(e) compaction drops subsumed conclusive rows and settled history; regress
     owedFullSweeps(fx.repo, fx.stateDir).map(r => r.sha),
     [offBase],
   )
-
 })

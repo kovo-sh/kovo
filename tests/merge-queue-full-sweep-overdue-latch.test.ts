@@ -7,7 +7,15 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -151,7 +159,7 @@ test('daemon tick: each consume cycle re-syncs the latch (ok -> overdue -> ok, u
   assert.equal(cycles, 5, 'every wrapped cycle still runs')
 })
 
-test('daemon tick: the owed read is memoized on the ledger stamp and the owed bases\' heads', async t => {
+test("daemon tick: the owed read is memoized on the ledger stamp and the owed bases' heads", async t => {
   const f = fixture(t)
   const shim = join(f.dir, 'shim')
   const calls = join(f.dir, 'git-calls.log')
@@ -202,7 +210,10 @@ test('daemon tick: the owed read is memoized on the ledger stamp and the owed ba
   f.git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'tip')
   const tip = f.git('rev-parse', 'HEAD')
   const old = new Date(Date.now() - 2 * HOUR_MS).toISOString()
-  appendFileSync(f.ledger, `${JSON.stringify({ at: old, sha: tip, event: 'scheduled', base: 'main' })}\n`)
+  appendFileSync(
+    f.ledger,
+    `${JSON.stringify({ at: old, sha: tip, event: 'scheduled', base: 'main' })}\n`,
+  )
   await counted()
   assert.deepEqual(f.latch(), { kind: 'open' }, 'an unlanded tip is not overdue')
   f.git('update-ref', 'refs/heads/main', tip)
