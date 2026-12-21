@@ -1000,7 +1000,10 @@ test(
       owner: { host: 'hostA', bootId: null, pidStart: null },
     })
     const legacy = parseOwnerRecord(`${process.pid}:1700000000000`)
-    assert.ok(legacy !== null && ownerAlive(legacy.pid, legacy.owner), 'a live legacy holder stays alive')
+    assert.ok(
+      legacy !== null && ownerAlive(legacy.pid, legacy.owner),
+      'a live legacy holder stays alive',
+    )
     assert.equal(parseOwnerRecord('garbage'), null)
     assert.equal(parseOwnerRecord(JSON.stringify({ pid: 0, owner: me })), null)
     assert.equal(ownerTagDead(ownerTag()), false)

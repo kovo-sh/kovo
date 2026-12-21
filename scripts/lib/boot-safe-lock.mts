@@ -188,7 +188,9 @@ export function ownerTagDead(tag: string): boolean {
   if (m === null || pid === null) return false
   const start = m[2]
   const id: BootIdentity | null =
-    start === undefined ? null : { host: hostname(), bootId: null, pidStart: start === 'x' ? null : start }
+    start === undefined
+      ? null
+      : { host: hostname(), bootId: null, pidStart: start === 'x' ? null : start }
   return !ownerAlive(pid, id)
 }
 

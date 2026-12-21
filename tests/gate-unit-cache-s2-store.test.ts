@@ -255,7 +255,11 @@ test('hygiene: a replica hit refreshes atime only; maintain sweeps dead writers 
   const untagged = join(dir, `${name}.notapid.ab12cd34.tmp`)
   for (const f of [legacyLive, legacyDead, untagged]) writeFileSync(f, '')
   c.store.maintain()
-  assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN skipped=lock_held', 'a live legacy holder is not reclaimed')
+  assert.equal(
+    c.lines.at(-1),
+    'GATE_UNIT_MAINTAIN skipped=lock_held',
+    'a live legacy holder is not reclaimed',
+  )
   rmSync(join(c.store.root, '.maintain.lock'))
   c.store.maintain()
   assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN orphan_tmp_removed=1')
