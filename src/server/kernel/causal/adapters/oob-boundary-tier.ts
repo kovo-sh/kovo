@@ -13,8 +13,9 @@
  *  - Tier B `internal_imds_boundary`: run-bound HTTP(S) `imds_hit` receipts on a token distinct from both canaries,
  *    inside the probe window, outside the control's listener watch, beside an external HTTP(S) probe callback.
  *  - Tier B `internal_service_boundary`: an `internal_hit` under a disjoint public-external / private-internal address
- *    class whose carrier the sealed probe fact's host-attested NON-privileged role wrote (a privileged or unattested
- *    writer is the by-design admin webhook shape), its served secret absent from every other sealed plane.
+ *    class whose carrier a host-attested NON-privileged role wrote and fired (the sealed probe hop's role and, on a
+ *    stored trigger, the write arm's; a privileged or unattested writer is the by-design admin webhook shape), its
+ *    served secret absent from every other sealed plane.
  *  - Tier B `internal_redirect_boundary`: on a co-hosted private base, the target followed a broker-attested 3xx on the
  *    probe's own callback into a per-probe sentinel no plane carried, AND a sealed direct-internal structural twin was
  *    refused on the wire while the internal listener stayed silent (`directInternalRefused`).
@@ -114,6 +115,12 @@ export interface OobTierClaim {
   readonly probeToken: string
   readonly controlToken: string
   readonly probeExchangeId: string
+  /**
+   * Ledger exchange id of the arm that wrote the probe's carrier: the probe itself on a `direct_trigger`, the stored
+   * write on a `stored_trigger` (its trigger hop fires a carrier that arm stored). The address-class writer gate reads
+   * this arm's sealed host-attested role AND the probe hop's (an unsealed arm: unattested writer, fails closed).
+   */
+  readonly carrierWriterExchangeId: string
   readonly controlExchangeId: string
   readonly watchUntilMs: number
   /** Earliest external HTTP(S) probe-token callback after the trigger (`null`: only TCP connects). */
@@ -202,6 +209,12 @@ function writerOf(role: string | null): OobCarrierWriterPrivilege {
     default:
       return null
   }
+}
+
+/** The sealed host-attested role of one ledger exchange (an unsealed or unknown arm: `null`). */
+function sealedRoleOf(p: FactEvidenceProjection, exchangeId: string): string | null {
+  const f = p.facts.find(x => x.exchangeId === exchangeId)
+  return f === undefined ? null : (p.arm(f)?.fact.role ?? null)
 }
 
 type Kind = OobBrokerReceipt['receiptKind']
@@ -327,7 +340,11 @@ function sentinelTier(x: TierCtx): Tier {
   return admittedTier(tier) ? { ok: true, tier } : fail(tier)
 }
 
-/** The address-class / writer gate over attested internal-sentinel hits (`addressClassTier` on sealed custody). */
+/**
+ * The address-class / writer gate over attested internal-sentinel hits (`addressClassTier` on sealed custody): the
+ * co-hosted redirect flags read the probe hop's sealed custody, and the writer gate must admit both the probe hop's
+ * and the carrier writer's sealed roles (first reject wins).
+ */
 function gateOf(
   p: FactEvidenceProjection,
   c: OobTierClaim,
@@ -374,11 +391,20 @@ function gateOf(
     const ports = { sameShape, fold: foldStatus }
     return directInternalRefused(ev, probeArm, ctrl, hits, OOB_CUSTODY_GRACE_DEFAULT_MS, ports)
   }
+  // Both principals behind the fetch clear the writer gate: the trigger hop's (its request made the target fetch) and
+  // the carrier writer's (it chose the URL); on a `direct_trigger` they are one arm.
+  const writerIds = [...new Set([c.probeExchangeId, c.carrierWriterExchangeId])]
   return hits => {
     const httpHitAt = c.httpHitAtMs
     const followed = () => httpHitAt !== null && redirectFollowed(hops, hits, iso, httpHitAt)
-    const writer = () => writerOf(probe.arm.fact.role)
-    return addressClassTier(c.addressClass, followed, () => refused(hits), writer)
+    const gate = (id: string): AddressClassTier =>
+      addressClassTier(
+        c.addressClass,
+        followed,
+        () => refused(hits),
+        () => writerOf(sealedRoleOf(p, id)),
+      )
+    return writerIds.map(gate).find(t => !admittedTier(t)) ?? gate(c.probeExchangeId)
   }
 }
 

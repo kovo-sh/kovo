@@ -12,7 +12,7 @@
  * `connection_error` payload is a GraphQL error list decoded the same way (typed `errors[]` codes -> `denied`), never `ok`.
  * Connection chatter (`connection_ack`, `ping`, `pong`, `ka`) and `complete` are never data. A reply frame for an id the
  * request never opened is never `ok` and keeps its data visible (fail closed in both directions). An unknown frame is
- * `error`.
+ * `error`, and so is a conversation where an opened operation never got a result frame (the socket closed first).
  *
  * Wire / protocol grammar only: no app vocabulary, no message-text heuristics beyond the shared GraphQL codec.
  * Defensive QA framing; pure, synchronous, zero I/O.
@@ -170,9 +170,28 @@ function replyFrameDecode(
 }
 
 /**
+ * Whether `frame` answers the opened operation `id`: its result / `error` frame, or a connection-level refusal (which
+ * binds every operation). Chatter and a bare `complete` never answer.
+ */
+function answers(frame: unknown, g: Grammar, id: string): boolean {
+  const type = frameTypeOf(frame)
+  if (type === null || !isRecord(frame)) return false
+  if (type === g.connectionErrorType) return true
+  return (type === g.resultType || type === ERROR_TYPE) && frame.id === id
+}
+
+/**
+ * An accepted upgrade where some opened operation never got a result frame: the recorded direction ends before the
+ * operation was answered (e.g. the server closed the socket with an auth / error close code after `connection_init`, a
+ * close code this view never carries). The `101` handshake alone is no operation outcome, so this is never `ok`.
+ */
+const UNANSWERED: CodecResponseDecode = { outcome: 'error', hasSubstantiveData: false }
+
+/**
  * Classify a GraphQL-over-WS server direction against its decoded request facts. The WS codec owns the upgrade: the
  * frameless handshake (a refused / auth-redirected upgrade keeps its HTTP classification, an accepted `101` is `ok`, a
- * non-upgraded reply is `error`) floors every frame outcome.
+ * non-upgraded reply is `error`) floors every frame outcome, and every opened operation needs its own result / `error`
+ * frame (or a connection-level refusal): an empty or closed-early conversation is `error`, never `ok`.
  */
 export function decodeGraphqlWsResponse(
   res: ProtocolResponseView,
@@ -186,9 +205,12 @@ export function decodeGraphqlWsResponse(
     handshake,
     ...(frames === null
       ? [UNRECOGNIZED]
-      : frames
-          .map(frame => replyFrameDecode(frame, g, ids))
-          .filter((d): d is CodecResponseDecode => d !== null)),
+      : [
+          ...frames
+            .map(frame => replyFrameDecode(frame, g, ids))
+            .filter((d): d is CodecResponseDecode => d !== null),
+          ...(op.operationIds.every(id => frames.some(f => answers(f, g, id))) ? [] : [UNANSWERED]),
+        ]),
   ]
   const outcome = worstOutcome(decoded.map(d => d.outcome))
   const reason = decoded.find(d => d.outcome === outcome)?.denialReason

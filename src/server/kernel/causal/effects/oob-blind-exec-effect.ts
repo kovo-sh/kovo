@@ -36,11 +36,7 @@ import {
   strictlyBeforeByHostOrder,
   type HostOrderArm,
 } from '../../support/host-order.ts'
-import {
-  addressClassTier,
-  type OobAddressClassAttestation,
-  type OobCarrierWriterPrivilege,
-} from '../../support/oob-custody-trigger.ts'
+import type { OobAddressClassAttestation } from '../../support/oob-custody-trigger.ts'
 import {
   deriveOobBoundaryTier,
   type OobBoundaryEvidence,
@@ -617,10 +613,11 @@ function tierRejectCode(code: OobTierReject): EffectCode {
 /**
  * P2-2B-Pre-5k2 / 5k4: a callback the listener leaf admitted (`direct_trigger` or `stored_trigger`) confirms only on a
  * K4 boundary tier the kernel derives from the sealed projection and the leaf's broker receipts (never a
- * caller-supplied tier), judged on the trigger hop the fetch follows. A stored write's carrier is the write arm's: a
- * derived tier resting on an `internal_hit` receipt (Tier B `internal_service_boundary`, or a Tier A readback the
- * internal sentinel served) also needs that writer to clear the shared writer gate (an admin-written internal webhook
- * another principal fires is the product working). Returns the derived tier, else the stage's reject.
+ * caller-supplied tier), judged on the trigger hop the fetch follows. A stored write's carrier is the write arm's: the
+ * derivation's one address-class gate reads that writer's sealed role (an admin-written internal webhook another
+ * principal fires is the product working) beside the trigger hop's attested redirect / refusal custody, so a Tier A
+ * `internal_hit` readback and the blind Tier B tier over the same receipt plane clear the same gate. Returns the
+ * derived tier, else the stage's reject.
  */
 function oobBoundaryStage(
   p: FactEvidenceProjection,
@@ -642,42 +639,14 @@ function oobBoundaryStage(
   )
   const t = deriveOobBoundaryTier(p, {
     ...{ probeToken: token, controlToken, probeExchangeId: trigger.exchangeId },
+    carrierWriterExchangeId: firstArm(i.arms).exchangeId,
     controlExchangeId: lastArm(i.control.arms).exchangeId,
     watchUntilMs: i.listener.watchUntilMs,
     httpHitAtMs: http.length === 0 ? null : Math.min(...http.map(h => h.receivedAtMs)),
     addressClass: i.addressClass,
     boundary: i.boundary,
   })
-  if (!t.ok) return miss('oob_callback', tierRejectCode(t.code), t.code)
-  if (i.arms.kind === 'direct_trigger' || !restsOnInternalHit(i.boundary, t.tier)) return t
-  const writer = sealedRole(p, i.arms.write)
-  const write = addressClassTier(i.addressClass, STAMPED_FALSE, STAMPED_FALSE, () => writer)
-  return write === 'internal_service_boundary'
-    ? t
-    : miss('oob_callback', 'causal_effect_unwitnessed', write)
-}
-
-const STAMPED_FALSE = (): boolean => false
-/** A derived tier proven over an `internal_hit` receipt: Tier B, or a Tier A readback the internal sentinel served. */
-const restsOnInternalHit = (b: OobBoundaryEvidence, tier: OobBoundaryTier): boolean =>
-  tier === 'internal_service_boundary' ||
-  (tier === 'response_secret_readback' &&
-    b.kind === 'broker_custody' &&
-    b.readback.kind === 'host_held_secret' &&
-    b.readback.receipt.receiptKind === 'internal_hit')
-/** The sealed host-attested role of the arm `s` (closed role set; an unsealed arm or anything else: null). */
-function sealedRole(p: FactEvidenceProjection, s: HostExchangeSpan): OobCarrierWriterPrivilege {
-  const f = p.facts.find(x => x.exchangeId === s.exchangeId)
-  const role = f === undefined ? null : (p.arm(f)?.fact.role ?? null)
-  switch (role) {
-    case 'viewer':
-    case 'member':
-    case 'admin':
-    case 'owner':
-      return role
-    default:
-      return null
-  }
+  return t.ok ? t : miss('oob_callback', tierRejectCode(t.code), t.code)
 }
 
 /**

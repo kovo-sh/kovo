@@ -26,6 +26,7 @@ import type {
   WireHeaderLines,
   WireScalar,
 } from './types.ts'
+import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 
@@ -315,17 +316,18 @@ function validatorMatches(
   )
 }
 
-/** Same credential jar: every `cookie`, `authorization` and host-attested credential header value, in wire order. */
+/**
+ * Same credential jar: every value of every credential-bearing request header (the one shared `CREDENTIAL_HEADERS`
+ * vocabulary: `cookie`, `authorization`, `proxy-authorization`, `x-api-key`, ...) plus every host-attested credential
+ * header, in wire order. Any differing (or one-sided) credential header is a different jar: the `304` stays blind.
+ */
 function sameJar(a: SealInputCarriedExchange, b: SealInputCarriedExchange): boolean {
   const [linesA, linesB] = [a.wire.requestHeaders, b.wire.requestHeaders]
   if (linesA === null || linesB === null) return false
   const names = new Set(
-    [
-      'cookie',
-      'authorization',
-      ...a.request.attestedAuthHeaders,
-      ...b.request.attestedAuthHeaders,
-    ].map(n => n.trim().toLowerCase()),
+    [...CREDENTIAL_HEADERS, ...a.request.attestedAuthHeaders, ...b.request.attestedAuthHeaders].map(
+      n => n.trim().toLowerCase(),
+    ),
   )
   return [...names].every(name => {
     const [va, vb] = [headerValues(linesA, name), headerValues(linesB, name)]
