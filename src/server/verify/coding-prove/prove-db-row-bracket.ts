@@ -369,7 +369,9 @@ export async function bracketDbRowPreWindow(
     state.dbRowSnapshots.scope === null &&
     intent.kind === 'tenancy' &&
     !isReplaySafeReadMethod(hop.method)
-  const located = eligible ? await locatedTargetsOf(core, state, signal) : []
+  const located = eligible
+    ? await locatedTargetsOf(core, state, signal, { kind: 'every_round' })
+    : []
   const planted = eligible
     ? buildLiveDbBracketScope(
         core,

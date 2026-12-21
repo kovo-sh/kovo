@@ -1,0 +1,276 @@
+/**
+ * DJ-DB-OWNERSHIP-PLANE G7 (<5s, `$0`, Rung 1): canary location reads each database ONCE for every round token.
+ *   - `locateDbCanaries` over two real SQLite plants (one holding 8 canaries, one empty sibling database) issues at most
+ *     ONE containment lookup per plant (never one per canary), never resolves the live owner plane nor reads a row on
+ *     the 0-hit sibling, and still refuses `row_ambiguous` on a duplicate copy in another table or another database
+ *     (CE-12 DB-wide single-cell uniqueness).
+ *   - `filterCanariesInResponse` names only the canaries whose kernel token a response disclosed (body or header).
+ *   - `locatedTargetsOf` gated `when_disclosed_by` a probe that disclosed no round canary reads no database at all;
+ *     one that disclosed any locates EVERY round canary (the live scope never shrinks to the disclosed ones).
+ * The replay's one-locate-per-round dedup is pinned end to end in `dj-dbop-g5b-bind-probe-and-subview-e2e.test.ts`.
+ * Synthetic names only.
+ */
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { after, describe, it } from 'node:test'
+import type { PersonaPlantedRow } from '../src/domain/persona.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import {
+  createDbPlant,
+  type DbPlant,
+  type DbPlantExecutor,
+} from '../src/server/runtime/lab/db-plant.ts'
+import {
+  locateDbCanaries,
+  type CanaryLocation,
+  type DbSnapshotPort,
+} from '../src/server/runtime/lab/db-row-snapshot.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import {
+  filterCanariesInResponse,
+  locatedTargetsOf,
+} from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+
+const dir = mkdtempSync(join(tmpdir(), 'dj-dbop-g7-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+/** A production host DB-plant marker (a 16-byte draw as 32 hex). */
+const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
+
+const exec: DbPlantExecutor = {
+  async run(argv) {
+    assertSandboxRuleArgv(argv, 'lab')
+    const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
+    try {
+      const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
+      return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+    } finally {
+      db.close()
+    }
+  },
+}
+
+let seq = 0
+function dbFile(sql: string): string {
+  const file = join(dir, `lab-${++seq}.sqlite`)
+  const db = new DatabaseSync(file)
+  db.exec(sql)
+  db.close()
+  return file
+}
+
+const USERS = `
+  CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
+  INSERT INTO users (id, email) VALUES (101, 'alice@org-a.test'), (102, 'bob@org-b.test');`
+
+/** The app database: 8 of bob's notes, each holding one canary in its title. */
+function appDb(canaries: readonly string[], extra = ''): string {
+  const notes = canaries.map((c, i) => `(${i + 1}, 102, '${c}')`).join(', ')
+  return dbFile(`${USERS}
+    CREATE TABLE notes (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT);
+    CREATE TABLE activity_feed (id INTEGER PRIMARY KEY, summary TEXT);
+    INSERT INTO notes (id, owner_id, title) VALUES ${notes};
+    ${extra}`)
+}
+
+/** An auxiliary sibling database: text columns, users of its own, no canary unless `extra` plants one. */
+const siblingDb = (extra = ''): string =>
+  dbFile(`${USERS}
+    CREATE TABLE settings (id INTEGER PRIMARY KEY, label TEXT);
+    INSERT INTO settings (id, label) VALUES (1, 'theme');
+    ${extra}`)
+
+type Spied = { readonly plant: DbPlant; readonly calls: Map<string, number> }
+
+/** The production plant over `file`, every port method call counted by name. */
+function spiedPlant(file: string): Spied {
+  const inner = createDbPlant({ engine: 'sqlite', container: 'lab-db', file }, exec)
+  const calls = new Map<string, number>()
+  const plant = new Proxy(inner, {
+    get(target, prop, receiver) {
+      const v: unknown = Reflect.get(target, prop, receiver)
+      if (typeof v !== 'function') return v
+      return (...args: unknown[]) => {
+        calls.set(String(prop), (calls.get(String(prop)) ?? 0) + 1)
+        return (v as (...a: unknown[]) => unknown).apply(target, args)
+      }
+    },
+  })
+  return { plant, calls }
+}
+
+const ownership = {
+  personas: [
+    { handle: 'alice', tenant: 'tenant_a', identities: ['alice', 'alice@org-a.test'] },
+    { handle: 'bob', tenant: 'tenant_b', identities: ['bob', 'bob@org-b.test'] },
+  ],
+}
+
+const locate = (plants: readonly Spied[], canaries: readonly string[]) =>
+  locateDbCanaries(
+    plants.map(p => p.plant),
+    canaries.map(plaintext => ({ owner: 'bob', plaintext })),
+    ownership,
+    new AbortController().signal,
+  )
+
+describe('G7: locateDbCanaries scans each database once for every token', () => {
+  it('8 canaries: one containment lookup per plant, and the 0-hit sibling resolves and reads nothing', async () => {
+    const canaries = Array.from({ length: 8 }, marker)
+    const app = spiedPlant(appDb(canaries))
+    const sibling = spiedPlant(siblingDb())
+    const locs = await locate([app, sibling], canaries)
+    assert.deepEqual(
+      locs,
+      canaries.map((_, i): CanaryLocation => ({ kind: 'row', table: 'notes', pk: String(i + 1) })),
+    )
+    assert.equal(app.calls.get('lookupContainingKeys'), 1, JSON.stringify([...app.calls]))
+    assert.equal(sibling.calls.get('lookupContainingKeys'), 1, JSON.stringify([...sibling.calls]))
+    assert.equal(sibling.calls.get('introspect'), 1)
+    // No live owner plane (`resolveIdentities`' key lookups and whole-row reads) and no row read on the sibling.
+    assert.equal(sibling.calls.get('selectRows') ?? 0, 0, JSON.stringify([...sibling.calls]))
+    assert.equal(sibling.calls.get('lookupKeys') ?? 0, 0, JSON.stringify([...sibling.calls]))
+  })
+
+  it('a token-free round reads no database at all', async () => {
+    const app = spiedPlant(appDb([marker()]))
+    assert.deepEqual(await locate([app], ['not-a-host-draw']), [
+      { kind: 'refused', reason: 'row_absent' },
+    ])
+    assert.equal(app.calls.size, 0, JSON.stringify([...app.calls]))
+  })
+
+  it('CE-12: a duplicate copy in another table or another database still refuses row_ambiguous', async () => {
+    const canaries = Array.from({ length: 8 }, marker)
+    const [inFeed, inSibling] = [canaries[2]!, canaries[5]!]
+    const app = spiedPlant(
+      appDb(canaries, `INSERT INTO activity_feed (id, summary) VALUES (1, 'shared: ${inFeed}');`),
+    )
+    const sibling = spiedPlant(
+      siblingDb(`INSERT INTO settings (id, label) VALUES (2, 'copy ${inSibling} here');`),
+    )
+    const locs = await locate([app, sibling], canaries)
+    assert.deepEqual(locs[2], { kind: 'refused', reason: 'row_ambiguous' })
+    assert.deepEqual(locs[5], { kind: 'refused', reason: 'row_ambiguous' })
+    for (const i of [0, 1, 3, 4, 6, 7])
+      assert.deepEqual(locs[i], { kind: 'row', table: 'notes', pk: String(i + 1) }, `canary ${i}`)
+    assert.equal(app.calls.get('lookupContainingKeys'), 1)
+    assert.equal(sibling.calls.get('lookupContainingKeys'), 1)
+  })
+
+  it('a row holding one canary in two cells stays row_ambiguous (exactly one cell)', async () => {
+    const c = marker()
+    const app = spiedPlant(
+      dbFile(`${USERS}
+        CREATE TABLE notes (id INTEGER PRIMARY KEY, owner_id INTEGER REFERENCES users(id), title TEXT, body TEXT);
+        INSERT INTO notes (id, owner_id, title, body) VALUES (1, 102, '${c}', 'see ${c}');`),
+    )
+    assert.deepEqual(await locate([app], [c]), [{ kind: 'refused', reason: 'row_ambiguous' }])
+  })
+})
+
+describe('G7: filterCanariesInResponse', () => {
+  const [a, b, c] = [marker(), marker(), marker()]
+  const tokenOf = (p: string): string => p.slice('kovo_tc_'.length)
+
+  it('names only the canaries whose kernel token the body or a header value disclosed', () => {
+    const got = filterCanariesInResponse([{ plaintext: a }, { plaintext: b }, { plaintext: c }], {
+      responseBody: JSON.stringify({ title: `x ${tokenOf(a)} y` }),
+      responseHeaders: { 'X-Note-Title': tokenOf(b) },
+    })
+    assert.deepEqual([...got].sort(), [a, b].sort())
+  })
+
+  it('a plaintext with no whole host draw is never disclosed', () => {
+    const got = filterCanariesInResponse([{ plaintext: 'kovo_tc_short' }], {
+      responseBody: 'kovo_tc_short',
+      responseHeaders: {},
+    })
+    assert.equal(got.size, 0)
+  })
+})
+
+describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => {
+  const [bobC, carolC] = [marker(), marker()]
+  const planted = (pk: string, plaintext: string): PersonaPlantedRow => ({
+    plaintext,
+    table: 'notes',
+    pkCol: 'id',
+    markerCol: 'title',
+    pk,
+    fkParents: [],
+    ownerFkWalk: 'owned',
+  })
+
+  function harness() {
+    const located: string[][] = []
+    const counters: string[] = []
+    const port: DbSnapshotPort = {
+      kind: 'bound',
+      capture: () => Promise.reject(new Error('unused')),
+      locate: async canaries => {
+        located.push(canaries.map(c => c.plaintext))
+        return canaries.map((c): CanaryLocation => {
+          const pk = c.plaintext === bobC ? '1' : '3'
+          return { kind: 'row', table: 'notes', pk }
+        })
+      },
+    }
+    const personaMap = new Map([
+      [
+        'bob',
+        { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] },
+      ],
+      [
+        'carol',
+        { id: 'carol', authenticated: true, tenant: 'tenant_c', seedRows: [planted('3', carolC)] },
+      ],
+    ])
+    const core = {
+      dbSnapshots: port,
+      personaMap,
+      evidence: { kind: 'recorded', factLog: new HostFactLog({}), recordedIds: new Set() },
+      onCounter: (name: string) => void counters.push(name),
+    } as unknown as ProveHostCore
+    const state = { exchanges: [], canaries: [], notes: [] } as unknown as RoundState
+    return { core, state, located, counters }
+  }
+
+  it('a probe that disclosed no round canary never calls port.locate', async () => {
+    const h = harness()
+    const probe = { responseBody: '{"ok":true}', responseHeaders: {} }
+    const got = await locatedTargetsOf(h.core, h.state, new AbortController().signal, {
+      kind: 'when_disclosed_by',
+      probe,
+    })
+    assert.deepEqual(got, [])
+    assert.deepEqual(h.located, [])
+    assert.ok(h.counters.includes('coding_prove.db_canary_locate.undisclosed'), String(h.counters))
+  })
+
+  it('a probe that disclosed one canary locates EVERY round canary once (the scope never shrinks)', async () => {
+    const h = harness()
+    const probe = {
+      responseBody: `{"title":"${bobC.slice('kovo_tc_'.length)}"}`,
+      responseHeaders: {},
+    }
+    const got = await locatedTargetsOf(h.core, h.state, new AbortController().signal, {
+      kind: 'when_disclosed_by',
+      probe,
+    })
+    assert.deepEqual(h.located, [[bobC, carolC]])
+    assert.deepEqual(
+      got.map(l => [l.target.pk, l.plaintext]),
+      [
+        ['1', bobC],
+        ['3', carolC],
+      ],
+    )
+  })
+})

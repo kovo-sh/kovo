@@ -228,6 +228,15 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string) 
     connections: async () => [{ engine: 'sqlite', container: 'lab-db', file }],
   })
   assert.equal(lab.kind, 'bound')
+  // G7: every `port.locate` call counted (a replayed round locates once: the replay's pre-window reuses it).
+  let locates = 0
+  const dbSnapshots: typeof lab = {
+    ...lab,
+    locate: (...args) => {
+      locates += 1
+      return lab.locate(...args)
+    },
+  }
   const seedRows: Record<PersonaId, readonly PersonaPlantedRow[]> = {
     principal_a: [plantedNote('principal_a', '9', M.alice)],
     principal_b: [plantedNote('principal_b', '1', M.bob)],
@@ -236,7 +245,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string) 
   let seq = 0
   const host = createCodingProveHost({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
-    dbSnapshots: lab,
+    dbSnapshots,
     runId: 'run-dj-dbop-g5b-e2e',
     targetOrigin: origin,
     onCounter: (name: string, delta = 1) =>
@@ -283,7 +292,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, script: string) 
     ),
   })
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script })
-  return { out, counters }
+  return { out, counters, locates: () => locates }
 }
 
 type Proved = Awaited<ReturnType<typeof prove>>
@@ -298,6 +307,8 @@ function assertConfirmedTwice(r: Proved): void {
   for (const c of ['replay.sent', 'opened', 'sPre.complete', 'sPost.complete', 'peer_own_sent'])
     assert.equal(count(r, c), 2, `${c}: ${dump(r)}`)
   assert.equal(count(r, 'confirmed'), 2, dump(r))
+  // G7: one canary locate per replayed round (never a second one in the replay's own pre-window).
+  assert.equal(r.locates(), 2, dump(r))
 }
 
 /** Not confirmed, the DB read plane never confirmed, and it named exactly `counter`. */
