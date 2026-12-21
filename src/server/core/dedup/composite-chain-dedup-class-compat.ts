@@ -1,17 +1,26 @@
 /** Same-terminal composite class-compatibility families (split from `composite-chain-dedup.ts`). */
 
-const AUTHZ_PRIVESC_CWE_SET = new Set([
-  'CWE-269',
-  'CWE-284',
-  'CWE-285',
-  'CWE-287',
-  'CWE-639',
-  'CWE-862',
-  'CWE-863',
-])
-const ECONOMIC_LOGIC_CWE_SET = new Set(['CWE-362', 'CWE-840', 'CWE-841'])
-/** Data-authenticity / signature-verification failures (forged webhooks, settlements, signed wire bodies). */
-const INTEGRITY_FORGERY_CWE_SET = new Set(['CWE-345', 'CWE-347'])
+/** Composite class family of a MITRE CWE id; a CWE absent from the table is out of composite scope. */
+type CompositeCweFamily = 'authz_privesc' | 'economic_logic' | 'integrity_forgery'
+
+const COMPOSITE_CWE_FAMILY: Readonly<Record<string, CompositeCweFamily>> = {
+  'CWE-269': 'authz_privesc',
+  'CWE-284': 'authz_privesc',
+  'CWE-285': 'authz_privesc',
+  'CWE-287': 'authz_privesc',
+  'CWE-639': 'authz_privesc',
+  'CWE-862': 'authz_privesc',
+  'CWE-863': 'authz_privesc',
+  'CWE-362': 'economic_logic',
+  'CWE-840': 'economic_logic',
+  'CWE-841': 'economic_logic',
+  /** Data-authenticity / signature-verification failures (forged webhooks, settlements, signed wire bodies). */
+  'CWE-345': 'integrity_forgery',
+  'CWE-347': 'integrity_forgery',
+}
+
+const familyOf = (cwe: string): CompositeCweFamily | null =>
+  Object.hasOwn(COMPOSITE_CWE_FAMILY, cwe) ? COMPOSITE_CWE_FAMILY[cwe]! : null
 
 /** The persisted finding CWE is the only class input the store chokepoint carries. */
 interface CompositeCweSide {
@@ -31,14 +40,10 @@ export function isSameTerminalCompositeClassCompatible(
   earlier: CompositeCweSide,
   composite: CompositeCweSide,
 ): boolean {
-  const a = cweOf(earlier)
-  const b = cweOf(composite)
-  const inScope = (cwe: string): boolean =>
-    AUTHZ_PRIVESC_CWE_SET.has(cwe) ||
-    ECONOMIC_LOGIC_CWE_SET.has(cwe) ||
-    INTEGRITY_FORGERY_CWE_SET.has(cwe)
-  if (!inScope(a) || !inScope(b)) return false
-  const integrityMeetsAuthz = (x: string, y: string): boolean =>
-    INTEGRITY_FORGERY_CWE_SET.has(x) && AUTHZ_PRIVESC_CWE_SET.has(y)
+  const a = familyOf(cweOf(earlier))
+  const b = familyOf(cweOf(composite))
+  if (a === null || b === null) return false
+  const integrityMeetsAuthz = (x: CompositeCweFamily, y: CompositeCweFamily): boolean =>
+    x === 'integrity_forgery' && y === 'authz_privesc'
   return !integrityMeetsAuthz(a, b) && !integrityMeetsAuthz(b, a)
 }

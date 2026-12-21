@@ -20,6 +20,7 @@
 import { isCrudMutationMethod } from '../http/crud-methods.ts'
 import { isBodilessReadMethod } from '../http/method-semantics.ts'
 import { dedupeCweFamiliesFor, lookupVulnTaxonomy } from '../../../vuln-taxonomy.ts'
+import { collapseSlashRuns, urlSchemePrefixLength } from '../url/route-template.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from './finding-fingerprint.ts'
 import { isSharedUtilityEndpoint } from './origin-policy.ts'
 import type { DedupPolicy, DedupSubject } from './spi.ts'
@@ -53,21 +54,87 @@ export interface BlastRadiusImpact {
   readonly findingId?: string
 }
 
-const BOUNDARY_CLASSES: ReadonlySet<string> = new Set<RootViolationBoundaryClass>([
-  'acquired_capability_lineage', 'revoked_credential_reuse', 'forged_principal', 'cross_tenant_mint', 'authz_boundary',
-])
-/** Boundary classes whose identity is the credential itself, so a shared auth route may still be the root. */
-const CREDENTIAL_LINEAGE_CLASSES: ReadonlySet<string> = new Set(['revoked_credential_reuse', 'forged_principal'])
-/** Boundary classes representing a credential / session mint root. */
-const MINT_BOUNDARY_CLASSES: ReadonlySet<string> = new Set<RootViolationBoundaryClass>([
-  'acquired_capability_lineage',
-  'cross_tenant_mint',
-])
+interface BoundaryClassTraits {
+  /** The class's identity is the credential itself, so a shared auth route may still be the root. */
+  readonly credentialLineage: boolean
+  /** The class represents a credential / session mint root. */
+  readonly mint: boolean
+}
+const BOUNDARY_CLASS_TRAITS: Readonly<Record<RootViolationBoundaryClass, BoundaryClassTraits>> = {
+  acquired_capability_lineage: { credentialLineage: false, mint: true },
+  revoked_credential_reuse: { credentialLineage: true, mint: false },
+  forged_principal: { credentialLineage: true, mint: false },
+  cross_tenant_mint: { credentialLineage: false, mint: true },
+  authz_boundary: { credentialLineage: false, mint: false },
+}
+/** Traits of a declared boundary class; `null` for any other (untyped persisted) label. */
+const boundaryTraitsOf = (cls: string): BoundaryClassTraits | null =>
+  Object.hasOwn(BOUNDARY_CLASS_TRAITS, cls) ? BOUNDARY_CLASS_TRAITS[cls as RootViolationBoundaryClass] : null
+
 /** Per-run opaque capability handle prefix (`cap:hop_<id>:<slot>`), never a semantic capability kind. */
-const OPAQUE_CAP_HANDLE_RE = /^cap:/i
-/** Host-bound principal authority token (`principal:<tenant>:<role>` -> tenant scope `principal:<tenant>`). */
-const PRINCIPAL_TENANT_SCOPE_RE = /^principal:([^:\s]+)(?::.*)?$/i
-const LEADING_VERB_RE = /^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|TRACE)\s+(.+)$/i
+const OPAQUE_CAP_HANDLE_PREFIX = 'cap:'
+const isOpaqueCapHandle = (raw: string): boolean => raw.slice(0, OPAQUE_CAP_HANDLE_PREFIX.length).toLowerCase() === OPAQUE_CAP_HANDLE_PREFIX
+/** Host-bound principal authority token prefix (`principal:<tenant>:<role>` -> tenant scope `principal:<tenant>`). */
+const PRINCIPAL_PREFIX = 'principal:'
+/** RFC 9110 request-method tokens a route label may lead with (`GET /orders/1`). */
+const LEADING_ROUTE_VERBS: Readonly<Record<string, true>> = {
+  GET: true, HEAD: true, POST: true, PUT: true, PATCH: true, DELETE: true, OPTIONS: true, TRACE: true,
+}
+const isSpace = (ch: string): boolean => ch !== '' && ch.trim() === ''
+/** ECMAScript line terminators (the characters a regex `.` never matches). */
+const hasLineTerminator = (v: string): boolean =>
+  v.includes('\n') || v.includes('\r') || v.includes('\u2028') || v.includes('\u2029')
+
+/** Split a `VERB <path>` route label (verb case-insensitive, single-line path); `null` when it has no leading verb. */
+function splitLeadingVerb(label: string): { readonly verb: string; readonly path: string } | null {
+  let gap = 0
+  while (gap < label.length && !isSpace(label[gap]!)) gap += 1
+  const raw = label.slice(0, gap)
+  // ASCII-only case folding: a non-ASCII letter never upper-cases into a verb (`POſT` stays unmatched).
+  const verb = [...raw].every(ch => ch < '\x80') ? raw.toUpperCase() : ''
+  if (!Object.hasOwn(LEADING_ROUTE_VERBS, verb)) return null
+  let at = gap
+  while (at < label.length && isSpace(label[at]!)) at += 1
+  if (at === gap) return null
+  // A trailing all-whitespace remainder leaves one non-terminator space as the path, exactly like `\s+(.+)$`.
+  if (at === label.length) {
+    const last = label[label.length - 1]!
+    return at - gap >= 2 && !hasLineTerminator(last) ? { verb, path: last } : null
+  }
+  const path = label.slice(at)
+  return hasLineTerminator(path) ? null : { verb, path }
+}
+
+/** Lowercase and fold every whitespace / `-` run to one `_` (`Cross Tenant-Mint` -> `cross_tenant_mint`). */
+function snakeFold(v: string): string {
+  let out = ''
+  let inRun = false
+  for (const ch of v.toLowerCase()) {
+    const sep = ch === '-' || isSpace(ch)
+    if (sep && !inRun) out += '_'
+    else if (!sep) out += ch
+    inRun = sep
+  }
+  return out
+}
+
+/** Concrete root target: scheme/authority, query/fragment, repeated and trailing slashes stripped, lowercased. */
+function concreteRootPath(path: string): string {
+  const schemeLen = urlSchemePrefixLength(path)
+  let rest = path
+  // The authority (`[^/]+`, which may hold `?` / `#`) must be non-empty for the scheme/authority prefix to strip.
+  if (schemeLen > 0 && schemeLen < path.length && path[schemeLen] !== '/') {
+    const slash = path.indexOf('/', schemeLen)
+    rest = slash < 0 ? '' : path.slice(slash)
+  }
+  const cut = [rest.indexOf('?'), rest.indexOf('#')].filter(i => i >= 0)
+  if (cut.length > 0) rest = rest.slice(0, Math.min(...cut))
+  rest = collapseSlashRuns(rest)
+  let end = rest.length
+  while (end > 0 && rest[end - 1] === '/') end -= 1
+  return rest.slice(0, end).toLowerCase()
+}
+
 const SEVERITY_RANK: Readonly<Record<string, number>> = { critical: 5, high: 4, medium: 3, low: 2, informational: 1 }
 /**
  * Terminal impact tier keyed by the taxonomy entry's canonical CWE (MITRE ids, never label text): 4 = code/command
@@ -111,7 +178,7 @@ export function personaForHopActor<F extends string | null>(actor: string | null
   return isUnauthenticatedActor(actor) ? null : (actor ?? fallback)
 }
 
-const snake = (v: unknown): string => (text(v) ?? '').toLowerCase().replace(/[\s-]+/g, '_')
+const snake = (v: unknown): string => snakeFold(text(v) ?? '')
 const cmp = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0)
 
 function methodToken(raw: unknown): string | null {
@@ -122,13 +189,13 @@ function methodToken(raw: unknown): string | null {
 function parseRoute(rawPath: unknown, rawMethod: unknown): { method: string | null; route: string; concrete: string } | null {
   const trimmed = text(rawPath)
   if (!trimmed) return null
-  const verb = LEADING_VERB_RE.exec(trimmed)
-  const path = (verb?.[2] ?? trimmed).trim()
+  const verb = splitLeadingVerb(trimmed)
+  const path = (verb?.path ?? trimmed).trim()
   const route = normalizeEndpointTemplate(path)
   // Concrete root target (scheme/host, query, and trailing slash stripped); differs from `route` only when it names an entity.
-  const bare = path.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+/i, '').split(/[?#]/, 1)[0]!.replace(/\/{2,}/g, '/').replace(/\/+$/, '').toLowerCase()
+  const bare = concreteRootPath(path)
   const concrete = bare.startsWith('/') ? bare : `/${bare}`
-  return { method: verb?.[1] ? verb[1].toUpperCase() : methodToken(rawMethod), route, concrete }
+  return { method: verb ? verb.verb : methodToken(rawMethod), route, concrete }
 }
 
 /** Canonical vuln family: the taxonomy dedupe family of a class label, else the CWE's derived family set. */
@@ -238,7 +305,7 @@ type HopActorsLike = Readonly<Record<string, string | null>> | null | undefined
 function hostPrincipalOfActors(actors: HopActorsLike, hop: HopLike | undefined): string | null {
   const id = text(hop?.hopId)
   const raw = id && actors && typeof actors === 'object' ? text((actors as Record<string, unknown>)[id]) : null
-  return raw && !/^cap:/i.test(raw) ? raw.toLowerCase() : null
+  return raw && !isOpaqueCapHandle(raw) ? raw.toLowerCase() : null
 }
 const hostPrincipalOf = (subject: DedupSubject, hop: HopLike): string | null => hostPrincipalOfActors(subject.hopActors, hop)
 
@@ -370,31 +437,41 @@ function hasProducedCapability(hop: HopLike): boolean {
 function normalizeCapabilityKind(raw: unknown): string | null {
   const val = text(raw)
   if (!val) return null
-  const parts = val.split(',').map(p => p.trim()).filter(p => p.length > 0 && !OPAQUE_CAP_HANDLE_RE.test(p))
+  const parts = val.split(',').map(p => p.trim()).filter(p => p.length > 0 && !isOpaqueCapHandle(p))
   return parts.length > 0 ? [...new Set(parts)].sort().join(',') : null
 }
 
 /** Semantic capability kind labels produced by `hop`; per-run opaque `cap:*` handles are filtered out. */
 function producedCapabilityKind(hop: HopLike): string | null {
   const caps = Array.isArray(hop.producedCapabilities)
-    ? hop.producedCapabilities.map(text).filter((c): c is string => c !== null && !OPAQUE_CAP_HANDLE_RE.test(c))
+    ? hop.producedCapabilities.map(text).filter((c): c is string => c !== null && !isOpaqueCapHandle(c))
     : []
   return caps.length > 0 ? [...new Set(caps)].sort().join(',') : null
+}
+
+/** Tenant of a `principal:<tenant>[:<single-line rest>]` token (prefix case-insensitive); `null` for any other token. */
+function principalTenantOf(raw: string): string | null {
+  if (raw.slice(0, PRINCIPAL_PREFIX.length).toLowerCase() !== PRINCIPAL_PREFIX) return null
+  const colon = raw.indexOf(':', PRINCIPAL_PREFIX.length)
+  const tenant = colon < 0 ? raw.slice(PRINCIPAL_PREFIX.length) : raw.slice(PRINCIPAL_PREFIX.length, colon)
+  if (tenant === '' || [...tenant].some(isSpace)) return null
+  return colon >= 0 && hasLineTerminator(raw.slice(colon + 1)) ? null : tenant
 }
 
 /** Normalize a `principal:<tenant>:<role>` authority token to its tenant scope `principal:<tenant>`; other tokens stay exact. */
 function canonicalMintAuthority(authority: string | null | undefined): string | null {
   const raw = text(authority)
   if (!raw) return null
-  const match = PRINCIPAL_TENANT_SCOPE_RE.exec(raw)
-  return match ? `principal:${match[1]!.toLowerCase()}` : raw
+  const tenant = principalTenantOf(raw)
+  return tenant === null ? raw : `${PRINCIPAL_PREFIX}${tenant.toLowerCase()}`
 }
 
 /** Reject generic shared auth/utility roots unless they carry concrete credential-lineage identity. */
 function finalizeEdge(edge: RootViolationEdge): RootViolationEdge | null {
-  if (!edge.origin || !BOUNDARY_CLASSES.has(edge.boundaryClass)) return null
+  const traits = boundaryTraitsOf(edge.boundaryClass)
+  if (!edge.origin || traits === null) return null
   if (isGenericSharedAuthOrUtilityEndpoint(edge.rootStepRouteTemplate)
-    && !(CREDENTIAL_LINEAGE_CLASSES.has(edge.boundaryClass) && edge.identityEvidenceKey)) return null
+    && !(traits.credentialLineage && edge.identityEvidenceKey)) return null
   return Object.freeze(edge)
 }
 
@@ -467,7 +544,7 @@ export const isAnchoredRootEdge = (edge: RootViolationEdge | null | undefined): 
  */
 export function rootViolationEdgesEquivalent(a: RootViolationEdge, b: RootViolationEdge, policy: DedupPolicy): boolean {
   const compatible = (x: string | null | undefined, y: string | null | undefined): boolean => !text(x) || !text(y) || text(x) === text(y)
-  const isMint = MINT_BOUNDARY_CLASSES.has(a.boundaryClass)
+  const isMint = boundaryTraitsOf(a.boundaryClass)?.mint === true
   const sourceCompatible = (): boolean => {
     const sa = text(a.sourcePrincipal), sb = text(b.sourcePrincipal)
     if (!sa || !sb || sa === sb) return true
