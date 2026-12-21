@@ -1,4 +1,4 @@
-import type { OracleRejectCodes, RetryDispositionRegistry } from './types.ts'
+import type { OracleRejectCodes } from './types.ts'
 
 /** Host (non-kernel) prove / settlement / safety stage codes shared by every oracle family. */
 export const HOST_REJECT_CODES: OracleRejectCodes = {
@@ -39,14 +39,4 @@ export const HOST_REJECT_CODES: OracleRejectCodes = {
     universal_no_candidate: 'flash_suppliable',
   },
   refuted: {},
-}
-
-/** C74 M7: retry dispositions of this registry's codes (coaching category only; never gates a prove round). */
-export const HOST_RETRY_DISPOSITIONS: RetryDispositionRegistry = {
-  registry: 'host',
-  codes: {
-    // C20 W0: transient throttling: the same script may settle on an unchanged re-run.
-    throttled_429: 'transient_glue',
-    throttled_503: 'transient_glue',
-  },
 }

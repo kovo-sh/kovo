@@ -1,4 +1,4 @@
-import type { OracleRejectCodes, RetryDispositionRegistry } from './types.ts'
+import type { OracleRejectCodes } from './types.ts'
 
 /** `auth_state_machine` oracle reject codes (`kernel/oracles/auth-state-machine.ts`). */
 export const AUTH_STATE_MACHINE_REJECT_CODES: OracleRejectCodes = {
@@ -42,13 +42,5 @@ export const AUTH_STATE_MACHINE_REJECT_CODES: OracleRejectCodes = {
     baseline_already_authorized: true,
     readback_not_ok: true,
     transition_not_successful: true,
-  },
-}
-
-/** C74 M7: retry dispositions of this registry's codes (coaching category only; never gates a prove round). */
-export const AUTH_STATE_MACHINE_RETRY_DISPOSITIONS: RetryDispositionRegistry = {
-  registry: 'auth-state-machine',
-  codes: {
-    foreign_activity_in_window: 'window_scheduling',
   },
 }

@@ -1,4 +1,4 @@
-import type { NonRefutedRejectClass, OracleRejectCodes, RetryDispositionRegistry } from './types.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /**
  * Settlement codes shared across families or with no owning registry: the generic kernel-relay fallback
@@ -111,18 +111,5 @@ export const SHARED_REJECT_CODES: OracleRejectCodes = {
     self_read_no_canary: true,
     target_mismatch: true,
     valid_control_failed: true,
-  },
-}
-
-/** C74 M7: retry dispositions of this registry's codes (coaching category only; never gates a prove round). */
-export const SHARED_RETRY_DISPOSITIONS: RetryDispositionRegistry = {
-  registry: 'shared',
-  codes: {
-    anon_control_inconclusive: 'window_scheduling',
-    intervening_mutation: 'window_scheduling',
-    // Serial-twin race readback: the unprefixed literal and ONLY its `serial_twin_race_` spelling (the mixed-op race
-    // prefix of the same literal coaches by class).
-    missing_state_readback: 'state_readback',
-    serial_twin_race_missing_state_readback: 'state_readback',
   },
 }

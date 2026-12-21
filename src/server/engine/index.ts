@@ -29,8 +29,12 @@ import type { Option7TurnRecord } from './live-transcript-writer.ts'
 import type { GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WorkerShellPool } from './worker-shell-pool.ts'
 import type { StallCreditedRunTimeHorizon } from './coding-swarm/seam-contracts.ts'
-import type { SwarmQuarantineView } from './swarm-wind-down.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
+
+/** Structural view of the run's `OriginBudgetBreaker` (the run's breaker is injected, never constructed here). */
+export interface SwarmQuarantineView {
+  check(origin: string): { readonly quarantined: boolean }
+}
 
 export interface V9Option7RunRef {
   readonly id: string

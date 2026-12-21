@@ -1,6 +1,6 @@
 import type { WireEffectDropReason } from '../../../kernel/causal/wire-effect-witness.ts'
 import type { ObjectBindingRejectCode } from '../../../kernel/support/object-binding-types.ts'
-import type { NonRefutedRejectClass, OracleRejectCodes, RetryDispositionRegistry } from './types.ts'
+import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /**
  * C111 W1-D k2 Stage E (`assessWireEffectWitness`) drop reasons: a 2xx write whose canary never reached the complete
@@ -268,19 +268,5 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     witness_not_2xx: true,
     witness_session_unbound: true,
     write_delete_probe_is_read_op: true,
-  },
-}
-
-/** C74 M7: retry dispositions of this registry's codes (coaching category only; never gates a prove round). */
-export const TENANCY_RETRY_DISPOSITIONS: RetryDispositionRegistry = {
-  registry: 'tenancy',
-  codes: {
-    intervening_share_or_grant: 'reanchorable_setup',
-    anon_window_tainted: 'window_scheduling',
-    origin_unquiesced: 'window_scheduling',
-    origin_quiesce_uncertain_epoch: 'window_scheduling',
-    foreign_mutations_in_window: 'window_scheduling',
-    stale_generation_evidence: 'window_scheduling',
-    canary_absent_from_probe_data: 'owner_seed_absence',
   },
 }

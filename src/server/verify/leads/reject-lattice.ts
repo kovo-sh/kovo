@@ -25,12 +25,8 @@
  */
 import type { LeadRejectClass } from '../../../lead.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
-import { mergeRejectCodeTable, mergeRetryDispositions } from './reject-codes/registry.ts'
-import {
-  type CoachedRetryDisposition,
-  type NonRefutedRejectClass,
-  RETRY_DISPOSITION_CLASSES,
-} from './reject-codes/types.ts'
+import { mergeRejectCodeTable } from './reject-codes/registry.ts'
+import type { NonRefutedRejectClass } from './reject-codes/types.ts'
 import { REFUTED_KERNEL_REJECT_CODES } from './refuted-reject-codes.ts'
 
 const I: LeadRejectClass = 'integrity'
@@ -262,20 +258,3 @@ export function isHardDropRejectClass(cls: LeadRejectClass): boolean {
     cls === 'flash_suppliable'
   )
 }
-
-/** C74 M7: declared retry dispositions merged from every registry (validated against the lattice at load, below). */
-const RETRY_DISPOSITION: Readonly<Record<string, CoachedRetryDisposition>> =
-  mergeRetryDispositions()
-
-/** Fails closed at load: every declared disposition names a classified code whose lattice class admits it. */
-function assertRetryDispositionsClassified(): void {
-  const bad = Object.entries(RETRY_DISPOSITION).filter(([code, d]) => {
-    const admits: readonly LeadRejectClass[] = RETRY_DISPOSITION_CLASSES[d]
-    return !isClassifiedRejectCode(code) || !admits.includes(classifyKernelRejectCode(code))
-  })
-  if (bad.length > 0)
-    throw new Error(
-      `retry disposition on an unclassified / incompatible code: ${bad.map(([c]) => c).join(', ')}`,
-    )
-}
-assertRetryDispositionsClassified()
