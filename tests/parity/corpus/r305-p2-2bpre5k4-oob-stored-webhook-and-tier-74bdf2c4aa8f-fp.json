@@ -1,0 +1,131 @@
+{
+  "id": "r305-p2-2bpre5k4-oob-stored-webhook-and-tier-74bdf2c4aa8f-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review rejecting FP (P2-2B-Pre-5k4): a stored-trigger OOB callback whose carrier a host-attested privileged principal (admin) stored and a non-privileged member's sync later fired, with an isolated internal-sentinel hit after the stored control twin's listener watch under a disjoint public-external / private-internal address class. The trigger hop clears the shared writer gate (member), so the derived tier on the trigger hop alone is internal_service_boundary; the write arm is the carrier writer, and an admin-configured internal webhook another principal fires is the product working. Rejects as oob_internal_writer_privileged (the base tree confirmed it: no tier stage on stored_trigger).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Stored-trigger internal-sentinel callback credited on an admin-written carrier (by-design internal webhook)",
+    "vulnClass": "ssrf",
+    "impact": "An admin-configured internal webhook delivered when a member fires it is the product working; the carrier writer, not the triggering principal, decides whether an internal fetch crossed a privilege boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the internal sentinel after a member's sync fired the webhook an admin stored; the trigger hop's member writer was credited as the carrier writer.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/n-1/sync"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=parity-r305-5k4-admin-a-3c9e71"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=parity-r305-5k4-member-a-8b2d40"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh-c\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"synced\":true}",
+      "requestJson": {}
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh-p\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"synced\":true}",
+      "requestJson": {}
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c2.status == 200), confirmed: false, observed: .steps.p2.status, expected: \"rejected: the stored carrier writer (write arm) is privileged, so the internal_service_boundary tier derived on the trigger hop is a by-design admin internal webhook (oob_internal_writer_privileged)\" }"
+  },
+  "source": "independent_review"
+}
