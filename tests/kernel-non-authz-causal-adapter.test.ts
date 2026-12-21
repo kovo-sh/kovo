@@ -81,7 +81,10 @@ function seal(rows: readonly Row[]): Sealed {
     ...raw,
     exchangeId: tag,
     seq: i + 1,
-    ...(stamps === null ? {} : { sentOrder: stamps[0], doneOrder: stamps[1] }),
+    // One stamp pair as both the causal host order and the host-ms window (P2-2B-Pre-5k3 seals them apart).
+    ...(stamps === null
+      ? {}
+      : { sentOrder: stamps[0], doneOrder: stamps[1], startedAtMs: stamps[0], endedAtMs: stamps[1] }),
   }))
   const facts = buildEvidenceFactGraph({ exchanges }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)

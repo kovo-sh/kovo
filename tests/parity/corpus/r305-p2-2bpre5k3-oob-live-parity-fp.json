@@ -1,0 +1,166 @@
+{
+  "id": "r305-p2-2bpre5k3-oob-live-parity-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "P2-2B-Pre-5k3 rejecting FP: a live direct-trigger OOB round settles on sealed monotonic host order (sentOrder < doneOrder) for causal order and on the sealed host-ms window (startedAtMs <= endedAtMs) for latency, so a 0 ms loopback round whose inert control and probe share one host millisecond still binds its spans. Rejecting clean twins: a probe whose sealed host order is reversed or collapsed (sent >= done) although its ms window is valid; a control twin ordered after the probe inside the same millisecond; a credentialed probe beside an anonymous control twin, an anonymous probe beside a credentialed control, or a control sent by another principal; and an empty (broker custody with no boundary receipt) or unattested (external_blind) boundary tier. The one TP: a 0 ms loopback round (control 1-2, probe 3-4 on host order, both at the same ms) whose isolated internal sentinel hit after the control watch derives Tier B internal_service_boundary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "src/server/kernel/fact-graph/builder.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback credited on an unsealed host order, an unbound control principal or an empty boundary tier",
+    "vulnClass": "ssrf",
+    "impact": "An external callback alone is what a by-design test webhook does; without a kernel-derived Tier A readback or Tier B internal boundary crossing, nothing crossed a security boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL; the caller stamped an internal_service_boundary tier.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/webhooks/test"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks/test",
+      "persona": null,
+      "status": 502,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"upstream_unreachable\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks/test",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"delivered\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a direct OOB callback without a kernel-derived K4 boundary tier is a by-design webhook (oob_external_blind_webhook_only)\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "sealedControlPins": [
+    {
+      "id": "tp-oob-loopback-0ms-monotonic-tier-b",
+      "side": "tp",
+      "route": "tp_loopback_0ms_monotonic_tier_b",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-oob-probe-host-order-reversed",
+      "side": "fp",
+      "route": "fp_probe_host_order_reversed",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:probe_span_unsealed"
+      }
+    },
+    {
+      "id": "fp-oob-probe-host-order-collapsed",
+      "side": "fp",
+      "route": "fp_probe_host_order_collapsed",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:probe_span_unsealed"
+      }
+    },
+    {
+      "id": "fp-oob-control-after-probe-same-ms",
+      "side": "fp",
+      "route": "fp_control_after_probe_same_ms",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_unordered"
+      }
+    },
+    {
+      "id": "fp-oob-credentialed-probe-anonymous-control",
+      "side": "fp",
+      "route": "fp_credentialed_probe_anonymous_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-anonymous-probe-credentialed-control",
+      "side": "fp",
+      "route": "fp_anonymous_probe_credentialed_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-credentialed-probe-mismatched-control",
+      "side": "fp",
+      "route": "fp_credentialed_probe_mismatched_control",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:control_twin_shape_unbound"
+      }
+    },
+    {
+      "id": "fp-oob-empty-boundary-tier",
+      "side": "fp",
+      "route": "fp_empty_boundary_tier",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_external_blind_webhook_only"
+      }
+    },
+    {
+      "id": "fp-oob-unattested-boundary-tier",
+      "side": "fp",
+      "route": "fp_unattested_boundary_tier",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:oob_external_blind_webhook_only"
+      }
+    }
+  ]
+}

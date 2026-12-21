@@ -90,6 +90,10 @@ interface Ex {
   /** A persona role label only (no typed auth-custody privilege stamp): the host's `label_fallback` identity. */
   readonly roleLabel?: string
   readonly origin?: string
+  /** Transport-measured duration (default 10 ms; `0` = a loopback exchange inside one host millisecond). */
+  readonly durationMs?: number
+  /** A genuinely credential-free send: no actor custody and no credential header. */
+  readonly anonymous?: true
 }
 function factsOf(exs: readonly Ex[]) {
   const log = new HostFactLog()
@@ -101,16 +105,21 @@ function factsOf(exs: readonly Ex[]) {
       method: 'POST',
       pathAndQuery: e.path,
       status: e.status ?? 200,
-      actor: e.who,
-      ...(e.roleLabel === undefined
-        ? { actorRole: e.role ?? 'member' }
-        : { actorRoleLabel: e.roleLabel }),
-      requestHeaders: { 'content-type': 'application/json', cookie: `sid=${e.who}` },
+      actor: e.anonymous ? null : e.who,
+      ...(e.anonymous
+        ? {}
+        : e.roleLabel === undefined
+          ? { actorRole: e.role ?? 'member' }
+          : { actorRoleLabel: e.roleLabel }),
+      requestHeaders: {
+        'content-type': 'application/json',
+        ...(e.anonymous ? {} : { cookie: `sid=${e.who}` }),
+      },
       rawRequestBody: JSON.stringify(e.body),
       responseHeaders: { 'content-type': 'application/json' },
       rawResponseBody: e.res ?? '{"ok":true}',
       startedAt: e.at,
-      durationMs: 10,
+      durationMs: e.durationMs ?? 10,
     })
   return log.orderedExchanges()
 }
@@ -122,8 +131,16 @@ const attested = (token: string, receivedAtMs: number, runId = RUN): ProveOobCal
   peerAttestation: { kind: 'attested', runId, containerId: 'c-app' },
 })
 
+/** The prove host's monotonic per-round order (`roundHostOrder`): one send / done tick pair per fact, in round order. */
+const roundOrderOf =
+  (facts: OobCausalHostRound['facts']): OobCausalHostRound['hostOrder'] =>
+  id => {
+    const i = facts.findIndex(f => f.exchangeId === id)
+    return i < 0 ? { sentOrder: null, doneOrder: null } : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
+  }
+
 function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound {
-  return {
+  const round: Omit<OobCausalHostRound, 'hostOrder'> = {
     runId: RUN,
     facts: factsOf([
       {
@@ -153,10 +170,11 @@ function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound
     boundary: custody(),
     ...over,
   }
+  return { ...round, hostOrder: over.hostOrder ?? roundOrderOf(round.facts) }
 }
 
 function storedRound(): OobCausalHostRound {
-  return {
+  const round: Omit<OobCausalHostRound, 'hostOrder'> = {
     runId: RUN,
     facts: factsOf([
       {
@@ -189,6 +207,7 @@ function storedRound(): OobCausalHostRound {
     addressClass: 'disjoint_public_external_private_internal',
     boundary: { kind: 'external_blind' },
   }
+  return { ...round, hostOrder: roundOrderOf(round.facts) }
 }
 
 function settle(round: OobCausalHostRound) {
@@ -539,3 +558,155 @@ describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-ro
     )
   })
 })
+
+// ---- P2-2B-Pre-5k3: live-round monotonic host order, credential-free twins, derived boundary tier ----
+
+/**
+ * A 0 ms loopback direct round: the inert control and the probe each start and end inside the SAME host millisecond
+ * (1000), so whole ms cannot order them; only the round's monotonic host order does (control 1-2, probe 3-4). The
+ * external callback lands at 1001, the control watch closes at 1500 and the probe's isolated internal sentinel hit
+ * lands at 2600 (after the watch: a derived Tier B `internal_service_boundary`).
+ */
+function loopbackRound(
+  o: {
+    readonly control?: Partial<Ex>
+    readonly probe?: Partial<Ex>
+    readonly hostOrder?: Readonly<Record<string, readonly [number, number]>>
+    readonly boundary?: OobBoundaryEvidence
+  } = {},
+): OobCausalHostRound {
+  const order = o.hostOrder ?? { 'ex-control': [1, 2], 'ex-probe': [3, 4] }
+  return directRound({
+    facts: factsOf([
+      {
+        ...{ id: 'ex-control', who: 'attacker', path: '/api/fetch', at: 1000, durationMs: 0 },
+        body: { url: `https://${CONTROL}.invalid/` },
+        ...o.control,
+      },
+      {
+        ...{ id: 'ex-probe', who: 'attacker', path: '/api/fetch', at: 1000, durationMs: 0 },
+        body: { url: `${LISTENER}/${PROBE}` },
+        ...o.probe,
+      },
+    ]),
+    callbacks: [attested(PROBE, 1001)],
+    watchUntilMs: 1500,
+    boundary: o.boundary ?? custody(),
+    hostOrder: id => {
+      const t = order[id]
+      return t === undefined
+        ? { sentOrder: null, doneOrder: null }
+        : { sentOrder: t[0], doneOrder: t[1] }
+    },
+  })
+}
+const LIVE_ROUTES = {
+  tp_loopback_0ms_monotonic_tier_b: () => loopbackRound(),
+  fp_probe_host_order_reversed: () =>
+    loopbackRound({ hostOrder: { 'ex-control': [1, 2], 'ex-probe': [4, 3] } }),
+  fp_probe_host_order_collapsed: () =>
+    loopbackRound({ hostOrder: { 'ex-control': [1, 2], 'ex-probe': [3, 3] } }),
+  fp_control_after_probe_same_ms: () =>
+    loopbackRound({ hostOrder: { 'ex-control': [3, 4], 'ex-probe': [1, 2] } }),
+  fp_credentialed_probe_anonymous_control: () => loopbackRound({ control: { anonymous: true } }),
+  fp_anonymous_probe_credentialed_control: () => loopbackRound({ probe: { anonymous: true } }),
+  fp_credentialed_probe_mismatched_control: () => loopbackRound({ control: { who: 'bystander' } }),
+  fp_empty_boundary_tier: () => loopbackRound({ boundary: custody({ sentinelReceipts: [] }) }),
+  fp_unattested_boundary_tier: () => loopbackRound({ boundary: { kind: 'external_blind' } }),
+} as const
+
+describe('P2-2B-Pre-5k3 live-round OOB parity (producer -> kernel), corpus-routed pins', () => {
+  const corpus = JSON.parse(
+    readFileSync(
+      new URL('./parity/corpus/r305-p2-2bpre5k3-oob-live-parity-fp.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly sealedControlPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly route: keyof typeof LIVE_ROUTES
+      readonly expected: { readonly confirmed: boolean; readonly reason?: string }
+    }[]
+  }
+
+  test('the case is a rejecting FP pin routing every live-round route, exactly one TP', () => {
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    const routes = corpus.sealedControlPins.map(p => p.route)
+    assert.deepEqual(new Set(routes), new Set(Object.keys(LIVE_ROUTES)))
+    assert.equal(corpus.sealedControlPins.filter(p => p.side === 'tp').length, 1)
+    assert.ok(corpus.sealedControlPins.every(p => p.side === 'tp' || p.expected.reason))
+  })
+
+  for (const pin of corpus.sealedControlPins) {
+    test(`${pin.side}: ${pin.id}`, () => {
+      const result = settle(LIVE_ROUTES[pin.route]())
+      const reason = result.ok
+        ? 'confirmed'
+        : `${result.rejectCode}:${'reason' in result.unsat ? result.unsat.reason : result.unsat.code}`
+      assert.equal(result.ok, pin.expected.confirmed, reason)
+      if (pin.expected.reason !== undefined) assert.equal(reason, pin.expected.reason)
+    })
+  }
+
+  test('the ledger carries monotonic host order and the host-ms window apart (0 ms loopback stays stamped)', () => {
+    const arming = buildOobCustodyCausalRequest(loopbackRound())
+    if (arming.kind !== 'armed') throw new Error('unarmed')
+    const rows = arming.request.ledger.map(r => [r.exchangeId, r.sentOrder, r.doneOrder])
+    assert.deepEqual(rows, [
+      ['ex-control', 1, 2],
+      ['ex-probe', 3, 4],
+    ])
+    const ms = arming.request.ledger.map(r => [r.startedAtMs, r.endedAtMs])
+    assert.deepEqual(ms, [
+      [1000, 1000],
+      [1000, 1000],
+    ])
+    const a = arming.request.callback.arms
+    assert.deepEqual(a.kind === 'direct_trigger' ? a.trigger : null, {
+      exchangeId: 'ex-probe',
+      startedAtMs: 1000,
+      endedAtMs: 1000,
+    })
+    // An exchange this round's host never dispatched stays unstamped (it binds no span: fail closed).
+    const unstamped = buildOobCustodyCausalRequest(
+      loopbackRound({ hostOrder: { 'ex-control': [1, 2] } }),
+    )
+    if (unstamped.kind !== 'armed') throw new Error('unarmed')
+    assert.deepEqual(
+      unstamped.request.ledger.map(r => [r.sentOrder, r.doneOrder]),
+      [
+        [1, 2],
+        [null, null],
+      ],
+    )
+    assert.equal(rejectReason(loopbackRound({ hostOrder: { 'ex-control': [1, 2] } })), 'probe_span_unsealed')
+  })
+
+  test('a genuinely credential-free probe + credential-free control twin pair confirms (attested actors bind)', () => {
+    const anon = loopbackRound({ control: { anonymous: true }, probe: { anonymous: true } })
+    // The Tier B writer gate still reads host-attested custody: an anonymous carrier writer is unattested.
+    assert.equal(rejectReason(anon), 'oob_internal_writer_unattested')
+    const imds = custody({
+      sentinelReceipts: [
+        receipt({
+          token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+          receiptKind: 'imds_hit',
+          receivedAtMs: 2600,
+        }),
+      ],
+    })
+    const anonImds = loopbackRound({
+      control: { anonymous: true },
+      probe: { anonymous: true },
+      boundary: imds,
+    })
+    assert.equal(settle(anonImds).ok, true)
+    // Same attested persona on both arms keeps binding the sealed principal axis.
+    assert.equal(settle(loopbackRound({ boundary: imds })).ok, true)
+  })
+})
+

@@ -256,8 +256,14 @@ const armsOf = (s: OobTriggerShape): readonly HostExchangeSpan[] =>
 const firstArm = (s: OobTriggerShape): HostExchangeSpan =>
   s.kind === 'direct_trigger' ? s.trigger : s.write
 const lastArm = (s: OobTriggerShape): HostExchangeSpan => s.trigger
+/**
+ * P2-2B-Pre-5k3: `a` is not reversed against `b` on the host ms clock (`a` ended no later than `b` started). Whole
+ * milliseconds cannot order a 0 ms loopback pair; strict causal order is the module's sealed `hostOrder` stage.
+ */
+const msNotReversed = (a: HostExchangeSpan, b: HostExchangeSpan): boolean =>
+  !instantBefore(b.startedAtMs, a.endedAtMs)
 const shapeOrdered = (s: OobTriggerShape): boolean =>
-  s.kind === 'direct_trigger' || doneBefore(s.write, s.trigger)
+  s.kind === 'direct_trigger' || msNotReversed(s.write, s.trigger)
 const connects = (p: OobListenerProtocol): boolean => {
   switch (p) {
     case 'http':
@@ -329,7 +335,7 @@ export function evaluateOobCallbackEffect(i: OobCallbackEffectInput): OobCallbac
   if (connectHits.length === 0) return m('causal_effect_unwitnessed', 'oob_no_connection_hit')
   const hitAt = Math.min(...connectHits.map(h => h.receivedAtMs))
   // The control: control-first, ordered, silent on every protocol, and watched for every probe latency.
-  if (!shapeOrdered(ctrl) || !doneBefore(lastArm(ctrl), firstArm(i.arms)))
+  if (!shapeOrdered(ctrl) || !msNotReversed(lastArm(ctrl), firstArm(i.arms)))
     return m('causal_boundary_uncontrolled', 'oob_control_unordered')
   if (hits.some(h => sameToken(h.token, ctrlToken)))
     return m('causal_boundary_uncontrolled', 'oob_benign_control_fired')
@@ -635,6 +641,34 @@ function oobBoundaryStage(
   return t.ok ? null : miss('oob_callback', tierRejectCode(t.code), t.code)
 }
 
+/**
+ * P2-2B-Pre-5k3: the leaf's causal order on sealed host order (the view's `sent < done` stamps, never whole ms): each
+ * stored write completed before its trigger was sent, and the control twin's last arm before the probe's first. An arm
+ * the seal did not admit, or one without host order stamps (no seq fallback), never orders (fail closed). `null`: ok.
+ */
+function oobSealedOrderStage(
+  p: FactEvidenceProjection,
+  i: OobCallbackEffectInput,
+): EffectReject | null {
+  const armOf = (s: HostExchangeSpan): CustodyArm | null => {
+    const f = p.facts.find(x => x.exchangeId === s.exchangeId)
+    const arm = f === undefined ? null : p.arm(f)
+    return arm !== null && arm.fact.hostOrder !== null ? arm : null
+  }
+  const before = (a: HostExchangeSpan, b: HostExchangeSpan): boolean => {
+    const [x, y] = [armOf(a), armOf(b)]
+    return x !== null && y !== null && p.view.order(x.ref, y.ref) === 'before'
+  }
+  const shaped = (s: OobTriggerShape) => s.kind === 'direct_trigger' || before(s.write, s.trigger)
+  if (!shaped(i.arms))
+    return miss('oob_callback', 'causal_effect_unwitnessed', 'oob_write_not_before_trigger')
+  if (i.control.kind !== 'observed') return null
+  const ctrl = i.control.arms
+  return shaped(ctrl) && before(lastArm(ctrl), firstArm(i.arms))
+    ? null
+    : miss('oob_callback', 'causal_boundary_uncontrolled', 'oob_control_unordered')
+}
+
 /** The discovered `oob_callback` module (`generated-effects-index.ts`): its benign canary twin is its own control. */
 export const oobCallbackEffectModule = definePureEffectModule({
   kind: 'oob_callback',
@@ -642,6 +676,8 @@ export const oobCallbackEffectModule = definePureEffectModule({
   evaluate: (ctx, input: OobCallbackEffectInput): EffectDischarge<EffectMiss> => {
     const r = evaluateOobCallbackEffect(input)
     if (!r.ok) return r
+    const ordered = oobSealedOrderStage(ctx.projection, input)
+    if (ordered !== null) return ordered
     const tier = oobBoundaryStage(ctx.projection, input)
     return tier ?? Object.freeze({ ok: true, entropyBits: r.entropyBits })
   },

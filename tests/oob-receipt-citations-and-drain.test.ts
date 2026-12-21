@@ -587,6 +587,11 @@ function attestArmsRound(
     ...{ port, runId: RUN, oracle: 'oob_custody', mode: undefined, mints: round.mints },
     evidence: { kind: 'recorded', factLog: round.log, recordedIds: new Set(recordedRefs) },
     ...{ recordedRefs, readbackRefs: [], drain, onKernelEvaluated: () => {} },
+    // The round's monotonic host order: one send / done tick pair per recorded exchange.
+    hostOrder: id => {
+      const i = recordedRefs.indexOf(id)
+      return i < 0 ? { sentOrder: null, doneOrder: null } : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
+    },
     causalCore: {
       kernel: createKernel(),
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },

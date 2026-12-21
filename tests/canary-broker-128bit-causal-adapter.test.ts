@@ -178,9 +178,19 @@ function brokerCarriers(width: 'full' | 'truncated_96') {
   return { probe, control }
 }
 
+/** The prove host's monotonic per-round order (`roundHostOrder`): one send / done tick pair per fact, in round order. */
+function withRoundOrder(round: Omit<OobCausalHostRound, 'hostOrder'>): OobCausalHostRound {
+  const ids = round.facts.map(f => f.exchangeId)
+  const hostOrder: OobCausalHostRound['hostOrder'] = id => {
+    const i = ids.indexOf(id)
+    return i < 0 ? { sentOrder: null, doneOrder: null } : { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }
+  }
+  return { ...round, hostOrder }
+}
+
 function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {
   const { probe, control } = brokerCarriers(width)
-  return {
+  return withRoundOrder({
     runId: RUN,
     facts: factsOf([
       {
@@ -226,13 +236,13 @@ function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {
       ],
       directInternal: { kind: 'none' },
     },
-  }
+  })
 }
 
 /** A webhook store later fired by another principal's sync trigger (`stored_trigger`). */
 function webhookRound(addressClass: OobCausalHostRound['addressClass']): OobCausalHostRound {
   const { probe, control } = brokerCarriers('full')
-  return {
+  return withRoundOrder({
     runId: RUN,
     facts: factsOf([
       {
@@ -264,7 +274,7 @@ function webhookRound(addressClass: OobCausalHostRound['addressClass']): OobCaus
     watchUntilMs: 900,
     addressClass,
     boundary: { kind: 'external_blind' },
-  }
+  })
 }
 
 function settle(round: OobCausalHostRound) {

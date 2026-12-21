@@ -31,6 +31,7 @@ import {
 } from '../../kernel/support/oob-custody-trigger.ts'
 import type { ProveOobCallback, ProveOobCustodyPort, ProveOobMint } from './prove-host-ports.ts'
 import { carriedMints, type OobTriggerLineage } from './support/oob-trigger-lineage.ts'
+import type { HostOrderFields } from './prove-host-order.ts'
 import { factEndMs, factStartMs, writerPrivilegeOf } from './support/oob-custody-assembly.ts'
 import { evaluateCausalProofWithKis, type CausalKisCore } from './prove-causal-authz-settlement.ts'
 
@@ -79,6 +80,8 @@ export interface OobCausalHostRound {
   readonly addressClass: OobAddressClassAttestation
   /** The round's sealed K4 boundary evidence (`external_blind`: no broker boundary receipt). */
   readonly boundary: OobBoundaryEvidence
+  /** The round's monotonic host order stamps per exchange (`roundHostOrder`; unstamped = not dispatched here). */
+  readonly hostOrder: (exchangeId: string) => HostOrderFields
 }
 
 export type OobCausalUnarmedReason =
@@ -99,28 +102,35 @@ const unarmed = (reason: OobCausalUnarmedReason): OobCustodyCausalArming => ({
 })
 
 /**
- * A recorded fact as the kernel's raw ledger row (round order is the ledger `seq`). Its sealed host stamps are the
- * fact's host-ms window, the same clock as every leaf span and listener receipt: the kernel binds each leaf span to
- * them (QA-F25EF5CEB n5), so an unwindowed fact stays unstamped and binds no span.
+ * A recorded fact as the kernel's raw ledger row (round order is the ledger `seq`). P2-2B-Pre-5k3: its causal stamps are
+ * the round's monotonic host order (`sentOrder < doneOrder`, distinct even on a 0 ms loopback); its host-ms window
+ * (`startedAtMs <= endedAtMs`) is the clock every leaf span and listener receipt shares. The kernel binds each leaf span
+ * to both (QA-F25EF5CEB n5), so an unordered or unwindowed fact stays unstamped and binds no span.
  */
-const ledgerRowOf = (f: Readonly<HostExchangeFact>, i: number): RawFactExchangeInput => ({
-  exchangeId: f.exchangeId,
-  seq: i + 1,
-  sentOrder: factStartMs(f),
-  doneOrder: factEndMs(f),
-  origin: f.origin,
-  method: f.method,
-  pathAndQuery: f.pathAndQuery,
-  actorPersona: f.actor,
-  tenant: f.actorTenant,
-  // The kernel's Tier B writer gate reads this slot as host-attested custody: the auth-custody stamp only.
-  role: writerPrivilegeOf(f),
-  status: f.status,
-  requestHeaders: { ...f.requestHeaders },
-  requestBody: f.rawRequestBody,
-  responseHeaders: { ...f.responseHeaders },
-  responseBody: f.rawResponseBody,
-})
+const ledgerRowOf =
+  (orderOf: OobCausalHostRound['hostOrder']) =>
+  (f: Readonly<HostExchangeFact>, i: number): RawFactExchangeInput => ({
+    exchangeId: f.exchangeId,
+    seq: i + 1,
+    ...orderOf(f.exchangeId),
+    startedAtMs: msOrNull(factStartMs(f)),
+    endedAtMs: msOrNull(factEndMs(f)),
+    origin: f.origin,
+    method: f.method,
+    pathAndQuery: f.pathAndQuery,
+    // Attested actor custody rides every carrier row (a credential-free pair is one with no actor on either side).
+    actorPersona: f.actor,
+    tenant: f.actorTenant,
+    // The kernel's Tier B writer gate reads this slot as host-attested custody: the auth-custody stamp only.
+    role: writerPrivilegeOf(f),
+    status: f.status,
+    requestHeaders: { ...f.requestHeaders },
+    requestBody: f.rawRequestBody,
+    responseHeaders: { ...f.responseHeaders },
+    responseBody: f.rawResponseBody,
+  })
+
+const msOrNull = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
 
 /** Broker wire protocol as a listener protocol; an unknown one is non-connecting (it can only veto). */
 function listenerProtocolOf(protocol: string): OobListenerProtocol {
@@ -199,7 +209,7 @@ export function buildOobCustodyCausalRequest(round: OobCausalHostRound): OobCust
     .map(c => listenerHitOf(c, round.runId))
   const request: OobCustodyCausalRequest = {
     family: 'oob_custody',
-    ledger: round.facts.map(ledgerRowOf),
+    ledger: round.facts.map(ledgerRowOf(round.hostOrder)),
     premises: [],
     probe: round.probe.exchangeId,
     window: w.kind === 'stored_trigger' ? { kind: 'stored_trigger', trigger: w.probeTrigger } : w,
@@ -242,6 +252,7 @@ export async function countRoundOobCausal(
     readonly settled: { readonly input: OobCustodyInput; readonly lineage: OobTriggerLineage }
     /** The round's 2-step `afterRead` readback exchange ids (host-recorded refs). */
     readonly readbackRefs: readonly string[]
+    readonly hostOrder: OobCausalHostRound['hostOrder']
   },
   opts: {
     readonly reread: { readonly deadlineMs: number; readonly signal: AbortSignal }
@@ -266,7 +277,7 @@ export async function countRoundOobCausal(
   const watchUntilMs = Date.now()
   const tokens = [probe.token, ...(control ? [control.token] : [])]
   const arming = buildOobCustodyCausalRequest({
-    ...{ runId: round.runId, facts, probe, watchUntilMs },
+    ...{ runId: round.runId, facts, probe, watchUntilMs, hostOrder: round.hostOrder },
     control: control ? { kind: 'sent', carrier: control } : { kind: 'missing' },
     window:
       l.kind === 'stored_trigger_bound'

@@ -35,7 +35,8 @@ import {
 
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
-type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
+/** A row; `seq` (completion order) defaults to its position and must agree with its host order stamps. */
+type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'> & { readonly seq?: number }
 
 const plane = (who: string | null): Record<string, string> => ({
   accept: 'application/json',
@@ -72,7 +73,7 @@ function seal(raws: readonly Raw[]): Sealed {
     origin: ORIGIN,
     ...r,
     exchangeId: `ex-${i + 1}`,
-    seq: i + 1,
+    seq: r.seq ?? i + 1,
   }))
   const facts: readonly FactExchange[] = buildEvidenceFactGraph({ exchanges }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)
@@ -135,6 +136,23 @@ const oneProbe = () =>
       ...{ sentOrder: 100, doneOrder: 110 },
     },
   ])
+/**
+ * P2-2B-Pre-5k3: the OOB pair as a consistent sealed ledger: the inert control (`ex-2`) completed before the probe
+ * (`ex-1`) was sent, so it also completes first (`seq`); the effect orders arms on sealed host order alone.
+ */
+const oobPair = () => {
+  const s = seal([
+    {
+      ...send('attacker', 'POST', '/api/fetch', 200, { ok: true }, { url: PROBE_TOKEN }),
+      ...{ seq: 2, sentOrder: 200, doneOrder: 210, startedAtMs: 200, endedAtMs: 210 },
+    },
+    {
+      ...send('attacker', 'POST', '/api/fetch', 502, {}, { url: `https://${CONTROL_TOKEN}.invalid/` }),
+      ...{ seq: 1, sentOrder: 100, doneOrder: 110, startedAtMs: 100, endedAtMs: 110 },
+    },
+  ])
+  return { ...s, probe: s.arms.find(a => a.fact.exchangeId === 'ex-1')! }
+}
 const oob = (hits: OobCallbackEffectInput['listener']['hits']): OobCallbackEffectInput => ({
   canary: minted(PROBE_TOKEN),
   arms: { kind: 'direct_trigger', trigger: span('ex-1', 200, 210) },
@@ -205,8 +223,8 @@ const blind = (
 
 describe('evaluateCausalProof: effect_controlled oob_callback / blind_exec', () => {
   test('TP oob_callback: entropy from the host canary; clean twin without a connection hit rejects', () => {
-    const s = oneProbe()
-    const r = evaluateCausalProof(spec(s.arms[0]!, { kind: 'oob_callback', input: oob([]) }), s.p)
+    const s = oobPair()
+    const r = evaluateCausalProof(spec(s.probe, { kind: 'oob_callback', input: oob([]) }), s.p)
     rejected(r, 'causal_effect_unwitnessed', 'oob_no_connection_hit')
     const hit = {
       token: PROBE_TOKEN,
@@ -214,10 +232,7 @@ describe('evaluateCausalProof: effect_controlled oob_callback / blind_exec', () 
       peer: 'external',
       receivedAtMs: 205,
     } as const
-    const tp = evaluateCausalProof(
-      spec(s.arms[0]!, { kind: 'oob_callback', input: oob([hit]) }),
-      s.p,
-    )
+    const tp = evaluateCausalProof(spec(s.probe, { kind: 'oob_callback', input: oob([hit]) }), s.p)
     assert.ok(tp.ok, JSON.stringify(tp))
     assert.deepEqual(tp.evidence, { effect: 'oob_callback', entropyBits: 128, premises: [] })
     assert.ok(Object.isFrozen(tp.evidence) && Object.isFrozen(tp.verdict))
@@ -257,14 +272,14 @@ describe('evaluateCausalProof: effect_controlled oob_callback / blind_exec', () 
   })
 
   test('FP: a premise handed off to another probe never carries over', () => {
-    const s = oneProbe()
+    const s = oobPair()
     const hit = {
       token: PROBE_TOKEN,
       protocol: 'https',
       peer: 'external',
       receivedAtMs: 205,
     } as const
-    const base = spec(s.arms[0]!, { kind: 'oob_callback', input: oob([hit]) })
+    const base = spec(s.probe, { kind: 'oob_callback', input: oob([hit]) })
     const premise = {
       kind: 'same_epoch_union',
       bProbe: 'ex-9',
