@@ -2,7 +2,8 @@
  * DJ-AFL S1 fixtures: a synthetic HTML form login (`app-a`) whose wrong-password answer is the `200` login page
  * re-rendered. The vulnerable app never locks: a valid pre-control mints a session cookie, a readback on a private
  * route reads it (its host ablation bracket refuses a swapped value), 15 failed guesses ride an isolated jar, and the
- * post-control twin mints a fresh session. `mutate` names the one wire change each FP counterexample makes.
+ * post-control twin mints a fresh session. `mutate` names the one wire change each FP counterexample makes
+ * (`unprimed_burst_jar`: only the last guess rides the post-control's primed jar, the other 14 a fresh empty jar each).
  */
 import { createHash } from 'node:crypto'
 import {
@@ -56,6 +57,7 @@ export type AflMutation =
   | 'ambient_session_on_burst'
   | 'cross_tenant_split'
   | 'intervening_reset'
+  | 'unprimed_burst_jar'
 
 type Exchange = AntiAbuseExchange & { requestBody?: string }
 const login = (
@@ -171,7 +173,10 @@ export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'aut
     },
   }
   for (const g of invalidBurst) {
-    const a = arm(g.exchangeId, burstJar, 2)
+    const unprimed = mutation === 'unprimed_burst_jar' && g.exchangeId !== 'guess-14'
+    const a = unprimed
+      ? arm(g.exchangeId, `jar-fresh-${g.exchangeId}`, 0)
+      : arm(g.exchangeId, burstJar, 2)
     arms[g.exchangeId] = {
       ...a,
       ...(mutation === 'wrong_content_type'
@@ -184,7 +189,6 @@ export function aflInput(mutation: AflMutation): Omit<AntiAbuseParityInput, 'aut
   const wireParity: AntiAbuseWireParityFacts = {
     arms,
     intervalExclusive: mutation !== 'intervening_reset',
-    nearMissShapeAnchorId: 'guess-14',
   }
   return { invalidBurst, validControl, preControl: pre, preControlReadback, wireParity }
 }

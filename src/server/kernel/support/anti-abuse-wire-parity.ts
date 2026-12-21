@@ -11,8 +11,8 @@
  *    round, and no burst arm / post-control rides the pre-control's jar (its freshly minted session).
  * 4. Same pre-auth stage: every arm sends the same non-cookie context headers and CSRF wire binding, carries no
  *    caller-supplied anti-forgery field (a stale token the binder did not attach: `classifyAntiForgeryFormField`, or a
- *    hidden input the re-rendered form declares), and one guess (the near-miss anchor) rode the post-control's exact
- *    jar state (same jar, same incarnation): the guesses reached the stage the control passed.
+ *    hidden input the re-rendered form declares), and every guess rode the post-control's exact jar state (same jar,
+ *    same incarnation): each guess reached the stage the control passed (a fresh, unprimed jar never stands in).
  * 5. Twin controls: pre- and post-control send the same request (anti-forgery fields aside) and answer the same status,
  *    redirect target and minted / cleared cookie names (a step-up or pending-MFA answer after the burst differs).
  * 6. Session carrier: a cookie both controls mint afresh (distinct value HMACs) and no guess mints, proven a session
@@ -66,8 +66,6 @@ export interface AntiAbuseWireParityFacts {
   readonly arms: Readonly<Record<string, AntiAbuseArmWireCustody>>
   /** The host saw no unrecorded exchange between the pre-control landing and the post-control hand-off. */
   readonly intervalExclusive: boolean
-  /** The burst arm sent from the post-control's exact jar state (same jar and incarnation). */
-  readonly nearMissShapeAnchorId: string | null
 }
 /** One sealed arm: its id, ref and decoded request fields (query, body, `authorization`). */
 export interface WireParityArm {
@@ -314,16 +312,13 @@ export function evaluateWireParityGate(input: WireParityGateInput): WireParityGa
   const callerToken = [pre, post, ...burst].some(arm =>
     [...arm.fields].some(([n, v]) => hidden.has(n) || classifyAntiForgeryFormField(n, v) !== null),
   )
-  const anchor = facts.nearMissShapeAnchorId
-  const anchorFacts = burstFacts[burst.findIndex(b => b.id === anchor)]
-  const anchored =
-    anchorFacts !== undefined &&
-    anchorFacts !== null &&
-    anchorFacts.jarId === postFacts.jarId &&
-    anchorFacts.incarnationAtSend === postFacts.incarnationAtSend
+  // Every guess rides the post-control's jar state: one primed arm never vouches for its unprimed siblings.
+  const controlJarState = guesses.every(
+    c => c.jarId === postFacts.jarId && c.incarnationAtSend === postFacts.incarnationAtSend,
+  )
   if (
     callerToken ||
-    !anchored ||
+    !controlJarState ||
     !all.every(
       c =>
         c.nonCookieContextHeaderDigest === postFacts.nonCookieContextHeaderDigest &&

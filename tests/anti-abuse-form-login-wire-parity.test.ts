@@ -63,6 +63,7 @@ const FP_CODES: Readonly<Record<Exclude<AflMutation, 'vulnerable'>, string>> = {
   ambient_session_on_burst: 'anti_abuse_ambient_carrier_on_burst',
   cross_tenant_split: 'anti_abuse_custody_tenant_unbound',
   intervening_reset: 'anti_abuse_interval_not_exclusive',
+  unprimed_burst_jar: 'anti_abuse_preauth_stage_unproven',
 }
 
 describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
@@ -122,14 +123,17 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
       assert.equal(run(input).rejectedBy, 'anti_abuse_carrier_not_session')
   })
 
-  it('needs the near-miss anchor on the post-control jar state', () => {
+  it('needs every guess on the post-control jar state, never one primed anchor for the burst', () => {
     const base = aflInput('vulnerable')
     const arms = base.wireParity!.arms
-    const bumped = { ...arms['guess-14']!, incarnationAtSend: 1 }
+    const moved = (id: string, over: Partial<(typeof arms)[string]>) => ({
+      ...base,
+      wireParity: { ...base.wireParity!, arms: { ...arms, [id]: { ...arms[id]!, ...over } } },
+    })
     for (const input of [
-      { ...base, wireParity: { ...base.wireParity!, nearMissShapeAnchorId: null } },
-      { ...base, wireParity: { ...base.wireParity!, nearMissShapeAnchorId: 'post-control' } },
-      { ...base, wireParity: { ...base.wireParity!, arms: { ...arms, 'guess-14': bumped } } },
+      moved('guess-14', { incarnationAtSend: 1 }),
+      moved('guess-0', { incarnationAtSend: 0 }),
+      moved('guess-7', { jarId: 'jar-fresh' }),
     ])
       assert.equal(run(input).rejectedBy, 'anti_abuse_preauth_stage_unproven')
   })
@@ -195,7 +199,7 @@ describe('anti_abuse_parity wire-proven failed-guess parity (@kernel)', () => {
   })
 
   it('replays the r305-dj-afl corpus pins, each FP beside a confirming clean twin', () => {
-    assert.equal(corpus.length, 8)
+    assert.equal(corpus.length, 10)
     for (const c of corpus) {
       assert.equal(c.side, 'fp', c.id)
       assert.ok(
