@@ -44,10 +44,18 @@ export interface ProviderTransportHook {
 }
 
 /** Headers a hook may never set: credentials and framing stay owned by the runtime. */
-const RESERVED_HEADERS = new Set([
-  'authorization', 'x-api-key', 'api-key', 'proxy-authorization', 'cookie',
-  'host', 'content-length', 'content-type', 'transfer-encoding', 'connection',
-])
+const RESERVED_HEADERS: Readonly<Record<string, true>> = {
+  authorization: true,
+  'x-api-key': true,
+  'api-key': true,
+  'proxy-authorization': true,
+  cookie: true,
+  host: true,
+  'content-length': true,
+  'content-type': true,
+  'transfer-encoding': true,
+  connection: true,
+}
 
 const hooks = new Map<string, ProviderTransportHook>()
 const warnedHookIds = new Set<string>()
@@ -79,7 +87,7 @@ function normalizeBeforeRequest(raw: unknown): ProviderBeforeRequestResult {
   if (headerSource && typeof headerSource === 'object') {
     for (const [name, value] of Object.entries(headerSource as Record<string, unknown>)) {
       const key = name.trim().toLowerCase()
-      if (!key || RESERVED_HEADERS.has(key) || typeof value !== 'string' || !value.trim()) continue
+      if (!key || Object.hasOwn(RESERVED_HEADERS, key) || typeof value !== 'string' || !value.trim()) continue
       headers[key] = value
     }
   }

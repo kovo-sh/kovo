@@ -85,7 +85,19 @@ export interface StreamSanitizeOptions {
   onFrame?: (data: Record<string, unknown> | '[DONE]') => void
 }
 
-const terminalEvents = new Set(['response.completed', 'response.incomplete', 'response.failed', 'message_stop', 'error'])
+/** Responses / Messages events after which the stream carries no further output. */
+function isTerminalEventType(type: unknown): boolean {
+  switch (type) {
+    case 'response.completed':
+    case 'response.incomplete':
+    case 'response.failed':
+    case 'message_stop':
+    case 'error':
+      return true
+    default:
+      return false
+  }
+}
 
 /**
  * Structural copy-on-write exact-secret scrubber for outbound LLM provider requests (R3-H-10 / H-8).
@@ -223,7 +235,7 @@ export function sanitizeProviderValue(
     }
 
     // NEVER mutate protected protocol/structural fields (keys are NEVER rewritten either).
-    if (PROTECTED_INBOUND_PROTOCOL_FIELDS.has(name)) {
+    if (Object.hasOwn(PROTECTED_INBOUND_PROTOCOL_FIELDS, name)) {
       continue
     }
 
@@ -452,7 +464,7 @@ export function sanitizeProviderStream(
         try { onActivity() } catch { /* activity signal must never break the stream */ }
       }
     }
-    if (frame.data === '[DONE]' || terminalEvents.has(String(frame.data?.type))) finished = true
+    if (frame.data === '[DONE]' || isTerminalEventType(frame.data?.type)) finished = true
     if (finished) emit(controller)
   }
 

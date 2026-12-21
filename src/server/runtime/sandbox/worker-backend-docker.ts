@@ -151,7 +151,6 @@ function parseDockerTcpHost(host: string): { hostname: string; port: number } | 
 }
 
 const COMPOSE_SERVICE_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
-const BLOCKED_COMPOSE_HOSTNAMES = new Set(['metadata', 'metadata.google.internal'])
 
 function isAllowedDockerTcpHost(host: string, env: NodeJS.ProcessEnv): boolean {
   const parsed = parseDockerTcpHost(host)
@@ -170,7 +169,8 @@ function isAllowedDockerTcpHost(host: string, env: NodeJS.ProcessEnv): boolean {
     return false
   }
   if (!isDoodScratchConfigured(env)) return false
-  if (BLOCKED_COMPOSE_HOSTNAMES.has(bare)) return false
+  // Cloud instance-metadata service names never pass as a compose DNS proxy.
+  if (bare === 'metadata' || bare === 'metadata.google.internal') return false
   // Allow single-label Docker Compose DNS proxy names (e.g. `docker-proxy`, `custom-socket-proxy`),
   // `host.docker.internal`, or explicit `.local` compose suffixes — never arbitrary public/metadata domains.
   if (COMPOSE_SERVICE_LABEL_RE.test(bare)) return true

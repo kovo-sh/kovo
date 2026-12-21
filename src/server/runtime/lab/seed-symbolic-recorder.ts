@@ -23,6 +23,7 @@ import {
   parseSeedRecipe,
   type SeedRecipe,
   type SeedRecipeDriftStage,
+  type SeedRef,
   type SeedRecipeStep,
   SeedRecipeDriftError,
 } from '../../../domain/seed-recipe.ts'
@@ -260,19 +261,33 @@ export interface SeedSymbolicRecorder {
 const opaqueToken = (index: number): string => `[sn:${index}]`
 const OPAQUE_TOKEN_RE = /\[sn:([0-9]+)\]/g
 
-const REF_KINDS_BY_ORIGIN = {
-  minted: new Set(['mint']),
-  captured: new Set(['capture', 'ext', 'smtp_link']),
-} as const
+type SeedRefOrigin = 'minted' | 'captured'
 
-function assertRefKind(entry: SeedRefValue, origin: keyof typeof REF_KINDS_BY_ORIGIN): void {
+/** The observation bucket a recipe ref kind may register under; `origin` / `cookie` refs carry no seed value. */
+function originOfRefKind(kind: SeedRef['kind']): SeedRefOrigin | null {
+  switch (kind) {
+    case 'mint':
+      return 'minted'
+    case 'capture':
+    case 'ext':
+    case 'smtp_link':
+      return 'captured'
+    case 'origin':
+    case 'cookie':
+      return null
+    default:
+      return assertNever(kind)
+  }
+}
+
+function assertRefKind(entry: SeedRefValue, origin: SeedRefOrigin): void {
   const refs = collectRecipeRefs(entry.ref, `$observation.${origin}`)
   const [only] = refs
   if (
     refs.length !== 1 ||
     !only ||
     only.ref.raw !== entry.ref ||
-    !REF_KINDS_BY_ORIGIN[origin].has(only.ref.kind)
+    originOfRefKind(only.ref.kind) !== origin
   )
     throw new Error(`seed explore port returned a malformed ${origin} ref (expected one $ref slot)`)
 }

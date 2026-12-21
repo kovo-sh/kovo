@@ -242,12 +242,13 @@ function lowerResourceLimits(
   return out
 }
 
-const VOLUME_MAPPING_LOWERED_KEYS: ReadonlySet<string> = new Set([
-  'type',
-  'source',
-  'target',
-  'read_only',
-])
+/** Long-syntax compose volume keys this lowering consumes; any other key fails closed. */
+const VOLUME_MAPPING_LOWERED_KEYS: Readonly<Record<'type' | 'source' | 'target' | 'read_only', true>> = {
+  type: true,
+  source: true,
+  target: true,
+  read_only: true,
+}
 
 /**
  * Lower compose `volumes:` to stack-private named volumes only. Host bind mounts, tmpfs overlays, anonymous volumes,
@@ -275,7 +276,7 @@ function lowerStackPrivateVolumes(source: ComposeServiceSource): LabNamedVolumeM
       if (modes.length > 1 || modes.some(mode => mode !== 'ro' && mode !== 'rw'))
         reject('only the "ro" / "rw" volume modes are supported')
     } else if (raw && typeof raw === 'object') {
-      const extra = Object.keys(raw).filter(key => !VOLUME_MAPPING_LOWERED_KEYS.has(key))
+      const extra = Object.keys(raw).filter(key => !Object.hasOwn(VOLUME_MAPPING_LOWERED_KEYS, key))
       if (extra.length > 0) reject(`unsupported volume options ${extra.join(', ')}`)
     }
     const mount = assertSafeLabNamedVolumeMount(

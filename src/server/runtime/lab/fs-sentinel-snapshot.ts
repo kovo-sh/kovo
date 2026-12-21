@@ -120,7 +120,6 @@ export type FsSentinelTreeSnapshot =
 // kovo-cap: physical:FS_SENTINEL_TREE_DEPTH — one pinned O_DIRECTORY descriptor stays open per nesting level.
 const FS_SENTINEL_TREE_MAX_DEPTH = 32
 
-const REFUSED_ENTRY_CODES = new Set(['ELOOP', 'ENOENT', 'ENXIO', 'EACCES', 'EPERM', 'ENOTDIR'])
 
 /** `flat` lists a subdirectory without descending (lab write dir); `tree` descends up to `maxDepth` levels. */
 type WalkShape = { readonly kind: 'flat' } | { readonly kind: 'tree'; readonly maxDepth: number }
@@ -210,7 +209,17 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
 }
 
 function isRefusedEntryCode(err: unknown): boolean {
-  return REFUSED_ENTRY_CODES.has((err as NodeJS.ErrnoException).code ?? '')
+  switch ((err as NodeJS.ErrnoException).code) {
+    case 'ELOOP':
+    case 'ENOENT':
+    case 'ENXIO':
+    case 'EACCES':
+    case 'EPERM':
+    case 'ENOTDIR':
+      return true
+    default:
+      return false
+  }
 }
 
 const UNREADABLE: FsSentinelEntryContent = Object.freeze({

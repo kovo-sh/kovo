@@ -193,12 +193,12 @@ function isRequestSchemaRejection(body: string): boolean {
   const parsed = asRecord(parseJsonBody(body))
   const nested = asRecord(parsed?.error)
   if (typeof nested?.param === 'string' && nested.param) return true
-  return structuredRecordTokens(parsed).some(token => REQUEST_SCHEMA_WIRE_CODES.has(token))
+  return structuredRecordTokens(parsed).some(token => Object.hasOwn(REQUEST_SCHEMA_WIRE_CODES, token))
 }
-const REQUEST_SCHEMA_WIRE_CODES: ReadonlySet<string> = new Set([
-  'invalid_request_error',
-  'invalid_value',
-])
+const REQUEST_SCHEMA_WIRE_CODES: Readonly<Record<'invalid_request_error' | 'invalid_value', true>> = {
+  invalid_request_error: true,
+  invalid_value: true,
+}
 
 /**
  * Provider wire error codes (OpenAI-compatible `error.code` / `error.type`, Anthropic `error.type`) -> the HTTP status
@@ -362,10 +362,10 @@ export function withProviderFailureContext(
  * schema rejection), so this is the one documented vendor enum: OpenAI-compatible `context_length_exceeded` and
  * Anthropic `request_too_large`. A provider that reports overflow only in `message` prose stays an untyped 400.
  */
-const CONTEXT_OVERFLOW_WIRE_CODES: ReadonlySet<string> = new Set([
-  'context_length_exceeded',
-  'request_too_large',
-])
+const CONTEXT_OVERFLOW_WIRE_CODES: Readonly<Record<'context_length_exceeded' | 'request_too_large', true>> = {
+  context_length_exceeded: true,
+  request_too_large: true,
+}
 
 /** Typed failure for an upstream HTTP status (+ optional structured error body), or `null` for an untyped status. */
 export function failureFromHttpStatus(
@@ -384,7 +384,7 @@ export function failureFromHttpStatus(
   const overflow =
     (effectiveStatus === 400 || effectiveStatus === 413) &&
     (effectiveStatus === 413 ||
-      structuredErrorTokens(body ?? '').some(t => CONTEXT_OVERFLOW_WIRE_CODES.has(t)))
+      structuredErrorTokens(body ?? '').some(t => Object.hasOwn(CONTEXT_OVERFLOW_WIRE_CODES, t)))
   if (overflow) {
     const message = msg || 'The model provider rejected the request due to context length.'
     return failureFromKind('context_overflow', message, ctx, { status: effectiveStatus })

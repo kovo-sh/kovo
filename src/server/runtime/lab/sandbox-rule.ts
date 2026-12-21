@@ -640,8 +640,6 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   },
 }
 
-/** Engine global options accepted before the verb: only an alternate CLI config dir (never `--host` / `--context`). */
-const GLOBAL_VALUE_OPTIONS: ReadonlySet<string> = new Set(['--config'])
 
 // ---------------------------------------------------------------------------
 // Parser
@@ -737,7 +735,8 @@ export function assertSandboxRuleArgv(
   while (token?.startsWith('-')) {
     const eq = token.indexOf('=')
     const option = eq < 0 ? token : token.slice(0, eq)
-    if (!GLOBAL_VALUE_OPTIONS.has(option)) fail('flag_not_allowlisted', `global option ${option}`)
+    // Engine global options accepted before the verb: only an alternate CLI config dir (never `--host` / `--context`).
+    if (option !== '--config') fail('flag_not_allowlisted', `global option ${option}`)
     if (eq < 0 && argv[i + 1] === undefined) {
       fail('malformed', `global option ${option} requires a value`)
     }

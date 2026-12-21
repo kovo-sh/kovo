@@ -8,20 +8,26 @@
  * Messages); SSE comment frames carry no data and never reach this decoder.
  */
 
-/** Messages-protocol events carrying output (deltas) or completion; `message_start` / `content_block_start` / `ping` do not. */
-const MESSAGES_OUTPUT_EVENTS: ReadonlySet<string> = new Set([
-  'content_block_delta',
-  'content_block_stop',
-  'message_delta',
-  'message_stop',
-])
-/** Responses-protocol terminal events (completion or typed failure: either ends the first-token wait). */
-const RESPONSES_TERMINAL_EVENTS: ReadonlySet<string> = new Set([
-  'response.completed',
-  'response.incomplete',
-  'response.failed',
-  'error',
-])
+/**
+ * Responses-protocol terminal events (completion or typed failure: either ends the first-token wait) and
+ * Messages-protocol events carrying output (deltas) or completion; `message_start` / `content_block_start` / `ping`
+ * do not.
+ */
+function isOutputOrTerminalEventType(type: string): boolean {
+  switch (type) {
+    case 'response.completed':
+    case 'response.incomplete':
+    case 'response.failed':
+    case 'error':
+    case 'content_block_delta':
+    case 'content_block_stop':
+    case 'message_delta':
+    case 'message_stop':
+      return true
+    default:
+      return false
+  }
+}
 
 const nonEmpty = (value: unknown): boolean => {
   if (typeof value === 'string') return value.length > 0
@@ -64,7 +70,7 @@ export function isSubstantiveStreamFrame(data: Record<string, unknown> | '[DONE]
   if (data === '[DONE]') return true
   const type = typeof data.type === 'string' ? data.type : null
   if (type === null) return chatChunkIsSubstantive(data)
-  if (RESPONSES_TERMINAL_EVENTS.has(type) || MESSAGES_OUTPUT_EVENTS.has(type)) return true
+  if (isOutputOrTerminalEventType(type)) return true
   if (type.endsWith('.delta')) return nonEmpty(data.delta)
   // `response.output_item.done` / `*.done` close a streamed part (some gateways emit only these, never deltas).
   return type.startsWith('response.') && type.endsWith('.done')

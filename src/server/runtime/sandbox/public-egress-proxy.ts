@@ -36,6 +36,7 @@ import {
   stripBracketsAndZone,
 } from '../../boundary/egress/gateway-address.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
+import { CONNECTION_SPECIFIC, connectionNominated } from '../../core/http/hop-by-hop.ts'
 import { listenDisposable } from '../disposable-handles.ts'
 
 /** Web ports a sandboxed build may reach; protocol policy, not a resource ceiling. */
@@ -174,29 +175,12 @@ function parseAuthority(target: string): { host: string; port: number } | null {
   return host ? { host, port: Number(match[2]) } : null
 }
 
-const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
-  'connection',
-  'keep-alive',
-  'proxy-connection',
-  'proxy-authorization',
-  'proxy-authenticate',
-  'te',
-  'trailer',
-  'transfer-encoding',
-  'upgrade',
-])
-
-/** RFC 9110 §7.6.1: drop hop-by-hop headers and any header the `Connection` field nominates. */
+/** RFC 9110 §7.6.1: drop connection-specific headers and any header the `Connection` field nominates. */
 function endToEndHeaders(headers: IncomingHttpHeaders): OutgoingHttpHeaders {
-  const nominated = new Set(
-    String(headers.connection ?? '')
-      .split(',')
-      .map(token => token.trim().toLowerCase())
-      .filter(Boolean),
-  )
+  const nominated = connectionNominated(headers)
   const out: OutgoingHttpHeaders = {}
   for (const [name, value] of Object.entries(headers)) {
-    if (value === undefined || HOP_BY_HOP_HEADERS.has(name) || nominated.has(name)) continue
+    if (value === undefined || CONNECTION_SPECIFIC.has(name) || nominated.has(name)) continue
     out[name] = value
   }
   return out
