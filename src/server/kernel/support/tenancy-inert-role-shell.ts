@@ -105,8 +105,11 @@ export function inertEmptyRoleCreate(g: Ex, f: FactExchange, ctx: Ctx, used: Red
   // The prober side drops `g` alone (a third-tenant `g` is prober-like: its own body must not sight itself).
   const exs = [...ctx.proof, ...ctx.proberLike].filter(y => y !== g),
     side = SH.sideOf(exs, ctx.cv, [ctx.prober]),
-    sighted = proberIdSighting([ctx.proofSide, side], exs, ctx.cv)
-  if (needles.some(v => sighted(v) || (ctx.prober && boundedContains(v, ctx.prober)))) return false
+    sighted = proberIdSighting([ctx.proofSide, side], exs, ctx.cv),
+    // Identity non-overlap: a value naming the reader's persona OR tenant seats the reader (never an inert shell).
+    seatsReader = (v: string) =>
+      [ctx.prober, ctx.proberTenant].some(p => p.length > 0 && boundedContains(v, p))
+  if (needles.some(v => sighted(v) || seatsReader(v))) return false
   return !TPR.carriedElsewhere(g, needles, ctx) && !used(g, segs, r, ctx)
 }
 
