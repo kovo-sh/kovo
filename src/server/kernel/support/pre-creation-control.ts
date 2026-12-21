@@ -44,13 +44,37 @@ const idSegsFromRaw = (raw: string): string[] => {
   ]
 }
 export const idSegsOf = (e: HEntry): string[] => idSegsFromRaw(stepPq(e))
-const jsonHasLeaf = (v: unknown, id: string, d = 0): boolean => {
-  if (d > 5 || v == null) return false
-  if (typeof v !== 'object') return String(v).trim().toLowerCase() === id
-  if (Array.isArray(v)) return v.slice(0, 64).some(x => jsonHasLeaf(x, id, d + 1))
-  if (!isObj(v) || isErrorOrDeniedBatchObj(v)) return false
-  if (ownVal(v, 'found') === false || ownVal(v, 'exists') === false) return false
-  return ownEntries(v).some(([k, x]) => !JSON_ECHO_KEY_RE.test(k) && jsonHasLeaf(x, id, d + 1))
+/**
+ * Whether `root` carries `id` as a JSON leaf. Walks the WHOLE parsed value (iterative, visited-guarded): a bulk or deeply
+ * nested creation is as much a creation as a flat one, so no element / depth cutoff may hide it (c60-d2899156fe).
+ */
+const jsonHasLeaf = (root: unknown, id: string): boolean => {
+  const stack: unknown[] = [root]
+  const seen = new Set<object>()
+  while (stack.length > 0) {
+    const v = stack.pop()
+    if (v == null) continue
+    if (typeof v !== 'object') {
+      if (String(v).trim().toLowerCase() === id) return true
+      continue
+    }
+    if (seen.has(v)) continue
+    seen.add(v)
+    if (Array.isArray(v)) {
+      for (const x of v) stack.push(x)
+      continue
+    }
+    if (!isObj(v) || isErrorOrDeniedBatchObj(v)) continue
+    if (ownVal(v, 'found') === false || ownVal(v, 'exists') === false) continue
+    for (const [k, x] of ownEntries(v)) if (!JSON_ECHO_KEY_RE.test(k)) stack.push(x)
+  }
+  return false
+}
+/** A recorded JSON-shaped body that does not parse (wire-truncated): its content is unknown, never read as absence. */
+const unreadableJsonBody = (e: HEntry): boolean => {
+  if (e.step.json !== undefined || typeof e.step.body !== 'string') return false
+  const t = e.step.body.trimStart()
+  return (t.startsWith('{') || t.startsWith('[')) && parseJsonOrBody(undefined, t) === undefined
 }
 export const respRefsEntity = (e: HEntry, id: string, anyLoc = false): boolean => {
   const parsed = parseJsonOrBody(e.step.json, e.step.body)
@@ -69,7 +93,6 @@ export const respRefsEntity = (e: HEntry, id: string, anyLoc = false): boolean =
     parsed === undefined &&
     typeof e.step.body === 'string' &&
     e.step.body
-      .slice(0, 65536)
       .toLowerCase()
       .split(/[^a-z0-9_.:-]+/)
       .includes(id)
@@ -78,6 +101,19 @@ export const respRefsEntity = (e: HEntry, id: string, anyLoc = false): boolean =
 export const entityRefs = (e: HEntry, id: string, anyLoc = false): boolean =>
   normKey(e.entityId) === id || idSegsOf(e).includes(id) || respRefsEntity(e, id, anyLoc)
 export const entryRefsEntity = (e: HEntry, id: string): boolean => entityRefs(e, id)
+const lastSeg = (e: HEntry): string =>
+  splitPq(stepPq(e))[0].split('/').filter(Boolean).pop()?.trim().toLowerCase() ?? ''
+/**
+ * An OK write whose wire-truncated JSON body could be the creation of `id`: the structural (body-free) half of
+ * `creationExchangeIn`'s creation test holds, and only the unreadable body could decide the rest. Fails closed.
+ */
+const mayHideCreation = (e: HEntry, id: string): boolean =>
+  isOk(e.step.status) &&
+  !stepReadsState(e.step) &&
+  unreadableJsonBody(e) &&
+  (e.step.status === 201 ||
+    !idSegsOf(e).includes(id) ||
+    (e.step.method.toUpperCase() === 'PUT' && lastSeg(e) === id))
 /**
  * Which creation a reader needs. `clock_first`: the first creation in clock order, unless a non-creation reference
  * clock-precedes it. `veto_unshadowed` (QA-A1A78DA5D n5 straddle; callers that reject on a creation): the first creation
@@ -104,8 +140,6 @@ export function creationExchangeIn<T extends HydratableEntry>(
     .filter(e => !refOrigin || originsCompat((e as GuardChronoEntry).origin, refOrigin))
     .sort(compareChronoAsc)
   const before = hostBefore(pool)
-  const lastSeg = (e: T): string =>
-    splitPq(stepPq(e))[0].split('/').filter(Boolean).pop()?.trim().toLowerCase() ?? ''
   const hasCrFlag = (e: T): boolean => {
     const j = parseJsonOrBody(e.step.json, e.step.body)
     return (
@@ -172,6 +206,8 @@ export function isPreCreationNonexistenceControl<T extends HydratableEntry>(
       const cr = creationExchangeIn(id, others, refOrig, 'veto_unshadowed')
       return Boolean(cr && !before(cr, control))
     }) ||
+    // c60-d2899156fe: a truncated creation response cannot hide a pre-creation 404 (fail closed on unreadable wire).
+    ids.some(id => others.some(e => mayHideCreation(e, id) && !before(e, control))) ||
     (requireSighting &&
       !sightIds.some(id =>
         others.some(e => isOk(e.step.status) && respRefsEntity(e, id) && before(e, control)),
