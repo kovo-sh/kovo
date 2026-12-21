@@ -653,7 +653,7 @@ test('boot: the build gate blocks the faked vendor host, and a build failing onl
   assert.match(result.hint, /"Faked vendor hosts \(transparent mode\)" section/)
   assert.doesNotMatch(result.hint, /using the log tail/, 'not the generic lab-file hint')
   assert.deepEqual(result.blockedHosts, [
-    { host: 'api.stripe.com', phase: 'build', via: 'dns', count: 1 },
+    { host: 'api.stripe.com', count: 1, phases: ['build'], via: ['dns'] },
   ])
   const run = calls.find(c => c[0] === 'run' && c.includes('-d'))
   const config = JSON.parse(run[run.indexOf('-e') + 1].replace(/^KOVO_EGRESS_GATE=/, ''))

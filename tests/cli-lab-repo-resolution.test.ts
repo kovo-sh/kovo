@@ -21,6 +21,8 @@ const failed = {
   fixBy: 'compose_file',
   services: [{ name: 'web', healthy: false, logTail: ['Error: boom'] }],
   hint: 'web is not running.',
+  blockedHosts: [],
+  baseImageRegistries: [],
 }
 
 /** A harness whose setup picked `first` (with a lab) while the cwd is the harness repo. */

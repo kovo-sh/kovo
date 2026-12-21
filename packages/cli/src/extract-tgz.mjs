@@ -48,6 +48,15 @@ export async function extractTarGz(host, file, dest, { stripComponents = 0, only
   }
 }
 
+/**
+ * Extract `file` (an uncompressed tar, e.g. `docker save` output) into the existing directory `dest` with the built-in
+ * reader only (same refusals as above), so no host tool is needed.
+ * @param {string} file @param {string} dest @returns {Promise<void>}
+ */
+export async function extractPlainTar(file, dest) {
+  await extractBuiltin(file, dest, 0, [], false)
+}
+
 /** POSIX `command -v tar` over `env.PATH` (Windows: `Path` + PATHEXT), without spawning anything. */
 function tarOnPath(env) {
   const key = WIN ? Object.keys(env).find(k => k.toUpperCase() === 'PATH') : 'PATH'
@@ -68,15 +77,15 @@ function tarOnPath(env) {
   return false
 }
 
-/** @param {string} file @param {string} dest @param {number} strip @param {string[]} only */
-async function extractBuiltin(file, dest, strip, only) {
+/** @param {string} file @param {string} dest @param {number} strip @param {string[]} only @param {boolean} [gzip] */
+async function extractBuiltin(file, dest, strip, only, gzip = true) {
   const root = resolve(dest)
   const archive = basename(file)
   const refuse = (/** @type {string} */ name, /** @type {string} */ why) =>
     new Error(`refusing ${archive}: member ${JSON.stringify(name)} ${why}`)
   const wanted = only.map(path => memberParts(path, refuse).join('/'))
   const matched = new Set()
-  await pipeline(createReadStream(file), createGunzip(), async source => {
+  const parse = async source => {
     const reader = byteReader(source)
     /** @type {{ path?: string, linkpath?: string, size?: number }} */
     let next = {}
@@ -144,7 +153,8 @@ async function extractBuiltin(file, dest, strip, only) {
       await fsp.link(linkTarget, target)
     }
     await reader.drain()
-  })
+  }
+  await (gzip ? pipeline(createReadStream(file), createGunzip(), parse) : pipeline(createReadStream(file), parse))
   const missing = wanted.filter(w => !matched.has(w))
   if (missing.length > 0) throw new Error(`${archive} has no ${missing.join(', ')}`)
 }

@@ -364,12 +364,12 @@ test('boot: builds go through the sealed build network and its gate (registries 
   })
   const result = await boot(f, wrapped)
   assert.equal(result.kind, 'ready', JSON.stringify(result))
-  // One entry per host and entrance (`via`): how the request reached the gate.
+  // One entry per host, with every phase and entrance (`via`: how the request reached the gate); a ready boot lists
+  // them by name.
   assert.deepEqual(result.blockedHosts, [
-    { host: 'cdn.tracker.example', phase: 'build', via: 'proxy', count: 2 },
-    { host: 'a.example', phase: 'runtime', via: 'proxy', count: 1 },
-    { host: 'api.stripe.com', phase: 'runtime', via: 'dns', count: 1 },
-    { host: 'api.stripe.com', phase: 'runtime', via: 'tls', count: 6 },
+    { host: 'a.example', count: 1, phases: ['runtime'], via: ['proxy'] },
+    { host: 'api.stripe.com', count: 7, phases: ['runtime'], via: ['dns', 'tls'] },
+    { host: 'cdn.tracker.example', count: 2, phases: ['build'], via: ['proxy'] },
   ])
 
   const run = gateCalls.find(c => c[0] === 'run' && c.includes('-d'))
@@ -443,7 +443,7 @@ test('restore: the restarted lab reads its runtime gate log with the recorded up
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   assert.deepEqual(result.warnings, [], 'no egress_log_unread')
   assert.deepEqual(result.blockedHosts, [
-    { host: 'api.stripe.com', phase: 'runtime', via: 'proxy', count: 1 },
+    { host: 'api.stripe.com', count: 1, phases: ['runtime'], via: ['proxy'] },
   ])
   assert.ok(gateCalls.some(c => c.at(-1) === 'kovo-egress' && c.includes('-')))
 })
@@ -465,9 +465,15 @@ test('boot: a failed build still reports what the build gate blocked in the lab_
   assert.equal(result.stage, 'build')
   assert.equal(result.fixBy, 'compose_file', 'a host the lab itself calls is the lab file to fix')
   assert.deepEqual(result.blockedHosts, [
-    { host: 'cdn.tracker.example', phase: 'build', via: 'proxy', count: 1 },
+    { host: 'cdn.tracker.example', count: 1, phases: ['build'], via: ['proxy'] },
   ])
-  assert.deepEqual(jobs.labData(result).blockedHosts, result.blockedHosts)
+  const data = jobs.labData(result)
+  assert.deepEqual(data.blockedHosts, result.blockedHosts)
+  assert.match(
+    data.blockedSummary,
+    /^The boot failed at its build stage, and Kovo's egress gate had blocked cdn\.tracker\.example/,
+  )
+  assert.match(data.blockedSummary, /One of them may be why/)
 })
 
 test('boot: a build that fails because the gate blocked a registry host Kovo misses is fixBy kovo, never compose_file', async t => {
@@ -497,7 +503,7 @@ test('boot: a build that fails because the gate blocked a registry host Kovo mis
 
 test("diagnoseBuildBlocks: only build-phase hosts under a registry domain are Kovo's; a look-alike domain is not", () => {
   const report = hosts => ({
-    blockedHosts: hosts.map(([host, phase]) => ({ host, phase, via: 'proxy', count: 1 })),
+    attempts: hosts.map(([host, phase]) => ({ host, phase, via: 'proxy' })),
     warnings: [],
   })
   assert.deepEqual(
@@ -527,7 +533,7 @@ const STRIPE_FAKED = { host: 'api.stripe.com', vendor: 'stripe', label: 'Stripe'
 
 test('diagnoseBuildBlocks: a build blocked on a faked vendor host points to the guide on build-time vendor calls, naming the host', () => {
   const report = hosts => ({
-    blockedHosts: hosts.map(host => ({ host, phase: 'build', via: 'dns', count: 1 })),
+    attempts: hosts.map(host => ({ host, phase: 'build', via: 'dns' })),
     warnings: [],
   })
   const hit = egress.diagnoseBuildBlocks(report(['api.stripe.com']), 'web', [STRIPE_FAKED])
@@ -543,7 +549,7 @@ test('diagnoseBuildBlocks: a build blocked on a faked vendor host points to the 
 
 test('diagnoseBuildBlocks: the faked-vendor hint still shows when a framework telemetry host is blocked too, naming both', () => {
   const report = hosts => ({
-    blockedHosts: hosts.map(host => ({ host, phase: 'build', via: 'dns', count: 1 })),
+    attempts: hosts.map(host => ({ host, phase: 'build', via: 'dns' })),
     warnings: [],
   })
   // A normal framework build also calls its telemetry host: the vendor hint must not vanish because of it.
@@ -561,7 +567,7 @@ test('diagnoseBuildBlocks: the faked-vendor hint still shows when a framework te
   assert.deepEqual(
     egress.diagnoseBuildBlocks(
       {
-        blockedHosts: [{ host: 'api.stripe.com', phase: 'runtime', via: 'dns', count: 1 }],
+        attempts: [{ host: 'api.stripe.com', phase: 'runtime', via: 'dns' }],
         warnings: [],
       },
       'web',
@@ -588,6 +594,7 @@ test('startBuildGate: a faked vendor host is never allowed out during the build,
   const started = await egress.startBuildGate({ now: () => 0, sleep: async () => {} }, engine, {
     project: f.project,
     externalServices: [MAPS, stripe],
+    buildHosts: [],
     fakedHosts: ['api.stripe.com'],
     network: `${f.project}_kovo-build`,
     net: { gate: '10.9.9.254' },
@@ -821,8 +828,16 @@ test('boot: when buildx cannot set up the sealed builder, the boot fails with a 
   assert.equal(result.fixBy, 'kovo')
   assert.match(
     result.hint,
-    /could not set up its lab builder: ERROR: unknown flag: --buildkitd-config/,
+    /could not set up its lab builder \(`docker buildx create`\): ERROR: unknown flag: --buildkitd-config\./,
   )
+  assert.doesNotMatch(
+    result.hint,
+    /install/i,
+    'buildx is installed, so nobody is told to install it',
+  )
+  assert.deepEqual(result.services, [
+    { name: 'kovo-builder', healthy: false, logTail: ['ERROR: unknown flag: --buildkitd-config'] },
+  ])
   assert.match(result.hint, /never with open network access/)
   assert.doesNotMatch(
     result.hint,

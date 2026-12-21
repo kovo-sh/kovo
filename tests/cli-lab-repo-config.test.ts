@@ -388,6 +388,7 @@ test('.kovo/lab.json external services reach the ready result; a non-test mode o
   assert.deepEqual(config.readLabManifest(fixture(t).repo), {
     kind: 'manifest',
     externalServices: [],
+    buildHosts: [],
   })
 })
 

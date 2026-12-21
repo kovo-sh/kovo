@@ -134,6 +134,7 @@ test('every agent-facing command says each fact once (the harness checks every -
     hint,
     services: [{ name: 'web', healthy: false, logTail: longLines }],
     blockedHosts: [],
+    baseImageRegistries: [],
   }
   mkdirSync(join(h.repo, '.kovo'), { recursive: true })
   writeFileSync(

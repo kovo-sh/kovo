@@ -286,6 +286,7 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     externalServices: [],
     warnings: [],
     blockedHosts: [],
+    baseImageRegistries: [],
     vendors: [report],
   }
   const booted = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], {
