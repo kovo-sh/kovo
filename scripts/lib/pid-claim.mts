@@ -78,10 +78,18 @@ export function acquirePidLock(
 ): boolean {
   mkdirSync(paths.stateDir, { recursive: true })
   const live = (h: Holder) => holderLive(h, isAlive)
+  const staleSelf = (h: Holder) => h.pid === pid && !sameOwner(pid, h.owner)
   for (let attempt = 0; attempt < 2; attempt++) {
     if (createLockFile(paths.pidFile, claimText(pid))) return true
     const holder = parseHolder(readLockFile(paths.pidFile)?.text ?? null)
-    if (holder.pid === pid) return true
+    if (holder.pid === pid) {
+      // Our pid, but a foreign recorded owner (a reboot / pid wrap left the dead holder's identity): every other
+      // claimant would judge this claim dead and reclaim it, so restamp it with our identity under the guard first.
+      if (sameOwner(pid, holder.owner)) return true
+      if (replaceLockIf(paths.pidFile, cur => staleSelf(parseHolder(cur.text)), claimText(pid)))
+        return true
+      continue
+    }
     if (live(holder)) return false
     // Dead (gone or reused) or unparsable holder: reclaim it only if it is still a dead foreign claim under the guard.
     removeLockIf(paths.pidFile, cur => {

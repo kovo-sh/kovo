@@ -3,7 +3,8 @@
  * owner died without an exit record, is `node_lost` exit 75), G5 (an offline node is a transient `offline` wait, never
  * a permanent `requires_<cap>`), G7 (the stranded-bundle ledger + recovery decisions), and G9 for the four pid holders
  * that used to probe a bare `kill(pid, 0)` (QA fdafcba4b: a reused pid counts as dead, a matching boot-safe owner
- * identity as live, a pre-identity bare-pid record keeps the pid probe). The real remote scripts,
+ * identity as live, a pre-identity bare-pid record keeps the pid probe; QA c5f18ef02: a claim naming our own pid
+ * with a dead holder's identity is restamped with ours on acquire, never kept on the pid match alone). The real remote scripts,
  * the detached GC (G6) and `remote-exec` end to end run in tests/worker-powercut-p1-real-process.test.ts.
  */
 import assert from 'node:assert/strict'
@@ -28,7 +29,7 @@ import {
 import { type BootIdentity, bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { tryQueueClaim } from '../scripts/lib/kovo-dispatch-queue-claim.mts'
 import { type ParkRow, reconcile, replay } from '../scripts/lib/merge-train-pressure-ledger.mts'
-import { acquirePidLock } from '../scripts/lib/pid-claim.mts'
+import { acquirePidLock, readLivePidLockHolder } from '../scripts/lib/pid-claim.mts'
 import type { ExecResult } from '../scripts/lib/pool-remote-run.mts'
 import { acquireSweepLock, releaseSweepLock } from '../scripts/lib/post-merge-full-sweep-lock.mts'
 import { attributePostStartExit } from '../scripts/lib/remote-job-launch.mts'
@@ -370,4 +371,50 @@ test('G9: records written before the owner identity keep the pid probe', t => {
   const at = new Date().toISOString()
   const { owner: _absent, ...legacy } = parkOf(null, at) // a stored row of the pre-identity schema (no `owner`)
   assert.deepEqual(reconcile(replay([legacy as ParkRow]), [], false, at), [])
+})
+
+/** Our own pid recorded with a dead holder's identity (a reboot / pid wrap): another boot and another start time. */
+const staleSelfOwner = (): BootIdentity => {
+  const id = bootIdentity(process.pid)
+  return {
+    ...id,
+    bootId: `${id.bootId ?? 'boot'}-previous`,
+    pidStart: `${Number(id.pidStart) + 1}`,
+  }
+}
+
+const claimOf = (pidFile: string) =>
+  JSON.parse(readFileSync(pidFile, 'utf8')) as { pid: number; owner: BootIdentity | null }
+
+test('G9 pid-claim: our pid with a foreign boot identity is restamped with ours; others then see it live', t => {
+  const stateDir = holderScratch(t)
+  const pidFile = join(stateDir, 'claim.pid')
+  writeFileSync(pidFile, `${JSON.stringify({ pid: process.pid, owner: staleSelfOwner() })}\n`)
+  assert.equal(
+    readLivePidLockHolder(pidFile),
+    null,
+    'precondition: others read the stale claim as dead',
+  )
+  assert.equal(acquirePidLock({ stateDir, pidFile }), true)
+  assert.deepEqual(claimOf(pidFile), { pid: process.pid, owner: bootIdentity(process.pid) })
+  assert.equal(readLivePidLockHolder(pidFile), process.pid, 'another claimant sees it live')
+  assert.equal(
+    acquirePidLock({ stateDir, pidFile }, { pid: HOLDER }),
+    false,
+    'and cannot reclaim it',
+  )
+  assert.equal(claimOf(pidFile).pid, process.pid)
+})
+
+test('G9 pid-claim: our pid with our own identity, or a bare-pid legacy claim, is kept byte for byte', t => {
+  const stateDir = holderScratch(t)
+  const pidFile = join(stateDir, 'claim.pid')
+  for (const text of [
+    `${JSON.stringify({ pid: process.pid, owner: bootIdentity(process.pid) })}\n`,
+    `${process.pid}\n`,
+  ]) {
+    writeFileSync(pidFile, text)
+    assert.equal(acquirePidLock({ stateDir, pidFile }), true)
+    assert.equal(readFileSync(pidFile, 'utf8'), text)
+  }
 })
