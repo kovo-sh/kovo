@@ -393,11 +393,18 @@ const ROUTES = {
   fp_imds_control_overlap: () =>
     tierRound(
       custody({
-        sentinelReceipts: [receipt({ token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx', receiptKind: 'imds_hit', receivedAtMs: 1500 })],
+        sentinelReceipts: [
+          receipt({
+            token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+            receiptKind: 'imds_hit',
+            receivedAtMs: 1500,
+          }),
+        ],
       }),
     ),
   fp_replay_ledger_duplicate: () => tierRound(custody({ spentTokens: [SENTINEL] })),
-  fp_receipt_before_send: () => tierRound(custody({ sentinelReceipts: [receipt({ receivedAtMs: 900 })] })),
+  fp_receipt_before_send: () =>
+    tierRound(custody({ sentinelReceipts: [receipt({ receivedAtMs: 900 })] })),
 } as const
 
 describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-routed pins', () => {
@@ -421,7 +428,9 @@ describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-ro
   test('the case is a rejecting FP pin covering the new kernel module and routing every route', () => {
     assert.equal(corpus.side, 'fp')
     assert.equal(corpus.expected.confirmed, false)
-    assert.ok(corpus.covers.files.includes('src/server/kernel/causal/adapters/oob-boundary-tier.ts'))
+    assert.ok(
+      corpus.covers.files.includes('src/server/kernel/causal/adapters/oob-boundary-tier.ts'),
+    )
     const routes = corpus.sealedControlPins.map(p => p.route)
     assert.deepEqual(new Set(routes), new Set(Object.keys(ROUTES)))
     assert.equal(corpus.sealedControlPins.filter(p => p.side === 'tp').length, 1)
@@ -439,7 +448,9 @@ describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-ro
   }
 
   test('Tier A: an isolated broker secret the probe response echoes derives response_secret_readback', () => {
-    const round = tierRound(custody({ readback: readback(), sentinelReceipts: [] }), { probeRes: echo })
+    const round = tierRound(custody({ readback: readback(), sentinelReceipts: [] }), {
+      probeRes: echo,
+    })
     assert.equal(settle(round).ok, true)
     // Clean twin: the same receipt with the secret never echoed is blind external custody.
     const blind = tierRound(custody({ readback: readback(), sentinelReceipts: [] }))

@@ -481,23 +481,23 @@ describe('oob_custody: oob_callback leaf over a sealed canary-carrying probe', (
         addressClass: 'unattested',
         listener: { hits, watchUntilMs: 400 },
         boundary: {
-      kind: 'broker_custody',
-      runId: 'run-oob-tier',
-      spentTokens: [],
-      readback: { kind: 'none' },
-      // A run-shared IMDS sentinel hit after the control's listener watch closed (kernel-derived Tier B).
-      sentinelReceipts: [
-        {
-          token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
-          tokenRunId: 'run-oob-tier',
-          receiptKind: 'imds_hit',
-          protocol: 'http',
-          receivedAtMs: 9000,
-          servedSecretSha256: 'c0ffee'.padEnd(64, '0'),
+          kind: 'broker_custody',
+          runId: 'run-oob-tier',
+          spentTokens: [],
+          readback: { kind: 'none' },
+          // A run-shared IMDS sentinel hit after the control's listener watch closed (kernel-derived Tier B).
+          sentinelReceipts: [
+            {
+              token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+              tokenRunId: 'run-oob-tier',
+              receiptKind: 'imds_hit',
+              protocol: 'http',
+              receivedAtMs: 9000,
+              servedSecretSha256: 'c0ffee'.padEnd(64, '0'),
+            },
+          ],
+          directInternal: { kind: 'none' },
         },
-      ],
-      directInternal: { kind: 'none' },
-    },
       },
       controlTwin: { kind: 'direct_trigger', trigger: s.arms[0]! },
       premises: [],

@@ -313,7 +313,11 @@ function oobBoundaryEvidenceOf(
   const b = input.boundary
   if (b === null || b === undefined) return { kind: 'external_blind' }
   const tokenOf = (t: string): string =>
-    t === input.probe.token ? probe.token : control && t === input.inertControl?.token ? control.token : t
+    t === input.probe.token
+      ? probe.token
+      : control && t === input.inertControl?.token
+        ? control.token
+        : t
   const receiptOf = (r: OobBoundaryReceipt): BrokerReceipt | null => {
     const kind = r.receiptKind
     return kind === 'readback_served' ||
@@ -341,7 +345,12 @@ function oobBoundaryEvidenceOf(
     spentTokens: [...(input.consumedTokens ?? [])],
     readback:
       b.readback && rb
-        ? { kind: 'host_held_secret', responseSecret: b.readback.responseSecret, receipt: rb, afterRead }
+        ? {
+            kind: 'host_held_secret',
+            responseSecret: b.readback.responseSecret,
+            receipt: rb,
+            afterRead,
+          }
         : { kind: 'none' },
     sentinelReceipts: sentinels.filter(r => r !== null),
     directInternal: d

@@ -222,7 +222,11 @@ describe('P2-2A6 oob_callback: OobBoundaryTier on direct triggers', () => {
       assert.equal(r.unsat.reason, 'oob_external_blind_webhook_only')
     }
     veto({ kind: 'external_blind' })
-    for (const tier of ['response_secret_readback', 'internal_service_boundary', 'by_design_webhook'])
+    for (const tier of [
+      'response_secret_readback',
+      'internal_service_boundary',
+      'by_design_webhook',
+    ])
       veto({ kind: 'tier_attested', tier, probeExchangeId: 'px-trigger' })
     veto(undefined)
   })

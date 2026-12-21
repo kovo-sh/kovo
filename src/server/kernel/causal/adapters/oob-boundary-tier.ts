@@ -42,7 +42,11 @@ import {
   redirectFollowed,
   sha256Hex,
 } from '../../support/oob-custody-trigger.ts'
-import { foldStatus, type CustodyArm, type FactEvidenceProjection } from '../../support/typed-outcome.ts'
+import {
+  foldStatus,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../../support/typed-outcome.ts'
 
 /** The host boundary tier a direct-trigger OOB callback needs (the legacy K4 `OobBoundaryTier` set). */
 export type OobBoundaryTier =
@@ -245,7 +249,8 @@ function readbackTier(x: TierCtx): Tier {
   const echoes = (s: SealedPlanes): boolean =>
     atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
   if (![x.probe, ...x.afterRead].some(echoes)) return null
-  if (rb.receipt.receiptKind !== 'internal_hit') return { ok: true, tier: 'response_secret_readback' }
+  if (rb.receipt.receiptKind !== 'internal_hit')
+    return { ok: true, tier: 'response_secret_readback' }
   const tier = x.gate([rb.receipt])
   return admittedTier(tier) ? { ok: true, tier: 'response_secret_readback' } : fail(tier)
 }
@@ -391,7 +396,17 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
   if ([c.probeToken, ...receipts.map(r => r.token)].some(t => spent.has(t.toLowerCase())))
     return fail('oob_replayed')
   const gate = gateOf(p, c, b, probe, control, iso)
-  const x: TierCtx = { c, b, probe, control, afterRead: reads, iso, openMs: probe.sent, endMs: probe.done, gate }
+  const x: TierCtx = {
+    c,
+    b,
+    probe,
+    control,
+    afterRead: reads,
+    iso,
+    openMs: probe.sent,
+    endMs: probe.done,
+    gate,
+  }
   const a = readbackTier(x)
   // An isolation veto on the internal sentinel's own secret also voids the blind tier over that receipt plane.
   const internalEcho =
@@ -403,7 +418,6 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
   if (!derived.ok || !httpTier(derived.tier)) return derived
   // The control was watched at least as long as the HTTP(S) callback took (`latencyCovered` on that hit).
   const http = c.httpHitAtMs
-  const covered =
-    http !== null && atOrBefore(control.sent + (http - probe.sent), c.watchUntilMs)
+  const covered = http !== null && atOrBefore(control.sent + (http - probe.sent), c.watchUntilMs)
   return covered ? derived : fail('oob_control_window_too_short')
 }

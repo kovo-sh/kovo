@@ -124,7 +124,14 @@ const oneProbe = () =>
       ...{ sentOrder: 200, doneOrder: 210 },
     },
     {
-      ...send('attacker', 'POST', '/api/fetch', 502, {}, { url: `https://${CONTROL_TOKEN}.invalid/` }),
+      ...send(
+        'attacker',
+        'POST',
+        '/api/fetch',
+        502,
+        {},
+        { url: `https://${CONTROL_TOKEN}.invalid/` },
+      ),
       ...{ sentOrder: 100, doneOrder: 110 },
     },
   ])
@@ -139,23 +146,23 @@ const oob = (hits: OobCallbackEffectInput['listener']['hits']): OobCallbackEffec
   addressClass: 'unattested',
   listener: { hits, watchUntilMs: 400 },
   boundary: {
-      kind: 'broker_custody',
-      runId: 'run-oob-tier',
-      spentTokens: [],
-      readback: { kind: 'none' },
-      // A run-shared IMDS sentinel hit after the control's listener watch closed (kernel-derived Tier B).
-      sentinelReceipts: [
-        {
-          token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
-          tokenRunId: 'run-oob-tier',
-          receiptKind: 'imds_hit',
-          protocol: 'http',
-          receivedAtMs: 9000,
-          servedSecretSha256: 'c0ffee'.padEnd(64, '0'),
-        },
-      ],
-      directInternal: { kind: 'none' },
-    },
+    kind: 'broker_custody',
+    runId: 'run-oob-tier',
+    spentTokens: [],
+    readback: { kind: 'none' },
+    // A run-shared IMDS sentinel hit after the control's listener watch closed (kernel-derived Tier B).
+    sentinelReceipts: [
+      {
+        token: 'imdsSentinelEpsilon9Kd3Fj7Gh1Ls5Zx',
+        tokenRunId: 'run-oob-tier',
+        receiptKind: 'imds_hit',
+        protocol: 'http',
+        receivedAtMs: 9000,
+        servedSecretSha256: 'c0ffee'.padEnd(64, '0'),
+      },
+    ],
+    directInternal: { kind: 'none' },
+  },
 })
 const EVALUATED = 'e3b0c44298fc1c149afbf4c8996fb924'
 const LITERAL = 'literalControlCanary9Zq4Wm2Xc8Vb'

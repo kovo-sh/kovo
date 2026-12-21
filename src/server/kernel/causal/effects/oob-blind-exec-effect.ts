@@ -607,7 +607,10 @@ function tierRejectCode(code: OobTierReject): EffectCode {
  * derives from the sealed projection and the leaf's broker receipts (never a caller-supplied tier); a `stored_trigger`
  * crosses principals through another principal's trigger instead. `null`: no veto.
  */
-function oobBoundaryStage(p: FactEvidenceProjection, i: OobCallbackEffectInput): EffectReject | null {
+function oobBoundaryStage(
+  p: FactEvidenceProjection,
+  i: OobCallbackEffectInput,
+): EffectReject | null {
   if (i.arms.kind !== 'direct_trigger' || i.control.kind !== 'observed') return null
   const token = mintedValue(i.canary)
   const controlToken = mintedValue(i.control.canary)
