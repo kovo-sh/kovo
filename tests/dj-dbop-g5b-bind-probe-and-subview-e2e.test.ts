@@ -112,6 +112,10 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const persona = IDS.find(id => PERSONAS[id].token === String(req.headers['x-custom-session']))
     const url = new URL(req.url ?? '/', 'http://loopback')
+    // A wall-clock-free wire: node:http's automatic `Date` header (`... 11:12:23 GMT`) carries small-int tokens the
+    // kernel's `actorReadsRow` key scan reads as the actor reaching the row (round 2's fresh note is pk 11), so the
+    // verdict would hinge on the hour/minute/second the probe ran.
+    res.sendDate = false
     const send = (status: number, val?: unknown, headers: Record<string, string> = {}) => {
       res.writeHead(status, {
         ...(val === undefined ? {} : { 'content-type': 'application/json' }),
