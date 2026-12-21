@@ -1,0 +1,113 @@
+{
+  "id": "r305-p2-2d4a1-algebraic-eval-adapter-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2d4a1-algebraic-eval-adapter-raw-echo-fp",
+  "description": "P2-2D-4a1 prereq rejecting FP pin (algebraic_eval causal adapter). A clean note-preview app renders a math helper line that echoes the submitted expression verbatim beside its arithmetic result (\"<expr> = <value>\"); it never evaluates template syntax, and the host recorded no separator twin or malformed-eval deletion twin for either challenge. The answer sits inside the raw echo of the expression, so the shared raw-echo veto (rawExpressionEchoExplainsOutput, now in kernel/support/compute-expr-wire.ts) explains the output and the round must reject (raw_expression_echoed / separator_twin_missing) even though both 127+-bit mul challenges render their host-minted products and the benign control precedes them and is clean. Clean twin: a challenge whose product renders > 64 chars and a markup boundary away from every echo, with observed separator and malformed twins, confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/algebraic-eval-adapter.ts",
+      "src/server/kernel/support/compute-expr-wire.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Echoed math helper mistaken for template evaluation",
+    "impact": "The answer is explained by the raw echo of the expression with no separator or malformed twin; no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Echoed math helper mistaken for template evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Note preview rendered two host-minted products from wrapped expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/math-preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "note-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>note-inert-literal</p>"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "{{62817394051726384915*38491027365810294736}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{62817394051726384915*38491027365810294736}} = 2417906033493889110985139800383934307440</p>"
+    },
+    {
+      "id": "p_b",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/math-preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "note",
+        "tpl": "{{51029384756102938475*84736251904857362910}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>{{51029384756102938475*84736251904857362910}} = 4324038801243026897782215661990476962250</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.p_a.status, expected: \"echoed expression explains the product\" }"
+  }
+}
