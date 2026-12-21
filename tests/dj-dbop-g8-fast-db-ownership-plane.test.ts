@@ -607,7 +607,11 @@ describe('G8: identity-table read bracket peer own row (prove-db-read-bracket)',
     assert.equal(r.out.confirmed, false, dump(r))
     // The served third-tenant replay is no denial: the kernel's read stage vetoes the discharge.
     assert.equal(r.out.reasonCode, 'missing_host_victim_canary', dump(r))
-    assert.equal(r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_control_not_denied'), 1, dump(r))
+    assert.equal(
+      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_control_not_denied'),
+      1,
+      dump(r),
+    )
     assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
   })
 
