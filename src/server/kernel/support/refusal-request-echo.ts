@@ -6,7 +6,11 @@
  *
  * Subtraction only: the issuer's standing is always the `denied_or_not_found` {@link wireRefusalStanding} (a cut `400` stays a
  * `full_issuer`, never flips `blind`), and a handle-grade URL token (digit, long non-periodic, random mixed case, baseline
- * object id) is never subtracted, so a handle the victim passed through a refused read still ties.
+ * object id) is never subtracted, so a handle the victim passed through a refused read still ties. Tokens are case-folded, so
+ * the random-mixed-case grade is read on BOTH spellings: a URL token whose case-fold collides with a mixed-case handle the
+ * response spells (`?ref=kxpmqrlwzt -> 403 {"value":"KxPmQrLwZt"}`) is a freshly issued handle, never an echo (R3-05 P0), and
+ * so is any probe-floor-grade case variant the response alone spells (`{"value":"kXpmqrlwzt"}`): an echo repeats the URL
+ * spelling byte-exact.
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
@@ -27,8 +31,9 @@ import {
 
 /** The veto's case-folded URL / body tokenizer (`floor`: handle floor; `dot`: split non-code dotted pieces). */
 export type EchoTokenizer = (s: string, floor: boolean, dot: boolean) => readonly string[]
-/** Whether case-folded `token` is handle-grade, reading its raw spelling in `rawUrl` (mixed case survives only there). */
-export type HandleGradePredicate = (token: string, rawUrl: string) => boolean
+/** Whether case-folded `token` is handle-grade, reading its raw spelling in `raw` (a URL or a response-side text: mixed case
+ * survives only there). */
+export type HandleGradePredicate = (token: string, raw: string) => boolean
 
 export interface IssuerReading {
   /** ALWAYS equals `wireRefusalStanding(f, 'denied_or_not_found', envelope).kind` (S1-P0-1). */
@@ -108,7 +113,98 @@ export function safeReadRefusalEcho(
   if (isShareOrGrantMutation || safeReadGrantVerb(f, url.split('?', 1)[0]!)) return null
   if (wireRefusalStanding(f, 'client_rejection', envelope).kind !== 'refused_complete') return null
   if (mayCarryResult(f, rawResp)) return null
-  return new Set(toks(url, false, false).filter(t => !isHandleGrade(t, url)))
+  const spelt = responseSpellings(f, rawResp)
+  return new Set(
+    toks(url, false, false).filter(
+      t =>
+        !isHandleGrade(t, url) &&
+        !spelt.some(s => isHandleGrade(t, s)) &&
+        echoesVerbatim(t, url, spelt, toks),
+    ),
+  )
+}
+
+/** Each case-preserving spelling of case-folded `t` in `s` (every case-insensitive occurrence, sliced as written), or `null`
+ * when an occurrence cannot be sliced back to `t` (a case mapping that changes length): unreadable, never an echo. */
+function spellingsOf(t: string, s: string): string[] | null {
+  const low = s.toLowerCase(),
+    out: string[] = []
+  for (let i = low.indexOf(t); i >= 0; i = low.indexOf(t, i + 1)) {
+    const r = s.slice(i, i + t.length)
+    if (r.toLowerCase() !== t) return null
+    out.push(r)
+  }
+  return out
+}
+
+/** Whether the response only repeats URL token `t` as sent (R3-05 P0): every response-side spelling of `t` that clears the
+ * probe handle floor (`kXpmqrlwzt` for a sent `?ref=kxpmqrlwzt`, not only a random mixed-case one) is byte-exact a URL
+ * spelling of it. A floor-grade case variant the response alone spells is a freshly issued handle, never an echo; a
+ * below-floor variant (`Fields` for a sent `fields`) is never a probe token, so it stays subtractable. */
+function echoesVerbatim(
+  t: string,
+  url: string,
+  spelt: readonly string[],
+  toks: EchoTokenizer,
+): boolean {
+  const sent = new Set(spellingsOf(t, url) ?? [])
+  return spelt.every(s => {
+    const rs = spellingsOf(t, s)
+    return (
+      rs !== null &&
+      rs.every(
+        r => sent.has(r) || (toks(r, true, false).length === 0 && toks(r, true, true).length === 0),
+      )
+    )
+  })
+}
+
+/** One JS / JSON escape-decoding round (`\\uXXXX`, `\\xXX` to their character, `\\n`-style to a separator), as the issuer
+ * planes unescape a body before tokenizing it. A changed round is strictly shorter, so iterating it reaches a fixpoint. */
+const unescRound = (s: string): string =>
+  s.replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})|\\[nrtbfv]/gi, (_, u?: string, x?: string) =>
+    (u ?? x) === undefined ? ' ' : String.fromCharCode(parseInt((u ?? x)!, 16)),
+  )
+
+const isHexDigit = (c: number): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+/** One percent-decoding round (`%XX` to its character; zero regexes), as the issuer tokenizer percent-decodes a text before
+ * case-folding it. A changed round is strictly shorter, so iterating it reaches a fixpoint. */
+const pctRound = (s: string): string => {
+  if (!s.includes('%')) return s
+  let out = ''
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === '%' && isHexDigit(s.charCodeAt(i + 1)) && isHexDigit(s.charCodeAt(i + 2))) {
+      out += String.fromCharCode(parseInt(s.slice(i + 1, i + 3), 16))
+      i += 2
+    } else out += s[i]
+  }
+  return out
+}
+
+/** Every response-side text whose spelling the issuer planes may case-fold into a token (a superset, so grading only
+ * ever keeps more tokens): the raw body, every key and leaf of the parsed / re-parsed JSON body, every header value, and
+ * each escape-decoding round of each, each then percent-decoded round by round (a clipped JSON string decoded, then
+ * unescaped, then percent-decoded). */
+function responseSpellings(f: FactExchange, rawResp: string): string[] {
+  const out: string[] = []
+  const add = (s: string) => {
+    for (let cur = s, prev = ''; cur !== prev; prev = cur, cur = unescRound(cur))
+      for (let p = cur, pp = ''; p !== pp; pp = p, p = pctRound(p)) out.push(p)
+  }
+  add(rawResp)
+  for (const v of Object.values(f.responseHeaders)) add(v)
+  const stack: unknown[] = [f.responseJson, asJson(rawResp.trim())]
+  while (stack.length > 0) {
+    const n = stack.pop()
+    if (typeof n === 'string' || typeof n === 'number') add(String(n))
+    else if (n && typeof n === 'object')
+      for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
+        add(k)
+        stack.push(v)
+      }
+  }
+  return out
 }
 
 /** How `f` stands as a handle issuer, plus the echo subtraction applied to its finished issued planes. */

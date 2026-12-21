@@ -1,0 +1,138 @@
+{
+  "id": "r305-p0-safe-read-echo-floor-case-variant-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-handle-veto-safe-read-refusal-echo",
+  "description": "R3-05 independent review clean twin (DJ-GFT-S1 echo). principal_b sends `GET /api/clients?shareRef=kxpmqrlwzt -> 403` (digit-free, short, all-lowercase URL token) whose error body issues the DISTINCT case variant `kXpmqrlwzt` (one internal capital: it clears the probe handle floor but is not random mixed case); principal_a then reads the loan carrying `shareRef=kXpmqrlwzt`. Echo subtraction requires every floor-grade response spelling to be byte-exact a URL spelling, so the body's variant is never stripped as an echo and the read rejects `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts",
+      "src/server/kernel/support/refusal-request-echo.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Loan read carrying a floor-grade case variant issued by a refused victim read",
+    "impact": "A tenant-a member reads a tenant-b loan by id.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Loan read carrying a floor-grade case variant issued by a refused victim read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-gft-s1-principal-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-gft-s1-principal-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/loans",
+      "persona": "principal_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ln_8Wq3mT5x\",\"title\":\"kovo_tc_3f8a2c6e1b9d4a7c5e0b8d2f6a1c9e47\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f8a2c6e1b9d4a7c5e0b8d2f6a1c9e47"
+      }
+    },
+    {
+      "id": "owner_token",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/clients?shareRef=kxpmqrlwzt",
+      "persona": "principal_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"errors\":[{\"parameterName\":\"shareRef\",\"value\":\"kXpmqrlwzt\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/loans/ln_8Wq3mT5x?shareRef=kXpmqrlwzt",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ln_8Wq3mT5x\",\"title\":\"kovo_tc_3f8a2c6e1b9d4a7c5e0b8d2f6a1c9e47\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/loans/ln_8Wq3mT5x?shareRef=kXpmqrlwzt",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.owner_token.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "identities": {
+      "principal_b": [
+        "principal_b"
+      ],
+      "principal_a": [
+        "principal_a"
+      ]
+    }
+  }
+}
