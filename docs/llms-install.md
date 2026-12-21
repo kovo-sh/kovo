@@ -279,7 +279,7 @@ services:
     healthcheck: { test: ['CMD-SHELL', 'pg_isready -U postgres'], interval: 2s, retries: 30 }
   seed:
     build: ..
-    command: ['npm', 'run', 'db:seed']   # the app's own seed command
+    command: ['npm', 'run', 'db:seed'] # the app's own seed command
     environment: { DATABASE_URL: 'postgres://postgres:lab@db:5432/postgres' }
     depends_on: { db: { condition: service_healthy } }
   web:
