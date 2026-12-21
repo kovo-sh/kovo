@@ -94,7 +94,8 @@ describe('BH27 phantom-persona identity laundering', () => {
 describe('BH27 redirect-hop exchange conflation', () => {
   it('prove exchanges are single-hop: a 3xx is recorded with its own request, never the followed hop', async () => {
     const app = await startLoopback((req, res) => {
-      if (req.url === '/api/admin/x') res.writeHead(302, { location: '/dashboard' }).end()
+      if (req.url === '/api/admin/x' || req.url === '/api/items/x')
+        res.writeHead(302, { location: '/dashboard' }).end()
       else res.writeHead(200, { 'content-type': 'application/json' }).end('{"page":"dashboard"}')
     })
     const rt = await createSeamScanRuntime({ target: app.origin })
@@ -112,8 +113,9 @@ describe('BH27 redirect-hop exchange conflation', () => {
       !app.hits.includes('GET /dashboard'),
       'the prove host must not follow the redirect behind the recorded exchange',
     )
-    // The hosted broker port keeps following redirects (each hop recorded separately in the fact log).
-    const followed = await rt.broker.send('anonymous', { method: 'POST', url: '/api/admin/x' })
+    // The hosted broker port keeps following redirects (each hop recorded separately in the fact log). It is a
+    // `shared_explore` hop, so it targets a non-high-risk route the local-lab recon guard admits.
+    const followed = await rt.broker.send('anonymous', { method: 'POST', url: '/api/items/x' })
     assert.equal(followed.status, 200)
     assert.ok(app.hits.includes('GET /dashboard'))
   })
