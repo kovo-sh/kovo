@@ -21,7 +21,6 @@ import { describe, it } from 'node:test'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
-import { evaluateOobCustody } from '../src/server/kernel/oracles/oob-custody.ts'
 import type { ImpactStep } from '../src/server/oracle-invariants.ts'
 import { attestRoundOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { proofReceiptSchema } from '../src/server/proof-receipt.ts'
@@ -54,6 +53,7 @@ import {
   type HostOobCollectorCustody,
   type HostOobPeerAttestation,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -586,7 +586,7 @@ function attestArmsRound(
   return attestRoundOobCustody({
     ...{ port, runId: RUN, oracle: 'oob_custody', mode: undefined, mints: round.mints },
     evidence: { kind: 'recorded', factLog: round.log, recordedIds: new Set(recordedRefs) },
-    ...{ recordedRefs, readbackRefs: [], drain, onKernelEvaluated: () => {} },
+    ...{ recordedRefs, readbackRefs: [], drain },
     // The round's monotonic host order: one send / done tick pair per recorded exchange.
     hostOrder: id => {
       const i = recordedRefs.indexOf(id)
@@ -777,14 +777,20 @@ describe('peerAttestation wiring into oob_custody arms', () => {
       }
   })
 
-  it('kernel: only an admitted probe callback passes the hit stage (refused peers stop at oob_hmac_unverified)', () => {
+  it('kernel: only an admitted probe callback passes the hit stage (refused peers stop at oob_self_hit)', () => {
     for (const [scopeName, scope, col] of SCOPES)
       for (const row of VERDICTS) {
-        const v = evaluateOobCustody(arms(row[1], scope, false))
+        const input = arms(row[1], scope, false)
+        const ctrl = input.inertControl
+        assert.ok(ctrl)
+        // The causal listener watch is the probe token's broker watch (the producer's one watch close).
+        const watched = { ...ctrl, observedUntilMs: input.probe.observedUntilMs }
+        const v = causalOobVerdict({ ...input, inertControl: watched })
         assert.equal(v.confirmed, false, `${scopeName}: ${row[0]}`)
-        // A blind external callback alone is not a boundary: an admitted hit reaches that later stage.
-        const want = row[col] ? 'oob_external_blind_webhook_only' : 'oob_hmac_unverified'
-        assert.equal(v.reasonCode, want, `${scopeName}: ${row[0]}: ${v.reason}`)
+        // A blind external callback alone is not a boundary: an admitted hit reaches that later stage; a refused
+        // peer is never an external connection hit (`oob_self_hit`).
+        const want = row[col] ? 'oob_external_blind_webhook_only' : 'oob_self_hit'
+        assert.equal(v.reasonCode, want, `${scopeName}: ${row[0]}`)
       }
   })
 })

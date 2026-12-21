@@ -1,21 +1,25 @@
 /**
- * ORACLE-SHAPE-D1-OOB-3XX-SENTINEL: `oob-custody` Tier B `internal_redirect_boundary`. The broker answers the probe's
+ * ORACLE-SHAPE-D1-OOB-3XX-SENTINEL: `oob_custody` Tier B `internal_redirect_boundary`. The broker answers the probe's
  * own HTTP callback with an attested 3xx (`redirect_served`, digest = sha256 of the sentinel token) to a per-probe
  * private internal sentinel; a target that FOLLOWS it into the sentinel confirms even in a private-network lab (no
  * address-class disjointness), while an unfollowed / refused redirect stays the blind-webhook veto. Rejecting FP
- * pin: `tests/parity/corpus/r305-oracle-shape-d1-oob-unfollowed-3xx-fp.json`.
+ * pin: `tests/parity/corpus/r305-oracle-shape-d1-oob-unfollowed-3xx-fp.json`. Every pin settles on the causal
+ * `oob_custody` kernel (the retired K4 oracle is gone): the recorded twins send their control after the probe, so
+ * the TP twins settle as their causal-contract delta (`control_twin_unordered`) and every FP stays rejected.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { oobReceiptBoundaryCode } from '../src/server/kernel/causal/adapters/oob-boundary-tier.ts'
 import {
-  evaluateOobCustody,
-  oobReceiptBoundaryCode,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  oobBoundaryPinCode,
+  type OobBoundaryPinInput,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-oracle-shape-d1-oob-unfollowed-3xx-fp'
@@ -26,7 +30,7 @@ interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
   readonly oracle: 'oob_custody'
-  readonly input: OobCustodyInput
+  readonly input: OobBoundaryPinInput
   readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
 }
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(ROOT, rel), 'utf8'))
@@ -70,31 +74,33 @@ describe('ORACLE-SHAPE-D1 oob 3xx redirect to internal sentinel (@kernel)', () =
     })
   }
 
-  it('a followed redirect confirms on the HTTP callback time in a fully private lab topology', () => {
+  it('a followed redirect in a fully private lab topology settles as its causal-contract delta', () => {
     const p = pinById('d1-followed-302-private-lab-twin')
     const ac = p.input.boundary?.addressClass
     assert.deepEqual(ac, { externalIsPrivate: true, internalIsPrivate: true })
-    const v = evaluateOobCustody(structuredClone(p.input))
-    assert.equal(v.confirmed, true)
-    assert.equal(v.hitReceivedAtMs, p.input.probe.oobHits[0]?.receivedAtMs)
+    // The recorded control twin was sent after the probe: the causal kernel credits only a control-first twin.
+    const code = oobBoundaryPinCode(structuredClone(p.input))
+    assert.equal(code, 'causal_boundary_uncontrolled:control_twin_unordered')
+    assert.equal(code, oobBoundaryPinCausalDelta(p.input))
   })
 
-  it('without the redirect hop the same private-lab internal hit stays the co-hosted webhook veto', () => {
+  it('without the redirect hop the same private-lab internal hit never confirms', () => {
     const input = structuredClone(pinById('d1-followed-302-private-lab-twin').input)
     const boundary = input.boundary
     assert.ok(boundary)
     const imdsReceipts = (boundary.imdsReceipts ?? []).filter(
       r => r.receiptKind !== 'redirect_served',
     )
-    const v = evaluateOobCustody({ ...input, boundary: { ...boundary, imdsReceipts } })
-    assert.equal(v.reasonCode, 'oob_internal_address_class_unattested')
+    const v = causalOobVerdict({ ...input, boundary: { ...boundary, imdsReceipts } })
+    assert.equal(v.confirmed, false)
+    assert.equal(v.reasonCode, 'control_twin_unordered')
   })
 
   it('a refused / unfollowed 302 is the blind external webhook shape (0 FP)', () => {
     for (const id of ['d1-unfollowed-302-external-only', 'd1-external-200-no-receipts']) {
-      const v = evaluateOobCustody(structuredClone(pinById(id).input))
-      assert.equal(v.reasonCode, 'oob_external_blind_webhook_only', id)
-      assert.equal(v.boundaryTier, null, id)
+      const v = causalOobVerdict(structuredClone(pinById(id).input))
+      assert.equal(v.confirmed, false, id)
+      assert.equal(v.reasonCode, 'control_twin_unordered', id)
     }
   })
 

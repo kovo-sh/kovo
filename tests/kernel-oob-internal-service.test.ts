@@ -102,7 +102,7 @@ const tierOf = (i: OobCustodyInput): string | null => {
   return r.ok && r.evidence.effect === 'oob_callback' ? r.evidence.oobBoundaryTier : null
 }
 /** A legacy TP shape the causal kernel rejects with exactly its documented causal-contract delta. */
-const assertCausalDelta = (i: OobCustodyInput, label?: string): void => {
+const assertCausalDelta = (i: OobCustodyInput, label = 'causal delta'): void => {
   const delta = oobBoundaryPinCausalDelta(i)
   assert.ok(delta, label)
   assert.equal(oobBoundaryPinCode(i), delta, label)

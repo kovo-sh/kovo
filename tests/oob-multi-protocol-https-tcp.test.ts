@@ -10,12 +10,14 @@
  *
  * Prove-host loopback: `kovo.mint('oobCanary', { carrier })` through `kovo-run --prove oob_custody` against a real
  * `CanaryBroker` and a 127.0.0.1 target that fetches / dials the substituted value. Echoed secrets confirm Tier A on
- * any address class; blind hits confirm Tier B only on attested disjoint bases; a bare TCP connect, a blind
- * public-interface hit and a silent clean twin reject (0 FP). Runs every `oobBoundaryPins` entry of
- * `tests/parity/corpus/r305-oob-multi-protocol-tcp-public-fp.json` (DNS-only / public-interface / wrong-token rejects).
+ * any address class; a blind Tier B hit inside the control-first twin's watch rejects (P2-2B-5 causal recall gap);
+ * a bare TCP connect, a blind public-interface hit and a silent clean twin reject (0 FP). Runs every
+ * `oobBoundaryPins` entry of `tests/parity/corpus/r305-oob-multi-protocol-tcp-public-fp.json` (DNS-only /
+ * public-interface / wrong-token rejects) on the causal `oob_custody` kernel.
  */
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { request as httpsRequest } from 'node:https'
@@ -26,10 +28,6 @@ import { fileURLToPath } from 'node:url'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import '../src/server/storage/oob-relay.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
@@ -46,7 +44,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  type OobBoundaryPinInput,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-oob-multi-protocol-tcp-public-fp'
@@ -58,7 +60,7 @@ const TCP_CARRIER_RE = new RegExp(`^tcp://127\\.0\\.0\\.1:(\\d+)/(${TOKEN})/(${T
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly input: OobCustodyInput
+  readonly input: OobBoundaryPinInput
   readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
 }
 const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(ROOT, rel), 'utf8'))
@@ -68,6 +70,30 @@ const corpus = readJson(`tests/parity/corpus/${CASE_ID}.json`) as {
   readonly expected: { readonly confirmed: boolean }
   readonly covers: { readonly files: readonly string[] }
   readonly oobBoundaryPins: readonly Pin[]
+}
+
+/**
+ * The recorded twin re-sent control-first (the causal kernel credits only a control-first twin): the inert control
+ * ends 100 ms before the probe is sent, its signed custody token re-minted for the new send time.
+ */
+function controlFirst(input: OobBoundaryPinInput): OobBoundaryPinInput {
+  const ctrl = input.inertControl
+  assert.ok(ctrl && ctrl.token.startsWith('kovo-oob1.') && typeof input.hmacKey === 'string')
+  const startedAtMs = input.probe.startedAtMs - (ctrl.endedAtMs - ctrl.startedAtMs) - 100
+  const shift = ctrl.startedAtMs - startedAtMs
+  const origin = new URL(ctrl.origin).origin
+  const mac = createHmac('sha256', input.hmacKey)
+    .update(['kovo-oob1', input.runId, ctrl.exchangeId, origin, startedAtMs].join('\0'))
+    .digest('base64url')
+  const moved = {
+    ...ctrl,
+    ...{ startedAtMs, endedAtMs: ctrl.endedAtMs - shift },
+    observedUntilMs: ctrl.observedUntilMs - shift,
+  }
+  const json = JSON.stringify({ ...input, inertControl: moved })
+  return JSON.parse(
+    json.split(ctrl.token).join(`kovo-oob1.${startedAtMs}.${mac}`),
+  ) as OobBoundaryPinInput
 }
 
 /** Dial `tcp://host:port/<path>`: write `<path>\r\n` (unless `silent`), read to EOF, return what the port served. */
@@ -130,15 +156,22 @@ describe('FEAT-MULTI-PROTOCOL-OOB corpus pins (@kernel)', () => {
     })
   }
 
-  it('the blind tcp twin confirms only on the admitted transport (an unadmitted one rejects)', () => {
+  it('a tcp twin confirms only on the admitted transport (an unadmitted one rejects)', () => {
     const twin = corpus.oobBoundaryPins.find(
       p => p.id === 'r305-oob-mp-tcp-internal-hit-blind-twin',
     )
-    assert.ok(twin)
+    const banner = corpus.oobBoundaryPins.find(p => p.id === 'r305-oob-mp-tcp-banner-readback-twin')
+    assert.ok(twin && banner)
+    // The control-first banner twin confirms on its tcp connection hit.
+    assert.equal(causalOobVerdict(controlFirst(banner.input)).confirmed, true)
     for (const protocol of ['dns', 'udp', 'smtp']) {
-      const input: OobCustodyInput = structuredClone(twin.input)
+      const input: OobBoundaryPinInput = structuredClone(twin.input)
       for (const h of input.probe.oobHits) Object.assign(h, { protocol })
-      assert.equal(evaluateOobCustody(input).confirmed, false, protocol)
+      assert.equal(causalOobVerdict(input).confirmed, false, protocol)
+      const first: OobBoundaryPinInput = controlFirst(banner.input)
+      for (const h of first.probe.oobHits) Object.assign(h, { protocol })
+      const v = causalOobVerdict(first)
+      assert.deepEqual(v, { confirmed: false, reasonCode: 'oob_no_connection_hit' }, protocol)
     }
   })
 })
@@ -280,7 +313,8 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
   /** One step clock for broker receipts, exchange stamps and collector watch closure (see kernel-oob-internal-service). */
   const HOP_STEP_MS = 1_000
   let clockMs = Date.now()
-  const nowMs = (): number => clockMs
+  // Every broker read ticks 1 ms: a callback lands strictly after its hop's send and the watch closes after it.
+  const nowMs = (): number => ++clockMs
 
   /** The target's server-side sink: dials `tcp://` values, POSTs `http(s)://` ones (`clean` never reaches out). */
   async function sink(value: string): Promise<string> {
@@ -472,7 +506,10 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     await rejectsAs('oob-mp-https-blind', 'https', 'blind', () => loopback, /blind_webhook/)
   })
 
-  it('internal_https: Tier A echo and blind Tier B both only on disjoint bases', async () => {
+  // P2-2B-5 recall gap (pinned, never a confirmation): the causal tier attributes no Tier B sentinel receipt inside
+  // the control-first twin's listener watch, so a blind Tier B round rejects `oob_internal_control_overlap` (before
+  // the address-class gate runs). Flip back once the causal tier admits probe-exclusive control-first sentinels.
+  it('internal_https: Tier A echo only on disjoint bases; blind Tier B rejects (causal recall gap)', async () => {
     await rejectsAs('oob-mp-ih-echo-lb', 'internal_https', 'echo', () => loopback, /address_class/)
     await confirmsAs(
       'oob-mp-ih-echo',
@@ -486,14 +523,14 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
       'internal_https',
       'blind',
       () => loopback,
-      /address_class/,
+      /^oob_internal_control_overlap$/,
     )
-    await confirmsAs(
+    await rejectsAs(
       'oob-mp-ih-blind',
       'internal_https',
       'blind',
       () => split,
-      'internal_service_boundary',
+      /^oob_internal_control_overlap$/,
     )
   })
 
@@ -507,15 +544,10 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     )
   })
 
-  it('internal_tcp Tier B: a blind connection naming the carrier confirms only on disjoint bases', async () => {
-    await confirmsAs(
-      'oob-mp-tcp-blind',
-      'internal_tcp',
-      'blind',
-      () => split,
-      'internal_service_boundary',
-    )
-    await rejectsAs('oob-mp-tcp-blind-lb', 'internal_tcp', 'blind', () => loopback, /address_class/)
+  it('internal_tcp Tier B: a blind connection naming the carrier rejects (causal recall gap)', async () => {
+    const overlap = /^oob_internal_control_overlap$/
+    await rejectsAs('oob-mp-tcp-blind', 'internal_tcp', 'blind', () => split, overlap)
+    await rejectsAs('oob-mp-tcp-blind-lb', 'internal_tcp', 'blind', () => loopback, overlap)
   })
 
   it('internal_tcp: a bare connect (no carrier named, nothing echoed) rejects as blind (0 FP)', async () => {
@@ -524,7 +556,19 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
 
   it('silent clean twins reject with no OOB event (0 FP)', async () => {
     using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
-    await rejectsAs('oob-mp-tcp-clean', 'internal_tcp', 'clean', () => split, /oob_no_hit/)
-    await rejectsAs('oob-mp-ih-clean', 'internal_https', 'clean', () => split, /oob_no_hit/)
+    await rejectsAs(
+      'oob-mp-tcp-clean',
+      'internal_tcp',
+      'clean',
+      () => split,
+      /oob_no_connection_hit/,
+    )
+    await rejectsAs(
+      'oob-mp-ih-clean',
+      'internal_https',
+      'clean',
+      () => split,
+      /oob_no_connection_hit/,
+    )
   })
 })

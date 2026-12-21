@@ -7,35 +7,34 @@
  * wrote it) as non-privileged. A privileged admin / owner pointing a by-design internal webhook at a private URL, and
  * any unattested / absent / out-of-ADT writer, fail closed. Pins:
  *   1. every `oobBoundaryPins` entry of `tests/parity/corpus/r3-05-oob-custody-admin-by-design-webhook-fp.json`
- *      (first order + stored create -> trigger), plus the closed writer ADT and lazy `addressClassTier` read;
- *   2. KIS capsule capture -> JSON -> hydration keeps the writer privilege (admin stays rejected, member confirms);
- *   3. host assembly reads the writer ONLY from the carrier exchange's host `actorPrivilege` (never request prose,
+ *      (first order + stored create -> trigger) settled on the causal `oob_custody` kernel, plus the closed writer
+ *      ADT and lazy `addressClassTier` read;
+ *   2. host assembly reads the writer ONLY from the carrier exchange's host `actorPrivilege` (never request prose,
  *      handle label syntax, or a later trigger hop's actor), and the IMDS tier is untouched by the writer gate.
+ * The retired legacy KIS oob capsule is refused at parse (`canary-broker-product-and-kis-sink.test.ts`).
  */
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog, type HostExchangeFactInput } from '../src/server/host-fact-log.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import { addressClassTier } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import {
   assembleOobCustodyFromTrace,
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
-import {
-  hydrateOobCustodyMacCustody,
-  isKisOobCustodyCapsule,
-  sealOobCustodyMacCustody,
-} from '../src/server/verify/replay/kis-oob-custody-capsule.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  oobBoundaryPinCode,
+  settleOobBoundaryPin,
+  type OobBoundaryPinInput,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r3-05-oob-custody-admin-by-design-webhook-fp'
@@ -43,7 +42,7 @@ const CASE_ID = 'r3-05-oob-custody-admin-by-design-webhook-fp'
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly input: OobCustodyInput
+  readonly input: OobBoundaryPinInput
   readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
 }
 interface Case {
@@ -56,13 +55,37 @@ interface Case {
 const corpus = JSON.parse(
   readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
 ) as Case
-const pinIn = (id: string): OobCustodyInput => {
-  const p = corpus.oobBoundaryPins.find(x => x.id === id)
-  assert.ok(p, id)
-  return structuredClone(p.input)
+
+/** The causal settlement: the derived boundary tier when confirmed, else the kernel's reject reason. */
+function causalTier(input: OobBoundaryPinInput): string {
+  const r = settleOobBoundaryPin(input)
+  if (!r.ok) return causalOobVerdict(input).reasonCode
+  return r.evidence.effect === 'oob_callback' ? r.evidence.oobBoundaryTier : r.evidence.effect
 }
-const MEMBER_TWIN = 'r305-oob-admin-webhook-tp-member-writer-twin'
-const ADMIN_FP = 'r305-oob-admin-webhook-fp-admin-writer'
+
+/**
+ * The recorded twin re-sent control-first (the causal kernel credits only a control-first twin): the inert control
+ * ends 100 ms before the probe is sent, its signed custody token re-minted for the new send time.
+ */
+function controlFirst(input: OobBoundaryPinInput): OobBoundaryPinInput {
+  const ctrl = input.inertControl
+  assert.ok(ctrl && ctrl.token.startsWith('kovo-oob1.') && typeof input.hmacKey === 'string')
+  const startedAtMs = input.probe.startedAtMs - (ctrl.endedAtMs - ctrl.startedAtMs) - 100
+  const shift = ctrl.startedAtMs - startedAtMs
+  const origin = new URL(ctrl.origin).origin
+  const mac = createHmac('sha256', input.hmacKey)
+    .update(['kovo-oob1', input.runId, ctrl.exchangeId, origin, startedAtMs].join('\0'))
+    .digest('base64url')
+  const moved = {
+    ...ctrl,
+    ...{ startedAtMs, endedAtMs: ctrl.endedAtMs - shift },
+    observedUntilMs: ctrl.observedUntilMs - shift,
+  }
+  const json = JSON.stringify({ ...input, inertControl: moved })
+  return JSON.parse(
+    json.split(ctrl.token).join(`kovo-oob1.${startedAtMs}.${mac}`),
+  ) as OobBoundaryPinInput
+}
 
 describe('oob_custody carrier-writer privilege gate corpus pins (@kernel)', () => {
   it('is a rejecting FP case covering the oracle and its trigger support module', () => {
@@ -84,9 +107,9 @@ describe('oob_custody carrier-writer privilege gate corpus pins (@kernel)', () =
   it('every FP pin is its clean twin with only the writer privilege changed', () => {
     for (const p of corpus.oobBoundaryPins.filter(x => x.side === 'fp')) {
       const fixed = structuredClone(p.input)
-      const probe = { ...fixed.probe, carrierWriterPrivilege: 'member' as const }
-      const v = evaluateOobCustody({ ...fixed, probe })
-      assert.equal(v.boundaryTier, 'internal_service_boundary', p.id)
+      const twin = { ...fixed, probe: { ...fixed.probe, carrierWriterPrivilege: 'member' } }
+      // The member-written twin settles as a TP: confirmed, or exactly its causal-contract delta.
+      assert.equal(oobBoundaryPinCode(twin), oobBoundaryPinCausalDelta(twin) ?? 'confirmed', p.id)
     }
   })
 
@@ -138,40 +161,15 @@ describe('oob_custody carrier-writer privilege gate corpus pins (@kernel)', () =
     const tierA = c54.oobBoundaryPins.find(p => p.id === 'c54-k3-internal-readback-tier-a-twin')
     assert.ok(tierA)
     const as = (w: 'admin' | 'member' | null) =>
-      evaluateOobCustody({
-        ...structuredClone(tierA.input),
-        probe: { ...tierA.input.probe, carrierWriterPrivilege: w },
-      })
-    assert.equal(as('member').boundaryTier, 'response_secret_readback', as('member').reason)
-    assert.equal(as('admin').reasonCode, 'oob_internal_writer_privileged')
-    assert.equal(as(null).reasonCode, 'oob_internal_writer_unattested')
-  })
-})
-
-describe('KIS oob custody capsule keeps the carrier-writer privilege (@kernel)', () => {
-  const roundTrip = (input: OobCustodyInput): OobCustodyInput => {
-    const sealed: unknown = JSON.parse(JSON.stringify(sealOobCustodyMacCustody(input)))
-    assert.ok(isKisOobCustodyCapsule(sealed))
-    assert.equal(Object.hasOwn(sealed, 'hmacKey'), false)
-    return hydrateOobCustodyMacCustody(sealed)
-  }
-
-  it('an admin-written carrier stays rejected and a member-written twin stays confirmed after replay', () => {
-    const admin = roundTrip(pinIn(ADMIN_FP))
-    assert.equal(admin.probe.carrierWriterPrivilege, 'admin')
-    assert.equal(evaluateOobCustody(admin).reasonCode, 'oob_internal_writer_privileged')
-    const member = roundTrip(pinIn(MEMBER_TWIN))
-    assert.equal(member.probe.carrierWriterPrivilege, 'member')
-    const v = evaluateOobCustody(member)
-    assert.equal(v.reasonCode, 'confirmed', v.reason)
-    assert.equal(v.boundaryTier, 'internal_service_boundary')
-  })
-
-  it('a pre-gate capsule without the writer field hydrates fail-closed (unattested)', () => {
-    const legacy = pinIn(MEMBER_TWIN)
-    const { carrierWriterPrivilege: _w, ...probe } = legacy.probe
-    const hydrated = roundTrip({ ...legacy, probe: probe as OobCustodyInput['probe'] })
-    assert.equal(evaluateOobCustody(hydrated).reasonCode, 'oob_internal_writer_unattested')
+      causalTier(
+        controlFirst({
+          ...structuredClone(tierA.input),
+          probe: { ...tierA.input.probe, carrierWriterPrivilege: w },
+        }),
+      )
+    assert.equal(as('member'), 'response_secret_readback')
+    assert.equal(as('admin'), 'oob_internal_writer_privileged')
+    assert.equal(as(null), 'oob_internal_writer_unattested')
   })
 })
 
@@ -220,9 +218,11 @@ function assemble(s: Scenario) {
   }
   send('ex-probe', t0 + 100, probeBody, s.probeActor, s.probeHeaders)
   if (s.triggerActor) send('ex-probe-trigger', t0 + 150, null, s.triggerActor)
-  const receipt = { protocol: 'http', receivedAtMs: t0 + 108, servedSecretSha256: SERVED }
+  // The broker watches the control through t0 + 115 (twice the probe's 5 ms callback latency): the sentinel receipt
+  // at t0 + 120 lands outside the control-first twin's listener watch.
+  const receipt = { protocol: 'http', receivedAtMs: t0 + 120, servedSecretSha256: SERVED }
   const custody: Record<string, HostOobCarrierCustody> = {
-    [CONTROL]: { role: 'inert', issuedAtMs: t0, sends: 1, observedUntilMs: t0 + 50, hits: [] },
+    [CONTROL]: { role: 'inert', issuedAtMs: t0, sends: 1, observedUntilMs: t0 + 115, hits: [] },
     [LIVE]: {
       ...{ role: 'live', issuedAtMs: t0 + 100, sends: 1, observedUntilMs: t0 + 1_000 },
       hits: [{ protocol: 'https', receivedAtMs: t0 + 105 }],
@@ -245,7 +245,15 @@ function assemble(s: Scenario) {
   const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
   const input = assembled.request.input
-  return { input, verdict: evaluateOobCustody(input) }
+  // Settled with the listener watch closing at the broker's raw control watch close (never the clipped arm window),
+  // so the writer gate decides; a watch spanning the receipt is the pinned Tier B control-overlap recall gap.
+  const ctrl = input.inertControl
+  assert.ok(ctrl && assembled.controlWatchUntilMs !== null)
+  const watched = {
+    ...input,
+    inertControl: { ...ctrl, observedUntilMs: assembled.controlWatchUntilMs },
+  }
+  return { input, verdict: { ...causalOobVerdict(watched), tier: causalTier(watched) } }
 }
 
 describe('host assembly stamps the writer only from host-attested actorPrivilege', () => {
@@ -255,8 +263,8 @@ describe('host assembly stamps the writer only from host-attested actorPrivilege
     })
     assert.equal(input.probe.exchangeId, 'ex-probe')
     assert.equal(input.probe.carrierWriterPrivilege, 'member')
-    assert.equal(verdict.reasonCode, 'confirmed', verdict.reason)
-    assert.equal(verdict.boundaryTier, 'internal_service_boundary')
+    assert.equal(verdict.reasonCode, 'confirmed')
+    assert.equal(verdict.tier, 'internal_service_boundary')
   })
 
   it("an admin's by-design internal webhook rejects even when request prose claims a member", () => {
@@ -292,6 +300,7 @@ describe('host assembly stamps the writer only from host-attested actorPrivilege
       triggerActor: { actor: 'root', actorTenant: 't-a', actorPrivilege: 'admin' },
     })
     assert.equal(memberCreate.input.probe.carrierWriterPrivilege, 'member')
+    assert.equal(memberCreate.verdict.confirmed, true, memberCreate.verdict.reasonCode)
   })
 
   it('scope: the IMDS tier is not gated by the writer (an admin-written IMDS hit still confirms)', () => {
@@ -300,6 +309,6 @@ describe('host assembly stamps the writer only from host-attested actorPrivilege
       receiptKind: 'imds_hit',
     })
     assert.equal(input.probe.carrierWriterPrivilege, 'admin')
-    assert.equal(verdict.boundaryTier, 'internal_imds_boundary', verdict.reason)
+    assert.equal(verdict.tier, 'internal_imds_boundary', verdict.reasonCode)
   })
 })

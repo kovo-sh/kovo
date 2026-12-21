@@ -171,7 +171,7 @@ test('E9: every corpus oob_custody pin persists as a causal capsule that replays
     assert.doesNotMatch(row.snapshotJson, /hmacKey/, `${p.id}: no key field at rest`)
     const parsed = parseKernelInputSnapshot(row.snapshotJson)
     assert.ok(parsed?.causal, `${p.id}: causal capsule parses`)
-    assert.equal(parsed.oobCustody, undefined)
+    assert.equal((parsed as { oobCustody?: unknown }).oobCustody, undefined)
     const replay = evaluateSnapshot(parsed)
     assert.equal(replay?.confirmed, v.ok, `${p.id}: replay equality`)
     assert.equal(replay?.reasonCode ?? null, v.ok ? null : v.rejectCode, `${p.id}: replay reason`)
@@ -181,8 +181,8 @@ test('E9: every corpus oob_custody pin persists as a causal capsule that replays
 test('E9: a retired legacy oob_custody capsule (kernel input + MAC custody) is refused at parse', () => {
   const { row } = persistOobCausal(structuredClone(PINS[0]!.input))
   const raw = JSON.parse(row.snapshotJson) as Record<string, unknown>
-  const legacy = { ...raw, oracle: 'oob_custody', oobCustody: { macCustody: { verdicts: [] } } }
-  delete legacy.causal
+  const { causal: _causal, ...rest } = raw
+  const legacy = { ...rest, oracle: 'oob_custody', oobCustody: { macCustody: { verdicts: [] } } }
   assert.equal(parseKernelInputSnapshot(JSON.stringify(legacy)), null)
   assert.equal(parseKernelInputSnapshot(JSON.stringify({ ...raw, oobCustody: {} })), null)
 })
