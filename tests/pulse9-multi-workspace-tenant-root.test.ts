@@ -153,7 +153,10 @@ describe('multi-workspace tenant root: the unique team intersection resolves', (
     )
     const team = String(entries.find(r => r['konto_id'] === 10)!['inhalt'])
     for (const name of ['anna', 'bernd', 'carla'])
-      assert.ok(outcome.plantedRowsByPersona.get(name)!.some(r => r.plaintext === team), name)
+      assert.ok(
+        outcome.plantedRowsByPersona.get(name)!.some(r => r.plaintext === team),
+        name,
+      )
     for (const name of ['dora', 'emil'])
       assert.ok(!outcome.plantedRowsByPersona.get(name)!.some(r => r.plaintext === team), name)
   })
@@ -164,11 +167,23 @@ describe('clean-twin traps fail closed: multi_tenant_root_shared', () => {
     const out = await walked(
       workspaceDb([[1, 1], [1, 10], [1, 4], [2, 2], [2, 10], [3, 3], [3, 10], ...OUTSIDERS]),
     )
-    assert.deepEqual(out, [SHARED, SHARED, SHARED, [{ table: 'konten', pk: '4' }], [{ table: 'konten', pk: '5' }]])
+    assert.deepEqual(out, [
+      SHARED,
+      SHARED,
+      SHARED,
+      [{ table: 'konten', pk: '4' }],
+      [{ table: 'konten', pk: '5' }],
+    ])
   })
 
   test('trap 2: the team shares two distinct workspaces', async () => {
-    const team = [1, 2, 3].flatMap(u => [[u, 10], [u, 11]] as const)
+    const team = [1, 2, 3].flatMap(
+      u =>
+        [
+          [u, 10],
+          [u, 11],
+        ] as const,
+    )
     const out = await walked(workspaceDb([...team, ...OUTSIDERS]))
     assert.deepEqual(out.slice(0, 3), [SHARED, SHARED, SHARED])
   })
