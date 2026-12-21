@@ -14,7 +14,9 @@
  *  (c) no outranking owner 2xx and no anonymous 2xx anywhere in the run carries that skeleton (shared empty-list,
  *      validation, login-shell and request-reflected templates);
  *  (d) the same principal still gets a substantive 2xx with a different skeleton after its last template receipt
- *      (the session is alive, so an expired-session shell never qualifies).
+ *      (the session is alive, so an expired-session shell never qualifies);
+ *  (e) no template receipt's exact input is ever answered to the same principal with a 2xx not shown to carry the
+ *      template (a served retry proves that shell transient, never a capability refusal).
  * The host ledger / resolver, the kernel premise validators and the role-order sealer call this same core.
  *
  * DJ-SDR S2: a caller may split the rank predicate in two (`SoftDenialRole`): `veto` (whose 2xx carrying the template
@@ -81,6 +83,7 @@ export type SoftDenialUnprovenCode =
   | 'soft_denial_session_unproven'
   | 'soft_denial_corroboration_post_probe'
   | 'soft_denial_replay_unbound'
+  | 'soft_denial_template_input_served'
 export type SoftDenialVerdict =
   | {
       readonly ok: true
@@ -231,6 +234,20 @@ function assessViewSoftDenial(
   }
   const sameLow = (d: Decoded): boolean =>
     d.e !== candE && d.e.s.principal === candE.s.principal && isTemplate(d)
+  // (e) A receipt is a refusal only while its principal is never served on its exact input: any same-principal 2xx
+  // there that the view does not show carrying the template (a retry, a non-credit hop included) proves it transient.
+  const served = (low: Decoded): boolean =>
+    low.e.input !== null &&
+    all.some(
+      e =>
+        e !== low.e &&
+        e.s.principal === candE.s.principal &&
+        e.s.ok2xx &&
+        e.input === low.e.input &&
+        !decodedOf(e).some(isTemplate),
+    )
+  if ([cand, ...decodedAll.filter(sameLow)].some(served))
+    return unproven('soft_denial_template_input_served')
   const lows: Decoded[] = [cand, ...decodedAll.filter(d => sameLow(d) && d.e.s.role.credit)]
   const ownerOf = (low: Decoded, credit: boolean): Decoded | undefined =>
     decodedAll.find(
