@@ -2,9 +2,13 @@
 // GitHub's REST API emulated offline). By default Emulate treats an unknown, stale or bogus token as the first seeded
 // user, so a bogus bearer token can read another user's data with 200: a fabricated cross-account finding. Every
 // service the sidecar runs must therefore come from a seed that sets `strict_scopes: true` (Stripe also `api_keys`).
-// A seed flag is a claim, not proof (Emulate 0.15.0's Clerk has no strict mode at all), so once the lab is up Kovo
-// sends each service a random credential it never seeded from its own container on the lab network
-// (`probeEmulateCredentials`): a service that accepts it fails the boot.
+// A seed flag is a claim, not proof (Emulate 0.15.0's Clerk has no strict mode at all; the Kovo compatibility layer
+// Kovo builds in front of it gates Clerk's credentials against the seed), so once the lab is up Kovo sends each
+// service a random credential it never seeded from its own container on the lab network (`probeEmulateCredentials`):
+// a service that accepts it fails the boot, layer or not.
+//
+// Kovo writes the sidecar's build context itself (`prepareEmulateBuild`, `lab-emulate-layer.mjs`) before the repo is
+// copied anywhere the engine reads it, whenever the lab has a seed.
 //
 // The CLI has no YAML parser, so the seed is JSON (Emulate reads `--seed` as YAML or JSON): `.kovo/emulate.config.json`,
 // mounted read-only at the `--seed` path, is the one file Kovo checks and the one file Emulate reads. The command must
@@ -14,6 +18,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, win32 } from 'node:path'
 import { locateLine } from './lab-compose-policy.mjs'
+import { writeEmulateBuildContext } from './lab-emulate-layer.mjs'
 import { entryNetwork } from './lab-entry.mjs'
 import { containerNetworks, lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, serviceContainer } from './lab-network.mjs'
 
@@ -162,6 +167,17 @@ export function checkEmulateLab(model, { root, hostRoot, text }) {
     }
   }
   return { violations: out, probes }
+}
+
+/**
+ * Write Kovo's Emulate build context (`.kovo/emulate/`: Dockerfile + compatibility layer) into a repo whose lab seeds
+ * Emulate (`.kovo/emulate.config.json` exists), replacing any older copy. A repo without a seed is left untouched.
+ * @param {string} repo host path of the repo
+ * @returns {{ kind: 'no_seed' } | import('./lab-emulate-layer.mjs').EmulateBuildWrite}
+ */
+export function prepareEmulateBuild(repo) {
+  if (!existsSync(join(repo, ...SEED_FILE))) return { kind: 'no_seed' }
+  return writeEmulateBuildContext(join(repo, ...EMULATE_DIR))
 }
 
 const validPort = port => Number.isInteger(port) && port > 0 && port < 65536

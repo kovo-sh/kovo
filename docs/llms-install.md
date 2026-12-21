@@ -275,7 +275,8 @@ clone:
 
 - `lab.compose.yml`: the lab file (committed).
 - Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed).
-- `emulate/Dockerfile` and `emulate.config.json`: the Emulate sidecar, if the app uses one (committed; see below).
+- `emulate.config.json`: the Emulate seed, if the app uses Emulate (committed; see below). Kovo writes `emulate/`
+  next to it.
 - `lab.json`: the real external services the app still needs (committed; see below).
 - `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
   (committed).
@@ -317,9 +318,9 @@ Never let the lab call a real third-party service when a fake can answer. Try th
    sign-in or email unset in the lab, boot without it, and tell the user which feature the scan cannot cover.
 2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
    inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github`
-   (REST API and OAuth apps), `stripe` and `slack` (and `clerk`, which Emulate 0.15.0 fails, see below). For any
-   other vendor, use step 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a
-   base URL or host setting); never patch app code.
+   (REST API and OAuth apps), `stripe`, `slack` and `clerk`. For any other vendor, use step 4. Use Emulate only
+   when the app's SDK can be pointed at it with config or env alone (a base URL or host setting); never patch app
+   code.
 3. **Anything else local: a stand-in container**, such as a database or object store, when neither Kovo nor
    Emulate covers it.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
@@ -332,17 +333,11 @@ runtime `environment`.
 
 #### Emulate
 
-There is no official Emulate image, so the lab builds a pinned one from `.kovo/emulate/Dockerfile`:
+Kovo writes `.kovo/emulate/` (a pinned `emulate@0.15.0` image behind Kovo's compatibility layer) on every
+`kovo lab boot` once the seed below exists. Do not edit it; commit it with the rest of `.kovo/`. You write the seed
+and the compose service.
 
-```dockerfile
-FROM node:22-bookworm-slim
-RUN npm install -g --ignore-scripts emulate@0.15.0 && npm cache clean --force
-USER node
-WORKDIR /cfg
-ENTRYPOINT ["emulate"]
-```
-
-Add it to `lab.compose.yml` next to the app. Name the service `emulate`, list in `--service` only the services the
+Add the service to `lab.compose.yml` next to the app. Name the service `emulate`, list in `--service` only the services the
 app uses, and mount the seed read-only:
 
 ```yaml
@@ -362,6 +357,7 @@ services:
     volumes:
       - ./emulate.config.json:/cfg/emulate.config.json:ro
     read_only: true
+    tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt: ['no-new-privileges:true']
     healthcheck:
@@ -443,8 +439,7 @@ network: it sends a random credential Kovo never seeded, shaped like the vendor'
 (`github` `GET /user`, `stripe` `GET /v1/customers`, `slack` `POST /api/auth.test`, `clerk` `GET /v1/users`). Only a
 401 or 403 (for Slack, `invalid_auth`) passes. A service that answers 2xx accepts any credential, so every
 cross-account finding against it would be made up: the boot fails (`data.stage` `health`) and names the service.
-Emulate 0.15.0's `clerk` has no strict mode and always fails this check: use the real Clerk in test mode (step 4)
-instead. Any other answer, or no answer, also fails the boot. A service Kovo cannot check is refused before the
+Any other answer, or no answer, also fails the boot. A service Kovo cannot check is refused before the
 lab starts.
 
 Clerk: `CLERK_API_URL` points the backend SDK at Emulate. The publishable key encodes the host of the frontend API,
