@@ -54,7 +54,9 @@ function parseStoredFindingObject(findingId: string, raw: string): Record<string
     parsed = JSON.parse(raw)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    throw new Error(`Finding ${findingId} has unparseable stored JSON; refusing to triage: ${reason}`)
+    throw new Error(
+      `Finding ${findingId} has unparseable stored JSON; refusing to triage: ${reason}`,
+    )
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`Finding ${findingId} stored JSON is not an object; refusing to triage.`)

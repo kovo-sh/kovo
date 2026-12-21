@@ -21,10 +21,20 @@ function seedFinding(t: test.TestContext) {
     rmSync(dir, { recursive: true, force: true })
   })
   const proj = store.createProject(
-    newProject.parse({ requestId: randomUUID(), name: 'app-a', environment: 'public', seeds: [ORIGIN] }),
+    newProject.parse({
+      requestId: randomUUID(),
+      name: 'app-a',
+      environment: 'public',
+      seeds: [ORIGIN],
+    }),
   )
   const created = store.createRun(
-    newRun.parse({ requestId: randomUUID(), projectId: proj.id, goal: 'Assess app-a', capabilityTier: 1 }),
+    newRun.parse({
+      requestId: randomUUID(),
+      projectId: proj.id,
+      goal: 'Assess app-a',
+      capabilityTier: 1,
+    }),
   )
   store.command({ requestId: randomUUID(), runId: created.id, action: 'discover', consent: true })
   const discovered = store.run(created.id)
@@ -39,7 +49,13 @@ function seedFinding(t: test.TestContext) {
     capabilityTier: 1,
   })
   const run = store.run(created.id)
-  const worker = store.makeWorker(run, 'investigation', run.candidates[0], 'Inspect', 'Verify controls')
+  const worker = store.makeWorker(
+    run,
+    'investigation',
+    run.candidates[0],
+    'Inspect',
+    'Verify controls',
+  )
   const findingId = randomUUID()
   const spec = store.createReplaySpec(
     run,
@@ -64,7 +80,12 @@ function seedFinding(t: test.TestContext) {
           id: 'probe-1',
           role: 'probe',
           description: 'Fetch item 1',
-          request: { origin: ORIGIN, method: 'GET', pathAndQuery: '/api/items/1', followRedirects: false },
+          request: {
+            origin: ORIGIN,
+            method: 'GET',
+            pathAndQuery: '/api/items/1',
+            followRedirects: false,
+          },
         },
       ],
     },
@@ -96,7 +117,11 @@ function seedFinding(t: test.TestContext) {
 // The table CHECKs and promoted-column triggers `json_extract` the body, so SQLite rejects new
 // malformed writes; a corrupt body can only pre-exist (legacy rows written before those constraints,
 // external corruption). Plant one on this throwaway DB with constraints and update triggers disabled.
-function plantStoredFinding(store: ReturnType<typeof seedFinding>['store'], findingId: string, body: string) {
+function plantStoredFinding(
+  store: ReturnType<typeof seedFinding>['store'],
+  findingId: string,
+  body: string,
+) {
   store.session.client.exec(
     'DROP TRIGGER IF EXISTS findings_sync_promoted_update; DROP TRIGGER IF EXISTS findings_confirmation_evidence_update;' +
       ' PRAGMA ignore_check_constraints = ON;',
@@ -106,7 +131,9 @@ function plantStoredFinding(store: ReturnType<typeof seedFinding>['store'], find
 }
 
 function readRawFinding(store: ReturnType<typeof seedFinding>['store'], findingId: string): string {
-  const row = store.session.client.prepare('SELECT finding FROM findings WHERE id = ?').get(findingId) as {
+  const row = store.session.client
+    .prepare('SELECT finding FROM findings WHERE id = ?')
+    .get(findingId) as {
     finding: string
   }
   return row.finding
