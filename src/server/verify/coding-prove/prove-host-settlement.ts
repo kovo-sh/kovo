@@ -17,6 +17,7 @@ import { dispatchArmedSettlement } from './auto-armer/engine.ts'
 import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
+import { runOpenGoalTactics, settlementTacticTableOf } from './opengoal-tactic-engine.ts'
 import { GENERATED_ROUTE_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
@@ -86,8 +87,12 @@ export async function settleRound(
   return out
 }
 
-/** One declared oracle's settlement: its resolved plan's route settlement arm, else (unrouted) the terminal one. */
-function settleDeclared(
+/**
+ * One declared oracle's settlement: its resolved plan's route settlement arm, else (unrouted) the terminal one. The
+ * verdict then runs the `OpenGoal` tactic loop (`opengoal-tactic-engine.ts`): an open goal's host tactic is discharged
+ * and the round re-judged through this same kernel dispatch; `qed` / `refuted` / a declined tactic halt it at once.
+ */
+async function settleDeclared(
   core: ProveHostCore,
   state: RoundState,
   called: ProofScriptInput,
@@ -106,7 +111,10 @@ function settleDeclared(
       settle({ core, state, input, usedPlaintexts, priorKernelConfirmations, plan: p }),
     onCounter,
   )
-  return dispatchArmedSettlement(plan, armed, onCounter)
+  const settle = () => dispatchArmedSettlement(plan, armed, onCounter)
+  const initial = await settle()
+  const tactics = settlementTacticTableOf(plan)
+  return (await runOpenGoalTactics({ initial, plan, tactics, rejudge: settle, onCounter })).result
 }
 
 /** Round 2 as the verdict reads it: a universal proof's round 2 must confirm round 1's oracle id (declared: as is). */

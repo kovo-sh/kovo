@@ -315,6 +315,7 @@ export async function completeRbacCausalArms(
       exchanges,
       peer: dominanceReplayPeerOf(deps, probe.actorPersona, tenant, outranks)?.id ?? null,
       outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
+      onCounter: name => deps.onCounter(name),
     })
     deps.onCounter(`coding_prove.rbac.dominance_pair.${dominancePairLabel(pair)}`)
     if (pair.kind === 'paired') {

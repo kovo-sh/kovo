@@ -87,6 +87,7 @@ test('a denied dominance replay of the parent collection is never re-sent by the
     exchanges,
     peer: 'owner',
     outranksProbe,
+    onCounter: () => {},
   })
   assert.deepEqual(pair, { kind: 'denied', sent: 1 })
   const replay = await replayCollectionGateOwner({
@@ -112,6 +113,7 @@ test('a denied dominance replay of the parent collection is never re-sent by the
     exchanges,
     peer: 'owner',
     outranksProbe,
+    onCounter: () => {},
   })
   assert.deepEqual(again, { kind: 'no_candidates' })
   assert.equal(sent.length, 1)
@@ -140,6 +142,22 @@ function ownerPort(
   }
 }
 
+/**
+ * The member's dominance read `403`, calibrated for role dominance (Object-ACL Separation): an object-scoped read is
+ * refused uniformly across two distinct attested owners (each served their own instance), else it never replays.
+ */
+function calibrated(dominanceRead: string): RecordedProveExchange[] {
+  const refused = roundEx('d-list', 'member', 'GET', dominanceRead, 403)
+  if (!dominanceRead.startsWith('/api/orgs/')) return [refused]
+  const other = '/api/orgs/303/items'
+  return [
+    refused,
+    roundEx('d-list-2', 'member', 'GET', other, 403),
+    roundEx('d-own-1', 'peer-b', 'GET', dominanceRead, 200),
+    roundEx('d-own-2', 'peer-c', 'GET', other, 200),
+  ]
+}
+
 for (const [label, dominanceRead, gateCollection, gateRead] of [
   // Same collection template under two concrete parent IDs: the first replay's witness is no prefix of the second probe.
   ['sibling parent id', '/api/orgs/101/items', '/api/orgs/202/items', '/api/orgs/202/items'],
@@ -156,9 +174,10 @@ for (const [label, dominanceRead, gateCollection, gateRead] of [
       port,
       roleWitnesses: { kind: 'unavailable', reason: 'test_round_only' },
       probe: domProbe,
-      exchanges: [roundEx('d-list', 'member', 'GET', dominanceRead, 403), domProbe],
+      exchanges: [...calibrated(dominanceRead), domProbe],
       peer: 'owner',
       outranksProbe,
+      onCounter: () => {},
     })
     assert.deepEqual(pair, { kind: 'denied', sent: 1 })
     const probe = roundEx('g-probe', 'member', 'PUT', `${gateCollection}/it_7`, 200)
