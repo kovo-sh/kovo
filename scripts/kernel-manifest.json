@@ -387,6 +387,7 @@
     "src/server/kernel/support/redirect-live-nav.ts",
     "src/server/kernel/support/redirect-live-submit-nav.ts",
     "src/server/kernel/support/redirect-target-grammar.ts",
+    "src/server/kernel/support/refusal-request-echo.ts",
     "src/server/kernel/support/request-credentials.ts",
     "src/server/kernel/support/request-subject-ids.ts",
     "src/server/kernel/support/resource-identity.ts",
@@ -6214,6 +6215,16 @@
         "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-secondary-fk-orchestrator.ts::evaluateSecondaryFkWrite",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/refusal-request-echo.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary-orchestrator.ts::evaluateTenancyCanary"
       ]
     },
     {

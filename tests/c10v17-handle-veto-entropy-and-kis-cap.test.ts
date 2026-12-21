@@ -173,10 +173,11 @@ describe('handle veto: victim-id naming is media-type agnostic (fail closed)', (
   })
 })
 
-/** principal_b's refused report read: the error envelope names the missing parameter. */
+/** principal_b's refused report read: the error envelope names a parameter its own URL never sent (a pure echo of the
+ * request URL issues nothing, DJ-GFT-S1 `refusalIssuerReading`). */
 const reportRefusal = () =>
   ex('owner_report', 2, 'owner_b', {
-    path: '/api/reports/%24%7BofficeId%7D',
+    path: '/api/reports/summary',
     status: 403,
     responseJson: { error: 'forbidden', developerMessage: 'officeId is not readable' },
   })

@@ -52,11 +52,8 @@ import {
   siblingReadSlotToken,
 } from '../support/tenancy-sibling-read-slot.ts'
 import { priorRoundIdSlot } from '../support/tenancy-prior-round-id-slot.ts'
-import {
-  isCleanWireRefusal,
-  type ResponseEnvelope,
-  wireRefusalStanding,
-} from '../support/clean-wire-refusal.ts'
+import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
+import { isMixedCaseHandle, refusalIssuerReading } from '../support/refusal-request-echo.ts'
 import {
   classifyOwnCredOnly,
   type CustodyHop,
@@ -168,27 +165,13 @@ const toks = (s: string, floor = false, dot = true): string[] =>
   splitToks(s, dot)
     .filter(t => (floor ? t.length >= 6 && (/\d/.test(t) || /[a-z][A-Z]/.test(t)) : t.length > 0))
     .map(t => t.toLowerCase())
-/** Random mixed-case handle (`>= 3` `a->A` steps, or `>= 3` capitals across `>= 2` case transitions; zero regexes),
- * distinct from short camelCase (`officeId`, `sortByDate`) and single-acronym (`userURL`, `XMLParser`) param names. */
-const isMixedCaseHandle = (s: string): boolean => {
-  let up = 0,
-    upper = 0,
-    trans = 0
-  for (let i = 0; i < s.length; i += 1) {
-    const c = s.charCodeAt(i),
-      isUp = c >= 65 && c <= 90,
-      isLo = c >= 97 && c <= 122
-    if (isUp) upper += 1
-    if (i > 0) {
-      const p = s.charCodeAt(i - 1),
-        pUp = p >= 65 && p <= 90,
-        pLo = p >= 97 && p <= 122
-      if (pLo && isUp) up += 1
-      if ((pLo && isUp) || (pUp && isLo)) trans += 1
-    }
-  }
-  return up >= 3 || (upper >= 3 && trans >= 2)
-}
+/** Handle-grade: a digit, a long non-periodic token or a baseline object id (`keyGraded`); against a raw URL, random case too. */
+const isHandleGradeToken = (t: string, url?: string): boolean =>
+  /\d/.test(t) ||
+  (t.length >= 12 && new Set(t).size >= 6 && !hasPeriodicBody(t)) ||
+  isValidBaselineObjectId(t) ||
+  (!!url &&
+    splitToks(url).some(r => r.length >= 6 && r.toLowerCase() === t && isMixedCaseHandle(r)))
 const argText = (cx: Custody, f: FactExchange): readonly string[] | null => {
   const sel = selectorValues(f)
   if (sel) return sel
@@ -1280,12 +1263,26 @@ export function victimIssuedHandle(
       .filter(f => f.isReadOperation === false)
       .flatMap(f => (bodyPlanes(cx, f)?.[1] ?? []).flatMap(s => toks(s))),
   )
+  const seen: SeenEx = [
+    ...pending.map(ex => [ex, fact(graph.exchangesById)(ex)] as const),
+    ...prior.map(ex => [ex, fact(priorG)(ex)] as const),
+  ]
+  const exOf = new Map(seen.flatMap(([ex, f]) => (f ? [[f, ex] as const] : [])))
   // A blind issuer (`got` / `data` null) may have issued any handle. EP-W0 (R3-05): a complete clean wire refusal issued its
   // response only (every header incl. each Set-Cookie value, whole body), never its refused request arguments; a cut one is blind.
+  // DJ-GFT-S1: a refused safe read's echo of its own non-handle-grade URL tokens is subtracted (`refusalIssuerReading`).
   const issued = vs.map(f => {
       const whole = new Set(wholeArgs(f)),
         schema = schemaArgTerms(cx, f),
-        standing = wireRefusalStanding(f, 'denied_or_not_found', envelopeOf(cx, f)).kind
+        { standing, strip } = refusalIssuerReading(
+          f,
+          exOf.get(f)?.isShareOrGrantMutation === true,
+          envelopeOf(cx, f),
+          isSafeRead,
+          toks,
+          isHandleGradeToken,
+          cx.resp(f) ?? '',
+        )
       const free = (dot: boolean) => {
         const args = standing === 'refused_complete' ? [] : issuerArgText(cx, f)
         return (
@@ -1296,8 +1293,9 @@ export function victimIssuedHandle(
         )
       }
       // FIX-C10V14-P0-2: the value plane keeps dotted code identifiers whole, like the key plane (`data`).
-      const got = standing === 'blind' ? null : respToks(cx, f, free(false), false, true, false),
-        data = standing === 'blind' ? null : respToks(cx, f, free(false), true, true)
+      const got =
+          standing === 'blind' ? null : strip(respToks(cx, f, free(false), false, true, false)),
+        data = standing === 'blind' ? null : strip(respToks(cx, f, free(false), true, true))
       return { f, at: at.get(f)!, got, data }
     }),
     // Only what an issuer was SEEN to issue makes a hop's response "victim-issued data" (a blind issuer never exempts a hop).
@@ -1315,11 +1313,6 @@ export function victimIssuedHandle(
     !isDeniedOrNotFoundFact(f)
   // FIX-C10V13-P0-2 / EP-W0 (R3-05): a clean wire refusal (`isCleanWireRefusal`: complete REST 401 / 403 / 404, no Location, never
   // RPC/framed) setting no cookie was not fulfilled (RFC 9110 §15.5); other statuses (400/409/5xx/none) stand.
-  const seen: SeenEx = [
-    ...pending.map(ex => [ex, fact(graph.exchangesById)(ex)] as const),
-    ...prior.map(ex => [ex, fact(priorG)(ex)] as const),
-  ]
-  const exOf = new Map(seen.flatMap(([ex, f]) => (f ? [[f, ex] as const] : [])))
   // FIX-C10V14-P0-1 (R3-05): cookie names `ex`'s persona jar held when `f` was sent: its non-empty request `Cookie` pairs plus every
   // non-clearing cookie an earlier same-persona/tenant/origin/fingerprint response set (`hostPrecedes`).
   const held = (ex: TenancyCanaryExchange, f: FactExchange): Set<string> => {
@@ -1745,11 +1738,9 @@ export function victimIssuedHandle(
       const keyGraded = (t: string) =>
         !c.untied ||
         !benign ||
-        /\d/.test(t) ||
-        (t.length >= 12 && new Set(t).size >= 6 && !hasPeriodicBody(t)) ||
+        isHandleGradeToken(t) ||
         (c.planes?.hiK.has(t) ?? false) ||
-        issuedInHdr(t) ||
-        isValidBaselineObjectId(t)
+        issuedInHdr(t)
       if (!i.got || !i.data)
         return [...c.t, ...c.k.filter(keyGraded)].some(t => !blindHeld(i.f, i.at, t))
       // FIX-C10V9-HANDLE-VETO-READONLY-EMPTY / FIX-C10V15-P0-2B: a replay-safe hop redeems nothing a victim plain READ only listed
