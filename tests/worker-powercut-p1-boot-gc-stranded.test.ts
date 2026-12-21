@@ -376,7 +376,11 @@ test('G9: records written before the owner identity keep the pid probe', t => {
 /** Our own pid recorded with a dead holder's identity (a reboot / pid wrap): another boot and another start time. */
 const staleSelfOwner = (): BootIdentity => {
   const id = bootIdentity(process.pid)
-  return { ...id, bootId: `${id.bootId ?? 'boot'}-previous`, pidStart: `${Number(id.pidStart) + 1}` }
+  return {
+    ...id,
+    bootId: `${id.bootId ?? 'boot'}-previous`,
+    pidStart: `${Number(id.pidStart) + 1}`,
+  }
 }
 
 const claimOf = (pidFile: string) =>
@@ -386,11 +390,19 @@ test('G9 pid-claim: our pid with a foreign boot identity is restamped with ours;
   const stateDir = holderScratch(t)
   const pidFile = join(stateDir, 'claim.pid')
   writeFileSync(pidFile, `${JSON.stringify({ pid: process.pid, owner: staleSelfOwner() })}\n`)
-  assert.equal(readLivePidLockHolder(pidFile), null, 'precondition: others read the stale claim as dead')
+  assert.equal(
+    readLivePidLockHolder(pidFile),
+    null,
+    'precondition: others read the stale claim as dead',
+  )
   assert.equal(acquirePidLock({ stateDir, pidFile }), true)
   assert.deepEqual(claimOf(pidFile), { pid: process.pid, owner: bootIdentity(process.pid) })
   assert.equal(readLivePidLockHolder(pidFile), process.pid, 'another claimant sees it live')
-  assert.equal(acquirePidLock({ stateDir, pidFile }, { pid: HOLDER }), false, 'and cannot reclaim it')
+  assert.equal(
+    acquirePidLock({ stateDir, pidFile }, { pid: HOLDER }),
+    false,
+    'and cannot reclaim it',
+  )
   assert.equal(claimOf(pidFile).pid, process.pid)
 })
 
