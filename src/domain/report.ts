@@ -75,6 +75,19 @@ export interface PatchProposalSummary {
   updatedAt: number
 }
 
+/**
+ * A host-attested endpoint a finding also involves beyond its primary attribution. `planting_write`: the stored
+ * `browser_exec` write that planted the payload the executing page (the primary `GET` attribution) rendered; always
+ * a host fact-log exchange (`exchangeId`), never a model-claimed URL.
+ */
+export interface SecondaryEndpointAnchor {
+  readonly origin: string
+  readonly method: string
+  readonly endpoint: string
+  readonly role: 'planting_write'
+  readonly exchangeId: string
+}
+
 export interface Finding {
   id: string
   origin: string
@@ -108,6 +121,8 @@ export interface Finding {
   cvssComponents?: CvssV31Components
   runtimeProofGap?: string | null
   check?: Pick<CheckCoverage, 'id' | 'caseId' | 'expected' | 'observed'>
+  /** Host-attested secondary endpoints (stored `browser_exec`: the planting write); primary attribution is unchanged. */
+  secondaryEndpoints?: readonly SecondaryEndpointAnchor[]
 }
 
 export const publicResponseCheckIds = [

@@ -14,7 +14,13 @@
  * Confirmed-only: a non-`confirmed` finding copy is a fail-closed `InvariantError` (unverified candidates are leads).
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { httpMethods, type CodeLocation, type Finding, type HttpMethod } from '../../domain.ts'
+import {
+  httpMethods,
+  type CodeLocation,
+  type Finding,
+  type HttpMethod,
+  type SecondaryEndpointAnchor,
+} from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
 import { normalizeEndpointTemplate, normalizeOrigin } from '../core/dedup/finding-fingerprint.ts'
 import { canonicalMethod } from '../core/http/method-semantics.ts'
@@ -336,6 +342,23 @@ function resolveFindingAttribution(
 }
 
 /**
+ * Persisted form of the producer's host-attested secondary endpoints: each endpoint folded to the same case-preserving
+ * template as the primary attribution (query stripped) and secret-redacted; the method canonicalized.
+ */
+function normalizeSecondaryEndpoints(
+  anchors: readonly SecondaryEndpointAnchor[] | undefined,
+  secrets: readonly NamedSecret[],
+): SecondaryEndpointAnchor[] {
+  return (anchors ?? []).map(a => ({
+    origin: normalizeOrigin(a.origin),
+    method: canonicalMethod(a.method),
+    endpoint: redact(normalizeEndpointTemplate(a.endpoint, { preserveCase: true }), secrets),
+    role: a.role,
+    exchangeId: a.exchangeId,
+  }))
+}
+
+/**
  * C27-E01: attach the deterministic CVSS v3.1 vector/score of a confirmed outcome and calibrate its severity to the
  * CVSS band, through the SAME `confirmedCvssOf` producers read their band from. Inputs are host-verified only; only a
  * host-custody receipt's `secret_disclosed` event may raise the data class. An unmapped class keeps the producer severity uncalibrated.
@@ -514,8 +537,11 @@ export function createFindingSink(deps: FindingSinkDeps): FindingSink {
       verifiedInline: true,
       proof,
     })
+    const { secondaryEndpoints: producedSecondary, ...copy } = calibrated
+    const secondaryEndpoints = normalizeSecondaryEndpoints(producedSecondary, secrets)
     const finding: Finding & FindingAttribution = {
-      ...calibrated,
+      ...copy,
+      ...(secondaryEndpoints.length > 0 ? { secondaryEndpoints } : {}),
       id: findingId,
       origin: outcome.origin,
       ...attribution,
