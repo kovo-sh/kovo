@@ -62,12 +62,32 @@ test('docker arguments with $(...), quotes, newlines and backticks reach docker 
     ran.push({ command, argv })
     return { code: 0, stdout: '', stderr: '' }
   }
-  await runStackDocker({ stackRuntime: runtime, runner, env: {} }, {}, ['run', '--rm', 'alpine', 'sh', '-c', ...HOSTILE])
+  await runStackDocker({ stackRuntime: runtime, runner, env: {} }, {}, [
+    'run',
+    '--rm',
+    'alpine',
+    'sh',
+    '-c',
+    ...HOSTILE,
+  ])
   assert.deepEqual(ran, [
-    { command: 'wsl', argv: ['-d', 'kovo', '--exec', 'docker', 'run', '--rm', 'alpine', 'sh', '-c', ...HOSTILE] },
+    {
+      command: 'wsl',
+      argv: ['-d', 'kovo', '--exec', 'docker', 'run', '--rm', 'alpine', 'sh', '-c', ...HOSTILE],
+    },
   ])
   const compose = windows.wslComposeArgv(['build', '--build-arg', HOSTILE[0]])
-  assert.deepEqual(compose, ['wsl', '-d', 'kovo', '--exec', 'docker', 'compose', 'build', '--build-arg', HOSTILE[0]])
+  assert.deepEqual(compose, [
+    'wsl',
+    '-d',
+    'kovo',
+    '--exec',
+    'docker',
+    'compose',
+    'build',
+    '--build-arg',
+    HOSTILE[0],
+  ])
 })
 
 test('no wsl call into the kovo distro hands its command to the distro login shell', async t => {
@@ -92,7 +112,10 @@ test('a failed distro preparation always names a reason, even when wsl prints no
   const host = distroHost(t, { fail: args => args.includes('mkdir') })
   const imported = await windows.importRepo(host.ctx, 'C:\\Users\\a\\repo')
   assert.equal(imported.kind, 'blocked')
-  assert.match(imported.reason, /^Could not prepare \/var\/lib\/kovo\/apps\/repo-[0-9a-f]{8} in the distro \(mkdir\): \S/)
+  assert.match(
+    imported.reason,
+    /^Could not prepare \/var\/lib\/kovo\/apps\/repo-[0-9a-f]{8} in the distro \(mkdir\): \S/,
+  )
   assert.match(imported.reason, /code 1/)
 })
 
@@ -100,13 +123,29 @@ test('polling a running Windows lab boot keeps its distro copy: the repo is impo
   const h = harness(t, 'win32')
   for (const dir of ['.git', '.kovo']) mkdirSync(join(h.repo, dir))
   const task = {
-    kind: 'lab_boot', repo: h.repo, labRoot: '/var/lib/kovo/apps/repo-0123abcd', source: 'distro',
-    composeFile: '.kovo/lab.compose.yml', service: null, port: null, projectId: null,
+    kind: 'lab_boot',
+    repo: h.repo,
+    labRoot: '/var/lib/kovo/apps/repo-0123abcd',
+    source: 'distro',
+    composeFile: '.kovo/lab.compose.yml',
+    service: null,
+    port: null,
+    projectId: null,
   }
   const progress = { label: 'building web', step: 3, total: 7 }
-  publishJob(h.home, labJobName(h.repo), { schema: JOB_SCHEMA, kind: 'running', pid: process.pid, task, startedAt: Date.now(), progress })
+  publishJob(h.home, labJobName(h.repo), {
+    schema: JOB_SCHEMA,
+    kind: 'running',
+    pid: process.pid,
+    task,
+    startedAt: Date.now(),
+    progress,
+  })
   let clock = Date.now()
-  const out = await h.cli(['lab', 'boot', '--json'], { now: () => (clock += 5_000), sleep: async () => {} })
+  const out = await h.cli(['lab', 'boot', '--json'], {
+    now: () => (clock += 5_000),
+    sleep: async () => {},
+  })
   assert.equal(out.envelope?.status, 'ok', out.stdout)
   assert.deepEqual(out.data.job.progress, progress)
   assert.deepEqual(out.data.source, { kind: 'distro', path: task.labRoot })

@@ -34,13 +34,18 @@ export function wslArgvViolations(name, text) {
   /** @type {ts.ArrayLiteralExpression[]} */
   const argvs = []
   const visit = node => {
-    if (ts.isArrayLiteralExpression(node) && node.elements.length > 0 && WSL.has(stringValue(node.elements[0]) ?? '')) {
+    if (
+      ts.isArrayLiteralExpression(node) &&
+      node.elements.length > 0 &&
+      WSL.has(stringValue(node.elements[0]) ?? '')
+    ) {
       argvs.push(node)
     }
     if (ts.isCallExpression(node)) {
       node.arguments.forEach((arg, i) => {
         const next = node.arguments[i + 1]
-        if (WSL.has(stringValue(arg) ?? '') && next && ts.isArrayLiteralExpression(next)) argvs.push(next)
+        if (WSL.has(stringValue(arg) ?? '') && next && ts.isArrayLiteralExpression(next))
+          argvs.push(next)
       })
     }
     ts.forEachChild(node, visit)
@@ -66,7 +71,8 @@ export function wslArgvViolations(name, text) {
   const constant = (node, seen = new Set()) => {
     if (stringValue(node) !== undefined) return true
     if (ts.isParenthesizedExpression(node)) return constant(node.expression, seen)
-    if (ts.isTemplateExpression(node)) return node.templateSpans.every(span => constant(span.expression, seen))
+    if (ts.isTemplateExpression(node))
+      return node.templateSpans.every(span => constant(span.expression, seen))
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)
       return constant(node.left, seen) && constant(node.right, seen)
     if (ts.isIdentifier(node)) {
@@ -84,14 +90,23 @@ export function wslArgvViolations(name, text) {
     const dashDash = elements.findIndex(el => stringValue(el) === '--')
     if (dashDash >= 0) {
       const data = elements.slice(dashDash + 1).find(el => !constant(el))
-      if (data) violations.push(`${where(data)}: \`wsl … --\` passes non-constant ${data.getText()} to the distro shell`)
+      if (data)
+        violations.push(
+          `${where(data)}: \`wsl … --\` passes non-constant ${data.getText()} to the distro shell`,
+        )
     }
     elements.forEach((el, i) => {
-      if (stringValue(el) !== '-c' || i === 0 || !/^(\/bin\/)?(ba|a|da)?sh$/.test(stringValue(elements[i - 1]) ?? ''))
+      if (
+        stringValue(el) !== '-c' ||
+        i === 0 ||
+        !/^(\/bin\/)?(ba|a|da)?sh$/.test(stringValue(elements[i - 1]) ?? '')
+      )
         return
       const script = elements[i + 1]
       if (!script || !constant(script))
-        violations.push(`${where(script ?? el)}: \`sh -c\` script ${script?.getText() ?? '(missing)'} is not a constant`)
+        violations.push(
+          `${where(script ?? el)}: \`sh -c\` script ${script?.getText() ?? '(missing)'} is not a constant`,
+        )
     })
   }
   return violations
@@ -100,7 +115,9 @@ export function wslArgvViolations(name, text) {
 test('no wsl argv in packages/cli/src runs data through the distro shell', () => {
   const files = sources(CLI_SRC)
   assert.ok(files.some(file => file.endsWith(join('runtime', 'windows.mjs'))))
-  const violations = files.flatMap(file => wslArgvViolations(relative(ROOT, file), readFileSync(file, 'utf8')))
+  const violations = files.flatMap(file =>
+    wslArgvViolations(relative(ROOT, file), readFileSync(file, 'utf8')),
+  )
   assert.deepEqual(violations, [])
 })
 
