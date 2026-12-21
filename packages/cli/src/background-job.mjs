@@ -5,7 +5,8 @@
 // to `<kovoHome>/run/<name>.json` (schema `kovo.job/v1`, which carries its pid). Every caller polls the same file
 // for a bounded time, and
 // one job per name runs at a time: starting a job takes `<name>.claim` (exclusive create), so `kovo setup` and
-// `kovo lab boot` share one per-lab lock. A finished result is handed to exactly one caller, which consumes it.
+// `kovo lab boot` share one per-lab lock. A finished result is handed to exactly one caller, which consumes it,
+// unless that caller only shows it (`keep`) so the caller that must act on it still reads it.
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { uptime } from 'node:os'
 import { join } from 'node:path'
@@ -118,11 +119,13 @@ function claim(home, name) {
 /**
  * Start job `name` unless one is live, then wait until it finishes or `deadline` passes.
  * @param {JobClock} ctx @param {string} home @param {string} name @param {object} task JSON-safe task description
- * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean }} options `yieldOn`: a
- *   progress that waits on a person (a permission dialog) ends the wait at once, so the caller can say so right away
+ * @param {{ spawnJob: SpawnJob, deadline: number, yieldOn: (progress: JobProgress) => boolean,
+ *   keep: (end: Exclude<JobPoll, { kind: 'running' }>) => boolean }} options `yieldOn`: a progress that waits on a
+ *   person (a permission dialog) ends the wait at once, so the caller can say so right away. `keep`: an end this
+ *   caller only shows stays in the record for the next caller (which reads it, and consumes it unless it keeps it too)
  * @returns {Promise<JobPoll>}
  */
-export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yieldOn }) {
+export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yieldOn, keep }) {
   if (!isJobName(name)) throw new Error(`invalid job name ${name}`)
   const minUntil = ctx.now() + JOB_MIN_WAIT_MS
   const until = Math.max(deadline, minUntil)
@@ -130,12 +133,14 @@ export async function awaitJob(ctx, home, name, task, { spawnJob, deadline, yiel
     const record = readJob(home, name)
     if (record?.kind === 'finished') {
       // Hand the result to one caller; a concurrent caller sees no record and starts a fresh job.
-      rmSync(jobPath(home, name), { force: true })
-      return { kind: 'finished', result: record.result }
+      const end = /** @type {Extract<JobPoll, { kind: 'finished' }>} */ ({ kind: 'finished', result: record.result })
+      if (!keep(end)) rmSync(jobPath(home, name), { force: true })
+      return end
     }
     if (record?.kind === 'running' && !alive(record, ctx.now())) {
-      rmSync(jobPath(home, name), { force: true })
-      return { kind: 'crashed', reason: crashReason(record) }
+      const end = /** @type {Extract<JobPoll, { kind: 'crashed' }>} */ ({ kind: 'crashed', reason: crashReason(record) })
+      if (!keep(end)) rmSync(jobPath(home, name), { force: true })
+      return end
     }
     // After the minimum wait, so a caller that re-polls in a loop (the resume window) never spins.
     if (record?.kind === 'running' && ctx.now() >= minUntil && yieldOn(record.progress))

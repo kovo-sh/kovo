@@ -15,6 +15,15 @@ const MARK_END = '# <<< kovo <<<'
 /** Quote one argument for the user's shell (POSIX and fish) only when it needs it. @param {string} value */
 export const shellQuote = value => (/^[A-Za-z0-9@%+=:,./_-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`)
 
+/** Quote one argument for PowerShell only when it needs it (a `'` doubles inside single quotes). @param {string} value */
+const powerShellQuote = value => (/^[A-Za-z0-9._:\\/-]+$/.test(value) ? value : `'${value.replace(/'/g, "''")}'`)
+
+/**
+ * Quote one argument for the shell the user's commands are shaped for (see {@link userKovoCommand}): PowerShell on
+ * Windows, POSIX and fish elsewhere. @param {{ platform: string }} ctx @param {string} value
+ */
+export const userShellQuote = (ctx, value) => (ctx.platform === 'win32' ? powerShellQuote(value) : shellQuote(value))
+
 /** `~/rel` for a file under home (tilde stays unquoted), else the quoted absolute path. */
 function shownPath(home, file) {
   const rel = relative(home, file)

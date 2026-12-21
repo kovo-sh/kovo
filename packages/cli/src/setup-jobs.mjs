@@ -322,9 +322,9 @@ export function startRevival(poll) {
  * A booted lab must still answer from Kovo's network (after a reboot its containers have exited): probe it once and,
  * when it is down, restore the recorded lab project in the per-lab background job before reporting ready.
  * @param {object} local @param {string} home @param {object} state @param {JobDeps} deps @param {number} deadline
- * @param {Announce} announce @returns {Promise<LabRevival>}
+ * @param {Announce} announce @param {LabJobReader} reader @returns {Promise<LabRevival>}
  */
-export async function reviveLab(local, home, state, deps, deadline, announce) {
+export async function reviveLab(local, home, state, deps, deadline, announce, reader) {
   if (!labRecorded(state)) return { kind: 'live' }
   const live = await deps.labLive(local, deps.labEngine(local, home), home, state.app.path, deadline)
   switch (live.kind) {
@@ -334,7 +334,7 @@ export async function reviveLab(local, home, state, deps, deadline, announce) {
       return { kind: 'unrecorded' }
     case 'down':
       announce('lab_boot')
-      return labRevival(await pollTask(local, home, { kind: 'lab_restore', repo: state.app.path }, deps, deadline))
+      return labRevival(await pollLabTask(local, home, { kind: 'lab_restore', repo: state.app.path }, deps, deadline, reader))
     default:
       throw new Error(`unexpected lab liveness ${JSON.stringify(live)}`)
   }
@@ -343,11 +343,12 @@ export async function reviveLab(local, home, state, deps, deadline, announce) {
 /**
  * Boot an unrecorded lab again in the per-lab background job (same job a `kovo lab boot` would join).
  * @param {object} local @param {string} home @param {Extract<JobTask, { kind: 'lab_boot' }>} task @param {JobDeps} deps
- * @param {number} deadline @param {Announce} announce @returns {Promise<Exclude<LabRevival, { kind: 'unrecorded' }>>}
+ * @param {number} deadline @param {Announce} announce
+ * @param {LabJobReader} reader @returns {Promise<Exclude<LabRevival, { kind: 'unrecorded' }>>}
  */
-export async function rebootLab(local, home, task, deps, deadline, announce) {
+export async function rebootLab(local, home, task, deps, deadline, announce, reader) {
   announce('lab_boot')
-  return labRevival(await pollTask(local, home, task, deps, deadline))
+  return labRevival(await pollLabTask(local, home, task, deps, deadline, reader))
 }
 
 /** @param {JobPoll} poll @returns {LabRevival} */
@@ -418,13 +419,36 @@ export const labJobResult = poll =>
     : { kind: 'error', reason: poll.kind === 'crashed' ? poll.reason : 'The lab job is still running.' }
 
 /**
- * Start or poll the job for `task` until it finishes or the call's `deadline`.
- * @param {object} ctx @param {string} home @param {JobTask} task @param {JobDeps} deps @param {number} deadline
- * @returns {Promise<JobPoll>}
+ * Start or poll setup's own `start` or `runtime` job until it finishes or the call's `deadline` (the caller consumes
+ * its end: only one `kovo setup` runs at a time).
+ * @param {object} ctx @param {string} home @param {Extract<JobTask, { kind: 'start' | 'runtime' }>} task
+ * @param {JobDeps} deps @param {number} deadline @returns {Promise<JobPoll>}
  */
 export function pollTask(ctx, home, task, deps, deadline) {
-  const name = task.kind === 'start' ? START_JOB : task.kind === 'runtime' ? RUNTIME_JOB : labJobName(task.repo)
-  return awaitJob(ctx, home, name, task, { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman })
+  const name = task.kind === 'start' ? START_JOB : RUNTIME_JOB
+  const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep: () => false }
+  return awaitJob(ctx, home, name, task, options)
+}
+
+/**
+ * Who reads a lab job's end. The per-lab job is shared by the agent (`kovo setup --json`, `kovo lab boot`) and the
+ * Windows resume `window`: the window shows a failed boot but leaves it for the agent, so the agent's next call
+ * reports that failure instead of silently starting a second boot. A ready lab is consumed by either reader.
+ * @typedef {'agent' | 'window'} LabJobReader
+ */
+
+/** The window leaves every end but a ready lab in the job record. @param {Exclude<JobPoll, { kind: 'running' }>} end */
+const leftForAgent = end => end.kind === 'crashed' || end.result?.kind !== 'ready'
+
+/**
+ * Start or poll the per-lab job for `task` (a boot or a restore) until it finishes or the call's `deadline`.
+ * @param {object} ctx @param {string} home @param {Extract<JobTask, { kind: 'lab_boot' | 'lab_restore' }>} task
+ * @param {JobDeps} deps @param {number} deadline @param {LabJobReader} reader @returns {Promise<JobPoll>}
+ */
+export function pollLabTask(ctx, home, task, deps, deadline, reader) {
+  const keep = reader === 'window' ? leftForAgent : () => false
+  const options = { spawnJob: deps.spawnJob(ctx, deps), deadline, yieldOn: waitsOnHuman, keep }
+  return awaitJob(ctx, home, labJobName(task.repo), task, options)
 }
 
 /** "building web (step 3 of 7)" @param {JobProgress} progress */

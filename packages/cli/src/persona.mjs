@@ -8,7 +8,7 @@ import { readHiddenLine, readProcessStdin } from './openrouter-auth.mjs'
 import { personaCoverage, personaViews, resolvePersonaRefs } from './persona-scan.mjs'
 import { RpcServerError, resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand, labForCwd } from './runs.mjs'
-import { shellQuote, userKovoCommand } from './user-command.mjs'
+import { userKovoCommand, userShellQuote } from './user-command.mjs'
 import { CliError, table } from './util.mjs'
 
 /**
@@ -132,9 +132,9 @@ function userPromptCommand(ctx, flags, project) {
   const parts = ['persona', 'add', '--project', project.projectId]
   for (const name of ['handle', 'kind', 'email', 'login-url', 'adapter', 'header-name', 'role', 'tenant', 'privilege',
     'verify-path']) {
-    if (flags[name] !== undefined) parts.push(`--${name}`, shellQuote(String(flags[name])))
+    if (flags[name] !== undefined) parts.push(`--${name}`, userShellQuote(ctx, String(flags[name])))
   }
-  for (const origin of flags.origin ?? []) parts.push('--origin', shellQuote(origin))
+  for (const origin of flags.origin ?? []) parts.push('--origin', userShellQuote(ctx, origin))
   parts.push('--secret-prompt')
   return userKovoCommand(ctx, parts.join(' ')).command
 }

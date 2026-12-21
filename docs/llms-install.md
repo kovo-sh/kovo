@@ -560,6 +560,8 @@ Kovo checks the file before it starts anything, and refuses:
   reaches the app over the lab network, so the app does not need a published port at all; `expose` is enough.
   On the Linux Kovo VM, Kovo forwards each `127.0.0.1` port from this computer's `127.0.0.1`, so
   `http://127.0.0.1:3000` opens the app as with a local engine. `data.hostPorts` lists the forwarded ports.
+  On Windows, WSL forwards the lab's published `127.0.0.1` ports to Windows, so `http://127.0.0.1:3000` opens the
+  app in a Windows browser too.
 
 Then boot it:
 
