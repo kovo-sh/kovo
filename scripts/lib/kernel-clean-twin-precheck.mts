@@ -1,6 +1,9 @@
 /**
  * Pre-R3-05 clean-twin fuzz pre-check: runs the branch worktree's own `scripts/kernel-clean-twin-fuzzer.mts` (so the
- * mutants replay through the BRANCH kernel) right before the dispatcher spawns an independent kernel reviewer.
+ * mutants replay through the BRANCH kernel) right before the dispatcher spawns an independent kernel reviewer. The full
+ * run covers the twin-cell scenario seeds plus the fast lane (`--fast` alone: all 16 algebraic clean-twin mutators over
+ * the corpus causal seeds and the exhaustive 1,024-cell relational model checker); a confirming model cell arrives as a
+ * `CLEAN_TWIN_FP {"model": <shrunk witness>}` line and rejects exactly like a confirming mutant.
  *
  * - exit 0: `null` (the review proceeds; `KERNEL_CLEAN_TWIN_FUZZ_PASS` logged);
  * - exit 1 with >= 1 `CLEAN_TWIN_FP` line: a structured rejection `{ detail, rejection }` — the counterexample lines persist to the canonical
@@ -123,7 +126,8 @@ export function cleanTwinFuzzPrecheck(
   const rejection = [
     `${KERNEL_REVIEW_REJECT} pre-R3-05 clean-twin fuzzer: ${counterexamples.length} adversarial clean-twin mutant(s) ` +
       `confirmed through the branch kernel (0.0% FP contract broken).`,
-    `Reproduce: node ${CLEAN_TWIN_FUZZER_REL} --json (mutators: scripts/lib/clean-twin-mutator.mts).`,
+    `Reproduce: node ${CLEAN_TWIN_FUZZER_REL} --json (fast lane: --fast; mutators: scripts/lib/clean-twin-mutator.mts, ` +
+      `model checker: scripts/lib/clean-twin-model-checker.mts).`,
     ...counterexamples,
   ].join('\n')
   deps.say(`${tag}_REJECT job=${job.stream} counterexamples=${counterexamples.length}`)

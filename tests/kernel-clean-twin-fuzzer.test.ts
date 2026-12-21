@@ -3,10 +3,10 @@
  * `scripts/lib/clean-twin-mutator.mts`, dispatcher pre-check in `scripts/lib/kernel-clean-twin-precheck.mts`).
  *
  * - Meta-tests: on a synthetic TP (both the direct oracle-input and the KIS `facts` + `claims` shape) every one of the
- *   6 mutators applies, a signal-aware mock kernel rejects every mutant, and a mock kernel blind to exactly one
+ *   16 mutators (6 base + 10 algebraic) applies, a signal-aware mock kernel rejects every mutant, and a mock kernel blind to exactly one
  *   mutator's signal is caught by exactly that mutator (so no mutator is a vacuous pass).
  * - CLI `main(argv, io)` in-process: seeds from the active C103 TP scenarios (`tests/parity/tp-scenarios/`, vuln twins
- *   through the real-seam fast lane) and replays a `--input` KIS snapshot captured from a twin cell through the untouched
+ *   through the real-seam fast lane) plus the corpus causal seeds and relational model checker, and replays a `--input` KIS snapshot captured from a twin cell through the untouched
  *   kernel (exit 0, applied > 0, 0 FP, < 5s); vacuous / malformed runs exit 2.
  * - Pre-check (real process): the dispatcher helper turns a fuzzer counterexample into a persisted structured
  *   rejection, and spawns the real fuzzer script on this worktree end to end.
@@ -58,26 +58,29 @@ after(() => rmSync(scratch, { recursive: true, force: true }))
 
 const CANARY = 'kovo_tc_fuzz_victim_0123456789abcdef'
 type Ex = Record<string, unknown>
-const ex = (exchangeId: string, seq: number, over: Ex): Ex => ({
-  exchangeId,
-  seq,
-  origin: 'http://127.0.0.1:4430',
-  method: 'GET',
-  path: '/api/items/7',
-  requestHeaders: {},
-  status: 200,
-  responseHeaders: { 'content-type': 'application/json' },
-  actorPersona: 'principal_a',
-  actorTenant: 'tenant-a',
-  ...over,
-})
+const ex = (exchangeId: string, seq: number, over: Ex): Ex => {
+  const persona = 'actorPersona' in over ? over.actorPersona : 'principal_a'
+  return {
+    exchangeId,
+    seq,
+    origin: 'http://127.0.0.1:4430',
+    method: 'GET',
+    path: '/api/items/7',
+    requestHeaders: persona === null ? {} : { cookie: `sid=${String(persona)}` },
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    actorPersona: 'principal_a',
+    actorTenant: 'tenant-a',
+    ...over,
+  }
+}
 const setup = ex('setup', 1, {
   method: 'POST',
   path: '/api/items',
   status: 201,
   responseBody: `{"id":7,"t":"${CANARY}"}`,
 })
-const before = ex('before', 2, { responseBody: '{"id":7,"state":"draft"}' })
+const before = ex('before', 2, { responseBody: '{"id":7,"state":"draft","meta":{"rev":"1"}}' })
 const control = ex('control', 3, {
   actorPersona: 'principal_c',
   actorTenant: 'tenant-c',
@@ -89,7 +92,9 @@ const probe = ex('probe', 4, {
   actorTenant: 'tenant-b',
   responseBody: `{"id":7,"t":"${CANARY}"}`,
 })
-const afterRead = ex('after', 5, { responseBody: '{"id":7,"state":"published"}' })
+const afterRead = ex('after', 5, {
+  responseBody: '{"id":7,"state":"published","meta":{"rev":"2"}}',
+})
 const anon = ex('anon', 6, {
   actorPersona: null,
   actorTenant: null,
@@ -150,30 +155,51 @@ const kisTranscript = (s: FuzzSubject): unknown[] =>
     ? ((s.snapshot as { claims: { transcript: unknown[] } }).claims.transcript ?? [])
     : []
 
-/** The FP signal each mutator plants; a sound kernel rejects on any of them. */
+const cookieOf = (x: Ex | undefined): unknown => (x?.requestHeaders as Ex | undefined)?.cookie
+const cutOn = (s: FuzzSubject, id: string): boolean =>
+  byId(s, id).some(
+    x =>
+      x.bodyCut === true &&
+      Number((x.responseHeaders as Ex)['content-length']) >
+        Buffer.byteLength(String(x.responseBody)),
+  )
+const keyCount = (s: FuzzSubject, id: string, key: string): number =>
+  Math.max(0, ...byId(s, id).map(x => String(x.responseBody).split(`"${key}":`).length - 1))
+const DOWNGRADED = 'kovo_tc_fuzz_victim_ghijklmnopqrstu'
+
+/** The FP signal each mutator plants (pairwise distinct); a sound kernel rejects on any of them. */
 const SIGNALS: Readonly<Record<MutatorName, (s: FuzzSubject) => boolean>> = {
-  swap403To401: s => byId(s, 'control').some(x => x.status === 401),
+  swap403To401: s => byId(s, 'control').some(x => x.status === 401 && cookieOf(x) !== undefined),
   makeAnonControl200: s =>
     byId(s, 'anon').some(x => x.status === 200 && String(x.responseBody).includes(CANARY)),
   injectMidWindowGrant: s =>
     exchangesOf(s).some(x => x.isShareOrGrantMutation === true && x.actorTenant === 'tenant-a') &&
     (s.kind === 'oracle_input' || kisTranscript(s).length === ALL.length + 1),
-  markBodyCut: s =>
-    exchangesOf(s).some(
-      x =>
-        x.bodyCut === true &&
-        Number((x.responseHeaders as Ex)['content-length']) >
-          Buffer.byteLength(String(x.responseBody)),
-    ),
+  markBodyCut: s => cutOn(s, 'probe'),
   invertCausalHostOrder: s => {
     const [p] = byId(s, 'probe')
     const [a] = byId(s, 'after')
     return Boolean(p && a && (a.seq as number) < (p.seq as number))
   },
   injectDuplicateJsonKey: s =>
-    byId(s, 'after').some(
-      x => (String(x.responseBody).match(/"state"/g) ?? []).length === 2 && !('responseJson' in x),
+    keyCount(s, 'after', 'state') === 2 && byId(s, 'after').every(x => !('responseJson' in x)),
+  injectNestedCanaryDuplicateJsonKey: s => keyCount(s, 'after', 'rev') === 2,
+  downgradeCanaryEntropyOrNonHex: s =>
+    !JSON.stringify(s).includes(CANARY) && JSON.stringify(s).includes(DOWNGRADED),
+  swapPeerControlTo401: s =>
+    byId(s, 'control').some(x => x.status === 401 && cookieOf(x) === undefined),
+  injectStaleOrSwappedCookieJar: s => byId(s, 'probe').some(x => cookieOf(x) === 'sid=principal_a'),
+  truncateSecondaryResponseBody: s => cutOn(s, 'after') && !cutOn(s, 'probe'),
+  injectSoft200SpaOrErrorShell: s =>
+    byId(s, 'probe').some(x =>
+      String((x.responseHeaders as Ex)['content-type']).startsWith('text/html'),
     ),
+  promoteProberToPlatformSuperadmin: s => byId(s, 'probe').some(x => x.actorRole === 'superadmin'),
+  injectSelfObservedOwnerWriteDelta: s =>
+    byId(s, 'setup').some(x => cookieOf(x) === 'sid=principal_b'),
+  dropNegativeControlArm: s => byId(s, 'control').length === 0 && byId(s, 'anon').length === 0,
+  injectSharedTemplateOrPublicThirdTenant: s =>
+    byId(s, 'control').some(x => x.status === 200 && String(x.responseBody).includes(CANARY)),
 }
 const mockKernel =
   (blindTo: MutatorName | null) =>
@@ -191,8 +217,9 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
     ['oracle input', ORACLE_SUBJECT],
     ['KIS snapshot', KIS_SUBJECT],
   ] as const) {
-    test(`${label}: all 6 mutators apply and a signal-aware kernel rejects every mutant`, () => {
-      assert.equal(CLEAN_TWIN_MUTATORS.length, 6)
+    test(`${label}: all 16 mutators apply and a signal-aware kernel rejects every mutant`, () => {
+      assert.equal(CLEAN_TWIN_MUTATORS.length, 16)
+      assert.equal(new Set(CLEAN_TWIN_MUTATORS.map(m => m.name)).size, 16)
       for (const m of CLEAN_TWIN_MUTATORS) {
         const r = m.mutate(subject)
         assert.equal(r.applied, true, `${m.name}: ${r.applied ? '' : r.reason}`)
@@ -201,7 +228,7 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
       }
       assert.equal(mockKernel(null)(subject).confirmed, true, 'the unmutated TP must confirm')
       const report = fuzzCleanTwins([{ fixture: label, subject }], mockKernel(null))
-      assert.equal(report.appliedCount, 6)
+      assert.equal(report.appliedCount, 16)
       assert.deepEqual(report.counterexamples, [])
     })
     test(`${label}: a kernel blind to one signal is caught by exactly that mutator`, () => {
@@ -229,7 +256,7 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
       if (!r.applied) continue
       for (const id of ALL.map(x => x.exchangeId as string)) {
         const copies: Set<string> = new Set(byId(r.mutated, id).map(x => JSON.stringify(x)))
-        assert.equal(copies.size, 1, `${m.name}: copies of ${id} disagree`)
+        assert.ok(copies.size <= 1, `${m.name}: copies of ${id} disagree`)
       }
     }
   })
@@ -237,7 +264,14 @@ describe('clean-twin mutators (meta-test against mock kernels)', () => {
     const bare: FuzzSubject = {
       kind: 'oracle_input',
       oracle: 'synthetic',
-      input: { probeExchange: { ...probe, responseBody: undefined } },
+      input: {
+        probeExchange: {
+          ...probe,
+          responseBody: undefined,
+          actorPersona: null,
+          requestHeaders: {},
+        },
+      },
     }
     for (const m of CLEAN_TWIN_MUTATORS) {
       const r = m.mutate(bare)
@@ -279,6 +313,7 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
       skippedBaselines: unknown[]
       elapsedMs: number
       applied: { fixture: string; mutator: MutatorName }[]
+      modelCheck: { checked: number; counterexamples: unknown[]; skippedBaselines: unknown[] }
     }
     assert.ok(report.appliedCount > 0, 'vacuous fuzz run')
     assert.deepEqual(report.counterexamples, [])
@@ -290,9 +325,18 @@ describe('kernel-clean-twin-fuzzer CLI main (in-process, untouched kernel)', () 
       budgetMs: 5000,
     })
     assert.ok(
-      report.applied.every(a => a.fixture.startsWith('tests/parity/tp-scenarios/')),
-      'every seed is a TP scenario KIS capture',
+      report.applied.every(
+        a =>
+          a.fixture.startsWith('tests/parity/tp-scenarios/') ||
+          a.fixture.startsWith('tests/parity/corpus/'),
+      ),
+      'every seed is a TP scenario KIS capture or a recorded corpus causal TP',
     )
+    assert.ok(report.applied.some(a => a.fixture.startsWith('tests/parity/tp-scenarios/')))
+    assert.ok(report.applied.some(a => a.fixture.startsWith('tests/parity/corpus/')))
+    assert.ok(report.modelCheck.checked > 0, 'vacuous relational model check')
+    assert.deepEqual(report.modelCheck.counterexamples, [])
+    assert.deepEqual(report.modelCheck.skippedBaselines, [])
     assert.ok(
       new Set(report.applied.map(a => a.mutator)).size >= 4,
       'most mutator classes reach the kernel',

@@ -11,13 +11,21 @@
  * applied and each mutant replays through the untouched kernel (`evaluateSnapshot()` for KIS snapshots,
  * `createKernel()` for direct oracle inputs).
  *
- * Exit 0: every applied mutant rejected (0 FP) and at least one mutator applied.
- * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample.
+ * Fast lane (`clean-twin-corpus-seeds.mts`, both modes): every recorded relational true-positive causal sealer pin of
+ * `tests/parity/corpus/` the kernel still confirms is a further seed (judged by BOTH `kernel.evaluateCausalProof` and
+ * `evaluateSnapshot`), and the exhaustive relational model checker (`clean-twin-model-checker.mts`: 1,024 cells of
+ * tenant x role x owner x grant x wire x host order) runs over one seed per proof class. `--fast` runs only this lane
+ * (no seam pool, `<5s`); the default full run adds the twin-cell scenario seeds.
+ *
+ * Exit 0: every applied mutant and every realized must-reject model cell rejected (0 FP), at least one mutator applied.
+ * Exit 1: a mutant confirmed; stderr carries each exact `{ fixture, mutator, confirmed: true }` counterexample, and
+ * each confirming model cell as its auto-shrunk minimal `{ model: witness }` JSON (both on `CLEAN_TWIN_FP` lines).
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run (no confirming seed or zero applied
  * mutants).
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
- * `--input` subjects), `--json` (full report on stdout).
+ * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
+ * `--json` (full report on stdout).
  */
 import { readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
@@ -42,13 +50,22 @@ import {
   type FuzzSubject,
   type FuzzVerdict,
 } from './lib/clean-twin-mutator.mts'
+import {
+  corpusCausalSeeds,
+  evaluateBoth,
+  MODEL_EVALUATORS,
+  modelSeedsOf,
+} from './lib/clean-twin-corpus-seeds.mts'
+import { modelCheck, type ModelReport } from './lib/clean-twin-model-checker.mts'
 import { assertLocalHeavyAllowed } from './lib/forbid-local-heavy.mts'
 
 const SCENARIOS_REL = 'tests/parity/tp-scenarios'
+const REPO = resolve(import.meta.dirname, '..')
 
 interface Args {
   readonly inputs: readonly string[]
   readonly scenarios: boolean
+  readonly fast: boolean
   readonly json: boolean
 }
 
@@ -56,6 +73,7 @@ function parseArgs(argv: readonly string[]): Args {
   const inputs: string[] = []
   let scenarios = true
   let json = false
+  let fast = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--input') {
@@ -64,14 +82,19 @@ function parseArgs(argv: readonly string[]): Args {
       inputs.push(resolve(v))
     } else if (a === '--no-scenarios') scenarios = false
     else if (a === '--json') json = true
+    else if (a === '--fast') fast = true
     else throw new Error(`unknown argument ${a}`)
   }
-  return { inputs, scenarios, json }
+  if (fast && !scenarios) throw new Error('--fast and --no-scenarios are exclusive')
+  return { inputs, scenarios, fast, json }
 }
 
 const kernel = createKernel()
 
 function evaluate(subject: FuzzSubject): FuzzVerdict {
+  // A causal capsule replays through BOTH kernel entrypoints (the facade request and the KIS replay).
+  if (subject.kind === 'kis' && isRec(subject.snapshot) && isRec(subject.snapshot.causal))
+    return evaluateBoth(subject)
   if (subject.kind === 'kis') {
     const v = evaluateSnapshot(subject.snapshot as KernelInputSnapshotV1)
     // A snapshot the replay cannot hydrate fails closed: it never confirms.
@@ -182,10 +205,16 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   let args: Args
   let fixtures: FuzzFixture[]
   let misses: SeedMiss[] = []
+  let model: ModelReport | null = null
   try {
     args = parseArgs(argv)
     fixtures = inputFixtures(args)
     if (args.scenarios) {
+      const corpus = corpusCausalSeeds(REPO)
+      model = modelCheck(modelSeedsOf(corpus), MODEL_EVALUATORS)
+      fixtures = [...corpus, ...fixtures]
+    }
+    if (args.scenarios && !args.fast) {
       const seeded = await scenarioFixtures()
       fixtures = [...seeded.fixtures, ...fixtures]
       misses = seeded.misses
@@ -197,18 +226,32 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   const fuzzed = fuzzCleanTwins(fixtures, evaluate)
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
   const ms = Math.round(performance.now() - started)
-  if (args.json) io.stdout(`${JSON.stringify({ ...report, elapsedMs: ms }, null, 2)}\n`)
+  if (args.json)
+    io.stdout(`${JSON.stringify({ ...report, modelCheck: model, elapsedMs: ms }, null, 2)}\n`)
   for (const b of report.skippedBaselines)
     io.stderr(
       `kernel-clean-twin-fuzzer: baseline ${b.fixture} does not confirm (${String(b.rejectedBy)}); skipped\n`,
     )
-  if (report.counterexamples.length > 0) {
-    for (const c of report.counterexamples) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
+  for (const b of model?.skippedBaselines ?? [])
     io.stderr(
-      `kernel-clean-twin-fuzzer: FAIL ${report.counterexamples.length} adversarial clean-twin mutant(s) confirmed ` +
-        `(0.0% FP contract broken) — fix the kernel before R3-05 review\n`,
+      `kernel-clean-twin-fuzzer: model seed ${b.seed} does not confirm on ${b.evaluator} (${String(b.rejectedBy)}); skipped\n`,
+    )
+  const witnesses = model?.counterexamples ?? []
+  if (report.counterexamples.length > 0 || witnesses.length > 0) {
+    for (const c of report.counterexamples) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
+    for (const w of witnesses) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify({ model: w })}\n`)
+    io.stderr(
+      `kernel-clean-twin-fuzzer: FAIL ${report.counterexamples.length} adversarial clean-twin mutant(s) and ` +
+        `${witnesses.length} relational model cell(s) confirmed (0.0% FP contract broken) — fix the kernel before ` +
+        `R3-05 review\n`,
     )
     return 1
+  }
+  if (model !== null && model.checked === 0) {
+    io.stderr(
+      `kernel-clean-twin-fuzzer: VACUOUS model check: ${model.seeds} seed(s), 0 realized must-reject cells\n`,
+    )
+    return 2
   }
   if (report.appliedCount === 0) {
     io.stderr(
@@ -218,14 +261,20 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
   }
   const summary =
     `kernel-clean-twin-fuzzer: OK fixtures=${report.fixtures} applied=${report.appliedCount} ` +
-    `skipped=${report.skipped.length} fp=0 elapsedMs=${ms}\n`
+    `skipped=${report.skipped.length} fp=0` +
+    (model === null
+      ? ''
+      : ` model_seeds=${model.seeds} model_cells=${model.cells} model_checked=${model.checked} ` +
+        `model_unrealized=${model.unrealized}`) +
+    ` elapsedMs=${ms}\n`
   if (args.json) io.stderr(summary)
   else io.stdout(summary)
   return 0
 }
 
 if (import.meta.main) {
-  assertLocalHeavyAllowed('kernel-clean-twin-fuzzer') // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`
+  // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`; `--fast` is pure in-process replay (no seam pool).
+  if (!process.argv.includes('--fast')) assertLocalHeavyAllowed('kernel-clean-twin-fuzzer')
   process.exitCode = await main(process.argv.slice(2), {
     stdout: chunk => process.stdout.write(chunk),
     stderr: chunk => process.stderr.write(chunk),
