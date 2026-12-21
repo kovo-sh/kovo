@@ -27,6 +27,7 @@ import { Execution, productionTurnTimeouts } from '../src/server/execution.ts'
 import { computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
 import { assertLocalLabAllowed, getSharedLabRunner, LabRunner } from '../src/server/lab-runner.ts'
+import { labRunAttachScope } from '../src/server/runtime/lab/lab-attach-fork.ts'
 import { acquireScanFsSentinel, type ScanFsSentinel } from '../src/server/runtime/lab/lab-fs-sentinel-handoff.ts'
 import { LAB_SENSORS_FILE_ENV, openLabSensorsHandoff, type LabSensorsHandoff } from '../src/server/runtime/lab/lab-sensors-handoff.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
@@ -571,7 +572,8 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
         emit: (kind, message, detail) => storage.event(runId, kind, message, detail),
       })
       stampSeedManifestIntake(storage, runId, seedGeneration.manifest) // durable: /kovo-shared/seed-manifest.json
-      await labSeed?.bindRun(runId, labRunner) // split-horizon: the IdP alias reaches the run's cross-site browser
+      // split-horizon: the IdP alias reaches the run's cross-site browser; sensors watch the booted / attached stack
+      await labSeed?.bindRun(runId, labRunner, labRunAttachScope(labHandle !== undefined, validatedOrigins[0] ?? ''))
     }
     if (externalReport) stampExternalReportIntake(storage, runId, externalReport) // durable: never benchmark-eligible
     stampFocusEndpointsIntake(storage, runId, opts.focusEndpoints) // dev-only focus: never benchmark-eligible

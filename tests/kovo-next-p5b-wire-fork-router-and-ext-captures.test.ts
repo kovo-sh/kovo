@@ -450,14 +450,14 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
     close: async () => {
       closes += 1
     },
-  })
+  }, { kind: 'lab' })
   const bound = runner.extPlaneCapturesFor('run-ext-planes')
   assert.equal(bound.kind, 'bound')
   if (bound.kind === 'bound') assert.equal(bound.port, planeCaptures)
   await runner.stopLabTarget('run-ext-planes')
   assert.equal(closes, 1)
   assert.equal(runner.extPlaneCapturesFor('run-ext-planes').kind, 'unbound')
-  assert.deepEqual(await runner.forkPortFor('run-ext-planes').fork(AbortSignal.timeout(1_000)), {
+  assert.deepEqual(await runner.forkPortFor('run-ext-planes', { kind: 'lab' }).fork(AbortSignal.timeout(1_000)), {
     kind: 'unavailable',
     reason: 'no_lab_target',
   })

@@ -38,6 +38,7 @@ import {
 import { createLabSocketDir } from '../../src/server/runtime/lab/lab-socket-dir.ts'
 import { labBootTimeoutMs } from '../../src/server/lab-runner.ts'
 import type { LabRunner } from '../../src/server/lab-runner.ts'
+import type { LabRunAttachScope } from '../../src/server/runtime/lab/lab-attach-fork.ts'
 import type { LabRunExtServicesBinding } from '../../src/server/runtime/lab/lab-run-ext-services.ts'
 import type { LabConfig } from '../../src/server/runtime/lab/lab-proxy-spec.ts'
 import { resolveLabColdBootDiscoveryMs } from '../../src/server/run-safety-budgets.ts'
@@ -418,7 +419,7 @@ export type CliLabSeedReport = FixtureSnapshotTelemetry & {
 export interface CliLabSeed {
   readonly generation: CliSeedGeneration
   /** Hand the rehydrated ext host to the run's LabRunner: its resolver map reaches the run's cross-site browser. */
-  bindRun(runId: string, runner: Pick<LabRunner, 'bindExternalServices'>): Promise<void>
+  bindRun(runId: string, runner: Pick<LabRunner, 'bindExternalServices'>, scope: LabRunAttachScope): Promise<void>
   /** Restore + verify the generation at the run boundary, close the ext host, and drop the snapshot. */
   close(): Promise<CliLabSeedReport>
 }
@@ -450,8 +451,8 @@ export async function openCliLabSeed(
     const opened = ext
     return {
       generation,
-      bindRun: async (runId, runner) => {
-        await runner.bindExternalServices(runId, opened.binding)
+      bindRun: async (runId, runner, scope) => {
+        await runner.bindExternalServices(runId, opened.binding, scope)
       },
       close: async () => {
         try {

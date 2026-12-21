@@ -405,8 +405,35 @@ const finishRun: Grammar['finish'] = (parsed, role, fail) => {
     fail('forbidden_value', '--volumes-from is never admitted on a detached run')
 }
 
+/**
+ * `127.0.0.1:0:<port>[/tcp]` only: an engine-chosen ephemeral host port on the loopback address (an attached-target
+ * fork's origin). A fixed host port, a non-loopback / unset host address, a range or `--publish-all` is refused.
+ */
+const PUBLISH_LOOPBACK_EPHEMERAL = valueFlag(value => {
+  const [spec = '', proto, ...extra] = value.split('/')
+  const [host, hostPort, containerPort, ...rest] = spec.split(':')
+  const port = Number(containerPort)
+  const ok =
+    extra.length === 0 &&
+    (proto === undefined || proto === 'tcp') &&
+    rest.length === 0 &&
+    host === '127.0.0.1' &&
+    hostPort === '0' &&
+    containerPort !== undefined &&
+    String(port) === containerPort &&
+    Number.isInteger(port) &&
+    port > 0 &&
+    port <= 65535
+  return ok ? null : `--publish "${value}" must be 127.0.0.1:0:<port> (ephemeral loopback host port)`
+})
+
 const RUN = grammar(
-  [...CONTAINER_SPEC_ROWS, ['--detach', BOOL, 'd'], ['--volumes-from', VOLUMES_FROM]],
+  [
+    ...CONTAINER_SPEC_ROWS,
+    ['--detach', BOOL, 'd'],
+    ['--volumes-from', VOLUMES_FROM],
+    ['--publish', PUBLISH_LOOPBACK_EPHEMERAL, 'p'],
+  ],
   false,
   finishRun,
 )

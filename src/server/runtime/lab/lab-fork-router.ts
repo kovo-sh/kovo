@@ -81,6 +81,10 @@ export type LabForkUnavailableReason =
   | 'db_connections_ambiguous'
   /** The run was disposed while this fork was starting; anything it launched is already torn down. */
   | 'run_disposed'
+  /** Attach mode: the primary joins several networks and none is the ONE it shares with the live DB. */
+  | 'attach_network_ambiguous'
+  /** Attach mode: the primary runs as root, so its SQLite file is unshareable with a non-root fork. */
+  | 'sqlite_root_owned'
 
 /** One live fork universe: its own primary container, DB fork and host loopback origin. */
 export interface LabForkUniverse {
@@ -468,7 +472,7 @@ interface ForkRun {
 }
 
 /** `promise`, or `signal`'s reason as soon as the caller aborts (the shared work itself keeps running). */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+export function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason as unknown)
   return new Promise<T>((resolve, reject) => {
     const onAbort = (): void => reject(signal.reason as unknown)

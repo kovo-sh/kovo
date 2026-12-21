@@ -365,7 +365,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
           closes += 1
           await runHost.close()
         },
-      })
+      }, { kind: 'lab' })
       // No lab booted under the run: the eBPF sensor reports an unmapped cgroup, never a fabricated watch.
       const ebpf = runHost.ebpfSensorStatus()
       assert.equal(ebpf.kind === 'unavailable' ? ebpf.reason : ebpf.kind, 'cgroup_unmapped')
@@ -435,7 +435,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
           attachSensors: () =>
             Promise.reject(new Error('a refused binding never attaches sensors')),
           close: () => runHost.close(),
-        }),
+        }, { kind: 'lab' }),
         /not an allowlisted lab external alias/,
       )
       assert.deepEqual([...runner.extResolverFor('run-ext-b').virtualUpstreams()], [])

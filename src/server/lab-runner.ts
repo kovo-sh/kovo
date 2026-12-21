@@ -67,6 +67,7 @@ import { forgetLabProvisioning, provisionLabPersonasAndCustody } from './runtime
 import { LabRunExtServices } from './runtime/lab/lab-run-ext-services.ts'
 import type { LabExtPlaneCaptures, LabRunExtServicesBinding } from './runtime/lab/lab-run-ext-services.ts'
 import { LabForkRouter, discoverLabForkLiveDbs, labForkTemplateOf } from './runtime/lab/lab-fork-router.ts'
+import { LabAttachForkRouter, discoverAttachLiveDbs, labSensorContainers, type LabRunAttachScope } from './runtime/lab/lab-attach-fork.ts'
 import type { DbPlantExecutor } from './runtime/lab/db-plant.ts'
 import type { LabForkPort, LabForkPrimaryLaunch } from './runtime/lab/lab-fork-router.ts'
 import type { LabExtResolverMap } from './runtime/lab/lab-ext-resolver.ts'
@@ -203,10 +204,15 @@ export class LabRunner extends LabRunnerBase {
    * Bind the run's started lab external services (OIDC IdP / HTTP sink / SMTP mocks) and build its split-horizon
    * resolver map; the host closes on stop/stopAll. A refused canonical origin closes the host before rethrowing.
    */
-  bindExternalServices(runId: string, binding: LabRunExtServicesBinding): Promise<LabExtResolverMap> {
-    // Physical sensors watch the run's own or adopted lab's live target containers (none: the sensor is unmapped).
+  async bindExternalServices(runId: string, binding: LabRunExtServicesBinding, scope: LabRunAttachScope): Promise<LabExtResolverMap> {
+    // Physical sensors watch the run's own / adopted lab's live target containers, else the attached origin's holder.
     const labRunId = this.labLogRunIdFor(runId) ?? runId
-    const containers = this.supervisor.getActiveRun(labRunId)?.containerIds ?? []
+    const booted = this.supervisor.getActiveRun(labRunId)?.containerIds ?? []
+    const containers = await labSensorContainers(this.forkExec, scope, booted, new AbortController().signal)
+      .catch(async (err: unknown) => {
+        await binding.close() // fail closed: nothing left listening for a binding that never bound
+        throw err
+      })
     return this.extServices.bind(runId, binding, { containers, docker: this.docker })
   }
   /** The run's split-horizon resolver map (`LiveRunSession.labExtResolverMap`); empty when none is bound. */
@@ -273,8 +279,21 @@ export class LabRunner extends LabRunnerBase {
       healthTimeoutMs: this.supervisor.getActiveRun(runId)?.labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS,
     }),
   })
-  forkPortFor(runId: string): LabForkPort {
-    return this.forks.portFor(runId)
+  /** Attach-mode fork universes (`--local-lab --origin`): the template is read from the running stack itself. */
+  private readonly attachForks = new LabAttachForkRouter({
+    exec: this.forkExec, supervisor: this.supervisor, universe: this.universePort, healthTimeoutMs: DEFAULT_LAB_HEALTH_TIMEOUT_MS,
+    discover: (origin, signal) => discoverAttachLiveDbs(this.forkExec, origin, signal),
+  })
+  /** The run's fork port: its booted / adopted lab's router, else (attach scope, no lab booted) the attach router. */
+  forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {
+    const lab = this.forks.portFor(runId)
+    if (scope.kind === 'lab') return lab
+    const attach = this.attachForks.portFor(runId, scope.origin)
+    return { fork: signal => (this.getTarget(runId) ? lab : attach).fork(signal) }
+  }
+  /** Tear down the run's attach-mode forks and DB universe (session close; a booted lab tears down on stop). */
+  disposeAttachForks(runId: string): Promise<void> {
+    return this.attachForks.disposeRun(runId)
   }
 
   /** Per-run `kovo-net-sinkhole` + `kovo-db-tap` host streams; closed on stop, stopAll, and a failed boot. */
@@ -301,7 +320,9 @@ export class LabRunner extends LabRunnerBase {
 
   private async stopActiveStack(runId: string): Promise<void> {
     try {
-      await this.forks.disposeRun(runId).finally(() => super.stopLabTarget(runId))
+      await this.forks.disposeRun(runId)
+        .finally(() => this.attachForks.disposeRun(runId))
+        .finally(() => super.stopLabTarget(runId))
     } finally {
       try {
         await closeRunEgressSink(this.egressSinks, runId)
@@ -320,7 +341,7 @@ export class LabRunner extends LabRunnerBase {
     await Promise.all(boots.map(([, boot]) => boot.settled))
     const runIds = [...this.launchProfiles.keys()]
     try {
-      await this.forks.disposeAll().finally(() => super.stopAll())
+      await this.forks.disposeAll().finally(() => this.attachForks.disposeAll()).finally(() => super.stopAll())
     } finally {
       try {
         await Promise.all([...this.egressSinks.keys()].map(runId => closeRunEgressSink(this.egressSinks, runId)))
