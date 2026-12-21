@@ -158,19 +158,13 @@ test('assessTenantBoundaryRelation: cross tenant, claimed peer tiers, holder cus
   )
 })
 
-test('WAVE-BL12 platform scope: the typed actorPlatformScope flag or the folded legacy token seals the prober', () => {
+test('WAVE-BL12 platform scope: the folded platform-scope role token seals the prober', () => {
   const plain = { sameTenantPeer: 'not_claimed' } as const
-  const kind = (prober: ReturnType<typeof party> & { readonly actorPlatformScope?: boolean }) => {
+  const kind = (prober: ReturnType<typeof party>) => {
     const r = assessTenantBoundaryRelation(party('a', 't1', 'owner'), prober, plain, NO_H)
     return r.kind === 'rejected' ? r.code : r.kind
   }
-  // Typed vault attestation on an opaque role label: sealed with no role-name word at all.
-  assert.equal(
-    kind({ ...party('b', 't2', 'ops'), actorPlatformScope: true }),
-    'prober_platform_scope',
-  )
-  assert.equal(kind({ ...party('b', 't2', 'ops'), actorPlatformScope: false }), 'cross_tenant')
-  // Trap 1: a legacy string-only vault stays sealed through the separator + membership-suffix fold.
+  // Trap 1: a string-only vault stays sealed through the separator + membership-suffix fold.
   for (const role of [
     'superadmin',
     'Super_Admin (tenant-b)',
@@ -178,15 +172,15 @@ test('WAVE-BL12 platform scope: the typed actorPlatformScope flag or the folded 
     'Super Admin',
   ])
     assert.equal(kind(party('b', 't2', role)), 'prober_platform_scope', role)
-  for (const role of ['admin', 'owner', 'org_admin', 'super', 'superadmins'])
+  for (const role of ['admin', 'owner', 'org_admin', 'super', 'superadmins', 'ops'])
     assert.equal(kind(party('b', 't2', role)), 'cross_tenant', role)
-  // The pool seal keys by principal: the same prober showing the typed flag on any round hop rejects.
+  // The pool seal keys by principal: the same prober showing the platform-scope role on any round hop rejects.
   const prober = { ...party('b', 't2', 'ops'), credentialFingerprint: 'fp-b' }
-  const flagged = { ...prober, actorPlatformScope: true }
+  const scoped = { ...prober, actorRole: 'Super Admin' }
   assert.equal(proberScopeReject(prober, [prober]), null)
-  assert.equal(proberScopeReject(prober, [prober, flagged]), 'prober_platform_scope')
+  assert.equal(proberScopeReject(prober, [prober, scoped]), 'prober_platform_scope')
   assert.equal(
-    proberScopeReject(prober, [{ ...flagged, actorPersona: 'c', credentialFingerprint: 'fp-c' }]),
+    proberScopeReject(prober, [{ ...scoped, actorPersona: 'c', credentialFingerprint: 'fp-c' }]),
     null,
   )
 })
