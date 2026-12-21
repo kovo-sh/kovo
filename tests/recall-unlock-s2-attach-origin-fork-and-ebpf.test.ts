@@ -477,7 +477,10 @@ test('attach fork (SQLite staged): disposeRun and a failed launch remove the sta
     h2.router.portFor('run-f', ORIGIN).fork(AbortSignal.timeout(4_000)),
     /run failed/,
   )
-  assert.ok(failing.calls.some(a => a[0] === 'exec' && a[2] === 'base64'), 'staged before run')
+  assert.ok(
+    failing.calls.some(a => a[0] === 'exec' && a[2] === 'base64'),
+    'staged before run',
+  )
   assert.ok(!existsSync(stagedDirOf(h2.stateDir)), 'a failed launch removes the staged snapshot')
   assert.deepEqual(universe.drops, ['fork-00112233aabbccdd'])
   assert.equal(readLabRunRecord(h2.stateDir, 'run-f'), null)

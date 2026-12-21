@@ -379,7 +379,12 @@ export class LabAttachForkRouter {
     if (checkout.kind === 'unsupported') return { kind: 'unavailable', reason: checkout.reason }
     const { template } = started
     const forkConn = checkout.handle.connection
-    const placement = attachDbPlacement(started, forkConn, this.#deps.supervisor.stateDir, checkout.handle.forkId)
+    const placement = attachDbPlacement(
+      started,
+      forkConn,
+      this.#deps.supervisor.stateDir,
+      checkout.handle.forkId,
+    )
     const staged = placement.kind === 'host_staged' && forkConn.engine === 'sqlite'
     const rewrite = rewriteForkDbEnv({
       env: template.env,
