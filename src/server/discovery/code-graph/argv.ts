@@ -6,7 +6,8 @@
 import { parseTierFilter } from './grammar-fields.ts'
 import type { QueryOptions, TierFilter, WalkDepth } from './types.ts'
 
-const CODE_GRAPH_FLAGS = '[--json] [--tier lexical|self|typed|import|name-unique|any] [--depth N|all] <cmd>'
+const CODE_GRAPH_FLAGS =
+  '[--json] [--tier lexical|self|typed|import|name-unique|any] [--depth N|all] <cmd>'
 
 /** The query commands both surfaces serve (the operator CLI adds `--db` + `build`). */
 const CODE_GRAPH_QUERY_COMMANDS = `  overview                               repo topology summary + example commands

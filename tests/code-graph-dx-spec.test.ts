@@ -157,7 +157,11 @@ describe('code-graph-dx flash-dx-eval spec', () => {
       'graph_unresolved',
     )
     assert.equal(
-      await failureClassOf('code_graph', 'java-servlet-wrapper', reply([offTarget, viaPath], java.answer)),
+      await failureClassOf(
+        'code_graph',
+        'java-servlet-wrapper',
+        reply([offTarget, viaPath], java.answer),
+      ),
       null,
     )
   })
