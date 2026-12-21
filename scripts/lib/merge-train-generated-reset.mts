@@ -10,18 +10,19 @@
  *   - `derived`: a regen row runs its generator on the merged tree (`runGeneratedJsonRegen`: the post-job offload
  *     routing, never inline). The fast-test timing seed is never a train-owned row here (`baseReset: 'none'`): a batch
  *     that adds, deletes or renames a test leaves it untouched (its measured refresh is its one writer).
- *   - `shrink-only-ratchet`: the batch's own sanctioned adds (array records carrying a non-empty `owner` + `ticket`
- *     and a current `YYYY-MM-DD` `expires`: check-unwired's `--allow-add-with-ticket` contract, plus every scalar
- *     member equal to such a record's `key`) are carried onto the base copy, then the row's generator prunes it.
- *     A new `ticketedAdditions` record also needs an `Allow-unwired-ticket: <ticket>` trailer in base..tip
- *     (unwired-ticket-gate.mts); without one it is never carried, so the merged-tree check fails on the branch.
- *     When the host fence (ratchet-regen-fence.mts `fenceRatchetRegen`) sees a new key or
- *     raised count (e.g. base-grandfathered entries the generator re-emits), the regen's shrink-only subset is kept if
- *     it adds nothing over base and the row's own check passes on it, so the batch's prunes still land.
- *     `growth_refused` (the ratchet's own fence: the generator ran and exited RATCHET_REFUSAL_EXIT, or the host fence
- *     found no admissible subset, or the subset's check failed) keeps the reset copy, so the merged-tree gate's own check
- *     fails on the real regression and the eject / bisect path attributes it to the branch
- *     (`GENERATED_RESET_RATCHET_REFUSED` on stderr). Any other generator failure is an `infra_fault`, never blame.
+ *   - `shrink-only-ratchet`: the reset copy is seeded, never the raw base copy: per key the tightest committed value
+ *     across base and every member's committed changes (each member's copy read against its own fork point from base;
+ *     ratchet-regen-fence.mts `seedShrinkOnlyCopy`), members' new keys carried as committed, so it is never looser than
+ *     any member's committed version (`GENERATED_RESET_SEEDED` names the members). A new `ticketedAdditions` record
+ *     also needs an `Allow-unwired-ticket: <ticket>` trailer in base..tip (unwired-ticket-gate.mts); without one it is
+ *     never carried, so the merged-tree check fails on the branch. The row's generator then only prunes the seed: when
+ *     the host fence (ratchet-regen-fence.mts `fenceRatchetRegen`, judged against the seed) sees a new key or raised
+ *     count, the regen's shrink-only subset is kept if it adds nothing over the seed and the row's own check passes
+ *     on it, so the batch's prunes still land. `growth_refused` (the ratchet's own fence: the generator ran and exited
+ *     RATCHET_REFUSAL_EXIT, or the host fence found no admissible subset, or the subset's check failed) keeps the
+ *     seeded copy, so the merged-tree gate's own check reports real growth over base and the eject / bisect path
+ *     attributes it to the branch (one `GENERATED_RESET_RATCHET_REFUSED path=… kept=seeded rejected="…"` line per
+ *     row on stderr). Any other generator failure is an `infra_fault`, never blame.
  *
  * Selection runs on each row's train scope (merge-train-regen-scope.mts): the kernel manifest only when the batch
  * touches the kernel trees, its generator, the move ledger, or a file the base manifest lists, never on any other
@@ -37,7 +38,7 @@
  * merge-batch settles the group as a retriable infra fault (merge-infra-verdict `infraFaults`), never a branch reject.
  *
  * CLI: node scripts/lib/merge-train-generated-reset.mts --repo <repo> --base <sha> --tip <sha> [--branch <name>]...
- *   (the tip is treated as a `branch` tip: never re-issued) prints the (possibly new) tip sha; exit 0, or the fault table's `setup` exit (INFRA_FAULT_EXIT, tip printed
+ *   (each `--branch` resolved in `<repo>`; the tip is treated as a `branch` tip: never re-issued) prints the (possibly new) tip sha; exit 0, or the fault table's `setup` exit (INFRA_FAULT_EXIT, tip printed
  *   unchanged) on an infra fault.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -78,10 +79,12 @@ import {
   ticketAuthorized,
 } from './unwired-ticket-gate.mts'
 import {
+  type CommittedCopy,
   type FencedRatchetRegen,
   fenceRatchetRegen,
   ratchetCopyDefect,
   recordRatchetGrowth,
+  seedShrinkOnlyCopy,
 } from './ratchet-regen-fence.mts'
 
 type Env = Record<string, string | undefined>
@@ -95,13 +98,20 @@ export const GENERATED_RESET_FAILED_TAG = 'GENERATED_RESET_FAILED'
 const RATCHET_REFUSAL_EXIT = 1
 
 /**
- * One row's reset in the worktree: rebuilt; `growth_refused` (the ratchet's own fence: reset copy kept, the branch's
+ * One row's reset in the worktree: rebuilt; `growth_refused` (the ratchet's own fence: seeded copy kept, the branch's
  * regression); or `infra_fault` (the generator never produced a verdict: fail closed, never the branch's growth).
  */
 type RowReset =
   | { readonly kind: 'rebuilt' }
-  | { readonly kind: 'growth_refused'; readonly reason: string }
+  | {
+      readonly kind: 'growth_refused'
+      readonly reason: string
+      readonly rejected: readonly string[]
+    }
   | { readonly kind: 'infra_fault'; readonly reason: string }
+
+/** A batch member: its name and the committed head the train merged. */
+type Member = { readonly name: string; readonly sha: string }
 
 /** normalizeGeneratedTip's result: the (possibly new) tip, or an infra fault with the composed tip unnormalized. */
 export type GeneratedTip =
@@ -113,84 +123,38 @@ type Ctx = {
   readonly base: string
   readonly tip: string
   readonly branches: readonly string[]
+  readonly members: readonly Member[]
   readonly env: Env
   readonly tipOwner: TipOwner
 }
 
 const say = (line: string) => void process.stderr.write(`${line}\n`)
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
-
-/** check-unwired's `--allow-add-with-ticket` metadata contract: owner + ticket + an unexpired YYYY-MM-DD `expires`. */
-function sanctioned(el: unknown, today: string): el is Record<string, unknown> & { key: string } {
-  return (
-    isRecord(el) &&
-    nonEmpty(el.key) &&
-    nonEmpty(el.owner) &&
-    nonEmpty(el.ticket) &&
-    typeof el.expires === 'string' &&
-    ISO_DATE.test(el.expires) &&
-    el.expires >= today
-  )
+/**
+ * Every member's committed copy of `path` that differs from the copy at its fork point from `c.base` (the members that
+ * changed the row). A member without the file is skipped; a copy that cannot seed (not JSON, or a codec-rejected bl
+ * baseline) is skipped loudly (`GENERATED_RESET_SEED_SKIPPED`): it holds no committed value.
+ */
+function committedCopies(c: Ctx, path: string): CommittedCopy[] {
+  return c.members.flatMap(m => {
+    const head = blobAt(c.repo, m.sha, path, c.env)
+    const fork = gitOut(c.repo, ['merge-base', c.base, m.sha], c.env).trim()
+    const forkText = blobAt(c.repo, fork, path, c.env)
+    if (head === null || head === forkText) return []
+    const defect = ratchetCopyDefect(head) ?? (forkText === null ? null : jsonDefect(forkText))
+    if (defect === null) return [{ label: m.name, fork: forkText, head }]
+    say(`GENERATED_RESET_SEED_SKIPPED path=${path} branch=${m.name} reason="${oneLine(defect)}"`)
+    return []
+  })
 }
 
-/**
- * A carried array in the ratchet generator's own order (check-unwired `--write-baseline`): records by `key`
- * (`localeCompare`), scalars by code unit. The carried copy is then byte-stable whatever order the batch's branches
- * appended in, and a `growth_refused` row (the carried copy kept as is) never churns from an unsorted append.
- */
-function sortedLikeGenerator(els: readonly unknown[]): unknown[] {
-  const keyOf = (el: unknown) => (isRecord(el) && typeof el.key === 'string' ? el.key : null)
-  if (els.every(el => keyOf(el) !== null))
-    return [...els].sort((a, b) => keyOf(a)!.localeCompare(keyOf(b)!))
-  if (els.every(el => typeof el === 'string')) return [...(els as string[])].sort()
-  return [...els]
-}
-
-/**
- * `baseText` plus the batch's sanctioned adds from `tipText` (see the module doc): per top-level array, tip records
- * absent from base by `key`, then tip scalar members equal to a carried key and absent from base. A new
- * `ticketedAdditions` record is carried only when an `Allow-unwired-ticket` trailer in base..tip names its ticket
- * (`allowed()`, read lazily; unwired-ticket-gate.mts): the list is shrink-only otherwise. Throws on non-JSON.
- */
-function carryTicketedAdds(
-  baseText: string,
-  tipText: string,
-  today: string,
-  allowed: () => ReadonlySet<string>,
-): string {
-  const base: unknown = JSON.parse(baseText)
-  const tip: unknown = JSON.parse(tipText)
-  if (!isRecord(base) || !isRecord(tip)) return baseText
-  const out: Record<string, unknown> = { ...base }
-  const carried = new Set<string>()
-  const arrays = Object.entries(tip).filter((e): e is [string, unknown[]] => Array.isArray(e[1]))
-  for (const [field, els] of arrays) {
-    const had = Array.isArray(base[field]) ? (base[field] as unknown[]) : []
-    const keys = new Set(had.filter(isRecord).map(e => e.key))
-    const fresh = els.filter(el => sanctioned(el, today) && !keys.has(el.key))
-    const refused =
-      field === TICKETED_ADDITIONS_FIELD && fresh.length
-        ? fresh.filter(el => !ticketAuthorized(el as { ticket?: unknown }, allowed()))
-        : []
-    for (const el of refused)
-      say(
-        `GENERATED_RESET_TICKET_REFUSED field=${field} key=${(el as { key: string }).key} ` +
-          `ticket=${String((el as { ticket?: unknown }).ticket)} (no Allow-unwired-ticket trailer in base..tip)`,
-      )
-    const adds = fresh.filter(el => !refused.includes(el))
-    for (const el of adds) carried.add((el as { key: string }).key)
-    if (adds.length) out[field] = sortedLikeGenerator([...had, ...adds])
+const jsonDefect = (text: string): string | null => {
+  try {
+    JSON.parse(text)
+    return null
+  } catch (err) {
+    return `fork copy not JSON (${(err as Error).message})`
   }
-  for (const [field, els] of arrays) {
-    const had = Array.isArray(out[field]) ? (out[field] as unknown[]) : []
-    const adds = els.filter(el => typeof el === 'string' && carried.has(el) && !had.includes(el))
-    if (adds.length) out[field] = sortedLikeGenerator([...had, ...adds])
-  }
-  return carried.size ? `${JSON.stringify(out, null, 2)}\n` : baseText
 }
 
 /** The row's regen spec (env overrides applied): its generator and its own check. */
@@ -206,7 +170,8 @@ function regen(row: RegistryRow, wt: string, env: Env) {
 }
 
 /**
- * The host fence on a `passed` shrink-only regen (ratchet-regen-fence.mts `fenceRatchetRegen`): growth keeps the shrink-only subset when it adds nothing over `baseText` and the row's
+ * The host fence on a `passed` shrink-only regen (ratchet-regen-fence.mts `fenceRatchetRegen`, judged against the
+ * seeded `pre`): growth keeps the shrink-only subset when it adds nothing over `pre` and the row's
  * own check passes on `wt` (the batch's prunes land, base-grandfathered entries the generator re-emits stay out);
  * else `refused` keeps `pre`. A check that never produced a verdict (unplaced, spawn error, timeout, kill, or a
  * gateVerdict fault status: 75 = no attested remote rc, 126 / 127 = not run) is an `infra_fault`, never the branch's growth.
@@ -216,13 +181,13 @@ function fenceReset(
   wt: string,
   row: RegistryRow,
   pre: string,
-  baseText: string,
-  refused: (reason: string) => RowReset,
+  refused: (reason: string, rejected: readonly string[]) => RowReset,
 ): RowReset {
   const file = join(wt, row.path)
   let v: FencedRatchetRegen<Exclude<RowToolOutcome, { readonly kind: 'passed' }>>
   try {
-    v = fenceRatchetRegen(file, pre, baseText, () =>
+    // The seed is the ceiling: members' committed keys are in it, so the regen may only prune it.
+    v = fenceRatchetRegen(file, pre, pre, () =>
       runGeneratedJsonCheck(spec(row, c.env), wt, c.env, say),
     )
   } catch (err) {
@@ -252,8 +217,10 @@ function fenceReset(
     file: row.path,
     growth: v.growth,
   } as const
+  // `pre-regen: +k` and `base: +k` name one key (the fence judges against the seed twice).
+  const rejected = [...new Set(v.growth.map(g => g.replace(/^[a-z-]+: /, '')))]
   const check = v.subsetCheck
-  if (check === null) return refused(recordRatchetGrowth(c.env, rec, say))
+  if (check === null) return refused(recordRatchetGrowth(c.env, rec, say), rejected)
   if (check.kind === 'unplaced')
     return { kind: 'infra_fault', reason: `subset check: ${check.detail}` }
   // The ONE shell-status verdict map (gateVerdict): 75 / 126 / 127 (e.g. a remote run with no attested rc) name no verdict.
@@ -267,6 +234,7 @@ function fenceReset(
       conclusive: detail =>
         refused(
           `${recordRatchetGrowth(c.env, rec, say)} (shrink-only subset check failed: ${detail})`,
+          rejected,
         ),
       inconclusive: (fault, detail) => ({
         kind: 'infra_fault',
@@ -276,14 +244,43 @@ function fenceReset(
   )
 }
 
-/** Reset one row in `wt` to `baseText` and rebuild it (see the module doc). */
-function resetRow(
-  c: Ctx,
-  wt: string,
-  row: RegistryRow,
-  baseText: string,
-  tipText: string,
-): RowReset {
+/**
+ * A shrink-only row's reset copy: `baseText` seeded with every member's committed changes (`seedShrinkOnlyCopy`). A
+ * new `ticketedAdditions` record is admitted only when an `Allow-unwired-ticket` trailer in base..tip names its ticket
+ * (read lazily; unwired-ticket-gate.mts). Throws on a git fault or a seed its codec rejects (an infra fault).
+ */
+function seededCopy(c: Ctx, path: string, baseText: string): string {
+  let tickets: ReadonlySet<string> | null = null
+  const allowed = () => (tickets ??= allowedUnwiredTickets(c.repo, c.base, c.tip, c.env))
+  const admit = (at: readonly string[], el: unknown): boolean => {
+    if (at.length !== 1 || at[0] !== TICKETED_ADDITIONS_FIELD) return true
+    const row = (typeof el === 'object' && el !== null ? el : {}) as {
+      key?: unknown
+      ticket?: unknown
+    }
+    if (ticketAuthorized(row, allowed())) return true
+    say(
+      `GENERATED_RESET_TICKET_REFUSED field=${at[0]} key=${String(row.key)} ` +
+        `ticket=${String(row.ticket)} (no Allow-unwired-ticket trailer in base..tip)`,
+    )
+    return false
+  }
+  const copies = committedCopies(c, path)
+  const seeded = seedShrinkOnlyCopy(baseText, copies, admit)
+  if (seeded !== baseText)
+    say(`GENERATED_RESET_SEEDED path=${path} from=${copies.map(m => m.label).join(',')}`)
+  return seeded
+}
+
+/** A refused generator's outcome detail (its exit and growth report), one entry per line. */
+const outputLines = (detail: string): string[] =>
+  detail
+    .split('\n')
+    .map(l => l.trim())
+    .filter(Boolean)
+
+/** Reset one row in `wt` to `baseText` (a shrink-only row: its seeded copy) and rebuild it (see the module doc). */
+function resetRow(c: Ctx, wt: string, row: RegistryRow, baseText: string): RowReset {
   const file = join(wt, row.path)
   const res = row.resolution
   switch (res.baseReset) {
@@ -297,20 +294,13 @@ function resetRow(
         : { kind: 'infra_fault', reason: out.detail }
     }
     case 'shrink-only-ratchet': {
-      let tickets: ReadonlySet<string> | null = null
-      const allowed = () => (tickets ??= allowedUnwiredTickets(c.repo, c.base, c.tip, c.env))
-      const today = new Date().toISOString().slice(0, 10)
-      const carried = carryTicketedAdds(baseText, tipText, today, allowed)
-      // A carried copy its own codec rejects is discarded, never a fault: the regen starts from the base copy.
-      const defect = carried === baseText ? null : ratchetCopyDefect(carried)
-      if (defect !== null)
-        say(`GENERATED_RESET_CARRY_DISCARDED path=${row.path} reason="${oneLine(defect)}"`)
-      const pre = defect === null ? carried : baseText
+      const pre = seededCopy(c, row.path, baseText)
       writeFileSync(file, pre)
       const out = regen(row, wt, c.env)
-      const refused = (reason: string): RowReset => {
+      // A refusal keeps the seeded copy (never the raw base copy): the merged-tree gate reports real growth.
+      const refused = (reason: string, rejected: readonly string[]): RowReset => {
         writeFileSync(file, pre)
-        return { kind: 'growth_refused', reason }
+        return { kind: 'growth_refused', reason, rejected }
       }
       switch (out.kind) {
         case 'unplaced':
@@ -319,7 +309,7 @@ function resetRow(
           // Only the fence's own exit is a verdict; 75 / 126 / 127, spawn error, timeout, kill or any other exit is not.
           const fence = verdictExitsReading([RATCHET_REFUSAL_EXIT], () => out.detail)
           return foldInfraVerdict(gateVerdict(exitStatus(out.exit), row.path, fence), {
-            conclusive: refused,
+            conclusive: detail => refused(detail, outputLines(out.detail)),
             inconclusive: (fault, detail) => ({
               kind: 'infra_fault',
               reason: `${fault}: ${detail}: ${out.detail}`,
@@ -333,7 +323,7 @@ function resetRow(
           return { kind: 'infra_fault', reason: `unknown regen outcome ${JSON.stringify(never)}` }
         }
       }
-      return fenceReset(c, wt, row, pre, baseText, refused)
+      return fenceReset(c, wt, row, pre, refused)
     }
     default: {
       const never: never = res
@@ -414,11 +404,15 @@ function normalizeIn(c: Ctx, wt: string, rows: readonly RegistryRow[]): Generate
   linkWorktreeDeps(c.repo, wt)
   const refusedRows: string[] = []
   for (const [r, b, t] of copies) {
-    const out = resetRow(c, wt, r, b!, t!)
+    const out = resetRow(c, wt, r, b!)
     if (out.kind === 'infra_fault') return failed(c, r.path, out.reason)
     if (out.kind === 'growth_refused') {
       refusedRows.push(r.path)
-      say(`GENERATED_RESET_RATCHET_REFUSED path=${r.path} reason=${oneLine(out.reason)}`)
+      const rejected = oneLine(out.rejected.join('\n')).replaceAll('"', "'")
+      say(
+        `GENERATED_RESET_RATCHET_REFUSED path=${r.path} kept=seeded rejected="${rejected}" ` +
+          `reason=${oneLine(out.reason)}`,
+      )
     }
   }
   const paths = rows.map(r => r.path)
@@ -428,7 +422,7 @@ function normalizeIn(c: Ctx, wt: string, rows: readonly RegistryRow[]): Generate
   })
   if (files.length === 0) return { kind: 'normalized', tip: c.tip }
   const kept = refusedRows.length
-    ? `\nRatchet refused (reset copy kept): ${refusedRows.join(', ')}`
+    ? `\nRatchet refused (seeded copy kept): ${refusedRows.join(', ')}`
     : ''
   return foldRebuilt(
     c,
@@ -463,11 +457,11 @@ export function normalizeGeneratedTip(opts: {
   readonly repo: string
   readonly base: string
   readonly tip: string
-  readonly branches: readonly { readonly name: string }[]
+  readonly branches: readonly Member[]
   readonly env: Env
   readonly tipOwner: TipOwner
 }): GeneratedTip {
-  const c: Ctx = { ...opts, branches: opts.branches.map(b => b.name) }
+  const c: Ctx = { ...opts, branches: opts.branches.map(b => b.name), members: opts.branches }
   const unchanged: GeneratedTip = { kind: 'normalized', tip: c.tip }
   if (c.tip === c.base) return unchanged
   const owned = GENERATED_JSON_REGISTRY.filter(r => r.resolution.baseReset !== 'none')
@@ -548,11 +542,19 @@ function main(argv: readonly string[]): number {
       )
     return v
   }
+  const repo = resolve(need('--repo'))
   const out = normalizeGeneratedTip({
-    repo: resolve(need('--repo')),
+    repo,
     base: need('--base'),
     tip: need('--tip'),
-    branches: branches.map(name => ({ name })),
+    branches: branches.map(name => ({
+      name,
+      sha: gitOut(
+        repo,
+        ['rev-parse', '--verify', '--quiet', `${name}^{commit}`],
+        process.env,
+      ).trim(),
+    })),
     env: process.env,
     tipOwner: 'branch',
   })
