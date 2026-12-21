@@ -137,10 +137,7 @@ test('with a lock present, an emergency ticket is claimed alone with the lock-id
   f.enqueue('agents/high-a', 'high') // older, but not an emergency
   const token = f.lock()
   f.enqueue('agents/fix-a', 'critical') // admitted main_red: the lock is present
-  assert.equal(
-    f.ticket('agents/fix-a').laneAdmission?.via?.kind,
-    'main_red',
-  )
+  assert.equal(f.ticket('agents/fix-a').laneAdmission?.via?.kind, 'main_red')
   const { d, calls, lines } = deps(f)
   const r = await attemptRedFixForward(d)
   assert.deepEqual(calls, [{ branch: 'agents/fix-a', token }])
