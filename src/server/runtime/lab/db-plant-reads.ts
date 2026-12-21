@@ -101,22 +101,27 @@ export async function readSelectMany(
       const column = s.columns[i]
       return `${d.asText(column === undefined ? 'NULL' : d.ident(column))} AS ${alias}`
     })
-    const where = s.keyColumns
-      .flatMap(k => s.keys.map(key => matches(d.ident(k), key)))
-      .join(' OR ')
+    const [only, ...more] = s.keys
+    // A multi-key exact match is one binary `IN (...)` per key column (same semantics as `equals` OR-ed per key).
+    const where = (
+      s.match === 'exact' && more.length > 0
+        ? s.keyColumns.map(k => d.inValues(d.ident(k), [only, ...more]))
+        : s.keyColumns.flatMap(k => s.keys.map(key => matches(d.ident(k), key)))
+    ).join(' OR ')
     return `SELECT ${q} AS ${d.ident('q')}, ${values.join(', ')} FROM ${d.ident(s.table)} WHERE ${where}`
   }
   const { cells, wrap } = selectShape(d, width)
   const fits = (s: SelectSpec): boolean =>
     sqlBytes(wrap([branch(s, 0, cells)])) <= DB_PLANT_READ_SQL_MAX_BYTES
   const parts = keyParts(specs, fits)
-  for (const chunk of branchChunks(d, parts, width, (p, q, c) => branch(p.spec, q, c))) {
-    const rows = await query(chunk.sql, 'select', signal)
-    for (const [at, r] of parseTagged(rows, chunk.items, width, 'select').entries()) {
+  const chunks = branchChunks(d, parts, width, (p, q, c) => branch(p.spec, q, c))
+  const results = await mapInFlight(chunks, chunk => query(chunk.sql, 'select', signal))
+  // Folded back in chunk order, so the rows of a split spec concatenate exactly as a serial read would.
+  for (const [i, chunk] of chunks.entries())
+    for (const [at, r] of parseTagged(results[i]!, chunk.items, width, 'select').entries()) {
       const { spec, of } = chunk.items[at]!
       out[of]!.push(...fitRows(r, spec))
     }
-  }
   return out
 }
 
@@ -198,17 +203,40 @@ export async function readKeyBounds(
     const key = d.asText(d.ident(s.column))
     return `SELECT ${q} AS ${d.ident('q')}, MIN(${key}) AS ${cells[0]}, MAX(${key}) AS ${cells[1]} FROM ${d.ident(s.table)}`
   }
-  for (const chunk of branchChunks(d, specs, 2, branch))
-    for (const rows of parseTagged(
-      await query(chunk.sql, 'keyBounds', signal),
-      chunk.items,
-      2,
-      'keyBounds',
-    )) {
+  const chunks = branchChunks(d, specs, 2, branch)
+  const results = await mapInFlight(chunks, chunk => query(chunk.sql, 'keyBounds', signal))
+  for (const [i, chunk] of chunks.entries())
+    for (const rows of parseTagged(results[i]!, chunk.items, 2, 'keyBounds')) {
       if (rows.length !== 1)
         throw new DbPlantProtocolError(`keyBounds: ${rows.length} rows for one table`)
       out.push({ lo: rows[0]![0]!, hi: rows[0]![1]! })
     }
+  return out
+}
+
+/** Independent engine reads of one batch kept in flight at once (each is one container exec). */
+const READS_IN_FLIGHT = 4
+
+/**
+ * `run` over every item with at most `READS_IN_FLIGHT` pending at once; results align with `items`. The first
+ * rejection (a failed read or an abort) rejects the whole batch and stops launching further reads.
+ */
+async function mapInFlight<T, R>(items: readonly T[], run: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array<R>(items.length)
+  let next = 0
+  let failed = false
+  const lane = async (): Promise<void> => {
+    while (!failed && next < items.length) {
+      const at = next++
+      try {
+        out[at] = await run(items[at]!)
+      } catch (err) {
+        failed = true
+        throw err
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(READS_IN_FLIGHT, items.length) }, lane))
   return out
 }
 

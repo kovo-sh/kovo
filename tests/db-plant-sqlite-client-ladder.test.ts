@@ -206,7 +206,13 @@ describe('SQLite client ladder verdicts', () => {
       createDbPlant(conn, engine(new Set(['sqlite3', 'python3']), log)).introspect(signal),
       /malformed database schema/,
     )
-    assert.deepEqual(execClients(log), ['sqlite3', 'sqlite3'])
+    // The probing catalog read fails, the ladder finds `sqlite3` present (one `-version` probe) and no other rung runs;
+    // the catalog reads waiting on the probe then run on that same resolved `sqlite3` client (introspection is parallel).
+    assert.ok(
+      execClients(log).every(c => c === 'sqlite3'),
+      JSON.stringify(execClients(log)),
+    )
+    assert.equal(log.filter(a => a.includes('-version')).length, 1)
   })
 
   it('reports no_sqlite_client with every rung absent when no client exists', async () => {

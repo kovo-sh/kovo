@@ -353,12 +353,18 @@ export function sqlRunner(
   }
   if (conn.engine !== 'sqlite') return (sql, _access, signal) => exec(engineArgv(conn, sql), signal)
   let ladder: SqliteLadderState = { kind: 'fast_path' }
-  return async (sql, access, signal) => {
+  // Until one fast-path exec succeeds or the ladder resolves, ONE exec probes the client and concurrent execs wait on
+  // it, so parallel reads never resolve the ladder several times.
+  let fastPathProven = false
+  let probing: Promise<void> | null = null
+  const once = async (sql: string, access: SqliteAccess, signal: AbortSignal): Promise<string> => {
     if (ladder.kind === 'resolved')
       return exec(sqliteClientArgv(conn, ladder.client, sql, access), signal)
     const fast = sqliteClientArgv(conn, { kind: 'sqlite3_cli' }, sql, access)
     try {
-      return await exec(fast, signal)
+      const out = await exec(fast, signal)
+      fastPathProven = true
+      return out
     } catch (err) {
       signal.throwIfAborted()
       const resolution = await resolveSqliteClient(conn, executor, signal)
@@ -371,6 +377,15 @@ export function sqlRunner(
       if (resolution.client.kind === 'sqlite3_cli') throw err
       return exec(sqliteClientArgv(conn, resolution.client, sql, access), signal)
     }
+  }
+  const settled = (): boolean => fastPathProven || ladder.kind === 'resolved'
+  return async (sql, access, signal) => {
+    while (!settled() && probing !== null) await probing
+    if (settled()) return once(sql, access, signal)
+    const probe = once(sql, access, signal)
+    const clear = (): void => void (probing = null)
+    probing = probe.then(clear, clear)
+    return probe
   }
 }
 
@@ -530,11 +545,14 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
 
   const introspect = async (signal: AbortSignal): Promise<DbSchemaGraph> => {
     const q = d.introspection
-    const columns = await query(q.columns, 'columns', signal)
-    const primaryKeys = await query(q.primaryKeys, 'primaryKeys', signal)
-    const foreignKeys = await query(q.foreignKeys, 'foreignKeys', signal)
-    const uniqueKeys = await query(q.uniqueKeys, 'uniqueKeys', signal)
-    const policies = q.rowPolicies === null ? [] : await query(q.rowPolicies, 'rowPolicies', signal)
+    // Five independent read-only catalog queries: issued together, joined in a fixed order.
+    const [columns, primaryKeys, foreignKeys, uniqueKeys, policies] = await Promise.all([
+      query(q.columns, 'columns', signal),
+      query(q.primaryKeys, 'primaryKeys', signal),
+      query(q.foreignKeys, 'foreignKeys', signal),
+      query(q.uniqueKeys, 'uniqueKeys', signal),
+      q.rowPolicies === null ? Promise.resolve([]) : query(q.rowPolicies, 'rowPolicies', signal),
+    ])
     schema = buildSchemaGraph(conn.engine, columns, primaryKeys, foreignKeys, uniqueKeys, policies)
     return schema
   }

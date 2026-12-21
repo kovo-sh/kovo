@@ -379,7 +379,10 @@ interface ScannedRow {
   readonly holds: ReadonlySet<string> | null
 }
 
-/** One database's batched scan over every round token (`resolution`: resolved only when a keyed row matched). */
+/**
+ * One database's batched scan over every round token (`resolution`: resolved only when some token has >= 2 located rows
+ * here, the one case `requestVerdict` reads `owned`; a token's single row is its own verdict without the owner plane).
+ */
 interface PlantScan {
   readonly rows: readonly ScannedRow[]
   /** Per scanned token (by index), the tables of its composite-key rows (never keyed, so never the one row). */
@@ -389,16 +392,18 @@ interface PlantScan {
 
 /**
  * Every row of one database holding any of `tokens` (containment over single-key tables, exact over the rest), in ONE
- * batched containment read plus ONE batched composite-key read for all tokens. A database no token sits in resolves no
- * live owner plane; otherwise the plane is resolved once and every matched row is read in ONE batched select.
+ * batched containment read plus ONE batched composite-key read for all tokens; every matched row is read in ONE batched
+ * select. The live owner plane is resolved once, and only when some token has >= 2 located rows in this database
+ * (`knownGraph`: the catalog the binding already introspected, reused instead of a fresh introspection).
  */
 async function scanPlant(
   plant: DbPlant,
   tokens: readonly [string, ...string[]],
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
+  knownGraph: DbSchemaGraph | undefined,
 ): Promise<PlantScan> {
-  const graph = await plant.introspect(signal)
+  const graph = knownGraph ?? (await plant.introspect(signal))
   const tables = [...graph.tables.keys()].filter(t => markerColumns(graph, t).length > 0)
   const single = tables.filter(t => singlePkOf(graph, t) !== null)
   const multi = tables.filter(t => singlePkOf(graph, t) === null)
@@ -420,7 +425,6 @@ async function scanPlant(
     (keyed[i] ?? []).map(h => (h.kind === 'keyed' ? h.ref.table : h.table)),
   )
   if (refs.length === 0) return { rows: [], unkeyed, resolution: null }
-  const resolution = await resolveLiveRowOwnership(plant, ownershipContext.personas, signal)
   const specs = refs.map(ref => {
     const t = graph.tables.get(ref.table)!
     const markers = markerColumns(graph, ref.table)
@@ -452,6 +456,15 @@ async function scanPlant(
       holds: held.length === 0 ? null : new Set(held),
     }
   })
+  const located = (token: string, at: number): number =>
+    rows.filter(r => r.holds === null || r.holds.has(token)).length + (unkeyed[at]?.length ?? 0)
+  const contested = tokens.some(
+    (token, at) =>
+      rows.some(r => r.holds === null || r.holds.has(token)) && located(token, at) >= 2,
+  )
+  const resolution = contested
+    ? await resolveLiveRowOwnership(plant, ownershipContext.personas, signal, graph)
+    : null
   return { rows, unkeyed, resolution }
 }
 
@@ -463,10 +476,11 @@ function hitsIn(
   at: number,
 ): { readonly hits: Hit<CanaryHitVerdict>[]; readonly unkeyed: readonly string[] } {
   const unkeyed = scan.unkeyed[at] ?? []
+  // No owner plane (no token located >= 2 rows here): every hit stays `owned: false`, so a lone hit is its own verdict
+  // and any multi-row set still refuses `row_ambiguous` (fail closed).
   const resolution = scan.resolution
-  if (resolution === null) return { hits: [], unkeyed }
-  const owner = resolution.personas.find(p => p.handle === canary.owner)
-  const anchors = owner === undefined ? undefined : resolution.anchorsOf.get(owner.handle)
+  const owner = resolution?.personas.find(p => p.handle === canary.owner)
+  const anchors = owner === undefined ? undefined : resolution?.anchorsOf.get(owner.handle)
   const hits = scan.rows.flatMap((r): Hit<CanaryHitVerdict>[] => {
     if (r.holds !== null && !r.holds.has(token)) return []
     const cellsHolding = r.markers.filter(v => (v ?? '').includes(token)).length
@@ -481,13 +495,15 @@ function hitsIn(
  * in exactly one cell, DB-wide unique, or the FK-dominant root of an all-owned set (`requestVerdict`: a foreign copy
  * refuses `row_ambiguous`). Rows in several databases are ambiguous. Every database is scanned once for ALL tokens
  * (`scanPlant`, in parallel), so every token is still searched across every text / JSON column of every table of every
- * reachable database. Throws on a read failure (the port refuses).
+ * reachable database. `knownGraphs` (aligned with `plants`) are catalogs the caller already introspected on those plants.
+ * Throws on a read failure (the port refuses).
  */
 export async function locateDbCanaries(
   plants: readonly DbPlant[],
   canaries: readonly DbCanary[],
   ownershipContext: DbSnapshotOwnershipContext,
   signal: AbortSignal,
+  knownGraphs?: readonly (DbSchemaGraph | undefined)[],
 ): Promise<CanaryLocation[]> {
   const tokenOf = canaries.map(c => canaryTokenOf(c.plaintext))
   const [first, ...rest] = new Set(tokenOf.flatMap(t => (t === null ? [] : [t])))
@@ -496,7 +512,11 @@ export async function locateDbCanaries(
   const scans =
     first === undefined
       ? []
-      : await Promise.all(plants.map(p => scanPlant(p, [first, ...rest], ownershipContext, signal)))
+      : await Promise.all(
+          plants.map((p, i) =>
+            scanPlant(p, [first, ...rest], ownershipContext, signal, knownGraphs?.[i]),
+          ),
+        )
   const out: CanaryLocation[] = []
   for (const [c, canary] of canaries.entries()) {
     const token = tokenOf[c] ?? null

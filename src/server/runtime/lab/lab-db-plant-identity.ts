@@ -183,6 +183,70 @@ function keysOf(outcome: DbKeyLookupOutcome | undefined, req: DbKeyLookup, what:
   return [...outcome.keys].sort(compareKeys)
 }
 
+/**
+ * Every `pending` persona's exact-value hits (aligned with `personas`; value -> rows in `tables` order, keys sorted) in
+ * two batched reads: ONE key lookup per table over every distinct value, then ONE select of only the matched rows'
+ * cells, each matched per value by exact string equality (the binary text equality the lookup ran in SQL).
+ */
+async function exactHits(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  tables: readonly string[],
+  personas: readonly LabPlantPersona[],
+  pending: readonly number[],
+  values: (p: LabPlantPersona) => readonly string[],
+  signal: AbortSignal,
+): Promise<Map<string, DbRowRef[]>[]> {
+  const hitsOf = personas.map(() => new Map<string, DbRowRef[]>())
+  const [first, ...rest] = [...new Set(pending.flatMap(p => values(personas[p]!)))]
+  if (first === undefined) return hitsOf
+  const scans = tables.flatMap(table => {
+    const t = graph.tables.get(table)
+    const pk = singlePkOf(graph, table)
+    if (t === undefined || pk === null) return []
+    const text = [...t.columns].filter(([n, c]) => c.valueClass === 'text' && n !== pk)
+    const columns: [string, ...string[]] = [pk, ...text.map(([n]) => n)]
+    return [{ pk, req: { table, columns, values: [first, ...rest] } satisfies DbKeyLookup }]
+  })
+  const found =
+    scans.length === 0
+      ? []
+      : await plant.lookupKeys(
+          scans.map(s => s.req),
+          signal,
+        )
+  const matched = scans.flatMap(({ pk, req }, at) =>
+    keysOf(found[at], req, 'key lookup').map(key => ({ pk, req, key })),
+  )
+  const selected =
+    matched.length === 0
+      ? []
+      : await plant.selectRows(
+          matched.map(m => ({
+            table: m.req.table,
+            keyColumn: m.pk,
+            key: m.key,
+            columns: m.req.columns,
+          })),
+          signal,
+        )
+  const cellsOf = matched.map(({ req }, at): ReadonlySet<string> => {
+    const o = selected[at]
+    if (o === undefined || o.kind === 'refused')
+      throw new Error(`lab db plant: ${req.table} key select ${o?.reason ?? 'has no outcome'}`)
+    return new Set(o.rows.flat().filter((c): c is string => c !== null))
+  })
+  for (const persona of pending)
+    for (const value of values(personas[persona]!))
+      hitsOf[persona]!.set(
+        value,
+        matched.flatMap(({ req, key }, at) =>
+          cellsOf[at]!.has(value) ? [{ table: req.table, pk: key }] : [],
+        ),
+      )
+  return hitsOf
+}
+
 /** One persona's exact-value stage: its decided outcome (`null`: undecided) and every row any of its values named. */
 interface ExactStage {
   readonly outcome: StagedOutcome | null
@@ -190,7 +254,7 @@ interface ExactStage {
 }
 
 /**
- * Exact values of the `pending` personas over `tables` in ONE batched read (aligned with `personas`): a persona's
+ * Exact values of the `pending` personas over `tables` in two batched reads (`exactHits`, aligned with `personas`): a persona's
  * identity row is the ONE row one of its values names; an ambiguous value is discarded, disagreeing values refuse it,
  * and no hit at all leaves it undecided.
  */
@@ -203,37 +267,7 @@ async function resolveExact(
   values: (p: LabPlantPersona) => readonly string[],
   signal: AbortSignal,
 ): Promise<ExactStage[]> {
-  const exact: { persona: number; value: string; req: DbKeyLookup }[] = []
-  for (const persona of pending)
-    for (const value of values(personas[persona]!))
-      for (const table of tables) {
-        const t = graph.tables.get(table)
-        const pk = singlePkOf(graph, table)
-        if (t === undefined || pk === null) continue
-        const text = [...t.columns].filter(([n, c]) => c.valueClass === 'text' && n !== pk)
-        exact.push({
-          persona,
-          value,
-          req: { table, columns: [pk, ...text.map(([n]) => n)], values: [value] },
-        })
-      }
-  const found =
-    exact.length === 0
-      ? []
-      : await plant.lookupKeys(
-          exact.map(e => e.req),
-          signal,
-        )
-  const hitsOf = personas.map((_, persona) => {
-    const hitsByValue = new Map<string, DbRowRef[]>()
-    for (const [at, e] of exact.entries()) {
-      if (e.persona !== persona) continue
-      const hits = hitsByValue.get(e.value) ?? []
-      for (const pk of keysOf(found[at], e.req, 'key lookup')) hits.push({ table: e.req.table, pk })
-      hitsByValue.set(e.value, hits)
-    }
-    return hitsByValue
-  })
+  const hitsOf = await exactHits(plant, graph, tables, personas, pending, values, signal)
   const allHits = hitsOf.map(byValue => new Set([...byValue.values()].flat().map(rowId)))
   // A value naming one row in each of >= 2 tables, no row of which any other persona's value names (the veto).
   const disputed: Disputed[] = hitsOf.flatMap((byValue, persona) =>
@@ -671,7 +705,7 @@ async function withOneToOneFacets(
 }
 
 /**
- * Every persona's identity row (aligned with `personas`): exact values in ONE read, credential principals in ONE more
+ * Every persona's identity row (aligned with `personas`): exact values in two reads, credential principals in ONE more
  * (+ <= 2 FK-dominance reads), the unreferenced-table exact stage in <= 1 more, the 1:1 facet lookup in <= 1 more, the
  * tenant-root walk in 3 more.
  */

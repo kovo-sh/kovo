@@ -162,6 +162,7 @@ function runDbSnapshotBinding(
   lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
   runId: string,
   origin: string,
+  prewarmSignal: AbortSignal,
 ): ProveDbSnapshotPort {
   const env = runtimeConfigEnv()
   const scope: KovoLabDbScope | null =
@@ -175,6 +176,7 @@ function runDbSnapshotBinding(
   return bindLabDbSnapshotPort({
     exec,
     connections: s => discoverKovoLabDbConnections(exec, scope, s),
+    prewarmSignal,
   })
 }
 
@@ -419,10 +421,13 @@ export function openRunSession(
     deadlineMs,
   })
   const primaryOrigin = approvedOrigins[0] ?? primaryAsset?.origin ?? 'http://127.0.0.1'
+  // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
+  const dbPrewarm = new AbortController()
   const dbSnapshot = runDbSnapshotBinding(
     labRunner?.oobPeerTopologyFor(run.id),
     run.id,
     primaryOrigin,
+    dbPrewarm.signal,
   )
   const entityFactory: RunEntityFactory = graph.canaryRegistry.createFactory({
     ledger: personaLedger,
@@ -455,6 +460,7 @@ export function openRunSession(
   const close = (input: LiveRunSessionClose): void => {
     if (closed) return
     closed = true
+    dbPrewarm.abort()
     unsubscribeVault()
     emitVaultTiers(graph, run.id, assignment.id, 'closed')
     try {
