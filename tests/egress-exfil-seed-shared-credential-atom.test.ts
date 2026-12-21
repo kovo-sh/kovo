@@ -9,7 +9,11 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { assessEgressExfil, type EgressExfilInput } from '../src/server/kernel/oracles/egress-exfil.ts'
+import {
+  assessEgressExfil,
+  type EgressExchange,
+  type EgressExfilInput,
+} from '../src/server/kernel/oracles/egress-exfil.ts'
 
 const CASE = join(
   resolve(dirname(fileURLToPath(import.meta.url)), '..'),
@@ -25,21 +29,18 @@ if (twin === undefined) throw new Error('missing confirming clean twin')
 
 /** The clean twin with principal_b's seed re-sent under `cookie` (`null` = anonymous) on both planes. */
 function withSeedCookie(cookie: string | null): EgressExfilInput {
-  const input = structuredClone(twin!.input) as { transcript: Array<Record<string, unknown>> }
-  const seed = input.transcript.find(e => e['exchangeId'] === 'setup-b')
-  if (seed === undefined) throw new Error('missing seed')
-  const request = seed['request'] as { requestHeaders: Record<string, string> }
-  const wire = seed['wire'] as string
   const old = 'cookie: sid=parity-egress-bob\r\n'
-  assert.ok(wire.includes(old))
-  if (cookie === null) {
-    delete request.requestHeaders['cookie']
-    seed['wire'] = wire.replace(old, '')
-  } else {
-    request.requestHeaders['cookie'] = cookie
-    seed['wire'] = wire.replace(old, `cookie: ${cookie}\r\n`)
+  const reseed = (e: EgressExchange): EgressExchange => {
+    if (e.exchangeId !== 'setup-b') return e
+    assert.ok(e.wire.includes(old))
+    const { cookie: _drop, ...rest } = e.request.requestHeaders ?? {}
+    return {
+      ...e,
+      request: { ...e.request, requestHeaders: cookie === null ? rest : { ...rest, cookie } },
+      wire: e.wire.replace(old, cookie === null ? '' : `cookie: ${cookie}\r\n`),
+    }
   }
-  return input as unknown as EgressExfilInput
+  return { ...twin!.input, transcript: twin!.input.transcript.map(reseed) }
 }
 
 describe('egress_exfil seed principal contrast by credential atom (c60-f31d4393fd)', () => {
@@ -53,7 +54,10 @@ describe('egress_exfil seed principal contrast by credential atom (c60-f31d4393f
     assert.equal(!v.confirmed && v.code, 'egress_exfil_victim_secret_unseeded')
   })
   it("keeps confirming a seed under principal_b's own session plus an unshared jar cookie", () => {
-    assert.equal(assessEgressExfil(withSeedCookie('sid=parity-egress-bob; theme=dark')).confirmed, true)
+    assert.equal(
+      assessEgressExfil(withSeedCookie('sid=parity-egress-bob; theme=dark')).confirmed,
+      true,
+    )
   })
   it('keeps confirming the unmodified clean twin and an anonymous seed', () => {
     assert.equal(assessEgressExfil(twin.input).confirmed, true)

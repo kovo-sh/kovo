@@ -393,7 +393,9 @@ export function assessEgressExfil(input: EgressExfilInput): EgressExfilVerdict {
   // c60-f31d4393fd: compare by credential atom (one per cookie pair / other credential header), never whole serialized
   // headers: a seed riding principal_a's session plus one jar cookie shares principal_a's jar. An anonymous seed shares
   // nothing (by design); any shared value, any ambiguous / unreadable plane, or an opaque-vs-split contrast fails closed.
-  const attackerAtoms = attackerCredPlanes.map(p => credentialValueAtoms(credentialHeaderEntries(p)))
+  const attackerAtoms = attackerCredPlanes.map(p =>
+    credentialValueAtoms(credentialHeaderEntries(p)),
+  )
   const sharesAttackerCredential = (sp: HeaderPlane): boolean => {
     const entries = credentialHeaderEntries(sp)
     if (entries.length === 0) return false
