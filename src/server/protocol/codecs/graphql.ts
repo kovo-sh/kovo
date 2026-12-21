@@ -52,6 +52,7 @@ export interface GraphqlSlotInfo {
   readonly type: GqlOpType | 'persisted'
   readonly rootSelections: readonly GraphqlSlotSelection[]
   readonly normalizedQuery: string | null
+  /** Injective persisted-id token (the opId segment, never a raw client id); `null` without a persisted extension. */
   readonly persistedHash: string | null
   readonly canonicalSignature: string
   readonly operationName: string | null
@@ -69,8 +70,19 @@ interface GqlEnvelope {
   readonly query?: string
   readonly operationName?: string
   readonly variables?: Record<string, unknown>
-  readonly persistedHash?: string
+  readonly persisted: PersistedId
 }
+/**
+ * The envelope's persisted-query identity. A client id is classified once (`persistedIdOf`), so codec sentinels
+ * never share a value space with client ids, and only a `text` id (proven well-formed UTF-16) reaches
+ * `encodeURIComponent`. A lone surrogate from `JSON.parse` lands in `ill_formed` and never throws.
+ */
+type PersistedId =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'hashless' }
+  | { readonly kind: 'sha256'; readonly id: string }
+  | { readonly kind: 'text'; readonly id: string }
+  | { readonly kind: 'ill_formed'; readonly id: string }
 
 const MAX_BATCH = 32
 const SHA256_RE = /^[0-9a-f]{64}$/
@@ -87,18 +99,32 @@ function envelopeOf(raw: unknown): GqlEnvelope | null {
   const variables = recordOrJson(raw.variables)
   const ext = recordOrJson(raw.extensions)
   const pq = recordOrJson(ext?.persistedQuery)
-  const rawHash = typeof pq?.sha256Hash === 'string' ? pq.sha256Hash.trim().toLowerCase() : ''
-  const persistedHash = rawHash.length > 0 ? rawHash : pq ? 'invalid' : undefined
+  const persisted = persistedIdOf(pq, pq?.sha256Hash)
   const query = typeof raw.query === 'string' ? raw.query : undefined
-  if (query === undefined && persistedHash === undefined) return null
+  if (query === undefined && persisted.kind === 'none') return null
   return {
     ...(query !== undefined ? { query } : {}),
     ...(typeof raw.operationName === 'string' && raw.operationName.trim()
       ? { operationName: raw.operationName.trim() }
       : {}),
     ...(variables ? { variables } : {}),
-    ...(persistedHash ? { persistedHash } : {}),
+    persisted,
   }
+}
+
+function persistedIdOf(pq: Record<string, unknown> | undefined, hash: unknown): PersistedId {
+  if (pq === undefined) return { kind: 'none' }
+  const id = typeof hash === 'string' ? hash.trim().toLowerCase() : ''
+  if (id.length === 0) return { kind: 'hashless' }
+  if (SHA256_RE.test(id)) return { kind: 'sha256', id }
+  return id.isWellFormed() ? { kind: 'text', id } : { kind: 'ill_formed', id }
+}
+
+/** Fixed-width UTF-16 code-unit hex: injective over every JS string, never throws, carries no opId separator. */
+function codeUnitHex(s: string): string {
+  let out = ''
+  for (let i = 0; i < s.length; i += 1) out += s.charCodeAt(i).toString(16).padStart(4, '0')
+  return out
 }
 
 const TRUNCATED_OP: GqlOperation = {
@@ -140,19 +166,33 @@ function selectOperation(env: GqlEnvelope): SelectedOperation {
 }
 
 /**
- * Persisted-query opId segment, injective over distinct client ids: a sha256 digest verbatim; any other id
- * percent-encoded under `raw:` (no opId separator `|` `,` `:` `]` survives, so it never forges another slot or
- * marker); the hashless-extension sentinel (`envelopeOf`) and a missing hash stay opaque markers.
+ * Persisted-query opId segment, injective over distinct client ids and total (never throws): a sha256 digest
+ * verbatim; a well-formed id percent-encoded under `raw:`; an ill-formed id (lone surrogate) as code-unit hex under
+ * `utf16:`; no opId separator `|` `,` `:` `]` survives, so no id forges another slot or marker. Only the codec
+ * states `none` / `hashless` map to the opaque markers, so a client id never equals a sentinel.
  */
-function persistedSegment(h: string | undefined): string {
-  if (h === undefined) return 'unknown'
-  if (SHA256_RE.test(h)) return h
-  return h === 'invalid' ? 'invalid' : `raw:${encodeURIComponent(h)}`
+function persistedSegment(p: PersistedId): string {
+  switch (p.kind) {
+    case 'none':
+      return 'unknown'
+    case 'hashless':
+      return 'invalid'
+    case 'sha256':
+      return p.id
+    case 'text':
+      return `raw:${encodeURIComponent(p.id)}`
+    case 'ill_formed':
+      return `utf16:${codeUnitHex(p.id)}`
+    default: {
+      const unreachable: never = p
+      return unreachable
+    }
+  }
 }
 
 /** Canonical opId: never a client-chosen name (persisted -> `sha256Hash`; meta-only -> `__typename`, BH37). */
 function opIdOf(env: GqlEnvelope, op: GqlOperation | null): string {
-  if (!op) return `gql:persisted:${persistedSegment(env.persistedHash)}`
+  if (!op) return `gql:persisted:${persistedSegment(env.persisted)}`
   if (op.truncated && op.rootFields.length === 0) return 'gql:truncated'
   const fields = [...new Set(op.rootFields)].sort()
   return `gql:${op.type}:${fields.length > 0 ? fields.join(',') : '__typename'}`
@@ -200,7 +240,7 @@ function urlCarrierConflicts(req: ProtocolRequestView, raws: unknown[], merged: 
 }
 
 const TRUNCATED_PAIR = {
-  env: {},
+  env: { persisted: { kind: 'none' } },
   op: TRUNCATED_OP,
   multiOp: false,
   truncated: true,
@@ -246,7 +286,7 @@ function parseGraphqlRequestView(req: ProtocolRequestView): ParsedGqlRequest | n
     const op = conflict && (!s.op || s.op.type === 'query') ? TRUNCATED_OP : s.op
     return { env, ...s, op, truncated: s.truncated || overflow || conflict }
   })
-  if (pairs.some(p => p.op === null && p.env.persistedHash === undefined)) return null
+  if (pairs.some(p => p.op === null && p.env.persisted.kind === 'none')) return null
   return { isBatch: Array.isArray(bodyJson), pairs, overflow }
 }
 
@@ -257,7 +297,7 @@ export function inspectGraphqlRequestView(req: ProtocolRequestView): GraphqlSlot
   return parsed.pairs.map(({ env, op, multiOp, truncated, querySignature }) => {
     const normalizedQuery =
       typeof env.query === 'string' ? env.query.replace(/\s+/g, ' ').trim() : null
-    const persistedHash = env.persistedHash ?? null
+    const persistedHash = env.persisted.kind === 'none' ? null : persistedSegment(env.persisted)
     const opPart = multiOp ? `|op:${op?.name ?? ''}` : ''
     // Token-exact (never whitespace-collapsed: string literals keep their bytes); an unparsed query keys on its raw text.
     const querySig =
@@ -426,9 +466,7 @@ export function decodeGraphqlRequest(req: ProtocolRequestView): CodecRequestMatc
   const isReadOperation =
     !overflow &&
     pairs.every(p =>
-      p.op
-        ? p.op.type === 'query'
-        : req.method === 'GET' && SHA256_RE.test(p.env.persistedHash ?? ''),
+      p.op ? p.op.type === 'query' : req.method === 'GET' && p.env.persisted.kind === 'sha256',
     )
   // Position-preserving batch opId so slot swaps (`[a, b]` vs `[b, a]`) never collide.
   const opId = isBatch

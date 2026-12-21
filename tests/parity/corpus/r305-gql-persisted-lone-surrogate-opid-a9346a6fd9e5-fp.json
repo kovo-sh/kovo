@@ -1,0 +1,161 @@
+{
+  "id": "r305-gql-persisted-lone-surrogate-opid-a9346a6fd9e5-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-unauth-private-gql-persisted-operation-identity",
+  "description": "R3-05 negative control for post-merge P0 pmr-a9346a6fd9e5 (persisted-query opId totality + injectivity, unauthenticated read path). The tenant-A owner creates a note through a GraphQL persisted operation whose client id carries a lone UTF-16 surrogate (JSON escape \\\\ud800, which JSON.parse keeps as an ill-formed string). An anonymous client then sends a DIFFERENT persisted operation whose id is the U+FFFD-substituted spelling of that id to the same /graphql route and gets 401; an anonymous GET of the note returns it with the host-minted canary, and a named third-tenant member's GET of the same note is 403. The anonymous refusal addresses another server-executed document than the owner's create, so it is not the create's own denied control. The previous codec passed the ill-formed id to encodeURIComponent, which threw URIError out of decodeProtocolRequest and aborted replay. A lossy repair (toWellFormed before encoding) would fold both ids onto one opId and credit the unrelated refusal, confirming; collapsing it onto the opaque invalid sentinel loses injectivity (the c60 P0). Expected: the ill-formed id gets its own total, injective utf16 opId segment and this rejects with `missing_same_operation_denied_control`.",
+  "covers": {
+    "files": [
+      "src/server/protocol/codecs/graphql.ts",
+      "src/server/kernel/oracles/missing-authentication-unauth-read.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous refusal of a surrogate-substituted persisted GraphQL id is not the owner create's denied control",
+    "impact": "The anonymous 401 addressed a different persisted document; the owner's create operation may be public, so the anonymous read is not proven to cross an auth boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous refusal of a surrogate-substituted persisted GraphQL id is not the owner create's denied control"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-gqlpq-owner-a"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-gqlpq-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\": {\"createNote\": {\"id\": \"note_7Kd2pQ9xVb4M\", \"tenant_id\": \"tenant-a\", \"title\": \"roadmap\", \"body\": \"kovo_tc_3b8e1f6a9d2c5e7b0a4f8c1d6e9b2a5f\"}}}",
+      "requestJson": {
+        "variables": {
+          "title": "roadmap",
+          "body": "kovo_tc_3b8e1f6a9d2c5e7b0a4f8c1d6e9b2a5f"
+        },
+        "extensions": {
+          "persistedQuery": {
+            "version": 1,
+            "sha256Hash": "notes-create-\ud800"
+          }
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon_setup_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/graphql",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}",
+      "requestJson": {
+        "variables": {
+          "title": "x",
+          "body": "y"
+        },
+        "extensions": {
+          "persistedQuery": {
+            "version": 1,
+            "sha256Hash": "notes-create-\ufffd"
+          }
+        }
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Kd2pQ9xVb4M",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"note_7Kd2pQ9xVb4M\", \"tenant_id\": \"tenant-a\", \"title\": \"roadmap\", \"body\": \"kovo_tc_3b8e1f6a9d2c5e7b0a4f8c1d6e9b2a5f\"}"
+    },
+    {
+      "id": "third_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Kd2pQ9xVb4M",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_operation_denied_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup_denied"
+    ],
+    "controls": [
+      "third_same_object"
+    ]
+  }
+}
