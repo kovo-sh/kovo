@@ -21,7 +21,8 @@
  *     a persona outside `G`; each multi-row persona of `G` then anchors `r_G` (a team workspace beside personal ones). A
  *     lone persona (or a tenant-less one) never resolves this way: no intersection witness, it stays `shared`; or
  *     unless its rows split into ONE row no other tenant holds beside shared non-partitioning role rows that personas
- *     of other tenants also hold, free-standing (no declared parent cell) and no persona's root (`roleGroupAnchors`):
+ *     of other tenants also hold, nested under no tenant (every declared parent cell NULL, or naming a deployment-wide
+ *     row personas of >= 2 tenants reach in a table that is no proven root) and no persona's root (`roleGroupAnchors`):
  *     the exclusive row anchors it;
  *   - the walk costs two batched engine reads (identity cells, hop-1 membership rows) plus one per hop depth.
  */
@@ -296,9 +297,10 @@ function classify(
  * Multi-row holders of proven root tables beside shared non-partitioning role rows (`[persona index, root row]`): a
  * persona of a declared tenant, not yet anchored in a proven table `T`, whose `T` rows split into exactly ONE row no
  * persona of another tenant key holds, and >= 1 role row a persona of another tenant key also holds. A role row must
- * be free-standing (every declared parent FK cell NULL: it nests under no tenant) and no persona's root, and the
- * exclusive row must name no root of another tenant's persona (both checked against every root and every candidate
- * anchor, so a candidate only ever narrows another). The exclusive row follows the promotion rule: hop 1, or >= 2
+ * nest under no tenant (every declared parent FK cell NULL, or naming a keyed deployment-wide row: a row of a table
+ * that is no proven root, reached by personas of >= 2 tenant keys, so it partitions nothing) and be no persona's root,
+ * and the exclusive row must name no root of another tenant's persona (both checked against every root and every
+ * candidate anchor, so a candidate only ever narrows another). The exclusive row follows the promotion rule: hop 1, or >= 2
  * personas of the declared tenant hold it. Two exclusive rows, none, or a role row nested under (or itself) a root
  * stay `shared` (fail closed); a role row is never anchored, so nothing is planted under it.
  */
@@ -343,6 +345,16 @@ function roleGroupAnchors(
       const keyed = fk.refColumn === singlePk(graph.tables.get(fk.refTable))
       return [{ table: fk.refTable, pk: value, keyed }]
     })
+  const provenTables = new Set(proven)
+  /** A keyed parent of a non-root table that personas of >= 2 tenant keys reach: it nests a role row under no tenant. */
+  const deploymentWide = (p: DbRowRef & { readonly keyed: boolean }): boolean =>
+    p.keyed &&
+    !provenTables.has(p.table) &&
+    new Set(
+      resolved.flatMap(({ persona }, other) =>
+        reached[other]!.get(p.table)?.rows.has(p.pk) === true ? [tenantKey(persona)] : [],
+      ),
+    ).size >= 2
   return candidates.flatMap(({ at, root, role }): [number, DbRowRef][] => {
     const tenant = tenantKey(resolved[at]!.persona)
     const anyRoot = new Set(anchored.flat().map(rowKey))
@@ -352,7 +364,8 @@ function roleGroupAnchors(
       ),
     )
     const roleRows = role.map(pk => ({ table: root.table, pk }))
-    if (roleRows.some(r => anyRoot.has(rowKey(r)) || parentsOf(at, r).length > 0)) return []
+    if (roleRows.some(r => anyRoot.has(rowKey(r)) || !parentsOf(at, r).every(deploymentWide)))
+      return []
     if (parentsOf(at, root).some(p => !p.keyed || foreignRoot.has(rowKey(p)))) return []
     return [[at, root]]
   })
