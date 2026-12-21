@@ -24,7 +24,7 @@ import {
   verifyHostDbRowSnapshotFact,
   type HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
-import type { DbRowReadBracket } from '../../kernel/causal/db-row-diff-types.ts'
+import type { DbRowReadBracket, HostCanary } from '../../kernel/causal/db-row-diff-types.ts'
 import { probeAddressSlot } from '../../kernel/causal/db-row-diff-request-values.ts'
 import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -57,6 +57,7 @@ import {
   buildLiveDbBracketScope,
   exchangesBetween,
   filterCanariesInResponse,
+  hostCanaryOf,
   hopRequestValues,
   hopSmallIntAddresses,
   locatedTargetsOf,
@@ -84,7 +85,7 @@ type ReadPhase = 'sPre' | 'sPost'
 /** One read bracket of a round: its target row, kernel canary token, live scope, peer replay and signed reads. */
 interface ReadBracketState {
   readonly target: DbRowTarget
-  readonly canary: string
+  readonly canary: HostCanary
   readonly targets: readonly DbRowTarget[]
   readonly ownership: DbSnapshotOwnershipContext
   peer: { readonly arm: CausalArm; readonly dispatch: ArmDispatch<CausalArm> } | null
@@ -301,7 +302,11 @@ export async function bracketDbRowReadPreWindow(
   const hit = preWindowTargetOf(found, hop)
   // Located rows the probe names none (or several) of exactly: never bracketed, and the miss is named.
   if (located.length > 0 && hit === null) core.onCounter?.('coding_prove.db_row_read.unaddressed')
-  const canary = hit === null ? null : canaryTokenOf(hit.plaintext)
+  const token = hit === null ? null : canaryTokenOf(hit.plaintext)
+  // Only a canary the kernel's entropy judge credits brackets (a lower draw could never be located: named, not armed).
+  const canary = token === null ? null : hostCanaryOf(token)
+  if (token !== null && canary === null)
+    core.onCounter?.('coding_prove.db_row_read.canary_below_floor')
   const scope =
     hit === null
       ? null

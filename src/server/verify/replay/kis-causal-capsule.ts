@@ -1,7 +1,7 @@
 /**
- * C95-S1E / P3-W0-A `causal_authz` KIS capsule (`schemaVersion: 3`, `upcastKisCausalCapsule`): the exact id-addressed `CausalProofRequest` (any
- * family: the cross-tenant delta, the intra-tenant role families and every C95 W2 adapter family) a live
- * `kernel.evaluateCausalProof` settled, as plain data (every field is JSON: the kernel seals the ledger and mints every
+ * C95-S1E / P3-W0-A `causal_authz` KIS capsule (`schemaVersion: 3`, `kis-causal-capsule-upcast.ts`): the exact
+ * id-addressed `CausalProofRequest` (any family: the cross-tenant delta, the intra-tenant role families and every C95
+ * W2 adapter family) a live `kernel.evaluateCausalProof` settled, as plain data (every field is JSON: the kernel seals the ledger and mints every
  * arm itself on each evaluation, so replay hands the UNCHANGED kernel the same request and re-derives the same verdict).
  * A pre-P3 cross-tenant capsule is the same `CrossTenantDeltaRequest` arm, so it replays byte-for-byte unchanged; one
  * recorded before Gap 2A Blocker 2 names no `canaryCustody` and is refused whole (never defaulted to either custody).
@@ -18,6 +18,19 @@ import {
   type VisibilityDenial,
 } from '../../kernel/index.ts'
 import { isReadReplayEffect, isRevocationScope, scopeArmIds } from './kis-causal-temporal.ts'
+import {
+  isAnchor,
+  isCanaryCustody,
+  isCodecPath,
+  isDbBracket,
+  isLedgerFact,
+  isMint,
+  isRec,
+  isRound,
+  isStr,
+  isStrList,
+  isTenancy,
+} from './kis-causal-capsule-upcast.ts'
 import { isPrivateLeafReadEffect } from './kis-causal-jwt.ts'
 
 /** The causal kernel input as persisted (already plain data: no Map / Set / brand / symbol survives or is needed). */
@@ -25,69 +38,7 @@ export type KisCausalProofInput = CausalProofRequest
 
 /** The persisted capsule's oracle tag (never a legacy family name, so no exchange-family hydrator guesses at it). */
 export const KIS_CAUSAL_ORACLE = 'causal_authz' as const
-
-/** The `causal_authz` capsule version (the only causal one written; every other KIS family stays `1`). */
-export const KIS_CAUSAL_SCHEMA_VERSION = 3 as const
-const KIS_CAUSAL_V2 = 2
-
-/**
- * CC-W1A: the explicit `v2 -> v3` causal capsule upcaster. v3 renamed, re-encoded and dropped no field: it widens the
- * small-domain target gate with the CC-W1C `rehome` move (a v2 gate refused it), checks an existence `link` and a
- * `rehome` move arm by arm, and seals the run-wide fresh-tenant premise to `unattested` (no live producer attests it,
- * so a persisted `attested` is never honoured on replay). A v2 envelope is therefore carried byte-identical under
- * `schemaVersion: 3` and re-gated by `isKisCausalCapsule`; any other version is refused (`null`).
- */
-export function upcastKisCausalCapsule(v: Record<string, unknown>): Record<string, unknown> | null {
-  if (v.schemaVersion === KIS_CAUSAL_SCHEMA_VERSION) return v
-  return v.schemaVersion === KIS_CAUSAL_V2
-    ? { ...v, schemaVersion: KIS_CAUSAL_SCHEMA_VERSION }
-    : null
-}
-
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const isStr = (v: unknown): v is string => typeof v === 'string'
-const isStrList = (v: unknown): boolean => Array.isArray(v) && v.every(isStr)
-const isTenancy = (v: unknown): boolean => v === 'same_tenant' || v === 'cross_tenant'
-
-const isPathSegment = (v: unknown): boolean =>
-  isRec(v) &&
-  ((v.kind === 'key' && isStr(v.key)) ||
-    (v.kind === 'index' && typeof v.index === 'number' && Number.isSafeInteger(v.index)))
-const isCodecPath = (v: unknown): boolean => Array.isArray(v) && v.every(isPathSegment)
-
-function isMint(v: unknown): boolean {
-  if (!isRec(v) || !isStr(v.mintId)) return false
-  switch (v.kind) {
-    case 'integer':
-      return isStr(v.min) && isStr(v.max) && isStr(v.value)
-    case 'date':
-      return (
-        typeof v.minDay === 'number' && typeof v.maxDay === 'number' && typeof v.value === 'number'
-      )
-    case 'string':
-      return isStr(v.alphabet) && typeof v.length === 'number' && isStr(v.value)
-    case 'boolean':
-      return typeof v.value === 'boolean'
-    case 'enum':
-      return isStrList(v.members) && isStr(v.value)
-    default:
-      return false
-  }
-}
-
-const isLedgerFact = (v: unknown): boolean =>
-  isRec(v) && isStr(v.exchangeId) && typeof v.seq === 'number' && isStr(v.method)
-const isRound = (v: unknown): boolean =>
-  isRec(v) && isStr(v.mintId) && isStr(v.baseline) && isStr(v.write) && isStr(v.readback)
-const isAnchor = (v: unknown): boolean =>
-  isRec(v) &&
-  (v.kind === 'owner_readback' ||
-    (v.kind === 'planted_row' && isRec(v.row) && isStr(v.row.plaintext) && isStr(v.row.table)))
-
-/** Gap 2A Blocker 2: the REQUIRED host canary custody (a capsule naming neither kind is refused whole). */
-const isCanaryCustody = (v: unknown): boolean =>
-  isRec(v) && (v.kind === 'owner_canary_veto' || v.kind === 'standalone')
+export { KIS_CAUSAL_SCHEMA_VERSION } from './kis-causal-capsule-upcast.ts'
 
 /** Structural gate of a persisted cross-tenant delta request (the pre-P3 capsule shape, unchanged). */
 function isCrossTenantCapsule(
@@ -101,6 +52,7 @@ function isCrossTenantCapsule(
     return false
   if (!isRec(v.outsider) || !isStr(v.outsider.exchangeId) || !isTenancy(v.outsider.tenancy))
     return false
+  if (v.dbRowDiff !== undefined && !isDbBracket(v.dbRowDiff)) return false
   return isTenancy(v.victimTenancy) && isAnchor(v.anchor) && isCanaryCustody(v.canaryCustody)
 }
 

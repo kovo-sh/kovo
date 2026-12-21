@@ -187,6 +187,7 @@ function request(o: Shape): CrossTenantDeltaRequest {
     rounds: [],
     otherWrites: [],
     dbRowDiff: {
+      kind: 'db_row_diff',
       targetTable: 'records',
       targetPk: PK,
       s0PreControl: bracketSnap('s0', BASE, 10, cal),

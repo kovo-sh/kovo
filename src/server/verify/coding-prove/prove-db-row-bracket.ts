@@ -463,6 +463,7 @@ export function buildDbRowDiffBracket(
   if (scope.target.table !== target.table || scope.target.pk !== target.pk) return null
   if (!PHASES.every(p => verifyHostDbRowSnapshotFact(facts[p], ledger.signingKey))) return null
   return {
+    kind: 'db_row_diff',
     targetTable: target.table,
     targetPk: target.pk,
     s0PreControl: facts.s0PreControl,

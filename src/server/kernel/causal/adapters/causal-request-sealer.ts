@@ -48,12 +48,15 @@ import {
   sealLedger,
   settleCausalAuthz,
   type CitedDeltaRound,
-  type CrossTenantDeltaRequest,
   type IntraTenantRoleAuthzFamily,
 } from './authz-causal-bridge.ts'
+import type {
+  CrossTenantCausalRequest,
+  CrossTenantDbBracketRequest,
+} from './authz-causal-bridge-helpers.ts'
 import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
 import { actorReadsRow, dbRowDiffEvaluation, evaluateDbRowDiffStage } from '../db-row-diff-stage.ts'
-import type { DbRowBracket } from '../db-row-diff-types.ts'
+import type { DbRowDiffStageOutcome } from '../db-row-diff-types.ts'
 import { evaluateDbRowReadStage, isDbRowReadBracket } from '../db-row-read-stage.ts'
 import {
   isHostFreshTenantAttestation,
@@ -269,7 +272,7 @@ export interface MixedOpRaceCausalRequest extends LedgerCited {
 
 /** Every id-addressed request `kernel.evaluateCausalProof` settles (discriminated by `family`). */
 export type CausalProofRequest =
-  | CrossTenantDeltaRequest
+  | CrossTenantCausalRequest
   | IntraTenantRoleCausalRequest
   | SmallDomainCausalRequest
   | SensitiveDisclosureCausalRequest
@@ -390,7 +393,7 @@ function effect(e: CitedEffect, cite: Citation): CausalEffect {
   }
 }
 
-type NonCrossTenantRequest = Exclude<CausalProofRequest, CrossTenantDeltaRequest>
+type NonCrossTenantRequest = Exclude<CausalProofRequest, CrossTenantCausalRequest>
 
 /** Settles one non-cross-tenant request on its sealed projection (every arm resolved through `cite`). */
 function settleSealed(
@@ -613,10 +616,8 @@ function settleSealed(
  * on-wire victim-write guard sees in-run grants only, never a pre-run share / membership the actor may hold on the row
  * (`causal_prior_grant_unproven`).
  */
-function settleDbRowDiff(
-  req: CrossTenantDeltaRequest,
-  bracket: DbRowBracket,
-): CausalSealedEvaluation {
+function settleDbRowDiff(req: CrossTenantDbBracketRequest): CausalSealedEvaluation {
+  const bracket = req.dbRowDiff
   if (req.runWide === undefined) return malformed(req.family, 'run_wide_unattested')
   const custody: { readonly kind?: unknown } | undefined = req.canaryCustody
   if (custody?.kind !== 'owner_canary_veto' && custody?.kind !== 'standalone')
@@ -638,17 +639,22 @@ function settleDbRowDiff(
   // (`verifyDbRowOwnership`); the HMAC itself is verified at the host boundary before sealing (`buildDbRowDiffBracket`
   // drops a bracket whose snapshot fails it), the raw exchange ledger's own trust model.
   const judged = { ...common, victimTenancy: req.victimTenancy, signingKey: null }
-  const read = isDbRowReadBracket(bracket)
-  const outcome = read
-    ? evaluateDbRowReadStage({ ...judged, bracket })
-    : evaluateDbRowDiffStage({ ...judged, bracket })
+  // The bracket's own tag picks its stage; an untagged (pre-upcast) bracket names no stage and fails closed.
+  let outcome: DbRowDiffStageOutcome
+  if (isDbRowReadBracket(bracket)) outcome = evaluateDbRowReadStage({ ...judged, bracket })
+  else if (bracket.kind === 'db_row_diff') outcome = evaluateDbRowDiffStage({ ...judged, bracket })
+  else {
+    const untagged: never = bracket
+    void untagged
+    return malformed(req.family, 'db_bracket_untagged')
+  }
   const credit = outcome.confirmed ? outcome.credit : null
   const row =
     credit?.kind === 'read_disclosure'
       ? credit
-      : read
-        ? null
-        : { table: bracket.targetTable, pk: bracket.targetPk }
+      : bracket.kind === 'db_row_diff'
+        ? { table: bracket.targetTable, pk: bracket.targetPk }
+        : null
   // DJ-DBDIFF S8: the planted-row seal speaks only for the bracket's own row, on the bracket's own snapshot epoch.
   const g = bracket.grantPremise
   const rowBound =
@@ -656,7 +662,7 @@ function settleDbRowDiff(
     isHostPlantedRowCustody(g) &&
     g.table === row.table &&
     g.pk === row.pk &&
-    g.epochId === (read ? bracket.sPre : bracket.s0PreControl).epochId
+    g.epochId === (bracket.kind === 'db_row_read' ? bracket.sPre : bracket.s0PreControl).epochId
   const premise =
     credit === null || isHostFreshTenantAttestation(req.runWide.freshTenant)
       ? null
@@ -690,7 +696,7 @@ export function settleCausalProofRequest(req: CausalProofRequest): CausalSealedE
       if (req.dbRowDiff === undefined) return settleCrossTenantDeltaRequest(req)
       // DJ-BHW F1b: the row-diff stage judges its own body-key addressing; a cited control is never silently dropped.
       return req.bodyKeyControl === undefined
-        ? settleDbRowDiff(req, req.dbRowDiff)
+        ? settleDbRowDiff(req)
         : malformed(req.family, 'body_address_control_unbridged')
     default: {
       const run = req.family === 'small_domain_transition' ? smallDomainSealedRun(req) : req.ledger

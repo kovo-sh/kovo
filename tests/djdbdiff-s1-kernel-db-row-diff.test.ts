@@ -282,6 +282,7 @@ function scenario(o: Scenario = {}): {
     return s
   }
   const bracket: DbRowDiffBracket = {
+    kind: 'db_row_diff',
     targetTable: 'records',
     targetPk: o.pk ?? PK,
     s0PreControl: get('s0'),

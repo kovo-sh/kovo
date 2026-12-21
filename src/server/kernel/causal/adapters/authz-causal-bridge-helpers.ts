@@ -343,7 +343,7 @@ export interface EntityTenantBinding {
  * ledger and cites every arm by host exchange id. The kernel builds the fact graph, seals ONE projection and mints every
  * arm itself, so the host never hands the bridge a projection or an arm the kernel did not seal.
  */
-export interface CrossTenantDeltaRequest extends CitedTypedStateDelta {
+interface CrossTenantRequestCore extends CitedTypedStateDelta {
   readonly family: CrossTenantAuthzFamily
   /** Every host-recorded exchange of the round (the broker's complete origin record over the proof span). */
   readonly ledger: readonly RawFactExchangeInput[]
@@ -368,13 +368,26 @@ export interface CrossTenantDeltaRequest extends CitedTypedStateDelta {
    * alone) needs every unsafe control before the probe. A decoded request naming neither fails closed.
    */
   readonly canaryCustody: CanaryCustody
-  /**
-   * DJ-DBDIFF S1: the host's signed DB row-diff bracket around `probe` (absent: the wire delta judges alone). Present,
-   * the request settles ONLY through `evaluateDbRowDiffStage` (`db-row-diff-stage.ts`), or for a read bracket
-   * `evaluateDbRowReadStage` (`db-row-read-stage.ts`), over the same sealed run.
-   */
-  readonly dbRowDiff?: DbRowBracket
 }
+
+/** The wire typed-state delta judges alone (`settleCrossTenantDeltaRequest`): it carries no DB bracket. */
+export interface CrossTenantWireDeltaRequest extends CrossTenantRequestCore {
+  readonly dbRowDiff?: never
+}
+
+/**
+ * DJ-DBDIFF S1: the host's signed DB bracket around `probe`. The request settles ONLY through the bracket's own stage
+ * (`kind`: `evaluateDbRowDiffStage` for a write's `db_row_diff`, `evaluateDbRowReadStage` for a `db_row_read`) over the
+ * same sealed run; the wire typed-delta members are never read on this arm.
+ */
+export interface CrossTenantDbBracketRequest extends CrossTenantRequestCore {
+  readonly dbRowDiff: DbRowBracket
+}
+
+/** The id-addressed cross-tenant causal request: the wire delta, or the DB bracket (discriminated by `dbRowDiff`). */
+export type CrossTenantCausalRequest = CrossTenantWireDeltaRequest | CrossTenantDbBracketRequest
+/** The kernel facade's name for `CrossTenantCausalRequest` (`kernel/index.ts`, `evaluateCausalProof`). */
+export type CrossTenantDeltaRequest = CrossTenantCausalRequest
 
 type CrossTenantInput = Extract<AuthzCausalInput, { readonly dimension: 'cross_tenant' }>
 
