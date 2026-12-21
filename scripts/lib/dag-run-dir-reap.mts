@@ -85,11 +85,30 @@ function unreadableRunOwner(
 
 /**
  * One unreadable scan entry: `gone` (removed under us), `busy` (a writer may be live; `foreign-name` = not named like
- * a run id, so no writer of this repo can be ruled out: fail closed), or `pruned` (removed now).
+ * a run id, so no writer of this repo can be ruled out: fail closed), or `abandoned` (names no live writer).
  */
-type UnreadableRunVerdict =
+export type UnreadableRunJudgment =
   | { readonly kind: 'gone' }
   | { readonly kind: 'busy'; readonly source: OwnerSource | 'foreign-name' }
+  | { readonly kind: 'abandoned'; readonly source: OwnerSource }
+
+/** Judge an unreadable run dir by the writer it records, without removing it (read-only scans skip `abandoned`). */
+export function judgeUnreadableDagRun(
+  root: string,
+  name: string,
+  isPidAlive: OwnerAlive,
+): UnreadableRunJudgment {
+  if (!existsSync(join(root, name))) return { kind: 'gone' }
+  const m = RUN_ID_RE.exec(name)
+  if (m === null) return { kind: 'busy', source: 'foreign-name' }
+  const owner = unreadableRunOwner(root, name, Number(m[1]), isPidAlive)
+  return owner.kind === 'live'
+    ? { kind: 'busy', source: owner.source }
+    : { kind: 'abandoned', source: owner.source }
+}
+
+type UnreadableRunVerdict =
+  | Exclude<UnreadableRunJudgment, { kind: 'abandoned' }>
   | { readonly kind: 'pruned'; readonly source: OwnerSource }
 
 /** Judge an unreadable run dir and remove it when it names no live writer (atomic rename-then-delete). */
@@ -98,12 +117,9 @@ function reapUnreadableDagRun(
   name: string,
   isPidAlive: OwnerAlive,
 ): UnreadableRunVerdict {
-  if (!existsSync(join(root, name))) return { kind: 'gone' }
-  const m = RUN_ID_RE.exec(name)
-  if (m === null) return { kind: 'busy', source: 'foreign-name' }
-  const owner = unreadableRunOwner(root, name, Number(m[1]), isPidAlive)
-  if (owner.kind === 'live') return { kind: 'busy', source: owner.source }
-  return removeDagRunDir(root, name) ? { kind: 'pruned', source: owner.source } : { kind: 'gone' }
+  const j = judgeUnreadableDagRun(root, name, isPidAlive)
+  if (j.kind !== 'abandoned') return j
+  return removeDagRunDir(root, name) ? { kind: 'pruned', source: j.source } : { kind: 'gone' }
 }
 
 /** What the pruner needs of `readDagRunMeta` (kovo-dispatch-dag-inbox.mts; injected: it imports this module). */

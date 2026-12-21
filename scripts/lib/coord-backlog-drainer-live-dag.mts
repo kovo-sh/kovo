@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import type { CapacityDemand } from './coord-backlog-drainer-capacity.mts'
 import { readDagRunMeta } from './kovo-dispatch-dag-inbox.mts'
 import { ownerAlive } from './boot-safe-lock.mts'
+import { judgeUnreadableDagRun } from './dag-run-dir-reap.mts'
 
 const { DAG_ABORTED, DAG_SKIPPED, parseLease } = (await import(
   new URL('./kovo-dispatch-dag.mjs', import.meta.url).href
@@ -67,8 +68,11 @@ export function readLiveDag(
     const path = join(dir, name)
     const read = readDagRunMeta(path)
     if (!read.ok) {
-      if (read.why === 'no meta.json' && !pathPresent(path)) continue // Pruned during the scan.
-      throw new Error(`${path}: ${read.why}`)
+      // Judged by the writer it records (the reaper's rule): pruned mid-scan or abandoned is skipped (the dispatcher's
+      // next prune removes it); a possibly-live or unjudgeable writer may hide busy jobs, so fail closed.
+      const j = judgeUnreadableDagRun(dir, name, ownerAlive)
+      if (j.kind === 'gone' || j.kind === 'abandoned') continue
+      throw new Error(`${path}: ${read.why} (owner=${j.source})`)
     }
     const { pid, owner, closed, nodes } = read.meta
     if (pid <= 0) throw new Error(`${path}: invalid DAG owner PID`)
