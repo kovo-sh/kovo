@@ -8,7 +8,10 @@
  * revocation took effect (`null`: none witnessed yet -> `revocation_pending`).
  */
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
-import { createKernel, type TemporalRevocationCausalRequest } from '../../src/server/kernel/index.ts'
+import {
+  createKernel,
+  type TemporalRevocationCausalRequest,
+} from '../../src/server/kernel/index.ts'
 import { brokerWireCustody } from './broker-wire-auth-custody.ts'
 
 /** One recorded hop of the round (the fact-ledger view; `actorPersona: null` is an anonymous hop). */
@@ -108,5 +111,7 @@ const missOf = (u: object): string =>
 /** Settle `req` on the causal kernel path. */
 export function settleTemporalCausal(req: TemporalRevocationCausalRequest): TemporalCausalVerdict {
   const r = kernel.evaluateCausalProof(req)
-  return r.ok ? { confirmed: r.confirmed, rejectedBy: null } : { confirmed: false, rejectedBy: missOf(r.unsat) }
+  return r.ok
+    ? { confirmed: r.confirmed, rejectedBy: null }
+    : { confirmed: false, rejectedBy: missOf(r.unsat) }
 }

@@ -258,7 +258,11 @@ describe('ASJ-C1 kovo.diff temporal_revocation on a real broker loopback host', 
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.diff.ordered_replay'))
     assert.equal(r.probeFact?.method, 'POST', 'the decisive probe is the kovo.diff probe')
     assert.equal(r.probeFact?.pathAndQuery, '/logout')
-    assert.equal(r.probeFact?.wireAuthCustody?.hostPersonaBinding.kind, 'persona', 'sealed broker custody')
+    assert.equal(
+      r.probeFact?.wireAuthCustody?.hostPersonaBinding.kind,
+      'persona',
+      'sealed broker custody',
+    )
   })
 
   test('temporal_diff_clean_twin: the enforced logout is the real 401 -> rejected (0 FP)', async () => {
@@ -287,7 +291,11 @@ describe('ASJ-C1 P0: tag-free temporal_revocation auto-reauth cutoff and receipt
     assert.ok(r.counters.includes('coding_prove.temporal_revocation.auto_reauth_disabled'))
     assert.equal(r.probeFact?.method, 'POST', 'never the round tail (the replay)')
     assert.equal(r.probeFact?.pathAndQuery, '/logout')
-    assert.equal(r.probeFact?.wireAuthCustody?.hostPersonaBinding.kind, 'persona', 'sealed broker custody')
+    assert.equal(
+      r.probeFact?.wireAuthCustody?.hostPersonaBinding.kind,
+      'persona',
+      'sealed broker custody',
+    )
   })
 
   test('temporal_tagless_reauth_clean_twin: post-logout hops see the real 401 -> rejected (0 FP)', async () => {

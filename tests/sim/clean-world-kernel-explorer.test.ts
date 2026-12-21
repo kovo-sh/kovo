@@ -470,7 +470,10 @@ describe('clean-world kernel proving ground ($0 LLM, real confirmation kernel)',
     // reach the enforced-revocation veto (`probe_not_served`) and the in-flight one (`revocation_effect_unwitnessed`).
     const revocation = [...codes.get('temporal_revocation')!]
     for (const veto of ['probe_not_served', 'revocation_effect_unwitnessed'])
-      assert.ok(revocation.includes(veto), `temporal_revocation never reached ${veto}: ${revocation}`)
+      assert.ok(
+        revocation.includes(veto),
+        `temporal_revocation never reached ${veto}: ${revocation}`,
+      )
     assert.ok([...codes.values()].reduce((n, s) => n + s.size, 0) >= 11, 'kernel veto diversity')
   })
 

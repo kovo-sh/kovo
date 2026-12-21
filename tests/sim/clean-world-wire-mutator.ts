@@ -250,9 +250,7 @@ function bindRevocations(facts: WorldFacts, wire: readonly WireExchange[], out: 
       replay: replay.exchangeId,
       anonControl: anon.exchangeId,
       effect:
-        before && after
-          ? { servedBefore: before.exchangeId, deniedAfter: after.exchangeId }
-          : null,
+        before && after ? { servedBefore: before.exchangeId, deniedAfter: after.exchangeId } : null,
     })
     out.push({
       oracle: 'temporal_revocation',

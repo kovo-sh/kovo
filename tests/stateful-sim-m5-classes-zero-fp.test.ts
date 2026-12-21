@@ -506,9 +506,7 @@ function judgeProtocol(w: PWorld): void {
   }
   const fresh = rx.slice(w.judged).some(x => x.method === 'GET')
   if (fresh) {
-    const events = rx.filter(
-      x => x.method === 'POST' && /\/(logout|refresh)$/.test(x.pathAndQuery),
-    )
+    const events = rx.filter(x => x.method === 'POST' && /\/(logout|refresh)$/.test(x.pathAndQuery))
     // The transcript's complete fact ledger, sealed once per check under one run's broker wire-auth custody.
     const ledger = events.length === 0 ? [] : temporalLedger('m5-protocol', rx.map(ledgerHop))
     for (const ev of events) judgeRevocation(w, ev, ledger)
