@@ -86,8 +86,7 @@ import {
   type ProveForkUniversePort,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
-import { runEngineArgv } from '../runtime/lab/container-engine-runner.ts'
-import type { DbPlantExecutor } from '../runtime/lab/db-plant.ts'
+import { createLabDbExecutor } from '../runtime/lab/db-plant-read-session.ts'
 import {
   discoverKovoLabDbConnections,
   type KovoLabDbScope,
@@ -173,7 +172,7 @@ function runDbSnapshotBinding(
         ? { kind: 'attach_origin', origin }
         : null
   if (scope === null) return { kind: 'unavailable', reason: 'run_no_lab_db' }
-  const exec: DbPlantExecutor = { run: (argv, signal) => runEngineArgv(argv, signal, 'lab', env) }
+  const exec = createLabDbExecutor(env, prewarmSignal)
   return bindLabDbSnapshotPort({
     exec,
     connections: s => discoverKovoLabDbConnections(exec, scope, s),
