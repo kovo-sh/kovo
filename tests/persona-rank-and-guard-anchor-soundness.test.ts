@@ -12,6 +12,7 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -182,12 +183,27 @@ describe('intra_tenant_rbac named guard anchors (prove host over a stubbed guard
       },
     })
     disposers.push(() => rt.dispose())
+    // A prove host sends through the seam's isolated prove send (`hopCustody: 'isolated_prove'`), as production does:
+    // the agent's shared `broker.send` is a recon hop, so the local-lab grant refuses its role PATCH.
+    const { proveSend } = createSeamSend(
+      {
+        runId: 'persona-rank-guard-anchor',
+        seam: rt.cell.seam,
+        counters: new Map(),
+        refusals: new Map(),
+        visited: new Set(),
+        bump: () => {},
+      } as never,
+      new Map(rt.personas.map(p => [p.id, p.tenant ?? null] as const)),
+      () => {},
+      rt.cell.seam.v9Transport!,
+    )
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
       guardAnchors: GUARD_PORT,
       runId: 'persona-rank-guard-anchor',
       targetOrigin: origin,
-      send: rt.broker.send,
+      send: proveSend,
       personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
     })
     const prove = (input: Omit<ProofScriptInput, 'oracle'>) =>
