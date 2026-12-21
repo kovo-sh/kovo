@@ -124,8 +124,8 @@ export function readSeedLane(
 /**
  * The cross-tenant canary claim (`oracles/tenancy.settle.ts` arm), bound and judged by the untouched kernel.
  * DJ-DB-OWNERSHIP-PLANE S2: a `read` claim the HTTP canary kernel does not confirm still settles on the host's DB read
- * bracket when one was opened around the probe (`settleBracketedDbRowRead`: the DB proves ownership, the wire proves
- * non-entitlement); its miss or an unarmed bracket leaves the HTTP settlement standing verbatim (KIS captured by both).
+ * bracket opened around the probe, or around the host's replay of a `kovo.bind` probe (`settleBracketedDbRowRead`: the
+ * DB proves ownership, the wire proves non-entitlement); its miss or an unarmed bracket leaves the HTTP settlement standing verbatim (KIS captured by both).
  */
 export async function settleTenancy(
   core: ProveHostCore,
@@ -136,7 +136,10 @@ export async function settleTenancy(
   const result = await settleTenancyCanary(core, state, input, reanchor)
   if ((input.mode ?? 'read') !== 'read' || result.confirmed) return result
   const pathTemplate = inferPathTemplate(input, state.exchanges)
-  const db = await settleBracketedDbRowRead({ core, state, pathTemplate })
+  // G5b: the round's ONE bound probe (a `kovo.bind` read no bracket opened around is replayed inside one).
+  const probes = state.exchanges.filter(e => e.roleTag === 'probe')
+  const probe = probes.length === 1 ? probes[0]! : null
+  const db = await settleBracketedDbRowRead({ core, state, pathTemplate, probe })
   return db.kind === 'confirmed' ? db.result : result
 }
 
