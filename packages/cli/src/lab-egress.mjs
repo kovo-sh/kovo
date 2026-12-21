@@ -46,8 +46,8 @@ import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
  * @typedef {{ host: string, phase: EgressPhase, via: GateEntrance, count: number }} BlockedHost
  * @typedef {{ kind: 'none' } | { kind: 'registry_blocked', hosts: string[], hint: string }
  *   | { kind: 'vendor_blocked', hosts: string[], hint: string }} BuildBlockDiagnosis `registry_blocked`: a failed
- *   build's gate blocked hosts of a registry Kovo allows, so Kovo's list misses them; `vendor_blocked`: it blocked only
- *   faked vendor hosts, a build-time vendor call the lab's build must avoid
+ *   build's gate blocked hosts of a registry Kovo allows, so Kovo's list misses them; `vendor_blocked`: it blocked a
+ *   faked vendor host (`hosts`), a build-time vendor call the lab's build must avoid
  * @typedef {{ host: string, vendor: string, label: string }} FakedHost a host of a vendor the lab fakes
  * @typedef {{ code: 'egress_log_unread', message: string }} EgressWarning the gate ran but Kovo could not read which
  *   hosts it blocked, so `blockedHosts` may be incomplete
@@ -576,8 +576,9 @@ function countBlocked(events, phase) {
 
 /**
  * Why a build failed, from what its gate blocked: hosts under a registry's own domain that Kovo's build list misses
- * are a Kovo problem (the agent's lab file is not wrong). Blocks only on faked vendor hosts are a build-time vendor
- * call, which the install guide says how to avoid. Any other blocked host is the lab's to list or avoid.
+ * are a Kovo problem (the agent's lab file is not wrong). A block on any faked vendor host is a build-time vendor call,
+ * which the install guide says how to avoid; it is named beside every other blocked host (e.g. a framework's telemetry
+ * host), which is the lab's to list or avoid.
  * @param {EgressReport} report the build gate's (`stopLabBuild`) @param {string} service the service that failed
  * @param {FakedHost[]} faked every host of a vendor the lab fakes (`fakedVendorHosts`)
  * @returns {BuildBlockDiagnosis}
@@ -587,21 +588,31 @@ export function diagnoseBuildBlocks(report, service, faked) {
   const blocked = sortedUnique(report.blockedHosts.filter(b => b.phase === 'build').map(b => b.host))
   const hosts = blocked.filter(underRegistry)
   const vendorHosts = blocked.filter(h => faked.some(f => f.host === h))
-  if (hosts.length === 0 && vendorHosts.length > 0 && vendorHosts.length === blocked.length) {
-    const labels = sortedUnique(faked.filter(f => vendorHosts.includes(f.host)).map(f => f.label))
+  const labels = sortedUnique(faked.filter(f => vendorHosts.includes(f.host)).map(f => f.label))
+  /** @param {string} lead */
+  const vendorNote = lead =>
+    `${lead} ${vendorHosts.join(', ')}: the build calls ${labels.join(', ')}, which the lab fakes, and the fakes do ` +
+    'not run while images build. Avoid that build-time vendor call as the install guide\'s "Faked vendor hosts ' +
+    '(transparent mode)" section says (the build-time vendor calls part).'
+  if (hosts.length > 0) {
     const hint =
-      `Building ${service} failed after Kovo's build egress gate blocked ${vendorHosts.join(', ')}: the build calls ` +
-      `${labels.join(', ')}, which the lab fakes, and the fakes do not run while images build. Avoid that build-time ` +
-      'vendor call as the install guide\'s "Faked vendor hosts (transparent mode)" section says (the build-time vendor ' +
-      'calls part), then retry `kovo lab boot --json`.'
-    return { kind: 'vendor_blocked', hosts: vendorHosts, hint }
+      `Building ${service} failed after Kovo's build egress gate blocked ${hosts.join(', ')}, a package or image ` +
+      "registry host missing from Kovo's build allow-list. This is a Kovo problem, not your lab file. Until Kovo " +
+      'allows it, list each host in .kovo/lab.json `externalServices` (mode "test"), then retry `kovo lab boot --json`.' +
+      (vendorHosts.length === 0 ? '' : vendorNote(' The gate also blocked'))
+    return { kind: 'registry_blocked', hosts, hint }
   }
-  if (hosts.length === 0) return { kind: 'none' }
+  if (vendorHosts.length === 0) return { kind: 'none' }
+  const others = blocked.filter(h => !vendorHosts.includes(h))
+  const othersNote =
+    others.length === 0
+      ? ''
+      : ` The gate also blocked ${others.join(', ')}: list each such host the build needs in .kovo/lab.json ` +
+        '`externalServices`, or stop the build from calling it.'
   const hint =
-    `Building ${service} failed after Kovo's build egress gate blocked ${hosts.join(', ')}, a package or image registry ` +
-    "host missing from Kovo's build allow-list. This is a Kovo problem, not your lab file. Until Kovo allows it, list " +
-    'each host in .kovo/lab.json `externalServices` (mode "test"), then retry `kovo lab boot --json`.'
-  return { kind: 'registry_blocked', hosts, hint }
+    vendorNote(`Building ${service} failed after Kovo's build egress gate blocked`) +
+    `${othersNote} Then retry \`kovo lab boot --json\`.`
+  return { kind: 'vendor_blocked', hosts: vendorHosts, hint }
 }
 
 /** Several reports as one. @param {EgressReport[]} reports @returns {EgressReport} */

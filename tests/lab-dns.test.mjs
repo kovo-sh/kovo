@@ -6,9 +6,10 @@
  * 127.0.0.1 (DNS over UDP and TCP, no Docker); subnet planning runs against a fake engine and temp dirs.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import dgram from 'node:dgram'
 import { promises as dnsPromises } from 'node:dns'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
@@ -352,7 +353,7 @@ function home(t) {
 }
 
 const PROJECT = 'kovo-lab-shop-0123abcd'
-const noHostRoutes = () => ''
+const noHostRoutes = () => ({ kind: 'read', routes: [] })
 const network = (name, project, subnet) => ({
   Name: name,
   Labels: { 'com.docker.compose.project': project },
@@ -431,7 +432,10 @@ test('subnet plan: a pick that overlaps another Docker network or a route of the
     `tun0\t${Buffer.from([0, 0, Number(b), 10])
       .toString('hex')
       .toUpperCase()}\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n`
-  const routed = await plan(planEngine().engine, home(t), vpn)
+  const routed = await plan(planEngine().engine, home(t), () => ({
+    kind: 'read',
+    routes: labDns.procRoutes(vpn()),
+  }))
   assert.ok(
     !routed.subnets.lab.default.subnet.startsWith(`${a}.${b}.`),
     routed.subnets.lab.default.subnet,
@@ -463,4 +467,70 @@ test('subnet plan: fails closed when Kovo cannot read the engine host routes', a
   const result = await plan(planEngine({ routesFail: true }).engine, home(t))
   assert.equal(result.kind, 'failed')
   assert.match(result.reason, /could not read the engine host's routes: Unable to find image/)
+})
+
+test('subnet plan: never picks WSL\'s DNS-tunnel /24 (10.255.255.0/24), which no route table lists', async t => {
+  // Find a lab network key whose deterministic pick would start at 10.255.255.0/24, then show it moves off it.
+  const target = (255 << 8) | 255
+  let key = null
+  for (let i = 0; key === null; i++) {
+    const name = `net${i}`
+    if (createHash('sha256').update(`${PROJECT}\0lab:${name}`).digest().readUInt16BE(0) === target) key = name
+  }
+  const result = await labDns.planLabSubnets(planEngine().engine, {
+    home: home(t),
+    project: PROJECT,
+    networks: [key],
+    hostRoutes: noHostRoutes,
+  })
+  assert.equal(result.kind, 'planned')
+  assert.notEqual(result.subnets.lab[key].subnet, '10.255.255.0/24')
+  assert.notEqual(result.subnets.build.subnet, '10.255.255.0/24')
+})
+
+test('windowsRoutes: reads Windows `route print -4` rows (active and persistent), skipping defaults and headers', () => {
+  const text = [
+    '===========================================================================',
+    'IPv4 Route Table',
+    '===========================================================================',
+    'Active Routes:',
+    'Network Destination        Netmask          Gateway       Interface  Metric',
+    '          0.0.0.0          0.0.0.0      192.168.1.1    192.168.1.10     25',
+    '        10.20.0.0      255.255.0.0         On-link       10.20.0.5     35',
+    '       10.30.40.7  255.255.255.255         On-link       10.30.40.7    291',
+    '        127.0.0.0        255.0.0.0         On-link         127.0.0.1    331',
+    '===========================================================================',
+    'Persistent Routes:',
+    '  Network Address          Netmask  Gateway Address  Metric',
+    '         10.50.0.0      255.255.0.0      192.168.1.1       1',
+    '         10.60.0.0      255.0.255.0      192.168.1.1       1',
+    '',
+  ].join('\r\n')
+  const dotted = n => [24, 16, 8, 0].map(s => (n >>> s) & 255).join('.')
+  assert.deepEqual(
+    labDns.windowsRoutes(text).map(r => `${dotted(r.base)}/${r.bits}`),
+    ['10.20.0.0/16', '10.30.40.7/32', '127.0.0.0/8', '10.50.0.0/16'],
+    'a non-contiguous netmask is not a route',
+  )
+})
+
+test('subnet plan: a Windows-side route moves the pick, and an unreadable host route table fails closed', async t => {
+  const free = (await plan(planEngine().engine, home(t))).subnets
+  const [a, b] = free.lab.default.subnet.split('.')
+  const windows = `        ${a}.${b}.0.0      255.255.0.0         On-link     ${a}.${b}.0.9     35\r\n`
+  const routed = await plan(planEngine().engine, home(t), () => ({
+    kind: 'read',
+    routes: labDns.windowsRoutes(windows),
+  }))
+  assert.equal(routed.kind, 'planned')
+  assert.ok(!routed.subnets.lab.default.subnet.startsWith(`${a}.${b}.`), routed.subnets.lab.default.subnet)
+
+  const kovoHome = home(t)
+  const failed = await plan(planEngine().engine, kovoHome, () => ({
+    kind: 'failed',
+    reason: "Kovo could not read this machine's routes (route print -4): spawn route.exe ENOENT",
+  }))
+  assert.equal(failed.kind, 'failed')
+  assert.match(failed.reason, /route print -4\): spawn route\.exe ENOENT\. Then retry `kovo lab boot --json`\./)
+  assert.equal(existsSync(join(kovoHome, 'labs', `${PROJECT}.net.json`)), false, 'nothing is recorded')
 })
