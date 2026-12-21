@@ -603,7 +603,11 @@ child.on('exit', code => process.exit(code ?? 1))
     )
     const script = join(ROOT, 'scripts/kovo-fuzz-unit.mts')
     const out = await run(process.execPath, [script, '--spec', spec], {
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, DOCKER_HOST: 'unix:///nonexistent/kovo-shim.sock' },
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ''}`,
+        DOCKER_HOST: 'unix:///nonexistent/kovo-shim.sock',
+      },
     })
     const result = JSON.parse(out.stdout)
     assert.equal(result.kind, 'fuzzed')

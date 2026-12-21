@@ -161,7 +161,10 @@ export interface UnitHarnessPorts {
  * closes our pipe ends and SIGKILLs the engine client's process group (an attached client cannot forward SIGKILL, so
  * killing the client alone could orphan a hung container).
  */
-export function engineUnitChannel(host: TeardownHost, env: NodeJS.ProcessEnv): UnitHarnessPorts['open'] {
+export function engineUnitChannel(
+  host: TeardownHost,
+  env: NodeJS.ProcessEnv,
+): UnitHarnessPorts['open'] {
   return ({ argv, containerName }) => {
     const { child, killGroup } = spawnEngineArgv(host, argv, 'lab', env)
     const { stdin, stdout, stderr } = child
@@ -206,7 +209,14 @@ async function forceRemoveContainer(containerName: string, env: NodeJS.ProcessEn
   try {
     await runEngineArgv(['rm', '--force', containerName], undefined, 'lab', env)
   } catch (rmErr) {
-    const listArgv = ['ps', '--all', '--filter', `name=^/${containerName}$`, '--format', '{{.State}}']
+    const listArgv = [
+      'ps',
+      '--all',
+      '--filter',
+      `name=^/${containerName}$`,
+      '--format',
+      '{{.State}}',
+    ]
     const states = (await runEngineArgv(listArgv, undefined, 'lab', env))
       .split('\n')
       .map(line => line.trim())
@@ -318,7 +328,10 @@ class HarnessSession {
     try {
       channel = this.ports.open({ argv: built.argv, containerName })
     } catch (err) {
-      return { kind: 'engine_unavailable', message: err instanceof Error ? err.message : String(err) }
+      return {
+        kind: 'engine_unavailable',
+        message: err instanceof Error ? err.message : String(err),
+      }
     }
     const stopWallTimer = new AbortController()
     // A stopped timer never settles: the container it guarded is already disposed and no longer read.
