@@ -42,7 +42,8 @@ import {
 import { normalizeHostname } from '../../public-suffix.ts'
 import { newHardenedBrowserContext } from '../browser/launch.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
-import { resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import { isLabCredentialOrigin, resolveAuthOriginPolicy } from './auth-origin-policy.ts'
+import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import { captureCustodyManifest } from './observed-custody-manifest.ts'
 import { deriveSignInOperation } from './observed-sign-in-operation.ts'
@@ -164,6 +165,14 @@ export async function browserLoginStrategy(
 
   const otpVisible = async (p: PlaywrightFormPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
+  // A sign-in that kept no session because the browser dropped a plain-HTTP `Secure` cookie fails with that reason.
+  const assertNoDroppedSecureCookie = async (): Promise<void> => {
+    const { exchanges } = await observer.settleCustody()
+    const reason = droppedSecureCookieReason(validatedLoginUrl, exchanges, origin =>
+      isLabCredentialOrigin(policy, origin),
+    )
+    if (reason) throw new PersonaAuthError('AUTH_FAILED', reason)
+  }
   const submit = async (p: PlaywrightFormPage, fallbackSelector: string): Promise<void> => {
     const btn = await firstPresentLocator(p, LOGIN_AFFORDANCES.submitControls)
     if (btn) await btn.click({ timeout: 5_000 })
@@ -281,6 +290,7 @@ export async function browserLoginStrategy(
       new URL(finalUrl).origin === loginTarget.url.origin &&
       (await page.locator(passwordSelector).first().count()) > 0
     ) {
+      await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
         `Browser login on ${validatedLoginUrl} did not complete (credentials rejected or an interactive challenge ` +
@@ -304,6 +314,7 @@ export async function browserLoginStrategy(
     const storageByOrigin = await captureStorageSnapshot(page, persona.originAllowlist)
 
     if (!cookieRecords.length && !bearerToken) {
+      await assertNoDroppedSecureCookie()
       throw new PersonaAuthError(
         'INVALID_CREDENTIALS',
         `Browser login on ${validatedLoginUrl} produced no session cookies or Bearer JWT for allowlisted origins.`,

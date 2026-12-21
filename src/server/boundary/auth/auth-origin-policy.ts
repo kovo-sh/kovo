@@ -32,6 +32,7 @@ import {
   isOriginInScope,
 } from './persona-auth-cookies.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { keepLabSecureCookies } from './lab-secure-cookie.ts'
 import {
   isLocalLabAutoApprovalOrigin,
   stripBracketsAndZone,
@@ -722,6 +723,8 @@ export async function createAuthLoopbackProxy(
         // `evaluateEgress` admits; every other `http:` origin stays refused.
         allowLocalLab: labOrigins.size > 0,
         allowLocalLabOrigin: origin => labOrigins.has(origin),
+        // A lab origin's `Secure` session cookie survives plain HTTP in the sign-in browser (`lab-secure-cookie.ts`).
+        transformResponseHeaders: keepLabSecureCookies(origin => labOrigins.has(origin)),
         ...(loopbackHosts.length > 0
           ? { allowedLoopbackOnlyHosts: [...new Set(loopbackHosts)] }
           : {}),
