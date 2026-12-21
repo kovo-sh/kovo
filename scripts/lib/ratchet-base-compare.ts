@@ -15,6 +15,7 @@
 import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { blobAt, gitVerdict, trainGit } from './merge-infra-git.mts'
+import { MergeInfraFault } from './merge-train-thrown-fail.mts'
 import { evaluateAliasedCountBaseline, EMPTY_MOVE_LEDGER } from './path-aliases.ts'
 import type { PathMoveLedger } from './path-aliases.ts'
 
@@ -119,7 +120,9 @@ export interface BaseRatchetGateInput<T> {
   readonly parse: (text: string, label: string) => T
   /**
    * One human-readable reason per allowance the candidate raises (or ratchet entry it drops) vs the base. `baseRef`
-   * is the resolved base ref (e.g. for a `baseRef..HEAD` commit-trailer read); a throw propagates (fail closed).
+   * is the resolved base ref (e.g. for a `baseRef..HEAD` commit-trailer read). A `MergeInfraFault` throw (a git fault
+   * in such a read) names no verdict on the branch: exit 2 (inconclusive), like a faulted base read. Any other throw
+   * propagates (fail closed).
    */
   readonly compare: (base: T, candidate: T, baseRef: string) => string[]
   /** Defaults to `process.env.KOVO_GATE_BASE_REF`; empty / unset disables the comparison. */
@@ -152,7 +155,16 @@ export function enforceBaseRatchet<T>(input: BaseRatchetGateInput<T>): BaseRatch
         // The branch removed the ratchet: a verdict on the branch (exit 1, FAIL), never an inconclusive exit 2.
         return { exitCode: 1, messages: [deleted] }
       }
-      const raised = input.compare(base.baseline, input.candidate, baseRef)
+      let raised: string[]
+      try {
+        raised = input.compare(base.baseline, input.candidate, baseRef)
+      } catch (err) {
+        if (!(err instanceof MergeInfraFault)) throw err
+        return {
+          exitCode: 2,
+          messages: [`base-relative compare vs ${baseRef} hit a git fault (${err.fault}): ${err.message}`],
+        }
+      }
       if (raised.length === 0) return { exitCode: 0, messages: [] }
       return {
         exitCode: 1,
