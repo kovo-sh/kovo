@@ -10,7 +10,10 @@ import {
   mintLabFsSentinel,
   removeLabFsSentinel,
 } from '../src/server/runtime/lab/oss-onboarder.ts'
-import { LabPhysicalSensorJournal } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
+import {
+  LabPhysicalSensorJournal,
+  processHostOrderClock,
+} from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 
 const BUDGET = 64 * 1024
 
@@ -46,7 +49,7 @@ test('every FS sentinel entry mint plants is bind-mounted into the container (no
 
 test('ext-mock-smtp and ext-mock-http envelopes share one strictly monotonic hostOrder', () => {
   let now = 10_000
-  const sensors = new LabPhysicalSensorJournal(BUDGET, () => now++)
+  const sensors = new LabPhysicalSensorJournal(BUDGET, () => now++, processHostOrderClock())
   const secret = 'a'.repeat(64)
   const secretDigest = sensors.watchSecret(secret)
   const inbox = MockSmtpInbox.create(BUDGET, () => now, sensors)
