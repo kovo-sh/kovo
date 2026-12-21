@@ -67,6 +67,9 @@ test('torn holder.json (crash before the writer could finish) is reclaimed, not 
     const dir = keyDirOf(lockDir, KEY)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'holder.json'), '{"key":"file:scr')
+    // The owner marker the writer publishes beside holder.json: a file name, so a crash cannot tear it.
+    const owner = Buffer.from(JSON.stringify({ pid: deadPid(), boot: null })).toString('base64url')
+    writeFileSync(join(dir, `o-${owner}`), '')
     const result = acquire(lockDir)
     assert.equal(result.ok, true, 'torn holder.json must be reclaimable')
     if (result.ok) result.release()

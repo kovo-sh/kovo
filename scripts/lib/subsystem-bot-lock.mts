@@ -11,7 +11,11 @@
 // another process than `boot`, its boot-safe-lock.mts identity: a reboot or pid reuse), or whose every ticket has expired (caller-chosen TTL; null = PID liveness only), is stale and reclaimed by whoever sees it.
 // Holder and ticket records go through the shared state-record reader (state-record-read.mts): a dead holder is
 // reclaimed before its tickets are read, so a torn ticket (tmp + rename without fsync, then a host crash) never wedges
-// the key; under a live holder a torn ticket still holds. A torn holder naming no owner fails closed (throws).
+// the key; under a live holder a torn ticket still holds.
+// The holder's owner identity (pid + boot identity) is also published as the NAME of an empty marker file
+// (`o-<base64url {pid, boot}>`), staged with holder.json and fsynced before the key directory is renamed into place
+// (atomic-write.mts `writeFileDurable` / `renameDurable`). A name cannot be torn, so a torn holder.json is judged by its
+// markers: every marker owner dead = reclaimed, any live = holds, no (or an undecodable) marker = fails closed (throws).
 import { createHash, randomBytes } from 'node:crypto'
 import {
   mkdirSync,
@@ -23,6 +27,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
+import { renameDurable, writeFileDurable } from './atomic-write.mts'
 import {
   type BootIdentity,
   bootIdentity,
@@ -35,6 +40,7 @@ import {
   readStateRecord,
   recordOwnerLive,
   type StateRecordRead,
+  type UnreadableOwner,
 } from './state-record-read.mts'
 
 type Env = Record<string, string | undefined>
@@ -201,6 +207,53 @@ function decodeTicket(v: unknown): TicketRecord | null {
 const readHolder = (dir: string): StateRecordRead<HolderRecord> =>
   readStateRecord(join(dir, HOLDER), decodeHolder)
 
+/** A holder's owner, as its marker file name carries it. */
+interface MarkerOwner {
+  readonly pid: number
+  readonly boot: BootIdentity | null
+}
+const MARKER = 'o-'
+const markerName = (owner: MarkerOwner) =>
+  `${MARKER}${Buffer.from(JSON.stringify({ pid: owner.pid, boot: owner.boot })).toString('base64url')}`
+
+/** The owner a marker name carries, or null when the name does not decode to one (judged unjudgeable). */
+function decodeMarker(name: string): MarkerOwner | null {
+  let v: unknown
+  try {
+    v = JSON.parse(Buffer.from(name.slice(MARKER.length), 'base64url').toString('utf8'))
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return null
+  }
+  if (!isRecord(v) || !Number.isSafeInteger(v.pid) || (v.pid as number) <= 0) return null
+  const boot = parseBootIdentity(v.boot)
+  if (v.boot !== null && boot === null) return null
+  return { pid: v.pid as number, boot }
+}
+
+/**
+ * Judge the owner of `dir`'s unreadable holder (`text`): its own text first (state-record-read), else the owners its
+ * marker names carry. Any live marker owner holds; all dead reclaims; no marker, or one that does not decode, is
+ * unjudgeable (fail closed). A key dir gone meanwhile has no markers (unjudgeable: the caller re-reads it anyway).
+ */
+function judgeTornHolder(dir: string, text: string | null): UnreadableOwner {
+  const own = judgeUnreadableOwner(text, { kind: 'none' }, ownerAlive)
+  if (own.kind !== 'unjudgeable') return own
+  let names: string[]
+  try {
+    names = readdirSync(dir).filter(name => name.startsWith(MARKER))
+  } catch (err) {
+    if (errCode(err) === 'ENOENT') return own
+    throw err
+  }
+  const owners = names.map(decodeMarker)
+  if (owners.length === 0 || owners.some(o => o === null)) return { kind: 'unjudgeable' }
+  const verdicts = owners.map(o =>
+    judgeUnreadableOwner(text, { kind: 'caller', pid: o!.pid, owner: o!.boot }, ownerAlive),
+  )
+  return verdicts.find(v => v.kind === 'live') ?? { kind: 'dead', source: 'caller' }
+}
+
 /** The live holder of `key`, null when free. Stale holders are reclaimed on the way. */
 function liveHolder(lockDir: string, key: string, now: number): SubsystemLockHolder | null {
   const dir = keyDir(lockDir, key)
@@ -208,7 +261,7 @@ function liveHolder(lockDir: string, key: string, now: number): SubsystemLockHol
     const read = readHolder(dir)
     if (read.kind === 'absent') return null
     if (read.kind === 'unreadable') {
-      const owner = judgeUnreadableOwner(read.text, { kind: 'none' }, ownerAlive)
+      const owner = judgeTornHolder(dir, read.text)
       if (owner.kind !== 'dead' || read.text === null)
         throw new Error(
           `${join(dir, HOLDER)}: unreadable subsystem lock holder (${read.why}; owner ${owner.kind})`,
@@ -313,8 +366,8 @@ function reportReclaim(dir: string, outcome: ReclaimOutcome): void {
 
 function writeTicket(dir: string, ticket: TicketRecord): void {
   const tmp = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
-  writeFileSync(tmp, `${JSON.stringify(ticket)}\n`, { mode: 0o600 })
-  renameSync(tmp, join(dir, ticketFile(ticket.ticketId)))
+  writeFileDurable(tmp, `${JSON.stringify(ticket)}\n`)
+  renameDurable(tmp, join(dir, ticketFile(ticket.ticketId)))
 }
 
 type Identity = Omit<HolderRecord, 'key'>
@@ -347,10 +400,11 @@ function acquireKey(
     }
     const tmp = join(lockDir, `.new-${process.pid}-${randomBytes(6).toString('hex')}`)
     mkdirSync(tmp, { mode: 0o700 })
-    writeFileSync(join(tmp, HOLDER), holderText({ key, ...holder }), { mode: 0o600 })
+    writeFileDurable(join(tmp, markerName(holder)), '')
+    writeFileDurable(join(tmp, HOLDER), holderText({ key, ...holder }))
     writeTicket(tmp, ticket)
     try {
-      renameSync(tmp, dir)
+      renameDurable(tmp, dir)
       return 'acquired'
     } catch (err) {
       rmSync(tmp, { recursive: true, force: true })
@@ -451,18 +505,19 @@ export function transferSubsystemLock(opts: {
  * holder and the staged file is discarded. The commit rename resolves the staged file through `dir` again, so it only
  * lands in the staged file's own directory: a directory retired or replaced after the re-read makes it ENOENT (false),
  * never an overwrite of another owner's holder.
+ * The new owner's marker is published before the holder commit and the old owner's is dropped after it, so a torn
+ * holder.json always names its committed owner by marker (a crash in between leaves both: the key holds while either
+ * lives).
  */
 function transferKey(dir: string, from: Pick<HolderRecord, 'owner' | 'pid'>, to: number): boolean {
   const path = join(dir, HOLDER)
   const read = readHolder(dir)
   if (read.kind !== 'parsed' || !sameHolder(read.value, from)) return false
   const { value: holder, text } = read
+  const next = { ...holder, pid: to, boot: bootIdentity(to) }
   const tmp = join(dir, `.tmp-${randomBytes(6).toString('hex')}`)
   try {
-    writeFileSync(tmp, holderText({ ...holder, pid: to, boot: bootIdentity(to) }), {
-      mode: 0o600,
-      flag: 'wx',
-    })
+    writeFileDurable(tmp, holderText(next))
   } catch (err) {
     if (errCode(err) === 'ENOENT') return false // the key directory was retired since the read
     throw err
@@ -471,13 +526,22 @@ function transferKey(dir: string, from: Pick<HolderRecord, 'owner' | 'pid'>, to:
     unlinkIfPresent(tmp)
     return false
   }
+  const nextMarker = join(dir, markerName(next))
   try {
-    renameSync(tmp, path)
-    return true
+    writeFileDurable(nextMarker, '')
+  } catch (err) {
+    if (errCode(err) === 'ENOENT') return false // the key directory was retired since the re-read
+    if (errCode(err) !== 'EEXIST') throw err
+  }
+  try {
+    renameDurable(tmp, path)
   } catch (err) {
     if (errCode(err) === 'ENOENT') return false // the staged file's directory left `dir` after the re-read
     throw err
   }
+  const prevMarker = join(dir, markerName(holder))
+  if (prevMarker !== nextMarker) unlinkIfPresent(prevMarker)
+  return true
 }
 
 function unlinkIfPresent(path: string): void {

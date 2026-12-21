@@ -231,6 +231,9 @@ test('a torn holder naming no owner fails closed (throws), never reads as free',
   const dir = lockDir(t)
   assert.equal(take(dir, 'bot-dead', deadPid()).ok, true)
   assert.ok(garble(dir, name => name === 'holder.json', '') > 0)
+  for (const key of readdirSync(dir).filter(k => k.startsWith('k-')))
+    for (const name of readdirSync(join(dir, key)).filter(n => n.startsWith('o-')))
+      rmSync(join(dir, key, name)) // no owner marker either (a key dir from before markers)
   assert.throws(
     () => take(dir, 'bot-next', process.pid),
     /unreadable subsystem lock holder \(empty; owner unjudgeable\)/,
