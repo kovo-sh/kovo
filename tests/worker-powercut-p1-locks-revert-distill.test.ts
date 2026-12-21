@@ -554,7 +554,10 @@ test(
       mkdirSync(join(runs, runId), { recursive: true })
       const meta = { version: 1, runId, pid: peer.pid, owner, repo: '/r', closed: false }
       const nodes = [{ ...node, stream: runId, dependsOn: [] }]
-      writeFileSync(join(runs, runId, 'meta.json'), JSON.stringify({ ...meta, appendDeadlineTs: null, nodes }))
+      writeFileSync(
+        join(runs, runId, 'meta.json'),
+        JSON.stringify({ ...meta, appendDeadlineTs: null, nodes }),
+      )
     }
     descriptor('run-rebooted', { ...id, bootId: 'old-boot' })
     descriptor('run-reused', { ...id, pidStart: '1' })
@@ -563,30 +566,38 @@ test(
     const req = { files: ['src/a.ts'], exclusive: false, selfPid: process.pid }
     const blocking = await findConflictingActiveLeases(req, runs)
     assert.deepEqual(blocking.map(c => c.runId).sort(), ['run-legacy', 'run-live'])
-    assert.deepEqual(readdirSync(runs).sort(), ['run-legacy', 'run-live'], 'dead-owner runs are pruned')
+    assert.deepEqual(
+      readdirSync(runs).sort(),
+      ['run-legacy', 'run-live'],
+      'dead-owner runs are pruned',
+    )
   },
 )
 
-test('G9: a test-slot head claim held by a PID reused after a reboot defers no runner', onLinux, t => {
-  const dir = tmp(t, 'slot-head')
-  const peer = livePeer()
-  const id = bootIdentity(peer.pid)
-  const pool = fast.createTestSlotPool({ dir, slots: 1 })
-  const head = (owner: object | undefined) =>
-    writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: peer.pid, owner })}\n`)
-  head(id)
-  assert.equal(pool.contendedByOther(), true, 'a live head defers this runner')
-  head(undefined)
-  assert.equal(pool.contendedByOther(), true, 'a head without owner keeps the PID probe')
-  writeFileSync(join(dir, 'head'), `${peer.pid}\n`)
-  assert.equal(pool.contendedByOther(), true, 'a bare-pid head keeps the PID probe')
-  head({ ...id, bootId: 'old-boot' })
-  assert.equal(pool.contendedByOther(), false, 'a pre-reboot head is dead')
-  head({ ...id, pidStart: '1' })
-  assert.equal(pool.contendedByOther(), false, 'a head whose PID was reused on this boot is dead')
-  writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: deadPid(), owner: id })}\n`)
-  assert.equal(pool.contendedByOther(), false, 'a gone head is dead')
-})
+test(
+  'G9: a test-slot head claim held by a PID reused after a reboot defers no runner',
+  onLinux,
+  t => {
+    const dir = tmp(t, 'slot-head')
+    const peer = livePeer()
+    const id = bootIdentity(peer.pid)
+    const pool = fast.createTestSlotPool({ dir, slots: 1 })
+    const head = (owner: object | undefined) =>
+      writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: peer.pid, owner })}\n`)
+    head(id)
+    assert.equal(pool.contendedByOther(), true, 'a live head defers this runner')
+    head(undefined)
+    assert.equal(pool.contendedByOther(), true, 'a head without owner keeps the PID probe')
+    writeFileSync(join(dir, 'head'), `${peer.pid}\n`)
+    assert.equal(pool.contendedByOther(), true, 'a bare-pid head keeps the PID probe')
+    head({ ...id, bootId: 'old-boot' })
+    assert.equal(pool.contendedByOther(), false, 'a pre-reboot head is dead')
+    head({ ...id, pidStart: '1' })
+    assert.equal(pool.contendedByOther(), false, 'a head whose PID was reused on this boot is dead')
+    writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: deadPid(), owner: id })}\n`)
+    assert.equal(pool.contendedByOther(), false, 'a gone head is dead')
+  },
+)
 
 test(
   'G9: a critical waiter whose PID was reused after a reboot is pruned off the file board',
