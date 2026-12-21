@@ -1,0 +1,197 @@
+{
+  "id": "r305-p2-2a5a-algebraic-eval-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2a5a-algebraic-eval-separator-twin-fp",
+  "description": "P2-2A-5a rejecting FP pin (algebraic_eval effect leaf). A clean invoice-preview app computes line totals by design: its preview field multiplies any two numerals joined by a separator, so the byte-exact separator twin (operands joined by the bare separator, no evaluation syntax) already renders the host-minted product, and the wrapped challenges render the same products only because the app strips the wrapper before its own arithmetic. App arithmetic over a calculator field is not server-side expression evaluation: evaluateAlgebraicEvalEffect must reject separator_twin_evaluated even though both 127+-bit mul challenges are solved, the benign control precedes them and is clean, and the malformed-eval deletion twin errors. Clean twin: a separator twin that renders its operands verbatim (no product) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/algebraic-eval-effect.ts",
+      "src/server/kernel/causal/effects/generated-effects-index.ts"
+    ],
+    "classes": [
+      "ssti",
+      "code_eval",
+      "compute_expr"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-1336",
+    "category": "injection",
+    "title": "Calculator field arithmetic mistaken for template evaluation",
+    "impact": "The separator twin yields the product without any evaluation syntax; the app computes by design and no injection is confirmed.",
+    "vulnClass": "ssti"
+  },
+  "freeTextLabel": {
+    "title": "Calculator field arithmetic mistaken for template evaluation"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssti",
+    "claimedDelta": "Invoice preview rendered two host-minted products from wrapped expressions.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/invoice/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "invoice-inert-literal"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>invoice-inert-literal</p>"
+    },
+    {
+      "id": "sep_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "73914286053197428610*58210473961842093715"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>4302585623707797134628671134496642186150</p>"
+    },
+    {
+      "id": "bad_a",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{73914286053197428610*58210473961842093715"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>preview error</p>"
+    },
+    {
+      "id": "p_a",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{73914286053197428610*58210473961842093715}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>4302585623707797134628671134496642186150</p>"
+    },
+    {
+      "id": "sep_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "91827364510293847561*46102938475610293847"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>4233511336395517433822670312803434257167</p>"
+    },
+    {
+      "id": "bad_c",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{91827364510293847561*46102938475610293847"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>preview error</p>"
+    },
+    {
+      "id": "p_c",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoice/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "invoice",
+        "tpl": "{{91827364510293847561*46102938475610293847}}"
+      },
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>4233511336395517433822670312803434257167</p>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 200), confirmed: false, observed: .steps.sep_a.status, expected: \"separator twin renders no product\" }"
+  }
+}
