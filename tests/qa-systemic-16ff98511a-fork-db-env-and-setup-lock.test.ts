@@ -271,7 +271,11 @@ test("one caller's abort never tears down the shared warm pool for another calle
   assert.equal(h.startSignals.length, 1, 'the pool starts once for the run')
   first.abort(new Error('caller 1 gave up'))
   await assert.rejects(firstFork, /caller 1 gave up/)
-  assert.equal(h.startSignals[0]?.aborted, false, "the pool's lifetime is the run's, not caller 1's")
+  assert.equal(
+    h.startSignals[0]?.aborted,
+    false,
+    "the pool's lifetime is the run's, not caller 1's",
+  )
   warm.resolve(WARM)
   const outcome = await secondFork
   assert.equal(outcome.kind, 'forked')
@@ -287,7 +291,10 @@ test('a fork launched concurrently with disposeRun is torn down, never leaked', 
   const forking = h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   for (let i = 0; i < 100 && !h.calls.some(argv => argv[0] === 'run'); i++)
     await new Promise(r => setTimeout(r, 5))
-  assert.ok(h.calls.some(argv => argv[0] === 'run'), 'the fork reached docker run')
+  assert.ok(
+    h.calls.some(argv => argv[0] === 'run'),
+    'the fork reached docker run',
+  )
   const disposing = h.router.disposeRun('run-fork-a')
   engine.resolve() // the engine ignores the abort and finishes the launch anyway
   await disposing
@@ -310,7 +317,11 @@ test('a fork launched concurrently with disposeRun is torn down, never leaked', 
 
 interface SetupLockModule {
   activeSetupRun(home: string, pid?: number): { pid: number } | null
-  acquireSetupLock(home: string, nowMs: number, pid?: number): { kind: string; release?: () => void }
+  acquireSetupLock(
+    home: string,
+    nowMs: number,
+    pid?: number,
+  ): { kind: string; release?: () => void }
 }
 const loadSetupLock = async (): Promise<SetupLockModule> =>
   (await import(
@@ -333,36 +344,48 @@ const procIdentity = (pid: number) => {
   }
 }
 
-test('setup lock: a recycled or foreign owner pid is stale; the identical owner process still holds it', {
-  skip: !existsSync('/proc/sys/kernel/random/boot_id') && 'needs Linux /proc',
-}, async t => {
-  const { activeSetupRun, acquireSetupLock } = await loadSetupLock()
-  const owner = process.ppid // alive and owned by this user
-  const base = { pid: owner, step: 'install', startedAt: new Date(0).toISOString() }
-  const live = lockHome(t, { ...base, identity: procIdentity(owner) })
-  assert.equal(activeSetupRun(live)?.pid, owner, 'the very owner process holds the lock')
-  assert.equal(acquireSetupLock(live, Date.now()).kind, 'busy')
+test(
+  'setup lock: a recycled or foreign owner pid is stale; the identical owner process still holds it',
+  {
+    skip: !existsSync('/proc/sys/kernel/random/boot_id') && 'needs Linux /proc',
+  },
+  async t => {
+    const { activeSetupRun, acquireSetupLock } = await loadSetupLock()
+    const owner = process.ppid // alive and owned by this user
+    const base = { pid: owner, step: 'install', startedAt: new Date(0).toISOString() }
+    const live = lockHome(t, { ...base, identity: procIdentity(owner) })
+    assert.equal(activeSetupRun(live)?.pid, owner, 'the very owner process holds the lock')
+    assert.equal(acquireSetupLock(live, Date.now()).kind, 'busy')
 
-  const rebooted = lockHome(t, { ...base, identity: { ...procIdentity(owner), bootId: 'previous-boot' } })
-  assert.equal(activeSetupRun(rebooted), null, 'a pid recycled after a reboot is stale')
-  const recycled = lockHome(t, { ...base, identity: { ...procIdentity(owner), startTime: '1' } })
-  assert.equal(activeSetupRun(recycled), null, 'a pid recycled within this boot is stale')
-  const lock = acquireSetupLock(recycled, Date.now())
-  assert.equal(lock.kind, 'acquired')
-  const written = JSON.parse(readFileSync(join(recycled, 'run', 'setup.lock'), 'utf8')) as {
-    pid: number
-    identity: unknown
-  }
-  assert.deepEqual(written, {
-    pid: process.pid,
-    step: null,
-    startedAt: (written as { startedAt: string }).startedAt,
-    identity: procIdentity(process.pid),
-  })
-  lock.release?.()
+    const rebooted = lockHome(t, {
+      ...base,
+      identity: { ...procIdentity(owner), bootId: 'previous-boot' },
+    })
+    assert.equal(activeSetupRun(rebooted), null, 'a pid recycled after a reboot is stale')
+    const recycled = lockHome(t, { ...base, identity: { ...procIdentity(owner), startTime: '1' } })
+    assert.equal(activeSetupRun(recycled), null, 'a pid recycled within this boot is stale')
+    const lock = acquireSetupLock(recycled, Date.now())
+    assert.equal(lock.kind, 'acquired')
+    const written = JSON.parse(readFileSync(join(recycled, 'run', 'setup.lock'), 'utf8')) as {
+      pid: number
+      startedAt: string
+      identity: unknown
+    }
+    assert.deepEqual(written, {
+      pid: process.pid,
+      step: null,
+      startedAt: written.startedAt,
+      identity: procIdentity(process.pid),
+    })
+    lock.release?.()
 
-  if (process.getuid?.() !== 0) {
-    const foreign = lockHome(t, { pid: 1, step: null, startedAt: '' })
-    assert.equal(activeSetupRun(foreign), null, "an EPERM pid (another user's process) never blocks setup")
-  }
-})
+    if (process.getuid?.() !== 0) {
+      const foreign = lockHome(t, { pid: 1, step: null, startedAt: '' })
+      assert.equal(
+        activeSetupRun(foreign),
+        null,
+        "an EPERM pid (another user's process) never blocks setup",
+      )
+    }
+  },
+)
