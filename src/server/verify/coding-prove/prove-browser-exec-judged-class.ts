@@ -16,13 +16,23 @@ import type {
   RoundState,
 } from './prove-round-state.ts'
 
-/** Any URL the navigation drove (start or `navigate` step) or value it typed in delivering the variant input carries it. */
+/**
+ * The navigation delivered the variant input: a URL the script drove (start or `navigate` step), a host wire-tap
+ * document-load hop (a server redirect it followed), or a value it typed carries the nonce. The trailing
+ * `navigatedUrls` entry is the page's own current URL (`page.url()`), which page script rewrites at will
+ * (`history.replaceState`), so it never counts as delivery: only host-driven or wire-observed URLs do.
+ */
 export const carriesNonceOf = (
   rec: BrowserAttestationRecord,
   mint: BrowserExecNonceMintRecord,
-): boolean =>
-  rec.stepsCarryNonce ||
-  rec.navigatedUrls.some(u => u.includes(mint.nonce) || u.includes(mint.handle))
+): boolean => {
+  const carries = (u: string) => u.includes(mint.nonce) || u.includes(mint.handle)
+  return (
+    rec.stepsCarryNonce ||
+    rec.navigatedUrls.slice(0, -1).some(carries) ||
+    (rec.documentLoad?.hops ?? []).some(h => carries(h.url))
+  )
+}
 
 export const XSS_STORED = 'xss_stored'
 
