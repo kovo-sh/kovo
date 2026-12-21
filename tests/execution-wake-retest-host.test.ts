@@ -46,7 +46,9 @@ function setup(t: TestContext, persisted: Pick<Run, 'status' | 'phase'>) {
   const originalWorker = store.worker.bind(store)
   store.worker = ((id: string) =>
     id === 'retest-a'
-      ? ({ id, runId, phase: 'retest', status: 'running', lease: null } as ReturnType<Store['worker']>)
+      ? ({ id, runId, phase: 'retest', status: 'running', lease: null } as ReturnType<
+          Store['worker']
+        >)
       : originalWorker(id)) as Store['worker']
 
   // The first retest is in flight on the actor.
@@ -114,7 +116,7 @@ test('clean twin: a run stopped mid-verification still resets its terminal actor
   execution.wake()
   await new Promise(resolve => setImmediate(resolve))
 
-  assert.ok(disposals.length > 0, 'a stopped run\'s stale completed actor is disposed')
+  assert.ok(disposals.length > 0, "a stopped run's stale completed actor is disposed")
 })
 
 test('clean twin: a reopened run never reuses its completed actor', t => {
