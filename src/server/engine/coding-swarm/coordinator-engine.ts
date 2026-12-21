@@ -434,7 +434,12 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     const brief = renderRootBriefFor({ ctx, scratch, maxChildren, contextWindow })
     let rootExit: MinimalWorkerStopReason | null = null
     // ONE Root session per outer wave (`multi-wave-search.ts`): wave 1 on the Root's workspace, wave n >= 2 on its own.
-    const runRootWave = async (workerId: string, waveBrief: string, ws: SwarmWorkspace | undefined, dir: string) => {
+    const runRootWave = async (
+      workerId: string,
+      waveBrief: string,
+      ws: SwarmWorkspace | undefined,
+      dir: string,
+    ) => {
       const activity = new WorkerActivity()
       const rootDeadline = deadlineMs() // the Root session's progress line (the stop gate enforces the live one)
       const root = await runMinimalCodingWorker({

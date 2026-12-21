@@ -31,7 +31,10 @@ const residualTotal = (r: ResidualFrontier): number =>
   r.tier0Open + r.unprovedLive2xxOps + r.unprobedWriteRoutes
 
 /** The residual frontier over the route ledger's coverage and the tier-0 obligations still open. */
-export function residualFrontierOf(routes: RouteCoverageFacts, tier0Open: number): ResidualFrontier {
+export function residualFrontierOf(
+  routes: RouteCoverageFacts,
+  tier0Open: number,
+): ResidualFrontier {
   return {
     tier0Open,
     unprovedLive2xxOps: routes.unprovedLive2xxOps.length,
@@ -180,7 +183,8 @@ export async function runOuterWaves(o: OuterWaveOptions): Promise<OuterWaveOutco
         o.counter(`root.wave.settled_${decision.reason}`)
         return { rootExit, waves: wave, settled: decision.reason }
       case 'launch': {
-        if (finish === null) throw new Error('runOuterWaves: launch decided without an accepted finish')
+        if (finish === null)
+          throw new Error('runOuterWaves: launch decided without an accepted finish')
         o.counter('root.wave.launched')
         const handoff = renderWaveHandoff({
           wave: decision.wave,

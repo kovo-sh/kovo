@@ -363,7 +363,8 @@ export class RootOrchestrator implements OuterWaveHost {
     return {
       residual: residualFrontierOf(routes, host.openFrontier().tier0Open.length),
       confirmed: this.o.board.confirmedCount,
-      budgetLeftUsd: budget > 0 && Number.isFinite(budget) ? Math.max(0, budget - host.spendUsd()) : null,
+      budgetLeftUsd:
+        budget > 0 && Number.isFinite(budget) ? Math.max(0, budget - host.spendUsd()) : null,
       secondsLeft: this.secondsLeft(),
       proximity: this.proximity(routes),
     }
@@ -551,7 +552,9 @@ export class RootOrchestrator implements OuterWaveHost {
     if (active >= this.topologyResolved.maxChildren) host.counter('root.spawn.burn_widened')
     if (focus.lens !== null) host.counter(`root.spawn.lens_${focus.lens}`)
     const forkRoom =
-      focus.attempt === null ? '' : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
+      focus.attempt === null
+        ? ''
+        : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
     return (

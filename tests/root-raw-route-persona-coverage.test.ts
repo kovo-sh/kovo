@@ -244,7 +244,11 @@ describe('Root dynamic observation: raw probe coverage, remaining wall time, fre
       routeCoverageFile: null,
       notFoundOnlyRoutes: OPEN.notFoundOnlyRoutes,
       thrashRoutes: OPEN.thrashRoutes.map(t => ({ ...t, unsentWriteSiblings: [] })),
-      proofProximity: proofProximityFactsOf(proofProximityRadar(OPEN), emptyConfirmedBySeverity(), 0),
+      proofProximity: proofProximityFactsOf(
+        proofProximityRadar(OPEN),
+        emptyConfirmedBySeverity(),
+        0,
+      ),
     })
     const radar = (idle.at(-1) as { proofProximity: ProofProximityFacts }).proofProximity
     assert.equal(radar.facts, 'confirmed_by_sev=0/0/0/0 unescalated_footholds=0 info_gain_5t=0')

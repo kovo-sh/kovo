@@ -101,7 +101,9 @@ export class AttemptGroupForks {
     if (group === undefined || g === undefined) return null
     const fork = forkWorkerPrefix(g.guard, group, g.requests, workerId, messages)
     if (g.kvPrefixHash !== null && g.kvPrefixHash !== fork.kvPrefixHash)
-      throw new Error(`AttemptGroupForks: attempt group '${group}' fork ${workerId} changed the KV prefix hash`)
+      throw new Error(
+        `AttemptGroupForks: attempt group '${group}' fork ${workerId} changed the KV prefix hash`,
+      )
     if (g.kvPrefixHash !== null) this.counter('fork.kv_prefix_shared')
     g.kvPrefixHash = fork.kvPrefixHash
     g.requests += 1

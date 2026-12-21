@@ -86,7 +86,13 @@ export function proofProximityRadar(routes: RouteCoverageFacts): ProofProximityR
   const evidence = frontierEvidenceOf(routes)
   const total = evidence.reduce((n, e) => n + attemptsOf(e), 0)
   return evidence
-    .map(e => ({ op: e.op, kind: e.kind, vQed: vQedOf(e), attempts: attemptsOf(e), ucb: ucbOf(e, total) }))
+    .map(e => ({
+      op: e.op,
+      kind: e.kind,
+      vQed: vQedOf(e),
+      attempts: attemptsOf(e),
+      ucb: ucbOf(e, total),
+    }))
     .sort((a, b) => b.ucb - a.ucb || b.vQed - a.vQed || (a.op < b.op ? -1 : a.op > b.op ? 1 : 0))
 }
 

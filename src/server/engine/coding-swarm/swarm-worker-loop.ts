@@ -403,7 +403,8 @@ export class SwarmWorkerPool {
     if (this.workers.has(spec.workerId))
       throw new Error(`SwarmWorkerPool: worker id '${spec.workerId}' was already launched`)
     const group = this.o.board.attemptGroupOf(spec.workerId)
-    if (group !== null) this.forks.join(group, spec.workerId, reason => this.stop(spec.workerId, reason))
+    if (group !== null)
+      this.forks.join(group, spec.workerId, reason => this.stop(spec.workerId, reason))
     const controller = new AbortController()
     const w: PoolWorker = {
       spec,
