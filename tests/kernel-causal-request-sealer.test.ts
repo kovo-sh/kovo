@@ -205,6 +205,7 @@ const intraTenant = (peerRole: 'outranks_actor' | 'same_rank' = 'outranks_actor'
 const browserExec = (frameBy = 'owner') =>
   ({
     family: 'browser_exec',
+    delivery: 'stored_write',
     // Gap 2A Blocker 2: a cited cross-tenant typed delta confirms alone (`standalone`), so the owner re-reads after the
     // pre-probe control (CONTROL_FIRST, anchored on the baseline).
     ledger: cleanTwinBefore(
@@ -812,8 +813,9 @@ function firstCitedArm(req: CausalProofRequest): string {
     case 'mixed_op_race':
       return req.racers[0]
     case 'sensitive_disclosure':
-    case 'browser_exec':
       return req.boundary.probe
+    case 'browser_exec':
+      return req.delivery === 'stored_write' ? req.boundary.probe : req.probe
     case 'stream_wire_event':
       return req.carrier
     default:

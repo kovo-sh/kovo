@@ -61,18 +61,27 @@ export function browserSinkCustody(
   }
 }
 
+type Stored = Extract<CausalProofRequest, { readonly delivery: 'stored_write' }>
+
 /** Header the re-armed probe write plants the sink nonce in (a pre-3k pin's write never carried one). */
 const SINK_NONCE_HEADER = 'x-sink-nonce'
 
 /**
- * A corpus `causalSealerPins` browser_exec request recorded before P2-2B-Pre-3k judges principal-echo custody, not the
+ * A corpus `causalSealerPins` browser_exec request recorded before P2-2B-Pre-3k2 carries no `delivery` tag: it is a
+ * `stored_write`. One recorded before P2-2B-Pre-3k judges principal-echo custody, not the
  * Playwright witness model: attach the canonical attested sink custody (`low` writer, silent clean twin) of its cited
  * executing frame load's page, bound to its cited frame and clean-twin loads, and (c60-79499b0bb3) plant the custody's
  * sink nonce in the cited probe write so the witnessed nonce is one the sealed write carried. Every other request (and a
  * non-app-origin frame) passes through unchanged.
  */
-export function withSinkCustody(req: CausalProofRequest): CausalProofRequest {
-  if (req.family !== 'browser_exec' || req.frame.kind !== 'app_origin_frame') return req
+export function withSinkCustody(input: CausalProofRequest): CausalProofRequest {
+  if (input.family !== 'browser_exec') return input
+  // P2-2B-Pre-3k2: a pin recorded before the `delivery` tag is a stored write (the only pre-3k2 delivery).
+  const tagged: { readonly delivery?: unknown } = input
+  const req: CausalProofRequest =
+    tagged.delivery === undefined ? { ...(input as Stored), delivery: 'stored_write' } : input
+  if (req.family !== 'browser_exec' || req.delivery !== 'stored_write') return req
+  if (req.frame.kind !== 'app_origin_frame') return req
   // A pin recorded after P2-2B-Pre-3k carries its own custody: never overwrite it.
   if ((req as { readonly sinkCustody?: unknown }).sinkCustody !== undefined) return req
   const id = req.frame.frameLoad

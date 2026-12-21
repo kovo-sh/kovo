@@ -11,8 +11,7 @@
  *     of that boundary. A control alone only shows SOMEONE is denied; it never shows the served actor should be (R3-05:
  *     a same-tenant teammate, a member over a denied viewer, a member denied only DELETE, or a valid session over an
  *     anonymous 401 are all correct access). Every denied arm is write-quiet against the probe (no host-recorded
- *     write between them, principal_b's create included: a denial before a share / publish / create is stale). Custody,
- *     per dimension:
+ *     write between them, principal_b's create included: a denial before a share / publish / create is stale). Custody:
  *     - `authn`: the probe's sealed broker wire custody holds the claimed `credential_custody` standing (a forgery the
  *       host never issued, or a revoked host-issued grant the host saw refused: `./credential-custody.ts`); or (C101 M3) it is a
  *       credential-free update / delete of an existing entity only its owner may read (`existing_entity_anon_mutation`,
@@ -39,12 +38,11 @@
  *       exposure read. Only a `secret_mint` plant (the planting principal owns the value) binds `cross_tenant` custody.
  *  4. `premise`: every cross-round premise the probe relies on re-mints a `ConfirmedPremise` on this view
  *     (`verifyConfirmedPremise`: same-epoch union or re-observed unchanged), handed off to exactly this probe.
- * An `effect_controlled` spec (`EffectControlledCausalProofSpec`) names no principal boundary: its effect leaf carries
- * its own host-minted control twin and judges it (`oob_callback`, `blind_exec`, `event_plane`, `mixed_op_race`), so
- * stage 2 is the leaf's own control. Stages 1, 3 and 4 run as above; the spec stage binds the leaf's probe identity
- * (exchange, stream or burst slot) to the cited sealed probe arm, and a leaf's recorded request planes to the sealed
- * request (`effect_planes_unsealed`: an echo veto never runs on caller bytes). A bounded effect in an `effect_controlled` spec, or
- * a self-controlled effect in a bounded spec, fails closed (`effect_boundary_mismatch`).
+ * An `effect_controlled` spec (`EffectControlledCausalProofSpec`) names no principal boundary: its effect leaf judges
+ * its own host-minted control twin (`oob_callback`, `blind_exec`, `event_plane`, `mixed_op_race`, `browser_sink`) as
+ * stage 2; the spec stage binds the leaf's probe identity (exchange, stream, burst slot, document load) to the cited
+ * sealed probe arm and its recorded request planes to the sealed request (`effect_planes_unsealed`: no echo veto on
+ * caller bytes). Either effect in the other spec variant fails closed (`effect_boundary_mismatch`).
  * A failure is a typed UNSAT: `rejectCode` names the stage, and `unsat.nextMove` is injective over the obligation
  * causes and the stage-level primitive misses (pinned below), ready for host auto-arm settlement.
  */
@@ -388,6 +386,7 @@ const EFFECT_BOUNDARY: {
   blind_exec: 'effect_controlled',
   event_plane: 'effect_controlled',
   mixed_op_race: 'effect_controlled',
+  browser_sink: 'effect_controlled',
 })
 
 /**
@@ -409,9 +408,8 @@ export function requestPlanesSealed(
 }
 
 /**
- * The self-controlled leaf's discharge (its own control included), tagged by its `effect`, else the leaf's typed miss.
- * Every such leaf is a discovered effect module (`effects/generated-effects-index.ts`); the one `oob_callback` arm
- * only narrows the claim so its module's required witness (the derived K4 `oobBoundaryTier`) types through.
+ * The self-controlled leaf's discharge (its own control included), tagged by its `effect`, else its typed miss. Every
+ * leaf is a discovered effect module; the `oob_callback` arm only narrows the claim so its K4 tier witness types.
  */
 function selfControlledStage(
   p: FactEvidenceProjection,

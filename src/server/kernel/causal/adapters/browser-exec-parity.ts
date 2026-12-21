@@ -18,8 +18,7 @@
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { pageOfHttpUrl, pageRoute } from '../../support/browser-page-route.ts'
 import { normalizeHttpOrigin } from '../../support/host-exchange-witness.ts'
-import type { ActorEntitlement, CausalRejectCode } from '../evaluator.ts'
-import type { BoundaryDimension } from '../neg-control.ts'
+import type { EffectRejectCode } from '../effects/effect-module-contract.ts'
 
 /** One binding call the host's isolated Playwright `exposeBinding` sink recorded. */
 export interface BrowserSinkWitness {
@@ -87,7 +86,7 @@ function sinkNonceTier(nonce: unknown): NonceTier {
   if (nonce.length >= 22) return distinct >= 10 ? 'default' : 'weak'
   return distinct >= 8 ? 'compact' : 'weak'
 }
-const miss = (rejectCode: CausalRejectCode, reason: string) =>
+const miss = (rejectCode: EffectRejectCode, reason: string) =>
   ({
     ok: false,
     confirmed: false,
@@ -247,10 +246,20 @@ export function browserSinkGate(
 }
 
 /**
+ * The writer-rank half of every actor-entitlement arm, structurally (no evaluator import: the `browser_sink` effect
+ * imports this file). The adapter passes its `ActorEntitlement`, so a new entitlement arm fails `tsc` at that call.
+ */
+type WriterEntitlement =
+  | { readonly kind: 'credential_custody' | 'existing_entity_anon_mutation' }
+  | { readonly kind: 'victim_tenancy'; readonly tenancy: string }
+  | { readonly kind: 'outranked_peer_denied'; readonly peerRole: string }
+  | { readonly kind: 'role_withheld_projection'; readonly victimRole: string }
+
+/**
  * Legacy `xss_stored_privileged_writer`: host persona custody puts the writer strictly below the sink's owner (a
  * privileged writer authors markup by design). The evaluator holds each arm too; this names the veto up front.
  */
-export function writerOutranked(ent: ActorEntitlement<BoundaryDimension>): boolean {
+export function writerOutranked(ent: WriterEntitlement): boolean {
   switch (ent.kind) {
     case 'credential_custody':
     case 'existing_entity_anon_mutation':
