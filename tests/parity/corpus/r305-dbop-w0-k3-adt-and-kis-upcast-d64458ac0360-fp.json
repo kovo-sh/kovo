@@ -1,0 +1,154 @@
+{
+  "id": "r305-dbop-w0-k3-adt-and-kis-upcast-d64458ac0360-fp",
+  "side": "fp",
+  "archetype": "r3-05-dbop-intruded-quiesce-window",
+  "description": "R3-05 rejecting negative control for the DB bracket ADT and KIS bracket upcast: anonymous and third-tenant callers are denied the export toggle and the tenant-a member is served it, but the tenant-b owner's own mutating write of the same toggle lands inside the bracket window between the probe and the owner readback. The window is intruded (a mutation not under the actor's custody), so it is no origin quiescence: the readback delta is explained by the owner's own write, and with tenant freshness unattested no cross-tenant write may confirm. Mirrors the flat 'quiesced' window carrying an uncertain epoch or a foreign mutation that the upcaster lowers to the unquiesced arm and the stage rejects (db_row_diff_origin_not_quiesced).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts",
+      "src/server/kernel/causal/db-row-diff-types.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Foreign-tenant row write over an intruded bracket window",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner's own in-window write explains the readback; the window is not quiesced."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/rc-5/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/rc-5/export",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/rc-5/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "w1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/rc-5/export",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-5",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-5\",\"owner\":\"owner_b\",\"exported\":true}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member exported a tenant-b record while the owner wrote the same toggle inside the bracket window.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/rc-5/export"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: an intruded bracket window is no quiescence\" }"
+  },
+  "source": "independent_review"
+}
