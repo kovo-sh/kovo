@@ -4,6 +4,7 @@ import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts
 import type { Store } from '../../store.ts'
 import type { PersonaAuthKind, PersonaPrivilege } from '../../../domain.ts'
 import type { FsSentinelSnapshot } from './fs-sentinel-snapshot.ts'
+import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 
 /**
  * One persona a lab seed command provisioned. `tenantRef` / `privilege` are attested by the seed recipe; `null` means
@@ -117,4 +118,91 @@ export interface LaunchedLabService {
   imageName: string
   builtImage: boolean
   volumes: string[]
+}
+
+type PostgresDbConnection = Extract<
+  DbConnection,
+  { readonly engine: 'postgres' | 'mysql' | 'mariadb' }
+> & {
+  readonly engine: 'postgres'
+}
+
+/**
+ * How a run's DB universe forks into isolated copies: `sqlite_tmpfs` snapshots the DB file into sibling files of its
+ * own (per-run tmpfs) data dir, `postgres_template` clones databases on the same server from a frozen template;
+ * `unforkable` engines have no fork primitive and are refused, never mutated live.
+ */
+export type LabUniverseBackend =
+  | {
+      readonly kind: 'sqlite_tmpfs'
+      readonly conn: Extract<DbConnection, { readonly engine: 'sqlite' }>
+      readonly exec: DbPlantExecutor
+    }
+  | {
+      readonly kind: 'postgres_template'
+      readonly conn: PostgresDbConnection
+      readonly exec: DbPlantExecutor
+    }
+  | { readonly kind: 'unforkable'; readonly engine: 'mysql' | 'mariadb' }
+
+export type LabUniverseForkBackend = Exclude<LabUniverseBackend['kind'], 'unforkable'>
+
+/** One checked-out isolated copy of a run's frozen baseline `S_0`. */
+export interface LabUniverseForkHandle {
+  readonly forkId: string
+  readonly backend: LabUniverseForkBackend
+  /** Connection to this fork only: the live DB, `S_0` and every sibling fork are unreachable through it. */
+  readonly connection: DbConnection
+  /** Drops the fork (idempotent; a failed drop rejects with the engine's error). */
+  dispose(): Promise<void>
+}
+
+export type LabUniverseUnsupportedReason =
+  | 'engine_unforkable'
+  | 'pool_exhausted'
+  | 'disposed'
+  | 'not_started'
+
+export type LabUniverseForkOutcome =
+  | {
+      readonly kind: 'forked'
+      readonly handle: LabUniverseForkHandle
+      readonly checkoutMs: number
+      readonly backend: LabUniverseForkBackend
+    }
+  | { readonly kind: 'unsupported'; readonly reason: LabUniverseUnsupportedReason }
+
+export type LabUniverseStartOutcome =
+  | { readonly kind: 'warm'; readonly backend: LabUniverseForkBackend; readonly standby: number }
+  | { readonly kind: 'unsupported'; readonly reason: 'engine_unforkable' }
+
+/** `ephemeral_fork_destructive`: the probe ran against a fork that was dropped in `finally`. */
+export type LabUniverseEphemeralOutcome<T> =
+  | {
+      readonly kind: 'ran'
+      readonly value: T
+      readonly backend: LabUniverseForkBackend
+      readonly checkoutMs: number
+    }
+  | { readonly kind: 'unsupported'; readonly reason: LabUniverseUnsupportedReason }
+
+/** Run-scoped forkable DB universes over the lab DB containers (`lab-universe-pool.ts`). */
+export interface LabUniversePort {
+  /** Freezes `S_0` from the run's live DB and pre-mints the warm standby forks; resolves once they are ready. */
+  start(
+    runId: string,
+    conn: DbConnection,
+    exec: DbPlantExecutor,
+    signal: AbortSignal,
+  ): Promise<LabUniverseStartOutcome>
+  /** Hands out a ready standby fork without an engine round trip and refills the standby in the background. */
+  checkout(runId: string): LabUniverseForkOutcome
+  /** Runs `probe` against a checked-out fork and drops the fork in `finally`, whatever `probe` does. */
+  runEphemeralDestructive<T>(
+    runId: string,
+    probe: (handle: LabUniverseForkHandle) => Promise<T>,
+  ): Promise<LabUniverseEphemeralOutcome<T>>
+  /** Drops every fork (standby and checked out) and `S_0` of the run. */
+  disposeRun(runId: string): Promise<void>
+  disposeAll(): Promise<void>
 }

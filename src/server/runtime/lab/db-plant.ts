@@ -343,7 +343,7 @@ const errText = (err: unknown): string => (err instanceof Error ? err.message : 
  * ladder finds `sqlite3` present (a genuine SQL / file failure); otherwise it is replayed once on the resolved rung,
  * and with no rung available the port fails with the ladder's `no_sqlite_client` diagnostic.
  */
-function sqlRunner(
+export function sqlRunner(
   conn: DbConnection,
   executor: DbPlantExecutor,
 ): (sql: string, access: SqliteAccess, signal: AbortSignal) => Promise<string> {

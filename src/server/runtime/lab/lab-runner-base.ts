@@ -25,7 +25,9 @@ import {
   LAB_EXIT_DIAGNOSTIC_BYTES,
   LAB_EXIT_INSPECT_TIMEOUT_MS,
   LAB_EXIT_LOG_BYTES,
+  LAB_UNIVERSE_WARM_STANDBY_FORKS,
 } from '../../core/budgets/run-safety-budgets-lab.ts'
+import { createLabUniversePort } from './lab-universe-pool.ts'
 import * as logSanitizer from './log-sanitizer.ts'
 import type { LogSanitizerPort } from '../../core/ports/kovo-scan-runtime-logs.ts'
 import { labDataVolumeName } from './lab-proxy-container-args.ts'
@@ -38,6 +40,7 @@ import type {
   LabTargetHandle,
   LaunchedLabService,
   LaunchLabServiceParams,
+  LabUniversePort,
 } from './lab-runner-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -302,6 +305,10 @@ export abstract class LabRunnerBase {
   protected readonly docker: DockerRunner
   protected readonly stateDir: string
   protected readonly env: NodeJS.ProcessEnv
+  /** Run-scoped forkable DB universes; dropped before the run's containers stop (`lab-universe-pool.ts`). */
+  readonly universePort: LabUniversePort = createLabUniversePort({
+    standby: LAB_UNIVERSE_WARM_STANDBY_FORKS,
+  })
 
   constructor(options: LabRunnerOptions = {}) {
     if (options.supervisor) {
@@ -524,7 +531,7 @@ export abstract class LabRunnerBase {
 
   async stopLabTarget(runId: string): Promise<void> {
     try {
-      await this.supervisor.stopRun(runId)
+      await this.universePort.disposeRun(runId).finally(() => this.supervisor.stopRun(runId))
     } finally {
       for (const [adopter, booted] of this.adoptedLabTargets)
         if (adopter === runId || booted === runId) this.adoptedLabTargets.delete(adopter)
@@ -533,7 +540,7 @@ export abstract class LabRunnerBase {
 
   async stopAll(): Promise<void> {
     try {
-      await this.supervisor.stopAll()
+      await this.universePort.disposeAll().finally(() => this.supervisor.stopAll())
     } finally {
       this.adoptedLabTargets.clear()
     }
