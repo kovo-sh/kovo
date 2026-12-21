@@ -9,7 +9,16 @@
 import assert from 'node:assert/strict'
 import { createPrivateKey, X509Certificate } from 'node:crypto'
 import dgram from 'node:dgram'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
@@ -18,6 +27,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
+import { listenDisposable } from './helpers/disposable.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -36,10 +46,25 @@ const EMULATE_ID = 'emu0000000ca'
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const SEED = {
   github: { port: 4001, baseUrl: 'http://emulate:4001', strict_scopes: true },
-  stripe: { port: 4009, baseUrl: 'http://emulate:4009', strict_scopes: true, api_keys: ['sk_test_emulated'] },
+  stripe: {
+    port: 4009,
+    baseUrl: 'http://emulate:4009',
+    strict_scopes: true,
+    api_keys: ['sk_test_emulated'],
+  },
 }
-const STRIPE_ROUTE = { host: 'api.stripe.com', vendor: 'stripe', label: 'Stripe', composeService: 'emulate' }
-const GITHUB_ROUTE = { host: 'api.github.com', vendor: 'github', label: 'GitHub', composeService: 'emulate' }
+const STRIPE_ROUTE = {
+  host: 'api.stripe.com',
+  vendor: 'stripe',
+  label: 'Stripe',
+  composeService: 'emulate',
+}
+const GITHUB_ROUTE = {
+  host: 'api.github.com',
+  vendor: 'github',
+  label: 'GitHub',
+  composeService: 'emulate',
+}
 
 function tempDir(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix))
@@ -49,18 +74,22 @@ function tempDir(t, prefix) {
 
 /** Every file under `dir`, relative. */
 const filesUnder = dir =>
-  readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(rel => statSync(join(dir, rel)).isFile())
+  readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(rel =>
+    statSync(join(dir, rel)).isFile(),
+  )
 
 /** A fake Emulate service on loopback answering `<name> <path>`; `hits` records each request. */
 async function fakeEmulate(t, name) {
   const hits = []
-  const server = http.createServer((req, res) => {
-    hits.push(req.url)
-    res.end(`${name} ${req.url}`)
-  })
-  await new Promise(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => new Promise(done => server.close(done)))
-  return { port: server.address().port, hits }
+  const listener = await listenDisposable(
+    t,
+    (req, res) => {
+      hits.push(req.url)
+      res.end(`${name} ${req.url}`)
+    },
+    { host: '127.0.0.1' },
+  )
+  return { port: listener.port, hits }
 }
 
 /** The layer's proxies for github and stripe (no fixes) in front of fake Emulate services, and its HTTPS front. */
@@ -68,7 +97,10 @@ async function layerFront(t, tlsConfig) {
   const github = await fakeEmulate(t, 'github')
   const stripe = await fakeEmulate(t, 'stripe')
   const proxies = new Map()
-  for (const [service, upstream] of [['github', github], ['stripe', stripe]]) {
+  for (const [service, upstream] of [
+    ['github', github],
+    ['stripe', stripe],
+  ]) {
     const proxy = createProxy({ service, upstreamPort: upstream.port, fixes: [], log: () => {} })
     t.after(() => {
       proxy.closeAllConnections()
@@ -93,7 +125,15 @@ async function layerFront(t, tlsConfig) {
 /** GET `path` over HTTPS to `port` on loopback, naming `servername` and trusting only `caPem`. */
 function httpsGet(port, servername, caPem, path) {
   return new Promise((done, fail) => {
-    const req = https.request({ host: '127.0.0.1', port, servername, ca: caPem, path, headers: { host: servername }, agent: false })
+    const req = https.request({
+      host: '127.0.0.1',
+      port,
+      servername,
+      ca: caPem,
+      path,
+      headers: { host: servername },
+      agent: false,
+    })
     req.on('response', res => {
       let body = ''
       res.on('data', chunk => (body += chunk))
@@ -107,7 +147,12 @@ function httpsGet(port, servername, caPem, path) {
 /** A TLS connection naming `servername` (any certificate accepted): resolves `closed` once the server hangs up. */
 function tlsClosed(port, servername) {
   return new Promise(done => {
-    const socket = tls.connect({ host: '127.0.0.1', port, rejectUnauthorized: false, ...(servername ? { servername } : {}) })
+    const socket = tls.connect({
+      host: '127.0.0.1',
+      port,
+      rejectUnauthorized: false,
+      ...(servername ? { servername } : {}),
+    })
     socket.on('secureConnect', () => socket.write('GET / HTTP/1.1\r\nhost: x\r\n\r\n'))
     socket.on('data', () => done('answered'))
     socket.on('error', () => done('closed'))
@@ -150,9 +195,15 @@ test('planTransparentMode keeps the CA key (mode 600) and leaves under the Kovo 
   assert.equal(statSync(join(dir, 'ca-key.pem')).mode & 0o777, 0o600)
   assert.equal(statSync(join(dir, 'leaf-emulate.pem')).mode & 0o777, 0o600)
   assert.equal(statSync(dir).mode & 0o077, 0, 'the CA folder is private to the user')
-  assert.deepEqual(first.leaves.map(l => [l.composeService, l.hosts]), [['emulate', ['api.stripe.com']]])
+  assert.deepEqual(
+    first.leaves.map(l => [l.composeService, l.hosts]),
+    [['emulate', ['api.stripe.com']]],
+  )
   assert.ok(first.bundlePem.endsWith(first.caPem), 'the bundle ends with the lab CA')
-  assert.ok(first.bundlePem.split('BEGIN CERTIFICATE').length > 50, 'and carries the public roots before it')
+  assert.ok(
+    first.bundlePem.split('BEGIN CERTIFICATE').length > 50,
+    'and carries the public roots before it',
+  )
 
   const again = ca.planTransparentMode(home, 'kovo-lab-shop', [STRIPE_ROUTE], now + 1000)
   assert.equal(again.caPem, first.caPem)
@@ -160,13 +211,25 @@ test('planTransparentMode keeps the CA key (mode 600) and leaves under the Kovo 
 
   const wider = ca.planTransparentMode(home, 'kovo-lab-shop', [STRIPE_ROUTE, GITHUB_ROUTE], now)
   assert.equal(wider.caPem, first.caPem, 'the CA is kept')
-  assert.notEqual(wider.leaves[0].cert, first.leaves[0].cert, 'the leaf is reissued for the new host set')
-  assert.equal(new X509Certificate(wider.leaves[0].cert).subjectAltName, 'DNS:api.github.com, DNS:api.stripe.com')
+  assert.notEqual(
+    wider.leaves[0].cert,
+    first.leaves[0].cert,
+    'the leaf is reissued for the new host set',
+  )
+  assert.equal(
+    new X509Certificate(wider.leaves[0].cert).subjectAltName,
+    'DNS:api.github.com, DNS:api.stripe.com',
+  )
 })
 
 test('the HTTPS front terminates TLS for faked hosts and routes each by SNI to its own fake; any other name is closed', async t => {
   const home = join(tempDir(t, 'kovo-lab-front-'), '.kovo-home')
-  const plan = ca.planTransparentMode(home, 'kovo-lab-shop', [STRIPE_ROUTE, GITHUB_ROUTE], Date.now())
+  const plan = ca.planTransparentMode(
+    home,
+    'kovo-lab-shop',
+    [STRIPE_ROUTE, GITHUB_ROUTE],
+    Date.now(),
+  )
   const [leaf] = plan.leaves
   const f = await layerFront(t, { port: 0, hosts: leaf.hosts, cert: leaf.cert, key: leaf.key })
 
@@ -174,27 +237,52 @@ test('the HTTPS front terminates TLS for faked hosts and routes each by SNI to i
     status: 200,
     body: 'stripe /v1/customers',
   })
-  assert.deepEqual(await httpsGet(f.port, 'API.GitHub.com', plan.caPem, '/user'), { status: 200, body: 'github /user' })
+  assert.deepEqual(await httpsGet(f.port, 'API.GitHub.com', plan.caPem, '/user'), {
+    status: 200,
+    body: 'github /user',
+  })
   assert.deepEqual(f.stripe.hits, ['/v1/customers'])
   assert.deepEqual(f.github.hits, ['/user'])
 
   assert.equal(await tlsClosed(f.port, 'evil.example'), 'closed')
   assert.equal(await tlsClosed(f.port, null), 'closed')
-  assert.deepEqual([f.stripe.hits.length, f.github.hits.length], [1, 1], 'nothing else reached a fake')
+  assert.deepEqual(
+    [f.stripe.hits.length, f.github.hits.length],
+    [1, 1],
+    'nothing else reached a fake',
+  )
   assert.ok(f.logs.some(l => l.includes('https=refused sni="evil.example"')))
   // A client that does not trust the lab CA (Kovo's own server and browser) refuses the fake.
-  await assert.rejects(httpsGet(f.port, 'api.stripe.com', undefined, '/v1/customers'), /self-signed|unable to (get|verify)/)
+  await assert.rejects(
+    httpsGet(f.port, 'api.stripe.com', undefined, '/v1/customers'),
+    /self-signed|unable to (get|verify)/,
+  )
 })
 
 test('the HTTPS front refuses a host no running service fakes, and a port that is also a seed port', async t => {
   const home = join(tempDir(t, 'kovo-lab-front-bad-'), '.kovo-home')
   const plan = ca.planTransparentMode(home, 'kovo-lab-shop', [STRIPE_ROUTE], Date.now())
   const { cert, key } = plan.leaves[0]
-  const proxies = new Map([['github', http.createServer()]])
+  // Never listened: the front refuses before it would hand this proxy a connection.
+  const proxies = new Map([['github', createProxy({ service: 'github', upstreamPort: 1, fixes: [], log: () => {} })]])
   const owners = await front.serviceHosts(['github'])
-  const start = config => front.startHttpsFront({ config, proxies, owners, seedPorts: [4001], host: '127.0.0.1', log: () => {} })
-  await assert.rejects(start({ port: 0, hosts: ['api.stripe.com'], cert, key }), /no running service fakes api\.stripe\.com/)
-  await assert.rejects(start({ port: 4001, hosts: ['api.github.com'], cert, key }), /also a seed port/)
+  const start = config =>
+    front.startHttpsFront({
+      config,
+      proxies,
+      owners,
+      seedPorts: [4001],
+      host: '127.0.0.1',
+      log: () => {},
+    })
+  await assert.rejects(
+    start({ port: 0, hosts: ['api.stripe.com'], cert, key }),
+    /no running service fakes api\.stripe\.com/,
+  )
+  await assert.rejects(
+    start({ port: 4001, hosts: ['api.github.com'], cert, key }),
+    /also a seed port/,
+  )
 })
 
 // --- The boot: a lab faking Stripe, with GitHub in test mode, run against a fake engine.
@@ -214,14 +302,27 @@ function bootFixture(t) {
   }
   writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(manifest))
   const project = lab.labProjectName(repo)
-  const seedMount = { type: 'bind', source: join(repo, '.kovo', 'emulate.config.json'), target: '/cfg/seed.json', read_only: true }
+  const seedMount = {
+    type: 'bind',
+    source: join(repo, '.kovo', 'emulate.config.json'),
+    target: '/cfg/seed.json',
+    read_only: true,
+  }
   const model = {
     name: project,
     services: {
       web: { build: { context: repo }, expose: ['3000'], networks: { default: null } },
       emulate: {
         build: { context: join(repo, '.kovo', 'emulate') },
-        command: ['start', '--host', '0.0.0.0', '--seed', '/cfg/seed.json', '--service', 'github,stripe'],
+        command: [
+          'start',
+          '--host',
+          '0.0.0.0',
+          '--seed',
+          '/cfg/seed.json',
+          '--service',
+          'github,stripe',
+        ],
         networks: { default: null },
         volumes: [seedMount],
       },
@@ -241,16 +342,20 @@ function bootEngine(f) {
       if (args.includes('-') && rest[0] === 'up') overrides.push(options?.input?.toString() ?? '')
       if (rest[0] === 'config') return ok(JSON.stringify(f.model))
       if (rest[0] === 'build' || rest[0] === 'up') return ok()
-      if (rest[0] === 'ps') return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
+      if (rest[0] === 'ps')
+        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       if (rest[0] === 'logs') return ok('log\n')
       return assert.fail(`unexpected compose ${rest.join(' ')}`)
     },
     docker: async args => {
       const cmd = args.join(' ')
-      if (cmd.startsWith('ps -q --filter') && cmd.endsWith('service=emulate')) return ok(`${EMULATE_ID}\n`)
+      if (cmd.startsWith('ps -q --filter') && cmd.endsWith('service=emulate'))
+        return ok(`${EMULATE_ID}\n`)
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
-      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
-      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`) return ok('{}\n')
+      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
+        return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`)
+        return ok('{}\n')
       if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${EMULATE_ID}`)
         return ok(JSON.stringify({ [`${f.project}_default`]: { IPAddress: '172.30.0.5' } }))
       // Every Emulate service refuses the bogus credential.
@@ -267,7 +372,12 @@ function bootEngine(f) {
 
 function boot(f, engine) {
   return lab.labBoot(
-    { cwd: f.repo, now: () => Date.now(), sleep: async () => {}, runner: async () => assert.fail('no git') },
+    {
+      cwd: f.repo,
+      now: () => Date.now(),
+      sleep: async () => {},
+      runner: async () => assert.fail('no git'),
+    },
     {
       repo: f.repo,
       labRoot: f.repo,
@@ -276,7 +386,11 @@ function boot(f, engine) {
       port: 3000,
       engine,
       rpc: async name =>
-        name === 'createProject' ? { id: PROJECT_ID } : name === 'workspaceData' ? { projects: [] } : assert.fail(name),
+        name === 'createProject'
+          ? { id: PROJECT_ID }
+          : name === 'workspaceData'
+            ? { projects: [] }
+            : assert.fail(name),
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},
@@ -303,7 +417,10 @@ function askDns(port, name) {
     socket.on('message', reply => {
       socket.close()
       const answers = reply.readUInt16BE(6)
-      done({ rcode: reply[3] & 0x0f, address: answers > 0 ? [...reply.subarray(-4)].join('.') : null })
+      done({
+        rcode: reply[3] & 0x0f,
+        address: answers > 0 ? [...reply.subarray(-4)].join('.') : null,
+      })
     })
     socket.on('error', fail)
     socket.send(dnsQuery(name), port, '127.0.0.1')
@@ -313,10 +430,22 @@ function askDns(port, name) {
 /** CONNECT through the gate's proxy, then HTTPS inside the tunnel. */
 function viaConnect(proxyPort, target, servername, caPem, path) {
   return new Promise((done, fail) => {
-    const req = http.request({ host: '127.0.0.1', port: proxyPort, method: 'CONNECT', path: target })
+    const req = http.request({
+      host: '127.0.0.1',
+      port: proxyPort,
+      method: 'CONNECT',
+      path: target,
+    })
     req.on('connect', (res, socket) => {
       if (res.statusCode !== 200) return done({ status: res.statusCode, body: '' })
-      const inner = https.request({ socket, servername, ca: caPem, path, headers: { host: servername }, agent: false })
+      const inner = https.request({
+        socket,
+        servername,
+        ca: caPem,
+        path,
+        headers: { host: servername },
+        agent: false,
+      })
       inner.on('response', answer => {
         let body = ''
         answer.on('data', chunk => (body += chunk))
@@ -360,8 +489,14 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   const config = JSON.parse(override.services['kovo-egress'].environment.KOVO_EGRESS_GATE)
   assert.deepEqual(config.fakes, [{ name: 'api.stripe.com', host: 'emulate', port: 9443 }])
   assert.ok(config.resolve.includes('api.stripe.com') && config.resolve.includes('api.github.com'))
-  assert.ok(!config.allow.includes('api.stripe.com'), 'a faked host is never forwarded to the real vendor')
-  assert.ok(config.allow.includes('api.github.com'), 'a test-mode host is forwarded to the real vendor')
+  assert.ok(
+    !config.allow.includes('api.stripe.com'),
+    'a faked host is never forwarded to the real vendor',
+  )
+  assert.ok(
+    config.allow.includes('api.github.com'),
+    'a test-mode host is forwarded to the real vendor',
+  )
 
   // App services trust the lab CA (read-only config mounts); Kovo's egress gate does not.
   for (const name of ['web', 'emulate']) {
@@ -374,7 +509,11 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
       { source: 'kovo-lab-ca-bundle', target: '/etc/kovo/ca-bundle.pem' },
     ])
   }
-  assert.equal(override.services.web.environment.KOVO_COMPAT_TLS, undefined, 'only the sidecar gets the leaf')
+  assert.equal(
+    override.services.web.environment.KOVO_COMPAT_TLS,
+    undefined,
+    'only the sidecar gets the leaf',
+  )
   assert.equal(override.services.emulate.environment.KOVO_COMPAT_TLS, '/etc/kovo/fake-tls.json')
   const gateSvc = override.services['kovo-egress']
   assert.equal(gateSvc.configs, undefined)
@@ -404,7 +543,10 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   assert.deepEqual(await askDns(dnsPort, 'api.stripe.com'), { rcode: 0, address: '127.0.0.1' })
   assert.deepEqual(await askDns(dnsPort, 'api.github.com'), { rcode: 0, address: '127.0.0.1' })
   assert.deepEqual(await askDns(dnsPort, 'slack.com'), { rcode: 3, address: null })
-  assert.deepEqual(lines.filter(l => l.kovoEgress === 'blocked').map(l => [l.host, l.via]), [['slack.com', 'dns']])
+  assert.deepEqual(
+    lines.filter(l => l.kovoEgress === 'blocked').map(l => [l.host, l.via]),
+    [['slack.com', 'dns']],
+  )
 
   // An SDK with its own agent: TLS to the address the name resolved to, SNI api.stripe.com.
   const tlsPort = started.tlsForward.address().port
@@ -414,10 +556,13 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   })
   // A proxy-honouring client: CONNECT api.stripe.com:443 goes to the same fake.
   const proxyPort = started.proxy.address().port
-  assert.deepEqual(await viaConnect(proxyPort, 'api.stripe.com:443', 'api.stripe.com', caPem, '/v1/charges'), {
-    status: 200,
-    body: 'stripe /v1/charges',
-  })
+  assert.deepEqual(
+    await viaConnect(proxyPort, 'api.stripe.com:443', 'api.stripe.com', caPem, '/v1/charges'),
+    {
+      status: 200,
+      body: 'stripe /v1/charges',
+    },
+  )
   assert.deepEqual(layer.stripe.hits, ['/v1/customers', '/v1/charges'])
   // Only TLS on 443 is the fake's route: a CONNECT to another port of a faked host is refused and reported.
   assert.equal(await connectStatus(proxyPort, 'api.stripe.com:80'), 'HTTP/1.1 403 Forbidden')
@@ -435,13 +580,20 @@ test('boot: the lab CA and every leaf key stay under the Kovo home, never in the
   assert.equal((await boot(f, first.engine)).kind, 'ready')
   for (const rel of filesUnder(f.repo)) {
     const text = readFileSync(join(f.repo, rel), 'utf8')
-    assert.ok(!text.includes('PRIVATE KEY') && !text.includes('BEGIN CERTIFICATE'), `${rel} holds no key or certificate`)
+    assert.ok(
+      !text.includes('PRIVATE KEY') && !text.includes('BEGIN CERTIFICATE'),
+      `${rel} holds no key or certificate`,
+    )
   }
   const dir = join(f.home, 'labs', `${f.project}.ca`)
   assert.deepEqual(readdirSync(dir).sort(), ['ca-key.pem', 'ca.pem', 'leaf-emulate.pem'])
   assert.equal(statSync(join(dir, 'ca-key.pem')).mode & 0o777, 0o600)
   // The CA private key never leaves the Kovo home: not even the compose override carries it.
-  const caKey = readFileSync(join(dir, 'ca-key.pem'), 'utf8').trim().split('\n').slice(1, -1).join('')
+  const caKey = readFileSync(join(dir, 'ca-key.pem'), 'utf8')
+    .trim()
+    .split('\n')
+    .slice(1, -1)
+    .join('')
   assert.ok(!first.overrides.at(-1).replaceAll('\\n', '').includes(caKey))
 
   const second = bootEngine(f)
@@ -451,7 +603,14 @@ test('boot: the lab CA and every leaf key stay under the Kovo home, never in the
 })
 
 test('a vendor faked by a sidecar becomes one route per host in its service file; test and off vendors route nothing', async () => {
-  const report = (vendor, use) => ({ vendor, use, decidedBy: 'kovo', untested: [], note: '', routes: [] })
+  const report = (vendor, use) => ({
+    vendor,
+    use,
+    decidedBy: 'kovo',
+    untested: [],
+    note: '',
+    routes: [],
+  })
   const routes = await vendors.fakeVendorRoutes(
     [report('stripe', 'fake'), report('github', 'test'), report('slack', 'off')],
     [
@@ -460,5 +619,8 @@ test('a vendor faked by a sidecar becomes one route per host in its service file
     ],
   )
   assert.deepEqual(routes, [STRIPE_ROUTE])
-  await assert.rejects(vendors.fakeVendorRoutes([report('stripe', 'fake')], []), /no Emulate sidecar serves/)
+  await assert.rejects(
+    vendors.fakeVendorRoutes([report('stripe', 'fake')], []),
+    /no Emulate sidecar serves/,
+  )
 })
