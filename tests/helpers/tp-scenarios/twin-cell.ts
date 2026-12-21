@@ -20,7 +20,7 @@
  * A scenario whose substrate shape has no app / plan here is `unsupported` with a closed reason (counted, never run as
  * a vacuous pass).
  */
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { runCell } from '../../../src/server/app/run-cell.ts'
 import { roundSessionBrokerHandle } from '../../../src/server/broker-session-isolation.ts'
 import { isCrudMutationMethod } from '../../../src/server/core/http/crud-methods.ts'
@@ -284,12 +284,19 @@ export async function runTwinCell(
   return result
 }
 
+/**
+ * The fact log's host signing custody: `signed` (production parity: a live run's ONE fact log signs every exchange
+ * under a fresh per-run 256-bit key) or `unsigned` (the keyless counterfactual the W0-C signing diff compares against).
+ */
+export type TwinCellFactLogSigning = 'signed' | 'unsigned'
+
 /** The fast-lane execution behind {@link runTwinCell}, unjudged, under any {@link TwinCellVariant}. */
 export async function executeTwinCell(
   pool: SeamPool,
   entry: ScenarioEntry,
   mode: TwinMode,
   variant: TwinCellVariant,
+  signing: TwinCellFactLogSigning = 'signed',
 ): Promise<ExecutedTwinCell> {
   const recipe = runnable(entry)
   const cell = cellPrincipals()
@@ -310,7 +317,9 @@ export async function executeTwinCell(
     personas,
     secrets: cell.personas.map(p => ({ value: p.secret, placeholder: `[redacted:${p.id}]` })),
   }
-  const factLog = new HostFactLog()
+  const factLog = new HostFactLog(
+    signing === 'signed' ? { signingKey: randomBytes(32).toString('hex') } : {},
+  )
   const kisStore = memoryKisStore(runId)
   const taps = liveKernelKisTaps(() => liveKisSink(kisStore, runId), personas)
   let seq = 0

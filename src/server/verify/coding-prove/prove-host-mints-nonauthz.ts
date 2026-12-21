@@ -205,13 +205,18 @@ export function plantFsSentinel(
   return rec
 }
 
-/** A host-held secret joins the run's watched Plane-1 secrets (callback echoes attest digests only) until round close. */
+/**
+ * A host-held secret joins the run's watched Plane-1 secrets (callback echoes attest digests only) until round close,
+ * and (DJBLH W0-C) the run's bound lab physical sensor journal, which stamps the secret's digest on every later sensor
+ * observation carrying its exact bytes. No lab sensors bound (`unavailable`): only the callback watch.
+ */
 export function watchRunSecret(
-  core: ProveHostCore,
-  state: RoundState,
+  core: Pick<ProveHostCore, 'runId' | 'planeCaptures'>,
+  state: Pick<RoundState, 'deferred'>,
   secret: Parameters<typeof registerWatchedRunSecret>[1],
 ): void {
   state.deferred.push(registerWatchedRunSecret(core.runId, secret))
+  if (core.planeCaptures.kind === 'bound') core.planeCaptures.port.sensors.watchSecret(secret.value)
 }
 
 /** A read-only lab's pre-planted read sentinel (host secret `<hostDir>/read`); the secret joins the round's mint scrub. */

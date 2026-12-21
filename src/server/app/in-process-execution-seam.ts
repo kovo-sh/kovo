@@ -612,8 +612,6 @@ export async function createInProcessExecutionSeam(
       v9FsSentinel: fsSentinel,
       // DJ-DBDIFF: an in-process cell holds no lab DB custody of its own (a live session binds the run's lab DBs).
       v9DbSnapshot: { kind: 'unavailable', reason: 'in_process_cell_no_lab_db' },
-      // P8B-1: an in-process cell binds no lab ext host (a live session reads the run's SMTP / HTTP-sink planes).
-      v9PlaneCaptures: { kind: 'unavailable', reason: 'in_process_cell_no_lab_ext' },
       // P5C: an in-process cell holds no LabRunner, so no fork universe (`kovo.fork` / `kovo.raceFork` fail closed as
       // `fork_unavailable`); a live session checks out the run's LabRunner forks.
       v9ForkUniverse: { kind: 'unavailable', reason: 'in_process_cell_no_lab_fork' },
@@ -629,6 +627,8 @@ export async function createInProcessExecutionSeam(
     if (rate.kind === 'set' && rate.clamped) bump('seam.in_process.max_rps_clamped')
     bump('seam.in_process.declared_personas', opts.personas.length)
     bump(`seam.in_process.fs_sentinel_${fsSentinel.kind}`)
+    // W0-C: the session's ONE lab sensor binding (its planes are the seam's `v9PlaneCaptures`; signed fact log).
+    bump(`seam.in_process.lab_sensors_${session.labSensors.binding.kind}`)
     if (seedRoutes.length > 0) bump('seam.in_process.seed_templates', seedRoutes.length)
     bump(`seam.in_process.repo_${opts.repo.kind}`)
     bump('seam.in_process.profiles_selected', profiles.length)

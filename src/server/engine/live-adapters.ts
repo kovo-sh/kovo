@@ -281,6 +281,7 @@ export function buildV9LiveSeam(
   const factLog = createHostFactLog({
     // P8B-1: exchanges stamp the ONE process host-order clock the lab sensor journal stamps (cross-plane binds).
     orderClock: processHostOrderClock(),
+    signingKey: session.labSensors.signingKey, // W0-C: the run's fresh 256-bit key signs every exchange
     authCustodyFacts: mergeAuthCustodyFacts([
       deriveVaultAuthCustodyFacts(grantPersonas),
       ...loginCaptureFacts,
@@ -369,6 +370,7 @@ export function buildV9LiveSeam(
       (!failedError || reason === 'budget_exhausted' || reason === 'timed_out' || hasProgress)
     const { confirmedPersisted: confirmed, probesSent: probes } = metrics
     reportGovernor()
+    session.labSensors.admit(factLog) // W0-C: the run's signed lab sensor envelope (telemetry only)
     const dropped = browserVisits.dropped
     if (dropped > 0)
       onEvent(

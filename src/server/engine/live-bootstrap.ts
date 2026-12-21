@@ -15,6 +15,7 @@ import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { CanaryBroker } from '../boundary/transport/canary-broker.ts'
 import type { RunGraph } from '../core/ports/run-graph.ts'
+import type { HostFactLog } from '../host-fact-log.ts'
 import { declaredGridRoleOf } from '../core/auth/declared-grid-role.ts'
 import { isUnauthenticatedPersonaId } from '../core/auth/unauthenticated-persona.ts'
 import { isCrudMutationMethod } from '../core/http/crud-methods.ts'
@@ -106,6 +107,15 @@ export type LiveRunGraph = RunGraph<{
   readonly exchangeRecorder: RunExchangeRecorder
   readonly oobCustodySink: RunOobCustodySink
 }>
+/**
+ * DJBLH W0-C: a run's sensor custody. `signingKey` is the run's fresh 256-bit host key (its ONE fact log signs every
+ * exchange with it); `admit` seals the run's lab sensor envelope under it into that log (telemetry only; non-lab: no-op).
+ */
+export interface LiveRunLabSensors {
+  readonly signingKey: string
+  admit(factLog: Pick<HostFactLog, 'admitSensorEnvelope'>): void
+}
+
 export interface LiveRunSessionClose {
   readonly workerStatus: 'complete' | 'failed'
   readonly workerOutcome: string
@@ -161,6 +171,8 @@ export interface LiveRunSession {
   readonly dbSnapshot: ProveDbSnapshotPort
   /** P8B-1: the run's lab ext capture planes (`LabRunner.extPlaneCapturesFor`; `unavailable`: no ext host bound). */
   readonly planeCaptures: ProvePlaneCapturePort
+  /** DJBLH W0-C: the run's fact-log signing key + lab sensor envelope admission (`orchestration/run-lab-sensors.ts`). */
+  readonly labSensors: LiveRunLabSensors
   /** P5C: the run's lab fork universe (`LabRunner.forkPortFor`; `unavailable`: no lab runner). */
   readonly forkUniverse: ProveForkUniversePort
   close(input: LiveRunSessionClose): void

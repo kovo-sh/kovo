@@ -16,11 +16,14 @@ import type { MockHttpSink } from './ext-mock-http.ts'
 import type { MockSmtpInbox } from './ext-mock-smtp.ts'
 import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
 
-/** Read-only views of the ext host's sealed capture planes (cross-plane bindings read them; nothing here writes). */
+/**
+ * Views of the ext host's sealed capture planes: cross-plane bindings only read them; the one host-only write is
+ * `sensors.watchSecret` (the prove host's run secrets join the physical sensor journal's watch list, digest-only).
+ */
 export interface LabExtPlaneCapturePort {
   readonly smtp: Pick<MockSmtpInbox, 'list' | 'get' | 'extractLinks' | 'telemetry'>
   readonly http: Pick<MockHttpSink, 'exchanges' | 'exchange' | 'telemetry'>
-  readonly sensors: Pick<LabPhysicalSensorJournal, 'envelope' | 'status' | 'telemetry'>
+  readonly sensors: Pick<LabPhysicalSensorJournal, 'envelope' | 'status' | 'telemetry' | 'watchSecret'>
 }
 
 /** A run's capture planes: `bound` once its ext host is bound, else `unbound` (never a silent empty plane). */
