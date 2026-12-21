@@ -15,15 +15,15 @@ import { execFile, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import { writeFileAtomic } from './coord-backlog.mts'
 import type { ProbedNode } from './coord-backlog-drainer-capacity.mts'
-import {
-  acquirePidLock,
-  pidAlive,
-  readPidLockHolder,
-  releasePidLock,
-  transferPidLock,
-} from './pid-claim.mts'
+import { acquirePidLock, readPidLockHolder, releasePidLock, transferPidLock } from './pid-claim.mts'
 import type { LedgerLease } from './pool-leases.mjs'
 
 const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).href)) as {
@@ -57,6 +57,8 @@ const bestRatio = (rows: readonly { headroom: { effectiveFreeRatio: number } }[]
 
 interface BackfillRecord {
   pid: number | null
+  /** bootIdentity(pid) at spawn; null = a pre-boot-id record (PID probe only). */
+  owner: BootIdentity | null
   cluster: string
   sha: string
   stream: string
@@ -105,7 +107,7 @@ function readRecord(path: string): BackfillRecord | null {
     typeof raw.outPath !== 'string'
   )
     throw new Error(`${path}: malformed read-only backfill record`)
-  return raw as BackfillRecord
+  return { ...raw, owner: parseBootIdentity(raw.owner) } as BackfillRecord
 }
 
 /** The neutral read-only research brief (the dispatcher lints it like every brief). */
@@ -206,7 +208,7 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
   const settle = async (): Promise<BackfillSettlement | null> => {
     const record = readRecord(recordPath)
     if (record === null || record.failedAt !== null || record.pid === null) return null
-    if (pidAlive(record.pid))
+    if (ownerAlive(record.pid, record.owner))
       throw new Error(`read-only backfill pid ${record.pid} outlived its claim`)
     const reported =
       existsSync(record.outPath) && readFileSync(record.outPath, 'utf8').trim() !== ''
@@ -309,7 +311,7 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
     }
     child.unref()
     const record: BackfillRecord = {
-      ...{ pid, cluster, sha, stream, outPath, logPath },
+      ...{ pid, owner: bootIdentity(pid), cluster, sha, stream, outPath, logPath },
       ...{ startedAt: new Date(o.now).toISOString(), failedAt: null },
     }
     writeFileAtomic(recordPath, `${JSON.stringify(record)}\n`)

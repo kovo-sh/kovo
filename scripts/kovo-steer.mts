@@ -22,7 +22,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { pidSignalable } from './lib/file-lock.mts'
+import { type BootIdentity, ownerAlive } from './lib/boot-safe-lock.mts'
 import { loadPoolConfig } from './lib/pool-registry.mts'
 import { shellQuote, sshConnectArgs } from './lib/pool-remote-run.mts'
 import {
@@ -127,7 +127,8 @@ export type SteerTarget =
 
 export interface SteerPorts {
   readonly env: Env
-  readonly isAlive: (pid: number) => boolean
+  /** Boot-safe owner liveness (`ownerAlive`): a PID reused after a reboot is no live dispatcher. */
+  readonly isAlive: (pid: number, owner: BootIdentity | null) => boolean
   readonly spawnSync: typeof spawnSync
 }
 
@@ -140,7 +141,7 @@ export function resolveSteerTarget(stream: string, ports: SteerPorts): SteerTarg
   const r = read.record
   const log = r.jobLog ?? findJobLog(r.jobLogDir, r.pid, stream)
   const facts = log && existsSync(log) ? parseInboxMarker(readFileSync(log, 'utf8'), stream) : null
-  const running = r.state === 'running' && ports.isAlive(r.pid)
+  const running = r.state === 'running' && ports.isAlive(r.pid, r.owner)
   if (running && facts?.state === 'running') return { kind: 'live', facts }
   if (running)
     return {
@@ -366,7 +367,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   try {
     process.exitCode = runSteer(
       process.argv.slice(2),
-      { env: process.env, isAlive: pidSignalable, spawnSync },
+      { env: process.env, isAlive: ownerAlive, spawnSync },
       s => process.stdout.write(s),
     )
   } catch (err) {
