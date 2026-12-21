@@ -17,7 +17,7 @@
  */
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { isRevocationKind, type RevocationKind } from '../../kernel/oracles/temporal-revocation.ts'
+import { isRevocationKind, type RevocationKind } from '../../kernel/index.ts'
 import { assertNever } from '../../run-status.ts'
 import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import type { ProveEvidenceBinding } from './prove-host-ports.ts'

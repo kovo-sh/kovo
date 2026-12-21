@@ -1,14 +1,14 @@
 /**
  * Kernel v8 family mode rows of `ORACLE_SPEC_REGISTRY` (`layer: verify`): per-family script contracts (role fields the
  * kernel reads, the denied control / probe role pair, example scripts) compiled by `oracle-spec-registry.ts`.
- * `temporal_revocation` `same_surface_reuse` settles through `prove-temporal-revocation-settlement.ts` (kernel
- * `evaluateUniversalImpact`; its optional `loginRepeat` role arms the causal `evaluateCausalProof` veto); every
- * other row settles through the kernel v8 family handler. `kernelSubRule` says how
+ * `temporal_revocation` `same_surface_reuse` settles through `prove-temporal-revocation-settlement.ts` (causal kernel
+ * `evaluateCausalProof`; the kind picks its `revocationScope` witnesses: `loginRepeat`, the fresh-login pair or the
+ * grant witnesses); every other row settles through the kernel v8 family handler. `kernelSubRule` says how
  * the kernel selects the row's sub-rule: `mode_forwarded` (the row's `mode` is the kernel's exact `mode` value, so
  * prove settlement forwards a registered `--mode` verbatim) or `role_inferred` (the kernel infers it from the bound
  * role fields; the row's `mode` is a registry label only and is never forwarded).
  */
-import { REVOCATION_KINDS } from '../../kernel/oracles/temporal-revocation.ts'
+import { REVOCATION_KINDS } from '../../kernel/index.ts'
 import { ECON_ROLES } from '../../kernel/support/hydrate-3.ts'
 import type { V8OracleFamilyId } from '../../oracle-spec.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'

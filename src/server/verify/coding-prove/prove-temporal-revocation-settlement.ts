@@ -1,17 +1,19 @@
 /**
- * Prove-host `temporal_revocation` `same_surface_reuse` settlement (`layer: verify`): seals the round's six role arms
- * into Plane-1 host-witnessed exchanges and relays the untouched kernel `evaluateUniversalImpact` verdict verbatim.
- * Every arm's credential headers come from its fact-log wire record (never the script view), so a vault re-login that
- * re-minted the session after the revocation reaches the kernel as a different binding and is rejected there. The
- * distinct-surface `revoked_credential_reuse` mode and every other v8 mode keep the kernel v8 family path.
+ * Prove-host `temporal_revocation` `same_surface_reuse` settlement (`layer: verify`): resolves the round's six role arms
+ * and relays the untouched causal kernel verdict verbatim (2B-4: `prove-causal-temporal-producer.ts` arms the
+ * id-addressed `TemporalRevocationCausalRequest` over the round's complete fact ledger, and `kernel.evaluateCausalProof`
+ * -> `settleCausalProofRequest` -> `adaptTemporalRevocation` settles it; the legacy `evaluateUniversalImpact` oracle is
+ * deleted). Every arm's credential is the broker wire custody of its fact-log record (never the script view), so a vault
+ * re-login that re-minted the session after the revocation reaches the kernel as a different binding and is rejected
+ * there. The distinct-surface `revoked_credential_reuse` mode and every other v8 mode keep the kernel v8 family path.
  * C104a W1: a vault-scrubbed arm plane is settled through broker wire-auth custody (`prove-temporal-revocation-custody.ts`)
- * instead of being refused outright. `revocationKind` is validated against the kernel's closed `REVOCATION_KINDS` before any arm is sealed (an unknown
- * kind fails closed); a `grant_revoke` / `share_revoke` round also seals its `role:'preGrantControl'` and
- * `role:'grantEvent'` arms (optional here; the kernel requires them for those kinds). PGT-E4: a round that also tags
- * the optional `role:'loginRepeat'` (the sibling grant a re-login minted after the revoke) arms the causal producer
- * (`prove-causal-temporal-producer.ts`), whose `kernel.evaluateCausalProof` miss vetoes a legacy confirmation.
- * GEN10-W2: a `password_reset` / `account_disable` round also tags `role:'freshLoginGranted'` / `role:'freshLoginDenied'`
- * (the identical login sent before the baseline and after the revocation); the pair is sealed together or not at all.
+ * instead of being refused outright. `revocationKind` is validated against the kernel's closed `REVOCATION_KINDS` before
+ * any arm is cited (an unknown kind fails closed). The kind picks its causal `revocationScope` witnesses: a `logout` /
+ * `token_revoke` round may tag `role:'loginRepeat'` (the sibling grant a re-login minted after the revoke); a
+ * `password_reset` / `account_disable` round tags `role:'freshLoginGranted'` / `role:'freshLoginDenied'` (GEN10-W2: the
+ * identical login sent before the baseline and after the revocation; both or neither); a `grant_revoke` /
+ * `share_revoke` round tags `role:'preGrantControl'` and `role:'grantEvent'`. A witness the kind needs left unbound, or
+ * a fresh-login pair beside a kind that never locks the login, is a named host refusal before the kernel.
  *
  * ASJ-C2 tag-free core arms: a round that tags none of the six core roles has them derived from wire facts alone
  * ({@link causalTemporalArms}: host order, request method, jar lineage and request surface; never a name or route), each
@@ -26,11 +28,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import {
-  isRevocationKind,
-  REVOCATION_KINDS,
-  type RevocationKind,
-} from '../../kernel/oracles/temporal-revocation.ts'
+import { isRevocationKind, REVOCATION_KINDS, type RevocationKind } from '../../kernel/index.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -41,7 +39,6 @@ import {
 } from './prove-causal-temporal-producer.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
-import { sealRoundExchange } from './support/seal-round-exchange.ts'
 import {
   temporalCausalPoolMember,
   temporalDiffAnchorOf,
@@ -62,7 +59,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
 
 const FAMILY = 'temporal_revocation'
 const MODE = 'same_surface_reuse'
@@ -78,7 +75,7 @@ const ROLES = [
 const GRANT_ROLES = ['preGrantControl', 'grantEvent'] as const
 /** The kernel `fresh_login_denied` control (`password_reset` / `account_disable`): granted login, then denied. */
 const FRESH_LOGIN_ROLES = ['freshLoginGranted', 'freshLoginDenied'] as const
-/** The sibling grant a re-login minted after the revoke (arms the causal producer). */
+/** The sibling grant a re-login minted after the revoke (`logout` / `token_revoke` causal scope). */
 const LOGIN_REPEAT = 'loginRepeat' as const
 type CoreRole = (typeof ROLES)[number]
 type TemporalRole =
@@ -275,7 +272,7 @@ export function settlesTemporalSameSurface(
   return v8FamilySpecOf(input.oracle)?.canonicalName === FAMILY && input.mode === MODE
 }
 
-/** `temporal_revocation` `same_surface_reuse` -> `kernel.evaluateUniversalImpact` (verdict relayed unchanged). */
+/** `temporal_revocation` `same_surface_reuse` -> `kernel.evaluateCausalProof` (verdict relayed unchanged). */
 export function settleTemporalSameSurface(
   core: ProveHostCore,
   state: RoundState,
@@ -363,63 +360,28 @@ export function settleTemporalSameSurface(
   )
   if (custodyGap !== null) return reject(custodyGap.code, custodyGap.hint)
   const arm = (role: TemporalRole): RecordedRoundExchange => arms.get(role)!
-  const sealed = (role: TemporalRole) => sealRoundExchange(core, state, arm(role))
-  const baseline = arm('baselineAuthRead')
-  const verdict = core.kernel.evaluateUniversalImpact({
-    oracle: FAMILY,
-    input: {
-      mode: MODE,
-      revocationKind,
-      // The baseline exchange's own broker-attested credential (an unattested one recorded nothing: empty fails closed).
-      revokedCredentialFingerprint: baseline.credentialFingerprint ?? '',
-      baselineAuthRead: sealed('baselineAuthRead'),
-      revocationEvent: sealed('revocationEvent'),
-      postRevokeReplay: sealed('postRevokeReplay'),
-      anonControl: sealed('anonControl'),
-      revocationEffect: { before: sealed('effectBefore'), after: sealed('effectAfter') },
-      preGrantControl: arms.has('preGrantControl') ? sealed('preGrantControl') : null,
-      grantEvent: arms.has('grantEvent') ? sealed('grantEvent') : null,
-      freshLoginDenied:
-        freshTagged.length === FRESH_LOGIN_ROLES.length
-          ? // Broker HMAC custody rides each sealed arm (`sealRoundExchange`): a scrubbed login still binds its mint.
-            { granted: sealed('freshLoginGranted'), denied: sealed('freshLoginDenied') }
-          : null,
-    },
-  })
   const replayPath = normalizePathTemplate(arm('postRevokeReplay').path)
-  if (!verdict.confirmed) {
-    return rejectedSettlement(
-      replayPath,
-      machineCode('temporal_revocation_rejected', verdict.rejectedBy),
-      verdict.reason,
-      FAMILY,
-    )
-  }
-  // A bound `loginRepeat` still opts the round into the causal veto; the kind then picks its scope's witnesses.
-  const revocationScope = arms.has(LOGIN_REPEAT)
-    ? temporalRevocationScopeOf(revocationKind, r => arms.get(r)?.exchangeId)
-    : null
-  const causalVeto =
-    revocationScope === null
-      ? null
-      : settleTemporalRevocationCausal(
-          core,
-          state,
-          {
-            revoke: arm('revocationEvent'),
-            servedBefore: arm('effectBefore'),
-            deniedAfter: arm('effectAfter'),
-            postRevokeReplay: arm('postRevokeReplay'),
-            anonControl: arm('anonControl'),
-            revocationScope,
-          },
-          replayPath,
-        )
-  if (causalVeto !== null) return causalVeto
-  return confirmedSettlement(verdict.confirmed, replayPath, 'confirmed', {
-    oracle: verdict.oracleId,
-    mode: verdict.subRule,
-    evidence: verdict.evidence,
-    exchangeIds: [...arms.values()].map(a => a.exchangeId),
-  })
+  const scoped = temporalRevocationScopeOf(revocationKind, r => arms.get(r)?.exchangeId)
+  if (scoped.kind === 'refused')
+    return rejectedSettlement(replayPath, scoped.code, scoped.hint, FAMILY)
+  return settleTemporalRevocationCausal(
+    core,
+    state,
+    {
+      revoke: arm('revocationEvent'),
+      servedBefore: arm('effectBefore'),
+      deniedAfter: arm('effectAfter'),
+      postRevokeReplay: arm('postRevokeReplay'),
+      anonControl: arm('anonControl'),
+      ownBefore: arm('baselineAuthRead'),
+      revocationScope: scoped.scope,
+    },
+    replayPath,
+    {
+      oracle: FAMILY,
+      mode: MODE,
+      evidence: { revocationKind, revocationScope: scoped.scope.kind },
+      exchangeIds: [...arms.values()].map(a => a.exchangeId),
+    },
+  )
 }

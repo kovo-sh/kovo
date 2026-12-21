@@ -7,13 +7,16 @@
  *    `revocationScope` (2B-Pre-4k2: the `loginRepeat` sibling grant, the fresh-login pair, or the grant witnesses);
  *  - the probe's bounded effect: a write replay carrying exactly one 128-bit host `HostDeltaMint`, bracketed by the
  *    nearest served reads of the same target and the unique served create the target's entity binds to (the shared
- *    typed-delta codec producers of `prove-causal-authz-settlement.ts`); a read replay has no bounded effect;
+ *    typed-delta codec producers of `prove-causal-authz-settlement.ts`); any other replay is G0's
+ *    `read_replay_post_revoke` of its own pre-revoke read `ownBefore` (the kernel refuses a replay that is no read);
  *  - the round's complete fact ledger, and every other recorded write host-derived (never model-picked).
- * Every producer miss is an explicit `unarmed` reason; only the kernel settles a verdict, and only its miss vetoes.
+ * 2B-4: the kernel verdict is the round's only verdict (the legacy `evaluateTemporalRevocation` oracle is deleted):
+ * every producer miss is an explicit `unarmed` refusal, and only an `evaluateCausalProof` discharge confirms.
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { RevocationKind, TemporalRevocationCausalRequest } from '../../kernel/index.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { scopeArmIds } from '../replay/kis-causal-temporal.ts'
 import {
@@ -26,7 +29,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 /** The round's revocation arms (each a distinct recorded exchange of the round). */
 export interface TemporalCausalArms {
@@ -35,6 +38,8 @@ export interface TemporalCausalArms {
   readonly deniedAfter: RecordedRoundExchange
   readonly postRevokeReplay: RecordedRoundExchange
   readonly anonControl: RecordedRoundExchange
+  /** G0's own served read of the replayed request before the revoke (`baselineAuthRead`). */
+  readonly ownBefore: RecordedRoundExchange
   readonly revocationScope: TemporalRevocationCausalRequest['revocationScope']
 }
 
@@ -45,9 +50,8 @@ export interface CausalDeltaEffectRound {
   readonly deltaMints: Iterable<HostDeltaMint>
 }
 
-/** The causal arming of one revocation round: no bounded effect, a named producer miss, or the kernel request. */
+/** The causal arming of one revocation round: a named producer miss, or the kernel request. */
 export type TemporalCausalArming =
-  | { readonly kind: 'not_applicable' }
   | { readonly kind: 'unarmed'; readonly reason: string }
   | { readonly kind: 'armed'; readonly request: TemporalRevocationCausalRequest }
 
@@ -141,45 +145,83 @@ export type TemporalScopeRole =
   | 'preGrantControl'
   | 'grantEvent'
 
+/** The round's closed scope, or the host refusal of a round whose bound witnesses the kind's scope cannot cite. */
+export type TemporalScopeArming =
+  | { readonly kind: 'scoped'; readonly scope: RevocationScope }
+  | { readonly kind: 'refused'; readonly code: string; readonly hint: string }
+
 /**
- * 2B-Pre-4k2: the round's closed revocation scope from its bound witness roles (`null`: a witness the kind needs, the
- * `loginRepeat` sibling grant, the fresh-login pair or the grant witnesses, was never bound: the round stays unarmed).
+ * 2B-Pre-4k2: the round's closed revocation scope from its bound witness roles. A `logout` / `token_revoke` cites its
+ * optional `loginRepeat` sibling grant; `password_reset` / `account_disable` need the fresh-login pair and
+ * `grant_revoke` / `share_revoke` the grant witnesses (missing: refused). A fresh-login pair bound beside a kind that
+ * never locks the account's login is a mislabelled arm, refused rather than silently dropped (GEN10-W2 parity).
  */
 export function temporalRevocationScopeOf(
   kind: RevocationKind,
   id: (role: TemporalScopeRole) => string | undefined,
-): RevocationScope | null {
+): TemporalScopeArming {
+  const refused = (code: string, hint: string) => ({ kind: 'refused', code, hint }) as const
+  const fresh = [id('freshLoginGranted'), id('freshLoginDenied')] as const
   switch (kind) {
     case 'logout':
-    case 'token_revoke': {
-      const loginRepeat = id('loginRepeat')
-      return loginRepeat === undefined
-        ? null
-        : { kind: 'credential_revoke', revocation: kind, loginRepeat }
-    }
+    case 'token_revoke':
+    case 'grant_revoke':
+    case 'share_revoke':
+      if (fresh.some(r => r !== undefined))
+        return refused(
+          'fresh_login_control_not_applicable',
+          `a ${kind} never locks the account's login: bind freshLoginGranted / freshLoginDenied only on ` +
+            'password_reset / account_disable.',
+        )
+      break
+    case 'password_reset':
+    case 'account_disable':
+      break
+    default:
+      return assertNever(kind)
+  }
+  switch (kind) {
+    case 'logout':
+    case 'token_revoke':
+      return {
+        kind: 'scoped',
+        scope: { kind: 'credential_revoke', revocation: kind, loginRepeat: id('loginRepeat') ?? null },
+      }
     case 'password_reset':
     case 'account_disable': {
-      const [freshLoginGranted, freshLoginRejection] = [
-        id('freshLoginGranted'),
-        id('freshLoginDenied'),
-      ]
-      if (freshLoginGranted === undefined || freshLoginRejection === undefined) return null
-      return { kind: 'credential_revoke', revocation: kind, freshLoginGranted, freshLoginRejection }
+      const [freshLoginGranted, freshLoginRejection] = fresh
+      if (freshLoginGranted === undefined || freshLoginRejection === undefined)
+        return refused(
+          'fresh_login_denied_missing',
+          `a ${kind} needs the identical login granted before the baseline and denied after the revocation: ` +
+            'kovo.bind({ freshLoginGranted, freshLoginDenied }).',
+        )
+      const scope = { kind: 'credential_revoke', revocation: kind, freshLoginGranted, freshLoginRejection } as const
+      return { kind: 'scoped', scope }
     }
     case 'grant_revoke':
     case 'share_revoke': {
       const [preGrantControl, grantEvent] = [id('preGrantControl'), id('grantEvent')]
-      if (preGrantControl === undefined || grantEvent === undefined) return null
-      return { kind: 'grant_or_share_revoke', revocation: kind, preGrantControl, grantEvent }
+      if (preGrantControl === undefined || grantEvent === undefined)
+        return refused(
+          'grant_witness_missing',
+          `a ${kind} needs the baseline request refused before the grant and the revoker's grant: ` +
+            'kovo.bind({ preGrantControl, grantEvent }).',
+        )
+      return {
+        kind: 'scoped',
+        scope: { kind: 'grant_or_share_revoke', revocation: kind, preGrantControl, grantEvent },
+      }
     }
-    default: {
-      const unreachable: never = kind
-      throw new TypeError(`unknown revocation kind ${JSON.stringify(unreachable)}`)
-    }
+    default:
+      return assertNever(kind)
   }
 }
 
-/** Arms the causal request of a revocation round whose post-revoke replay carries a typed-delta effect. */
+/**
+ * Arms the causal request of a revocation round: a write replay carrying a host delta mint cites its typed-delta effect;
+ * every other replay is G0's `read_replay_post_revoke` of `ownBefore`.
+ */
 export function buildTemporalRevocationCausalRequest(
   round: CausalDeltaEffectRound,
   arms: TemporalCausalArms,
@@ -190,8 +232,17 @@ export function buildTemporalRevocationCausalRequest(
     ...Object.values(core).map(a => a.exchangeId),
     ...scopeArmIds(revocationScope),
   ])
-  const effect = typedDeltaEffectOf(round, probe, named)
-  if (effect.kind !== 'armed') return effect
+  const typed = typedDeltaEffectOf(round, probe, named)
+  if (typed.kind === 'unarmed') return typed
+  const effect: TemporalRevocationCausalRequest['effect'] =
+    typed.kind === 'armed'
+      ? typed.effect
+      : {
+          kind: 'read_replay_post_revoke',
+          ownBefore: arms.ownBefore.exchangeId,
+          replay: probe.exchangeId,
+          otherWrites: otherLedgerWrites(round.ledger, named),
+        }
   const request: TemporalRevocationCausalRequest = {
     family: 'temporal_revocation',
     ledger: round.ledger,
@@ -204,49 +255,46 @@ export function buildTemporalRevocationCausalRequest(
     postRevokeReplay: probe.exchangeId,
     revocationScope,
     control: { kind: 'anon_denied', ctrl: arms.anonControl.exchangeId },
-    effect: effect.effect,
+    effect,
     premises: [],
   }
   return { kind: 'armed', request }
 }
 
 /**
- * Settles a revocation round's causal request through `kernel.evaluateCausalProof` (KIS-tapped). A kernel miss is the
- * veto (its typed UNSAT relayed as the round's rejection); a confirmation or an unarmed round keeps the legacy verdict.
+ * Settles a revocation round's causal request through `kernel.evaluateCausalProof` (KIS-tapped): the kernel verdict is
+ * relayed verbatim (a miss as its typed UNSAT), and an unarmed round is a named host refusal, never a confirmation.
  */
 export function settleTemporalRevocationCausal(
   core: ProveHostCore,
   state: RoundState,
   arms: TemporalCausalArms,
   pathTemplate: string | undefined,
-): RoundExecutionResult | null {
+  receipt: Readonly<Record<string, unknown>>,
+): RoundExecutionResult {
   const round = {
     exchanges: state.exchanges,
     ledger: roundFactExchanges(core, state),
     deltaMints: state.deltaMints.values(),
   }
   const arming = buildTemporalRevocationCausalRequest(round, arms)
-  switch (arming.kind) {
-    case 'not_applicable':
-      return null
-    case 'unarmed':
-      core.onCounter?.(`coding_prove.causal_temporal.unarmed.${arming.reason}`)
-      return null
-    case 'armed':
-      break
-    default: {
-      const unreachable: never = arming
-      throw new TypeError(`unknown temporal causal arming ${JSON.stringify(unreachable)}`)
-    }
+  if (arming.kind === 'unarmed') {
+    core.onCounter?.(`coding_prove.causal_temporal.unarmed.${arming.reason}`)
+    return rejectedSettlement(
+      pathTemplate,
+      'temporal_revocation_causal_unarmed',
+      `the causal temporal_revocation request is unarmed (${arming.reason})`,
+      'temporal_revocation',
+    )
   }
   const verdict = evaluateCausalProofWithKis(core, arming.request)
   if (verdict.ok) {
     core.onCounter?.('coding_prove.causal_temporal.confirmed')
-    return null
+    return confirmedSettlement(verdict.confirmed, pathTemplate, 'confirmed', receipt)
   }
-  core.onCounter?.(`coding_prove.causal_temporal.vetoed.${verdict.rejectCode}`)
+  core.onCounter?.(`coding_prove.causal_temporal.rejected.${verdict.rejectCode}`)
   const u = verdict.unsat
   const miss = 'cause' in u ? `obligation:${u.cause.kind}` : `${u.kind}:${u.reason}`
   const hint = `causal ${verdict.rejectCode} (${miss}); next move: ${u.nextMove}`
-  return rejectedSettlement(pathTemplate, verdict.rejectCode, hint)
+  return rejectedSettlement(pathTemplate, verdict.rejectCode, hint, 'temporal_revocation')
 }

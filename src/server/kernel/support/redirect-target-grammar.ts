@@ -1,9 +1,9 @@
 /**
- * Pure redirect-target URL grammar of the `temporal_revocation` cookie-auth refusal (`redirectedLikeAnon`): the single
- * `Location` URI shape, canonical / strict redirect pathnames, the decoded-first request-path twin, non-challenge auth
- * segments, and OAuth2 / OIDC / SAML response or error parameters in a target's query or fragment. Moved verbatim out of
- * `kernel/oracles/temporal-revocation.ts` (a frozen C95-W2 legacy oracle): string-only and zero-I/O, and it imports no
- * kernel module on the oracle's import cycle, so it stays acyclic.
+ * Pure redirect-target URL grammar of a cookie-auth login-challenge refusal: the single `Location` URI shape, canonical /
+ * strict redirect pathnames, non-challenge auth segments, and OAuth2 / OIDC / SAML response or error parameters in a
+ * target's query or fragment. Read by the causal `credential_custody` judge (`loginChallengeRedirect`) and the
+ * followed login bounce; string-only and zero-I/O, and it imports no kernel module on an import cycle, so it stays
+ * acyclic.
  */
 import { matchAuthWireSink } from '../../core/http/auth-custody-facts.ts'
 import { authSinkPathKind } from '../../core/http/next-flight.ts'
@@ -62,19 +62,6 @@ export function normalizedRedirectPath(pathname: string, strictTarget: boolean):
     else out.push(seg.toLowerCase())
   }
   return `/${out.join('/')}`
-}
-/** Request-path twin decoded once before `/` / `;` splitting, so a self-redirect hidden behind encoded separators
- * (`%2f`, `%3b`) is vetoed under either server normalization; `null` on malformed `%XX` or decoded `\`. */
-export function decodedFirstRequestPath(pathname: string): string | null {
-  let decoded: string
-  try {
-    decoded = decodeURIComponent(pathname)
-  } catch {
-    return null
-  }
-  if (decoded.includes('\\')) return null
-  const heads = decoded.split('/').map(seg => encodeURIComponent(seg.split(';', 1)[0]!))
-  return normalizedRedirectPath(heads.join('/'), false)
 }
 /** A shared-table denial / step-up / non-challenge auth segment at ANY position of a target (`/errors/forbidden`,
  * `/app/reauth`, `/idp/error`), read through the one positional table as a bare and an `auth`-prefixed segment. */

@@ -1,6 +1,6 @@
 /**
  * `terminal` route settlement (`layer: verify`), also the settlement of an unrouted oracle no per-oracle module claims
- * (`prove-host-settlement.ts`): the same-surface revocation mode settles through kernel `evaluateUniversalImpact`
+ * (`prove-host-settlement.ts`): the same-surface revocation mode settles through causal kernel `evaluateCausalProof`
  * (`prove-temporal-revocation-settlement.ts`), `browser_csrf` through its per-oracle handler (`evaluateBrowserCsrf` over
  * the round's `kovo.crossSite` recording), every other round through the terminal / OOB fallback
  * (`prove-terminal-settlement.ts`).

@@ -1,6 +1,6 @@
 import type { OracleRejectCodes } from './types.ts'
 
-/** `temporal_revocation` oracle reject codes (`kernel/oracles/temporal-revocation.ts`). */
+/** `temporal_revocation` reject codes (causal `adaptTemporalRevocation` misses and the prove-host settlement). */
 export const TEMPORAL_REVOCATION_REJECT_CODES: OracleRejectCodes = {
   registry: 'temporal-revocation',
   kernel: {

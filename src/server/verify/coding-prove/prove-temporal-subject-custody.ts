@@ -24,7 +24,7 @@ import {
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
-import type { RevocationKind } from '../../kernel/oracles/temporal-revocation.ts'
+import type { RevocationKind } from '../../kernel/index.ts'
 import { HANDSHAKE_HOP_ROLE } from './prove-handshake-ledger.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

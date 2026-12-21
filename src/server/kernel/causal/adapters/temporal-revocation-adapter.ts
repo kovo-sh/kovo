@@ -108,6 +108,19 @@ export interface TemporalRevocationEvidence {
   readonly premises: readonly PremiseHandoff[]
 }
 
+/** The closed revocation kinds a round may name; anything else fails closed before a request is armed. */
+export type RevocationKind = RevocationScope<unknown>['revocation']
+export const REVOCATION_KINDS: readonly RevocationKind[] = Object.freeze([
+  'logout',
+  'password_reset',
+  'token_revoke',
+  'account_disable',
+  'grant_revoke',
+  'share_revoke',
+])
+export const isRevocationKind = (k: unknown): k is RevocationKind =>
+  typeof k === 'string' && (REVOCATION_KINDS as readonly string[]).includes(k)
+
 /** Closed over `RevocationKind`; `loginRepeat`: re-login G1's served request; `freshLogin*`: one login (module doc). */
 export type RevocationScope<A> =
   | {
@@ -213,6 +226,12 @@ const FRESH_LOGIN = all(
   need({ kind: 'before', a: 'granted', b: 'served' }, 'fresh_login_after_baseline'),
   need({ kind: 'before', a: 'revoke', b: 'refused' }, 'fresh_login_refusal_precedes_revoke'),
   need({ kind: 'before', a: 'refused', b: 'replay' }, 'replay_precedes_fresh_login_refusal'),
+)
+
+/** GEN10-W2: the login minted G0 before G0's own replayed read was served (a later login re-issued a live G0). */
+const FRESH_LOGIN_BEFORE_OWN = need(
+  { kind: 'before', a: 'granted', b: 'own' },
+  'fresh_login_after_baseline',
 )
 
 const ACCOUNT_SCOPED = need(
@@ -371,7 +390,17 @@ function scopeGate(
         return revocationMiss('fresh_login_granted_not_minting')
       if (!deniedOnWire(p, denied)) return revocationMiss('fresh_login_still_granted')
       const login = { ...arms, granted: granted.fact.exchangeId, refused: denied.fact.exchangeId }
-      const bound = obligationGate(p, FRESH_LOGIN, { arms: login, groups: {} }, code)
+      const own = e.effect.kind === 'read_replay_post_revoke' ? e.effect.ownBefore.fact : null
+      const bound =
+        obligationGate(p, FRESH_LOGIN, { arms: login, groups: {} }, code) ??
+        (own === null
+          ? null
+          : obligationGate(
+              p,
+              FRESH_LOGIN_BEFORE_OWN,
+              { arms: { granted: login.granted, own: own.exchangeId }, groups: {} },
+              code,
+            ))
       if (bound !== null || s.revocation === 'password_reset') return bound
       return idTokens(w.servedBefore.fact.pathAndQuery).length === 0
         ? obligationGate(p, ACCOUNT_SCOPED, { arms, groups: {} }, code)
