@@ -99,7 +99,7 @@ async function notesFixture(t: TestContext, twin: Twin) {
       }
       if (!allowed) return send(res, 403, { error: 'forbidden' })
       if (method === 'PATCH' || method === 'PUT')
-        note.content = String(body.content ?? note.content)
+        note.content = String(url.searchParams.get('content') ?? body.content ?? note.content)
       else if (method === 'DELETE') {
         notes.delete(note.id)
         return send(res, 200, { deleted: note.id })
@@ -333,6 +333,26 @@ for (const twin of ['vulnerable', 'clean'] as const) {
     })
     assert.equal(explore.ok, true, JSON.stringify(explore))
     const out = await h.prove(objectProbe('PUT', 'none'), 'write')
+    assert.equal(out.confirmed, confirms, JSON.stringify(out))
+    assert.ok(h.counter(`${REANCHOR}.attempted`) >= 1)
+    assert.equal(
+      h.counter(`${REANCHOR}.${confirms ? 'recovered' : 'still_vetoed'}`),
+      h.counter(`${REANCHOR}.attempted`),
+    )
+  })
+
+  // The probe URL is re-serialized through `URLSearchParams` (`%40` for the email `@`) and the fixture stores the query
+  // value: the fresh mutation canary must replace the percent-encoded old secret (a resent stale secret never confirms).
+  test(`re-anchor write ${twin}: email mutationCanary in an encoded query -> fresh-object PATCH ${verdict}`, async t => {
+    const h = await harness(t, twin)
+    const script = `${CREATE}
+  const id = (await created.json()).id;
+  await kovo.http('owner', { method: 'POST', url: '/notes/' + id + '/share', json: { with: 'tenant-b' } });
+  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/notes/' + id }) });
+  const mutation = kovo.mint('mutationCanary', { format: 'email' });
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'PATCH', url: '/notes/' + id + '?content=' + encodeURIComponent(mutation), json: { content: mutation } }) });
+`
+    const out = await h.prove(script, 'write')
     assert.equal(out.confirmed, confirms, JSON.stringify(out))
     assert.ok(h.counter(`${REANCHOR}.attempted`) >= 1)
     assert.equal(
