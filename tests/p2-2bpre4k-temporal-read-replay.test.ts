@@ -505,3 +505,40 @@ describe('R3-05 P0 41ef695507e5: grant revocation replay bound to the pre-grant 
       assert.equal(replayed?.reasonCode, live.rejectCode)
     })
 })
+
+// ---- R3-05 review: the pre-grant control binds the replay on every SAME_REQUEST axis (object, operation) ----
+
+describe('R3-05 review: grant revoke pre-grant control must be the replay request itself', () => {
+  const CASE = 'r305-p2-2bpre4k2-grant-replay-sibling-object-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly causalSealerPins: readonly SealerPin[]
+  }
+
+  test('the case is a rejecting fp corpus pin with a confirming anchor', () => {
+    assert.equal(corpus.id, CASE)
+    assert.equal(corpus.side, 'fp')
+    assert.deepEqual(
+      corpus.causalSealerPins.map(p => p.side),
+      ['tp', 'fp', 'fp'],
+    )
+  })
+
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
+      const { live, row } = settleWithKis(pin.request)
+      assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
+      if (!live.ok) {
+        assert.equal(live.rejectCode, pin.expected.rejectCode)
+        assert.equal(missOf(live.unsat), pin.expected.reason)
+      }
+      const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson(row))
+      assert.ok(snapshot)
+      const replayed = evaluateSnapshot(snapshot)
+      assert.equal(replayed?.confirmed, live.ok)
+      assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)
+    })
+})
