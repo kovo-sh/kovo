@@ -52,7 +52,11 @@ test('the submit_verdict description no longer restates the system-prompt essay'
   }
   // The tool still names its own argument order, the decoder's contradicting pairs, and the citation format.
   assert.match(tool, /violationCase[^]*steelmanDefense[^]*label/)
-  for (const pair of ['checked_and_held', 'public_lookup_or_form_defaults', 'explicitly_open_branch'])
+  for (const pair of [
+    'checked_and_held',
+    'public_lookup_or_form_defaults',
+    'explicitly_open_branch',
+  ])
     assert.ok(tool.includes(pair), `tool names ${pair}`)
   assert.ok(tool.includes('never pair with EXPLICIT_RESTRICTION_VIOLATED'))
   assert.ok(tool.includes('relative to /repos') && tool.includes('1-based inclusive line range'))
@@ -60,7 +64,8 @@ test('the submit_verdict description no longer restates the system-prompt essay'
 
 test('all three structured ADT gates still reject a self-contradicting conviction', () => {
   const conviction = {
-    violationCase: 'A same-entity sibling refuses this actor; this branch serves the entity unguarded.',
+    violationCase:
+      'A same-entity sibling refuses this actor; this branch serves the entity unguarded.',
     steelmanDefense: 'The branch may be intended open, but no grant matches this exchange.',
     platformGlobalAuthority: 'none',
     executedBranchData: 'tenant_private_or_state_change',
@@ -106,7 +111,11 @@ test('the case file keeps a lower-ranked same-tenant refusal as a raw host fact;
     ['viewer_a', { privilege: 'viewer' as const, tenantRef: 'tenant-a' }],
     ['member_b', { privilege: 'member' as const, tenantRef: 'tenant-b' }],
   ])
-  const row = (pathAndQuery: string, personaHandle: string, status: number): BrokerExchangeOriginLike => ({
+  const row = (
+    pathAndQuery: string,
+    personaHandle: string,
+    status: number,
+  ): BrokerExchangeOriginLike => ({
     origin,
     method: 'GET',
     pathAndQuery,

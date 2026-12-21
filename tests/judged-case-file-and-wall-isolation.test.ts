@@ -487,7 +487,11 @@ test('6. observed denials: actor + same-tenant peers of every rank, one per rout
       .sort()
   }
   for (const role of ranks)
-    assert.deepEqual(refusedRolesOf(role), [...ranks].sort(), `${role}: every same-tenant rank, no other tenant`)
+    assert.deepEqual(
+      refusedRolesOf(role),
+      [...ranks].sort(),
+      `${role}: every same-tenant rank, no other tenant`,
+    )
   const owner = doc.exchanges.find(x => x.party.role === 'owner')!.party
   const del = doc.observedDenials.find(d => d.operation.startsWith('DELETE '))!
   assert.deepEqual(del.served, {
