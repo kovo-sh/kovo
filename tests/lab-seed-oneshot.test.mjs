@@ -43,7 +43,15 @@ function fixture(t) {
         build: { context: repo },
         networks: { default: null },
         depends_on: { seed: { condition: 'service_completed_successfully', required: true } },
-        ports: [{ mode: 'ingress', host_ip: '127.0.0.1', target: 3000, published: '3000', protocol: 'tcp' }],
+        ports: [
+          {
+            mode: 'ingress',
+            host_ip: '127.0.0.1',
+            target: 3000,
+            published: '3000',
+            protocol: 'tcp',
+          },
+        ],
       },
     },
     networks: { default: { name: `${project}_default` } },
@@ -73,13 +81,19 @@ function seedEngine(f, seedExit) {
       }
       if (rest[0] === 'ps')
         return ok(
-          [row('db', 'running', 0, 'healthy'), row('seed', 'exited', seedExit), row('web', 'running')]
+          [
+            row('db', 'running', 0, 'healthy'),
+            row('seed', 'exited', seedExit),
+            row('web', 'running'),
+          ]
             .map(r => JSON.stringify(r))
             .join('\n'),
         )
       if (rest[0] === 'logs') {
         logs.push(rest.at(-1))
-        return ok(`${rest.at(-1)}: ${rest.at(-1) === 'seed' ? 'relation "users" does not exist' : 'up'}\n`)
+        return ok(
+          `${rest.at(-1)}: ${rest.at(-1) === 'seed' ? 'relation "users" does not exist' : 'up'}\n`,
+        )
       }
       return assert.fail(`unexpected compose ${rest.join(' ')}`)
     },
@@ -87,8 +101,10 @@ function seedEngine(f, seedExit) {
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
       if (cmd.startsWith('ps -aq --filter')) return ok('')
-      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
-      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`) return ok('{"kovo_default":{}}\n')
+      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
+        return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`)
+        return ok('{"kovo_default":{}}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       if (['network', 'cp', 'exec', 'volume', 'info'].includes(args[0])) return ok()
@@ -100,7 +116,12 @@ function seedEngine(f, seedExit) {
 
 function boot(f, engine) {
   return lab.labBoot(
-    { cwd: f.repo, now: () => 0, sleep: async () => {}, runner: async () => assert.fail('no git in a plain folder') },
+    {
+      cwd: f.repo,
+      now: () => 0,
+      sleep: async () => {},
+      runner: async () => assert.fail('no git in a plain folder'),
+    },
     {
       repo: f.repo,
       labRoot: f.repo,
@@ -109,7 +130,11 @@ function boot(f, engine) {
       port: 3000,
       engine,
       rpc: async name =>
-        name === 'createProject' ? { id: PROJECT_ID } : name === 'workspaceData' ? { projects: [] } : assert.fail(name),
+        name === 'createProject'
+          ? { id: PROJECT_ID }
+          : name === 'workspaceData'
+            ? { projects: [] }
+            : assert.fail(name),
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},
@@ -145,12 +170,16 @@ test('a seed that exits non-zero fails the boot with its log tail and is not ret
   assert.equal(ups.length, 1, 'a failed seed is never waited past')
   const seed = result.services.find(s => s.name === 'seed')
   assert.equal(seed.healthy, false)
-  assert.ok(seed.logTail.some(line => line.includes('relation "users" does not exist')), JSON.stringify(seed))
+  assert.ok(
+    seed.logTail.some(line => line.includes('relation "users" does not exist')),
+    JSON.stringify(seed),
+  )
   assert.match(result.hint, /exited \(1\)/)
 })
 
 test('only services waited on to complete are one-shots, and any other stopped service still fails', () => {
-  const states = rows => rows.map(([service, state, exitCode, health = '']) => ({ service, state, exitCode, health }))
+  const states = rows =>
+    rows.map(([service, state, exitCode, health = '']) => ({ service, state, exitCode, health }))
   const model = {
     services: {
       seed: {},
@@ -169,14 +198,45 @@ test('only services waited on to complete are one-shots, and any other stopped s
   assert.ok(oneShots.has('kovo-trust'), "Kovo's own one-shot")
 
   assert.deepEqual(
-    oneshot.oneShotOutcome(states([['seed', 'exited', 0], ['web', 'created', null], ['web', 'running', null]]), oneShots),
+    oneshot.oneShotOutcome(
+      states([
+        ['seed', 'exited', 0],
+        ['web', 'created', null],
+        ['web', 'running', null],
+      ]),
+      oneShots,
+    ),
     { kind: 'seeded', waitFor: ['web'] },
   )
   for (const [why, rows] of [
-    ['the seed failed', [['seed', 'exited', 2], ['web', 'running', null]]],
-    ['a non-seed exited 0', [['migrate', 'exited', 0], ['web', 'running', null]]],
-    ['the app crashed', [['seed', 'exited', 0], ['web', 'exited', 1]]],
-    ['the app is unhealthy', [['seed', 'exited', 0], ['web', 'running', null, 'unhealthy']]],
+    [
+      'the seed failed',
+      [
+        ['seed', 'exited', 2],
+        ['web', 'running', null],
+      ],
+    ],
+    [
+      'a non-seed exited 0',
+      [
+        ['migrate', 'exited', 0],
+        ['web', 'running', null],
+      ],
+    ],
+    [
+      'the app crashed',
+      [
+        ['seed', 'exited', 0],
+        ['web', 'exited', 1],
+      ],
+    ],
+    [
+      'the app is unhealthy',
+      [
+        ['seed', 'exited', 0],
+        ['web', 'running', null, 'unhealthy'],
+      ],
+    ],
     ['only seeds exist', [['seed', 'exited', 0]]],
   ])
     assert.deepEqual(oneshot.oneShotOutcome(states(rows), oneShots), { kind: 'failed' }, why)
