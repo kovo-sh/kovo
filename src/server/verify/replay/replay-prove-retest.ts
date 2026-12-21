@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto'
 import { declaredParentTenantOf, httpMethods, type HttpMethod } from '../../../domain.ts'
 import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
+import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
@@ -36,10 +37,10 @@ import {
   type RetestProveScriptDeps,
 } from '../coding-prove/retest-prove-script.ts'
 import {
-  dbIdentitiesOf,
   disposableLifecycleOf,
   grantProvePersonaAttestationsOf,
 } from '../coding-prove/support/host-tenancy-helpers.ts'
+import { bindProberIdentityPort } from '../fact-log-prober-identity.ts'
 import { armRawCapture, recordBrokerProveHop } from './broker-prove-hop.ts'
 import type {
   ReplayVerificationResult,
@@ -74,10 +75,7 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
     })
     const tenant = p.tenantRef?.trim() || cls.tenants[0] || null
     const role = declaredGridRoleOf(p, cls.elevated)
-    const { seedMarkers, seedRows, routingHeaders, lifecycle, dbIdentities } = attestationsOf(
-      id,
-      tenant,
-    )
+    const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
     const parentTenant = declaredParentTenantOf(p.parentTenantRef)
     out.push({
       id,
@@ -89,10 +87,20 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
       ...disposableLifecycleOf(lifecycle),
-      ...dbIdentitiesOf(dbIdentities),
     })
   }
   return out.sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/**
+ * The retest's fresh fact log with the grant's vault custody bound per persona as its prober identity port, exactly as
+ * the live run binds it (`live-adapters.ts`): the ONE channel identity consumers (DB ownership resolution, prober
+ * identity attestation) read, so a retest resolves the same parties the live round did.
+ */
+export function retestFactLogOf(grant: Pick<Grant, 'personas'>): HostFactLog {
+  const factLog = createProveHostFactLog()
+  bindProberIdentityPort(factLog, deriveVaultProberIdentities(grant.personas ?? new Map()))
+  return factLog
 }
 
 function wireMethod(raw: string): HttpMethod {
@@ -272,7 +280,7 @@ export async function retestPersistedProveArtifact(
   const exchangeIds: string[] = []
   const personas = provePersonasOfGrant(params.grant)
   const tenants = new Map(personas.map(p => [p.id, p.tenant]))
-  const factLog = createProveHostFactLog()
+  const factLog = retestFactLogOf(params.grant)
   const tenantOf = (p: string) => tenants.get(p) ?? null
   const recording = bindRecordedEvidence(
     factLog,

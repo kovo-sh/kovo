@@ -26,7 +26,6 @@ import {
 } from '../verify/coding-prove/prove-artifact.ts'
 import {
   bindRecordedEvidence,
-  createProveHostFactLog,
   createProveHostKernel,
   NO_ROLE_DENIAL_WITNESSES,
   NO_SESSION_JARS,
@@ -36,7 +35,7 @@ import {
   type RetestProveScriptDeps,
 } from '../verify/coding-prove/retest-prove-script.ts'
 import { armRawCapture, recordBrokerProveHop } from '../verify/replay/broker-prove-hop.ts'
-import { provePersonasOfGrant } from '../verify/replay/replay-prove-retest.ts'
+import { provePersonasOfGrant, retestFactLogOf } from '../verify/replay/replay-prove-retest.ts'
 
 /** The finding's stored prove artifact (`null` for findings confirmed without one); a malformed row throws. */
 export function loadGate6ProveArtifact(
@@ -113,7 +112,7 @@ export function gate6ProveRetestDeps(input: {
 }): RetestProveScriptDeps {
   const personas = provePersonasOfGrant(input.grant)
   const tenants = new Map(personas.map(p => [p.id, p.tenant]))
-  const factLog = createProveHostFactLog()
+  const factLog = retestFactLogOf(input.grant)
   const scope = {
     runId: input.runId,
     ...(input.assignmentId ? { assignmentId: input.assignmentId } : {}),

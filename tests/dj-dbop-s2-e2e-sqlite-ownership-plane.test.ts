@@ -40,17 +40,16 @@ import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { extractPersonaDbIdentities } from '../src/server/verify/coding-prove/prove-db-bracket-scope.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { grantProvePersonaAttestationsOf } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
+import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 /**
- * The persona handles (`principal_*`) name no DB column: each party resolves live only through its vault-attested DB
- * identity (`dbIdentities`: its login email), exactly as a live app keys `users.email`.
+ * The persona handles (`principal_*`) name no DB column: each party resolves live only through the identity the host
+ * attested for it on the run fact log's prober identity port (its login email), exactly as a live app keys `users.email`.
  */
 type PersonaId = 'principal_a' | 'principal_b' | 'principal_c'
 const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number; email: string }> =
@@ -315,6 +314,7 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
   t.after(() => broker.closeTransport())
   const factLog = new HostFactLog()
+  bindProberIdentityPort(factLog, new Map(IDS.map(id => [id, [PERSONAS[id].email]])))
   const recordedIds = new Set<string>()
   const counters = new Map<string, number>()
   const conns: DbConnection[] = [{ engine: 'sqlite', container: 'lab-db', file }]
@@ -394,7 +394,6 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
         authenticated: true,
         routingHeaders: {},
         seedRows: seedRows[id],
-        dbIdentities: [PERSONAS[id].email],
       })),
     ),
   })
@@ -436,38 +435,6 @@ const FRESH_READ = `
 const smallIntWrite = (url: string, body = "{ title: kovo.mint('mutationCanary') }"): string =>
   `${ANCHOR}\n await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'PATCH', url: '${url}', json: ${body} }) });`
 const SMALL_INT_WRITE = smallIntWrite('/api/notes/1')
-
-describe('DJ-DB-OWNERSHIP-PLANE S2: persona DB identities (G2)', () => {
-  it('extractPersonaDbIdentities: the handle plus the vault-attested identities, trimmed and de-duplicated', () => {
-    const p = {
-      id: 'principal_b',
-      tenant: 'tenant_b',
-      role: 'member',
-      authenticated: true,
-      routingHeaders: {},
-    }
-    assert.deepEqual(extractPersonaDbIdentities(p), ['principal_b'])
-    const dbIdentities = [' bob@tenant-b.test ', 'principal_b', '', 'user_42']
-    assert.deepEqual(extractPersonaDbIdentities({ ...p, dbIdentities }), [
-      'principal_b',
-      'bob@tenant-b.test',
-      'user_42',
-    ])
-  })
-
-  it('grant projection: the login email is a DB identity, the credential never is', () => {
-    const grant = { ...resolvedPersona('principal_b', 'http://127.0.0.1:9'), authKind: 'login' }
-    const login = { ...grant, loginConfig: { email: 'bob@tenant-b.test' } } as ResolvedPersona
-    const of = grantProvePersonaAttestationsOf(new Map([['principal_b', login]]))
-    const { dbIdentities } = of('principal_b', 'tenant_b')
-    assert.ok(dbIdentities.includes('bob@tenant-b.test'), JSON.stringify(dbIdentities))
-    assert.ok(
-      !dbIdentities.some(v => v.includes(PERSONAS.principal_b.token)),
-      JSON.stringify(dbIdentities),
-    )
-    assert.deepEqual(of('absent', null).dbIdentities, [])
-  })
-})
 
 describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite lab (true positives)', () => {
   it('TP-1: a read of bob’s host-planted note with a small-integer key confirms on the DB read stage', async t => {
