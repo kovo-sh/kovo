@@ -72,7 +72,7 @@ import {
 } from './role-entitlement.ts'
 import type { EffectStageMove } from './effects/event-plane-race-effect.ts'
 import type { SelfControlledEffectClaim } from './effects/generated-effects-index.ts'
-import type { OobBlindStageMove } from './effects/oob-blind-exec-effect.ts'
+import type { OobBlindStageMove, OobBoundaryTier } from './effects/oob-blind-exec-effect.ts'
 import type {
   ReadDisclosureEffect,
   ReadDisclosureRejectCode,
@@ -338,8 +338,9 @@ export type CausalProofEvidence =
       /** Host canary / challenge bits (`0`: a race, whose witness is the sequential twin, not entropy). */
       readonly entropyBits: number
       readonly premises: readonly PremiseHandoff['kind'][]
+      /** The K4 tier an `oob_callback` leaf derived from sealed broker receipts (absent: any other leaf). */
+      readonly oobBoundaryTier?: OobBoundaryTier
     }
-
 /** The confirmed verdict core (structurally the SPI `Verdict`); only the kernel facade mints its witness. */
 export interface CausalProofVerdict {
   readonly confirmed: true
@@ -366,7 +367,6 @@ export type CausalProofResult =
       readonly verdict: KernelConfirmedVerdict<CausalProofVerdict>
     })
   | CausalProofFail
-
 export function assertNeverEffect(effect: never): never {
   throw new TypeError(`unknown causal effect ${JSON.stringify(effect)}`)
 }

@@ -20,6 +20,7 @@ import {
   type OobCallbackEffectInput,
   type OobListenerHit,
 } from '../src/server/kernel/causal/effects/oob-blind-exec-effect.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const PROBE_TOKEN = 'probeCanaryAlpha7Q2mX9vL4kT8wN3z'
 const CONTROL_TOKEN = 'controlCanaryBeta5R1nY6pJ2hD7sK0'
@@ -77,7 +78,8 @@ const stored = (over: Partial<OobCallbackEffectInput> = {}): OobCallbackEffectIn
   },
   addressClass: 'disjoint_public_external_private_internal',
   listener: { hits: [hit(PROBE_TOKEN, 350)], watchUntilMs: 600 },
-  boundary: { kind: 'external_blind' },
+  // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+  boundary: imdsTierCustody(),
   ...over,
 })
 const rejectOf = (r: { ok: boolean; unsat?: { reason: string }; rejectCode?: string }) =>
@@ -448,7 +450,8 @@ describe(`C95-E2 R3-05 review: ${E2_REVIEW_CASE} corpus pin (@kernel)`, () => {
     const hits = pin.input.listener.hits.map((h, i) =>
       i === pin.cleanTwin.hitIndex ? { ...h, receivedAtMs: pin.cleanTwin.receivedAtMs } : h,
     )
-    const twin = { ...pin.input, listener: { ...pin.input.listener, hits } }
+    // P2-2B-Pre-5k4: the corpus input is blind custody; the clean twin also carries a kernel-derivable tier.
+    const twin = { ...pin.input, boundary: imdsTierCustody(), listener: { ...pin.input.listener, hits } }
     assert.equal(rejectOf(evaluateOobCallbackEffect(twin)), pin.cleanTwin.expected)
   })
 })

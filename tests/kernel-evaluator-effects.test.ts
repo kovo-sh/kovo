@@ -241,7 +241,12 @@ describe('evaluateCausalProof: effect_controlled oob_callback / blind_exec', () 
     } as const
     const tp = evaluateCausalProof(spec(s.probe, { kind: 'oob_callback', input: oob([hit]) }), s.p)
     assert.ok(tp.ok, JSON.stringify(tp))
-    assert.deepEqual(tp.evidence, { effect: 'oob_callback', entropyBits: 128, premises: [] })
+    assert.deepEqual(tp.evidence, {
+      effect: 'oob_callback',
+      entropyBits: 128,
+      premises: [],
+      oobBoundaryTier: 'internal_imds_boundary',
+    })
     assert.ok(Object.isFrozen(tp.evidence) && Object.isFrozen(tp.verdict))
   })
 

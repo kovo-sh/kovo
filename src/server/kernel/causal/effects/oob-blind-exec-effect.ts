@@ -16,8 +16,8 @@
  * by-design "test webhook" does, so it also needs a host boundary tier (secret readback, internal IMDS / service
  * sentinel, followed private redirect). P2-2B-Pre-5k2: the module derives that tier itself from the leaf's sealed K4
  * broker receipts against the sealed projection (`deriveOobBoundaryTier`), never from a caller-supplied tier; blind
- * external custody fails closed as `oob_external_blind_webhook_only`. A `stored_trigger` crosses principals through
- * another principal's trigger instead.
+ * external custody fails closed as `oob_external_blind_webhook_only`. P2-2B-Pre-5k4: a `stored_trigger` callback is
+ * the same by-design webhook delivery once another principal fires it, so it needs the same derived tier.
  *
  * `evaluateBlindExecEffect`: a host-minted challenge whose evaluated value (>= 128 bits, disjoint from every sent
  * fragment) is absent from every recorded request plane reached the attested channel strictly after the probe was
@@ -36,10 +36,15 @@ import {
   strictlyBeforeByHostOrder,
   type HostOrderArm,
 } from '../../support/host-order.ts'
-import type { OobAddressClassAttestation } from '../../support/oob-custody-trigger.ts'
+import {
+  addressClassTier,
+  type OobAddressClassAttestation,
+  type OobCarrierWriterPrivilege,
+} from '../../support/oob-custody-trigger.ts'
 import {
   deriveOobBoundaryTier,
   type OobBoundaryEvidence,
+  type OobBoundaryTier,
   type OobTierReject,
 } from '../adapters/oob-boundary-tier.ts'
 import { isVolatileTransportHeader } from '../../support/request-credentials.ts'
@@ -98,8 +103,8 @@ export interface OobCallbackEffectInput {
   readonly addressClass: OobAddressClassAttestation
   readonly listener: { readonly hits: readonly OobListenerHit[]; readonly watchUntilMs: number }
   /**
-   * Sealed K4 boundary evidence (read for `direct_trigger`): broker receipts the module derives the tier from against
-   * the sealed projection (`deriveOobBoundaryTier`); `external_blind` fails closed there.
+   * Sealed K4 boundary evidence (read for both trigger shapes): broker receipts the module derives the tier from
+   * against the sealed projection (`deriveOobBoundaryTier`); `external_blind` fails closed there.
    */
   readonly boundary: OobBoundaryEvidence
 }
@@ -345,7 +350,8 @@ export function evaluateOobCallbackEffect(i: OobCallbackEffectInput): OobCallbac
     latencyCovered(firstArm(ctrl), firstArm(i.arms), hitAt, watch) &&
     !instantBefore(watch, hitAt + (hitAt - trigger.startedAtMs))
   if (!covered) return m('causal_boundary_uncontrolled', 'oob_control_window_too_short')
-  if (i.arms.kind === 'direct_trigger' && !brokerCustody(i.boundary))
+  // Direct or stored: an external callback alone is the by-design webhook shape (P2-2B-Pre-5k4).
+  if (!brokerCustody(i.boundary))
     return m('causal_effect_unwitnessed', 'oob_external_blind_webhook_only')
   return Object.freeze({
     ok: true,
@@ -609,15 +615,18 @@ function tierRejectCode(code: OobTierReject): EffectCode {
 }
 
 /**
- * P2-2B-Pre-5k2: a `direct_trigger` callback the listener leaf admitted confirms only on a K4 boundary tier the kernel
- * derives from the sealed projection and the leaf's broker receipts (never a caller-supplied tier); a `stored_trigger`
- * crosses principals through another principal's trigger instead. `null`: no veto.
+ * P2-2B-Pre-5k2 / 5k4: a callback the listener leaf admitted (`direct_trigger` or `stored_trigger`) confirms only on a
+ * K4 boundary tier the kernel derives from the sealed projection and the leaf's broker receipts (never a
+ * caller-supplied tier), judged on the trigger hop the fetch follows. A stored write's carrier is the write arm's: a
+ * derived `internal_service_boundary` also needs that writer to clear the shared writer gate (an admin-written
+ * internal webhook another principal fires is the product working). Returns the derived tier, else the stage's reject.
  */
 function oobBoundaryStage(
   p: FactEvidenceProjection,
   i: OobCallbackEffectInput,
-): EffectReject | null {
-  if (i.arms.kind !== 'direct_trigger' || i.control.kind !== 'observed') return null
+): EffectReject | { readonly ok: true; readonly tier: OobBoundaryTier } {
+  if (i.control.kind !== 'observed')
+    return miss('oob_callback', 'causal_boundary_uncontrolled', 'oob_control_missing')
   const token = mintedValue(i.canary)
   const controlToken = mintedValue(i.control.canary)
   if (token === null || controlToken === null)
@@ -638,7 +647,29 @@ function oobBoundaryStage(
     addressClass: i.addressClass,
     boundary: i.boundary,
   })
-  return t.ok ? null : miss('oob_callback', tierRejectCode(t.code), t.code)
+  if (!t.ok) return miss('oob_callback', tierRejectCode(t.code), t.code)
+  if (i.arms.kind === 'direct_trigger' || t.tier !== 'internal_service_boundary') return t
+  const writer = sealedRole(p, i.arms.write)
+  const write = addressClassTier(i.addressClass, STAMPED_FALSE, STAMPED_FALSE, () => writer)
+  return write === 'internal_service_boundary'
+    ? t
+    : miss('oob_callback', 'causal_effect_unwitnessed', write)
+}
+
+const STAMPED_FALSE = (): boolean => false
+/** The sealed host-attested role of the arm `s` (closed role set; an unsealed arm or anything else: null). */
+function sealedRole(p: FactEvidenceProjection, s: HostExchangeSpan): OobCarrierWriterPrivilege {
+  const f = p.facts.find(x => x.exchangeId === s.exchangeId)
+  const role = f === undefined ? null : (p.arm(f)?.fact.role ?? null)
+  switch (role) {
+    case 'viewer':
+    case 'member':
+    case 'admin':
+    case 'owner':
+      return role
+    default:
+      return null
+  }
 }
 
 /**
@@ -679,7 +710,8 @@ export const oobCallbackEffectModule = definePureEffectModule({
     const ordered = oobSealedOrderStage(ctx.projection, input)
     if (ordered !== null) return ordered
     const tier = oobBoundaryStage(ctx.projection, input)
-    return tier ?? Object.freeze({ ok: true, entropyBits: r.entropyBits })
+    if (!tier.ok) return tier
+    return Object.freeze({ ok: true, entropyBits: r.entropyBits, oobBoundaryTier: tier.tier })
   },
 })
 /** The discovered `blind_exec` module: its literal / sentinel challenge twin is its own control. */

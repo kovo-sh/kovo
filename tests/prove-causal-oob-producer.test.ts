@@ -175,7 +175,17 @@ function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound
   return { ...round, hostOrder: over.hostOrder ?? roundOrderOf(round.facts) }
 }
 
-function storedRound(): OobCausalHostRound {
+/**
+ * A webhook store (`ex-write`) another principal's sync (`ex-trigger`) later fires. P2-2B-Pre-5k4: it confirms only on
+ * a kernel-derived K4 tier (default: blind external custody, which fails closed as on a direct trigger).
+ */
+function storedRound(
+  o: {
+    readonly boundary?: OobBoundaryEvidence
+    readonly writeRole?: Ex['role']
+    readonly triggerRole?: Ex['role']
+  } = {},
+): OobCausalHostRound {
   const round: Omit<OobCausalHostRound, 'hostOrder'> = {
     runId: RUN,
     facts: factsOf([
@@ -195,8 +205,16 @@ function storedRound(): OobCausalHostRound {
         body: { url: `${LISTENER}/${PROBE}` },
         at: 300,
         status: 201,
+        role: o.writeRole ?? 'member',
       },
-      { id: 'ex-trigger', who: 'owner', path: '/api/notes/n-1/sync', body: {}, at: 400 },
+      {
+        id: 'ex-trigger',
+        who: 'owner',
+        path: '/api/notes/n-1/sync',
+        body: {},
+        at: 400,
+        role: o.triggerRole ?? 'member',
+      },
     ]),
     probe: { canary: minted(PROBE), token: PROBE, exchangeId: 'ex-write' },
     control: {
@@ -207,7 +225,7 @@ function storedRound(): OobCausalHostRound {
     callbacks: [attested(PROBE, 450)],
     watchUntilMs: 900,
     addressClass: 'disjoint_public_external_private_internal',
-    boundary: { kind: 'external_blind' },
+    boundary: o.boundary ?? { kind: 'external_blind' },
   }
   return { ...round, hostOrder: roundOrderOf(round.facts) }
 }
@@ -232,14 +250,24 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
     assert.equal(result.family, 'oob_custody')
   })
 
-  test('stored trigger: another principal fires the stored write and the callback follows that trigger', () => {
+  test('stored trigger: another principal fires the stored write; blind external custody is the webhook shape', () => {
     const round = storedRound()
     const arming = buildOobCustodyCausalRequest(round)
     assert.equal(arming.kind, 'armed')
     if (arming.kind !== 'armed') return
     assert.deepEqual(arming.request.window, { kind: 'stored_trigger', trigger: 'ex-trigger' })
     assert.equal(arming.request.callback.arms.kind, 'stored_trigger')
-    assert.equal(settleOobCustodyCausal(untapped, arming).ok, true)
+    // P2-2B-Pre-5k4: a stored delivery to an external collector is what a by-design webhook does.
+    assert.equal(rejectReason(round), 'oob_external_blind_webhook_only')
+  })
+
+  test('stored trigger: a kernel-derived tier on the trigger hop confirms and surfaces that tier', () => {
+    const result = settle(storedRound({ boundary: custody() }))
+    assert.ok(result.ok, JSON.stringify(result))
+    assert.equal(result.evidence.oobBoundaryTier, 'internal_service_boundary')
+    const direct = settle(directRound())
+    assert.ok(direct.ok)
+    assert.equal(direct.evidence.oobBoundaryTier, 'internal_service_boundary')
   })
 
   test('c111 W0-B: the settlement hands its exact request + verdict to the run KIS tap (confirmed and rejected)', () => {
@@ -559,6 +587,77 @@ describe('P2-2B-Pre-5k2 derived K4 boundary tier (producer -> kernel), corpus-ro
       'oob_redirect_direct_internal_unrefused',
     )
   })
+})
+
+// ---- P2-2B-Pre-5k4: a stored trigger needs the same kernel-derived K4 tier (blind custody fails closed) ----
+
+const STORED_ROUTES = {
+  tp_stored_internal_service_derived: () => storedRound({ boundary: custody() }),
+  fp_stored_external_blind: () => storedRound(),
+  fp_stored_caller_tier_attested: () =>
+    storedRound({
+      boundary: {
+        kind: 'tier_attested',
+        tier: 'internal_service_boundary',
+        probeExchangeId: 'ex-trigger',
+      } as unknown as OobBoundaryEvidence,
+    }),
+  fp_stored_privileged_write: () => storedRound({ boundary: custody(), writeRole: 'admin' }),
+  fp_stored_privileged_trigger: () => storedRound({ boundary: custody(), triggerRole: 'owner' }),
+  fp_stored_receipt_in_control_watch: () =>
+    storedRound({ boundary: custody({ sentinelReceipts: [receipt({ receivedAtMs: 500 })] }) }),
+} as const
+
+describe('P2-2B-Pre-5k4 stored-trigger OOB boundary tier (producer -> kernel), corpus-routed pins', () => {
+  const corpus = JSON.parse(
+    readFileSync(
+      new URL(
+        './parity/corpus/r305-p2-2bpre5k4-oob-stored-blind-webhook-fp.json',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ) as {
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly covers: { readonly files: readonly string[] }
+    readonly sealedControlPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly route: keyof typeof STORED_ROUTES
+      readonly expected: {
+        readonly confirmed: boolean
+        readonly reason?: string
+        readonly oobBoundaryTier?: string
+      }
+    }[]
+  }
+
+  test('the case is a rejecting FP pin covering the stored-trigger tier stage and routing every route', () => {
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.ok(
+      corpus.covers.files.includes('src/server/kernel/causal/effects/oob-blind-exec-effect.ts'),
+    )
+    const routes = corpus.sealedControlPins.map(p => p.route)
+    assert.deepEqual(new Set(routes), new Set(Object.keys(STORED_ROUTES)))
+    assert.equal(routes.length, new Set(routes).size)
+  })
+
+  for (const pin of corpus.sealedControlPins) {
+    test(`${pin.side}: ${pin.id}`, () => {
+      const round = STORED_ROUTES[pin.route]()
+      assert.equal(round.window.kind, 'stored_trigger')
+      const result = settle(round)
+      const reason = result.ok
+        ? 'confirmed'
+        : `${result.rejectCode}:${'reason' in result.unsat ? result.unsat.reason : result.unsat.cause.kind}`
+      assert.equal(result.ok, pin.expected.confirmed, reason)
+      if (pin.expected.reason !== undefined) assert.equal(reason, pin.expected.reason)
+      if (pin.expected.oobBoundaryTier !== undefined)
+        assert.equal(result.ok && result.evidence.oobBoundaryTier, pin.expected.oobBoundaryTier)
+    })
+  }
 })
 
 // ---- P2-2B-Pre-5k3: live-round monotonic host order, credential-free twins, derived boundary tier ----

@@ -98,7 +98,7 @@ import {
   visibilityDenialArms,
   type SameTenantMiss,
 } from './visibility-entitlement.ts'
-import { dischargeEffectClaim } from './effects/effect-module-contract.ts'
+import { dischargeEffectClaim, type EffectDischarge } from './effects/effect-module-contract.ts'
 import { CAUSAL_EFFECT_REGISTRY } from './effects/generated-effects-index.ts'
 import type { RecordedPlanes } from './effects/oob-blind-exec-effect.ts'
 import {
@@ -408,16 +408,17 @@ export function requestPlanesSealed(
 }
 
 /**
- * The self-controlled leaf's discharge (its own control included): `entropyBits`, else the leaf's typed miss. Every
- * such leaf is a discovered effect module (`effects/generated-effects-index.ts`): no per-kind dispatch arm here.
+ * The self-controlled leaf's discharge (its own control included): `entropyBits` (plus an `oob_callback` leaf's
+ * derived `oobBoundaryTier`), else the leaf's typed miss. Every such leaf is a discovered effect module
+ * (`effects/generated-effects-index.ts`): no per-kind dispatch arm here.
  */
 function selfControlledStage(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   effect: SelfControlledCausalEffect,
-): Fail | { readonly entropyBits: number } {
+): Fail | Extract<EffectDischarge<unknown>, { readonly ok: true }> {
   const r = dischargeEffectClaim(CAUSAL_EFFECT_REGISTRY, { projection: p, probe }, effect)
-  return r.ok ? { entropyBits: r.entropyBits } : fail(r.rejectCode, r.unsat)
+  return r.ok ? r : fail(r.rejectCode, r.unsat)
 }
 
 /** The effect stage: `entropyBits` on discharge, else the stage's typed miss. */
@@ -785,6 +786,7 @@ function evaluateEffectControlled(
     effect: spec.effect.kind,
     entropyBits: effect.entropyBits,
     premises: Object.freeze(spec.premises.map(h => h.kind)),
+    ...(effect.oobBoundaryTier === undefined ? {} : { oobBoundaryTier: effect.oobBoundaryTier }),
   })
 }
 

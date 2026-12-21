@@ -35,6 +35,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
+import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const OTHER_ORIGIN = 'https://admin.example.test'
@@ -231,7 +232,8 @@ function stored(o: StoredOpts = {}) {
     },
     addressClass: 'disjoint_public_external_private_internal',
     listener: { hits: o.hits ?? [hit(PROBE_TOKEN, 350)], watchUntilMs: 600 },
-    boundary: { kind: 'external_blind' },
+    // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
+    boundary: imdsTierCustody(),
   }
   const e: OobCustodyEvidence = {
     family: 'oob_custody',
@@ -262,7 +264,12 @@ describe('adaptOobCustody: TP preservation over a wholly sealed control twin', (
     const { s, e } = stored()
     const r = adaptOobCustody(e, s.p)
     assert.ok(r.ok, JSON.stringify(r))
-    assert.deepEqual(r.evidence, { effect: 'oob_callback', entropyBits: 128, premises: [] })
+    assert.deepEqual(r.evidence, {
+      effect: 'oob_callback',
+      entropyBits: 128,
+      premises: [],
+      oobBoundaryTier: 'internal_imds_boundary',
+    })
   })
 })
 
