@@ -6,11 +6,13 @@
  *   - `unprobedRoutes`: `METHOD /template`s the run discovered on the wire (the browser `wire-index.jsonl`) that no
  *     explore round sent and no prove named (`SwarmRouteLedger.probeCoverage`);
  *   - `notFoundOnlyRoutes`: explored `METHOD /template`s whose every sighting answered HTTP 404, with the persona
- *     strata that sent them (`SwarmRouteLedger.probeCoverage`);
+ *     strata that sent them (`SwarmRouteLedger.probeCoverage`), plus the observed live base prefix and every
+ *     `404`-only route that omits it (`observedLivePrefixCoverageOf`);
  *   - `thrashRoutes`: kernel prove operations (`METHOD /template oracle`) settled non-confirmed more than once and never
  *     confirmed, most attempts first (`ProveThrashTally`).
  */
 import type { ProveDisposition } from './prove-rejection-disposition.ts'
+import type { UnprefixedNotFoundRoute } from './route-mount-prefix.ts'
 import { assertNever } from './seam-contracts.ts'
 
 /** One explored route whose every sighting so far answered `404`, and the boundary strata that sent it. */
@@ -29,6 +31,10 @@ export interface ThrashRoute {
 export interface RouteLedgerProbeCoverage {
   readonly unprobedRoutes: readonly string[]
   readonly notFoundOnlyRoutes: readonly NotFoundOnlyRoute[]
+  /** Observed live base prefix of the explored non-404 (`2xx`/`401`/`403`) shapes (`[]`: none dominant yet). */
+  readonly observedLivePrefixes: readonly string[]
+  /** `404`-only routes spelled without that prefix (`mountedLive`: the prefixed spelling answered live). */
+  readonly unprefixedNotFoundOnly: readonly UnprefixedNotFoundRoute[]
 }
 
 /** Every raw probe-coverage list the Root reads (ledger queries + the prove thrash tally). */

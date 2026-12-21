@@ -632,6 +632,7 @@ export function renderDecisionTurn(f: DecisionFixture): RenderedDecisionTurn {
               repoTree: f.repoTree,
               planeHostDir: plane.hostDir,
               observed: f.observed,
+              authPaths: [],
               floorSummary: f.session.floorSummary,
               maxBytes,
             }).text,

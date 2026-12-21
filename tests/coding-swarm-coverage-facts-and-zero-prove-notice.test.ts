@@ -88,6 +88,8 @@ function harness(o: { active: number; families: readonly string[] }) {
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => 0.25,

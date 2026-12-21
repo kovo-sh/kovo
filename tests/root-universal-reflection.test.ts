@@ -68,6 +68,8 @@ function orchestrator(f: Facts) {
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => f.spendUsd ?? 1.44,

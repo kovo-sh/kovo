@@ -51,6 +51,8 @@ function rootOver(ledger: SwarmRouteLedger | null): RootOrchestrator {
         routeStrataGaps: [],
         unprobedRoutes: [],
         notFoundOnlyRoutes: [],
+        observedLivePrefixes: [],
+        unprefixedNotFoundOnly: [],
       }),
       untouchedDirs: [],
       thrashRoutes: [],

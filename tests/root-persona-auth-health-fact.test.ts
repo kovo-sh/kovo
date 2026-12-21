@@ -72,6 +72,8 @@ function harness(ledger: ReturnType<typeof createSwarmRunLedger>) {
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => 1,

@@ -564,6 +564,8 @@ describe('DJ-WRM S2: Option C raw cross-user 2xx facts', () => {
     const spill: RouteCoverageSpill = {
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       unprovedLive2xxOps: [],
       routeStrataGaps: [],
       untouchedDirs: [],

@@ -83,6 +83,7 @@ describe('folded repo-tree.md', () => {
         repoTree: walkTree,
         planeHostDir: dir,
         observed: [],
+        authPaths: [],
         floorSummary: 'floor ok',
         maxBytes: 64 * 1024,
       })

@@ -206,6 +206,8 @@ function rootHarness(workers: () => readonly RootActiveWorkerFacts[]) {
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => 0.5,

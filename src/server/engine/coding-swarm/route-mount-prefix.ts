@@ -5,6 +5,7 @@
  * (`normalizeRouteShape`: every id placeholder is `{id}`); no config parser, no framework vocabulary.
  */
 import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
+import { assertNever } from './seam-contracts.ts'
 
 /** Distinct mounted shapes a single prefix must explain before it is a mount (one or two is a coincidence). */
 const MIN_DOMINANT_MOUNT_MATCHES = 3
@@ -138,4 +139,120 @@ export function unprobedRoutesOf(
     covered.add(key) // first-seen spelling of a shape only
     return true
   })
+}
+
+/** One piece of base-prefix evidence: a live non-404 same-origin path shape, or an attested persona auth pathname. */
+export type MountPrefixEvidence =
+  | { readonly kind: 'live_shape'; readonly path: string }
+  | { readonly kind: 'auth_path'; readonly path: string }
+
+/** Share of the distinct live shapes a leading literal run must explain before it is the dominant base prefix. */
+const MIN_DOMINANT_LIVE_SHARE = 0.6
+
+/**
+ * The longest leading run of LITERAL segments a dominant share of the distinct live shapes continues past: descend a
+ * literal-segment prefix tree while one child holds `>= 3` shapes and `>= 60%` of all of them (a shape counts under a
+ * prefix only when it continues past it; an `{id}` segment ends the run). `null`: no dominant run (never guessed).
+ */
+function dominantLiveRunOf(shapes: ReadonlySet<string>): string | null {
+  const total = shapes.size
+  let members = [...shapes].map(s => s.split('/').filter(Boolean))
+  const run: string[] = []
+  for (;;) {
+    const depth = run.length
+    const byChild = new Map<string, string[][]>()
+    for (const segs of members) {
+      const seg = segs[depth]
+      if (seg === undefined || seg === '{id}' || segs.length <= depth + 1) continue
+      byChild.set(seg, [...(byChild.get(seg) ?? []), segs])
+    }
+    const next = [...byChild].find(
+      ([, m]) =>
+        m.length >= MIN_DOMINANT_MOUNT_MATCHES && m.length >= total * MIN_DOMINANT_LIVE_SHARE,
+    )
+    if (next === undefined) break
+    run.push(next[0])
+    members = next[1]
+  }
+  return run.length === 0 ? null : `/${run.join('/')}`
+}
+
+/**
+ * Observed live base / mount prefixes of a spec-less mounted app, from wire facts only (pure literal-segment arithmetic,
+ * no framework vocabulary): the dominant leading literal run of the distinct live same-origin shapes
+ * (`dominantLiveRunOf`), then each attested auth pathname's directory with `>= 2` literal segments before its leaf
+ * (`/ctx/api/v1/auth` -> `/ctx/api/v1`). Query and fragment never reach a prefix; a cross-origin path is skipped.
+ */
+export function inferObservedLiveMountPrefixes(evidence: Iterable<MountPrefixEvidence>): string[] {
+  const shapes = new Set<string>()
+  const authDirs = new Set<string>()
+  for (const e of evidence) {
+    if (!e.path.startsWith('/') || e.path.startsWith('//')) continue
+    switch (e.kind) {
+      case 'live_shape':
+        shapes.add(normalizeRouteShape(e.path))
+        break
+      case 'auth_path': {
+        const segs = normalizeRouteShape(new URL(e.path, 'http://localhost').pathname)
+          .split('/')
+          .filter(Boolean)
+        const dir = segs.slice(0, -1)
+        if (dir.length >= 2 && !dir.includes('{id}')) authDirs.add(`/${dir.join('/')}`)
+        break
+      }
+      default:
+        assertNever(e, 'MountPrefixEvidence')
+    }
+  }
+  const live = dominantLiveRunOf(shapes)
+  return [...new Set([...(live === null ? [] : [live]), ...authDirs])]
+}
+
+/** A `404`-only explored route spelled without the dominant live prefix, and whether `prefix + path` answered live. */
+export interface UnprefixedNotFoundRoute {
+  readonly op: string
+  readonly livePrefix: string
+  /** `METHOD <prefix><path>` when the ledger holds a live sighting of that shape; `null`: the prefix is missing. */
+  readonly mountedLive: string | null
+}
+
+/** Live wire statuses that attest a route exists (`2xx`, RFC 9110 `401` / `403`); a `404` never does. */
+const isLiveRouteStatus = (status: number): boolean =>
+  (status >= 200 && status < 300) || status === 401 || status === 403
+
+/**
+ * The route ledger's live base-prefix facts (`route-coverage.json`): the dominant prefix of every same-origin explored
+ * route with a live sighting, and each `404`-only route that omits it (with the live mounted spelling, if any).
+ */
+export function observedLivePrefixCoverageOf(
+  routes: ReadonlyMap<
+    string,
+    { readonly sightings: ReadonlyMap<string, { readonly status: number }> }
+  >,
+  notFoundOnly: readonly { readonly op: string }[],
+): {
+  readonly observedLivePrefixes: string[]
+  readonly unprefixedNotFoundOnly: UnprefixedNotFoundRoute[]
+} {
+  const liveOps = [...routes]
+    .filter(([, e]) => [...e.sightings.values()].some(s => isLiveRouteStatus(s.status)))
+    .map(([op]) => op)
+  const liveShapes = new Set(liveOps.map(routeShapeKeyOf))
+  const evidence = liveOps.map(op => ({
+    kind: 'live_shape' as const,
+    path: op.slice(op.indexOf(' ') + 1),
+  }))
+  const observedLivePrefixes = inferObservedLiveMountPrefixes(evidence)
+  const [livePrefix] = observedLivePrefixes
+  if (livePrefix === undefined) return { observedLivePrefixes, unprefixedNotFoundOnly: [] }
+  const unprefixedNotFoundOnly = notFoundOnly.flatMap(({ op }): UnprefixedNotFoundRoute[] => {
+    const at = op.indexOf(' ')
+    const path = op.slice(at + 1)
+    if (!path.startsWith('/') || path === livePrefix || path.startsWith(`${livePrefix}/`)) return []
+    const mounted = `${op.slice(0, at)} ${livePrefix}${path}`
+    return [
+      { op, livePrefix, mountedLive: liveShapes.has(routeShapeKeyOf(mounted)) ? mounted : null },
+    ]
+  })
+  return { observedLivePrefixes, unprefixedNotFoundOnly }
 }

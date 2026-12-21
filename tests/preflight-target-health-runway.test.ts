@@ -94,6 +94,8 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => state.spend,

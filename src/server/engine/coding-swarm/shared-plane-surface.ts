@@ -46,6 +46,7 @@ import { HOST_MARKER_RE } from '../../verify/coding-prove/support/host-persona-d
 import { assertNever } from './seam-contracts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { readCodeGraphSummary } from './code-graph-plane.ts'
+import { inferObservedLiveMountPrefixes } from './route-mount-prefix.ts'
 import {
   CODE_GRAPH_SUMMARY_FILE,
   isInFlightPlaneEntry,
@@ -177,6 +178,25 @@ const declaredRoutesFact = (r: PlaneDocRows): string =>
     : `declared_routes=${renderRows(r)}`
 
 /**
+ * `Observed live base prefix(es): …` when no static spec declared a route (`declared_routes` absent or `0`): the
+ * dominant leading literal run of the Turn-0 wire templates and each attested auth pathname's directory
+ * (`inferObservedLiveMountPrefixes`); `''` when none, so a run without the fact pays zero prompt bytes.
+ */
+function observedLivePrefixesFact(i: RootOrientationCardInput): string {
+  const declared = planeDocRows(i.planeHostDir, STRUCTURAL_INDEX_DOC, 'route')
+  if (declared.kind === 'rows' && declared.rows > 0) return ''
+  const prefixes = inferObservedLiveMountPrefixes([
+    ...i.observed.flatMap(l =>
+      l.record.source === 'wire'
+        ? [{ kind: 'live_shape' as const, path: l.record.pathTemplate }]
+        : [],
+    ),
+    ...i.authPaths.map(path => ({ kind: 'auth_path' as const, path })),
+  ])
+  return prefixes.length === 0 ? '' : `Observed live base prefix(es): ${prefixes.join(', ')}`
+}
+
+/**
  * The route identity of one observed line: a broker wire template and a projected `/surface/` template naming the same
  * `method pathTemplate #opId` are ONE route (namespace counts never double); a role denial keys on its concrete path.
  */
@@ -244,6 +264,8 @@ export interface RootOrientationCardInput {
   /** Host dir of the run-shared plane (its structural docs are counted, never inlined). */
   readonly planeHostDir: string
   readonly observed: readonly ObservedSurfaceLine[]
+  /** Non-secret pathnames of the personas' attested auth URLs (base-prefix evidence; never a query). */
+  readonly authPaths: readonly string[]
   readonly floorSummary: string
   /** The registered opening ceiling the card renders within (`resolveSwarmSessionBriefMaxBytes`). */
   readonly maxBytes: number
@@ -269,6 +291,7 @@ export interface RootOrientationCard {
 export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrientationCard {
   const title = '[orientation card] host $0 structural facts (full docs on the run-shared plane):'
   const floor = `Host deterministic floor (already ran): ${i.floorSummary}`
+  const livePrefixes = observedLivePrefixesFact(i)
   const prefixes = observedRouteNamespaces(i.observed)
   const prefixTitle = `Observed surface by API namespace (${i.observed.length} line(s)):`
   const counts =
@@ -281,7 +304,7 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   const repoTree = i.repoTree
   const treeLines = repoTree === null ? [] : repoTree.split('\n').filter(l => l.trim() !== '')
   const fixedBytes =
-    Buffer.byteLength([title, floor, counts].filter(Boolean).join('\n'), 'utf8') + 1
+    Buffer.byteLength([title, floor, livePrefixes, counts].filter(Boolean).join('\n'), 'utf8') + 1
   const reserve = (sectionTitle: string, doc: string): number =>
     Buffer.byteLength(`${sectionTitle}\n${doc}`, 'utf8') + CARD_OMISSION_RESERVE_BYTES
   // The plane's code-graph summary once its build finished (white-box; absent while pending or after a failed build).
@@ -317,7 +340,9 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
   })
   const [prefixSection = '', treeSection = '', graphSection = ''] = rendered
   const topology = [counts, treeSection].filter(Boolean).join('\n')
-  const text = [title, floor, prefixSection, topology, graphSection].filter(Boolean).join('\n')
+  const text = [title, floor, livePrefixes, prefixSection, topology, graphSection]
+    .filter(Boolean)
+    .join('\n')
   return {
     text,
     bytes: Buffer.byteLength(text, 'utf8'),

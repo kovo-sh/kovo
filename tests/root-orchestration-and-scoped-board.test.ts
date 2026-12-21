@@ -68,6 +68,8 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
       untouchedDirs: [],
       unprobedRoutes: [],
       notFoundOnlyRoutes: [],
+      observedLivePrefixes: [],
+      unprefixedNotFoundOnly: [],
       thrashRoutes: [],
     }),
     spendUsd: () => 0.25,
