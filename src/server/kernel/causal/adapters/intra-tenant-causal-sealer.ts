@@ -45,6 +45,8 @@ import {
   armMayTouchPlantedRow,
   bodyText,
   isCleanClientRejection,
+  sealBodyKeyAddressControl,
+  type CitedBodyKeyAddressControl,
   type PlantedRow,
 } from './authz-causal-bridge-helpers.ts'
 import {
@@ -141,7 +143,14 @@ type SmallDomainArm = 'create' | 'ownerBefore' | 'ownerAfter' | 'anonControl' | 
  */
 export type CitedSmallDomainTransition = Omit<
   SmallDomainTransitionEffect,
-  SmallDomainArm | 'outsider' | 'stability' | 'write' | 'entityOrigin' | 'target' | 'probeField'
+  | SmallDomainArm
+  | 'outsider'
+  | 'stability'
+  | 'write'
+  | 'entityOrigin'
+  | 'target'
+  | 'probeField'
+  | 'bodyKeyControl'
 > & { readonly [K in SmallDomainArm]: ArmId } & CitedOutsiderCapability & {
     /** The cited outsider's host persona tenancy (the sealer binds it to `outsiderControl` as the effect's `outsider`). */
     readonly outsiderTenancy: PersonaTenancy
@@ -159,6 +168,11 @@ export type CitedSmallDomainTransition = Omit<
         >
       | CalibratedSubmitterField<ArmId>
       | CalibratedCommandField<ArmId>
+    /**
+     * DJ-BHW F1b: a body-keyed probe's differential key control, cited by exchange id only (absent: the CE-01 path slot
+     * only). The sealer mints it (`sealBodyKeyAddressControl`); an unsealable one fails closed, never dropped.
+     */
+    readonly bodyKeyControl?: CitedBodyKeyAddressControl
   }
 /**
  * CC-R3 K3: the outsider's kind, tagged by key (as `crossTenant` tags the request): no `outsiderPeerOwn` seals the
@@ -546,7 +560,22 @@ export function smallDomainTransition(
     anonControl: cite.arm(e.anonControl),
   }
   // The cited grammar's outsider is a same-request third-tenant denial; the stage discharges this control verbatim.
-  const { outsiderControl, outsiderTenancy, outsiderPeerOwn, ...citedEffect } = e
+  const {
+    outsiderControl,
+    outsiderTenancy,
+    outsiderPeerOwn,
+    bodyKeyControl: citedKey,
+    ...citedEffect
+  } = e
+  // DJ-BHW F1b: a cited body-key control is minted on the ONE sealed run, or the request fails closed (never dropped).
+  const bodyKeyControl = citedKey === undefined ? undefined : sealBodyKeyAddressControl(p, citedKey)
+  if (bodyKeyControl === null)
+    return adapterMiss(
+      'causal_spec_malformed',
+      req.family,
+      'body_address_control_unsealed',
+      'cite_projected_arms',
+    )
   const ctrl = cite.arm(outsiderControl)
   const outsider: ThirdTenantControl =
     outsiderPeerOwn === undefined
@@ -564,7 +593,8 @@ export function smallDomainTransition(
     f.kind === 'calibrated_submitter' || f.kind === 'calibrated_command'
       ? mapCalibratedArms(f, cite.arm)
       : f
-  // The write group the windows and control freshness read: the request's floor plus every unnamed poisoning exchange.
+  // The write group the windows and control freshness read: the request's floor plus every unnamed poisoning exchange
+  // (DJ-BHW F1b: a body-key control's own write is never named, so every window still reads it).
   const sealedEffect = (named: ReadonlySet<string>): SmallDomainTransitionEffect => {
     const poison = ledger.filter(a => !named.has(a.fact.exchangeId) && poisons(p, a))
     const otherWrites = [
@@ -579,6 +609,7 @@ export function smallDomainTransition(
       write: probe,
       otherWrites,
       entityOrigin,
+      ...(bodyKeyControl === undefined ? {} : { bodyKeyControl }),
     }
     return { ...citedEffect, ...arms, ...sealed }
   }

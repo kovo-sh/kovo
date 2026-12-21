@@ -338,7 +338,7 @@ describe('K6 host_planted small-domain custody (kernel.evaluateCausalProof)', ()
       assert.ok(a)
       return a
     }
-    const { outsiderControl: _cited, outsiderTenancy, ...e } = req.effect
+    const { outsiderControl: _cited, outsiderTenancy, bodyKeyControl: _key, ...e } = req.effect
     const { probeField } = e
     assert.notEqual(probeField.kind, 'calibrated_submitter')
     if (probeField.kind === 'calibrated_submitter' || probeField.kind === 'calibrated_command')
