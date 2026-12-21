@@ -4,7 +4,8 @@
 // to ONE script the human runs. `ensureRunning` restarts Kovo's engine on demand (e.g. after a reboot without linger).
 // Every process / file / network effect goes through the injected `ctx`, so tests can fake them.
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { extractTarGz } from '../extract-tgz.mjs'
 import { dockerdDns } from './linux-dns.mjs'
 import { cgroupDriverArgs, kvmGroupRoute, stopDockerd, waitForUserManager } from './linux-session.mjs'
 
@@ -554,6 +555,13 @@ async function download(ctx, url, sha256) {
   return bytes
 }
 
+/** Unpack a downloaded tarball (system tar, else the built-in reader on a Linux without tar); throws on failure. */
+async function unpack(ctx, file, dest, opts) {
+  const host = { env: ctx.env, exec: (cmd, args, o) => ctx.exec(cmd, args, { ...o, env: ctx.env }) }
+  const res = await extractTarGz(host, file, dest, { ...opts, timeoutMs: 120_000 })
+  if (res.kind === 'failed') throw new Error(`unpacking ${basename(file)} failed: ${res.reason}`)
+}
+
 /**
  * Kovo's pinned Docker clients (docker CLI, compose, buildx) driving `dockerHost` (the Kovo VM's forwarded socket).
  * @param {string} home @param {'kovo-vm'} engine @param {string} dockerHost @returns {ClientReady}
@@ -587,9 +595,7 @@ export async function installClients(ctx, pinTable = PINS) {
   const name = `docker-${DOCKER_VERSION}.tgz`
   const file = join(p.downloads, name)
   await ctx.fs.writeFile(file, await download(ctx, `${DOCKER_STATIC}/${arch}/${name}`, pins.docker))
-  const tarArgs = ['-xzf', file, '-C', p.bin, '--strip-components=1', 'docker/docker']
-  const tar = await ctx.exec('tar', tarArgs, { env: ctx.env, timeoutMs: 120_000 })
-  if (tar.code !== 0) throw new Error(`tar failed for ${name}: ${tar.stderr.trim()}`)
+  await unpack(ctx, file, p.bin, { stripComponents: 1, only: ['docker/docker'] })
   await installBinaries(ctx, pins, { engine: false })
   await installBuildx(ctx, pins)
   ctx.log(`linux runtime: installed the docker ${DOCKER_VERSION} client, compose and buildx`)
@@ -611,8 +617,7 @@ async function installBinaries(ctx, pins, { engine }) {
       const bytes = await download(ctx, `${DOCKER_STATIC}/${arch}/${name}`, sha)
       const file = join(p.downloads, name)
       await ctx.fs.writeFile(file, bytes)
-      const tar = await ctx.exec('tar', ['-xzf', file, '-C', p.bin, '--strip-components=1'], { env: ctx.env, timeoutMs: 120_000 })
-      if (tar.code !== 0) throw new Error(`tar failed for ${name}: ${tar.stderr.trim()}`)
+      await unpack(ctx, file, p.bin, { stripComponents: 1 })
       ctx.log(`linux runtime: installed ${name}`)
     }
   }

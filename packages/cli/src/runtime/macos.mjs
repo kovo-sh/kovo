@@ -5,6 +5,7 @@
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
+import { extractTarGz } from '../extract-tgz.mjs'
 
 /** Colima profile Kovo owns; never the user's `default` profile. */
 export const COLIMA_PROFILE = 'kovo'
@@ -346,11 +347,10 @@ async function installAsset(ctx, paths, asset) {
   }
   const archive = join(paths.downloads, `${asset.id}.tgz`)
   await ctx.fs.writeFile(archive, bytes)
-  const tarArgs = ['-xzf', archive, '-C', dest]
-  if (asset.layout.stripComponents > 0) tarArgs.push(`--strip-components=${asset.layout.stripComponents}`)
-  const tar = await run(ctx, 'tar', tarArgs, { timeoutMs: 5 * 60_000 })
+  const host = { env: ctx.env, exec: (cmd, args, opts) => run(ctx, cmd, args, opts) }
+  const res = await extractTarGz(host, archive, dest, { stripComponents: asset.layout.stripComponents, timeoutMs: 5 * 60_000 })
   await ctx.fs.rm(archive, { force: true })
-  return tar.code === 0 ? null : `extracting ${asset.id} into ${dest} failed: ${firstLine(tar.stderr) || `tar exit ${tar.code}`}`
+  return res.kind === 'extracted' ? null : `extracting ${asset.id} into ${dest} failed: ${firstLine(res.reason)}`
 }
 
 const RETRY_SETUP = { title: 'Retry the macOS sandbox setup (resumes where it stopped)', command: RESUME_COMMAND }

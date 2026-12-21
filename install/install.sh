@@ -96,7 +96,100 @@ CLI_DIR="$KOVO_DIR/cli"
 # ---------------------------------------------------------------------------------------------------------------
 need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required but not installed."; }
 need uname
-need tar
+OS_RELEASE_FILE='/etc/os-release'
+
+# >>> extract_tgz (tests/install-sh-extract.test.mjs runs this block on its own)
+# Unpack every .tar.gz with `tar` when present; a minimal Linux without tar (e.g. Fedora minimal) falls back to
+# python3's tarfile. The fallback refuses absolute paths, `..`, links leaving the target, entries under a symlink
+# and devices/FIFOs BEFORE extracting anything, then extracts with the `data` filter when this Python has it
+# (3.12+, and 3.8.17/3.9.17/3.10.12/3.11.4 backports).
+tar_install_hint() { # the package command for this distro (informational; read from /etc/os-release, never sourced)
+  _distro="$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' "$OS_RELEASE_FILE" 2>/dev/null | tr -d '"' | tr '\n' ' ')"
+  for _id in $_distro; do
+    case "$_id" in
+      fedora | rhel | centos | rocky | almalinux | amzn | ol) printf 'sudo dnf install -y tar'; return ;;
+      debian | ubuntu | linuxmint | pop) printf 'sudo apt-get install -y tar'; return ;;
+      opensuse* | suse | sles | sled) printf 'sudo zypper install -y tar'; return ;;
+      alpine) printf 'sudo apk add tar'; return ;;
+      arch | manjaro | endeavouros) printf 'sudo pacman -S --needed tar'; return ;;
+    esac
+  done
+  printf "install the 'tar' package with your system's package manager"
+}
+
+extract_tgz() { # <archive> <dir> [strip components]
+  _strip="${3:-0}"
+  if command -v tar >/dev/null 2>&1; then
+    if [ "$_strip" -gt 0 ]; then
+      tar -xzf "$1" -C "$2" --strip-components="$_strip"
+    else
+      tar -xzf "$1" -C "$2"
+    fi
+    return
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    say "'tar' is not installed; unpacking $(basename "$1") with python3"
+    python3 -I - "$1" "$2" "$_strip" <<'PY_EXTRACT'
+import os, sys, tarfile
+
+archive, dest, strip = sys.argv[1], sys.argv[2], int(sys.argv[3])
+root = os.path.realpath(dest)
+
+
+def refuse(name, why):
+    sys.stderr.write("kovo-install: error: refusing %s: member %r %s.\n" % (os.path.basename(archive), name, why))
+    sys.exit(1)
+
+
+def parts_of(path):
+    return [p for p in path.split("/") if p not in ("", ".")]
+
+
+def inside(path):
+    return path == root or path.startswith(root + os.sep)
+
+
+with tarfile.open(archive, "r:gz") as tf:
+    members = []
+    symlinks = set()
+    for m in tf.getmembers():
+        parts = parts_of(m.name)
+        if m.name.startswith("/"):
+            refuse(m.name, "has an absolute path")
+        if ".." in parts:
+            refuse(m.name, "contains '..'")
+        if not (m.isfile() or m.isdir() or m.issym() or m.islnk()):
+            refuse(m.name, "is a device, FIFO or other special file")
+        if len(parts) <= strip:
+            continue
+        m.name = "/".join(parts[strip:])
+        if m.islnk():
+            link = parts_of(m.linkname)
+            if m.linkname.startswith("/") or ".." in link or len(link) <= strip:
+                refuse(m.name, "is a hard link outside the target")
+            m.linkname = "/".join(link[strip:])
+        if m.issym():
+            target = os.path.normpath(os.path.join(root, os.path.dirname(m.name), m.linkname))
+            if m.linkname.startswith("/") or not inside(target):
+                refuse(m.name, "is a symlink pointing outside the target")
+            symlinks.add(m.name)
+        members.append(m)
+    for m in members:
+        for path in [m.name, m.linkname] if m.islnk() else [m.name]:
+            p = path.split("/")
+            if any("/".join(p[:i]) in symlinks for i in range(1, len(p))):
+                refuse(m.name, "sits under a symlink")
+    if hasattr(tarfile, "data_filter"):
+        tf.extractall(dest, members=members, filter="data")
+    else:
+        tf.extractall(dest, members=members)
+PY_EXTRACT
+    return
+  fi
+  die "cannot unpack $(basename "$1"): neither 'tar' nor 'python3' is installed, and Kovo needs one of them to unpack \
+its downloads. Install tar ($(tar_install_hint)), then rerun the installer."
+}
+# <<< extract_tgz
 need mkdir
 need rm
 need mv
@@ -215,7 +308,7 @@ ACTUAL_SHA256="$(sha256_of "$STAGE/$NODE_TARBALL")"
 say "verified SHA-256 ${NODE_SHA256}"
 
 mkdir -p "$STAGE/node-extract"
-tar -xzf "$STAGE/$NODE_TARBALL" -C "$STAGE/node-extract" || die "could not extract ${NODE_TARBALL}."
+extract_tgz "$STAGE/$NODE_TARBALL" "$STAGE/node-extract" || die "could not extract ${NODE_TARBALL}."
 [ -x "$STAGE/node-extract/$NODE_DIST/bin/node" ] || die "${NODE_TARBALL} has no ${NODE_DIST}/bin/node."
 STAGED_NODE_VERSION="$("$STAGE/node-extract/$NODE_DIST/bin/node" --version 2>/dev/null || true)"
 [ "$STAGED_NODE_VERSION" = "v${NODE_VERSION}" ] \
@@ -430,7 +523,7 @@ PICK_JS
   fetch "${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}" "$STAGE/kovo-src.tar.gz" \
     || die "could not download ${CLI_BASE_URL}/${GITHUB_REPO}/tar.gz/${COMMIT}"
   mkdir -p "$STAGE/src-extract"
-  tar -xzf "$STAGE/kovo-src.tar.gz" -C "$STAGE/src-extract" || die 'could not extract the Kovo source tarball.'
+  extract_tgz "$STAGE/kovo-src.tar.gz" "$STAGE/src-extract" || die 'could not extract the Kovo source tarball.'
   SRC_ROOT=''
   for entry in "$STAGE"/src-extract/*; do
     [ -d "$entry" ] || continue
