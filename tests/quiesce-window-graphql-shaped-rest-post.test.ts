@@ -18,7 +18,14 @@ const ORIGIN = 'http://127.0.0.1:4100'
 const JSON_CT = { 'content-type': 'application/json' }
 
 const member = (exchangeId: string, method: string, path: string) =>
-  ({ exchangeId, seq: 0, origin: ORIGIN, method, path, pathAndQuery: path }) as never as RecordedProveExchange
+  ({
+    exchangeId,
+    seq: 0,
+    origin: ORIGIN,
+    method,
+    path,
+    pathAndQuery: path,
+  }) as never as RecordedProveExchange
 
 interface Sibling {
   readonly pathAndQuery: string
