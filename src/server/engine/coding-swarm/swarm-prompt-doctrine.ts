@@ -237,8 +237,8 @@ const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
 
 /** White-box twin doctrine (run facts of a source-mounted run only): one scoped call site implies unscoped twins. */
 const UNSCOPED_TWIN_LINE =
-  "Once you identify the app's scoping primitive (a scoped-vs-unscoped finder, a policy / voter class), rg /repos " +
-  'for its unscoped twins and probe every handler calling the unscoped one.'
+  "Once you identify the app's scoping primitive (a scoped-vs-unscoped finder, a policy / voter class), query " +
+  'kovo-graph (subclasses / decorated --without / callers / symbols) or rg /repos for its unscoped twins and probe every handler calling the unscoped one.'
 
 /**
  * The opening user turn's closing line per session kind: a one-sentence turn-0 kicker after the per-worker lease and

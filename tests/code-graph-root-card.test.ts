@@ -143,7 +143,7 @@ describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace pa
       const c = card(planeDir, repoTree, resolveSwarmSessionBriefMaxBytes(128_000))
       assert.match(c.text, /^Code graph \(code-graph\.md; query: kovo-graph\):$/m)
       assert.match(c.text, /^# code graph · \d+ files/m)
-      assert.match(codeGraphOpeningLine(ws.shared), /^Code graph: kovo-graph overview/)
+      assert.match(codeGraphOpeningLine(ws.shared, 'root'), /^Code graph: kovo-graph overview/)
       for (const b of BANNED) assert.ok(!c.text.includes(b), b)
       // A second workspace reuses the same seeded plane (no second build).
       const ws2 = await sandbox.openWorkspace('w2', ac.signal)
