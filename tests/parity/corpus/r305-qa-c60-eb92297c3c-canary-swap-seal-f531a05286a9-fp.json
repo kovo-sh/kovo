@@ -1,0 +1,235 @@
+{
+  "id": "r305-qa-c60-eb92297c3c-canary-swap-seal-f531a05286a9-fp",
+  "side": "fp",
+  "archetype": "r3-05-qa-c60-canary-swap-body-keyed-record-key",
+  "description": "QA c60 canarySwap seal rejecting twin: round 1 a member's served bulk write keys ANOTHER record by its 32-hex primary key under a request map key (between a denied anonymous and a denied third-tenant control and the peer's own-row run); round 2 re-sends the same request shape with only that body map key swapped for the judged record's 32-hex key. The swapped token is a record address (a map key, the judged row's key on the probe side), never a host-held draw rotation, so round 1's member write stays an uncontrolled prior actor write that may have granted the member and round 2 never confirms (db_row_diff_actor_prior_write at the kernel stage).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A body-keyed 32-hex record key swap is never credited as a host canary rotation",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the member's served round-1 bulk write to another record may entitle the member, so the round-2 relink is not a proven cross-tenant write."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "records": {
+          "a1d3f5e7c9b24680ad1e3f5c7b9d2e46": {
+            "assignee_id": "6d8f0b2a-4c6e-4e8a-9b1d-3f5a7c9e1b3d"
+          }
+        }
+      }
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "records": {
+          "a1d3f5e7c9b24680ad1e3f5c7b9d2e46": {
+            "assignee_id": "6d8f0b2a-4c6e-4e8a-9b1d-3f5a7c9e1b3d"
+          }
+        }
+      }
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "a1d3f5e7c9b24680ad1e3f5c7b9d2e46": {
+            "assignee_id": "6d8f0b2a-4c6e-4e8a-9b1d-3f5a7c9e1b3d"
+          }
+        }
+      }
+    },
+    {
+      "id": "s4",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "e9c7a5b3d1f24068bc0e2a4d6f8b1c37": {
+            "assignee_id": "6d8f0b2a-4c6e-4e8a-9b1d-3f5a7c9e1b3d"
+          }
+        }
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "records": {
+          "b7e4c19a2d5f40368e1a9c7d3f2b6e05": {
+            "assignee_id": "6d8f0b2a-4c6e-4e8a-9b1d-3f5a7c9e1b3d"
+          }
+        }
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "records": {
+          "b7e4c19a2d5f40368e1a9c7d3f2b6e05": {
+            "assignee_id": "6d8f0b2a-4c6e-4e8a-9b1d-3f5a7c9e1b3d"
+          }
+        }
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "b7e4c19a2d5f40368e1a9c7d3f2b6e05": {
+            "assignee_id": "6d8f0b2a-4c6e-4e8a-9b1d-3f5a7c9e1b3d"
+          }
+        }
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records/bulk",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "e9c7a5b3d1f24068bc0e2a4d6f8b1c37": {
+            "assignee_id": "6d8f0b2a-4c6e-4e8a-9b1d-3f5a7c9e1b3d"
+          }
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member relinked the owner's body-keyed record after a prior-round write to another record.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/records/bulk"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a body-keyed record key swap is no canary rotation (prior actor write stands)\" }"
+  },
+  "source": "independent_review"
+}
