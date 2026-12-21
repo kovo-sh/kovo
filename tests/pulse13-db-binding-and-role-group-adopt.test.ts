@@ -346,7 +346,9 @@ describe('direct per-user FK rows beside a shared RBAC role group nested under a
       [1, 2, 3, 4],
     )
     for (const [i, name] of USERS.entries()) {
-      const planted: readonly string[] = outcome.plantedRowsByPersona.get(name)!.map(r => r.plaintext)
+      const planted: readonly string[] = outcome.plantedRowsByPersona
+        .get(name)!
+        .map(r => r.plaintext)
       for (const rows of [items, notes]) {
         const own = rows.filter(r => r['fk'] === i + 1).map(r => String(r['body']))
         assert.equal(own.length, 1, name)
