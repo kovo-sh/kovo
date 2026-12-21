@@ -541,10 +541,12 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
 /** The engine's terminal facts for the host summary (a frontier read failure propagates to the summary's guard). */
 function terminalFacts(
   provesRun: { readonly authz: number; readonly nonAuthz: number },
-  facts: CoverageFacts,
+  coverage: CoverageFacts | null,
+  refused: RefusedWriteFrontier,
   authNotes: PersonaAuthNotesBinding,
   settlement: { readonly wireIndexFrames: number },
 ): HostRunTerminalFacts {
+  const facts = withRefusedWriteFrontier(coverage ?? UNTRACKED_COVERAGE_FACTS, refused)
   return {
     provesAuthz: provesRun.authz,
     provesNonAuthz: provesRun.nonAuthz,
@@ -706,9 +708,8 @@ async function runCodingSwarmCoordinator(
     else if (!gate.open()) counter('agentic.skipped_stopped')
     else {
       const shared = { srt, cfg, llm, board, ledger, gate, failures, floorSummary, counter, now }
-      const live = { liveness: liveness.monitor, factMirror, receiptCapsules, seed }
-      const coverage = { coverageFacts, refusedWrites }
-      agentic = await runAgentic({ ...shared, ...live, provesRun, ...coverage, settlement })
+      const live = { liveness: liveness.monitor, factMirror, receiptCapsules, seed, refusedWrites }
+      agentic = await runAgentic({ ...shared, ...live, provesRun, coverageFacts, settlement })
     }
     await seed
     failures.push(...reconcileBoardLedger(board, ledger))
@@ -737,8 +738,7 @@ async function runCodingSwarmCoordinator(
     gate.dispose() // teardown, never a trip (no `stop_gate.run_end`)
     // The host summary runs BEFORE the transcript flush, so a flush error never skips it (or the cleanup below).
     try {
-      const coverage = withRefusedWriteFrontier(coverageFacts ?? UNTRACKED_COVERAGE_FACTS, refusedWrites)
-      const terminal = terminalFacts(provesRun, coverage, authNotes, settlement)
+      const terminal = terminalFacts(provesRun, coverageFacts, refusedWrites, authNotes, settlement)
       facts.emitHostSummary(hostRt.telemetry, {
         distinct2xxOps: ledger.ok2xxOps.size,
         stopReason,

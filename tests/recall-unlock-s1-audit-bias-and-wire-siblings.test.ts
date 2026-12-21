@@ -177,8 +177,11 @@ describe('(d) shared-recon destructive refusal -> open board obligation', () => 
     workerId: 'w2',
     signal: new AbortController().signal,
     lane: { kind: 'shared_fallback', reason: 'no_tenant_pair' },
-    refusedWrites: refusedWriteLeadSink(board, new RefusedWriteFrontier(), 'w2', n =>
-      void counters.push(n),
+    refusedWrites: refusedWriteLeadSink(
+      board,
+      new RefusedWriteFrontier(),
+      'w2',
+      n => void counters.push(n),
     ),
   })
   const origin = 'http://127.0.0.1:4013'

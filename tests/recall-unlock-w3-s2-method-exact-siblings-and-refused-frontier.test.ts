@@ -53,7 +53,10 @@ describe('(a) method-exact observed read-only id routes', () => {
   test('a proved write on the shape retires it; a DELETE alone does not', () => {
     const get = entry('GET', '/api/items/:id', 200)
     assert.deepEqual(observedReadOnlyIdRoutesOf([get], ['DELETE /api/items/:id']), [])
-    assert.equal(observedReadOnlyIdRoutesOf([get, entry('DELETE', '/api/items/:id', 204)], []).length, 1)
+    assert.equal(
+      observedReadOnlyIdRoutesOf([get, entry('DELETE', '/api/items/:id', 204)], []).length,
+      1,
+    )
   })
 })
 
