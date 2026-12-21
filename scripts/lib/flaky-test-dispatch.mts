@@ -30,14 +30,7 @@
  * `KOVO_FLAKY_AUTODISPATCH=0` disables the spawn only (tests / offline; default ON, mirrors the P0 switch).
  */
 import { type ChildProcess, spawn } from 'node:child_process'
-import {
-  appendFileSync,
-  closeSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-} from 'node:fs'
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { writeGeneratedBrief } from './log-redact.mts'
 import { dirname, join } from 'node:path'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'

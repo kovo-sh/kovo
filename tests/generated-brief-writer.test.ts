@@ -30,7 +30,10 @@ test('a repair brief quoting a home-path frame and a token is written lint-clean
   const dir = mkdtempSync(join(tmpdir(), 'kovo-generated-brief-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const phaseTails = formatGatePhaseTails(GATE_LOG)
-  assert.ok(phaseTails.includes(HOME_FRAME) && phaseTails.includes(TOKEN), 'fixture quotes raw log text')
+  assert.ok(
+    phaseTails.includes(HOME_FRAME) && phaseTails.includes(TOKEN),
+    'fixture quotes raw log text',
+  )
   const prompt = buildRepairPrompt({
     stream: 'app-a-widget',
     branch: 'agents/app-a-widget',
@@ -54,13 +57,17 @@ test('a repair brief quoting a home-path frame and a token is written lint-clean
   assert.deepEqual(readdirSync(dir), ['repair-1.prompt.md'], 'no temp file is left behind')
 
   const lint = spawnSync(process.execPath, [LINT, file, '--json'], { encoding: 'utf8' })
-  const ids = (JSON.parse(lint.stdout) as { findings: Array<{ id: string }> }).findings.map(f => f.id)
+  const ids = (JSON.parse(lint.stdout) as { findings: Array<{ id: string }> }).findings.map(
+    f => f.id,
+  )
   assert.ok(!ids.includes('hardcoded-home-repo-path'), `lint findings: ${ids.join(',')}`)
 
   // Negative control: the unredacted brief is exactly what the lint refuses.
   const raw = join(dir, 'raw.md')
   writeFileSync(raw, prompt)
   const rawLint = spawnSync(process.execPath, [LINT, raw, '--json'], { encoding: 'utf8' })
-  const rawIds = (JSON.parse(rawLint.stdout) as { findings: Array<{ id: string }> }).findings.map(f => f.id)
+  const rawIds = (JSON.parse(rawLint.stdout) as { findings: Array<{ id: string }> }).findings.map(
+    f => f.id,
+  )
   assert.ok(rawIds.includes('hardcoded-home-repo-path'))
 })

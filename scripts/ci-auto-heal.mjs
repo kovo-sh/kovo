@@ -879,7 +879,10 @@ export function runCiAutoHeal(opts, deps = {}) {
       const attempt = state.consecutive + 1
       const promptFile = join(paths.promptDir, `ci-heal-${runId}-attempt${attempt}.prompt.md`)
       mkdirSync(paths.promptDir, { recursive: true })
-      writeGeneratedBrief(promptFile, buildHealPrompt({ dossier, attempt, maxAttempts: opts.maxAttempts, branch: opts.branch, stream, ciOnly }))
+      writeGeneratedBrief(
+        promptFile,
+        buildHealPrompt({ dossier, attempt, maxAttempts: opts.maxAttempts, branch: opts.branch, stream, ciOnly }),
+      )
       if (dry) {
         const healBranch = `agents/${stream}`
         const branchExists = exec('git', ['-C', root, 'rev-parse', '--verify', '--quiet', `refs/heads/${healBranch}`]).code === 0
@@ -934,7 +937,10 @@ export function runCiAutoHeal(opts, deps = {}) {
       const promptFile = join(paths.promptDir, `${ownedStream}.prompt.md`)
       mkdirSync(paths.promptDir, { recursive: true })
       const owned = { maxAttempts: opts.maxAttempts, attempts: rs.attempts }
-      writeGeneratedBrief(promptFile, buildHealPrompt({ dossier, attempt: 'owned', branch: opts.branch, stream: ownedStream, ciOnly, owned }))
+      writeGeneratedBrief(
+        promptFile,
+        buildHealPrompt({ dossier, attempt: 'owned', branch: opts.branch, stream: ownedStream, ciOnly, owned }),
+      )
       if (dry) {
         const plan = { dispatch: ['node', ...healDispatchArgv(ownedStream, promptFile, { priority: 'critical' })] }
         return { code: EXIT.OK, result: { status: 'OWNED_FIX', ...base, dryRun: true, promptFile, plan } }

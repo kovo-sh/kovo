@@ -24,14 +24,19 @@ const calleeName = (e: ts.Expression): string | null =>
 const isBriefTarget = (node: ts.Node): boolean => {
   if (ts.isIdentifier(node)) return BRIEF_NAME_RE.test(node.text)
   if (ts.isPropertyAccessExpression(node)) return BRIEF_NAME_RE.test(node.name.text)
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateTail(node))
+  if (
+    ts.isStringLiteral(node) ||
+    ts.isNoSubstitutionTemplateLiteral(node) ||
+    ts.isTemplateTail(node)
+  )
     return node.text.endsWith(PROMPT_PATH_SUFFIX)
   return !ts.isFunctionLike(node) && ts.forEachChild(node, isBriefTarget) === true
 }
 
 export const invariant: RepoInvariant = {
   id: 'generated-brief-writer',
-  description: 'scripts/** write generated prompt / brief files only through writeGeneratedBrief (log-redact.mts)',
+  description:
+    'scripts/** write generated prompt / brief files only through writeGeneratedBrief (log-redact.mts)',
   check(ctx) {
     const out: string[] = []
     for (const file of ctx.files(ROOT)) {

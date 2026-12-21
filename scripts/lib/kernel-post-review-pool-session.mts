@@ -65,6 +65,7 @@ const LOOP = pathToFileURL(join(dirname(LIB_DIR), 'kernel-review-loop.mjs')).hre
 const SHIPPED = [
   'kernel-post-review-node-session.mts',
   'kernel-review-dispatch-process.mts',
+  'log-redact.mts',
   'merge-infra-verdict.mts',
 ]
 const ENDED: readonly RunEnded[] = ['close', 'exit', 'timeout', 'done_file', 'spawn_error']
