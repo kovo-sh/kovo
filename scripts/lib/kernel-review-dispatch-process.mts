@@ -208,7 +208,11 @@ export function runProcess(
 
 const PROC = '/proc'
 const sleep = (ms: number): Promise<void> => new Promise(r => setTimeout(r, ms))
-const alive = (pid: number): boolean => {
+/**
+ * A child this process just enumerated or spawned on the current boot (worktree orphans): a bare `kill(0)` probe is
+ * sound here, unlike record-owner PIDs read from disk (those use boot-safe `ownerAlive`, scripts/lib/boot-safe-lock.mts).
+ */
+const spawnedChildAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
     return true
@@ -261,7 +265,7 @@ export async function reapWorktreeOrphans(worktree: string): Promise<ReapResult>
   }
   for (const pid of targets) send(pid, 'SIGTERM')
   const deadline = Date.now() + PROCESS_KILL_GRACE_MS
-  while (targets.some(alive) && Date.now() < deadline) await sleep(50)
-  for (const pid of targets.filter(alive)) send(pid, 'SIGKILL')
+  while (targets.some(spawnedChildAlive) && Date.now() < deadline) await sleep(50)
+  for (const pid of targets.filter(spawnedChildAlive)) send(pid, 'SIGKILL')
   return { kind: 'reaped', pids: targets, failed }
 }

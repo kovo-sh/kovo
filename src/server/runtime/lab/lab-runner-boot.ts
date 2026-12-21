@@ -14,7 +14,15 @@ import { collectRecipeRefs } from '../../../domain/seed-recipe.ts'
 import { COMPOSE_PARSER_LIMITS, synthesizeComposeEnv } from '../../compose-parse.ts'
 import type { ParsedComposeDocument } from '../../compose-parse.ts'
 import { waitForHealthCheck } from '../../lab-proxy.ts'
-import type { DockerRunner, LabConfig } from '../../lab-proxy.ts'
+import type { DockerRunner, LabConfig, LabServiceSpec } from '../../lab-proxy.ts'
+import {
+  LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES,
+  MAX_LAB_CONTAINER_MEMORY_BYTES,
+  MAX_LAB_CONTAINER_NANO_CPUS,
+  MAX_LAB_CONTAINER_PIDS,
+} from '../../run-safety-budgets.ts'
+import { parseDockerMemoryLimitMb } from './lab-proxy-compose.ts'
+import { LAB_DB_VOLUMES_ENV } from './lab-proxy-spec.ts'
 import { parseComposeInWorker } from '../sandbox/untrusted-compute-pool.ts'
 import { writeLabProxyTarget } from './lab-proxy-relay.ts'
 import { withLabContainerExitDiagnostics } from './lab-runner-base.ts'
@@ -160,4 +168,91 @@ export async function proveLabRuntime(
     },
   )
   return endpoint
+}
+
+/** Default (sidecar) and bounded resource limits for local-lab target containers; the primary default is larger. */
+export const DEFAULT_LAB_MEMORY_LIMIT = '512m'
+export const MAX_LAB_MEMORY_LIMIT_MB = LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES / 1024 ** 2
+export const DEFAULT_LAB_CPUS = '1.0'
+export const MAX_LAB_CPUS = MAX_LAB_CONTAINER_NANO_CPUS / 1_000_000_000
+// kovo-cap: physical:LAB_CONTAINER_PIDS (unset-default and operator-unset clamp of the cgroup pids ceiling)
+export const DEFAULT_LAB_PIDS_LIMIT = 128
+// kovo-cap: physical:LAB_CONTAINER_PIDS (operator-unset clamp of the cgroup pids ceiling)
+export const MAX_LAB_PIDS_LIMIT = 512
+/** Per-image build deadline when `labConfig.buildTimeoutMs` is unset (each Dockerfile build is bounded separately). */
+export const DEFAULT_LAB_BUILD_TIMEOUT_MS = 120_000
+export const DEFAULT_LAB_HEALTH_TIMEOUT_MS = 30_000
+/** Whole-boot slack beyond builds + health: image pulls, proxy socket wait, container starts. */
+const LAB_BOOT_OVERHEAD_MS = 120_000
+
+/**
+ * Whole-boot deadline for `startLabTarget`, derived from the operator's lab budgets so the outer boot signal never
+ * aborts a build the per-build `buildTimeoutMs` still allows (every declared service may build its own image).
+ */
+export function labBootTimeoutMs(
+  labConfig: Pick<LabConfig, 'buildTimeoutMs' | 'healthTimeoutMs' | 'services'>,
+): number {
+  const builds = Math.max(1, labConfig.services?.length ?? 0)
+  return (
+    builds * (labConfig.buildTimeoutMs ?? DEFAULT_LAB_BUILD_TIMEOUT_MS) +
+    (labConfig.healthTimeoutMs ?? DEFAULT_LAB_HEALTH_TIMEOUT_MS) +
+    LAB_BOOT_OVERHEAD_MS
+  )
+}
+
+/** Resolve bounded memory, CPU, and PIDs limits for a local-lab service container. */
+export function resolveLabServiceResourceLimits(
+  service: Pick<LabServiceSpec, 'memoryLimit' | 'cpus' | 'pidsLimit'>,
+  labConfig: Pick<LabConfig, 'memoryLimit' | 'cpus' | 'pidsLimit'>,
+  env: NodeJS.ProcessEnv,
+): { memoryLimit: string; cpus: string; pidsLimit: number } {
+  const maxMemMbRaw = parseDockerMemoryLimitMb(env.KOVO_LAB_MAX_MEMORY_LIMIT)
+  const maxMemMb = maxMemMbRaw
+    ? Math.max(128, Math.min(MAX_LAB_CONTAINER_MEMORY_BYTES / 1024 ** 2, maxMemMbRaw))
+    : MAX_LAB_MEMORY_LIMIT_MB
+  const rawMemory = (service.memoryLimit ?? labConfig.memoryLimit ?? '').trim()
+  const parsedMemMb = parseDockerMemoryLimitMb(rawMemory)
+  const memoryLimit =
+    parsedMemMb !== null
+      ? `${Math.max(64, Math.min(maxMemMb, parsedMemMb))}m`
+      : DEFAULT_LAB_MEMORY_LIMIT
+
+  const rawCpus = Number((service.cpus ?? labConfig.cpus ?? '').trim())
+  const fixedCpus = Math.max(0.25, Math.min(MAX_LAB_CPUS, rawCpus)).toFixed(2)
+  const cpus =
+    Number.isFinite(rawCpus) && rawCpus > 0
+      ? fixedCpus.endsWith('.00')
+        ? `${fixedCpus.slice(0, -3)}.0`
+        : fixedCpus
+      : DEFAULT_LAB_CPUS
+
+  // Operator ceiling for real multi-service OSS stacks (JVM / worker pools), mirroring KOVO_LAB_MAX_MEMORY_LIMIT.
+  const maxPidsRaw = Number(env.KOVO_LAB_MAX_PIDS_LIMIT)
+  const maxPids =
+    Number.isInteger(maxPidsRaw) && maxPidsRaw > 0
+      ? Math.max(32, Math.min(MAX_LAB_CONTAINER_PIDS, maxPidsRaw))
+      : MAX_LAB_PIDS_LIMIT
+  const rawPids = service.pidsLimit ?? labConfig.pidsLimit
+  const pidsLimit =
+    typeof rawPids === 'number' && Number.isFinite(rawPids) && rawPids > 0
+      ? Math.max(32, Math.min(maxPids, Math.floor(rawPids)))
+      : DEFAULT_LAB_PIDS_LIMIT
+
+  return { memoryLimit, cpus, pidsLimit }
+}
+
+/**
+ * DB backing of a lab service's writable data overlay. A seed-bound lab (`labConfig.seedRecipe`) puts its primary DB on
+ * a named volume by default, so seeded object ids survive every `rebuildWithPatch` baseline clone; a patch swap keeps
+ * the carried volume; `KOVO_LAB_DB_VOLUMES=1` opts an unseeded lab in; everything else stays on tmpfs.
+ */
+export function primaryDataBacking(input: {
+  carried: boolean
+  isPrimary: boolean
+  labConfig: Pick<LabConfig, 'seedRecipe'>
+  env: NodeJS.ProcessEnv
+}): 'volume' | 'tmpfs' {
+  if (input.carried) return 'volume'
+  if (input.isPrimary && input.labConfig.seedRecipe !== undefined) return 'volume'
+  return input.env[LAB_DB_VOLUMES_ENV] === '1' ? 'volume' : 'tmpfs'
 }

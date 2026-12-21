@@ -32,6 +32,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { type BootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
 import { compactStreamSlug } from './merge-train-stream-key.mts'
 
 export const FLAKY_LEDGER_FILE = 'flaky-tests.jsonl'
@@ -60,6 +61,8 @@ export interface FlakySpawnedRow {
   readonly test: string
   readonly stream: string
   readonly pid: number
+  /** `pid`'s boot-safe identity (null: a legacy row, judged by the PID probe alone). */
+  readonly owner: BootIdentity | null
   readonly log: string
   readonly logOffset: number
   readonly ts: string
@@ -72,6 +75,7 @@ export type FlakyRow =
       readonly test: string
       readonly stream: string
       readonly pid: number
+      readonly owner: BootIdentity | null
       readonly log: string
       readonly ts: string
     }
@@ -179,6 +183,9 @@ export function readFlakyRows(stateDir: string): FlakyRow[] {
       const row = JSON.parse(l) as FlakyRow
       if (!row || !KINDS.has(row.kind) || typeof row.test !== 'string')
         throw new Error(`${file}:${i + 1}: not a flaky ledger row`)
+      // Owner identity at the parse boundary: rows written before it (or malformed) carry null (PID probe only).
+      if (row.kind === 'flaky_spawned' || row.kind === 'flaky_dispatched')
+        return { ...row, owner: parseBootIdentity(row.owner) }
       if (row.kind !== 'flaky_test') return row
       // Rows written before `origin` existed all came from the gate re-run classifier (its only producer then).
       const origin = (row as { origin?: unknown }).origin ?? 'gate_rerun'
@@ -188,7 +195,12 @@ export function readFlakyRows(stateDir: string): FlakyRow[] {
     })
 }
 
-type FlakyOwner = { readonly stream: string; readonly pid: number; readonly ts: string }
+type FlakyOwner = {
+  readonly stream: string
+  readonly pid: number
+  readonly owner: BootIdentity | null
+  readonly ts: string
+}
 
 /** Per-test fold: occurrences, current owner, landed fix and structural escalation. */
 export interface FlakyTestState {
@@ -244,7 +256,7 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
       case 'flaky_spawned':
         out.set(r.test, {
           ...s,
-          owner: { stream: r.stream, pid: r.pid, ts: r.ts },
+          owner: { stream: r.stream, pid: r.pid, owner: r.owner, ts: r.ts },
           startPending: { ...r, prior: s.owner },
           lastDispatchError: '',
           deferred: null,
@@ -253,7 +265,7 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
       case 'flaky_dispatched':
         out.set(r.test, {
           ...s,
-          owner: { stream: r.stream, pid: r.pid, ts: r.ts },
+          owner: { stream: r.stream, pid: r.pid, owner: r.owner, ts: r.ts },
           startPending: null,
           lastDispatchError: '',
           deferred: null,

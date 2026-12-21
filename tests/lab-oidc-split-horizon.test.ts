@@ -354,6 +354,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
           { service: 'oidc', origin: ISSUER },
           { service: 'http', origin: EXT_ORIGIN },
         ],
+        planeCaptures: { smtp: runHost.smtp, http: runHost.http, sensors: runHost.sensors },
         attachSensors: targets =>
           runHost.attachEbpfSensors({
             ...targets,
@@ -430,6 +431,7 @@ describe('LabRunner -> LiveRunSession -> bindLiveSeamCrossSiteOrigin resolver wi
         runner.bindExternalServices('run-ext-b', {
           endpoints: runEndpoints,
           canonical: [{ service: 'oidc', origin: 'http://idp.example.com:8080' }],
+          planeCaptures: { smtp: runHost.smtp, http: runHost.http, sensors: runHost.sensors },
           attachSensors: () =>
             Promise.reject(new Error('a refused binding never attaches sensors')),
           close: () => runHost.close(),

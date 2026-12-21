@@ -53,7 +53,8 @@ import {
 import { QUEUE_WAIT_MARKER, START_MARKER } from './post-merge-p0-dispatch.mts'
 import { readP0Stall } from './post-merge-p0-stall.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
-import { type IsAlive, pidAlive, releasePidLock, transferPidLock } from './pid-claim.mts'
+import { type BootIdentity, type OwnerAlive, bootIdentity, ownerAlive } from './boot-safe-lock.mts'
+import { releasePidLock, transferPidLock } from './pid-claim.mts'
 import { type FlakyHeadroom, probeFlakyHeadroom } from './flaky-pool-headroom.mts'
 import {
   type FlakyOwnerCtx,
@@ -71,7 +72,11 @@ const { lintWorkerBrief } = (await import(sibling('../check-worker-brief.mjs')))
 export const FLAKY_AUTODISPATCH_ENV = 'KOVO_FLAKY_AUTODISPATCH'
 const START_TAIL_CHARS = 2048 // kovo-cap: render:lane=stderr-diagnostic
 
-type LedgerOwner = { readonly stream: string; readonly pid: number }
+type LedgerOwner = {
+  readonly stream: string
+  readonly pid: number
+  readonly owner: BootIdentity | null
+}
 export type FlakyAction =
   | { readonly kind: 'dispatch'; readonly reclaim: LedgerOwner | null }
   | { readonly kind: 'owned'; readonly stream: string }
@@ -188,8 +193,8 @@ export interface FlakyDispatchDeps {
   readonly spawn: typeof spawn
   readonly say: (m: string) => void
   readonly now: () => Date
-  /** Owner pid liveness (default `kill(pid, 0)`). */
-  readonly isAlive: IsAlive
+  /** Recorded-owner liveness: the pid plus its boot-safe identity (default `ownerAlive`). */
+  readonly isAlive: OwnerAlive
   /** Fix workers the pool admits right now, at most `wanted` (default: flaky-pool-headroom.mts). */
   readonly headroom: (wanted: number) => Promise<FlakyHeadroom>
 }
@@ -198,7 +203,7 @@ export const defaultFlakyDispatchDeps = (say: (m: string) => void): FlakyDispatc
   spawn,
   say,
   now: () => new Date(),
-  isAlive: pidAlive,
+  isAlive: ownerAlive,
   headroom: probeFlakyHeadroom,
 })
 
@@ -393,7 +398,16 @@ async function dispatchFix(
     )
   const ts = deps.now().toISOString()
   appendFlakyRows(ctx.stateDir, [
-    { kind: 'flaky_spawned', test: row.test, stream, pid, log: logFile, logOffset, ts },
+    {
+      kind: 'flaky_spawned',
+      test: row.test,
+      stream,
+      pid,
+      owner: bootIdentity(pid),
+      log: logFile,
+      logOffset,
+      ts,
+    },
   ])
   deps.say(
     `FLAKY_SPAWNED test=${row.test} stream=${stream} pid=${pid} (start verified by the next sweep)`,
@@ -426,7 +440,7 @@ export function settleFlakyStarts(
   for (const s of foldFlakyLedger(readFlakyRows(stateDir)).values()) {
     const a = s.startPending
     if (!a) continue
-    const alive = deps.isAlive(a.pid)
+    const alive = deps.isAlive(a.pid, a.owner)
     let text: string
     try {
       text = readFileSync(a.log).subarray(a.logOffset).toString('utf8')
@@ -440,8 +454,8 @@ export function settleFlakyStarts(
     const ts = deps.now().toISOString()
     const tag = `test=${a.test} stream=${a.stream} pid=${a.pid}`
     if (text.includes(START_MARKER) || text.includes(QUEUE_WAIT_MARKER)) {
-      const { test, stream, pid, log } = a
-      appendFlakyRows(stateDir, [{ kind: 'flaky_dispatched', test, stream, pid, log, ts }])
+      const { test, stream, pid, owner, log } = a
+      appendFlakyRows(stateDir, [{ kind: 'flaky_dispatched', test, stream, pid, owner, log, ts }])
       deps.say(`FLAKY_OWNED ${tag}`)
       out.push({ kind: 'started', test: a.test, pid: a.pid })
     } else if (alive) {

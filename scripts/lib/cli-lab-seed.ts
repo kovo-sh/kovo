@@ -388,6 +388,7 @@ export async function rehydrateSeedExtHost(input: {
       binding: {
         endpoints,
         canonical: [{ service: 'oidc', origin: host.oidc.issuer }],
+        planeCaptures: { smtp: opened.smtp, http: opened.http, sensors: opened.sensors },
         attachSensors: targets =>
           opened.attachEbpfSensors({
             ...targets,

@@ -18,6 +18,7 @@ import {
   transferSubsystemLock,
   type SubsystemLockHolder,
 } from './subsystem-bot-lock.mts'
+import type { BootIdentity, OwnerAlive } from './boot-safe-lock.mts'
 import { type FoldedCoalesce, type FoldedFinding, isOpenP0 } from './post-merge-review-ledger.mts'
 import {
   type P0Holder,
@@ -141,7 +142,7 @@ export interface P0GateFold {
   findings: readonly FoldedFinding[]
   coalesced: ReadonlyMap<string, FoldedCoalesce>
   deferrals: ReadonlyMap<string, unknown>
-  owners: ReadonlyMap<string, { state: string; pid: number | null }>
+  owners: ReadonlyMap<string, { state: string; pid: number | null; owner: BootIdentity | null }>
 }
 export type P0GateResult =
   | { readonly kind: 'held'; readonly outcome: P0DispatchOutcome }
@@ -161,7 +162,7 @@ export function p0DispatchGate(o: {
   env: Env
   sources: P0HolderSources
   fold: () => P0GateFold
-  isAlive: (pid: number) => boolean
+  isAlive: OwnerAlive
   say: (line: string) => void
 }): (p0s: readonly GroupP0[], stream: string) => Promise<P0GateResult> {
   const held = (p0s: readonly GroupP0[], holder: P0Holder): P0GateResult => {
@@ -183,7 +184,9 @@ export function p0DispatchGate(o: {
     const ownedLive = (id: string) => {
       const w = folded.owners.get(id)
       return (
-        (w?.state === 'claimed' || w?.state === 'dispatched') && w.pid !== null && o.isAlive(w.pid)
+        (w?.state === 'claimed' || w?.state === 'dispatched') &&
+        w.pid !== null &&
+        o.isAlive(w.pid, w.owner)
       )
     }
     const eligible = (id: string) =>

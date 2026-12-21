@@ -53,6 +53,7 @@ import { type SpawnOptions, spawn as nodeSpawn } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
+import { bootIdentity } from './boot-safe-lock.mts'
 import { readPidLockHolder } from './pid-claim.mts'
 import { buildWidenedP0Brief } from './post-merge-p0-brief.mts'
 import {
@@ -465,8 +466,9 @@ export async function superviseP0Attempts(
     }
     return first.code
   }
+  const owner = bootIdentity(deps.pid) // this supervisor: it owns the widened attempt's claim
   appendLedger(ledger, [
-    { kind: 'p0_claimed', id, stream, pid: deps.pid, reclaim: true, ts: nowIso() },
+    { kind: 'p0_claimed', id, stream, pid: deps.pid, owner, reclaim: true, ts: nowIso() },
   ])
   const widened =
     `POST_MERGE_P0_LEASE_WIDENED id=${id} from=${p0Stream(id)} stream=${stream} ` +
@@ -481,6 +483,7 @@ export async function superviseP0Attempts(
         id,
         stream,
         pid: deps.pid,
+        owner,
         log: logFile,
         logOffset: secondAt,
         ts: nowIso(),

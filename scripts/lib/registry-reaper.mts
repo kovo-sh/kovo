@@ -15,6 +15,7 @@ import { randomBytes } from 'node:crypto'
 import { chmodSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
+import { ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { withFileLockSync } from './file-lock.mts'
 
 /** Operator-specified default: a remote row silent for 2 hours is dead. */
@@ -77,7 +78,7 @@ export interface ReapPlan {
 
 export interface PlanStaleLeaseReapOptions {
   readonly registry: unknown
-  readonly isLocalPidAlive: (pid: number) => boolean
+  readonly isLocalPidAlive: (pid: number, owner: BootIdentity | null) => boolean
   readonly nowMs: number
   readonly remoteStaleMs: number
   /** Rows whose `host` differs from this are remote (heartbeat-judged). */
@@ -87,7 +88,7 @@ export interface PlanStaleLeaseReapOptions {
 export interface ReapStaleLeasesOptions {
   readonly registryPath: string
   readonly apply: boolean
-  readonly isLocalPidAlive?: (pid: number) => boolean
+  readonly isLocalPidAlive?: (pid: number, owner: BootIdentity | null) => boolean
   readonly nowMs?: number
   readonly remoteStaleMs?: number
   readonly localHost?: string
@@ -105,16 +106,6 @@ export interface ReapResult {
 }
 
 const errCode = (err: unknown): string | undefined => (err as NodeJS.ErrnoException)?.code
-
-/** Alive unless the kernel reports `ESRCH`; EPERM / any other error is treated as alive (fail closed). */
-export function defaultIsLocalPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return errCode(err) !== 'ESRCH'
-  }
-}
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -153,7 +144,8 @@ function decide(key: string, entry: unknown, opts: PlanStaleLeaseReapOptions): R
   const host = typeof entry.host === 'string' && entry.host !== '' ? entry.host : null
   const base = { key, pid, status }
   if (pid !== null && (host === null || host === opts.localHost)) {
-    return opts.isLocalPidAlive(pid)
+    // Boot-safe: a row's PID reused after a reboot (or on the same boot) no longer keeps the row.
+    return opts.isLocalPidAlive(pid, parseBootIdentity(entry.owner))
       ? { action: 'keep', reason: 'local_pid_alive', ...base }
       : { action: 'reap', reason: 'local_pid_dead', ...base }
   }
@@ -219,7 +211,7 @@ function writeRegistryAtomic(path: string, doc: RegistryDocument): void {
 /** Plan (dry run) or apply the reap. With `apply`, the read-plan-write runs under `<registry>.lock`. */
 export function reapStaleLeases(opts: ReapStaleLeasesOptions): ReapResult {
   const planOpts = {
-    isLocalPidAlive: opts.isLocalPidAlive ?? defaultIsLocalPidAlive,
+    isLocalPidAlive: opts.isLocalPidAlive ?? ownerAlive,
     nowMs: opts.nowMs ?? Date.now(),
     remoteStaleMs: opts.remoteStaleMs ?? DEFAULT_REMOTE_STALE_MS,
     localHost: opts.localHost ?? hostname(),

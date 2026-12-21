@@ -84,7 +84,7 @@ import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts
 import { kernelReviewRouteStatusLines } from './lib/kernel-review-route.mts'
 import { resolveStateDir as gateStateDir } from './lib/post-merge-review-ledger.mts'
 import { p0RetryRows, p0RetryStatusLines, startP0UnownedRetryTimer } from './lib/post-merge-p0-retry-timer.mts'
-import { pidAlive } from './lib/pid-claim.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { flockHeld } from './lib/kovo-dispatch-repair-claim.mts'
 import { foldInfraVerdict } from './lib/merge-infra-verdict.mts'
 import { readFileTextOrNull } from './lib/file-lock.mts'
@@ -969,7 +969,7 @@ export function collectStatus(opts) {
     last_pass: state.last_pass ? { status: state.last_pass.status, startedAt: state.last_pass.startedAt,
       ...(state.last_pass.kind === 'fast_lane' ? { fast_lane: state.last_pass } : {}) } : null,
     postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
-    p0Retry: p0RetryRows(p.dir, { now: Date.now(), isAlive: pidAlive, env: process.env }), // unowned P0 backoff
+    p0Retry: p0RetryRows(p.dir, { now: Date.now(), isAlive: ownerAlive, env: process.env }), // unowned P0 backoff
     flakyTests: collectFlakyStatus(p.dir), // FLAKY-TESTS ledger: per test occurrences, fix owner
     kernelReviewRoute: kernelReviewRouteStatusLines(gateStateDir(process.env)), // R305-GEMINI-SPILLOVER route
     // fix-p0 tickets the train dropped because their P0 closed elsewhere (post-merge-p0-superseded.mts)

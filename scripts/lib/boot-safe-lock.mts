@@ -65,6 +65,14 @@ export function bootIdentity(pid: number): BootIdentity {
   return { host: hostname(), bootId: currentBootId(), pidStart: pidStartTime(pid) }
 }
 
+/** This process's boot identity: stamp it as `owner` on every lock / claim / status record naming `process.pid`. */
+export function currentOwner(): BootIdentity {
+  return bootIdentity(process.pid)
+}
+
+/** The injectable shape of `ownerAlive` for callers judging recorded owners (production: `ownerAlive`). */
+export type OwnerAlive = (pid: number, id: BootIdentity | null) => boolean
+
 const nullableString = (v: unknown): v is string | null => v === null || typeof v === 'string'
 
 /** A stored identity (a JSON field of a lock / claim / row), or null when absent or malformed (PID probe only). */
