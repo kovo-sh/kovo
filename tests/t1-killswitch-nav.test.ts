@@ -574,7 +574,7 @@ test('Scope Review consent.tsx: pre-selects live subdomains (Top 30 ranked), kee
 
   // 2. Subdomain pre-selection: subdomain_discovery & phase0_ct_discovery MUST NOT be excluded by !a.dnsSource,
   // while bulk DNS zone imports & third-party CNAMEs stay unchecked, and Top-30 signal ranking prioritizes
-  // seeds + high-value prefixes over noisy preview hosts.
+  // seeds + unique-shape subdomains over repeated preview-sprawl hosts (structural, no prefix vocabulary).
   const manyCandidates = [
     { id: 'seed', origin: 'https://acme.example', source: 'Project seed', thirdParty: false, dnsSource: null },
     { id: 'bulk-dns', origin: 'https://legacy.acme.example', source: 'DNS import', thirdParty: false, dnsSource: { zone: 'acme.example' } },
