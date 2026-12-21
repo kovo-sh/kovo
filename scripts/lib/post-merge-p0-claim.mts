@@ -18,11 +18,13 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { OwnerAlive } from './boot-safe-lock.mts'
 import { safeKillGroupNote } from './merge-infra-safe-kill.mts'
 import {
   type IsAlive,
   type PidLockPaths,
   acquirePidLock,
+  readLivePidLockHolder,
   readPidLockHolder,
   releasePidLock,
   transferPidLock,
@@ -49,6 +51,14 @@ export type P0ClaimHolder = P0Claimant | P0Supervisor
 export type P0ClaimTake =
   | { readonly kind: 'claimed'; readonly holder: P0Claimant }
   | { readonly kind: 'held'; readonly pid: number }
+
+/**
+ * The claim's holder pid while it is still the live process that claimed it (the claim's boot-safe owner identity;
+ * `isAlive` judges the PID half), else null: dead, reused after a reboot / on this boot, missing or unparsable.
+ */
+export function liveP0ClaimHolder(paths: PidLockPaths, isAlive: OwnerAlive): number | null {
+  return readLivePidLockHolder(paths.pidFile, pid => isAlive(pid, null))
+}
 
 /** Take the claim as this process (the claimant); `isAlive` decides whether the current holder still owns it. */
 export function takeP0Claim(paths: PidLockPaths, isAlive: IsAlive): P0ClaimTake {

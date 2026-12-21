@@ -103,7 +103,7 @@ function run(landed: boolean) {
       status: 'open',
       ts,
     },
-    { kind: 'p0_claimed', id, stream, pid: process.pid, reclaim: false, ts },
+    { kind: 'p0_claimed', id, stream, pid: process.pid, owner: null, reclaim: false, ts },
   ])
   const paths = p0ClaimPaths(stateDir, id)
   mkdirSync(paths.stateDir, { recursive: true })

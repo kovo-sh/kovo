@@ -11,7 +11,13 @@
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { type FlakyRow, type FlakyTestRow, foldFlakyLedger } from './flaky-test-ledger.mts'
-import { type IsAlive, type PidLockPaths, acquirePidLock, readPidLockHolder } from './pid-claim.mts'
+import { type BootIdentity, type OwnerAlive } from './boot-safe-lock.mts'
+import {
+  type PidLockPaths,
+  acquirePidLock,
+  readLivePidLockHolder,
+  readPidLockHolder,
+} from './pid-claim.mts'
 
 export interface FlakyOwnerCtx {
   readonly repo: string
@@ -39,12 +45,15 @@ const validPid = (pid: number): boolean => Number.isInteger(pid) && pid > 0
 /** Whether the recorded owner still owns its test (live claim / ledger pid, or branch progress). */
 export function flakyOwnerLive(
   ctx: FlakyOwnerCtx,
-  owner: { readonly stream: string; readonly pid: number },
-  isAlive: IsAlive,
+  owner: { readonly stream: string; readonly pid: number; readonly owner: BootIdentity | null },
+  isAlive: OwnerAlive,
 ): boolean {
-  const holder = readPidLockHolder(flakyClaimPaths(ctx.stateDir, owner.stream).pidFile)
-  const pid = validPid(holder) ? holder : owner.pid
-  return (validPid(pid) && isAlive(pid)) || branchProgressed(ctx, owner.stream)
+  const { pidFile } = flakyClaimPaths(ctx.stateDir, owner.stream)
+  // The claim file names the longest-lived owner with its own boot identity; else the ledger row's pid + identity.
+  const live = validPid(readPidLockHolder(pidFile))
+    ? readLivePidLockHolder(pidFile, pid => isAlive(pid, null)) !== null
+    : validPid(owner.pid) && isAlive(owner.pid, owner.owner)
+  return live || branchProgressed(ctx, owner.stream)
 }
 
 export type FlakyClaim =
@@ -52,9 +61,14 @@ export type FlakyClaim =
   | { readonly kind: 'held'; readonly holder: number }
 
 /** Claim `stream` for this process; a dead holder without branch progress is reclaimed. */
-export function claimFlakyStream(ctx: FlakyOwnerCtx, stream: string, isAlive: IsAlive): FlakyClaim {
+export function claimFlakyStream(
+  ctx: FlakyOwnerCtx,
+  stream: string,
+  isAlive: OwnerAlive,
+): FlakyClaim {
   const paths = flakyClaimPaths(ctx.stateDir, stream)
-  const alive: IsAlive = pid => isAlive(pid) || branchProgressed(ctx, stream)
+  // pid-claim judges the claim's own boot identity; `isAlive` the PID half.
+  const alive = (pid: number) => isAlive(pid, null) || branchProgressed(ctx, stream)
   return acquirePidLock(paths, { pid: process.pid, isAlive: alive })
     ? { kind: 'claimed' }
     : { kind: 'held', holder: readPidLockHolder(paths.pidFile) }

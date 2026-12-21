@@ -20,7 +20,7 @@
  * `repeated` failure signature is never due either (its supervisor already logged the one UNOWNED line).
  */
 import { type ChildProcess, spawn } from 'node:child_process'
-import { type IsAlive, pidAlive } from './pid-claim.mts'
+import { type OwnerAlive, ownerAlive } from './boot-safe-lock.mts'
 import {
   AUTODISPATCH_ENV,
   type P0Status,
@@ -55,7 +55,7 @@ export interface P0RetryRow {
 /** Every open P0 nobody live owns, with its place in the retry schedule (timer + `--status`). */
 export function p0RetryRows(
   stateDir: string,
-  { now, isAlive, env }: { now: number; isAlive: IsAlive; env: NodeJS.ProcessEnv },
+  { now, isAlive, env }: { now: number; isAlive: OwnerAlive; env: NodeJS.ProcessEnv },
 ): P0RetryRow[] {
   const streaks = p0RetryStreaks(readLedger(ledgerPath(stateDir)).records)
   const budgets = p0RetryBudgets(env)
@@ -80,7 +80,7 @@ export interface P0RetryTimerDeps {
   log: (m: string) => void
   spawn: typeof spawn
   now: () => number
-  isAlive: IsAlive
+  isAlive: OwnerAlive
 }
 
 export interface P0RetryTimer {
@@ -238,7 +238,7 @@ export function createP0RetryTimer(deps: P0RetryTimerDeps): P0RetryTimer {
 export function startP0UnownedRetryTimer(
   base: Pick<P0RetryTimerDeps, 'repo' | 'stateDir' | 'log' | 'env'>,
 ): P0RetryTimer {
-  const timer = createP0RetryTimer({ ...base, spawn, now: Date.now, isAlive: pidAlive })
+  const timer = createP0RetryTimer({ ...base, spawn, now: Date.now, isAlive: ownerAlive })
   const { periodMs } = p0RetryBudgets(base.env)
   base.log(
     base.env[AUTODISPATCH_ENV] === '0'

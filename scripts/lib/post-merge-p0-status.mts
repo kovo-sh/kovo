@@ -3,7 +3,7 @@
  * owner stream, claim state and the reason it is not (yet) owned. A coalesced P0 (post-merge-p0-coalesce.mts) is
  * shown owned by its holder (`claim=coalesced owner=<holder> holder_kind=<kind>`): waiting, never dropped.
  */
-import { type IsAlive, pidAlive } from './pid-claim.mts'
+import { type OwnerAlive, ownerAlive } from './boot-safe-lock.mts'
 import {
   type P0ChainRecord,
   type P0HolderKind,
@@ -51,7 +51,7 @@ export interface P0Status {
 /** Per open P0: age, owner stream, claim state, last dispatch error (merge-queue-daemon --status). */
 export function collectP0Status(
   stateDir: string,
-  { isAlive = pidAlive, now = Date.now() }: { isAlive?: IsAlive; now?: number } = {},
+  { isAlive = ownerAlive, now = Date.now() }: { isAlive?: OwnerAlive; now?: number } = {},
 ): P0Status[] {
   const { findings, owners, deferrals, chains, groups, coalesced } = foldLedger(
     readLedger(ledgerPath(stateDir)).records,
@@ -73,7 +73,7 @@ export function collectP0Status(
               ? 'needs_owner'
               : o.state === 'stalled'
                 ? 'stalled'
-                : o.pid !== null && isAlive(o.pid)
+                : o.pid !== null && isAlive(o.pid, o.owner)
                   ? o.state === 'dispatched'
                     ? 'live'
                     : 'claimed'

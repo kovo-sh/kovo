@@ -69,6 +69,7 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { type BootIdentity, parseBootIdentity } from './boot-safe-lock.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import type { ReviewReplayStoppedRecord } from './post-merge-review-replay-stop.mts'
 import { type ReviewAttempt, foldReviewStates } from './post-merge-review-state.mts'
@@ -206,12 +207,23 @@ export interface ReviewSkippedRecord {
 export type P0AttemptFault = 'no-result' | 'spawn-error' | 'decide-fault'
 /** Fix-forward ownership of one open P0 (scripts/lib/post-merge-p0-dispatch.mts). */
 export type P0OwnerRecord =
-  | { kind: 'p0_claimed'; id: string; stream: string; pid: number; reclaim: boolean; ts: string }
+  | {
+      kind: 'p0_claimed'
+      id: string
+      stream: string
+      pid: number
+      /** `pid`'s boot-safe identity (null: a legacy row, judged by the PID probe alone). */
+      owner: BootIdentity | null
+      reclaim: boolean
+      ts: string
+    }
   | {
       kind: 'p0_dispatched'
       id: string
       stream: string
       pid: number
+      /** `pid`'s boot-safe identity (null: a legacy row, judged by the PID probe alone). */
+      owner: BootIdentity | null
       log: string
       /** Byte offset of this attempt in the append-only `log` (null: a legacy row, its attempt slice unknown). */
       logOffset: number | null
@@ -382,7 +394,8 @@ export function appendLedger(file: string, records: readonly LedgerRecord[]): vo
  * `review_error` written before `errorClass` existed is normalized to `review_failed`, a legacy
  * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC (without `reviewer` to null), a legacy `findings_filed` without a range
  * to the range of its review's `review_done` (the same write, just before it; none = malformed), a `review_error`
- * without `gateFailures` to [] and a `p0_dispatched` without `logOffset` to null, here at the parse boundary.
+ * without `gateFailures` to [] and a `p0_dispatched` without `logOffset` to null, here at the parse boundary. A
+ * `p0_claimed` / `p0_dispatched` owner identity is parsed here too (missing or malformed: null, PID probe only).
  */
 export function readLedger(file: string): { records: LedgerRecord[]; malformed: number } {
   if (!existsSync(file)) return { records: [], malformed: 0 }
@@ -409,8 +422,13 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
             : 'review_failed',
           gateFailures: Array.isArray(r.gateFailures) ? r.gateFailures.map(String) : [],
         })
-      else if (r.kind === 'p0_dispatched' && typeof r.logOffset !== 'number')
-        records.push({ ...r, logOffset: null })
+      else if (r.kind === 'p0_dispatched')
+        records.push({
+          ...r,
+          owner: parseBootIdentity(r.owner),
+          logOffset: typeof r.logOffset === 'number' ? r.logOffset : null,
+        })
+      else if (r.kind === 'p0_claimed') records.push({ ...r, owner: parseBootIdentity(r.owner) })
       else if (r.kind === 'review_started')
         records.push({
           ...r,
@@ -491,6 +509,8 @@ export interface FoldedOwner {
   state: 'claimed' | 'dispatched' | 'error' | 'stalled' | 'needs_owner'
   /** The dispatcher once dispatched, else the claimant; for `error` only the faulted supervisor of a fault, else null. */
   pid: number | null
+  /** `pid`'s boot-safe identity while it owns the P0 (`claimed` / `dispatched`); null otherwise or on a legacy row. */
+  owner: BootIdentity | null
   claimedAt: string
   reclaims: number
   log: string | null
@@ -509,6 +529,7 @@ function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
       stream: r.stream,
       state: 'claimed',
       pid: r.pid,
+      owner: r.owner,
       claimedAt: r.ts,
       reclaims: (prev?.reclaims ?? 0) + (r.reclaim ? 1 : 0),
       log: null,
@@ -523,6 +544,7 @@ function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
     stream: r.stream,
     state: 'error',
     pid: null,
+    owner: null,
     claimedAt: r.ts,
     reclaims: 0,
     log: null,
@@ -537,23 +559,45 @@ function foldOwner(owners: Map<string, FoldedOwner>, r: P0OwnerRecord): void {
   if ((cur.state === 'needs_owner' && r.kind !== 'p0_needs_owner') || lateFaultStart) {
     if (r.kind === 'p0_dispatched') Object.assign(cur, { log: r.log, logOffset: r.logOffset })
   } else if (r.kind === 'p0_dispatched')
-    Object.assign(cur, { state: 'dispatched', pid: r.pid, log: r.log, logOffset: r.logOffset })
+    Object.assign(cur, {
+      state: 'dispatched',
+      pid: r.pid,
+      owner: r.owner,
+      log: r.log,
+      logOffset: r.logOffset,
+    })
   else if (r.kind === 'p0_stalled')
-    Object.assign(cur, { state: 'stalled', pid: null, lastStall: { reason: r.reason, ts: r.ts } })
+    Object.assign(cur, {
+      state: 'stalled',
+      pid: null,
+      owner: null,
+      lastStall: { reason: r.reason, ts: r.ts },
+    })
   else if (r.kind === 'p0_needs_owner') {
     const needs = r.files.length ? ` needs=${r.files.join(',')}` : ''
     const lastError = { reason: `${r.reason}${needs}`, ts: r.ts }
-    Object.assign(cur, { stream: r.stream, state: 'needs_owner', pid: null, lastError })
+    Object.assign(cur, {
+      stream: r.stream,
+      state: 'needs_owner',
+      pid: null,
+      owner: null,
+      lastError,
+    })
   } else if (r.kind === 'p0_attempt_fault') {
     // Unowned and retryable; `pid` = the faulted supervisor (see the late-start guard above).
     const lastError = { reason: `infra fault (${r.fault}): ${r.reason}`, ts: r.ts }
-    Object.assign(cur, { stream: r.stream, state: 'error', pid: r.pid, lastError })
+    Object.assign(cur, { stream: r.stream, state: 'error', pid: r.pid, owner: null, lastError })
   } else if (r.kind === 'p0_attempt_failed') {
     // A spent attempt: unowned and retried under the backoff; `pid` keeps the late-start guard above.
     const lastError = { reason: `attempt failed (exit ${r.exit}): ${r.reason}`, ts: r.ts }
-    Object.assign(cur, { stream: r.stream, state: 'error', pid: r.pid, lastError })
+    Object.assign(cur, { stream: r.stream, state: 'error', pid: r.pid, owner: null, lastError })
   } else
-    Object.assign(cur, { state: 'error', pid: null, lastError: { reason: r.reason, ts: r.ts } })
+    Object.assign(cur, {
+      state: 'error',
+      pid: null,
+      owner: null,
+      lastError: { reason: r.reason, ts: r.ts },
+    })
   owners.set(r.id, cur)
 }
 
