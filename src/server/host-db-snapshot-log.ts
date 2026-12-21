@@ -149,8 +149,8 @@ export function signHostDbRowSnapshotFact(
 }
 
 const HEX_DIGITS = '0123456789abcdef'
-/** A lowercase 256-bit hex signature (shape only). */
-const isSha256Hex = (s: string): boolean =>
+/** A lowercase 256-bit hex string (shape only): a host signature, or a live `ownershipDigest` pin. */
+export const isSha256Hex = (s: string): boolean =>
   s.length === 64 && [...s].every(ch => HEX_DIGITS.includes(ch))
 
 /**

@@ -136,12 +136,16 @@ export interface BracketScenario {
   readonly target?: Partial<Record<DbSnapshotPhase, Cells | 'absent'>>
   /** Extra bracket rows per read. */
   readonly extra?: Partial<Record<DbSnapshotPhase, readonly DbRowObservation[]>>
-  /** The grant frontier per read (`undefined` everywhere: no `links`); `frontier` sets every read. */
+  /**
+   * The grant frontier per read (default: an empty walked frontier, as the live host reads it); `frontier` sets every
+   * read; a `null` entry omits `links` from that read (a frontier-less read the kernel's `FrameStable` rejects).
+   */
   readonly frontier?: readonly DbRowObservation[]
-  readonly links?: Partial<Record<DbSnapshotPhase, readonly DbRowObservation[]>>
+  readonly links?: Partial<Record<DbSnapshotPhase, readonly DbRowObservation[] | null>>
   /** Stamp `phase` (and `snapshotId = <epoch>:<phase>`) on every read. */
   readonly stampPhase?: boolean
-  readonly ownershipDigest?: Partial<Record<DbSnapshotPhase, string>>
+  /** The live ownership-plane digest per read (default `OWNERSHIP_DIGEST` everywhere; `null` omits it). */
+  readonly ownershipDigest?: Partial<Record<DbSnapshotPhase, string | null>>
   readonly timeline?: (probe: Raw) => readonly Entry[]
   readonly controls?: readonly string[]
   /** The peer's own-row run after the last read (default: the probe with the key swapped), `null`: none. */
@@ -150,6 +154,9 @@ export interface BracketScenario {
   readonly planted?: boolean
   readonly patch?: (tag: DbSnapshotPhase, fact: HostDbRowSnapshotFact) => HostDbRowSnapshotFact
 }
+
+/** The live host's SHA-256 ownership-plane pin every bracket read names by default (64 lowercase hex). */
+export const OWNERSHIP_DIGEST = '5e1f0a9c'.repeat(8)
 
 export const readProbe = (
   pk: string = PK,
@@ -240,8 +247,10 @@ export function bracketScenario(o: BracketScenario = {}): {
       return
     }
     const rows = rowsAt(e.tag)
-    const links = o.links?.[e.tag] ?? o.frontier
-    const digest = o.ownershipDigest?.[e.tag]
+    const pinned = o.links?.[e.tag]
+    const links = pinned === null ? undefined : (pinned ?? o.frontier ?? [])
+    const named = o.ownershipDigest?.[e.tag]
+    const digest = named === null ? undefined : (named ?? OWNERSHIP_DIGEST)
     const fact = signHostDbRowSnapshotFact(
       {
         snapshotId: o.stampPhase === true ? `epoch-1:${e.tag}` : `snap-${e.tag}`,

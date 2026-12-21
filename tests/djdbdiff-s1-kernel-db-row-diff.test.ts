@@ -36,6 +36,8 @@ import { hostPlantedRowCustodyOf } from '../src/server/kernel/support/tenancy-gr
 import { DB_ROW_DIFF_REJECT_CODES } from '../src/server/verify/leads/reject-codes/db-row-diff.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 
+/** The live host's SHA-256 ownership-plane pin (64 lowercase hex) every bracket read names. */
+const OWNERSHIP_DIGEST = '5e1f0a9c'.repeat(8)
 const KEY = 'djdbdiff-s1-test-host-signing-key'
 const ORIGIN = 'https://app.example.test'
 /** principal_b's row key: a high-entropy object id (a small serial key never addresses a row). */
@@ -255,14 +257,16 @@ function scenario(o: Scenario = {}): {
       {
         snapshotId: `snap-${e.tag}`,
         epochId: 'epoch-1',
+        ownershipDigest: OWNERSHIP_DIGEST,
         span: { startOrder: sent, endOrder: done },
         catalogDigest: 'catalog-1',
         tables: ['records', 'audit_log', 'tasks'],
         capture: {
           kind: 'complete',
           rows,
+          links: [],
           rowCount: rows.length,
-          digest: computeDbSnapshotDigest(rows),
+          digest: computeDbSnapshotDigest(rows, []),
         },
       },
       KEY,

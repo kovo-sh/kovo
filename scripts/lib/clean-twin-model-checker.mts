@@ -505,11 +505,16 @@ const DB_FRAME_BASELINE: DbFrameCell = {
 }
 
 /**
- * The bracket cannot carry an ownership proof: no live ownership digest pins the custody plane, the grant frontier
- * moved inside the probe window, the owner wrote before the bracket opened, or a foreign mutation landed in-window.
+ * The bracket cannot carry an ownership proof: no live ownership digest pins the custody plane, a read never walked the
+ * grant frontier, the frontier moved inside the probe window, the owner wrote before the bracket opened, or a foreign
+ * mutation landed in-window (P2-2A3 `FrameStable`: a frontier-less read is no frame).
  */
 export const dbFrameMustReject = (c: DbFrameCell): boolean =>
-  c.digest !== 'present' || c.frontier !== 'stable' || c.preS0 !== 'none' || c.window !== 'quiet'
+  c.digest !== 'present' ||
+  c.links !== 'walked' ||
+  c.frontier !== 'stable' ||
+  c.preS0 !== 'none' ||
+  c.window !== 'quiet'
 
 export function enumerateDbFrameCells(): DbFrameCell[] {
   const A = DB_FRAME_AXES
@@ -583,20 +588,7 @@ export interface KnownLiveFinding {
   readonly gatedOn: string
   readonly site: string
 }
-export const KNOWN_LIVE_DB_FRAME: readonly KnownLiveFinding[] = [
-  {
-    id: 'P0-02',
-    moved: { digest: 'undefined' },
-    gatedOn: 'Batch 2A-3',
-    site: 'src/server/kernel/causal/db-row-ownership.ts verifyDbRowOwnership: an all-undefined ownershipDigest set passes',
-  },
-  {
-    id: 'P0-01-frontier-temporal',
-    moved: { frontier: 'temporal_delta' },
-    gatedOn: 'Batch 2A',
-    site: 'src/server/kernel/causal/db-row-ownership.ts frontierRowStable: temporal frontier cells are never compared',
-  },
-]
+export const KNOWN_LIVE_DB_FRAME: readonly KnownLiveFinding[] = []
 
 export interface DbFrameWitness {
   readonly seed: string

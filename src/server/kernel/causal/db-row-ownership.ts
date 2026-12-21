@@ -4,10 +4,11 @@
  * (`db-row-read-stage.ts`). The DB proves who owns the judged row; every guard fails closed:
  *  - `verifyDbRowOwnership`: every bracket read is complete, signed, digest-bound (rows plus the grant frontier `links`),
  *    uniquely keyed and on one epoch / catalog / table scope and one row-key set, never reused; a host-stamped `phase`
- *    binds the read to its slot (`snapshotId` = `<epochId>:<phase>`); a live `ownershipDigest` is identical on every read;
- *    the grant frontier (inbound FK, ancestor and party identity rows) does not move across the bracket; and no row has
- *    an owner identity the host could not pin to one persona and tenant;
- *  - `victimOwner`: the row is `owned` by one host persona of another tenant in every read named;
+ *    binds the read to its slot (`snapshotId` = `<epochId>:<phase>`); `FrameStable(F(o))` (`frame-stable.ts`): every read
+ *    names one live 256-bit `ownershipDigest` and walked one unmoved grant frontier (inbound FK, ancestor and party
+ *    identity rows, temporal cells included); and no row has an owner identity the host could not pin to one persona
+ *    and tenant;
+ *  - `judgeDbRowBoundary`: the row's owner sits across the claimed boundary (`victimOwner`: the cross-tenant arm);
  *  - `actorLinked`: no target cell, no `s0` row carrying the row's key, and no frontier row reachable from the row names
  *    the actor (an id, handle, low-entropy key or mailbox, the key of a frontier row the actor holds, or the actor's
  *    non-owner mailbox domain) or is held by the actor, matched by whole token (`carriesToken`: a small integer key
@@ -33,6 +34,7 @@ import { foldRequestHeaders } from '../support/object-address-planes.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { extractMailboxes } from '../support/wire-identity-floor.ts'
+import type { SelfGrantAuthorityPremise } from '../oracles/self-role-grant.ts'
 import { bodyText } from './adapters/authz-causal-bridge-helpers.ts'
 import {
   foldedId,
@@ -41,17 +43,16 @@ import {
   norm,
   type Owner,
   type PartyIdentities,
+  type PartyMatchScope,
 } from './db-row-diff-parties.ts'
 
 export { canaryTokensOf, uniformCanaryBits } from './db-row-diff-parties.ts'
 import type { ProbeAddressSlot } from './db-row-diff-request-values.ts'
 import type { DbRowDiffRejectCode } from './db-row-diff-types.ts'
+import { frameStable, type FrameRow } from './frame-stable.ts'
 
 type Code = DbRowDiffRejectCode
-export interface IndexedRow {
-  readonly row: DbRowObservation
-  readonly cells: ReadonlyMap<string, DbCellObservation>
-}
+export type IndexedRow = FrameRow
 export interface IndexedSnapshot {
   readonly fact: HostDbRowSnapshotFact
   readonly rows: ReadonlyMap<string, IndexedRow>
@@ -143,17 +144,6 @@ const sameScope = (a: HostDbRowSnapshotFact, b: HostDbRowSnapshotFact): boolean 
   a.tables.length === b.tables.length &&
   a.tables.every((t, i) => b.tables[i] === t)
 
-/** Two reads of one frontier row agree on presence, owner custody and every non-temporal cell. */
-function frontierRowStable(a: IndexedRow, b: IndexedRow): boolean {
-  if (a.row.presence !== b.row.presence || a.cells.size !== b.cells.size) return false
-  if (JSON.stringify(a.row.owner) !== JSON.stringify(b.row.owner)) return false
-  return [...a.cells].every(([column, c]) => {
-    const o = b.cells.get(column)
-    if (o === undefined || o.valueClass !== c.valueClass) return false
-    return c.valueClass === 'temporal' || JSON.stringify(o.value) === JSON.stringify(c.value)
-  })
-}
-
 /** Verifies the bracket's reads (module doc); `reads` keeps the slots' order. */
 export function verifyDbRowOwnership(input: DbRowOwnershipInput): DbRowOwnershipVerdict {
   const rejected = (reasonCode: Code): DbRowOwnershipVerdict => ({ kind: 'rejected', reasonCode })
@@ -176,39 +166,122 @@ export function verifyDbRowOwnership(input: DbRowOwnershipInput): DbRowOwnership
   if (stamped !== 0 && !phaseBound) return rejected('db_row_diff_snapshot_phase_mismatch')
   if (!rest.every(s => sameRowKeys(first.rows, s.rows)))
     return rejected('db_row_diff_scope_mismatch')
-  const digests = new Set(facts.map(f => f.ownershipDigest))
-  const digest = [...digests][0]
-  if (digests.size !== 1 || digest === '') return rejected('db_row_diff_ownership_digest_mismatch')
-  const walked = facts.filter(f => f.capture.kind === 'complete' && f.capture.links !== undefined)
-  if (walked.length !== 0 && walked.length !== facts.length)
-    return rejected('db_row_diff_grant_frontier_moved')
-  for (const s of rest) {
-    if (!sameRowKeys(first.links, s.links)) return rejected('db_row_diff_grant_frontier_moved')
-    for (const [key, r] of first.links)
-      if (!frontierRowStable(r, s.links.get(key)!))
-        return rejected('db_row_diff_grant_frontier_moved')
-  }
+  const unstable = frameStable(reads)
+  if (unstable !== null) return rejected(unstable)
   const all = reads.flatMap(s => [...s.rows.values(), ...s.links.values()])
   if (all.some(r => r.row.owner.kind === 'owner_identity_unresolved'))
     return rejected('db_row_diff_party_identity_unresolved')
   return { kind: 'verified', reads }
 }
 
-/** The row's owner custody, one host persona identical in every read (`Code`: unattested, or the actor's tenant). */
-export function victimOwner(rows: readonly DbRowObservation[], actor: Owner): Owner | Code {
+/**
+ * P2-2A3 (`P0-05`, `P0-06`): the security boundary a DB bracket claims was crossed on the judged row. Every arm first
+ * requires the row `owned` by ONE host persona in every read named; each then pins the parties on its own side:
+ *  - `authn`: a credential-free actor (no principal to compare), any host persona's row;
+ *  - `cross_tenant`: another principal of another tenant (`principal_or_tenant`: a shared tenant is no crossing);
+ *  - `intra_tenant_role` (`principal_only`): `owner_row`, another principal of the actor's OWN tenant (another tenant's
+ *    row is a cross-tenant claim, never this one); `self_role_grant_db`, the actor's OWN row whose ONE non-temporal
+ *    cell moved exactly as the typed `SelfGrantDelta` names (every other cell unmoved) under a host-verified
+ *    `SelfGrantAuthorityPremise`; an owner-row mutation never passes as a self-grant, nor the reverse;
+ *  - `field_mask_differential`: another principal's row (`principal_only`: the mask, not the tenant, is the line);
+ *  - `secondary_fk_attach`: the attach target is another principal's row of another tenant.
+ */
+export interface SelfGrantDelta {
+  readonly column: string
+  readonly before: DbCellObservation['value']
+  readonly after: DbCellObservation['value']
+}
+export type IntraTenantMutation =
+  | { readonly kind: 'owner_row' }
+  | {
+      readonly kind: 'self_role_grant_db'
+      readonly premise: SelfGrantAuthorityPremise
+      readonly delta: SelfGrantDelta
+    }
+export type DbRowBoundary =
+  | { readonly kind: 'authn' }
+  | { readonly kind: 'cross_tenant'; readonly actor: Owner }
+  | {
+      readonly kind: 'intra_tenant_role'
+      readonly scope: Extract<PartyMatchScope, 'principal_only'>
+      readonly actor: Owner
+      readonly mutation: IntraTenantMutation
+    }
+  | { readonly kind: 'field_mask_differential'; readonly actor: Owner }
+  | { readonly kind: 'secondary_fk_attach'; readonly actor: Owner }
+export type DbRowBoundaryJudged<D extends DbRowBoundary> = D extends {
+  readonly mutation: { readonly kind: 'self_role_grant_db' }
+}
+  ? { readonly kind: 'self_grant'; readonly holder: Owner; readonly delta: SelfGrantDelta }
+  : { readonly kind: 'victim'; readonly owner: Owner }
+
+const sameValue = (a: DbCellObservation['value'] | undefined, b: DbCellObservation['value']) =>
+  a !== undefined && JSON.stringify(a) === JSON.stringify(b)
+
+/** The row moved from its first to its last read by exactly `delta` on one non-temporal cell (`P0-06`). */
+function exactSelfGrantDelta(rows: readonly DbRowObservation[], delta: SelfGrantDelta): boolean {
+  const [a, b] = [rows[0], rows[rows.length - 1]]
+  if (rows.length < 2 || a?.presence !== 'present' || b?.presence !== 'present') return false
+  if (sameValue(delta.before, delta.after) || a.cells.length !== b.cells.length) return false
+  return a.cells.every(c => {
+    const o = b.cells.find(x => x.column === c.column)
+    if (o === undefined || o.valueClass !== c.valueClass) return false
+    if (c.column !== delta.column) return sameValue(o.value, c.value)
+    return c.valueClass !== 'temporal' && sameValue(c.value, delta.before) && sameValue(o.value, delta.after)
+  })
+}
+
+/** Judges the row's owner against `d` (doc above): the parameterized verdict, or the first miss's `Code`. */
+export function judgeDbRowBoundary<D extends DbRowBoundary>(
+  d: D,
+  rows: readonly DbRowObservation[],
+): DbRowBoundaryJudged<D> | Code {
   const [a, ...rest] = rows.map(r => r.owner)
   if (a?.kind !== 'owned') return 'db_row_diff_row_owner_unattested'
   const owner = { principal: norm(a.principal), tenant: norm(a.tenant) }
   for (const b of rest)
-    if (
-      b.kind !== 'owned' ||
-      norm(b.principal) !== owner.principal ||
-      norm(b.tenant) !== owner.tenant
-    )
+    if (b.kind !== 'owned' || norm(b.principal) !== owner.principal || norm(b.tenant) !== owner.tenant)
       return 'db_row_diff_row_owner_unattested'
-  if (owner.principal === actor.principal || owner.tenant === actor.tenant)
-    return 'db_row_diff_row_owned_by_actor'
-  return owner
+  const victim = { kind: 'victim', owner } as DbRowBoundaryJudged<D>
+  const b: DbRowBoundary = d
+  const samePrincipal = 'actor' in b && owner.principal === b.actor.principal
+  const sameTenant = 'actor' in b && owner.tenant === b.actor.tenant
+  switch (b.kind) {
+    case 'authn':
+      return victim
+    case 'cross_tenant':
+    case 'secondary_fk_attach':
+      return samePrincipal || sameTenant ? 'db_row_diff_row_owned_by_actor' : victim
+    case 'field_mask_differential':
+      return samePrincipal ? 'db_row_diff_row_owned_by_actor' : victim
+    case 'intra_tenant_role': {
+      const m = b.mutation
+      switch (m.kind) {
+        case 'owner_row':
+          if (samePrincipal) return 'db_row_diff_row_owned_by_actor'
+          return sameTenant ? victim : 'db_row_diff_scope_mismatch'
+        case 'self_role_grant_db':
+          if (!samePrincipal || !sameTenant) return 'db_row_diff_row_owner_unattested'
+          if (m.premise?.hostVerified !== true) return 'db_row_diff_unattributed_change'
+          if (!exactSelfGrantDelta(rows, m.delta)) return 'db_row_diff_no_creditable_change'
+          return { kind: 'self_grant', holder: owner, delta: m.delta } as DbRowBoundaryJudged<D>
+        default: {
+          const unreachable: never = m
+          throw new TypeError(`unknown intra-tenant mutation ${JSON.stringify(unreachable)}`)
+        }
+      }
+    }
+    default: {
+      const unreachable: never = b
+      throw new TypeError(`unknown db row boundary ${JSON.stringify(unreachable)}`)
+    }
+  }
+}
+
+/** The row's owner custody, one host persona identical in every read (`Code`: unattested, or the actor's tenant). */
+export function victimOwner(rows: readonly DbRowObservation[], actor: Owner): Owner | Code {
+  const v = judgeDbRowBoundary({ kind: 'cross_tenant', actor }, rows)
+  return typeof v === 'string' ? v : v.owner
 }
 
 /** The frontier rows reachable from `pre`: carrying a reached row's key, or keyed by a value a reached row carries. */

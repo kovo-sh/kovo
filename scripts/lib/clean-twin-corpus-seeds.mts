@@ -31,6 +31,7 @@ import type { FuzzFixture, FuzzVerdict } from './clean-twin-mutator.mts'
 import {
   FRONTIER,
   OWNER,
+  OWNERSHIP_DIGEST,
   PROJECT_PK,
   bracketScenario,
   owned,
@@ -203,7 +204,7 @@ export function dbFrameSeeds(): ModelSeed[] {
     const { req } = bracketScenario({
       mode,
       frontier: TEMPORAL_FRONTIER,
-      ownershipDigest: Object.fromEntries(tags.map(t => [t, 'kovo-ownership-plane-digest-1'])),
+      ownershipDigest: Object.fromEntries(tags.map(t => [t, OWNERSHIP_DIGEST])),
     })
     const snapshot = captureCausalProofSnapshot(req, kernel.evaluateCausalProof(req))
     return { seed: `tests/helpers/dj-dbop-bracket.ts#${mode}`, subject: { kind: 'kis', snapshot } }
