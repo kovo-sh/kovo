@@ -183,7 +183,9 @@ const wireJson = (text: string): unknown =>
   requestWireJson(readRequestWireBody(text, undefined), MAX_WIRE_BODY_CHARS)
 const repeatsWireJsonKey = (text: string): boolean => {
   const wire = readRequestWireBody(text, undefined)
-  return wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key'
+  return (
+    wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key'
+  )
 }
 /** Seals `exchanges` (`null` when the seal refuses them: an empty, duplicate or unsequenced exchange id). */
 function custodyView(exchanges: readonly FactExchange[]): Custody | null {
