@@ -41,7 +41,9 @@ async function realGate(t, config) {
 
 /** An upstream on 127.0.0.1 that answers `hello <path>`. */
 async function upstream(t) {
-  const listener = await listenDisposable(t, (req, res) => res.end(`hello ${req.url}`), { host: '127.0.0.1' })
+  const listener = await listenDisposable(t, (req, res) => res.end(`hello ${req.url}`), {
+    host: '127.0.0.1',
+  })
   return listener.port
 }
 
