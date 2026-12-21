@@ -9,7 +9,12 @@
  */
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 
 const WAIT_FILE = 'fast-lane-wait.json'
 const WAIT_SCHEMA = 'kovo.merge-train.fast-lane-wait/v1'
@@ -30,11 +35,19 @@ export function fastLaneWaitPath(stateDir: string): string {
 }
 
 /** Publish (or refresh) this process's wait (tmp + rename: a reader never sees a torn marker). */
-export function writeFastLaneWait(stateDir: string, w: Omit<FastLaneWait, 'schema' | 'pid' | 'owner'>): void {
+export function writeFastLaneWait(
+  stateDir: string,
+  w: Omit<FastLaneWait, 'schema' | 'pid' | 'owner'>,
+): void {
   const file = fastLaneWaitPath(stateDir)
   mkdirSync(stateDir, { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
-  const rec: FastLaneWait = { schema: WAIT_SCHEMA, pid: process.pid, ...w, owner: bootIdentity(process.pid) }
+  const rec: FastLaneWait = {
+    schema: WAIT_SCHEMA,
+    pid: process.pid,
+    ...w,
+    owner: bootIdentity(process.pid),
+  }
   writeFileSync(tmp, `${JSON.stringify(rec)}\n`)
   renameSync(tmp, file)
 }
@@ -90,7 +103,10 @@ const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const
  * conventional code (128 + signo): a signal would otherwise skip `waitForFlock`'s `finally { endWait() }` and leave
  * the marker on disk. The handlers are removed once `run` settles.
  */
-export async function withFastLaneWaitSignalCleanup<T>(stateDir: string, run: () => Promise<T>): Promise<T> {
+export async function withFastLaneWaitSignalCleanup<T>(
+  stateDir: string,
+  run: () => Promise<T>,
+): Promise<T> {
   const onSignal = (sig: keyof typeof SIGNAL_EXIT_CODES) => {
     clearFastLaneWait(stateDir)
     process.exit(SIGNAL_EXIT_CODES[sig])

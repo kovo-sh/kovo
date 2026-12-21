@@ -94,7 +94,9 @@ test('a fast lane that stops waiting hands the flock to the yielding merge-strea
   void run.then(() => (settled = true))
   const yielded = () =>
     readdirSync(tmp).some(
-      f => f.startsWith('kovo-queue-lock.') && readIfPresent(join(tmp, f)).startsWith('YIELD_FAST_LANE'),
+      f =>
+        f.startsWith('kovo-queue-lock.') &&
+        readIfPresent(join(tmp, f)).startsWith('YIELD_FAST_LANE'),
     )
   while (!yielded() && !settled) await sleep(50)
   assert.equal(gateSaw(fx), null, 'no gate while the fast lane waits')

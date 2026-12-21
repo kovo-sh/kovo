@@ -43,13 +43,17 @@ function marker(dir: string, owner: unknown): void {
   writeFileSync(fastLaneWaitPath(dir), `${JSON.stringify(rec)}\n`)
 }
 
-test('a marker whose live pid carries another start time (reused pid) is ignored', { skip: !linux }, t => {
-  const dir = stateDir(t)
-  const me = bootIdentity(process.pid)
-  assert.ok(me.pidStart, 'this process has a readable start time')
-  marker(dir, { ...me, pidStart: String(Number(me.pidStart) + 1) })
-  assert.equal(readFastLaneWait(dir), null)
-})
+test(
+  'a marker whose live pid carries another start time (reused pid) is ignored',
+  { skip: !linux },
+  t => {
+    const dir = stateDir(t)
+    const me = bootIdentity(process.pid)
+    assert.ok(me.pidStart, 'this process has a readable start time')
+    marker(dir, { ...me, pidStart: String(Number(me.pidStart) + 1) })
+    assert.equal(readFastLaneWait(dir), null)
+  },
+)
 
 test('a marker written on another boot is ignored', { skip: !linux }, t => {
   const dir = stateDir(t)
