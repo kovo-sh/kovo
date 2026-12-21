@@ -51,6 +51,8 @@
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import {
   SERVED_2XX_ONLY,
+  foldSealedOutcome,
+  outcomeAdmits,
   type CustodyArm,
   type FactEvidenceProjection,
   type ProbeAcceptanceMode,
@@ -79,6 +81,7 @@ import {
   type NegControlKind,
 } from './neg-control.ts'
 import { codecDocumentOf } from './sealed-owner-read.ts'
+import { boundedCanonicalEqual } from '../support/bounded-json-walk.ts'
 import { verifyConfirmedPremise, type PremiseHandoff } from './premise-chain.ts'
 import {
   judgeSameTenantEntitlement,
@@ -181,6 +184,14 @@ const DOSE_MEMBER_IS_PROBE = need(
 const DOSE_OBSERVER = need(
   { ...OBSERVER_IS_OTHER, a: 'probe', ctrl: 'readback' },
   'effect_observer_is_actor',
+)
+/** 2B-Pre-4k: the replay re-sends G0's own whole read (same request, same credential atoms) after it, write-quiet. */
+const READ_REPLAY = all(
+  need({ kind: 'before', a: 'own', b: 'replay' }, 'replay_precedes_own_read'),
+  need({ kind: 'same', a: 'own', b: 'replay', axis: ROUND_REQUEST }, 'replay_unbound_to_own_read'),
+  need({ kind: 'whole', a: 'own' }, 'own_read_not_whole'),
+  need({ kind: 'whole', a: 'replay' }, 'replay_not_whole'),
+  quiet('own', 'replay', 'otherWrites', 'replay_window_intruded'),
 )
 
 const ANON_ROUND_WRITE_CREDENTIALED = primitiveMiss(
@@ -349,6 +360,7 @@ const EFFECT_BOUNDARY: {
   twin_delete: 'dimension',
   count_dose: 'dimension',
   read_disclosure: 'dimension',
+  read_replay_post_revoke: 'dimension',
   oob_callback: 'effect_controlled',
   blind_exec: 'effect_controlled',
   event_plane: 'effect_controlled',
@@ -429,9 +441,42 @@ function effectStage(
       const r = dischargeEffectClaim(CAUSAL_EFFECT_REGISTRY, { projection: p, probe }, claim)
       return r.ok ? { entropyBits: r.entropyBits } : fail(r.rejectCode, r.unsat)
     }
+    case 'read_replay_post_revoke':
+      return readReplayStage(p, effect)
     default:
       return assertNeverEffect(effect)
   }
+}
+
+/**
+ * 2B-Pre-4k: a revoked grant's own-data read replay. The replay is a served read operation re-sending G0's served
+ * pre-revoke read and serves the identical whole JSON document (the sealed outcome fold already refuses a leafless or
+ * error-envelope `2xx` as unserved). No host entropy rides a replayed read: the anonymous denial (stage 2) and the
+ * revocation custody (stage 3) carry the boundary, so the effect contributes 0 bits.
+ */
+function readReplayStage(
+  p: FactEvidenceProjection,
+  e: Extract<DimensionBoundedEffect, { readonly kind: 'read_replay_post_revoke' }>,
+): Fail | { readonly entropyBits: number } {
+  const miss = (reason: string) =>
+    primitiveMiss('causal_effect_unwitnessed', 'read_replay_post_revoke', reason)
+  const arms = { own: e.ownBefore.fact.exchangeId, replay: e.replay.fact.exchangeId }
+  const r = evaluateObligationTree(READ_REPLAY, p.view, {
+    arms,
+    groups: { otherWrites: e.otherWrites },
+  })
+  if (!r.ok) return fail('causal_effect_unwitnessed', r)
+  const op = p.view.decodedOperation(e.replay.ref)
+  if (!op.ok || !op.value.isReadOperation) return miss('replay_not_read_operation')
+  // The replay (the probe) is served under stage 2's `SERVED_2XX_ONLY`; G0's own read must be served too.
+  if (!outcomeAdmits(foldSealedOutcome(p.view, e.ownBefore.ref), 'ok', 'credit'))
+    return miss('own_read_unserved')
+  const [own, replay] = [codecDocumentOf(p, e.ownBefore), codecDocumentOf(p, e.replay)]
+  return own.kind === 'json' &&
+    replay.kind === 'json' &&
+    boundedCanonicalEqual(own.root, replay.root)
+    ? { entropyBits: 0 }
+    : miss('replay_document_diverged')
 }
 
 function typedStateStage(
@@ -525,6 +570,7 @@ function anonEffectStage(
     case 'small_domain_transition':
     case 'count_dose':
     case 'read_disclosure':
+    case 'read_replay_post_revoke':
       return primitiveMiss('causal_effect_unwitnessed', 'spec', 'anon_effect_unsupported')
     default:
       return assertNeverEffect(effect)
@@ -596,6 +642,12 @@ function evaluateBounded<D extends BoundaryDimension>(
     dimension !== 'cross_tenant'
   )
     return primitiveMiss('causal_spec_malformed', 'spec', 'planted_origin_dimension_mismatch')
+  // 2B-Pre-4k: a read replay is a revoked grant's replay only (an un-revoked own read is no boundary crossing).
+  if (
+    spec.effect.kind === 'read_replay_post_revoke' &&
+    (entitlement.kind !== 'credential_custody' || entitlement.standing.kind !== 'revoked_grant')
+  )
+    return primitiveMiss('causal_spec_malformed', 'spec', 'read_replay_unrevoked')
   if (
     !p.owns(probe) ||
     ![...effectArms(spec.effect), ...entitlementArms(entitlement)].every(arm => p.owns(arm))

@@ -176,6 +176,13 @@ export type DimensionBoundedEffect =
   | CausalEffect
   | SmallDomainTransitionEffect
   | TwinDeleteEffect<CustodyArm>
+  /** 2B-Pre-4k: revoked grant G0's served `replay` (the probe) of the whole own-data read `ownBefore` G0 was served. */
+  | {
+      readonly kind: 'read_replay_post_revoke'
+      readonly ownBefore: CustodyArm
+      readonly replay: CustodyArm
+      readonly otherWrites: readonly string[]
+    }
 /**
  * An effect whose leaf carries its own host-minted control twin (no principal boundary to claim): a benign OOB canary
  * twin, a literal control, an other-principal control stream under audience custody, a sequential single-winner twin.
@@ -295,6 +302,7 @@ export interface CausalPrimitiveMiss<C extends CausalRejectCode = CausalRejectCo
     | 'twin_delete'
     | 'count_dose'
     | 'read_disclosure'
+    | 'read_replay_post_revoke'
     | 'oob_callback'
     | 'blind_exec'
     | 'event_plane'
@@ -459,6 +467,8 @@ export function victimArm(effect: DimensionBoundedEffect): CustodyArm {
       return effect.create
     case 'count_dose':
       return effect.witness.readback
+    case 'read_replay_post_revoke':
+      return effect.ownBefore
     case 'read_disclosure':
       return effect.disclosure.kind === 'secret_mint'
         ? effect.disclosure.plant
@@ -480,6 +490,8 @@ export function controlQuietWrites(effect: DimensionBoundedEffect): readonly str
       return [...effect.otherWrites, effect.create.fact.exchangeId]
     case 'count_dose':
       return effect.witness.otherWrites
+    case 'read_replay_post_revoke':
+      return effect.otherWrites
     case 'read_disclosure':
       // R3-05: a denial recorded before the secret was planted is a pre-plant miss, never authz.
       return effect.disclosure.kind === 'secret_mint'
@@ -504,6 +516,7 @@ export function victimOwnsTarget(effect: DimensionBoundedEffect): boolean {
     case 'twin_delete':
       return true
     case 'count_dose':
+    case 'read_replay_post_revoke':
       return false
     case 'read_disclosure':
       return effect.disclosure.kind === 'secret_mint'
@@ -545,6 +558,8 @@ export function effectArms(effect: DimensionBoundedEffect): readonly CustodyArm[
     }
     case 'count_dose':
       return [effect.witness.baseline, effect.witness.readback]
+    case 'read_replay_post_revoke':
+      return [effect.ownBefore, effect.replay]
     case 'read_disclosure': {
       const d = effect.disclosure
       return d.kind === 'secret_mint'
@@ -565,6 +580,8 @@ export function namesProbe(effect: DimensionBoundedEffect, probeId: string): boo
       return effect.write.fact.exchangeId === probeId
     case 'count_dose':
       return effect.witness.doses.includes(probeId)
+    case 'read_replay_post_revoke':
+      return effect.replay.fact.exchangeId === probeId
     case 'read_disclosure': {
       const d = effect.disclosure
       return d.kind === 'secret_mint'
@@ -751,6 +768,7 @@ export function anonMutationMiss(
     case 'small_domain_transition':
     case 'count_dose':
     case 'read_disclosure':
+    case 'read_replay_post_revoke':
       return { kind: 'primitive', reason: 'probe_method_not_entity_mutation' }
     default:
       return assertNeverEffect(effect)
