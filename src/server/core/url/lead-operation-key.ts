@@ -4,7 +4,8 @@
  * in-session confirmed-operation suppression.
  *
  *   rest         `METHOD /orgs/:id/members`              concrete ids (incl. prefixed opaque ids) and `{x}` / `:x` /
- *                                                         `[x]` route params all fold into `:id`
+ *                                                         `[x]` route params all fold into `:id`; digit-bearing
+ *                                                         static words (`search-v2`, `login-2fa`) stay literal
  *   multiplexed  `POST /graphql#gql:mutation:createWidget`  the protocol opId (`#gql:` / `#trpc:` / `#next-action:` /
  *                                                         `#jsonrpc:` / `#msg:`) is part of the identity, so distinct
  *                                                         operations on one transport never collide or supersede
@@ -30,7 +31,8 @@ export function canonicalLeadOperationKey(
   opId?: string | null,
 ): string {
   const split = splitOperationSuffix(rawPath)
-  const shaped = normalizeRouteTemplate(split.path)
+  // A folded `:id` is a coverage wildcard (`leadOperationKeyCovers`): digit-bearing static words stay literal.
+  const shaped = normalizeRouteTemplate(split.path, { literalDigitBearingWords: true })
   return mintOperationKey({
     method,
     endpoint: withOperationSuffix(shaped, protocolOpIdOf(opId) || split.opId),
