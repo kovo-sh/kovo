@@ -1,0 +1,137 @@
+/**
+ * Run-scoped Layer 6B/6C wire sensors of a lab booted by `LabRunner`: the run's one `kovo-net-sinkhole` (armed right
+ * after its `--internal` bridge exists, before any service container) and a `kovo-db-tap` in front of every
+ * non-primary network database service.
+ *
+ * ONE decision feeds both halves of a tapped launch: {@link LabRunWireSensors.launchPlanFor} yields the DB container's
+ * resolver and network identity (`behind_db_tap`: it answers no alias) together with the tap plan, so a DB that drops
+ * its aliases always gets the tap that takes them over. A run with no armed sinkhole (a lab launched elsewhere, a
+ * direct service launch) keeps the engine resolver and plain service aliases.
+ *
+ * `release` / `releaseAll` close every host stream of a run exactly once (the containers carry the run's lab labels
+ * and are reaped with it).
+ */
+import { planLabDbTap, startLabDbTap } from './lab-db-tap-sidecar.ts'
+import type { LabDbTapPlan } from './lab-db-tap-sidecar.ts'
+import { startLabNetSinkhole } from './lab-net-sinkhole-sidecar.ts'
+import type {
+  LabContainerNetworkIdentity,
+  LabContainerResolver,
+  LabDatabaseKind,
+} from './lab-proxy-container-args.ts'
+import type { DockerRunner } from './lab-proxy-spec.ts'
+import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
+
+type Emit = (kind: string, message: string, detail: Record<string, unknown>) => void
+
+interface ArmedRun {
+  readonly networkName: string
+  readonly sinkholeIp: LabBridgeIpv4
+  readonly sensorDir: string
+  readonly image: string
+  readonly user: string
+  /** The run's event sink (`lab.*` run events): every sensor of the run reports through it. */
+  readonly emit: Emit
+  readonly closers: Array<() => Promise<void>>
+}
+
+/** How one service container launches: its resolver, its network identity, and whether a tap fronts it. */
+export interface LabServiceWirePlan {
+  readonly resolver: LabContainerResolver
+  readonly networkIdentity: LabContainerNetworkIdentity
+  readonly tap: LabDbTapPlan
+}
+
+export class LabRunWireSensors {
+  readonly #runs = new Map<string, ArmedRun>()
+
+  /** Start the run's sinkhole on its bridge block; every later service launch of the run names it with `--dns`. */
+  async arm(
+    docker: DockerRunner,
+    input: {
+      readonly runId: string
+      readonly networkName: string
+      readonly subnet: string
+      readonly sensorDir: string
+      readonly image: string
+      readonly user: string
+      readonly ownerLabels: Readonly<Record<string, string>>
+      readonly signal: AbortSignal | undefined
+      readonly onContainerNamed: (containerName: string) => void
+      readonly emit: Emit
+    },
+  ): Promise<void> {
+    if (this.#runs.has(input.runId)) throw new Error(`lab run ${input.runId} already has wire sensors armed`)
+    const sinkhole = await startLabNetSinkhole(docker, input)
+    this.#runs.set(input.runId, {
+      networkName: input.networkName,
+      sinkholeIp: sinkhole.ip,
+      sensorDir: input.sensorDir,
+      image: input.image,
+      user: input.user,
+      emit: input.emit,
+      closers: [() => sinkhole.close()],
+    })
+  }
+
+  launchPlanFor(runId: string, input: { kind: LabDatabaseKind | null; isPrimary: boolean }): LabServiceWirePlan {
+    const armed = this.#runs.get(runId)
+    if (armed === undefined) {
+      return {
+        resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
+        networkIdentity: { kind: 'service_aliases' },
+        tap: { kind: 'untapped', reason: 'sensors_not_armed' },
+      }
+    }
+    const tap = planLabDbTap(input)
+    return {
+      resolver: { kind: 'lab_sinkhole', ip: armed.sinkholeIp },
+      networkIdentity: tap.kind === 'tapped' ? { kind: 'behind_db_tap' } : { kind: 'service_aliases' },
+      tap,
+    }
+  }
+
+  /** Start the tap a {@link launchPlanFor} `tapped` plan promised, in front of the just-launched DB container. */
+  async startTap(
+    docker: DockerRunner,
+    input: {
+      readonly runId: string
+      readonly plan: Extract<LabDbTapPlan, { kind: 'tapped' }>
+      readonly service: string
+      readonly aliases: readonly string[]
+      readonly port: number
+      readonly upstreamContainer: string
+      readonly ownerLabels: Readonly<Record<string, string>>
+      readonly signal: AbortSignal | undefined
+      readonly onContainerNamed: (containerName: string) => void
+    },
+  ): Promise<void> {
+    const armed = this.#runs.get(input.runId)
+    if (armed === undefined) throw new Error(`lab run ${input.runId}: a tapped launch outlived its wire sensors`)
+    const tap = await startLabDbTap(docker, {
+      ...input,
+      networkName: armed.networkName,
+      protocol: input.plan.protocol,
+      sensorDir: armed.sensorDir,
+      image: armed.image,
+      user: armed.user,
+      emit: armed.emit,
+    })
+    armed.closers.push(() => tap.close())
+  }
+
+  async release(runId: string): Promise<void> {
+    const armed = this.#runs.get(runId)
+    if (armed === undefined) return
+    this.#runs.delete(runId)
+    const outcomes = await Promise.allSettled(armed.closers.map(close => close()))
+    const errors = outcomes.flatMap(o => (o.status === 'rejected' ? [o.reason as unknown] : []))
+    if (errors.length > 0) throw new AggregateError(errors, `lab run ${runId}: closing wire sensors failed`)
+  }
+
+  async releaseAll(): Promise<void> {
+    const outcomes = await Promise.allSettled([...this.#runs.keys()].map(runId => this.release(runId)))
+    const errors = outcomes.flatMap(o => (o.status === 'rejected' ? [o.reason as unknown] : []))
+    if (errors.length > 0) throw new AggregateError(errors, 'lab runner: closing wire sensors failed')
+  }
+}

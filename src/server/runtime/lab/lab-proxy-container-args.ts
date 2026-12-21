@@ -8,6 +8,8 @@ import {
   assertSafeLabImageReference,
   assertValidNonRootNumericUser,
 } from './lab-proxy-spec.ts'
+import { LAB_BRIDGE_POOL_CIDR } from './sandbox-rule-dns.ts'
+import type { LabBridgeIpv4 } from './sandbox-rule-dns.ts'
 
 // ===========================================================================
 // Writable database overlays & container run argv
@@ -234,6 +236,26 @@ export interface LabContainerRunArgsInput {
   entrypoint?: string
   /** Owner-identity labels (`ContainerSupervisor.ownerExtraLabels()`); validated fail-closed by {@link labOwnerLabelArgs}. */
   extraLabels?: Readonly<Record<string, string>>
+  resolver: LabContainerResolver
+  networkIdentity: LabContainerNetworkIdentity
+}
+
+/**
+ * Where the container's embedded resolver forwards non-lab names: the run's `kovo-net-sinkhole` (`--dns`), or the
+ * engine default when no sinkhole is bound for the launch (an `--internal` bridge resolves no outside name either way).
+ */
+export type LabContainerResolver =
+  | { readonly kind: 'lab_sinkhole'; readonly ip: LabBridgeIpv4 }
+  | { readonly kind: 'engine_internal'; readonly reason: 'sinkhole_not_bound' }
+
+/** `behind_db_tap`: the DB container answers no alias; its `kovo-db-tap` answers them and dials it by name. */
+export type LabContainerNetworkIdentity =
+  | { readonly kind: 'service_aliases' }
+  | { readonly kind: 'behind_db_tap' }
+
+/** Every network alias a service answers on (its name + Compose aliases), filtered to safe DNS labels. */
+export function labServiceNetworkAliases(serviceName: string, networkAliases: readonly string[] | undefined): string[] {
+  return [...new Set([serviceName, ...(networkAliases ?? [])])].filter(alias => SAFE_SERVICE_NAME.test(alias))
 }
 
 /** `SAFE_LABEL_VALUE` plus `[`/`]`: the owner PID-namespace label is `readlink /proc/self/ns/pid` (`pid:[N]`). */
@@ -270,9 +292,10 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
     `lab container "${input.serviceName}"`,
   )
   const containerUser = assertValidNonRootNumericUser(input.user, LAB_CONTAINER_USER_ENV)
-  const aliases = [...new Set([input.serviceName, ...(input.networkAliases ?? [])])].filter(alias =>
-    SAFE_SERVICE_NAME.test(alias),
-  )
+  const aliases =
+    input.networkIdentity.kind === 'service_aliases'
+      ? labServiceNetworkAliases(input.serviceName, input.networkAliases)
+      : []
   const labels: string[] = [
     `${LAB_LABELS.lab}=1`,
     `${LAB_LABELS.run}=${input.runId}`,
@@ -289,6 +312,7 @@ export function buildLabContainerRunArgs(input: LabContainerRunArgsInput): strin
     input.networkName,
   ]
   for (const alias of aliases) args.push('--network-alias', alias)
+  if (input.resolver.kind === 'lab_sinkhole') args.push('--dns', input.resolver.ip)
   args.push('--user', containerUser, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges')
   if (input.readOnly !== false) args.push('--read-only')
   args.push('--tmpfs', '/tmp:rw,nosuid,nodev,size=64m')
@@ -356,7 +380,7 @@ export function buildLabNetworkCreateArgs(
  * historical `/28` slots and 12+ service stacks grow to a `/27`, `/26`, ... instead of failing IPAM.
  */
 const LAB_SUBNET_POOL = Object.freeze({
-  cidr: '10.220.0.0/18',
+  cidr: LAB_BRIDGE_POOL_CIDR,
   /** Second octet pair `10.220`; the pool spans third octets `0..63`. */
   octets: '10.220',
   poolPrefix: 18,
@@ -367,8 +391,8 @@ const LAB_SUBNET_POOL = Object.freeze({
 
 /** Addresses Docker withholds from containers on every bridge: network, gateway, broadcast. */
 const LAB_BRIDGE_RESERVED_ADDRESSES = 3
-/** Non-service containers attached to every lab bridge: the loopback proxy plus one sidecar. */
-const LAB_BRIDGE_INFRA_CONTAINERS = 2
+/** Non-service containers attached to every lab bridge: the loopback proxy, the `kovo-ext` sidecar, the sinkhole. */
+const LAB_BRIDGE_INFRA_CONTAINERS = 3
 
 /** An aligned pool block: `unit` is its offset in `/28` units, `prefix` its CIDR length. */
 interface LabSubnetBlock {
@@ -383,14 +407,17 @@ function labSubnetBlockUnits(prefix: number): number {
 
 /**
  * The ONE stack-size derivation shared by the allocator and the validator: the smallest prefix (at
- * most `/28`) whose block holds `serviceCount` services, the proxy + sidecar, and the bridge's
+ * most `/28`) whose block holds `serviceCount` services, a db-tap per non-primary service, the proxy + ext sidecar +
+ * sinkhole, and the bridge's
  * network/gateway/broadcast addresses. Stacks larger than the whole pool fail fast.
  */
 function labSubnetPrefixForStack(serviceCount: number): number {
   if (!Number.isInteger(serviceCount) || serviceCount < 1) {
     throw new Error(`Lab stack service count ${serviceCount} must be a positive integer.`)
   }
-  const addresses = serviceCount + LAB_BRIDGE_INFRA_CONTAINERS + LAB_BRIDGE_RESERVED_ADDRESSES
+  // Every non-primary service may be a network database fronted by its own `kovo-db-tap`.
+  const dbTaps = serviceCount - 1
+  const addresses = serviceCount + dbTaps + LAB_BRIDGE_INFRA_CONTAINERS + LAB_BRIDGE_RESERVED_ADDRESSES
   const hostBits = 32 - Math.clz32(addresses - 1)
   const prefix = Math.min(LAB_SUBNET_POOL.unitPrefix, 32 - hostBits)
   if (prefix < LAB_SUBNET_POOL.poolPrefix) {

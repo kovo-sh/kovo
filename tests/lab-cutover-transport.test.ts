@@ -38,6 +38,8 @@ function runInput(overrides: Partial<LabContainerRunArgsInput> = {}): LabContain
     pidsLimit: 128,
     user: '65534:65534',
     extraLabels: OWNER_LABELS,
+    resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
+    networkIdentity: { kind: 'service_aliases' },
     ...overrides,
   }
 }

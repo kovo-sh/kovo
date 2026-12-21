@@ -76,7 +76,8 @@ type LabEgressSinkEvent =
   | { kind: 'rejected'; peerIp: string | null; reason: LabEgressRejectReason; detail: string }
   | { kind: 'upstream_failed'; peerIp: string; containerName: string; detail: string }
 
-type PeerAttestation =
+/** Kernel-observed peer IP resolved to one container of this run (shared by every lab-bridge sensor). */
+export type LabNetworkPeerAttestation =
   | { kind: 'attested'; containerId: string; containerName: string }
   | { kind: 'rejected'; reason: LabEgressRejectReason; detail: string }
 
@@ -94,12 +95,15 @@ function addressIp(raw: unknown): string {
   return typeof raw === 'string' ? (raw.split('/')[0] ?? '') : ''
 }
 
-/** Resolve `peerIp` on the run's network to one container and require this run's host-stamped lab labels. */
-async function attestPeer(
+/**
+ * Resolve `peerIp` on the run's network to one container and require this run's host-stamped lab labels; the egress
+ * sink, the `kovo-db-tap` and the `kovo-net-sinkhole` host streams all attribute their peers through this one check.
+ */
+export async function attestLabNetworkPeer(
   docker: DockerRunner,
   input: { runId: string; networkName: string; peerIp: string },
-): Promise<PeerAttestation> {
-  const fail = (reason: LabEgressRejectReason, detail: string): PeerAttestation => ({
+): Promise<LabNetworkPeerAttestation> {
+  const fail = (reason: LabEgressRejectReason, detail: string): LabNetworkPeerAttestation => ({
     kind: 'rejected',
     reason,
     detail,
@@ -220,7 +224,7 @@ async function startLabProxyEgressSink(input: {
     const peerIp = connectPeerIp(req)
     if (peerIp === null)
       return malformed(client, `CONNECT authority ${String(req.url).slice(0, 64)} is not an IP`)
-    const attestation = await attestPeer(input.docker, {
+    const attestation = await attestLabNetworkPeer(input.docker, {
       runId: input.runId,
       networkName: input.networkName,
       peerIp,

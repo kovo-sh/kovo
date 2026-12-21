@@ -14,7 +14,10 @@
  * (`owned: false`) is only ever detached from, never removed.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { chmodSync } from 'node:fs'
+import type { Server, Socket } from 'node:net'
 import { isAbsolute, join } from 'node:path'
+import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import { DEFAULT_UNPRIVILEGED_LAB_USER } from '../../lab-proxy.ts'
 import {
   LAB_LABELS,
@@ -251,4 +254,33 @@ export async function bindExternalOobRelaySocket(
   if (probe.kind === 'live')
     throw new Error(`kovo-ext OOB relay socket ${relaySocketPath} is held by another live listener`)
   return { relaySocketPath, publicBaseUrl: `http://${pipe.host}:${pipe.port}` }
+}
+
+/**
+ * Bind a lab-bridge sensor's host AF_UNIX stream server (`kovo-db-tap` / `kovo-net-sinkhole`) inside the run's 0700
+ * proxy handshake dir: the inode is `0666` so the sensor container's uid can dial it, and teardown (on `host`)
+ * destroys every live stream before closing the listener (which unlinks the socket).
+ */
+export async function listenLabSensorSocket(host: TeardownHost, server: Server, socketPath: string): Promise<void> {
+  const sockets = new Set<Socket>()
+  server.on('connection', (socket: Socket) => {
+    sockets.add(socket)
+    socket.once('close', () => sockets.delete(socket))
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(socketPath, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+  host.defer(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        for (const socket of sockets) socket.destroy()
+        sockets.clear()
+        server.close(err => (err ? reject(err) : resolve()))
+      }),
+  )
+  chmodSync(socketPath, 0o666)
 }

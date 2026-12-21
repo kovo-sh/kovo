@@ -22,6 +22,7 @@
  * twice through different aliases is refused, so the engine can never pick a different alias than the check read.
  */
 import { posix } from 'node:path'
+import { checkLabBridgeIp, checkLabDnsServer } from './sandbox-rule-dns.ts'
 
 /** Engine verbs with a reviewed grammar; `volume` / `network` / `image` / `container` dispatch on a sub-verb. */
 export type SandboxRuleVerb =
@@ -334,6 +335,9 @@ const CONTAINER_SPEC_ROWS: readonly FlagRow[] = [
   ['--network', CONTAINER_NETWORK],
   ['--network-alias', ANY],
   ['--add-host', ADD_HOST_LOOPBACK],
+  // The run's `kovo-net-sinkhole` (its resolver / pinned address) on the `--internal` lab bridge pool only.
+  ['--dns', valueFlag(checkLabDnsServer)],
+  ['--ip', valueFlag(checkLabBridgeIp)],
   ['--user', nonRootUser(true), 'u'],
   ['--group-add', GROUP_ADD],
   ['--userns', USERNS_KEEP_ID],
