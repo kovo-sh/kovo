@@ -274,7 +274,9 @@ export async function runLivenessTick(ports: LivenessPorts): Promise<TickResult>
   const owner = fs.mergeLockOwner()
   const local = owner?.pid != null && (owner.host === null || owner.host === ps.hostname)
   const holder =
-    local && owner?.pid != null && ps.alive(owner.pid, owner.identity) ? { pid: owner.pid, atMs: owner.atMs } : null
+    local && owner?.pid != null && ps.alive(owner.pid, owner.identity)
+      ? { pid: owner.pid, atMs: owner.atMs }
+      : null
   const parked = holder ? new Set(await ports.pressure.parked()) : new Set<string>()
   const state = decide({
     nowMs,

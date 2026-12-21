@@ -137,7 +137,8 @@ export function evaluateTrainStall(input: StallInput): TrainStall {
     }, null)
   const oldestCriticalWaitMs = oldestWait(queued.filter(e => e.priority === 'critical'))
   const inFlight = entries.filter(e => e.state === 'in_flight')
-  const isLive = (e: StallEntry) => typeof e.claimedBy === 'number' && input.pidAlive(e.claimedBy, parseBootIdentity(e.claimOwner))
+  const isLive = (e: StallEntry) =>
+    typeof e.claimedBy === 'number' && input.pidAlive(e.claimedBy, parseBootIdentity(e.claimOwner))
   const deadClaims = inFlight
     .filter(e => !isLive(e))
     .map(e => ({
