@@ -94,7 +94,6 @@ async function settleRbac(
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: boundRoleWitnessTestPort(() => []),
       ensureAnonControl: async () => undefined,
-      guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
       scriptGuardAnchor: guard ? { anchor: guard.script, scope: 'target' } : null,
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
       onCounter: name => calls.counters.push(name),

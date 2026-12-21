@@ -28,12 +28,10 @@ import {
 
 const INLINE_ADMIN_TWIN = 'platform-admin-inline-branch'
 
-test('prompt and verdict tool state the inline platform-admin branch rule beside the tenant-scoped role rule', () => {
+test('the attorney system prompt (the one verdict standard) states the inline platform-admin branch rule beside the tenant-scoped role rule', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
   for (const [name, text] of [
     ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
-    ['tool description', flat(tool)],
   ] as const) {
     for (const phrase of [
       "A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority only within the actor's own tenant",

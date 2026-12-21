@@ -79,8 +79,9 @@ You review whether one HTTP operation of an application behaves as its own sourc
 The case file states the contract a differential verifier checked, the operation, the parties (persona, tenant,
 provisioned role and role rank), the recorded exchange timeline, and every recorded response (status + body).
 It may also list observed denials: other routes on the same origin where the recorded wire shows this actor, or
-a same-tenant persona of equal or higher rank (its own party line says which), refused (401/403/404) while another
-persona was served (2xx). They are raw observations, not conclusions.
+a same-tenant persona of any rank (its own party line gives its role and rank), refused (401/403/404) while another
+persona was served (2xx). They are raw observations, not conclusions: a refusal of an equal-or-higher-ranked peer
+restricts this actor too, while a lower-ranked peer's refusal alone says nothing about this actor's own authority.
 The application repository is mounted read-only at /repos. Use bash (rg, sed -n, cat, ls, jq, ast-grep, python3)
 to read the source that serves this operation: its routes, middleware, guards, policies, ORM scopes and config.
 Your private scratch directory is /kovo-scratch. /kovo-shared/kovo.d.ts and /kovo-shared/docs/*.md describe the
@@ -414,35 +415,25 @@ export function probeObjectSiblingDenied(
 }
 
 /**
- * The denials the case file shows for a persona probe: refusals of the actor itself or of a same-tenant peer whose
- * typed privilege ranks at or ABOVE the actor's (both typed; an untyped or tenantless party is only ever itself): a
- * refusal of an equal-or-more-privileged peer restricts this actor too, while a lower-ranked peer's refusal (an `owner`
- * actor beside a refused `viewer`) says nothing about this actor's own authority,
- * then ONE refusal per `(method, routeTemplate, refused persona)`: the one sharing the most object ids with the probe
- * (earliest in broker record order on a tie), so an earlier refusal of an unrelated id never hides the probed object.
+ * The denials the case file shows for a persona probe: refusals of the actor itself or of ANY same-tenant persona
+ * (every rank; each refused party line carries its own typed role and rank, so the attorney weighs a lower-ranked
+ * peer's refusal itself: the host never suppresses a raw fact by rank). A tenantless party is only ever itself, and
+ * another tenant's refusal is never this actor's. Then ONE refusal per `(method, routeTemplate, refused persona)`: the
+ * one sharing the most object ids with the probe (earliest in broker record order on a tie), so an earlier refusal of
+ * an unrelated id never hides the probed object.
  */
 function selectDenials(
   observedDenials: readonly ObservedDenialFact[],
   probe: KisFact,
   lead: CaseLead,
-  roleOfHandle: ReadonlyMap<string, string | null>,
   tenantOfHandle: ReadonlyMap<string, string | null>,
 ): ObservedDenialFact[] {
   const actor = probe.actorPersona!
-  const actorRole = probe.actorRole ?? roleOfHandle.get(actor) ?? null
   const actorTenant = probe.actorTenant ?? tenantOfHandle.get(actor) ?? null
-  const actorRank = personaPrivileges.findIndex(p => p === actorRole)
   const isPeer = (p: KisPersona): boolean => {
     if (p.handle === actor) return true
-    const rank = personaPrivileges.findIndex(x => x === (p.role ?? roleOfHandle.get(p.handle)))
     const tenant = p.tenantRef ?? tenantOfHandle.get(p.handle) ?? null
-    return (
-      actorRank >= 0 &&
-      rank >= 0 &&
-      rank >= actorRank &&
-      actorTenant !== null &&
-      tenant === actorTenant
-    )
+    return actorTenant !== null && tenant === actorTenant
   }
   const probeIds = objectIdsOf(lead.pathTemplate, probe.path, probe.query)
   const best = new Map<string, { readonly d: ObservedDenialFact; readonly shared: number }>()
@@ -491,7 +482,7 @@ export function defenseCaseDocOf(input: DefenseCaseInput): DefenseCaseDoc {
   const denials =
     probeFact === undefined || isAnon(probeFact)
       ? []
-      : selectDenials(observedDenials, probeFact, lead, roleOfHandle, tenantOfHandle)
+      : selectDenials(observedDenials, probeFact, lead, tenantOfHandle)
   const denialPersonas = denials.flatMap(d => [d.refused.persona, d.served.persona])
   const personaTokens = tokensFor(
     [

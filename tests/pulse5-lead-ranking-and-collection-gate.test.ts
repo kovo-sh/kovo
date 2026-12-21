@@ -342,7 +342,6 @@ async function collectionGateScenario(ownerReplayStatus: 200 | 403) {
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses,
         ensureAnonControl: async () => undefined,
-        guardAnchors: { kind: 'unavailable', reason: 'test_no_repo' },
         scriptGuardAnchor: null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
         onCounter: (k: string, d = 1) => void counters.set(k, (counters.get(k) ?? 0) + d),
@@ -388,7 +387,13 @@ describe('collection_read_gate owner replay', () => {
       [replays[0]!.followRedirects, replays[0]!.disableAutoReauth, replays[0]!.quiesceMode],
       [false, true, 'EXCLUSIVE_PROVE'],
     )
-    assert.equal(counters.get('coding_prove.rbac.collection_gate_owner_replay.sent'), 1)
+    // The dominance pair (declared-rank replay peer on an empty ledger) replays the refused read first, so the
+    // collection-gate replay finds it already paired: still exactly ONE owner replay.
+    assert.equal(counters.get('coding_prove.rbac.dominance_pair.paired'), 1)
+    assert.equal(
+      counters.get('coding_prove.rbac.collection_gate_owner_replay.no_unpaired_collection_denial'),
+      1,
+    )
     assert.equal(first.confirmed, false, 'a pair sealed after the probe never binds its own round')
     assert.equal(second.confirmed, true, `${second.reasonCode} ${second.hint ?? ''}`)
   })

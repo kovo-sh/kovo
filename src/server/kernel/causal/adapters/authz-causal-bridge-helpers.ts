@@ -31,6 +31,7 @@ import { codecDocumentOf } from '../sealed-owner-read.ts'
 import type { NegControl, PersonaTenancy } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import { visibilityDenialArms } from '../visibility-entitlement.ts'
+import { sealedBodyText } from '../../wire-leaves.ts'
 
 export type CrossTenantAuthzFamily = 'tenancy_canary' | 'field_scope_rls' | 'tenancy_numeric_delta'
 export type IntraTenantRoleAuthzFamily = 'intra_tenant_rbac' | 'repeated_transition'
@@ -461,8 +462,7 @@ export function bodyText(
   arm: CustodyArm,
   plane: 'request' | 'response',
 ): string | null {
-  const t = p.view.rawBodyText(arm.ref, plane)
-  return !('kind' in t) ? p.view.read(t) : t.suffix === 'envelope_absent' ? '' : null
+  return sealedBodyText(p.view, arm.ref, plane)
 }
 
 /** Whether `effect` is a `host_planted` typed-state delta whose entity anchor is a served read (not a served create). */

@@ -55,12 +55,10 @@ const RULE_PHRASES = [
   'unless a create handler or shared create policy for that entity restricts which containers the caller may create in.',
 ]
 
-test('prompt and verdict tool both state the visibility-tier grant and unscoped-create rules', () => {
+test('the attorney system prompt (the one verdict standard) state the visibility-tier grant and unscoped-create rules', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
   for (const [name, text] of [
     ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
-    ['tool description', flat(tool)],
   ] as const)
     for (const phrase of RULE_PHRASES)
       assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)

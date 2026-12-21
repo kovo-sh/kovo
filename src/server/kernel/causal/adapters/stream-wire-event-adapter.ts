@@ -39,6 +39,7 @@ import { poisons } from './authz-causal-bridge-helpers.ts'
 import {
   adapterMiss,
   armsForeign,
+  assertNever,
   requestCarries,
   servedOk,
   type CausalAdapterEvaluation,
@@ -337,8 +338,4 @@ export function adaptStreamWireEvent<D extends BoundaryDimension>(
     default:
       return assertNever(e)
   }
-}
-
-function assertNever(x: never): never {
-  throw new TypeError(`unknown causal adapter arm ${JSON.stringify(x)}`)
 }

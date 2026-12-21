@@ -17,8 +17,6 @@ interface Dialect {
   readonly asText: (column: string) => string
   /** Exact (binary) text equality of `column` and `value`. */
   readonly equals: (column: string, value: string) => string
-  /** Binary equality of `column`'s handle form (text before the first `@`, lower-cased, `_` -> `-`) and `value`. */
-  readonly handleFormEquals: (column: string, value: string) => string
   /** Binary (case-sensitive, wildcard-free) containment of `value` anywhere in `column`'s text form. */
   readonly contains: (column: string, value: string) => string
   /** One JSON-array cell aggregating `object` (JSON object expr over `pairs`) across the matched rows. */
@@ -137,7 +135,7 @@ const pgConstraintColumns = (contype: 'p' | 'f', object: string): string =>
 /**
  * `column`'s text form under the explicit binary `"C"` collation, so a comparison never takes the column's own one: a
  * `citext` / ICU (possibly nondeterministic, case-insensitive) collation would widen `=` past binary equality, and
- * `strpos` / `split_part` refuse a nondeterministic collation outright.
+ * `strpos` refuses a nondeterministic collation outright.
  */
 const pgBinaryText = (column: string): string => `CAST(${column} AS text) COLLATE "C"`
 
@@ -167,10 +165,6 @@ const POSTGRES: Dialect = {
   text: v => `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
   asText: c => `CAST(${c} AS text)`,
   equals: (c, v) => `${pgBinaryText(c)} = convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
-  // Case folding runs under the database's default collation (always deterministic), as before, not ASCII-only "C".
-  handleFormEquals: (c, v) =>
-    `replace(lower(split_part(${pgBinaryText(c)}, '@', 1) COLLATE "default"), '_', '-') COLLATE "C" = ` +
-    `convert_from(decode('${hex(v)}', 'hex'), 'UTF8')`,
   contains: (c, v) =>
     `strpos(${pgBinaryText(c)}, convert_from(decode('${hex(v)}', 'hex'), 'UTF8')) > 0`,
   jsonRows: (pairs, from) =>
@@ -237,9 +231,6 @@ const MYSQL: Dialect = {
   text: v => `CONVERT(X'${hex(v)}' USING utf8mb4)`,
   asText: c => `CAST(${c} AS CHAR)`,
   equals: (c, v) => `CAST(CAST(${c} AS CHAR) AS BINARY) = CAST(X'${hex(v)}' AS BINARY)`,
-  handleFormEquals: (c, v) =>
-    `CAST(REPLACE(LOWER(SUBSTRING_INDEX(CAST(${c} AS CHAR), '@', 1)), '_', '-') AS BINARY) = ` +
-    `CAST(X'${hex(v)}' AS BINARY)`,
   contains: (c, v) =>
     `LOCATE(CAST(X'${hex(v)}' AS BINARY), CAST(CAST(${c} AS CHAR) AS BINARY)) > 0`,
   jsonRows: (pairs, from) =>
@@ -278,11 +269,6 @@ const SQLITE: Dialect = {
   text: v => `CAST(X'${hex(v)}' AS TEXT)`,
   asText: c => `CAST(${c} AS TEXT)`,
   equals: (c, v) => `CAST(${c} AS TEXT) = CAST(X'${hex(v)}' AS TEXT) COLLATE BINARY`,
-  handleFormEquals: (c, v) => {
-    const t = `CAST(${c} AS TEXT)`
-    const local = `CASE WHEN instr(${t}, '@') > 0 THEN substr(${t}, 1, instr(${t}, '@') - 1) ELSE ${t} END`
-    return `replace(lower(${local}), '_', '-') = CAST(X'${hex(v)}' AS TEXT) COLLATE BINARY`
-  },
   contains: (c, v) => `instr(CAST(${c} AS TEXT), CAST(X'${hex(v)}' AS TEXT)) > 0`,
   jsonRows: (pairs, from) =>
     `SELECT json_group_array(json_object(${pairList(pairs)})) FROM ${from}`,

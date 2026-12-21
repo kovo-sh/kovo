@@ -42,12 +42,14 @@ import type { PremiseHandoff } from '../premise-chain.ts'
 import {
   adapterMiss,
   armsForeign,
+  assertNever,
   obligationGate,
   requestCarries,
   servedOk,
   type CausalAdapterEvaluation,
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
+import { sealedBodyText } from '../../wire-leaves.ts'
 
 const deniedOnWire = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
   const o = foldSealedOutcome(p.view, arm.ref)
@@ -296,10 +298,8 @@ function sameReading(a: TypedOutcome, b: TypedOutcome): boolean {
 }
 
 /** The sealed whole raw request body (`''`: bodiless; `null`: lossy, truncated or unobserved). */
-function sealedBody(p: FactEvidenceProjection, arm: CustodyArm): string | null {
-  const body = p.view.rawBodyText(arm.ref, 'request')
-  return !('kind' in body) ? p.view.read(body) : body.suffix === 'envelope_absent' ? '' : null
-}
+const sealedBody = (p: FactEvidenceProjection, arm: CustodyArm): string | null =>
+  sealedBodyText(p.view, arm.ref, 'request')
 
 /**
  * The run's slots are exactly `arms` in order, each reading its outcome off the sealed wire, and (QA-F25EF5CEB) each
@@ -480,8 +480,4 @@ export function adaptMixedOpRace(
     },
     p,
   )
-}
-
-function assertNever(x: never): never {
-  throw new TypeError(`unknown causal adapter arm ${JSON.stringify(x)}`)
 }

@@ -92,7 +92,10 @@ export interface AntiAbuseParityInput {
   readonly invalidBurst: readonly AntiAbuseExchange[]
   readonly validControl: AntiAbuseExchange | null | undefined
   readonly authCustody: ObservedAuthCustodyFacts | null
-  /** C107: a read carrying a control-minted JSON-body token + its bracket; `null`: unsent, never credits. */
+  /**
+   * C107: a read carrying a control-minted JSON-body token + its bracket; `null`: unsent, never credits. DJ-AFL: on a
+   * wire-proven `2xx` burst, the post-control's session readback + its cookie-ablation bracket (required).
+   */
   readonly tokenReadback?: AntiAbuseTokenReadback | null
   /** DJ-AFL: the valid credential sent before the burst (twin of `validControl`) and its session-cookie readback. */
   readonly preControl?: AntiAbuseExchange | null
@@ -1056,6 +1059,8 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
         preControl: preArm(pre),
         postControl: { id: ctrl.exchangeId, ref: ctrlRef!, fields: ctrlFields },
         readback: preBracket(),
+        postReadback:
+          rb && nc && live ? { readback: rb, negativeControl: nc, livenessReplay: live } : null,
       })
     : null
   if (wireGate && !wireGate.ok) return rej(wireGate.suffix, wireGate.need, wireGate.reason)

@@ -7,12 +7,10 @@
  *     it and the declared roles do not order them the other way.
  * The probe is the `probe` slot (`role:` tag / `kovo.bind`), else the first same-tenant authenticated exchange some
  * configured persona outranks; the privileged control is the bound `privilegedControl` slot, else `control`, else the
- * latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. Exactly one
- * host-verified premise reaches the kernel, in cascade order: a live-ledger wire denial witness, else the ADVISORY
- * script-named `kovo.bind({ guardAnchor })` (one the injected `guardAnchors` port does not verify falls through, its
- * `guard_anchor_<reason>` stage kept as telemetry), else the port's auto-resolved route guard of the probe operation.
- * Production mounts `guardAnchors` `unavailable` (the static guard verifier is retired), so the live wire witness is
- * the premise. The untouched kernel judges premise, control and probe.
+ * latest earlier same-tenant 2xx call of the probe's own operation + path whose persona outranks the probe's. The
+ * host-verified premise is the live-ledger wire denial witness. The static source guard verifier is retired: a
+ * script-named `kovo.bind({ guardAnchor })` never binds and falls through (`RETIRED_GUARD_ANCHOR`, kept as telemetry).
+ * The untouched kernel judges premise, control and probe.
  */
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
@@ -52,14 +50,8 @@ import {
   type RbacArmBrokerDeps,
 } from './prove-rbac-arm-broker.ts'
 import { controlExchangesFor, markerReadbackFieldOf } from './prove-rbac-cutover-wiring.ts'
-import type { ProveGuardAnchorPort, ProveKernelSnapshotPort } from './prove-host-core.ts'
-import {
-  adviseNamedAnchor,
-  anchorFallthroughNote,
-  autoGuardMissNote,
-  autoResolvedGuardPremise,
-} from './prove-rbac-premise-source.ts'
-import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
+import type { ProveKernelSnapshotPort } from './prove-host-core.ts'
+import { RETIRED_GUARD_ANCHOR, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { CausalDeltaClaim, RbacSmallDomainK6 } from './prove-causal-authz-settlement.ts'
@@ -94,8 +86,6 @@ export type { ProveRbacPersona }
 export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
   readonly kernel: BoundKernel
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
-  /** Guard-anchor verifier port `input.guardAnchor` binds through (`unavailable` in production: retired verifier). */
-  readonly guardAnchors: ProveGuardAnchorPort
   /** The round's `kovo.bind({ guardAnchor, guardScope })`, else null (`input.guardAnchor` is the CLI spelling). */
   readonly scriptGuardAnchor: ProofScriptGuardAnchor | null
   /** KIS tap on the kernel evaluation (the lead tap's `premise_gap` admission replays a rejected round from it). */
@@ -219,9 +209,13 @@ const refusedThenDoneConfirmed = (
  * A CLI `--guard-anchor` that contradicts the round's `kovo.bind({ guardAnchor })` (the one anchor rejection that still
  * aborts the round: the worker named two premises) settles under the reject-lattice-registered malformed whitebox-guard
  * citation code (`premise_gap`), never the lattice's unknown-code `refuted` fallback. An anchor that merely fails host
- * verification is advisory (`adviseNamedAnchor`). The dynamic stage rides `failedStage` and the hint.
+ * verification is advisory (`RETIRED_GUARD_ANCHOR`). The dynamic stage rides `failedStage` and the hint.
  */
 const GUARD_ANCHOR_REJECT_CODE = 'invalid_whitebox_guard_premise'
+
+/** Verdict suffix naming the retired advisory anchor the round fell through (`guard_anchor_<reason>` + its hint). */
+const anchorFallthroughNote = (): string =>
+  ` guard_anchor_fallthrough=${RETIRED_GUARD_ANCHOR.failedStage} (${RETIRED_GUARD_ANCHOR.hint})`
 
 const guardAnchorRejection = (
   failedStage: string,
@@ -530,7 +524,13 @@ export async function settleProveIntraTenantRbac(
   const namedAnchor = cliAnchor ?? scriptAnchor
   const arms =
     !premise && tenant
-      ? await completeRbacCausalArms(deps, probe, exchanges, tenant, order.outranks)
+      ? await completeRbacCausalArms(
+          deps,
+          probe,
+          exchanges,
+          tenant,
+          () => settlementPersonaOrder(deps).outranks,
+        )
       : null
   // Kernel `seq` by host fact-log position once ledger witnesses join the round (else the round's own seqs).
   const live = arms?.live ?? null
@@ -551,13 +551,10 @@ export async function settleProveIntraTenantRbac(
       .map(w => w.ownerExchange.persona),
   ]
 
-  // Exactly one host-verified premise reaches the kernel: live wire witness > advisory named anchor > auto-resolution.
-  const named = premise ? null : adviseNamedAnchor(deps, namedAnchor, probe)
-  if (named?.kind === 'bound') premise = named.premise
+  // A named anchor never binds (retired static verifier): it is superseded by, or falls through to, the wire premise.
+  const advisory = !premise && namedAnchor ? RETIRED_GUARD_ANCHOR : null
+  if (advisory) deps.onCounter(`coding_prove.rbac.guard_anchor_fallthrough.${advisory.failedStage}`)
   else if (premise && namedAnchor) deps.onCounter('coding_prove.rbac.guard_anchor_superseded')
-  const advisory = named?.kind === 'rejected' ? named : null
-  const auto = premise ? null : autoResolvedGuardPremise(deps, probe)
-  if (auto?.kind === 'bound') premise = auto.premise
   const toKernel = (ex: RecordedProveExchange): IntraTenantRbacExchange => ({
     ...toRbacExchange(ex),
     ...(merged ? { seq: merged.seqOf.get(ex.exchangeId) ?? ex.seq } : {}),
@@ -638,7 +635,7 @@ export async function settleProveIntraTenantRbac(
           denialWitnessCount,
           unresolved,
           ...writeDenial,
-          autoGuardUnresolved: auto?.kind === 'unbound' && auto.reason ? auto.reason : null,
+          autoGuardUnresolved: null,
           peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
         }
       : null
@@ -667,9 +664,8 @@ export async function settleProveIntraTenantRbac(
               gap.unresolved,
             ) +
             writeDenialFactsNote(gap) +
-            (gap.autoGuardUnresolved ? autoGuardMissNote(gap.autoGuardUnresolved) : '') +
             transcriptMiss
-          : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`) +
+          : verdict.reason) +
         (served.served ? '' : ` ${probeOutcomeFacts(probe, resolvedPath, served)}`) +
         (verdict.windowMutation === true ? '' : interveningRoleMutationNote(code)) +
         interveningExchangeNote(code, verdict, exchanges, probe) +
@@ -677,7 +673,7 @@ export async function settleProveIntraTenantRbac(
         (premise?.hostVerified === true
           ? readbackless204Hint(code, probe, beforeRead !== undefined || afterRead !== undefined)
           : '') +
-        (advisory ? anchorFallthroughNote(advisory) : '') +
+        (advisory ? anchorFallthroughNote() : '') +
         (rtd ? refusedRerouteNote(rtd) : '') +
         (probeRtd ? refusedThenDoneNote(probeRtd) : ''),
     }
@@ -685,7 +681,7 @@ export async function settleProveIntraTenantRbac(
   return {
     confirmed: verdict.confirmed,
     pathTemplate: resolvedPath,
-    ...(advisory ? { hint: anchorFallthroughNote(advisory).trim() } : {}),
+    ...(advisory ? { hint: anchorFallthroughNote().trim() } : {}),
     reasonCode: machineCode('kernel_confirmed', verdict.reason),
     receipt: {
       oracle: verdict.oracleId,

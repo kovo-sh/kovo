@@ -13,10 +13,9 @@
  *      other catalog databases. Identity lookups and owned inserts are batched (`lab-db-plant-identity.ts`).
  *   2. A persona's identity row is the ONE row of an FK-referenced table whose text cell (or primary key) exactly equals
  *      one of the persona's own attested values (login email, verified principal id, handle); an ambiguous value is
- *      discarded, disagreeing values refuse the persona. Only when no value matches at all, the handle's form (text
- *      before `@`, lower-cased, `_` = `-`), then that form minus its last `-` segment, may name the row, and only a
- *      single matching row ever resolves. A row personas of one declared tenant share is planted once for all of
- *      them; a row shared across tenants (or tenant-less personas) refuses every holder.
+ *      discarded, disagreeing values refuse the persona; the operator-chosen handle never names a row. A row personas
+ *      of one declared tenant share is planted once for all of them; a row shared across tenants (or tenant-less
+ *      personas) refuses every holder.
  *   3. Every table with a declared FK to the identity row's table (never one whose rows hold a persona's attested login
  *      value: `attestedIdentityTables`) gets ONE fresh row through `DbPlant.insertOwned`
  *      (`cross_tenant` scope rooted at the identity row): its FKs reference the identity row, the marker sits in its

@@ -39,6 +39,7 @@ import {
   envelopeCarriesErrors,
   multiplexedEnvelopeHasPartialData,
 } from './typed-outcome-control.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 
 /** Re-exported: the ONE structured unauthenticated-vs-forbidden denial-reason classifier lives in the protocol IR. */
 export { isUnauthenticatedDenialReason }
@@ -123,16 +124,6 @@ const REDIRECT_BASE = 'http://kernel.invalid'
 const wireStatus = (status: number | null | undefined): number | null =>
   typeof status === 'number' && Number.isInteger(status) ? status : null
 
-function headerValue(
-  headers: Readonly<Record<string, string>> | null | undefined,
-  name: string,
-): string {
-  if (!headers) return ''
-  for (const [k, v] of Object.entries(headers))
-    if (k.trim().toLowerCase() === name && typeof v === 'string') return v.trim()
-  return ''
-}
-
 const normRedirectPath = (p: string): string => {
   const t = p.toLowerCase().replace(/\/+$/, '')
   return t.length > 0 ? t : '/'
@@ -147,7 +138,7 @@ function classifyRedirect(
   headers: Readonly<Record<string, string>> | null | undefined,
   requestPath: string | null,
 ): RedirectKind {
-  const location = headerValue(headers, 'location')
+  const location = headerCI(headers, 'location')
   if (!location) return 'other'
   if (
     decodeProtocolResponse({ method: 'GET', path: '/' }, { status, headers: { location } })
@@ -400,7 +391,7 @@ export function exchangeIsPostRedirectGet(ex: OutcomeExchange): boolean {
   const o = foldOutcome(ex)
   if (o.kind !== 'redirect' || o.redirect === 'auth_sink' || (o.status !== 302 && o.status !== 303))
     return false
-  const location = headerValue(ex.responseHeaders, 'location')
+  const location = headerCI(ex.responseHeaders, 'location')
   if (!location || typeof ex.origin !== 'string') return false
   let origin: URL, target: URL
   try {

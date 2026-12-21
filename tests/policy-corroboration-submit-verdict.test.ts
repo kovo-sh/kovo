@@ -150,12 +150,10 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
   assert.ok(text.includes('violationCase must be a non-empty string'))
 })
 
-test('prompt/tool parity: both state the same symmetric pillar (b) standard', () => {
-  const description = submitVerdictTool(OFFERED).description
+test('the attorney system prompt states the symmetric pillar (b) standard once', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
   for (const [name, text] of [
     ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
-    ['tool description', flat(description)],
   ] as const) {
     for (const phrase of [
       'production',
@@ -180,11 +178,7 @@ test('prompt/tool parity: both state the same symmetric pillar (b) standard', ()
       'executedBranchPolicy',
       'explicitly_open_branch',
     ]) {
-      const p =
-        name === 'tool description'
-          ? phrase.replace('same underlying record type', 'same record type')
-          : phrase
-      assert.ok(text.includes(p), `${name} must state: ${p}`)
+      assert.ok(text.includes(phrase), `${name} must state: ${phrase}`)
     }
   }
 })

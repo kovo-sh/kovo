@@ -26,28 +26,22 @@ export type ProofCleanupWarning =
       readonly message: string
     }
 
-/** `kovo.bind({ guardAnchor, guardScope })`: a named source role guard, bound only via a mounted guard-anchor port. */
+/** `kovo.bind({ guardAnchor, guardScope })`: a named source role guard (never binds: the static verifier is retired). */
 export interface ProofScriptGuardAnchor {
   readonly anchor: string
   readonly scope: 'target' | 'sibling'
 }
 
 /**
- * `kovo-run --premise`: a zero-send query. `operation` (`--premise '<METHOD> <path>' --as <persona>`) runs the
- * intra_tenant_rbac premise cascade on one operation; `guard_anchor_listing` (argument-less `--premise`) lists every
- * route guard the mounted repo's policy model resolves to a host-verified anchor.
+ * `kovo-run --premise '<METHOD> <path>' --as <persona>`: a zero-send query running the intra_tenant_rbac premise
+ * cascade on one operation.
  */
-export type RbacPremiseQuery = RbacPremiseOperationQuery | { readonly kind: 'guard_anchor_listing' }
-
-/** One operation's premise cascade query (`--premise '<METHOD> <path>' --as <persona>`). */
-export interface RbacPremiseOperationQuery {
+export interface RbacPremiseQuery {
   readonly kind: 'operation'
   readonly method: string
   /** Origin-relative path (`/a/b?q`) or an absolute in-scope URL. */
   readonly target: string
   readonly persona: string
-  /** A named guard anchor for the cascade's advisory anchor step, else null (the `--premise` CLI names none). */
-  readonly guardAnchor: ProofScriptGuardAnchor | null
 }
 
 /** The premise source the settlement cascade would bind first (live witness > named anchor > auto guard). */
@@ -63,19 +57,7 @@ export type RbacPremiseStep<Resolved> =
  * The query's answer, computed over the run's current settlement inputs with zero HTTP egress: `denialWitnessCount` /
  * `unresolved` carry the exact semantics of a `missing_role_restriction_premise` rejection's `role_premise_gap` facts.
  */
-/** One verified route guard of the argument-less `--premise` listing (`anchor` = `<relPath>:<line>`). */
-export interface RbacGuardAnchorListing {
-  readonly operationKey: string
-  readonly requiredRole: string
-  readonly anchor: string
-}
-
 export type RbacPremiseQueryResult =
-  | {
-      readonly ok: true
-      readonly kind: 'guard_anchor_listing'
-      readonly anchors: readonly RbacGuardAnchorListing[]
-    }
   | {
       readonly ok: true
       readonly kind: 'operation'
@@ -98,11 +80,7 @@ export type RbacPremiseQueryResult =
     }
   | {
       readonly ok: false
-      readonly error:
-        | 'unknown_persona'
-        | 'target_out_of_scope'
-        | 'invalid_target'
-        | 'guard_anchors_unavailable'
+      readonly error: 'unknown_persona' | 'target_out_of_scope' | 'invalid_target'
       readonly hint: string
     }
 

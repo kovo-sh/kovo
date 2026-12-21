@@ -412,7 +412,7 @@ const rotateLead = {
   pathTemplate: '/api/orgs/{id}/api-keys/rotate',
 } as StoredVerificationLead
 
-test('6. observed denials: actor + equal-or-higher-rank peers, one per route, neutral claim tokens, P2 byte-identity', () => {
+test('6. observed denials: actor + same-tenant peers of every rank, one per route, neutral claim tokens, P2 byte-identity', () => {
   const denialsOf = observedDenialIndexOf({ rows: BROKER_ROWS, routes: ROUTES, personas: PERSONAS })
   const facts = denialsOf(rotateLead)
   assert.deepEqual(
@@ -449,18 +449,19 @@ test('6. observed denials: actor + equal-or-higher-rank peers, one per route, ne
   const doc = docOf(base, facts)
   assert.equal(
     doc.observedDenials.length,
-    2,
-    'one refusal per route and persona; a lower-ranked same-tenant peer refusal never reaches the case file',
+    3,
+    'one refusal per route and persona; a lower-ranked same-tenant peer refusal is kept as a raw host fact',
   )
   const actorParty = doc.actor === 'none' ? assert.fail('persona actor') : doc.actor
-  for (const d of doc.observedDenials) {
-    assert.equal(d.refused.party.tenant, actorParty.tenant)
-    assert.ok(Number(d.refused.party.rank) >= Number(actorParty.rank))
-    assert.notEqual(d.refused.party.role, 'viewer', 'a member never inherits a viewer refusal')
-  }
+  for (const d of doc.observedDenials) assert.equal(d.refused.party.tenant, actorParty.tenant)
+  assert.deepEqual(
+    doc.observedDenials.map(d => d.refused.party.role).sort(),
+    ['member', 'member', 'viewer'],
+    'the viewer refusal carries its own role and rank for the attorney to weigh',
+  )
 
-  // Monotonic RBAC: an actor inherits only refusals of itself or of an equal-or-higher-ranked same-tenant peer (a
-  // refused owner binds a viewer a fortiori; a refused viewer says nothing about an owner), never another tenant's.
+  // Raw facts, never rank-suppressed: an actor sees refusals of itself and of every same-tenant peer at any rank
+  // (each party line carries its role and rank), never another tenant's.
   const ranks = ['viewer', 'member', 'editor', 'admin', 'owner'] as const
   const refusalOf = (role: string, tenantRef = 'tenant-a'): ObservedDenialFact => {
     const path = `/api/orgs/org-a/${role}-area`
@@ -485,13 +486,12 @@ test('6. observed denials: actor + equal-or-higher-rank peers, one per route, ne
       .observedDenials.map(d => d.refused.party.role)
       .sort()
   }
-  assert.deepEqual(refusedRolesOf('owner'), ['owner'], 'an owner inherits 0 lower-rank refusals')
-  assert.deepEqual(refusedRolesOf('member'), ['admin', 'editor', 'member', 'owner'])
-  assert.deepEqual(
-    refusedRolesOf('viewer'),
-    [...ranks].sort(),
-    'a viewer inherits member / editor / admin / owner refusals',
-  )
+  for (const role of ranks)
+    assert.deepEqual(
+      refusedRolesOf(role),
+      [...ranks].sort(),
+      `${role}: every same-tenant rank, no other tenant`,
+    )
   const owner = doc.exchanges.find(x => x.party.role === 'owner')!.party
   const del = doc.observedDenials.find(d => d.operation.startsWith('DELETE '))!
   assert.deepEqual(del.served, {
@@ -592,9 +592,8 @@ test('6b. a denial party carries the typed privilege tier, never the free-text r
   assert.equal(fact?.served.persona.role, null, 'no typed privilege: null, never the "owner" label')
 })
 
-test('7. the two-pillar standard names its clean-twin acquittals in the prompt and the verdict tool', () => {
-  const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
-  for (const surface of [defenseAttorneySystemPromptOf({ kind: 'offline' }), tool].map(s =>
+test('7. the two-pillar standard names its clean-twin acquittals in the attorney system prompt', () => {
+  for (const surface of [defenseAttorneySystemPromptOf({ kind: 'offline' })].map(s =>
     s.replace(/\s+/g, ' '),
   )) {
     for (const acquittal of [

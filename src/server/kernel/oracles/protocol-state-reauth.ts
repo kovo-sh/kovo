@@ -48,6 +48,7 @@ import {
   sameRoute,
   type ProtocolReadArm,
 } from './protocol-state-readback.ts'
+import { sealedBodyText } from '../wire-leaves.ts'
 
 /** Host-minted canary / marker entropy floor. */
 export const MIN_CANARY_CHARS = 12
@@ -282,10 +283,7 @@ function sealRound(xs: readonly StepArm[]): RoundView | null {
   }
   const rawText = (x: StepArm, plane: 'request' | 'response'): string | null => {
     const r = ref(x)
-    const raw = r ? view.rawBodyText(r, plane) : null
-    if (!raw) return null
-    if ('kind' in raw) return raw.suffix === 'envelope_absent' ? '' : null
-    return view.read(raw)
+    return r ? sealedBodyText(view, r, plane) : null
   }
   const precedes = (a: StepArm, b: StepArm): boolean => {
     const [ra, rb] = [ref(a), ref(b)]

@@ -1,12 +1,9 @@
 /**
- * Prove-host port seams (`layer: verify`): the injected run-scoped port ADTs (guard anchors, source repo, browser,
+ * Prove-host port seams (`layer: verify`): the injected run-scoped port ADTs (source repo, browser,
  * cross-site, WebSocket, kernel snapshot tap, origin quiesce) `CodingProveHostOptions` carries. Re-exported by
  * `prove-host-core.ts`.
  */
-import type {
-  RbacGuardAnchorListing,
-  RuntimeRoundCaller,
-} from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeRoundCaller } from '../../core/ports/kovo-scan-runtime.ts'
 import type {
   CausalProofFacadeResult,
   CausalProofRequest,
@@ -35,56 +32,12 @@ import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
 import type { RunGrantIsolationCustody } from './prove-prior-run-custody.ts'
 
-/** One host-verified source guard anchor (`relPath:line` + scope). */
-export type ProveGuardAnchorVerdict =
-  | {
-      readonly verified: true
-      readonly file: string
-      readonly line: number
-      readonly symbol: string
-      readonly requiredRole: string
-      readonly guardPattern: string
-    }
-  | { readonly verified: false; readonly reason: string }
-
-/**
- * Auto-resolution of an operation's white-box route guard (no `--guard-anchor`): the policy model's verified premise
- * site, re-verified by the same AST verifier (`verify`), so it binds only a guard with a resolved deny-exit body.
- */
-export type ProveGuardAnchorResolution =
-  | {
-      readonly kind: 'resolved'
-      /** The `relPath:line` anchor the verifier accepted. */
-      readonly anchor: string
-      readonly verdict: Extract<ProveGuardAnchorVerdict, { verified: true }>
-    }
-  | { readonly kind: 'unresolved'; readonly reason: string }
-
-/**
- * Source guard-anchor verifier the RBAC settlement binds `--guard-anchor` / `kovo.bind({ guardAnchor })` through, and
- * auto-resolves the probe operation's verified route guard with when neither names one (injected: `verify` never
- * imports the `discovery` AST verifier). `unavailable` (no mounted source repo) fails every anchored round closed.
- */
 /**
  * The run's white-box source checkout for host AST witnesses (e.g. the signed-URL mint handler): `mounted` reads under
  * `repoRoot`; `unavailable` (black-box run, no lab workspace) fails every source-attested settlement closed.
  */
 export type ProveSourceRepoPort =
   | { readonly kind: 'mounted'; readonly repoRoot: string }
-  | { readonly kind: 'unavailable'; readonly reason: string }
-
-export type ProveGuardAnchorPort =
-  | {
-      readonly kind: 'mounted'
-      readonly verify: (input: {
-        readonly anchor: string
-        readonly operationKey: string
-        readonly scope: 'target' | 'sibling'
-      }) => ProveGuardAnchorVerdict
-      readonly resolve: (input: { readonly operationKey: string }) => ProveGuardAnchorResolution
-      /** Every policy-model operation whose route guard `resolve` binds (argument-less `kovo-run --premise`). */
-      readonly list: () => readonly RbacGuardAnchorListing[]
-    }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**

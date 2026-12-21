@@ -4,7 +4,7 @@
  * probe, (2) operation not Tier 1 confirmed (findings ledger: any oracle; a kernel-confirmed capsule: its own oracle;
  * template- and `#opId`-aware), (3) no kernel refutation in the SAME oracle nor integrity failure / Stage E drop in ANY
  * oracle on the same (operation, probing persona, concrete path), (4) no anonymous 2xx on
- * the operation, (5) one lead per `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by
+ * the probe's exact object (access-control / tenancy capsules), (5) one lead per `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by
  * `TIER2_JUDGED_BUDGET.maxCalls` — plus the rep12 clean-twin
  * decoy (`c106-audioapp-clean-twin-003-fp`) admitting zero leads.
  */
@@ -444,15 +444,19 @@ test('predicate 4: any sealed anonymous 2xx on the operation (any capsule) never
     { anon: ['pub-anon'] },
   )
   assert.deepEqual(dropsOf([publicArm]), { operation_anon_2xx: 1 })
-  // Another capsule's anonymous 2xx on the same operation (folded concrete id) poisons this one too.
-  const anonProbe = row(
-    'ap',
-    [{ id: 'ap-prb', status: 200, persona: null, path: PATH.replace('42', '99') }],
-    {
+  // Another capsule's anonymous 2xx on the same exact object poisons this one too.
+  const anonOn = (path: string) =>
+    row('ap', [{ id: 'ap-prb', status: 200, persona: null, path }], {
       reasonCode: 'missing_authentication_witness',
-    },
+    })
+  assert.equal(dropsOf([anonOn(PATH), admissible()]).operation_anon_2xx, 1)
+  // A template-erased sibling object (`/99` vs `/42`) served to anonymous never vetoes the probed object.
+  const sibling = select([anonOn(PATH.replace('42', '99')), admissible()])
+  assert.equal(sibling.drops.get('operation_anon_2xx'), undefined)
+  assert.deepEqual(
+    sibling.leads.map(l => l.kisSnapshotId),
+    ['kis-1'],
   )
-  assert.equal(dropsOf([anonProbe, admissible()]).operation_anon_2xx, 1)
 })
 
 test('predicate 5: one lead per (leadOrigin, canonicalLeadOperationKey); distinct opIds stay distinct', () => {

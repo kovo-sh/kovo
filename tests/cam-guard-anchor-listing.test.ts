@@ -1,7 +1,5 @@
 /**
  * Rung-1 (<5s, `$0`) pins for the RBAC premise query after the static guard-anchor verifier retired:
- *   - the host query still answers a `guard_anchor_listing` from whatever mounted `ProveGuardAnchorPort` it is handed
- *     (typed stub), and fails closed without one;
  *   - the CLI no longer offers the argument-less `kovo-run --premise` listing nor `--guard-anchor`: both are usage
  *     errors, while the single-operation `--premise '<METHOD> <path>' --as <persona>` form is unchanged;
  *   - a real worker session over the hosted white-box runtime on 127.0.0.1 answers the operation query with the
@@ -14,10 +12,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import type {
-  RbacGuardAnchorListing,
-  RbacPremiseQueryResult,
-} from '../src/server/core/ports/kovo-scan-runtime.ts'
+import type { RbacPremiseQueryResult } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { premiseQueryOf } from '../src/server/engine/coding-swarm/kovo-run-premise.ts'
 import {
   isZeroEgressKovoRun,
@@ -33,8 +28,6 @@ import {
   createSwarmRunLedger,
   runMinimalCodingWorker,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
-import { queryRbacPremise } from '../src/server/verify/coding-prove/prove-rbac-premise-query.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const ROUTES = 'src/routes/admin.ts'
@@ -71,16 +64,6 @@ const SPEC = [
   '',
 ].join('\n')
 
-const lineOf = (text: string): number => ROUTE_LINES.indexOf(text) + 1
-const LIST_USERS_GUARD = `${ROUTES}:${lineOf(`router.get('/api/admin/users', requireAdmin, listUsers)`)}`
-const DELETE_USER_GUARD = `${ROUTES}:${lineOf(`router.delete('/api/admin/users/:id', requireAdmin, deleteUser)`)}`
-const EXPECTED: readonly RbacGuardAnchorListing[] = [
-  { operationKey: 'DELETE /api/admin/users/:id', requiredRole: 'admin', anchor: DELETE_USER_GUARD },
-  { operationKey: 'GET /api/admin/users', requiredRole: 'admin', anchor: LIST_USERS_GUARD },
-  // The unguarded settings write binds its same-file attested sibling's verified guard.
-  { operationKey: 'POST /api/admin/settings', requiredRole: 'admin', anchor: LIST_USERS_GUARD },
-]
-
 function fixtureRepo(disposers: (() => void)[]): string {
   const root = mkdtempSync(join(tmpdir(), 'cam-guard-anchor-listing-'))
   disposers.push(() => rmSync(root, { recursive: true, force: true }))
@@ -99,42 +82,7 @@ after(() => {
   for (const d of disposers.reverse()) d()
 })
 
-/** A mounted guard port whose `list` answers the listing (the host query reads nothing else of it). */
-const LISTING_PORT: ProveGuardAnchorPort = {
-  kind: 'mounted',
-  verify: () => ({ verified: false, reason: 'test_unused' }),
-  resolve: () => ({ kind: 'unresolved', reason: 'test_unused' }),
-  list: () => EXPECTED,
-}
-
-describe('host listing query + the retired argument-less --premise CLI', () => {
-  const deps = (guardAnchors: ProveGuardAnchorPort, counters: Map<string, number>) => ({
-    personas: [],
-    personaInfoOf: (id: string) => ({ id, tenant: null, role: null }),
-    credentialFingerprintOf: () => null,
-    roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' } as const,
-    guardAnchors,
-    onCounter: (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d),
-    factLogSeqOf: () => null,
-  })
-  const scope = { targetOrigin: 'http://127.0.0.1:9', allowedOrigins: new Set<string>() }
-
-  it('answers the listing from the mounted port; fails closed without a mounted repo', () => {
-    const counters = new Map<string, number>()
-    const res = queryRbacPremise(deps(LISTING_PORT, counters), scope, {
-      kind: 'guard_anchor_listing',
-    })
-    assert.deepEqual(res, { ok: true, kind: 'guard_anchor_listing', anchors: EXPECTED })
-    assert.equal(counters.get('coding_prove.premise_query.guard_anchor_listed'), EXPECTED.length)
-    const none = queryRbacPremise(
-      deps({ kind: 'unavailable', reason: 'no_source_repo' }, new Map()),
-      scope,
-      { kind: 'guard_anchor_listing' },
-    )
-    assert.equal(none.ok, false)
-    assert.equal(!none.ok && none.error, 'guard_anchors_unavailable')
-  })
-
+describe('the retired argument-less --premise CLI', () => {
   it('argument-less --premise and --guard-anchor are usage errors; the operation form is unchanged', () => {
     const parsed = (argv: readonly string[]) => {
       const a = parseKovoRunArgv(argv)
@@ -160,7 +108,6 @@ describe('host listing query + the retired argument-less --premise CLI', () => {
         method: 'DELETE',
         target: '/api/users/1',
         persona: 'member',
-        guardAnchor: null,
       },
     )
     const scripted = premiseQueryOf(parsed(['--premise', 'DELETE /a', '--as', 'm']), 'return 1')

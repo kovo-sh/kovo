@@ -438,9 +438,14 @@ describe('anti-abuse wire-custody projection', () => {
         [10, 11],
       ],
     ] as const
-  const project = (log: ProjectAntiAbuseWireParityInput['factLog'], bracket: string[]) =>
+  const project = (
+    log: ProjectAntiAbuseWireParityInput['factLog'],
+    bracket: string[],
+    primes: ProjectAntiAbuseWireParityInput['primes'] = [],
+  ) =>
     projectAntiAbuseWireParityFacts({
       factLog: log,
+      primes,
       preControl: { id: 'pre', jar: 'pre' },
       burst: [
         { id: 'g1', jar: 'burst' },
@@ -448,6 +453,7 @@ describe('anti-abuse wire-custody projection', () => {
       ],
       postControl: { id: 'post', jar: 'burst' },
       preControlReadbackArmIds: bracket,
+      postControlReadbackArmIds: [],
       hmac: v => hm(Buffer.from(v).toString('hex').slice(0, 8)),
     })
 
@@ -472,6 +478,24 @@ describe('anti-abuse wire-custody projection', () => {
     assert.equal(facts.arms['g2']!.wireCredentialAtomsCount, 1)
     assert.equal(facts.arms['g2']!.sentCookieSourcesInRound, false)
     assert.equal(project(factLog(rows(false)), ['rb-1']).intervalExclusive, false)
+  })
+
+  test('(e) a priming GET seeds its jar state only: its cookie is same-round, it is never an arm', () => {
+    // The burst jar's priming GET (before the interval) mints the csrf cookie g1 then sends; g1 mints nothing.
+    const primed = rows(false).map(row =>
+      row[0] === 'g1' ? ([row[0], custody({}), row[2]] as const) : row,
+    )
+    const prime = ['prime-b', custody({ setCookieTransitions: [csrfMint] }), [-3, -2]] as const
+    const log = factLog([prime, ...primed])
+    const facts = project(log, ['rb-1', 'rb-2'], [{ id: 'prime-b', jar: 'burst' }])
+    assert.equal(Object.hasOwn(facts.arms, 'prime-b'), false)
+    assert.equal(facts.intervalExclusive, true)
+    for (const id of ['g1', 'g2', 'post']) {
+      assert.equal(facts.arms[id]!.incarnationAtSend, 1, id)
+      assert.equal(facts.arms[id]!.sentCookieSourcesInRound, true, id)
+    }
+    // Unlisted, the same cookie has no same-round source on the burst jar: ambient (fail closed).
+    assert.equal(project(log, ['rb-1', 'rb-2']).arms['g2']!.sentCookieSourcesInRound, false)
   })
 
   test('(e) an arm without broker custody is left out and moves its jar', () => {

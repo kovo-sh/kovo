@@ -5,9 +5,8 @@
  *     anchor step, bound id, anchor id keys, probe-targeted ids and owner canary echoes;
  *   - frozen `kovo.state` in proving rounds (snapshot readable, writes round-local, explore file untouched);
  *   - the retired `kovo.matrix` is no sandbox member: a script calling it fails and sends nothing;
- *   - `kovo.bind({ control, guardAnchor, guardScope })` aliases reach settlement, and a mounted guard port (typed stub;
- *     the static AST verifier is retired) auto-resolves the probe operation's verified route guard ONLY when it
- *     resolves one (unresolved twin and the retired `unavailable` port: 0 FP);
+ *   - `kovo.bind({ control, guardAnchor, guardScope })` aliases reach settlement; the static AST guard verifier is
+ *     retired, so a named anchor never binds (advisory fallthrough) and no route guard auto-resolves (0 FP);
  *   - single settlement: a host-confirmed receipt persists via `persistHostConfirmedReceipt` (sub-class verbatim) and
  *     never reaches a `verifyFinding` re-replay.
  */
@@ -26,7 +25,6 @@ import {
   applyProveBindCall,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
   settleProveIntraTenantRbac,
   type ProveRbacSettlementDeps,
@@ -152,10 +150,9 @@ describe('tenancy: canary-ranked beforeRead and anchor facts', () => {
 })
 
 /** A proving host over a stub broker: every request answers 200 JSON echoing persona + query. */
-function stubHost(counters: Map<string, number>, guardAnchors?: ProveGuardAnchorPort) {
+function stubHost(counters: Map<string, number>) {
   return createCodingProveHost({
     ...proveHostTestPorts(),
-    ...(guardAnchors ? { guardAnchors } : {}),
     runId: 'c46-ergonomics',
     targetOrigin: ORIGIN,
     personas: attestedPersonas([
@@ -202,30 +199,7 @@ describe('sandbox: frozen kovo.state and the retired kovo.matrix', () => {
   })
 })
 
-/** The handler's own role check as a host-verified guard verdict (the clean twin's port resolves nothing). */
-const TEAMS_GUARD = {
-  verified: true,
-  file: 'src/routes/teams.ts',
-  line: 4,
-  symbol: 'updateTeam',
-  requiredRole: 'owner',
-  guardPattern: "req.user.role !== 'owner'",
-} as const
-/** A mounted guard port (typed stub; the static AST verifier is retired) over a deny-exit (or no-deny-exit) handler. */
-const teamsGuardPort = (denyExit: boolean): Extract<ProveGuardAnchorPort, { kind: 'mounted' }> => ({
-  kind: 'mounted',
-  verify: ({ anchor }) =>
-    denyExit && anchor === 'src/routes/teams.ts:4'
-      ? TEAMS_GUARD
-      : { verified: false, reason: 'no_role_guard_ast' },
-  resolve: () =>
-    denyExit
-      ? { kind: 'resolved', anchor: 'src/routes/teams.ts:4', verdict: TEAMS_GUARD }
-      : { kind: 'unresolved', reason: 'no_role_guard_ast' },
-  list: () => [],
-})
-
-describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
+describe('RBAC: kovo.bind guard anchors never bind (retired static verifier)', () => {
   const personas = [
     { id: 'owner', tenant: 'tenant-a', role: 'owner' },
     { id: 'member', tenant: 'tenant-a', role: 'member' },
@@ -246,7 +220,6 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
   ]
 
   async function settle(
-    guardAnchors: ProveGuardAnchorPort,
     over: Partial<Pick<ProveRbacSettlementDeps, 'scriptGuardAnchor'>> = {},
     cliAnchor?: { anchor: string; scope: 'target' | 'sibling' },
   ) {
@@ -271,7 +244,6 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
         credentialFingerprintOf: p => `fp-${p}`,
         roleWitnesses: { kind: 'unavailable', reason: 'test_no_ledger' },
         ensureAnonControl: async () => undefined,
-        guardAnchors,
         scriptGuardAnchor: over.scriptGuardAnchor ?? null,
         kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
         onCounter: n => void counters.set(n, (counters.get(n) ?? 0) + 1),
@@ -290,43 +262,22 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
     return { out, premise: seen?.premise ?? null, counters }
   }
 
-  it('auto-resolves a port-verified route guard; an unresolved twin and the retired port bind nothing (0 FP)', async () => {
-    const vuln = await settle(teamsGuardPort(true))
-    const p = vuln.premise
-    assert.ok(p?.kind === 'whitebox_guard', JSON.stringify(p))
-    assert.deepEqual(
-      [p.scope, p.requiredRole, p.file, p.line],
-      ['target', 'owner', 'src/routes/teams.ts', 4],
-    )
-    assert.equal(vuln.counters.get('coding_prove.guard_anchor.auto_resolved'), 1)
-    assert.match(vuln.out.hint ?? '', /auto_guard_anchor=src\/routes\/teams\.ts:4/)
-
-    const twin = await settle(teamsGuardPort(false))
-    assert.equal(twin.premise, null)
+  it('no route guard auto-resolves and a named kovo.bind({ guardAnchor }) falls through (0 FP)', async () => {
+    const none = await settle()
+    assert.equal(none.premise, null)
+    const scriptGuardAnchor = { anchor: 'src/routes/teams.ts:4', scope: 'target' } as const
+    const named = await settle({ scriptGuardAnchor })
+    assert.equal(named.premise, null)
     assert.equal(
-      twin.counters.get('coding_prove.guard_anchor.auto_unresolved.no_role_guard_ast'),
+      named.counters.get('coding_prove.rbac.guard_anchor_fallthrough.guard_anchor_unavailable'),
       1,
     )
-
-    const blackBox = await settle({ kind: 'unavailable', reason: 'no_source_repo' })
-    assert.equal(blackBox.premise, null)
-    const retired = await settle({ kind: 'unavailable', reason: 'static_guard_verifier_retired' })
-    assert.equal(retired.premise, null)
+    assert.match(named.out.hint ?? '', /guard_anchor_fallthrough=guard_anchor_unavailable/)
   })
 
-  it('kovo.bind({ guardAnchor }) binds through the guard port; a differing ProofScriptInput.guardAnchor conflicts', async () => {
-    const port = teamsGuardPort(true)
-    let resolves = 0
-    const counted: ProveGuardAnchorPort = {
-      ...port,
-      resolve: input => (resolves++, port.resolve(input)),
-    }
+  it('a ProofScriptInput.guardAnchor differing from kovo.bind({ guardAnchor }) conflicts', async () => {
     const scriptGuardAnchor = { anchor: 'src/routes/teams.ts:4', scope: 'target' } as const
-    const bound = await settle(counted, { scriptGuardAnchor })
-    assert.ok(bound.premise?.kind === 'whitebox_guard' && bound.premise.line === 4)
-    assert.equal(resolves, 0, 'a named anchor never auto-resolves')
     const conflict = await settle(
-      counted,
       { scriptGuardAnchor },
       { anchor: 'src/routes/teams.ts:5', scope: 'target' },
     )

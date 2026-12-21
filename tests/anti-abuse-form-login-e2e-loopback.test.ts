@@ -3,15 +3,22 @@
  * form login through the production chain: `settleAntiAbuseParityVariant` -> host form-login drive -> prove dispatch ->
  * seam send -> real `RequestBroker` -> `live-egress` -> `HostFactLog` -> unmodified `evaluateAntiAbuseParity`.
  *
- * The synthetic `app-a` login answers a wrong password with its `200` login page re-rendered (a hidden anti-forgery
- * input, rotated with its cookie per `GET /login`) and a valid one with `302 /account` + a fresh `sid` session cookie.
- * The "script" sends one wrong-password template and the valid control; the host drives the rest.
+ * The synthetic `app-a` login answers a wrong password with its `200` login page re-rendered and a valid one with
+ * `302 /account` + a fresh `sid` session cookie. Every twin server-validates a rotating hidden anti-forgery input
+ * (`__RequestVerificationToken`, rotated with its antiforgery cookie per `GET /login`) before the credential check. The
+ * "script" reads the form, then sends one wrong-password template and the valid control with its own (soon stale)
+ * token; the host drives the rest (priming each fresh jar with the form, so the broker binder attaches its own token).
  *
- *  - vulnerable twin (no lockout): confirmed, the `sid` carrier proven by its host cookie-ablation bracket;
+ *  - vulnerable twin (no lockout): confirmed, the `sid` carrier proven live by its host cookie-ablation brackets on
+ *    BOTH controls, every guess past the anti-forgery check;
  *  - locked clean twin (`lockoutOnFailure`, silent lockout after 5 failures): rejected with the kernel's discriminating
  *    `anti_abuse_control_twin_mismatch` (the post-burst valid login no longer signs in);
- *  - anti-forgery-enforcing clean twin and a twin whose `/account` ignores the session: the host pre-flight readback
- *    fails BEFORE any guess (0 burst guesses reach the server), inconclusive `anti_abuse_preflight_readback_failed`.
+ *  - fresh-but-dead post-session clean twin (the locked endpoint still answers `302 /account` with a new `sid` it never
+ *    honours): rejected `anti_abuse_carrier_not_session` (the post-burst readback bracket never proves it live);
+ *  - a twin enforcing an anti-forgery field outside the shared classifier (the script's stale token is replayed) and a
+ *    twin whose `/account` ignores the session: the host pre-flight readback fails BEFORE any guess (0 burst guesses
+ *    reach the server), inconclusive `anti_abuse_preflight_readback_failed`;
+ *  - a twin dropping the connection mid-burst: the drive stops, inconclusive (never judged).
  *
  * Raw `Cookie` custody: only the host readback bracket's fact-log request planes carry the session cookie; the SQLite
  * exchange recorder, every round exchange the script can read, and every other fact keep the broker-scrubbed plane.
@@ -36,6 +43,7 @@ import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-a
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { settleAntiAbuseParityVariant } from '../src/server/verify/coding-prove/oracles/anti-abuse-parity.variant.ts'
 import type { RouteSettlementContext } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
@@ -53,17 +61,27 @@ const PASSWORD = 'correct-horse-battery-7'
 const FORM = 'application/x-www-form-urlencoded'
 const LOCKOUT_AFTER = 5
 
-type Twin = 'vulnerable' | 'locked' | 'antiforgery' | 'account_ignores_session'
+type Twin =
+  | 'vulnerable'
+  | 'locked'
+  | 'dead_post_session'
+  | 'unclassified_antiforgery'
+  | 'account_ignores_session'
+  | 'drops_burst'
 
-/** One synthetic form-login app; `loginPosts` counts every `POST /login` it answered. */
+/**
+ * One synthetic form-login app; `loginPosts` counts every `POST /login` it answered, `staleTokenPosts` those refused at
+ * the anti-forgery check (before the credential check). `unclassified_antiforgery` names its hidden input `__af`.
+ */
 function formLoginApp(twin: Twin) {
   const sessions = new Set<string>()
   let failures = 0
   let locked = false
-  const stats = { loginPosts: 0 }
+  const stats = { loginPosts: 0, staleTokenPosts: 0 }
+  const field = twin === 'unclassified_antiforgery' ? '__af' : '__RequestVerificationToken'
   const page = (token: string, note: string) =>
     '<!doctype html><html><body><form method="post" action="/login">' +
-    `<input type="hidden" name="__af" value="${token}">` +
+    `<input type="hidden" name="${field}" value="${token}">` +
     '<input name="email"><input type="password" name="password"><button>Sign in</button>' +
     `</form><p class="error">${note}</p></body></html>`
   const html = (res: ServerResponse, body: string, headers: Record<string, string> = {}) =>
@@ -85,19 +103,25 @@ function formLoginApp(twin: Twin) {
     }
     if (req.method === 'POST' && url.pathname === '/login') {
       stats.loginPosts += 1
+      // The host drive's 3rd login post (the first guess): the connection drops mid-burst.
+      if (twin === 'drops_burst' && stats.loginPosts === 3) return req.socket.destroy()
       const form = new URLSearchParams(raw)
       const af = cookieOf(req, 'af')
-      if (twin === 'antiforgery' && (af === '' || form.get('__af') !== af))
+      if (af === '' || form.get(field) !== af) {
+        stats.staleTokenPosts += 1
         return html(res, page(af, 'Your session expired. Reload the page.'))
+      }
       const valid = form.get('email') === EMAIL && form.get('password') === PASSWORD
-      if (twin === 'locked' && !locked) {
+      const lockable = twin === 'locked' || twin === 'dead_post_session'
+      if (lockable && !locked) {
         failures = valid ? 0 : failures + 1
         locked = failures >= LOCKOUT_AFTER
       }
       if (!valid || (twin === 'locked' && locked))
         return html(res, page(af, 'Invalid email or password.'))
       const sid = randomBytes(16).toString('hex')
-      sessions.add(sid)
+      // A locked account still "signs in", but the app never honours the session it mints (fresh-but-dead).
+      if (!(twin === 'dead_post_session' && locked)) sessions.add(sid)
       return res
         .writeHead(302, {
           location: '/account',
@@ -221,29 +245,24 @@ async function settleTwin(twin: Twin) {
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const h = liveProveCore(origin)
   try {
-    let token = ''
-    if (twin === 'antiforgery') {
-      // The script reads the rendered form first and submits its hidden anti-forgery token (the app enforces it).
-      const form = await dispatchExchange(h.core, h.state, 'anonymous', { url: `${origin}/login` })
-      token = /name="__af" value="([0-9a-f]+)"/.exec(form.responseBody)?.[1] ?? ''
-      assert.notEqual(token, '')
-      // Host clock windows are ms-inclusive: let the form read land wholly before the burst window opens.
-      await new Promise(resolve => setTimeout(resolve, 5))
-    }
+    // The script reads the rendered form first and submits its hidden anti-forgery token (every twin enforces it).
+    const form = await dispatchExchange(h.core, h.state, 'anonymous', { url: `${origin}/login` })
+    const [, field = '', token = ''] =
+      /name="([^"]+)" value="([0-9a-f]+)"/.exec(form.responseBody) ?? []
+    assert.notEqual(token, '')
+    // Host clock windows are ms-inclusive: let the form read land wholly before the burst window opens.
+    await new Promise(resolve => setTimeout(resolve, 5))
     const login = (password: string, role: string) =>
       dispatchExchange(h.core, h.state, 'anonymous', {
         method: 'POST',
         url: `${origin}/login`,
         headers: { 'content-type': FORM },
-        body: new URLSearchParams({
-          email: EMAIL,
-          password,
-          ...(token ? { __af: token } : {}),
-        }).toString(),
+        body: new URLSearchParams({ email: EMAIL, password, [field]: token }).toString(),
         role,
       })
     await login('wrong-template-guess-0', 'invalidGuess')
     await login(PASSWORD, 'validControl')
+    assert.equal(stats.staleTokenPosts, 0, 'the script arms pass the anti-forgery check')
     const postsBeforeSettle = stats.loginPosts
     const ctx = {
       core: h.core,
@@ -254,7 +273,7 @@ async function settleTwin(twin: Twin) {
     } as unknown as RouteSettlementContext
     const result = await settleAntiAbuseParityVariant(ctx)
     assert.ok(result)
-    return { result, hostLoginPosts: stats.loginPosts - postsBeforeSettle, ...h }
+    return { result, hostLoginPosts: stats.loginPosts - postsBeforeSettle, stats, ...h }
   } finally {
     h.teardown()
     server.closeAllConnections()
@@ -274,7 +293,7 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
   })
 
   it('vulnerable twin: the host drive confirms through the unmodified kernel on the ablation-proven sid carrier', async () => {
-    const { result, hostLoginPosts, factLog, state, recorded, counters } =
+    const { result, hostLoginPosts, factLog, state, recorded, counters, stats } =
       await settleTwin('vulnerable')
     assert.equal(result.confirmed, true, JSON.stringify(result))
     const evidence = result.receipt?.['evidence'] as Record<string, unknown>
@@ -282,17 +301,36 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     assert.equal(evidence['distinctInvalidCount'], 15)
     assert.equal(evidence['burstStatus'], 200)
     assert.equal(hostLoginPosts, 17, 'pre-control + 15 guesses + post-control')
+    assert.equal(stats.staleTokenPosts, 0, 'every host login post carried its own jar token')
     assert.equal(counters.get('coding_prove.anti_abuse.form_login_drive.driven'), 1)
 
-    // Raw `Cookie` custody: exactly the host readback bracket's fact planes carry a session cookie.
+    // Rotating anti-forgery custody: the broker binder attached each host login post's own jar token (attested by
+    // name), and no recorded request body carries a token value (the script's stale field was dropped).
+    const hostPosts = factLog
+      .orderedExchanges()
+      .filter(f => f.method === 'POST')
+      .slice(-hostLoginPosts)
+    assert.equal(hostPosts.length, 17)
+    for (const f of hostPosts) {
+      assert.deepEqual(f.csrfWireBinding?.bodyFields, [
+        { name: '__RequestVerificationToken', kind: 'carrier' },
+      ])
+      assert.equal(String(f.rawRequestBody).includes('__RequestVerificationToken'), false)
+    }
+
+    // Raw `Cookie` custody: exactly the host readback brackets' fact planes (pre- and post-burst) carry a session cookie.
     const factCookies = factLog.orderedExchanges().flatMap(f =>
       Object.entries(f.requestHeaders)
         .filter(([k]) => k.toLowerCase() === 'cookie')
         .map(([, v]) => ({ path: f.pathAndQuery, v })),
     )
-    assert.equal(factCookies.length, 3, JSON.stringify(factCookies))
-    assert.ok(factCookies.every(c => c.path === '/account' && /^sid=[0-9a-f]{32}$/.test(c.v)))
-    const rawSids = new Set(factCookies.map(c => c.v.slice('sid='.length)))
+    assert.equal(factCookies.length, 6, JSON.stringify(factCookies))
+    const sidOf = (v: string) => /(?:^|;\s*)sid=([0-9a-f]{32})(?:;|$)/.exec(v)?.[1]
+    assert.ok(factCookies.every(c => c.path === '/account' && sidOf(c.v) !== undefined))
+    const rawSids = new Set(factCookies.map(c => sidOf(c.v)!))
+    // The pre-flight bracket reads the pre-control's session, the post-burst bracket the post-control's own one
+    // (each minus its swapped negative control).
+    assert.equal(rawSids.size, 4, JSON.stringify(factCookies))
     const scriptVisible = JSON.stringify(
       state.exchanges.map(e => [e.requestHeaders, e.rawRequestHeaders]),
     )
@@ -311,7 +349,33 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     assert.equal(hostLoginPosts, 17)
   })
 
-  for (const twin of ['antiforgery', 'account_ignores_session'] as const) {
+  it('fresh-but-dead post-session clean twin: the post-burst readback never proves it live -> carrier_not_session (0 FP)', async () => {
+    const { result, hostLoginPosts, factLog } = await settleTwin('dead_post_session')
+    assert.equal(result.confirmed, false)
+    assert.equal(result.reasonCode, 'anti_abuse_carrier_not_session', JSON.stringify(result))
+    assert.equal(hostLoginPosts, 17)
+    // The post-control still answered its pre-control twin (`302 /account`, a fresh `sid`); only its readback is dead.
+    const accountReads = factLog.orderedExchanges().filter(f => f.pathAndQuery === '/account')
+    assert.deepEqual(
+      accountReads.map(f => f.status),
+      [200, 401, 200, 401, 401, 401],
+    )
+  })
+
+  it('drops_burst twin: a transport failure mid-drive stops the round -> inconclusive, never judged', async () => {
+    const { result, counters } = await settleTwin('drops_burst')
+    assert.equal(result.confirmed, false)
+    assert.equal(
+      result.reasonCode,
+      'anti_abuse_form_login_drive_transport_failed',
+      JSON.stringify(result),
+    )
+    assert.equal(classifyKernelRejectCode(String(result.reasonCode)), 'inconclusive')
+    assert.equal(counters.get('coding_prove.anti_abuse.form_login_drive.transport_failed'), 1)
+    assert.equal(counters.get('coding_prove.anti_abuse.form_login_drive.driven'), undefined)
+  })
+
+  for (const twin of ['unclassified_antiforgery', 'account_ignores_session'] as const) {
     it(`${twin} clean twin: the pre-flight readback fails before any guess -> inconclusive (0 burst guesses)`, async () => {
       const { result, hostLoginPosts, counters } = await settleTwin(twin)
       assert.equal(result.confirmed, false)
@@ -320,6 +384,7 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
         'anti_abuse_preflight_readback_failed',
         JSON.stringify(result),
       )
+      assert.equal(classifyKernelRejectCode(String(result.reasonCode)), 'inconclusive')
       assert.equal(hostLoginPosts, 1, 'only the host pre-control reached POST /login')
       assert.equal(
         counters.get('coding_prove.anti_abuse.form_login_drive.preflight_passed'),

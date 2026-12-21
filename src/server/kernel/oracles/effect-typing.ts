@@ -11,7 +11,11 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { OutcomeOracleSealExchange, TimelineEpoch } from '../evidence-view/types.ts'
-import { isVolatileStateKey, snakeKey } from '../support/volatile-state-keys.ts'
+import {
+  isTimeDescriptorKey,
+  isVolatileStateKey,
+  snakeKey,
+} from '../support/volatile-state-keys.ts'
 
 export type TerminalEffectKind =
   | 'capability_mint_only'
@@ -90,21 +94,35 @@ const isProtoKey = (k: string): boolean => PROTO_KEY_RE.test(k) || PROTO_KEY_RE.
 
 /* --- Allowlisted grant-metadata mint detector (M2/M3 contract) --- */
 
+/**
+ * Domain-entity nouns shared by the mint record-key veto (`isMintDomainKey`) and the readback domain-record classifier
+ * (`isDomainRecordKey`); each ORs in its own purpose-specific nouns under the same `(?:^|_)…(?:_|$)` frame.
+ */
+const DOMAIN_ENTITY_NOUN_RE =
+  /(?:^|_)(?:members?|memberships?|accounts?|customers?|clients?|profiles?|employees?|staff|patients?|persons?|people|contacts?|admins?|secrets?|payouts?|payments?|invoices?|orders?|billing|bills?|transactions?|transfers?|charges?|refunds?|subscriptions?|wallets?|cards?|banks?|documents?|docs?|files?|attachments?|messages?|notes?|comments?|tickets?|audit_logs?|audits?|logs?|events?|reports?|exports?|tenants?|orgs?|organi[sz]ations?|workspaces?|projects?|teams?|groups?|addresses|deployments?|releases?|artifacts?|environments?|clusters?|repositor(?:y|ies)|datasets?|backups?|snapshots?|buckets?|databases?|certificates?|incidents?|issues?|contracts?|products?|shipments?|inventory)(?:_|$)/
+/** Listing / status envelope leaf keys shared by `isMintMetaKey` and `isEnvMetaLeaf`. */
+const ENVELOPE_META_LEAF_RE =
+  /^(?:ok|success|status|status_code|http_status|total|total_count|count|page|limit|offset|has_more|cursor|next_cursor|prev_cursor|timestamp|ts)$/
+
 const MINT_STRONG_KEY_RE =
     /(?:^|_)(?:templates?|grants?|polic(?:y|ies)|delegations?|capabilit(?:y|ies)|inherited|auto_release|token_id|(?:grant|cap(?:ability)?|delegation|policy|template|token)_handles?)(?:_|$)/,
   MINT_PROSE_KEY_RE = /^(?:name|label)$/,
   MINT_GRANT_ATTR_RE = /^(?:scopes?|permissions?|expires|expiry|exp|ttl|expires_at)$/,
   AUTH_ROUTE_SEG_RE = /(?:^|\/)(?:login|logout|sessions?|oauth|auth|signin|signup|register)(?:\/|$)/
 const MINT_META_KEY_RE =
-    /^(?:id|key|ref|uid|uuid|name|label|slug|description|kind|type|status|state|status_code|http_status|handles?|roles?|scopes?|permissions?|level|tier|tenant|org|workspace|owner|principal|subject|actor|user|expires|expiry|exp|ttl|timestamp|ts|enabled|active|ok|success|items|data|meta|payload|pagination|result|results|records|entries|total|total_count|count|page|limit|offset|has_more|cursor|next_cursor|prev_cursor)$|_(?:id|ids|at|by|slug|key)$/,
+    /^(?:id|key|ref|uid|uuid|name|label|slug|description|kind|type|state|handles?|roles?|scopes?|permissions?|level|tier|tenant|org|workspace|owner|principal|subject|actor|user|expires|expiry|exp|ttl|enabled|active|items|data|meta|payload|pagination|result|results|records|entries)$|_(?:id|ids|at|by|slug|key)$/,
+  isMintMetaKey = (nk: string): boolean =>
+    ENVELOPE_META_LEAF_RE.test(nk) || MINT_META_KEY_RE.test(nk),
   MINT_DOMAIN_KEY_RE =
-    /(?:^|_)(?:users?|members?|memberships?|accounts?|customers?|clients?|profiles?|employees?|staff|patients?|persons?|people|contacts?|admins?|owners?|identit(?:y|ies)|credentials?|secrets?|payouts?|payments?|invoices?|orders?|billing|bills?|transactions?|transfers?|charges?|refunds?|subscriptions?|wallets?|cards?|banks?|records?|documents?|docs?|files?|attachments?|messages?|notes?|comments?|tickets?|audit_logs?|audits?|logs?|events?|reports?|exports?|sessions?|tenants?|orgs?|organi[sz]ations?|workspaces?|projects?|teams?|groups?|addresses|emails?|phones?|deployments?|releases?|artifacts?|environments?|clusters?|repositor(?:y|ies)|datasets?|backups?|snapshots?|buckets?|databases?|certificates?|incidents?|issues?|contracts?|products?|shipments?|inventory)(?:_|$)/,
+    /(?:^|_)(?:users?|owners?|identit(?:y|ies)|credentials?|records?|sessions?|emails?|phones?)(?:_|$)/,
+  isMintDomainKey = (nk: string): boolean =>
+    DOMAIN_ENTITY_NOUN_RE.test(nk) || MINT_DOMAIN_KEY_RE.test(nk),
   MINT_ENVELOPE_KEY_RE = /^(?:data|payload|result|results|items|records|entries)$/,
   isRealRecordKey = (k: string, nk: string): boolean =>
     PROTO_KEY_RE.test(nk) ||
     SENSITIVE_DATA_KEY_RE.test(nk) ||
     SESSION_TOK_RE.test(k.trim()) ||
-    (MINT_DOMAIN_KEY_RE.test(nk) && !MINT_ENVELOPE_KEY_RE.test(nk))
+    (isMintDomainKey(nk) && !MINT_ENVELOPE_KEY_RE.test(nk))
 /** Bitmask: 0 = invalid (sensitive/session-token/free-form/unlisted/domain-record/overflow/non-plain), 1 = meta, 2 = bare handle, 4 = grant attr, 8 = strong mint key. A lone non-sensitive, non-domain-entity object or listing array wrapper (`{ automation: {...} }`, `{ ok, automation: {...} }`, `{ automations: [...] }`) at root, top-level array, or inside a data/listing envelope unwraps once all benign envelope-meta siblings pass; domain-entity & prototype keys never unwrap nor carry nested objects. */
 function grantMintShape(node: unknown, depth: number, key = ''): number {
   if (node === null || node === undefined || typeof node === 'boolean' || typeof node === 'number')
@@ -127,7 +145,7 @@ function grantMintShape(node: unknown, depth: number, key = ''): number {
         typeof wv === 'object' &&
         (Array.isArray(wv) || isPlainObj(wv)) &&
         !MINT_STRONG_KEY_RE.test(wnk) &&
-        !MINT_META_KEY_RE.test(wnk) &&
+        !isMintMetaKey(wnk) &&
         !isRealRecordKey(wk, wnk)
       ) {
         for (const [sk, sv] of es)
@@ -144,7 +162,7 @@ function grantMintShape(node: unknown, depth: number, key = ''): number {
         !(
           SENSITIVE_DATA_KEY_RE.test(nk) ||
           SESSION_TOK_RE.test(k.trim()) ||
-          !(own || MINT_META_KEY_RE.test(nk)) ||
+          !(own || isMintMetaKey(nk)) ||
           (!own && v !== null && typeof v === 'object' && isRealRecordKey(k, nk))
         )
           ? grantMintShape(v, depth + 1, nk)
@@ -189,7 +207,7 @@ const mintLeaves = (
       if (
         nk &&
         (CONTENT_KEY_RE.test(nk) || IDENTITY_KEY_RE.test(nk) || !isVolatileStateKey(k)) &&
-        !(nk !== 'status' && ENV_META_LEAF_RE.test(nk)) &&
+        !(nk !== 'status' && isEnvMetaLeaf(nk)) &&
         !(d === 1 && nk === 'status' && /^(?:ok|success|created)$/i.test(String(n).trim()))
       )
         out.push(`${nk}=${String(n)}`)
@@ -259,20 +277,19 @@ const GRANT_DESC_KEY_RE =
 const ID_KEY_RE = /^(?:id|ids|uid|uuid|ref|slug|key|schemas?)$|_(?:id|ids|uuid|ref|slug|key)$/
 const ENUM_KEY_RE =
   /^(?:roles?|kind|type|level|tier|plan|mode|state|active|enabled|verified|redeemed|revoked|accepted|locale|timezone|resource_type|version)$|_(?:status|state|kind|type)$/
-const TIME_KEY_RE =
-  /^(?:ts|timestamp|created|updated|modified|last_modified|expires|expiry|exp|iat|nbf|ttl)$|_(?:at|ts|ms|sec|on)$/
 const TIME_VAL_RE = /^\d{4}-\d{2}-\d{2}[ t]\d{2}:\d{2}/i
 const ENV_META_CONTAINER_RE = /^(?:meta|pagination)$/
-const ENV_META_LEAF_RE =
-  /^(?:ok|success|status|status_code|http_status|total|total_count|count|page|limit|offset|has_more|cursor|next_cursor|prev_cursor|timestamp|ts|created_at|updated_at|request_id|trace_id|correlation_id)$/
-const isEnvMetaKey = (nk: string): boolean =>
-  ENV_META_LEAF_RE.test(nk) || ENV_META_CONTAINER_RE.test(nk)
+const ENV_META_LEAF_RE = /^(?:created_at|updated_at|request_id|trace_id|correlation_id)$/
+const isEnvMetaLeaf = (nk: string): boolean =>
+  ENVELOPE_META_LEAF_RE.test(nk) || ENV_META_LEAF_RE.test(nk)
+const isEnvMetaKey = (nk: string): boolean => isEnvMetaLeaf(nk) || ENV_META_CONTAINER_RE.test(nk)
 const SUBJECT_WRAPPER_KEY_RE =
   /^(?:user|current_user|session_user|actor|principal|subject|identity|assignee|invitee|recipient)$/
 const SUBJECT_ID_KEY_RE =
   /^(?:email|email_address|user_name|username|login|display_name|name|user|owner|principal|subject|actor)$/
-const DOMAIN_RECORD_KEY_RE =
-  /(?:^|_)(?:users|members?|memberships?|accounts?|customers?|clients?|profiles?|employees?|staff|patients?|persons?|people|contacts?|admins?|victims?|payouts?|payments?|invoices?|orders?|billing|bills?|transactions?|transfers?|charges?|refunds?|subscriptions?|wallets?|cards?|banks?|documents?|docs?|files?|attachments?|messages?|notes?|comments?|tickets?|audit_logs?|audits?|logs?|events?|reports?|exports?|sessions|tenants?|orgs?|organi[sz]ations?|workspaces?|projects?|teams?|groups?|addresses|deployments?|releases?|artifacts?|environments?|clusters?|repositor(?:y|ies)|datasets?|backups?|snapshots?|buckets?|databases?|certificates?|incidents?|issues?|contracts?|products?|shipments?|inventory|vaults?|secrets?)(?:_|$)/
+const DOMAIN_RECORD_KEY_RE = /(?:^|_)(?:users|victims?|sessions|vaults?)(?:_|$)/
+const isDomainRecordKey = (nk: string): boolean =>
+  DOMAIN_ENTITY_NOUN_RE.test(nk) || DOMAIN_RECORD_KEY_RE.test(nk)
 const IDENTITY_KEY_RE =
   /^(?:email|email_address|phone|name|label|title|display_name|full_name|given_name|family_name|first_name|last_name|user_name|username|login|description|user|owner|principal|subject|actor)$|_by$/
 const CONTENT_KEY_RE =
@@ -433,8 +450,8 @@ function scanLeaf(
     compact = !prose && (!isStr || v.length <= 64),
     descriptor =
       typeof raw === 'boolean' ||
-      (TIME_KEY_RE.test(nk) && (!prose || TIME_VAL_RE.test(v)) && (!isStr || v.length <= 64)) ||
-      (compact && (ENV_META_LEAF_RE.test(nk) || ID_KEY_RE.test(nk) || ENUM_KEY_RE.test(nk)))
+      (isTimeDescriptorKey(nk) && (!prose || TIME_VAL_RE.test(v)) && (!isStr || v.length <= 64)) ||
+      (compact && (isEnvMetaLeaf(nk) || ID_KEY_RE.test(nk) || ENUM_KEY_RE.test(nk)))
   if (ctx.self.has(v) || isEchoed(ctx, nk, v)) {
     acc.echo += 1
     return
@@ -586,7 +603,7 @@ function scanEffect(
     else if (!Array.isArray(v) && canMintHere && SUBJECT_WRAPPER_KEY_RE.test(nk)) {
       acc.subjectWrappers += 1
       childScope = { grant: false, subject: true, domain: false, envMeta: false }
-    } else if (DOMAIN_RECORD_KEY_RE.test(nk))
+    } else if (isDomainRecordKey(nk))
       childScope = { grant: false, subject: false, domain: true, envMeta: false }
     else if (canMintHere && ANCHOR_KEY_RE.test(nk)) {
       acc.anchors += 1

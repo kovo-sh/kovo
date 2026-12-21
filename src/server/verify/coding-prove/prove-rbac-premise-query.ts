@@ -3,18 +3,15 @@
  * `intra_tenant_rbac` premise cascade `settleProveIntraTenantRbac` runs (`prove-rbac-settlement.ts`), on a synthetic
  * probe view of the named operation:
  *   1. live-ledger denial witnesses (`ledgerWitnessesOf` + `resolveProbeLivePremise`),
- *   2. the advisory named `--guard-anchor` (`adviseNamedAnchor`),
- *   3. the mounted repo's auto-resolved route guard (`autoResolvedGuardPremise`).
+ *   2. a named guard anchor (`--premise` names none) and host auto-resolution of a route guard never bind: the static
+ *      source guard verifier is retired (`namedAnchor` is `not_named`, `autoGuard` is `unavailable`).
  * The query sends nothing: its deps type carries no `memberAlive` / `ensureAnonControl` seam, so a resolver miss that a
  * proof round would answer with one host-brokered liveness read (`missing_member_active_exchange`) is reported as is.
  * It takes no lease, gates nothing, mints nothing and never reaches the kernel; the settlement shares these helpers.
- * Argument-less `kovo-run --premise` (`guard_anchor_listing`) instead lists every operation the guard port's own
- * `resolve` binds to a verified route guard (`guardAnchors.list()`): equally zero-send, read-only and kernel-free.
  */
 import { createPersonaRankPort, isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { PersonaRankPort, VerifiedSoftWitness } from '../../core/auth/persona-rank.ts'
 import type {
-  RbacPremiseOperationQuery,
   RbacPremiseQuery,
   RbacPremiseQueryResult,
   RbacPremiseSource,
@@ -29,7 +26,6 @@ import type {
   SameOriginTranscript,
 } from './prove-host-ports.ts'
 import { resolveProbeLivePremise } from './prove-rbac-cutover-wiring.ts'
-import { adviseNamedAnchor, autoResolvedGuardPremise } from './prove-rbac-premise-source.ts'
 import type { ProveRbacSettlementDeps } from './prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
@@ -40,10 +36,26 @@ export type RbacPremiseQueryDeps = Pick<
   | 'personaInfoOf'
   | 'credentialFingerprintOf'
   | 'roleWitnesses'
-  | 'guardAnchors'
   | 'onCounter'
   | 'factLogSeqOf'
 >
+
+/** Why no source guard anchor binds: the static source guard (AST) verifier is retired. */
+const GUARD_VERIFIER_RETIRED = 'static_guard_verifier_retired'
+
+/**
+ * The one premise route a named guard anchor points the worker at: the run's live wire-attested role-denial ledger (a
+ * recorded same-tenant denial of the lower persona beside the privileged 2xx), inspected with the zero-send query.
+ */
+const LIVE_PREMISE_ADVICE =
+  'prove the role premise on the wire instead: record the lower persona denied on the same operation beside the ' +
+  "privileged persona's 2xx, then check it with kovo-run --premise '<METHOD> <path>' --as <persona>"
+
+/** A worker-named `--guard-anchor` / `kovo.bind({ guardAnchor })` never binds: its advisory fallthrough stage + hint. */
+export const RETIRED_GUARD_ANCHOR = {
+  failedStage: 'guard_anchor_unavailable',
+  hint: `static source guard anchors are not verified here (${GUARD_VERIFIER_RETIRED}); ${LIVE_PREMISE_ADVICE}`,
+} as const
 
 /** The host's in-scope origins a query target resolves against (a relative path binds to `targetOrigin`). */
 export interface RbacPremiseQueryScope {
@@ -194,54 +206,15 @@ function syntheticProbe(
   }
 }
 
-/** Answer one zero-send `--premise` query: the operation cascade, or the verified guard-anchor listing. */
+/**
+ * Answer one zero-send `--premise` query: run the settlement's premise cascade for `query` on a synthetic probe view
+ * (read-only), naming each source's outcome; `binds` is the source the settlement would bind. Counters land under
+ * `coding_prove.premise_query.*`, never in the proof-round counters.
+ */
 export function queryRbacPremise(
   deps: RbacPremiseQueryDeps,
   scope: RbacPremiseQueryScope,
   query: RbacPremiseQuery,
-): RbacPremiseQueryResult {
-  switch (query.kind) {
-    case 'operation':
-      return queryOperationPremise(deps, scope, query)
-    case 'guard_anchor_listing':
-      return listGuardAnchors(deps)
-    default:
-      return assertNever(query, 'RbacPremiseQuery')
-  }
-}
-
-/** The mounted repo's verified route guards; no mounted repo fails closed (`guard_anchors_unavailable`). */
-function listGuardAnchors(
-  deps: Pick<RbacPremiseQueryDeps, 'guardAnchors' | 'onCounter'>,
-): RbacPremiseQueryResult {
-  const port = deps.guardAnchors
-  switch (port.kind) {
-    case 'mounted': {
-      const anchors = port.list()
-      deps.onCounter(`${COUNTER_ROOT}${QUERY_ID}.guard_anchor_listing`)
-      deps.onCounter(`${COUNTER_ROOT}${QUERY_ID}.guard_anchor_listed`, anchors.length)
-      return { ok: true, kind: 'guard_anchor_listing', anchors }
-    }
-    case 'unavailable':
-      return {
-        ok: false,
-        error: 'guard_anchors_unavailable',
-        hint: `no mounted source repository to list verified route guards from (${port.reason})`,
-      }
-    default:
-      return assertNever(port, 'ProveGuardAnchorPort')
-  }
-}
-
-/**
- * Run the settlement's premise cascade for `query` on a synthetic probe view: every step is evaluated (read-only) so
- * the answer names each source's outcome, and `binds` is the first source the settlement would bind. Counters land
- * under `coding_prove.premise_query.*`, never in the proof-round counters.
- */
-function queryOperationPremise(
-  deps: RbacPremiseQueryDeps,
-  scope: RbacPremiseQueryScope,
-  query: RbacPremiseOperationQuery,
 ): RbacPremiseQueryResult {
   const info = deps.personaInfoOf(query.persona)
   if (!deps.personas.some(p => p.id === info.id)) {
@@ -284,14 +257,7 @@ function queryOperationPremise(
     unresolved = resolved.unresolved
     live = resolved.premise !== null
   }
-  const named = adviseNamedAnchor(q, query.guardAnchor, probe)
-  const auto = autoResolvedGuardPremise(q, probe)
-  const cascade: readonly (readonly [RbacPremiseSource, boolean])[] = [
-    ['live_witness', live],
-    ['named_anchor', named?.kind === 'bound'],
-    ['auto_guard', auto.kind === 'bound'],
-  ]
-  const binds = cascade.find(([, bound]) => bound)?.[0] ?? null
+  const binds: RbacPremiseSource | null = live ? 'live_witness' : null
   onCounter(`binds.${binds ?? 'none'}`)
   return {
     ok: true,
@@ -307,22 +273,8 @@ function queryOperationPremise(
     roleLedger: q.roleWitnesses.kind === 'bound' ? 'bound' : 'unavailable',
     denialWitnessCount,
     unresolved,
-    namedAnchor:
-      query.guardAnchor === null || named === null
-        ? { status: 'not_named' }
-        : named.kind === 'bound'
-          ? { status: 'resolved', anchor: query.guardAnchor.anchor }
-          : { status: 'unresolved', reason: named.failedStage },
-    autoGuard:
-      auto.kind === 'bound'
-        ? { status: 'resolved', anchor: auto.anchor }
-        : auto.reason !== null
-          ? { status: 'unresolved', reason: auto.reason }
-          : {
-              status: 'unavailable',
-              reason:
-                q.guardAnchors.kind === 'unavailable' ? q.guardAnchors.reason : 'probe_unparsable',
-            },
+    namedAnchor: { status: 'not_named' },
+    autoGuard: { status: 'unavailable', reason: GUARD_VERIFIER_RETIRED },
     binds,
   }
 }

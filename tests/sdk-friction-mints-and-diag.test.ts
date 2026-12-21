@@ -6,14 +6,12 @@
  *      token-shaped carrier masked to `<class:len>` (no raw value), and a `guard_anchor_*` stage names the probe
  *      operation's nearest host-verified guard from the mounted guard-anchor port;
  *   3. `intervening_share_or_grant` is a structural setup block (`structural_block`), not a target refutation,
- *      with the `reanchorable_setup` retry disposition, and its rejection facts cite the in-window grant step;
+ *      and its rejection facts cite the in-window grant step;
  *   4. any dynamic `guard_anchor_*` stage classifies as `premise_gap`, never the unknown-code `refuted` fallback.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
-import { LIVE_PREMISE_ADVICE } from '../src/server/verify/coding-prove/prove-rbac-premise-source.ts'
 import {
   rejectedProofOutcome,
   type RecordedProveExchange,
@@ -24,7 +22,6 @@ import {
   isHardDropRejectClass,
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
-import { mergeRetryDispositions } from '../src/server/verify/leads/reject-codes/registry.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -77,7 +74,6 @@ const redeemerProbe = exchange({
   credentialFingerprint: 'fp-intruder',
   roleTag: 'probe',
 })
-const unavailablePort: ProveGuardAnchorPort = { kind: 'unavailable', reason: 'no_repo' }
 const unbound = { kind: 'unbound', reason: 'no run fact log' } as const
 
 describe('canary-origin mints reach the rejected round contract gaps (real seam, loopback)', () => {
@@ -148,7 +144,6 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
     const lines = proveRejectionDetailOf({
       result,
       exchanges: [grantHop, redeemerProbe],
-      guardAnchors: unavailablePort,
       evidence: unbound,
     })
     assert.deepEqual(lines, [
@@ -167,7 +162,6 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
         citations: { exchangeIds: ['gx-elsewhere'], scope: 'run_wide', role: 'grant' } as const,
       },
       exchanges: [redeemerProbe],
-      guardAnchors: unavailablePort,
       evidence: unbound,
     })
     assert.equal(lines.length, 2)
@@ -197,7 +191,6 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
       detail: proveRejectionDetailOf({
         result,
         exchanges: record.exchanges,
-        guardAnchors: unavailablePort,
         evidence: unbound,
       }),
     })
@@ -217,98 +210,24 @@ describe('intervening_share_or_grant detail names the hops without raw secrets',
   })
 })
 
-describe('guard_anchor_* detail names the nearest host-verified guard', () => {
-  const result = {
-    reasonCode: 'invalid_whitebox_guard_premise',
-    failedStage: 'guard_anchor_vacuous_guard',
-    hint: 'guard anchor src/routes/teams.ts:4 is not host-verified (vacuous_guard)',
-  }
-  const probe = exchange({ method: 'PATCH', path: '/api/teams/42', roleTag: 'probe' })
-  const mounted = (
-    resolve: Extract<ProveGuardAnchorPort, { kind: 'mounted' }>['resolve'],
-  ): ProveGuardAnchorPort => ({
-    kind: 'mounted',
-    verify: () => ({ verified: false, reason: 'unused' }),
-    resolve,
-    list: () => [],
-  })
-
-  it('resolved: cites the verified anchor, symbol and required role', () => {
-    const seen: string[] = []
-    const port = mounted(({ operationKey }) => {
-      seen.push(operationKey)
-      return {
-        kind: 'resolved',
-        anchor: 'src/routes/teams.ts:12',
-        verdict: {
-          verified: true,
-          file: 'src/routes/teams.ts',
-          line: 12,
-          symbol: 'requireTeamAdmin',
-          requiredRole: 'admin',
-          guardPattern: 'role_compare',
-        },
-      }
-    })
-    const [line, ...rest] = proveRejectionDetailOf({
-      result,
-      exchanges: [probe],
-      guardAnchors: port,
-      evidence: unbound,
-    })
-    assert.equal(rest.length, 0)
-    assert.equal(seen.length, 1, 'resolver keyed to the probe operation')
-    assert.match(line!, /^guard anchor: nearest host-verified guard src\/routes\/teams\.ts:12 /)
-    assert.match(line!, /symbol requireTeamAdmin, requiredRole admin/)
-    assert.ok(
-      line!.endsWith(LIVE_PREMISE_ADVICE),
-      'points at the live wire premise, never a retired flag',
-    )
-    assert.ok(!line!.includes('--guard-anchor'))
-  })
-
-  it('unresolved: surfaces the resolver reason; no mount / no guard stage: no detail', () => {
-    const port = mounted(() => ({ kind: 'unresolved', reason: 'no_verified_route_guard' }))
-    const lines = proveRejectionDetailOf({
-      result,
-      exchanges: [probe],
-      guardAnchors: port,
-      evidence: unbound,
-    })
-    assert.equal(lines.length, 1)
-    assert.match(
-      lines[0]!,
-      /^guard anchor: no host-verified route guard for .+ \(no_verified_route_guard\)$/,
-    )
-    assert.deepEqual(
-      proveRejectionDetailOf({
-        result,
-        exchanges: [probe],
-        guardAnchors: unavailablePort,
-        evidence: unbound,
-      }),
-      [],
-    )
-    const other = { reasonCode: 'same_tenant', failedStage: 'same_tenant' }
-    assert.deepEqual(
-      proveRejectionDetailOf({
-        result: other,
-        exchanges: [probe],
-        guardAnchors: port,
-        evidence: unbound,
-      }),
-      [],
-    )
+describe('guard_anchor_* rejections carry no setup detail (retired static guard verifier)', () => {
+  it('no nearest-guard line is rendered for a guard_anchor_* stage', () => {
+    const result = {
+      reasonCode: 'invalid_whitebox_guard_premise',
+      failedStage: 'guard_anchor_vacuous_guard',
+      hint: 'guard anchor src/routes/teams.ts:4 is not host-verified (vacuous_guard)',
+    }
+    const probe = exchange({ method: 'PATCH', path: '/api/teams/42', roleTag: 'probe' })
+    assert.deepEqual(proveRejectionDetailOf({ result, exchanges: [probe], evidence: unbound }), [])
   })
 })
 
 describe('reject lattice: setup contamination and dynamic guard-anchor stages', () => {
-  it('intervening_share_or_grant is a structural_block (Tier 2 intake, never a refutation), reanchorable setup', () => {
+  it('intervening_share_or_grant is a structural_block (Tier 2 intake, never a refutation)', () => {
     const code = 'intervening_share_or_grant'
     assert.equal(classifyKernelRejectCode(code), 'structural_block')
     assert.equal(isHardDropRejectClass(classifyKernelRejectCode(code)), false)
     assert.equal(isKernelRefutation(code), false)
-    assert.equal(mergeRetryDispositions()[code], 'reanchorable_setup')
   })
 
   it('every guard_anchor_* stage is a classified premise_gap, never refuted', () => {

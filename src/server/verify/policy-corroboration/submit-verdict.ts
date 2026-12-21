@@ -117,61 +117,18 @@ const ARG_KEYS: readonly string[] = [
 ]
 const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
 
-/** The verdict standard the tool restates (one prose string; newlines are layout only). */
+/**
+ * The compact tool description: the verdict standard itself is stated ONCE, in the attorney system prompt
+ * (`defenseAttorneySystemPromptOf`, `case-file.ts`); the tool states only its argument order, the self-contradicting
+ * pairs the decoder rejects, and the citation format.
+ */
 const SUBMIT_VERDICT_DESCRIPTION = `\
-Submit your final verdict (ends the review). Weigh both sides neutrally: write violationCase (the strongest case
-that production code restricts this access, citing any contradicting sibling or scope), then steelmanDefense (the
-strongest good-faith answer to it), then choose exactly one label. Judge committed production source code only,
-never tests, comments, docs or OpenAPI text. EXPLICIT_RESTRICTION_VIOLATED needs production code proving either
-(a) a bypassed or misapplied restriction on this operation's call path, or (b) another read or query of the same
-entity or of the same record type returned in this response, or a shared policy/scope/middleware, that denies
-(401/403/404) OR filters/scopes out those records for this actor class while this handler exposes or mutates them
-without an active runtime grant matching this recorded exchange; for (b) cite BOTH the unguarded handler AND the
-guarding/filtering sibling or shared policy. Both (a) and (b) also require impact on the branch this exchange
-actually executed: that branch changes state, or its response exposes records or fields the restriction withholds
-that are tenant-private or restricted (another principal's data, PII, secrets, restricted attributes); a guard that
-runs only on another branch or route does not restrict this branch. An operational status or health value (e.g. a
-running/idle flag) or a lookup branch returning only non-sensitive identifiers or metadata has no such impact:
-INTENTIONALLY_OPEN_OR_UNSPECIFIED, even when sibling routes or other branches of the resource are restricted. When
-production code on the executed branch explicitly checks a platform-global / cross-tenant authority flag that this
-actor holds (and the check is not bypassed or misapplied), the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED — no
-per-record grant (share token, visibility check, or self-scoping) is required: platformGlobalAuthority
-checked_and_held never pairs with EXPLICIT_RESTRICTION_VIOLATED. Likewise executedBranchData
-public_lookup_or_form_defaults (the executed branch changes no state and returns only non-sensitive lookup identifiers
-or labels, static form defaults, allowed-value lists or metadata) and executedBranchPolicy explicitly_open_branch
-(production code deliberately routes this request onto a branch that skips the restriction by design) never pair with
-EXPLICIT_RESTRICTION_VIOLATED. For (b) the sibling must read or query that same
-entity / record type: a filter on an unrelated entity never proves inconsistency, and the else (non-admin) branch of
-this handler's own platform-global admin flag check is NOT a contradicting sibling. Active runtime grants: a verified
-capability/share token for this request, an isPublic/visibility check satisfied by this record, a matched collaborator/ACL/role grant for this
-actor, or self-scoping to the caller's own records. A tenant-scoped role (an organization or tenant role such as an
-editor, manager or staff membership) grants authority only within the actor's own tenant: it is NEVER a grant over
-another tenant's records unless production code on this call path explicitly checks a platform-global /
-cross-tenant authority (e.g. a platform superuser flag); an exchange served through such a check shows this actor
-holds that authority, unless the check itself is bypassed or misapplied. The same holds for an inline branch in
-the handler itself: when it checks a platform-global admin/superuser flag (a boolean on the user or session record; not
-a tenant-scoped role) and its true branch returns global or cross-tenant records while its else branch scopes
-non-admins to their own tenant or user, an exchange served by that true branch for an actor holding the flag is
-INTENTIONALLY_OPEN_OR_UNSPECIFIED unless the flag check is bypassed, inverted or granted to a non-admin caller; that
-else branch is NOT a contradicting sibling or a restriction on platform admins. If your steelmanDefense concedes
-the actor holds such a flag that the handler branches on to return these records, the label MUST be
-INTENTIONALLY_OPEN_OR_UNSPECIFIED. An omitted guard (permitAll, null permission), a test
-allowlist, or a conditional branch not matching this exchange's record/actor is NOT a grant.
-A record-visibility / audience gate is an active runtime grant: when production code checks this record's
-visibility or audience level (e.g. a level open to every team member beside levels limited to managers or admins)
-and this record's level admits this actor under that gate, the access is INTENTIONALLY_OPEN_OR_UNSPECIFIED. A denial
-of a higher-visibility record under that same gate shows the gate works: it is NEVER a contradicting restriction on
-a lower-visibility record the gate admits. A create operation that accepts a target container ID (an organization,
-tenant, team, branch or project to create the record in) is restricted only by a create rule: a restriction on
-reading or updating existing records of that entity is NOT a contradicting sibling for the create when no create
-path for that entity scopes the target container to the caller (especially when the caller still cannot read or
-modify the created record afterwards); label it INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared
-create policy for that entity restricts which containers the caller may create in.
-INTENTIONALLY_OPEN_OR_UNSPECIFIED fits when no read/query of that entity restricts or filters out this actor,
-including public resources and a consistent read-open / write-restricted split where all reads are unrestricted
-and only mutations are guarded. Cite the production source lines the label relies on: each citation is a
-repo-relative path (relative to /repos) and a 1-based inclusive line range at the committed revision. Tests,
-comments, docs, OpenAPI text and blank lines never count as evidence.`.replaceAll('\n', ' ')
+Submit your final verdict under the standard in your instructions (ends the review). Write violationCase first, then
+steelmanDefense, then choose exactly one label. platformGlobalAuthority checked_and_held, executedBranchData
+public_lookup_or_form_defaults and executedBranchPolicy explicitly_open_branch never pair with
+EXPLICIT_RESTRICTION_VIOLATED. Cite the production source lines the label relies on: each citation is a path
+relative to /repos and a 1-based inclusive line range at the committed revision. Tests, comments, docs, OpenAPI
+text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
 /** The per-call `submit_verdict` schema: `label` offered exactly in `labels` order. */
 export function submitVerdictTool(labels: LabelPermutation): SubmitVerdictToolSchema {

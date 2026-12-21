@@ -482,15 +482,21 @@ List every real host the lab app still calls in `.kovo/lab.json`. Keys go in `.k
 
 `mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. A lab reaches only
 hosts someone allowed: its own services, Kovo's fakes, the hosts listed here, and package registries (npm, PyPI, Go,
-crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine mirrors) while images build. Kovo makes the lab networks
-internal and adds its own `kovo-egress` service, an HTTP proxy that is the only way out; every app service gets
-`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` (and `NODE_USE_ENV_PROXY=1` for Node), and ports the lab publishes are
-served by `kovo-egress`. At runtime the app has no route out except that proxy. Tools that honour the proxy
-variables reach only allowed hosts, and `kovo lab boot --json` lists each refused host in `data.blockedHosts`
+crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine mirrors, Docker Hub and GitHub's registry for base images) while
+images build. Kovo makes the lab networks internal, each on a fixed private subnet, and adds its own `kovo-egress`
+service, the only way out and the lab's name server: every app service gets `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`
+(and `NODE_USE_ENV_PROXY=1` for Node), and compose `dns:` pointing at `kovo-egress` (Kovo replaces any `dns:` in the
+lab file, and refuses a lab network with its own `ipam`). Lab service names still resolve as usual. A listed host
+resolves to `kovo-egress`, which forwards HTTPS by its TLS name and plain HTTP by its Host header to the real host
+without decrypting it, so SDKs with their own HTTP agent (for example stripe-node) work with a listed host too. Any
+other name does not resolve. Ports the lab publishes are served by `kovo-egress`. `kovo lab boot --json` lists each
+refused host, whether looked up or requested through the proxy, in `data.blockedHosts`
 (`[{ "host", "phase": "build" | "runtime", "count" }]`) without failing the boot: point the app at a fake, or list
-the host here if the app really needs it. SDKs with their own HTTP agent (for example stripe-node) are blocked too,
-but not yet reported by host name. Build steps get the same proxy settings, but a build step that ignores them can
-still reach outside hosts. Kovo's own probes only ever target the app.
+the host here if the app really needs it. Images build the same way: Kovo builds them with its own Docker buildx
+builder on a sealed build network whose only way out and name server is a build `kovo-egress`, so a build step that
+ignores the proxy settings is blocked and reported too (`"phase": "build"`). If buildx cannot set this up, the boot
+fails with a clear message instead of building with open network access. Kovo's own server and scan browser keep
+their normal name lookups, and Kovo's own probes only ever target the app.
 
 ### Boot the lab
 

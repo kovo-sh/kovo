@@ -17,6 +17,7 @@ import { CREDENTIAL_HEADERS } from '../core/http/credential-headers.ts'
 import { isReplaySafeReadMethod } from '../core/http/method-semantics.ts'
 import { isHttp2xx, isHttpAuthDenied } from './fact-graph/predicates.ts'
 import { sealLiveEvidenceView, witnessedExchangeError } from './evidence-view/seal.ts'
+import type { AttestedExchangeRef } from '../../shared/brands.ts'
 import type { EvidenceView, WirePlane } from './evidence-view/types.ts'
 import {
   decodeWireBody,
@@ -234,9 +235,28 @@ function sealOne(source: Parameters<typeof sealLiveEvidenceView>[0], id: unknown
 }
 /** Raw body wire text of one plane through the sealed view: `''` = none sent, `null` = the view cannot show it whole. */
 function sealedText(sealed: ReturnType<typeof sealOne>, plane: WirePlane): string | null {
-  if (sealed === null) return null
-  const t = sealed.view.rawBodyText(sealed.ref, plane)
-  return 'kind' in t ? (t.suffix === 'envelope_absent' ? '' : null) : sealed.view.read(t)
+  return sealed === null ? null : sealedBodyText(sealed.view, sealed.ref, plane)
+}
+/**
+ * Whole raw body wire text of `ref`'s `plane`: `''` = no body sent (`envelope_absent`), `null` = cut, pre-parsed only or
+ * otherwise unobservable (never a false reading). The single source of every oracle's sealed-body read.
+ */
+export function sealedBodyText(
+  view: EvidenceView,
+  ref: AttestedExchangeRef,
+  plane: WirePlane,
+): string | null {
+  const t = view.rawBodyText(ref, plane)
+  return 'kind' in t ? (t.suffix === 'envelope_absent' ? '' : null) : view.read(t)
+}
+/** `raw` through `decodeURIComponent`, or `null` on a malformed / non-UTF-8 escape (its raw spelling is then the only reading). */
+export function decodeComponentOrNull(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw)
+  } catch (err) {
+    if (err instanceof URIError) return null
+    throw err
+  }
 }
 const REQUEST_ONLY = Object.freeze({
   origin: null,

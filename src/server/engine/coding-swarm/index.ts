@@ -29,7 +29,6 @@ import {
   disposePostWorkerAdjudicator,
   type PostWorkerAdjudicator,
 } from '../../core/ports/post-worker-adjudicator.ts'
-import { projectSwarmRunMetrics } from '../swarm-wind-down.ts'
 import { runProviderCircuitSnapshot } from '../run-provider-circuit.ts'
 import { swarmRunFailureSettlement } from './run-failure-settlement.ts'
 import { initialToolCounts } from '../tools/index.ts'
@@ -134,7 +133,7 @@ function transcriptDurabilityOk(turnsUsed: number, snapshot: SeamBridgeSnapshot)
 /**
  * The engine's measured outcome in the run's completion contract (`finalizeRun` -> `RunSession.close`). Prefix-cache
  * hit turns and peak live-agent concurrency are the engine's measured counters; counters only the default swarm
- * produces (forks, blackboard recipes, ...) are zero for a `KovoEngine` run. The provider circuit snapshot is the run's
+ * produces (forks, ...) are zero for a `KovoEngine` run. The provider circuit snapshot is the run's
  * live shared circuit (`runProviderCircuitSnapshot`), never a hardcoded empty one.
  */
 function projectSeamRunResult(
@@ -147,7 +146,6 @@ function projectSeamRunResult(
   const policyDenials =
     (snapshot.brokerRefusals['BROKER_DENIED'] ?? 0) +
     (snapshot.brokerRefusals['PRINCIPAL_SCOPE_DENIED'] ?? 0)
-  const zeroQueue = { queued: 0, launched: 0, confirmed: 0, refuted: 0, inconclusive: 0 }
   const measured = (name: string): number => snapshot.counters[name] ?? 0
   return {
     runId,
@@ -166,32 +164,13 @@ function projectSeamRunResult(
     notes: [`engine:${engine.id}`],
     swarm: {
       runId,
-      workers: [],
-      autorizeUnits: 0,
-      confirmedFindings: [],
       turnsUsed,
       durableTranscriptTurns: snapshot.durableTranscriptTurns,
       transcriptInvariantOk: transcriptDurabilityOk(turnsUsed, snapshot),
       originsVisited: snapshot.originsVisited,
       originsQuarantined: snapshot.originsQuarantined,
       originsUncovered: snapshot.originsUncovered,
-      siblingSweepsSpawned: 0,
-      spawnRejected: 0,
       peakConcurrency: measured(PEAK_CONCURRENCY_COUNTER),
-      blackboard: {
-        tenantIds: [],
-        recipes: 0,
-        activeClaims: 0,
-        confirmedFindings: result.confirmedCount,
-        antipatterns: 0,
-        observations: 0,
-        blueprints: 0,
-        originsVisited: snapshot.originsVisited,
-        truncated: {},
-      },
-      codeAuditor: null,
-      windDown: null,
-      blueprintVerification: zeroQueue,
     },
   }
 }
@@ -234,7 +213,7 @@ function emitCompleted(
       transcriptDurability: snapshot.transcriptDurability,
       coverage: snapshot.coverage,
       roleCost: outcome.roleCost,
-      swarm: projectSwarmRunMetrics(projected.swarm),
+      swarm: projected.swarm,
     },
   )
 }

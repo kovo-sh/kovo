@@ -9,7 +9,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { ProveEvidenceBinding } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { proveRejectionDetailOf } from '../src/server/verify/coding-prove/prove-rejection-detail.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -17,7 +16,6 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 const ORIGIN = 'http://127.0.0.1:9'
 const HANDLE = '__KOVO_MINT_0123456789abcdef__'
 const CANARY = 'kovo_tc_9f86d081884c7d659a2feaa0c55ad015'
-const noGuards: ProveGuardAnchorPort = { kind: 'unavailable', reason: 'no_repo' }
 const result = { reasonCode: 'probe_not_substantive', failedStage: 'probe' }
 
 const exchange = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
@@ -104,7 +102,6 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
       proveRejectionDetailOf({
         result,
         exchanges: [ownerSetup(), probe(404)],
-        guardAnchors: noGuards,
         evidence: recorded(runLog()),
       }),
     )
@@ -132,7 +129,6 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
     const lines = proveRejectionDetailOf({
       result,
       exchanges: [ownerSetup(), probe(403)],
-      guardAnchors: noGuards,
       evidence: recorded(log),
     })
     assert.deepEqual(sweepLines(lines), [])
@@ -144,7 +140,6 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
       proveRejectionDetailOf({
         result,
         exchanges: [ownerSetup(), list, probe(401)],
-        guardAnchors: noGuards,
         evidence: recorded(runLog()),
       }),
     )
@@ -157,7 +152,6 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
       proveRejectionDetailOf({
         result,
         exchanges: [ownerSetup(slug, slug), probe(404)],
-        guardAnchors: noGuards,
         evidence: recorded(runLog(slug)),
       }),
     )
@@ -168,13 +162,11 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
     const served = proveRejectionDetailOf({
       result,
       exchanges: [ownerSetup(), probe(200)],
-      guardAnchors: noGuards,
       evidence: recorded(runLog()),
     })
     const unbound = proveRejectionDetailOf({
       result,
       exchanges: [ownerSetup(), probe(404)],
-      guardAnchors: noGuards,
       evidence: { kind: 'unbound', reason: 'no_run_log' },
     })
     assert.deepEqual([...sweepLines(served), ...sweepLines(unbound)], [])
@@ -188,7 +180,6 @@ describe('reflection-safe host canary sweep on a denied direct probe', () => {
     const lines = proveRejectionDetailOf({
       result,
       exchanges: [setup, probe(404)],
-      guardAnchors: noGuards,
       evidence: recorded(runLog()),
     })
     assert.deepEqual(sweepLines(lines), [])

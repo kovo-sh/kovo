@@ -20,7 +20,6 @@ import {
   type ProveRoleWitnessPort,
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
-import type { ProveGuardAnchorPort } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import {
@@ -40,26 +39,20 @@ const personas = [
 ]
 
 /**
- * Unguarded `POST /api/admin/settings` beside same-file admin-guarded siblings: the host auto-resolved guard premise,
- * as a typed `ProveGuardAnchorPort` stub (the static AST guard verifier is retired).
+ * Unguarded `POST /api/admin/settings` beside same-file admin-guarded siblings: the sibling's white-box guard premise,
+ * host-supplied as `rolePremise` (the static AST guard verifier is retired).
  */
-const AUTO_GUARD: ProveGuardAnchorPort = {
-  kind: 'mounted',
-  verify: () => ({ verified: false, reason: 'test_unused' }),
-  resolve: () => ({
-    kind: 'resolved',
-    anchor: 'src/routes/admin.ts:10',
-    verdict: {
-      verified: true,
-      file: 'src/routes/admin.ts',
-      line: 10,
-      symbol: 'router.get /api/admin/users',
-      requiredRole: 'admin',
-      guardPattern: 'requireAdmin (admin)',
-    },
-  }),
-  list: () => [],
-}
+const SIBLING_GUARD = {
+  kind: 'whitebox_guard',
+  hostVerified: hostVerifiedPremiseForTest(),
+  operationKey: `POST ${SETTINGS}`,
+  requiredRole: 'admin',
+  file: 'src/routes/admin.ts',
+  line: 10,
+  symbol: 'router.get /api/admin/users',
+  guardPattern: 'requireAdmin (admin)',
+  scope: 'target',
+} as const
 
 type Span = readonly [number, number] | null
 interface Hop {
@@ -175,9 +168,6 @@ async function settle(hops: readonly Hop[], opts: SettleOpts = {}) {
       credentialFingerprintOf: p => `fp-${p}`,
       roleWitnesses: opts.roleWitnesses ?? { kind: 'unavailable', reason: 'test_no_ledger' },
       ensureAnonControl: async () => undefined,
-      guardAnchors: opts.roleWitnesses
-        ? { kind: 'unavailable', reason: 'test_no_repo' }
-        : AUTO_GUARD,
       scriptGuardAnchor: null,
       kernelSnapshots: opts.onKernelInput
         ? {
@@ -199,7 +189,11 @@ async function settle(hops: readonly Hop[], opts: SettleOpts = {}) {
       memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
     },
     recorded(hops, opts.path),
-    { oracle: 'intra_tenant_rbac', script: '' },
+    {
+      oracle: 'intra_tenant_rbac',
+      script: '',
+      ...(opts.roleWitnesses ? {} : { rolePremise: SIBLING_GUARD }),
+    },
     undefined,
     markerMintForTest(MARK),
   )

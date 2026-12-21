@@ -9,8 +9,8 @@
  *     path template matches the runtime probe path: `readOnly: true` on the field (or an ancestor), or a closed object
  *     (`additionalProperties: false`) that does not list the field. A field merely absent from an open schema proves
  *     nothing and is rejected. `$ref`s resolve inside the document only; `oneOf` / `anyOf` fail closed.
- *   - `whitebox_server_managed` / `whitebox_declared_restriction`: in-repo `file:line` anchors the host re-reads; the
- *     restricted field's leaf name must occur as a whole identifier token on the anchored line.
+ *   - `whitebox_declared_restriction`: an in-repo `file:line` anchor the host re-reads; the restricted field's leaf
+ *     name must occur as a whole identifier token on the anchored line.
  *   - `cross_tenant_reference`: a host mint of a foreign-tenant object id owned by another persona.
  */
 import { readFileSync, realpathSync, statSync } from 'node:fs'
@@ -56,12 +56,6 @@ interface SourceSite {
 export type FieldRestrictionEvidence =
   | { readonly kind: 'schema_read_only'; readonly schema: SchemaDocumentSource }
   | {
-      readonly kind: 'whitebox_server_managed'
-      readonly marker: 'declarative_non_editable' | 'derived_recompute'
-      readonly bindSite: SourceSite & { readonly obligationId: string }
-      readonly managedSite: SourceSite
-    }
-  | {
       readonly kind: 'cross_tenant_reference'
       readonly mint: HostCanaryMintRecord
       readonly writer: { readonly principalId: string; readonly tenant: string | null }
@@ -87,7 +81,6 @@ export type FieldRestrictionRejectReason =
   | 'schema_composition_ambiguous'
   | 'schema_field_writable'
   | 'schema_field_merely_omitted'
-  | 'obligation_unbound'
   | 'restriction_undeclared'
   | 'mint_not_foreign'
 
@@ -139,28 +132,6 @@ export function resolveFieldRestrictionPremise(input: {
           schemaRef: hit.schemaRef,
           file: doc.file,
           line: hit.line,
-        },
-      }
-    }
-    case 'whitebox_server_managed': {
-      if (evidence.bindSite.obligationId.trim().length === 0)
-        return reject('obligation_unbound', 'bind site carries no host data-access obligation id')
-      const bind = readSiteLine(evidence.bindSite, source)
-      if ('reason' in bind) return reject(bind.reason, bind.detail)
-      const managed = readSiteLine(evidence.managedSite, source)
-      if ('reason' in managed) return reject(managed.reason, managed.detail)
-      const leaf = fieldPath.at(-1)!
-      if (!hasIdentifierToken(managed.text, leaf))
-        return reject('field_token_absent', `managed site line does not name field '${leaf}'`)
-      return {
-        kind: 'resolved',
-        premise: {
-          ...base,
-          kind: 'whitebox_server_managed',
-          target: opTarget(target.path),
-          marker: evidence.marker,
-          bindSite: { ...bind.site, obligationId: evidence.bindSite.obligationId },
-          managedSite: managed.site,
         },
       }
     }

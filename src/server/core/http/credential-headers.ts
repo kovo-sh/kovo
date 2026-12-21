@@ -39,6 +39,42 @@ export const BROKER_OWNED_HEADERS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Fetch / user-agent baseline request headers: names a browser sets on every request itself (target, origin, content
+ * negotiation, caching), never a credential. The shared core of the kernel's per-oracle transport allowlists; each
+ * extends it with its own purpose-specific names. Lowercased wire names.
+ */
+// @syntactic-regex: wire-grammar
+export const USER_AGENT_BASELINE_REQUEST_HEADERS: readonly string[] = Object.freeze([
+  'host',
+  'origin',
+  'referer',
+  'accept',
+  'accept-language',
+  'accept-encoding',
+  'user-agent',
+  'connection',
+  'cache-control',
+])
+
+/** Per-exchange transport framing the client stack rewrites (body length, connection reuse, transfer coding). */
+// @syntactic-regex: wire-grammar
+export const TRANSPORT_FRAMING_REQUEST_HEADERS: readonly string[] = Object.freeze([
+  'content-length',
+  'connection',
+  'accept-encoding',
+])
+
+/** Per-request trace / correlation identifiers (W3C Trace Context + de-facto request ids): volatile, never identity. */
+// @syntactic-regex: wire-grammar
+export const TRACE_CORRELATION_REQUEST_HEADERS: readonly string[] = Object.freeze([
+  'x-request-id',
+  'x-correlation-id',
+  'x-trace-id',
+  'traceparent',
+  'tracestate',
+])
+
+/**
  * Principal-identity projection: the forwarding vocabulary plus custody header names the broker / vault attested
  * for this exchange (e.g. a persona's `apikey` or `private-token`). An attestation never promotes a request-shaping
  * header (`isNonCredentialShapingHeader`, e.g. a vault-exported `x-csrf-token`) to identity, matching the kernel's

@@ -8,8 +8,7 @@
  * Without a restricting schema document, `sourceAuthorityTwinPremise` falls to the round's white-box citation
  * (`kovo.bind({ restrictionAnchor: 'relPath:line', restriction })`, the one parser `self_role_grant` shares): the
  * verifier re-reads the anchored line from the mounted repo and requires the field's leaf token there, and the kernel
- * keeps that role-dependent premise to a low-privilege writer. `whitebox_server_managed` needs a host data-access
- * obligation id no round produces, so it is never sourced from a script citation (fail closed).
+ * keeps that role-dependent premise to a low-privilege writer.
  */
 import type { RestrictedFieldPremise } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'

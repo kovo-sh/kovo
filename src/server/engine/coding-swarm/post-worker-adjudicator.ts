@@ -92,7 +92,6 @@ export function createPostWorkerAdjudicator(
     // A read-only re-adjudication sends no probe: no write is ever bracketed by lab DB snapshots.
     dbSnapshots: { kind: 'unavailable', reason: 'post_worker_adjudicator' },
     getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
-    guardAnchors: unavailable,
     sourceRepo: unavailable,
     kernelSnapshots: unavailable,
     onCounter: (name, delta) => st.bump(name, delta),

@@ -28,6 +28,7 @@ import {
   type CapabilityLatticeOverflow,
   type SealedCapabilityFact,
 } from './capability-lattice.ts'
+import { decodeComponentOrNull } from '../wire-leaves.ts'
 
 export type LatticeRoleOrder =
   | { readonly kind: 'dominated'; readonly superior: string }
@@ -62,15 +63,6 @@ export function latticeRoleOrder(
   return superior === undefined ? SILENT : Object.freeze({ kind: 'dominated', superior })
 }
 
-/** `s` percent-decoded, or `null` for an undecodable escape (its raw spelling is then its only reading). */
-function percentDecoded(s: string): string | null {
-  try {
-    return decodeURIComponent(s)
-  } catch {
-    return null
-  }
-}
-
 /**
  * The values `pathAndQuery` addresses: every path segment and query value, raw and percent-decoded. A query the lossless
  * decoder refuses (`queryValues` null: repeated `?`, `;`, a bad escape) reads as every raw `&` / `;` / `=` piece on a
@@ -83,7 +75,7 @@ function addressTokens(pathAndQuery: string, side: 'cell' | 'probe'): ReadonlySe
     const t = v.trim()
     if (!t) return
     out.add(t)
-    const decoded = percentDecoded(t)
+    const decoded = decodeComponentOrNull(t)
     if (decoded !== null) out.add(decoded.trim())
   }
   for (const seg of basePath(pathAndQuery).split('/')) add(seg)

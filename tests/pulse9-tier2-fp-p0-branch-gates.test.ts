@@ -136,7 +136,7 @@ test('decodeSubmitVerdict: both facts are required enums; every non-violation la
       }
 })
 
-test('prompt and verdict tool both state the executed-branch facts and that the open values never convict', () => {
+test('the system prompt states the executed-branch facts and that the open values never convict', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
   const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never)
   const props = (tool.parameters as { properties: Record<string, { enum?: readonly string[] }> })
@@ -145,7 +145,6 @@ test('prompt and verdict tool both state the executed-branch facts and that the 
   assert.deepEqual(props.executedBranchPolicy!.enum, [...EXECUTED_BRANCH_POLICIES])
   for (const [name, text] of [
     ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
-    ['tool description', flat(tool.description)],
   ] as const)
     for (const phrase of [
       'executedBranchData',

@@ -21,6 +21,7 @@ import {
   sealFactTranscript,
   sealedAddressRequest,
 } from './tenancy-wire-primitives.ts'
+import { sealedBodyText } from '../wire-leaves.ts'
 
 /** `s` holds none of `chars` (a fragment / query / escape / matrix spelling makes a target ambiguous). */
 export const free = (s: string, chars: string): boolean => [...chars].every(ch => !s.includes(ch))
@@ -38,10 +39,8 @@ export function queryFree(f: FactExchange): boolean {
 }
 /** `f`'s sealed response wire text: `''` = none recorded; null = unobservable (cut, pre-parsed only, unsealed). */
 export function responseText(f: FactExchange): string | null {
-  const s = sealedRef(f),
-    t = s?.v.rawBodyText(s.r, 'response')
-  if (!s || !t) return null
-  return 'kind' in t ? (t.suffix === 'envelope_absent' ? '' : null) : s.v.read(t)
+  const s = sealedRef(f)
+  return s ? sealedBodyText(s.v, s.r, 'response') : null
 }
 /** Credit: the sealed response text carries `c`; veto ({@link responseMayCarry}): it does, or it is unobservable. */
 export const responseCarries = (f: FactExchange, c: string): boolean =>
