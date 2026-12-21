@@ -64,7 +64,7 @@ function labContainer(opts: { readonly failSqlite: ReadonlySet<string> }) {
         return out
           .split('\n')
           .filter(l => l.length > 0)
-          .map(l => l.slice(fs.length))
+          .map(l => (l.startsWith(fs) ? l.slice(fs.length) : l))
           .join('\n')
       }
       if (argv[2] === 'od')

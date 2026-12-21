@@ -2,7 +2,9 @@
  * Lab SQLite discovery primitives (`layer: runtime`, `lab-db-plant-startup.ts` sibling), engine- and app-neutral:
  *   - `discoverSqliteFiles`: SQLite files inside a container's writable mounts and working directory, listed by ONE
  *     structurally bounded `find` exec (`-xdev`: each root's own filesystem only, never `/`), pruning installed
- *     package-manager dependency trees (third-party package files, never the app's runtime data). When that `find`
+ *     package-manager dependency trees (third-party package files, never the app's runtime data), VCS metadata and
+ *     the kernel / OS image directories. A file is a candidate by its SQLite extension or, extension or not, by its
+ *     physical 16-byte SQLite 3 header read by POSIX `od` in the same `find` (`-exec od ... {} ;`). When that `find`
  *     fails (a directory the container's own user cannot search: `EACCES`), it re-runs once pruning exactly the
  *     directories that user has no search permission on (POSIX `id` + `find -user/-group/-perm`), and each pruned
  *     directory is OS-attested unsearchable by its own failing `ls -d <dir>/.` before it is excluded: no process of
@@ -53,8 +55,30 @@ export const SQLITE_FILE_EXTENSIONS: readonly string[] = ['db', 'sqlite', 'sqlit
  * Directory names under which package managers install third-party packages (npm `node_modules`, Python
  * `site-packages` / `dist-packages`, Bundler `vendor/bundle`): files there ship with a dependency, never runtime data.
  */
-const DEPENDENCY_TREE_NAMES: readonly string[] = ['node_modules', 'site-packages', 'dist-packages']
-const DEPENDENCY_TREE_PATHS: readonly string[] = ['*/vendor/bundle']
+const DEPENDENCY_TREE_NAMES: readonly string[] = [
+  'node_modules',
+  'site-packages',
+  'dist-packages',
+  '.git',
+]
+/**
+ * Pruned paths: Bundler's dependency tree, plus the virtual kernel filesystems and the OS image directories, matched
+ * exactly (a root below one, e.g. a workdir `/usr/src/app`, is still walked; only the directory itself is pruned).
+ */
+const DEPENDENCY_TREE_PATHS: readonly string[] = [
+  '*/vendor/bundle',
+  '/proc',
+  '/sys',
+  '/dev',
+  '/usr',
+  '/lib',
+]
+
+/** `find` tail printing every regular file of >= 16 bytes, each followed by `od`'s hex dump of its first 16 bytes. */
+const HEADER_DUMP: readonly string[] = [
+  ...['-type', 'f', '-size', '+15c', '-print'],
+  ...['-exec', 'od', '-A', 'n', '-t', 'x1', '-N', '16', '{}', ';'],
+]
 
 export type SqliteDiscovery =
   | {
@@ -67,9 +91,10 @@ export type SqliteDiscovery =
   | { readonly kind: 'failed'; readonly detail: string }
 
 /**
- * SQLite-extension files under the container's writable mounts and its working directory (unless `/`), listed by ONE
- * `exec <ctr> find <roots> -xdev ( <dependency trees> ) -prune -o -type f ( -name *.db -o ... ) -print` (no shell,
- * roots are absolute normalized paths).
+ * SQLite files under the container's writable mounts and its working directory (unless `/`), listed by ONE
+ * `exec <ctr> find <roots> -xdev ( <pruned trees> ) -prune -o -type f ( -name *.db -o ... ) -print -o <header dump>`
+ * (no shell, roots are absolute normalized paths): every SQLite-extension file, plus every other regular file whose
+ * first 16 bytes are the SQLite 3 header (`headerListedFiles`).
  */
 export async function discoverSqliteFiles(
   meta: {
@@ -109,7 +134,7 @@ export async function discoverSqliteFiles(
     ...(unsearchable.length === 0 ? [] : ['-type', 'd', '(', ...unsearchable, ')', '-prune', '-o']),
     ...tail,
   ]
-  const listFiles = ['-type', 'f', '(', ...names, ')', '-print']
+  const listFiles = ['-type', 'f', '(', ...names, ')', '-print', '-o', ...HEADER_DUMP]
   let first: string
   try {
     first = await runAdmitted(exec, find([], listFiles), signal)
@@ -117,7 +142,7 @@ export async function discoverSqliteFiles(
     signal.throwIfAborted()
     return unsearchablePruned(meta.id, errText(err), find, listFiles, exec, signal)
   }
-  return { kind: 'files', files: pathsOf(first), unsearchable: [] }
+  return { kind: 'files', files: headerListedFiles(first), unsearchable: [] }
 }
 
 const runAdmitted = (
@@ -132,6 +157,34 @@ const runAdmitted = (
 /** Distinct normalized absolute paths of a `find -print` listing (sorted). */
 const pathsOf = (out: string): string[] =>
   [...new Set(out.split('\n').filter(f => f.startsWith('/') && f === posix.normalize(f)))].sort()
+
+const hasSqliteExtension = (file: string): boolean =>
+  SQLITE_FILE_EXTENSIONS.includes(posix.extname(file).slice(1).toLowerCase())
+
+/**
+ * The files of a `discoverSqliteFiles` listing (sorted, distinct): a path line (absolute) is followed by its `od`
+ * hex-dump line(s) when it went through the header dump. A SQLite-extension path is kept as listed (its header is
+ * checked by `sqliteCandidateFiles`); any other path only when its dumped header is the SQLite 3 header (an `od`
+ * failure dumps nothing: the file is not shown to be SQLite).
+ */
+function headerListedFiles(out: string): string[] {
+  const kept: string[] = []
+  let path: string | null = null
+  let dump = ''
+  const flush = (): void => {
+    if (path !== null && (hasSqliteExtension(path) || sqliteHeaderOf(dump) === 'sqlite'))
+      kept.push(path)
+  }
+  for (const line of out.split('\n')) {
+    if (line.startsWith('/')) {
+      flush()
+      path = line
+      dump = ''
+    } else dump += `${line}\n`
+  }
+  flush()
+  return pathsOf(kept.join('\n'))
+}
 
 /** A decimal id as `id` prints it (`id -u` / `id -G`), else null. */
 const numericId = (token: string): string | null =>
@@ -174,7 +227,7 @@ async function unsearchablePruned(
     if (uid === null || uid === '0' || gids.length === 0 || gids.length !== groups.length)
       return failed
     const unsearchable = unsearchableBy(uid, gids)
-    const files = pathsOf(await runAdmitted(exec, find(unsearchable, listFiles), signal))
+    const files = headerListedFiles(await runAdmitted(exec, find(unsearchable, listFiles), signal))
     const listDirs = ['-type', 'd', '(', ...unsearchable, ')', '-prune', '-print']
     const dirs = pathsOf(await runAdmitted(exec, find([], listDirs), signal))
     const searchable = (dir: string): Promise<boolean> =>

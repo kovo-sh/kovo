@@ -30,8 +30,8 @@ import {
 } from './lab-db-seed-adoption.ts'
 
 /**
- * How completely the lab's databases were checked: every one, or not (`unchecked`: an isolated sidecar or a discovery
- * gap). An unchecked database may hold the marker too, so neither uniqueness nor absence is provable.
+ * How completely the lab's databases were checked: every one, or not (`unchecked`: an isolated sidecar, a discovery
+ * gap, or no database with a table found at all). An unchecked database may hold the marker too, so neither uniqueness nor absence is provable.
  */
 type LabCoverage = { readonly kind: 'complete' } | { readonly kind: 'unchecked' }
 
@@ -153,8 +153,9 @@ export async function runLabSeedAdoption(
     found.unreachable,
     signal,
   )
+  // Zero databases inspected proves no absence: an empty lab is unchecked, never `row_absent`.
   const coverage: LabCoverage =
-    found.unreachable.length > 0 || skipped.length > 0
+    found.unreachable.length > 0 || skipped.length > 0 || databases.length === 0
       ? { kind: 'unchecked' }
       : { kind: 'complete' }
   for (const w of skipped) found.unreachable.push(`${w.databaseId}: ${w.reason}`)

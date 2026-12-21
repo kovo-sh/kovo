@@ -20,6 +20,7 @@ import { HOST_MARKER_RE } from '../../src/domain/seed-recipe.ts'
 import type { PersonaBundleEntry } from '../../src/server/runtime/lab/persona-bundle.ts'
 import type {
   LabSeedAdoptionOutcome,
+  LabSeedAdoptionRow,
   LabSeedAdoptionRequest,
 } from '../../src/server/runtime/lab/lab-db-seed-adoption.ts'
 import { redact } from '../../src/server/redact.ts'
@@ -136,8 +137,34 @@ const UNLOCATED = '(unlocated)'
 const sortedRecord = (m: ReadonlyMap<string, number>): Record<string, number> =>
   Object.fromEntries([...m].sort(([a], [b]) => a.localeCompare(b)))
 
+/**
+ * Adopted / requested counts on one scope each: the leading `explicitCount` rows are the `--adopt-markers` requests
+ * (the `adoptionExitOf` scope), the rest bundle-derived; `adopted <= requested` holds per scope.
+ */
+interface AdoptionScopeCounts {
+  readonly explicit: { readonly adopted: number; readonly requested: number }
+  readonly bundle: { readonly adopted: number; readonly requested: number }
+}
+
+function adoptionScopeCountsOf(
+  rows: readonly LabSeedAdoptionRow[],
+  explicitCount: number,
+): AdoptionScopeCounts {
+  const adoptedIn = (scope: readonly LabSeedAdoptionRow[]): number =>
+    scope.filter(r => r.status === 'adopted').length
+  const explicit = rows.slice(0, explicitCount)
+  const bundle = rows.slice(explicitCount)
+  return {
+    explicit: { adopted: adoptedIn(explicit), requested: explicit.length },
+    bundle: { adopted: adoptedIn(bundle), requested: bundle.length },
+  }
+}
+
 /** The secret-free adoption report line (`null`: no adoption requested). */
-export function adoptionReport(outcome: LabSeedAdoptionOutcome): Record<string, unknown> {
+export function adoptionReport(
+  outcome: LabSeedAdoptionOutcome,
+  explicitCount: number,
+): Record<string, unknown> {
   if (outcome.kind === 'skipped')
     return { outcome: 'skipped', reason: outcome.reason, detail: outcome.detail }
   const refusals = new Map<string, number>()
@@ -153,6 +180,7 @@ export function adoptionReport(outcome: LabSeedAdoptionOutcome): Record<string, 
     outcome: 'adopted',
     rowsAdopted: outcome.rows.filter(r => r.status === 'adopted').length,
     rowsRefused: outcome.rows.filter(r => r.status === 'refused').length,
+    ...adoptionScopeCountsOf(outcome.rows, explicitCount),
     refusalsByReason: sortedRecord(refusals),
     refusalsByTableReason: Object.fromEntries(
       [...byTable].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sortedRecord(v)]),
