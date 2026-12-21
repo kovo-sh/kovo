@@ -18,7 +18,6 @@ import {
   attestOobAddressClass,
   type OobAddressClassAttestation,
   directInternalRefused,
-  verifyStoredTriggerWindow,
 } from '../src/server/kernel/support/oob-custody-trigger.ts'
 import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
 import {
@@ -119,22 +118,24 @@ describe('C94-W1-K2 oob_custody: stored-trigger windows are kernel-verified (@ke
     assert.equal(oobBoundaryPinCode(input), delta)
   })
 
-  it('a trigger hop at the exact probe-create end opens the window (equal host ms ties)', () => {
+  it('the probe trigger strictly follows the create and precedes the callback (equal host ms fail closed)', () => {
     const input = structuredClone(twin.input)
     if (input.trigger?.kind !== 'stored_trigger') assert.fail('stored twin')
-    const at = input.probe.endedAtMs
-    const probeTrigger = { ...input.trigger.probeTrigger, startedAtMs: at, endedAtMs: at + 100 }
-    const probe = { ...input.probe, oobHits: [{ ...input.probe.oobHits[0]!, receivedAtMs: at }] }
-    const w = verifyStoredTriggerWindow({ ...input.trigger, probeTrigger }, probe)
-    assert.equal(w.code, 'ok')
-    if (w.code !== 'ok') return
-    assert.deepEqual([w.window.openMs, w.window.endMs], [at, at + 100])
-    const early = { ...probe, oobHits: [{ ...probe.oobHits[0]!, receivedAtMs: at - 1 }] }
-    const w1 = verifyStoredTriggerWindow({ ...input.trigger, probeTrigger }, early)
-    assert.equal(w1.code, 'oob_out_of_window')
-    const inFlight = { ...probeTrigger, startedAtMs: at - 1 }
-    const w2 = verifyStoredTriggerWindow({ ...input.trigger, probeTrigger: inFlight }, probe)
-    assert.equal(w2.code, 'oob_malformed_input', 'a trigger sent while the create was in flight')
+    const stored = input.trigger
+    const pt = stored.probeTrigger
+    const hit0 = input.probe.oobHits[0]!
+    const settle = (probeTrigger: typeof pt, receivedAtMs = hit0.receivedAtMs): string => {
+      const probe = { ...input.probe, oobHits: [{ ...hit0, receivedAtMs }] }
+      return causalOobVerdict({ ...input, probe, trigger: { ...stored, probeTrigger } }).reasonCode
+    }
+    const createEnd = input.probe.endedAtMs
+    // A trigger sent at (or while) the create completes stored nothing yet.
+    for (const startedAtMs of [createEnd, createEnd - 1])
+      assert.equal(settle({ ...pt, startedAtMs, endedAtMs: createEnd + 100 }), 'trigger_precedes_store')
+    // A probe callback at or before the trigger send instant is a create-time fetch, not the trigger.
+    assert.equal(settle(pt, pt.startedAtMs - 1), 'oob_pre_trigger_hit')
+    assert.equal(settle(pt, pt.startedAtMs), 'oob_pre_trigger_hit')
+    assert.equal(settle(pt, pt.startedAtMs + 1), 'oob_internal_control_overlap')
   })
 
   it('the stored control runs first and is watched through the probe callback latency', () => {

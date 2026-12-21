@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {
   oobBoundaryPinCausalDelta,
   oobBoundaryPinCode,
+  settleOobBoundaryPin,
   type OobBoundaryPin,
+  type OobBoundaryPinInput,
 } from '../../scripts/lib/legacy-oob-boundary-causal.ts'
 
 export * from '../../scripts/lib/legacy-oob-boundary-causal.ts'

@@ -1,15 +1,9 @@
 /**
- * `oob-custody` causal windows and boundary attribution (pure, sync, fail-closed; C94-W1-K2).
+ * `oob-custody` trigger lineage, address-class and boundary attribution (pure, sync, fail-closed; C94-W1-K2).
  *
- *   - Stored (2nd-order create -> trigger) causality ({@link verifyStoredTriggerWindow}): the probe callback window
- *     opens at the host-recorded probe trigger hop (`[triggerStartedAtMs, triggerEndedAtMs + grace]`), every
- *     confirming-protocol probe callback before that trigger vetoes (a create-time fetch is not the stored flow), and
- *     the inert control must have run its own trigger ({@link verifyControlTriggerWindow}) with the collector watching
- *     its token silent over the asymmetric superset `[controlCreateStartedAtMs, controlTriggerEndedAtMs + grace]`, AND
- *     for at least the probe's create-relative (from the control create's end) and trigger-relative latencies, stored
- *     before the probe callback and watched through it: a create-time, delayed or wall-clock background fetcher that
- *     reached the probe would have reached the control inside its watch (R3-05 reviews: asymmetric create -> trigger
- *     gaps, slow control creates, periodic passes). Each trigger hop starts after its arm's create completed.
+ *   - Stored (2nd-order create -> trigger) lineage facts ({@link OobTriggerEvidence}): the host-recorded probe and
+ *     inert-control trigger hops the causal `oob_custody` settlement orders (P2-2B-5: the legacy window verifiers
+ *     retired with `oracles/oob-custody.ts`).
  *   - Closed address-class attestation ({@link attestOobAddressClass}): the host's raw per-base private / public facts
  *     classified into one closed ADT; only a public external base with a private internal base lets a blind
  *     `internal_hit` confirm, and a co-hosted private internal base admits only the followed-redirect tier, and only
@@ -152,18 +146,6 @@ export const admittedTier = (
   t: AddressClassTier,
 ): t is 'internal_service_boundary' | 'internal_redirect_boundary' =>
   t === 'internal_service_boundary' || t === 'internal_redirect_boundary'
-/** The {@link AddressClassReject} reasons (the oracle's boundary reason table). */
-export const ADDRESS_CLASS_REASONS: Readonly<Record<AddressClassReject, string>> = Object.freeze({
-  oob_internal_address_class_unattested:
-    'blind internal_hit without address-class disjointness or a followed broker 3xx to an unsent private sentinel',
-  oob_redirect_direct_internal_unrefused:
-    'followed broker 3xx on a co-hosted base without a refused, silent direct-internal twin (by-design fetcher shape)',
-  oob_internal_writer_privileged:
-    'blind disjoint internal_hit from a carrier a privileged actor wrote (by-design admin internal webhook shape)',
-  oob_internal_writer_unattested:
-    'blind disjoint internal_hit from a carrier whose writer privilege the host did not attest as non-privileged',
-})
-
 /** Compile-time exhaustiveness; a value outside the closed ADT fails closed at runtime. */
 const exhausted = (_: never): 'oob_internal_address_class_unattested' =>
   'oob_internal_address_class_unattested'
@@ -206,150 +188,6 @@ export type OobTriggerEvidence =
       readonly probeTrigger: OobTriggerHopFact
       readonly controlTrigger: OobTriggerHopFact | null
     }
-
-/** The arm fields the causal windows read (an `OobCarrierArm` structurally). */
-interface WindowArm {
-  readonly exchangeId: string
-  readonly origin: string
-  readonly token: string
-  readonly startedAtMs: number
-  readonly endedAtMs: number
-  readonly observedUntilMs: number
-  readonly oobHits: readonly {
-    readonly token: string
-    readonly protocol: string
-    readonly receivedAtMs: number
-  }[]
-}
-
-/** The probe callback window `[openMs, endMs + grace]`; `stored` carries the bound trigger pair (null = 1st order). */
-export interface OobProbeWindow {
-  readonly openMs: number
-  readonly endMs: number
-  readonly stored: {
-    readonly probeTrigger: OobTriggerHopFact
-    readonly controlTrigger: OobTriggerHopFact | null
-  } | null
-}
-
-export type OobTriggerWindowResult =
-  | { readonly code: 'ok'; readonly window: OobProbeWindow }
-  | { readonly code: 'oob_malformed_input' | 'oob_out_of_window'; readonly reason: string }
-
-/** A well-formed hop of `arm`: host-timed, on the arm's origin, distinct from `others` (exchange ids). */
-function hopOk(h: OobTriggerHopFact, arm: WindowArm, others: readonly string[]): boolean {
-  if (!h || typeof h !== 'object' || typeof h.exchangeId !== 'string' || h.exchangeId.length === 0)
-    return false
-  if (!okMs(h.startedAtMs) || !okMs(h.endedAtMs) || h.endedAtMs < h.startedAtMs) return false
-  if (others.includes(h.exchangeId)) return false
-  // Exact host-recorded origin (both sides come from the same fact-log field; any difference fails closed).
-  return h.origin === arm.origin
-}
-
-/** The hop was sent at/after its arm's create completed: a trigger in flight with the create stored nothing yet. */
-const afterCreate = (h: OobTriggerHopFact, arm: WindowArm): boolean =>
-  atOrBefore(arm.endedAtMs, h.startedAtMs)
-
-/**
- * The probe's causal callback window. First order: `[probe sent, probe ended + grace]`. Stored trigger: the window
- * opens at the probe trigger hop and ends at its end (never before the create's), and any confirming-protocol
- * callback on the probe token before the trigger was sent vetoes (`oob_out_of_window`): it was a create-time fetch.
- */
-export function verifyStoredTriggerWindow(
-  trigger: OobTriggerEvidence | null | undefined,
-  probe: WindowArm,
-): OobTriggerWindowResult {
-  const firstOrder = { openMs: probe.startedAtMs, endMs: probe.endedAtMs, stored: null }
-  if (trigger === null || trigger === undefined) return { code: 'ok', window: firstOrder }
-  const malformed = { code: 'oob_malformed_input', reason: 'trigger lineage is malformed' } as const
-  if (typeof trigger !== 'object') return malformed
-  if (trigger.kind === 'first_order') return { code: 'ok', window: firstOrder }
-  if (trigger.kind !== 'stored_trigger') return malformed
-  const pt = trigger.probeTrigger
-  if (!hopOk(pt, probe, [probe.exchangeId]) || !afterCreate(pt, probe)) return malformed
-  const ct = trigger.controlTrigger
-  if (ct !== null && (!ct || typeof ct !== 'object' || ct.exchangeId === pt.exchangeId))
-    return malformed
-  const early = probe.oobHits.some(
-    h =>
-      Boolean(h) &&
-      typeof h === 'object' &&
-      h.token === probe.token &&
-      typeof h.protocol === 'string' &&
-      CONFIRMING_PROTOCOLS.has(h.protocol.toLowerCase()) &&
-      !atOrBefore(pt.startedAtMs, h.receivedAtMs),
-  )
-  if (early) {
-    return {
-      code: 'oob_out_of_window',
-      reason:
-        'a probe callback preceded the stored trigger hop (create-time fetch, not the trigger)',
-    }
-  }
-  const endMs = Math.max(probe.endedAtMs, pt.endedAtMs)
-  return {
-    code: 'ok',
-    window: { openMs: pt.startedAtMs, endMs, stored: { probeTrigger: pt, controlTrigger: ct } },
-  }
-}
-
-export type OobControlWindowCode =
-  | 'ok'
-  | 'oob_malformed_input'
-  | 'oob_control_trigger_missing'
-  | 'oob_control_window_too_short'
-
-export const CONTROL_WINDOW_REASONS: Readonly<Record<Exclude<OobControlWindowCode, 'ok'>, string>> =
-  Object.freeze({
-    oob_malformed_input: 'control trigger hop is malformed',
-    oob_control_trigger_missing:
-      'stored trigger flow: the inert control never ran its own trigger, so its silence proves nothing',
-    oob_control_window_too_short:
-      'control was watched for less time than the probe callback took (or short of its trigger + grace)',
-  })
-
-/**
- * The inert control was watched long enough for a callback at `atMs` to count. First order (unchanged): the watch
- * spans at least the probe's callback latency from the control's send. Stored trigger: the control ran its own trigger
- * after its create completed; its watch spans the probe's create-relative latency measured from the control create's
- * END (a fetcher timed from either end of the create cannot reach the probe while the control watch has already
- * closed, however slow the control create); its token was watched silent over
- * `[controlCreateStartedAtMs, controlTriggerEndedAtMs + grace]` and for at least the probe's trigger-relative latency
- * after its own trigger; every control action completed before the probe create was sent (control-first); and it
- * was watched through the probe callback + grace (a wall-clock or queue-drain pass reaching the probe reaches the
- * control stored before it). The probe's own per-probe sentinel receipts inside that extended watch are attributed by
- * {@link probeExclusiveSentinel}.
- */
-export function verifyControlTriggerWindow(
-  w: OobProbeWindow,
-  ctrl: WindowArm,
-  probe: WindowArm,
-  graceMs: number,
-  atMs: number,
-): OobControlWindowCode {
-  const latency = atMs - probe.startedAtMs
-  if (w.stored === null)
-    return ctrl.observedUntilMs - ctrl.startedAtMs < latency ? 'oob_control_window_too_short' : 'ok'
-  const { probeTrigger: pt, controlTrigger: ct } = w.stored
-  if (pt.exchangeId === ctrl.exchangeId) return 'oob_malformed_input'
-  if (ct === null) return 'oob_control_trigger_missing'
-  if (!hopOk(ct, ctrl, [ctrl.exchangeId, probe.exchangeId, pt.exchangeId]))
-    return 'oob_malformed_input'
-  // A control trigger sent before the control create completed fired nothing: no trigger ran over a stored control.
-  if (!afterCreate(ct, ctrl)) return 'oob_control_trigger_missing'
-  if (ctrl.observedUntilMs - ctrl.endedAtMs < latency) return 'oob_control_window_too_short'
-  const silentThrough = atOrBefore(ct.endedAtMs + graceMs, ctrl.observedUntilMs)
-  const latencyCovered = ctrl.observedUntilMs - ct.startedAtMs >= atMs - pt.startedAtMs
-  // Control-first: every control action (create + trigger) completed before the probe create was sent, so no fetch
-  // timed from an earlier probe-side hop the host did not forward can outlast the control's floors.
-  const controlFirst = atOrBefore(ct.endedAtMs, probe.startedAtMs)
-  // A wall-clock (periodic / queue-drain) pass that reached the probe at `atMs` reaches the control stored before it
-  // within the same grace: the control must be watched through `atMs + grace`.
-  const passCovered = atOrBefore(atMs + graceMs, ctrl.observedUntilMs)
-  return silentThrough && latencyCovered && controlFirst && passCovered
-    ? 'ok'
-    : 'oob_control_window_too_short'
-}
 
 /** The broker receipt fields attribution reads (an `OobBoundaryReceipt` structurally). */
 export interface OobSentinelReceipt {

@@ -7,8 +7,9 @@
  * predating the retirement are translated here, offline, into the `kernel.evaluateCausalProof` request the prove host's
  * causal producer would arm, through the ONE canonical legacy-to-causal translation the retirement pinned:
  *  - `browserExec` -> `legacyBrowserPinRequest` (`legacy-browser-exec-causal.ts`);
- *  - `oobCustody`  -> the key-safe MAC custody hydrated under the public replay key
- *    (`hydrateOobCustodyMacCustody`), then `oobBoundaryPinCausalRequest` (`legacy-oob-boundary-causal.ts`).
+ *  - `oobCustody`  -> the key-safe MAC custody hydrated under the public replay key (`hydrateOobMacCustody`, moved
+ *    here offline-only when P2-2B-5 deleted `kis-oob-custody-capsule.ts`), then `oobBoundaryPinCausalRequest`
+ *    (`legacy-oob-boundary-causal.ts`).
  * Fail closed: a record that is not exactly one well-formed legacy family, an unknown codec, or custody the host producer
  * would never arm (missing twin, run-foreign nonce, unattested document, missing stored write, ...) returns `null`, so
  * the caller keeps its `invalid_capsule` refusal. Nothing missing is invented: no seal, nonce, binding, peer
@@ -25,16 +26,101 @@ import {
   replayKernelRecord,
 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
 import type { KisCausalProofInput } from '../../src/server/verify/replay/kis-causal-capsule.ts'
-import {
-  hydrateOobCustodyMacCustody,
-  isKisOobCustodyCapsule,
-} from '../../src/server/verify/replay/kis-oob-custody-capsule.ts'
+import { createHash, createHmac } from 'node:crypto'
 import { createKernel } from '../../src/server/kernel/index.ts'
 import { legacyBrowserPinRequest } from './legacy-browser-exec-causal.ts'
-import { oobBoundaryPinCausalRequest } from './legacy-oob-boundary-causal.ts'
+import {
+  oobBoundaryPinCausalRequest,
+  type OobBoundaryPinInput,
+} from './legacy-oob-boundary-causal.ts'
 
 type Rec = Record<string, unknown>
 const isRec = (v: unknown): v is Rec => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** The kernel-format custody token scheme (`kovo-oob1.<issuedAtMs>.<b64url HMAC>`). */
+export const OOB_TOKEN_SCHEME = 'kovo-oob1'
+
+/** One recorded token's MAC verdict under the live key: the arm binding it verified for, or none. */
+export type LegacyOobMacVerdict =
+  | {
+      readonly kind: 'signed'
+      readonly token: string
+      readonly exchangeId: string
+      readonly origin: string
+      readonly issuedAtMs: number
+    }
+  | { readonly kind: 'unsigned'; readonly token: string }
+
+/** The recorded v1 `oobCustody` capsule: the retired K4 input minus `hmacKey`, plus its key-safe MAC custody. */
+export type LegacyOobCustodyCapsule = Omit<OobBoundaryPinInput, 'hmacKey'> & {
+  readonly hmacKey?: never
+  readonly macCustody: {
+    readonly keyClass: 'strong' | 'weak'
+    readonly verdicts: readonly LegacyOobMacVerdict[]
+  }
+}
+
+// kovo-cap: physical:KIS_OOB_REPLAY_KEY_BYTES — 32-byte public replay key (sha256 of a fixed label; never a secret).
+const REPLAY_KEY = createHash('sha256').update('kovo-kis-oob-replay-key/v1').digest()
+// kovo-cap: physical:KIS_OOB_REPLAY_KEY_BYTES — an all-zero key the verifier classes `oob_weak_key` (weak live keys).
+const WEAK_REPLAY_KEY = new Uint8Array(32)
+
+/** Parse gate: a recorded capsule carries MAC custody and no key material at all (fail closed otherwise). */
+function isLegacyOobCustodyCapsule(v: unknown): v is LegacyOobCustodyCapsule {
+  if (!isRec(v) || Object.hasOwn(v, 'hmacKey') || !isRec(v.macCustody)) return false
+  const m = v.macCustody
+  if ((m.keyClass !== 'strong' && m.keyClass !== 'weak') || !Array.isArray(m.verdicts)) return false
+  return m.verdicts.every(
+    x =>
+      isRec(x) &&
+      typeof x.token === 'string' &&
+      (x.kind === 'unsigned' ||
+        (x.kind === 'signed' &&
+          typeof x.exchangeId === 'string' &&
+          typeof x.origin === 'string' &&
+          Number.isSafeInteger(x.issuedAtMs))),
+  )
+}
+
+/** The kernel-format token for a recorded binding under the replay key (the message the verifier re-derives). */
+function resign(v: Extract<LegacyOobMacVerdict, { kind: 'signed' }>, runId: string): string {
+  let origin = ''
+  try {
+    origin = new URL(v.origin).origin
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err
+  }
+  const issuedAt = String(v.issuedAtMs).padStart(13, '0')
+  const sig = createHmac('sha256', REPLAY_KEY)
+    .update([OOB_TOKEN_SCHEME, runId, v.exchangeId, origin, issuedAt].join('\0'))
+    .digest('base64url')
+  return `${OOB_TOKEN_SCHEME}.${issuedAt}.${sig}`
+}
+
+/** Deep copy rewriting every string leaf (and `Set` member) that exactly equals a re-signed token. */
+function rewriteTokens<T>(value: T, map: ReadonlyMap<string, string>): T {
+  const walk = (v: unknown): unknown => {
+    if (typeof v === 'string') return map.get(v) ?? v
+    if (v instanceof Set) return new Set([...v].map(walk))
+    if (Array.isArray(v)) return v.map(walk)
+    if (isRec(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]))
+    return v
+  }
+  return walk(value) as T
+}
+
+/**
+ * Hydrate: the retired K4 input under the public replay key, every signed token re-signed for its recorded binding;
+ * an `unsigned` token stays verbatim (it fails the replay key exactly as it failed the live one).
+ */
+function hydrateOobMacCustody(capsule: LegacyOobCustodyCapsule): OobBoundaryPinInput {
+  const { macCustody, ...rest } = capsule
+  const map = new Map<string, string>()
+  for (const v of macCustody.verdicts)
+    if (v.kind === 'signed') map.set(v.token, resign(v, rest.runId))
+  const hmacKey = macCustody.keyClass === 'strong' ? REPLAY_KEY : WEAK_REPLAY_KEY
+  return { ...rewriteTokens(rest, map), hmacKey }
+}
 
 /** The legacy families this upcaster translates, read off the raw (possibly codec-stamped) capsule's top level. */
 export type LegacyV1Family = 'browser_exec' | 'oob_custody'
@@ -71,9 +157,8 @@ function causalRequestOf(family: LegacyV1Family, v: Rec): KisCausalProofInput | 
     const arming = legacyBrowserPinRequest(v.browserExec)
     return arming.kind === 'armed' ? arming.request : null
   }
-  if (!isKisOobCustodyCapsule(v.oobCustody)) return null
-  const input = hydrateOobCustodyMacCustody(v.oobCustody)
-  return oobBoundaryPinCausalRequest(input)
+  if (!isLegacyOobCustodyCapsule(v.oobCustody)) return null
+  return oobBoundaryPinCausalRequest(hydrateOobMacCustody(v.oobCustody))
 }
 
 function recordedVerdictOf(v: Rec): KisKernelResult | null {
