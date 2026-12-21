@@ -155,6 +155,11 @@ describe('jwt forgery gate: the forged token must be an unserved JWS witnessing 
       baselineCred: baselineCred(unsecuredJws({ sub: 'u-100' })),
     })
     gateConfirms('alg_none', { baselineCred: baselineCred(signedJws('HS256', { sub: 'u-100' })) })
+    // pmr-7e12b2c992c4 review: an unsecured token relabelled with an unwitnessed technique is still judged alg_none.
+    gateRejects('signature_stripped', 'alg_none_baseline_unsigned', {
+      token: unsecuredJws(),
+      baselineCred: baselineCred(unsecuredJws({ sub: 'u-100' })),
+    })
     gateConfirms('unverified_signature', { token: signedJws() })
     gateRejects('unverified_signature', 'tamper_kind_unwitnessed', { token: unsecuredJws() })
     gateConfirms('tampered_claim', { token: signedJws() })

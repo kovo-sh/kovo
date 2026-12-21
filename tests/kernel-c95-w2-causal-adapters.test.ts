@@ -1018,7 +1018,7 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
 })
 
 describe('jwt_oauth_bypass: sole host-forged credential atom', () => {
-  const FORGED = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.'
+  const FORGED = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl' // a signed JWS: an unsecured one on a write probe has no attested baseline
   /** P2-2A6: the host's garbage bearer on the same vote, auth-denied (the invalid-credential control). */
   const GARBAGE = 'Bearer kovo-invalid-jws-control'
   const fixture = (headers: Record<string, string>) => {

@@ -171,7 +171,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -187,7 +187,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -208,7 +208,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -224,7 +224,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -245,7 +245,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -261,7 +261,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -358,7 +358,7 @@
         "forgery": {
           "kind": "host_forged",
           "technique": "alg_confusion",
-          "token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+          "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
           "custody": {
             "kind": "served_jws_digests",
             "digests": []
@@ -452,7 +452,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -468,7 +468,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -489,7 +489,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -505,7 +505,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -526,7 +526,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -542,7 +542,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -632,7 +632,7 @@
         "forgery": {
           "kind": "host_forged",
           "technique": "alg_confusion",
-          "token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+          "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
         },
         "control": {
           "kind": "anon_denied",
@@ -723,7 +723,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -739,7 +739,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -760,7 +760,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -776,7 +776,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -827,7 +827,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -843,7 +843,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -903,7 +903,7 @@
         "forgery": {
           "kind": "host_forged",
           "technique": "alg_confusion",
-          "token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+          "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
         },
         "control": {
           "kind": "anon_denied",
@@ -994,7 +994,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -1010,7 +1010,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -1031,7 +1031,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -1047,7 +1047,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -1068,7 +1068,7 @@
               "accept": "application/json",
               "x-csrf-token": "t-1",
               "origin": "https://app.example.test",
-              "authorization": "Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl",
               "content-type": "application/json"
             },
             "requestBody": "{}",
@@ -1084,7 +1084,7 @@
                   {
                     "carrier": "header",
                     "name": "authorization",
-                    "valueHmac": "hmac-Bearer eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
                   }
                 ],
                 "setCookieTransitions": [],
@@ -1174,7 +1174,7 @@
         "forgery": {
           "kind": "host_forged",
           "technique": "alg_confusion",
-          "token": "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ."
+          "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl"
         },
         "control": {
           "kind": "anon_denied",

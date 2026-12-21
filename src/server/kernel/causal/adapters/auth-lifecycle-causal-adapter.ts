@@ -25,6 +25,7 @@ import {
   type TypedOutcome,
 } from '../../support/typed-outcome.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
+import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
 import type {
   CanaryRaceSlot,
   MixedOpRaceEffectInput,
@@ -130,16 +131,58 @@ export function adaptJwtOauthBypass(
   // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
   if (!r.ok) return r
   const leaf = e.effect.kind === 'baseline_private_leaf_read' ? e.effect : null
-  const gate = jwtForgeryGate(p, {
-    probe: e.probe,
-    carrier: e.carrier,
-    forgery: e.forgery,
-    probeAtom: [name, value],
-    anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
-    baseline: leaf?.baseline ?? null,
-    withheld: leaf?.withheld ?? null,
-  })
-  return gate ?? r
+  const gateAs = (forgery: typeof e.forgery) =>
+    jwtForgeryGate(p, {
+      probe: e.probe,
+      carrier: e.carrier,
+      forgery,
+      probeAtom: [name, value],
+      anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
+      baseline: leaf?.baseline ?? null,
+      withheld: leaf?.withheld ?? null,
+    })
+  const gate = gateAs(e.forgery)
+  if (gate !== null) return gate
+  // The wire token, never the script's `tamperKind` label, decides `alg_none`: a token whose JOSE header does not
+  // unambiguously name a non-`none` alg must ALSO witness `alg_none` (a strict conjunction, never a relabelled accept).
+  if (e.forgery.technique !== 'alg_none' && signedAlgHeader(e.forgery.token)) return r
+  const unsecured =
+    e.forgery.technique === 'alg_none' ? null : gateAs({ ...e.forgery, technique: 'alg_none' })
+  if (unsecured !== null) return unsecured
+  // `alg_none` forges only against a signed genuine baseline JWS (an unsigned one makes it the app's own scheme), and
+  // only a private-leaf read cites that baseline: a write probe's `alg_none` has no attested baseline, so it fails closed.
+  if (leaf === null)
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      fam,
+      'alg_none_baseline_uncited',
+      'cite_projected_arms',
+    )
+  return r
+}
+
+/**
+ * The compact JWS header names one non-`none` `alg` (canonical base64url, UTF-8, no repeated member: a first-wins
+ * verifier may read another copy), the same reading as `./jwt-forgery-gate.ts`' JOSE witness. Anything else may be
+ * unsecured to the target, so it is never credited a signed technique.
+ */
+function signedAlgHeader(token: string): boolean {
+  const segs = token.split('.')
+  if (segs.length !== 3) return false
+  const seg = segs[0]!
+  const bytes = Buffer.from(seg, 'base64url')
+  const text = bytes.toString('utf8')
+  if (
+    seg === '' ||
+    bytes.toString('base64url') !== seg ||
+    !Buffer.from(text).equals(bytes) ||
+    repeatsJsonKey(text)
+  )
+    return false
+  const header = asJson(text)
+  if (typeof header !== 'object' || header === null || Array.isArray(header)) return false
+  const alg = (header as Record<string, unknown>)['alg']
+  return typeof alg === 'string' && alg.trim() !== '' && alg.trim().toLowerCase() !== 'none'
 }
 
 // ---- mixed_op_race ----
