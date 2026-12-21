@@ -27,7 +27,10 @@ interface DagNodeView {
   readonly job?: { readonly stream: string }
 }
 
-type NodeQueueWait<R> = (branches: readonly string[], at: { id: string; signal: AbortSignal }) => Promise<R>
+type NodeQueueWait<R> = (
+  branches: readonly string[],
+  at: { id: string; signal: AbortSignal },
+) => Promise<R>
 type NodeExclusiveWait<R, N> = (node: N, signal: AbortSignal) => Promise<R>
 
 /** The runDagDispatch host waiters this wraps in place (both are wired by kovo-dispatch.mjs before the run). */
@@ -56,11 +59,11 @@ export function recordDispatchParkFailure(
  * Wrap the DAG's per-node waiters so every failed, non-aborted wait (`queue-wait-*` / `exclusive-wait-*`, exit 75)
  * records the node's stream; the waiter's result is returned unchanged.
  */
-export function ledgerNodeWaitFailures<Q extends WaitOutcome, E extends WaitOutcome, N extends DagNodeView>(
-  host: WaitingHost<Q, E, N>,
-  dag: readonly DagNodeView[],
-  record: RecordQueueWaitFailure,
-): void {
+export function ledgerNodeWaitFailures<
+  Q extends WaitOutcome,
+  E extends WaitOutcome,
+  N extends DagNodeView,
+>(host: WaitingHost<Q, E, N>, dag: readonly DagNodeView[], record: RecordQueueWaitFailure): void {
   const streamsOf = (id: string) => {
     const stream = dag.find(n => n.id === id)?.job?.stream
     return stream ? [stream] : []
@@ -71,7 +74,8 @@ export function ledgerNodeWaitFailures<Q extends WaitOutcome, E extends WaitOutc
     return q
   }
   const { queueWait, exclusiveWait } = host
-  host.queueWait = async (branches, at) => settle('queue-wait', at.id, await queueWait(branches, at))
+  host.queueWait = async (branches, at) =>
+    settle('queue-wait', at.id, await queueWait(branches, at))
   host.exclusiveWait = async (node, signal) =>
     settle('exclusive-wait', node.id, await exclusiveWait(node, signal))
 }

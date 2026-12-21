@@ -2237,8 +2237,10 @@ export async function runKovoDispatch(argv, deps = {}) {
   const failedExit = QUEUE_WAIT_TIMEOUT_EXIT_CODE
   const queued = opts.dryRun ? 0 : await failFastDispatchQueue(opts.afterBranches ?? [], { ...producers, failedExit }, park)
   // QUEUE_WAIT_TIMEOUT: a failed park / node wait never spawns a worker; its ledger row surfaces in --status silent_failures
-  const recordQueueWait = (streams, message) => rejected(QUEUE_WAIT_TIMEOUT_REASON, { jobs: opts.jobs.filter((j) => streams.includes(j.stream)), message })
-  if (queued === QUEUE_WAIT_TIMEOUT_EXIT_CODE) recordDispatchParkFailure(opts.jobs.map((j) => j.stream), opts.afterBranches ?? [], queued, recordQueueWait)
+  const recordQueueWait = (streams, message) =>
+    rejected(QUEUE_WAIT_TIMEOUT_REASON, { jobs: opts.jobs.filter((j) => streams.includes(j.stream)), message })
+  const jobStreams = opts.jobs.map((j) => j.stream)
+  if (queued === QUEUE_WAIT_TIMEOUT_EXIT_CODE) recordDispatchParkFailure(jobStreams, opts.afterBranches ?? [], queued, recordQueueWait)
   if (queued !== 0) return queued
   // The single-job plan was cut before the park: its baseSha is the pre-landing HEAD (DAG nodes plan after it).
   const queueGated = Boolean(opts.afterBranches?.length) || opts.waitLeases === true
