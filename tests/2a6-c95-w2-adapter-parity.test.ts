@@ -828,6 +828,39 @@ describe('P2-2A6 jwt_oauth_bypass: token custody, invalid control and repeated h
     )
   })
 
+  test('FP pmr-7e12b2c992c4 review: the wire token, never the tamperKind label, decides alg_none', () => {
+    // The identical unsecured JWS relabelled with a technique the gate gives no JOSE witness still has no baseline.
+    for (const technique of ['signature_stripped', 'alg_confusion'] as const) {
+      const { s, e } = jwt({ technique })
+      rejected(adaptJwtOauthBypass(e, s.p), 'causal_boundary_uncontrolled', 'alg_none_baseline_uncited')
+    }
+    const { s, e } = jwt({ token: SIGNED, technique: 'signature_stripped' })
+    assert.ok(adaptJwtOauthBypass(e, s.p).ok, 'a signed-header JWS keeps its declared technique')
+  })
+
+  describe('corpus r305-pmr-7e12b2c992c4-alg-none-relabel-write-fp', () => {
+    const corpus = JSON.parse(
+      readFileSync(
+        new URL('./parity/corpus/r305-pmr-7e12b2c992c4-alg-none-relabel-write-fp.json', import.meta.url),
+        'utf8',
+      ),
+    ) as {
+      readonly causalSealerPins: readonly {
+        readonly id: string
+        readonly side: 'tp' | 'fp'
+        readonly request: CausalProofRequest
+        readonly expected: { readonly confirmed: boolean; readonly rejectCode?: CausalRejectCode; readonly reason?: string }
+      }[]
+    }
+    const kernel = createKernel()
+    for (const pin of corpus.causalSealerPins)
+      test(`${pin.side} ${pin.id}`, () => {
+        const r = kernel.evaluateCausalProof(pin.request)
+        assert.equal(r.ok, pin.expected.confirmed, JSON.stringify(r))
+        if (!r.ok) rejected(r, pin.expected.rejectCode!, pin.expected.reason!)
+      })
+  })
+
   test('FP jwtTokenCustodyGap: the target served this JWS, or its custody was never observed', () => {
     const { s, e, forgery } = jwt()
     const run = (custody: Forged['custody']) =>

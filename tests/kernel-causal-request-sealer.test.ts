@@ -622,7 +622,7 @@ function temporalRevocation(revoker = 'admin', strict = false) {
     premises: [],
   } satisfies CausalProofRequest
 }
-const FORGED = 'eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1LXYifQ.'
+const FORGED = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1LXYifQ.c2lnbmF0dXJl' // a signed JWS: an unsecured one on a write probe has no attested baseline
 function jwtOauthBypass(ambient: boolean = false) {
   const headers = ambient
     ? plane('victim', { authorization: `Bearer ${FORGED}` })
