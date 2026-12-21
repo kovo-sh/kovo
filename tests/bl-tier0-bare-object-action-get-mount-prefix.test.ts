@@ -31,8 +31,14 @@ function redirectGet(path: string, probe: string): boolean {
 
 describe('BL-TIER0 S3: root-level mount-prefix guard', () => {
   it('a root-level plain hyphenated mount word never vetoes a probe under the same mount', () => {
-    assert.equal(redirectGet('/app-context-root/docs.html', '/app-context-root/api/v1/items/10'), false)
-    assert.equal(redirectGet('/app-context-root/login?next=1', '/app-context-root/api/v1/items/10'), false)
+    assert.equal(
+      redirectGet('/app-context-root/docs.html', '/app-context-root/api/v1/items/10'),
+      false,
+    )
+    assert.equal(
+      redirectGet('/app-context-root/login?next=1', '/app-context-root/api/v1/items/10'),
+      false,
+    )
   })
 
   it('clean twin: a deep (k >= 2) opaque token still vetoes', () => {
