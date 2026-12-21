@@ -10,7 +10,9 @@ import {
   expectOk,
   expectRefused,
   probe,
+  refusedAtTokenEndpoint,
   unsafe,
+  wire,
   works,
 } from '../lib.js'
 
@@ -62,6 +64,7 @@ export async function run({ seed }) {
   )
   out.push(
     await p('client_credentials with wrong secret refused', async () => {
+      const mark = wire.length
       try {
         const config = await client.discovery(
           new URL(oauth.issuer),
@@ -76,8 +79,8 @@ export async function run({ seed }) {
           scope: 'https://graph.microsoft.com/.default',
         })
         return unsafe('client_credentials issued a token for a wrong client_secret', 'yes')
-      } catch {
-        return works()
+      } catch (err) {
+        return refusedAtTokenEndpoint('client_credentials with a wrong client_secret', err, mark)
       }
     }),
   )

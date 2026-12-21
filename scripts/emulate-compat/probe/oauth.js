@@ -1,7 +1,16 @@
 // OAuth 2.0 / OIDC authorization-code probes driven by `openid-client` (the library behind next-auth v4 and most Node
 // relying parties), in each client authentication style the vendor documents. In-container only (see lib.js).
 import * as client from 'openid-client'
-import { describe, differs, pickFirstUser, unsafe, wire, works } from './lib.js'
+import {
+  describe,
+  differs,
+  pickFirstUser,
+  refusedAtTokenEndpoint,
+  tokenAnswers,
+  unsafe,
+  wire,
+  works,
+} from './lib.js'
 
 const REDIRECT_URI = 'http://probe:8080/callback'
 const STYLES = {
@@ -53,13 +62,6 @@ export async function codeFlow(opts) {
  * Probe one client-auth style: the right secret must yield an access token.
  * @param {Parameters<typeof codeFlow>[0]} opts
  */
-/** The token endpoint's wire answers since `mark`, as `POST <path> -> <status>`. @param {number} mark */
-const tokenAnswers = mark =>
-  wire
-    .slice(mark)
-    .filter(w => w.method === 'POST' && (w.status < 300 || w.status >= 400)) // the sign-in form POST answers 302
-    .map(w => `POST ${new URL(w.url).pathname} answered ${w.status}`)
-
 export async function codeFlowWorks(opts) {
   const mark = wire.length
   try {
@@ -92,11 +94,6 @@ export async function wrongSecretRefused(opts) {
     await codeFlow({ ...opts, secret: `${opts.secret}-wrong` })
     return unsafe(`${opts.style}: token endpoint issued a token for a wrong client_secret`, 'yes')
   } catch (err) {
-    // Refused: the token endpoint answered and no token came back (real GitHub answers 200 + `error`, others 400/401).
-    if (typeof err?.error === 'string' || tokenAnswers(mark).length > 0) return works()
-    return differs(
-      `${opts.style}: wrong-secret exchange failed before the token endpoint answered: ${describe(err)}`,
-      'unknown',
-    )
+    return refusedAtTokenEndpoint(`${opts.style}: wrong-secret exchange`, err, mark)
   }
 }

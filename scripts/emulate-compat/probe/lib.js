@@ -64,6 +64,28 @@ const wireErrors = mark => wire.slice(mark).filter(w => w.status >= 400)
 const NOT_THERE = new Set([404, 405, 501])
 
 /**
+ * Answers to POSTs since `mark`, as `POST <path> answered <status>`; 3xx are skipped (a sign-in form POST answers 302).
+ * @param {number} mark
+ */
+export const tokenAnswers = mark =>
+  wire
+    .slice(mark)
+    .filter(w => w.method === 'POST' && (w.status < 300 || w.status >= 400))
+    .map(w => `POST ${new URL(w.url).pathname} answered ${w.status}`)
+
+/**
+ * Classify the error thrown by a token request made with a wrong client credential: `works` only when the token
+ * endpoint actually answered (an OAuth `error` code, or a POST answer on the wire since `mark`; real GitHub answers
+ * 200 + `error`, others 400/401). Anything that failed before the endpoint answered (discovery, network, client-side
+ * validation) proves nothing about the refusal and is `differs`.
+ * @param {string} what @param {any} err @param {number} mark
+ */
+export function refusedAtTokenEndpoint(what, err, mark) {
+  if (typeof err?.error === 'string' || tokenAnswers(mark).length > 0) return works()
+  return differs(`${what}: failed before the token endpoint answered: ${describe(err)}`, 'unknown')
+}
+
+/**
  * Listen on `127.0.0.1:<localPort>` inside the probe container and pipe every connection to Emulate's `port`, for SDKs
  * that refuse plain-HTTP base URLs unless they point at localhost.
  * @param {number} port @param {number} localPort @returns {Promise<import('node:net').Server>}
