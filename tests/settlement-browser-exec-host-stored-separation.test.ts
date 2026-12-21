@@ -211,9 +211,6 @@ describe('browser_exec host-observed stored separation (bh-proof-9499a8723-18)',
   it('confirms a genuine write-free DOM execution whose probe navigation carries the payload', () => {
     const state = newState()
     const mint = mintBrowserExecNonce(state, RUN_ID, T0)
-    // A refused write never stored anything, so it names no planting principal.
-    write(state, 'alice', [mint.handle])
-    Object.assign(state.exchanges[0]!, { status: 403 })
     const url = `${ORIGIN}/search#${mint.handle}`
     visit(state, mint, { url, role: 'probe', persona: 'alice', fires: true })
     visit(state, mint, { url: `${ORIGIN}/search`, role: 'control', persona: 'alice', fires: false })
@@ -221,6 +218,19 @@ describe('browser_exec host-observed stored separation (bh-proof-9499a8723-18)',
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
     assert.equal(out.receipt?.['vulnClass'], 'xss_dom')
     assert.deepEqual(out.receipt?.['exchangeIds'], [])
+  })
+
+  it('fails closed when a refused write also delivered the nonce (the probe load is not its sole delivery)', () => {
+    const state = newState()
+    const mint = mintBrowserExecNonce(state, RUN_ID, T0)
+    write(state, 'alice', [mint.handle])
+    Object.assign(state.exchanges[0]!, { status: 403 })
+    const url = `${ORIGIN}/search#${mint.handle}`
+    visit(state, mint, { url, role: 'probe', persona: 'alice', fires: true })
+    visit(state, mint, { url: `${ORIGIN}/search`, role: 'control', persona: 'alice', fires: false })
+    const out = settle(state, 'xss_dom')
+    assert.equal(out.confirmed, false)
+    assert.equal(out.reasonCode, 'sink_nonce_delivered_off_probe')
   })
 
   it('rejects pre-kernel custody gaps with registered, never-refuting host codes', () => {
