@@ -1,0 +1,245 @@
+/**
+ * P2-2B-Pre-3k: `browser_exec` sink custody parity (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex).
+ * The legacy oracle's Playwright witness model as one veto-only gate the causal adapter runs on an evaluator discharge
+ * (never a confirm); page / origin identity is read off the SEALED probe frame load and the sealed write's custody:
+ *  - nonce (`c56-h2`): `>= 22` chars / `>= 10` distinct base64url fires only on `isolated_binding`; a compact `12..21` /
+ *    `>= 8`-distinct one only when host-minted (`mintedByHost`) and only on the alias `isolated_short_binding`;
+ *  - navigation: binding installed and invoked; one witness on the tier's channel with the exact nonce, from the frame
+ *    load's origin, inside the probe navigation's window;
+ *  - executing contexts (`gen10-w1` / `peel4`): every tuple present (`omitted === 0`), each runtime and frame origin the
+ *    frame load's (a sandboxed `about:srcdoc` runs opaque `"null"`; an unsandboxed one inherits the sealed top
+ *    document), and one frame renders the probe page;
+ *  - execution: reflected carries the nonce on the navigation, stored never does; clean twin installed, silent, inert;
+ *  - stored writer: `low`, or `anon` whose sealed write carried zero broker credential atoms (never `privileged` /
+ *    `undeclared`).
+ */
+import type { FactExchange } from '../../fact-graph/types.ts'
+import { pageOfHttpUrl, pageRoute } from '../../support/browser-page-route.ts'
+import { normalizeHttpOrigin } from '../../support/host-exchange-witness.ts'
+import type { ActorEntitlement, CausalRejectCode } from '../evaluator.ts'
+import type { BoundaryDimension } from '../neg-control.ts'
+
+/** One binding call the host's isolated Playwright `exposeBinding` sink recorded. */
+export interface BrowserSinkWitness {
+  /** Host-recorded call channel (`isolated_binding` / `isolated_short_binding`; never `dialog`, `console`, ...). */
+  readonly context: string
+  readonly nonce: string
+  readonly origin: string
+  readonly navigationId: string
+  readonly observedAtMs: number
+}
+
+/** One host-verified binding callback's executing context (`runtimeOrigin`: Chromium `self.origin`, `null`: unread). */
+export interface BrowserExecutingContext {
+  readonly frameUrl: string
+  readonly runtimeOrigin: string | null
+}
+
+/** One host-driven browser navigation with the sink binding (possibly) installed. */
+export interface BrowserNavigation {
+  readonly navigationId: string
+  readonly startedAtMs: number
+  readonly endedAtMs: number
+  readonly bindingInstalled: boolean
+  /** Host observed ANY call of the sink binding during this navigation. */
+  readonly bindingInvoked: boolean
+  /** Host-computed: the navigation request itself carried the sink nonce. */
+  readonly carriesNonce: boolean
+  readonly witnesses: readonly BrowserSinkWitness[]
+  /** Every verified callback's tuple; `omitted` = tuples a ceiling dropped (only `0` attests). */
+  readonly executingContexts: {
+    readonly tuples: readonly BrowserExecutingContext[]
+    readonly omitted: number
+  }
+}
+
+/** Host-declared privilege of the stored writer (`anon` only with broker-attested zero wire credentials). */
+export type BrowserWriterPrivilege = 'anon' | 'low' | 'privileged' | 'undeclared'
+
+export type BrowserExecution =
+  | { readonly kind: 'stored'; readonly writer: BrowserWriterPrivilege }
+  | { readonly kind: 'reflected' }
+  | { readonly kind: 'dom' }
+
+/** The host's browser sink custody of one probe navigation and its clean twin. */
+export interface BrowserSinkCustody {
+  /** `mintedByHost`: the run's host mint ledger minted this exact nonce (never caller-chosen). */
+  readonly mint: { readonly nonce: string; readonly mintedByHost: boolean }
+  readonly execution: BrowserExecution
+  readonly probe: BrowserNavigation
+  readonly twin: BrowserNavigation
+}
+
+const NONCE_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
+const CHANNEL = { default: 'isolated_binding', compact: 'isolated_short_binding' } as const
+const MOVE = 'attest_executing_frame'
+
+type NonceTier = keyof typeof CHANNEL | 'weak'
+/** `default`: 22..128 chars / >= 10 distinct; `compact`: 12..21 chars (>= 72 bits) / >= 8 distinct. */
+function sinkNonceTier(nonce: unknown): NonceTier {
+  if (typeof nonce !== 'string' || nonce.length < 12 || nonce.length > 128) return 'weak'
+  for (const ch of nonce) if (!NONCE_ALPHABET.includes(ch)) return 'weak'
+  const distinct = new Set(nonce).size
+  if (nonce.length >= 22) return distinct >= 10 ? 'default' : 'weak'
+  return distinct >= 8 ? 'compact' : 'weak'
+}
+
+const miss = (rejectCode: CausalRejectCode, reason: string) =>
+  ({
+    ok: false,
+    confirmed: false,
+    rejectCode,
+    unsat: { ok: false, kind: 'adapter', family: 'browser_exec', reason, nextMove: MOVE },
+  }) as const
+/** A typed veto, structurally the adapter's `CausalAdapterFail` (a gate miss naming the re-attest move). */
+export type BrowserParityFail = ReturnType<typeof miss>
+const unwitnessed = (reason: string) => miss('causal_effect_unwitnessed', reason)
+const uncontrolled = (reason: string) => miss('causal_boundary_uncontrolled', reason)
+const okMs = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0
+
+const navShapeOk = (v: Partial<BrowserNavigation> | null): v is BrowserNavigation =>
+  typeof v?.navigationId === 'string' &&
+  okMs(v.startedAtMs) &&
+  okMs(v.endedAtMs) &&
+  v.endedAtMs >= v.startedAtMs &&
+  [v.bindingInstalled, v.bindingInvoked, v.carriesNonce].every(b => typeof b === 'boolean') &&
+  Array.isArray(v.witnesses)
+
+/** Witness stages in order: the furthest stage any witness reached names the miss (`null`: one witness attests). */
+const WITNESS_STAGES = [
+  'witness_not_isolated_binding',
+  'witness_nonce_mismatch',
+  'witness_origin_mismatch',
+  'witness_out_of_navigation',
+] as const
+
+function witnessStage(
+  w: unknown,
+  nav: BrowserNavigation,
+  nonce: string,
+  origin: string,
+  channel: string,
+): number {
+  if (typeof w !== 'object' || w === null) return 0
+  const x = w as Partial<BrowserSinkWitness>
+  if (x.context !== channel) return 0
+  if (x.nonce !== nonce) return 1
+  if (normalizeHttpOrigin(x.origin) !== origin) return 2
+  const inWindow =
+    okMs(x.observedAtMs) && x.observedAtMs >= nav.startedAtMs && x.observedAtMs <= nav.endedAtMs
+  return x.navigationId === nav.navigationId && inWindow ? WITNESS_STAGES.length : 3
+}
+
+/** Executing-context custody: every tuple attested, on the frame load's origin, one on the probe page. */
+function contextGate(nav: BrowserNavigation, frameLoad: FactExchange): BrowserParityFail | null {
+  const ctx: unknown = nav.executingContexts
+  if (typeof ctx !== 'object' || ctx === null) return unwitnessed('executing_context_unattested')
+  const { tuples, omitted } = ctx as Partial<BrowserNavigation['executingContexts']>
+  if (!Array.isArray(tuples) || tuples.length === 0 || omitted !== 0)
+    return unwitnessed('executing_context_unattested')
+  const top = pageOfHttpUrl(`${frameLoad.origin}${frameLoad.pathAndQuery}`)
+  if (top === null) return unwitnessed('executing_context_unattested')
+  let onPage = false
+  for (const t of tuples as readonly unknown[]) {
+    const c = (typeof t === 'object' && t !== null ? t : {}) as Partial<BrowserExecutingContext>
+    if (typeof c.runtimeOrigin !== 'string' || typeof c.frameUrl !== 'string')
+      return unwitnessed('executing_context_unattested')
+    const frame = c.frameUrl === 'about:srcdoc' ? top : pageOfHttpUrl(c.frameUrl)
+    if (normalizeHttpOrigin(c.runtimeOrigin) !== top.origin || frame?.origin !== top.origin)
+      return unwitnessed('executing_context_origin_mismatch')
+    onPage ||= pageRoute(frame.pathTemplate) === top.pathTemplate
+  }
+  return onPage ? null : unwitnessed('executing_frame_off_page')
+}
+
+/**
+ * The execution arm's navigation payload and, stored only, the host-declared writer privilege. Only a stored execution
+ * cites a sealed write (a reflected / DOM probe is the same principal's navigation, never a stored-write boundary).
+ */
+function armGate(c: BrowserSinkCustody, write: FactExchange | null): BrowserParityFail | null {
+  const x: BrowserExecution = c.execution
+  if ((x.kind === 'stored') !== (write !== null))
+    return miss('causal_spec_malformed', 'execution_write_mismatch')
+  switch (x.kind) {
+    case 'reflected':
+      return c.probe.carriesNonce ? null : unwitnessed('reflected_navigation_lacks_payload')
+    case 'dom':
+      return null
+    case 'stored':
+      if (c.probe.carriesNonce) return unwitnessed('stored_render_carries_payload')
+      if (x.writer === 'privileged') return uncontrolled('xss_stored_privileged_writer')
+      if (x.writer === 'low') return null
+      if (x.writer !== 'anon') return uncontrolled('xss_stored_writer_undeclared')
+      return anonCredentialFree(write) ? null : uncontrolled('anon_writer_credentialed')
+    default:
+      return assertNever(x)
+  }
+}
+
+/** Broker custody attests the sealed write carried zero credential atoms and bound no persona. */
+const anonCredentialFree = (write: FactExchange | null): boolean =>
+  write !== null &&
+  write.wireAuthCustody !== null &&
+  write.wireAuthCustody.wireCredentialAtoms.length === 0 &&
+  write.wireAuthCustody.hostPersonaBinding.kind === 'unbound'
+
+/**
+ * Veto-only `browser_exec` sink custody gate over the probe's sealed executing frame load (and, stored, the sealed
+ * write). `null` only when every legacy witness-model guard holds; the evaluator discharge still decides.
+ */
+export function browserSinkGate(
+  c: BrowserSinkCustody,
+  frameLoad: FactExchange,
+  write: FactExchange | null,
+): BrowserParityFail | null {
+  if (typeof c !== 'object' || c === null || typeof c.mint !== 'object' || c.mint === null)
+    return unwitnessed('sink_custody_malformed')
+  const tier = sinkNonceTier(c.mint.nonce)
+  if (tier === 'weak') return unwitnessed('sink_nonce_weak')
+  if (tier === 'compact' && c.mint.mintedByHost !== true)
+    return unwitnessed('compact_nonce_not_host_minted')
+  const { probe, twin } = c
+  const origin = normalizeHttpOrigin(frameLoad.origin)
+  if (!navShapeOk(probe) || !navShapeOk(twin) || origin === null || typeof c.execution !== 'object')
+    return unwitnessed('sink_custody_malformed')
+  if (!probe.bindingInstalled) return unwitnessed('probe_binding_absent')
+  if (!probe.bindingInvoked || probe.witnesses.length === 0)
+    return unwitnessed('binding_not_invoked')
+  let best = 0
+  for (const w of probe.witnesses)
+    best = Math.max(best, witnessStage(w, probe, c.mint.nonce, origin, CHANNEL[tier]))
+  const stage = WITNESS_STAGES[best]
+  if (stage !== undefined) return unwitnessed(stage)
+  const exec = contextGate(probe, frameLoad) ?? armGate(c, write)
+  if (exec !== null) return exec
+  if (twin.navigationId === probe.navigationId) return uncontrolled('clean_twin_not_independent')
+  if (!twin.bindingInstalled) return uncontrolled('clean_twin_binding_absent')
+  if (twin.carriesNonce) return uncontrolled('clean_twin_injected')
+  return twin.bindingInvoked || twin.witnesses.length !== 0
+    ? uncontrolled('clean_twin_fired')
+    : null
+}
+
+/**
+ * Legacy `xss_stored_privileged_writer`: host persona custody puts the writer strictly below the sink's owner (a
+ * privileged writer authors markup by design). The evaluator holds each arm too; this names the veto up front.
+ */
+export function writerOutranked(ent: ActorEntitlement<BoundaryDimension>): boolean {
+  switch (ent.kind) {
+    case 'credential_custody':
+    case 'existing_entity_anon_mutation':
+      return true
+    case 'victim_tenancy':
+      return ent.tenancy === 'cross_tenant'
+    case 'outranked_peer_denied':
+      return ent.peerRole === 'outranks_actor'
+    case 'role_withheld_projection':
+      return ent.victimRole === 'outranks_actor'
+    default:
+      return assertNever(ent)
+  }
+}
+
+function assertNever(x: never): never {
+  throw new TypeError(`unknown browser_exec arm ${JSON.stringify(x)}`)
+}

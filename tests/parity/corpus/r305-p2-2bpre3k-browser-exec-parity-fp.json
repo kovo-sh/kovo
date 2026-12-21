@@ -1,0 +1,335 @@
+{
+  "id": "r305-p2-2bpre3k-browser-exec-parity-fp",
+  "side": "fp",
+  "archetype": "c55-k5-browser-exec-runtime-origin-fp",
+  "description": "P2-2B-Pre-3k rejecting FP: the causal browser_exec adapter runs the legacy Playwright witness model (browser-exec-parity.ts) as a veto-only gate on an evaluator discharge. Rejecting clean twins: a sandboxed about:srcdoc callback in an opaque runtime origin; an off-page child frame whose route is not the sealed probe frame load's; an omitted executing-context tuple; an uninvoked or uninstalled binding; a compact nonce that is not host-minted, mismatched, or on the long channel; a default nonce on the alias channel; a weak nonce; a foreign-origin or out-of-navigation witness; an undeclared, privileged or credentialed anon stored writer; a stored render carrying the payload; a fired or binding-less clean twin; a reflected execution citing a stored write (or a stored one without a sealed write). TPs: stored low-writer and compact host-minted executions through the adapter, and one reflected host-minted navigation at the parity gate (binding installed and invoked, on-page frame, silent clean twin).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_stored",
+      "xss_reflected"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Unattested browser sink custody on a causal browser_exec (non-confirmable)",
+    "vulnClass": "xss_stored",
+    "impact": "No script execution in the target origin is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "claimedDelta": "Sink binding executed in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "kernel_soundness_fix",
+  "sealedControlPins": [
+    {
+      "id": "tp-stored-low-writer",
+      "side": "tp",
+      "layer": "adapter",
+      "route": "tp_stored",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "tp-stored-compact-host-minted",
+      "side": "tp",
+      "layer": "adapter",
+      "route": "tp_stored_compact",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-srcdoc-sandboxed-opaque",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_srcdoc_sandboxed",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:executing_context_origin_mismatch"
+      }
+    },
+    {
+      "id": "fp-offpage-child-frame",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_offpage_child_frame",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:executing_frame_off_page"
+      }
+    },
+    {
+      "id": "fp-executing-context-omitted",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_context_omitted",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:executing_context_unattested"
+      }
+    },
+    {
+      "id": "fp-binding-uninvoked",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_binding_uninvoked",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:binding_not_invoked"
+      }
+    },
+    {
+      "id": "fp-binding-not-installed",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_binding_absent",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:probe_binding_absent"
+      }
+    },
+    {
+      "id": "fp-compact-not-host-minted",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_compact_not_host_minted",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:compact_nonce_not_host_minted"
+      }
+    },
+    {
+      "id": "fp-compact-nonce-mismatch",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_compact_nonce_mismatch",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:witness_nonce_mismatch"
+      }
+    },
+    {
+      "id": "fp-compact-long-channel",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_compact_long_channel",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:witness_not_isolated_binding"
+      }
+    },
+    {
+      "id": "fp-default-nonce-alias-channel",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_default_alias_channel",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:witness_not_isolated_binding"
+      }
+    },
+    {
+      "id": "fp-weak-nonce",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_weak_nonce",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:sink_nonce_weak"
+      }
+    },
+    {
+      "id": "fp-witness-foreign-origin",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_witness_foreign_origin",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:witness_origin_mismatch"
+      }
+    },
+    {
+      "id": "fp-witness-out-of-navigation",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_witness_out_of_navigation",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:witness_out_of_navigation"
+      }
+    },
+    {
+      "id": "fp-stored-undeclared-writer",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_writer_undeclared",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:xss_stored_writer_undeclared"
+      }
+    },
+    {
+      "id": "fp-stored-privileged-writer",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_writer_privileged",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:xss_stored_privileged_writer"
+      }
+    },
+    {
+      "id": "fp-stored-anon-writer-credentialed",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_writer_anon_credentialed",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:anon_writer_credentialed"
+      }
+    },
+    {
+      "id": "fp-stored-render-carries-payload",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_render_carries_payload",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:stored_render_carries_payload"
+      }
+    },
+    {
+      "id": "fp-clean-twin-fired",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_twin_fired",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:clean_twin_fired"
+      }
+    },
+    {
+      "id": "fp-clean-twin-binding-absent",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_twin_binding_absent",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:clean_twin_binding_absent"
+      }
+    },
+    {
+      "id": "fp-reflected-claims-stored-write",
+      "side": "fp",
+      "layer": "adapter",
+      "route": "fp_reflected_with_write",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:execution_write_mismatch"
+      }
+    },
+    {
+      "id": "tp-reflected-host-minted",
+      "side": "tp",
+      "layer": "parity_gate",
+      "route": "tp_reflected",
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "fp-reflected-navigation-lacks-payload",
+      "side": "fp",
+      "layer": "parity_gate",
+      "route": "fp_reflected_lacks_payload",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:reflected_navigation_lacks_payload"
+      }
+    },
+    {
+      "id": "fp-reflected-srcdoc-sandboxed",
+      "side": "fp",
+      "layer": "parity_gate",
+      "route": "fp_reflected_srcdoc_sandboxed",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_effect_unwitnessed:executing_context_origin_mismatch"
+      }
+    },
+    {
+      "id": "fp-reflected-twin-injected",
+      "side": "fp",
+      "layer": "parity_gate",
+      "route": "fp_reflected_twin_injected",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_boundary_uncontrolled:clean_twin_injected"
+      }
+    },
+    {
+      "id": "fp-stored-without-sealed-write",
+      "side": "fp",
+      "layer": "parity_gate",
+      "route": "fp_stored_without_write",
+      "expected": {
+        "confirmed": false,
+        "reason": "causal_spec_malformed:execution_write_mismatch"
+      }
+    }
+  ]
+}

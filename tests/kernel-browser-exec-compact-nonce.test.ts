@@ -10,10 +10,13 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { browserSinkGate } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import {
   evaluateBrowserExec,
   type BrowserExecInput,
 } from '../src/server/kernel/oracles/browser-exec.ts'
+import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_FILE = join(ROOT, 'tests', 'parity', 'corpus', 'c56-h2-browser-compact-fp.json')
@@ -141,5 +144,51 @@ describe('browser_exec compact host-minted nonce (@kernel)', () => {
     assert.equal(new Set(nineDistinct).size, 9)
     const weak = evaluateBrowserExec(defaultNonceInput(nineDistinct, 'isolated_binding', true))
     assert.equal(weak.reasonCode, 'xss_weak_nonce')
+  })
+})
+
+/** P2-2B-Pre-3k: the causal adapter's parity gate holds the same compact / default nonce and channel rules. */
+describe('browser_exec compact nonce through the causal parity gate (@kernel)', () => {
+  const ORIGIN = 'https://app.example.test'
+  const [frameLoad] = buildEvidenceFactGraph({
+    exchanges: [
+      {
+        exchangeId: 'ex-1',
+        seq: 1,
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/search?q=x',
+        requestHeaders: { accept: 'text/html' },
+        status: 200,
+        responseHeaders: { 'content-type': 'text/html' },
+        responseBody: '<!doctype html><title>search</title>',
+      },
+    ],
+  }).exchanges
+  assert.ok(frameLoad)
+  const gate = (nonce: string, channel: string, mintedByHost: boolean) => {
+    const c = browserSinkCustody(ORIGIN, '/search', { kind: 'reflected' })
+    const probe = {
+      ...c.probe,
+      witnesses: c.probe.witnesses.map(w => ({ ...w, nonce, context: channel })),
+    }
+    const r = browserSinkGate({ ...c, mint: { nonce, mintedByHost }, probe }, frameLoad, null)
+    return r === null ? 'admitted' : r.unsat.reason
+  }
+
+  it('a 12-char compact nonce admits only host-minted on the alias channel', () => {
+    const nonce = 'c56CmpctN0nc'
+    assert.equal(gate(nonce, 'isolated_short_binding', true), 'admitted')
+    assert.equal(gate(nonce, 'isolated_short_binding', false), 'compact_nonce_not_host_minted')
+    assert.equal(gate(nonce, 'isolated_binding', true), 'witness_not_isolated_binding')
+    assert.equal(gate(nonce.slice(0, 11), 'isolated_short_binding', true), 'sink_nonce_weak')
+  })
+
+  it('a default 22-char nonce admits on the long channel only, ignoring mintedByHost', () => {
+    const nonce = 'c56DefaultN0nce_7fQ2xL'
+    for (const minted of [false, true])
+      assert.equal(gate(nonce, 'isolated_binding', minted), 'admitted')
+    assert.equal(gate(nonce, 'isolated_short_binding', true), 'witness_not_isolated_binding')
+    assert.equal(gate('abcdefghiabcdefghiabcd', 'isolated_binding', true), 'sink_nonce_weak')
   })
 })
