@@ -653,7 +653,10 @@ describe('DJ-WRM G2: typed host provenance (`settlementSource`) on real rounds',
     const write = { oracle: 'tenancy_canary', mode: 'write', script } as const
     const window = 'causal_write.unarmed.db_row_diff_probe_window_unwitnessed'
     const hosted = await rig(t, 'silent_200', deleteVictimBeforeS2)
-    const out = await hosted.host.runProofScript({ ...write, settlementSource: 'explore_auto_matrix' })
+    const out = await hosted.host.runProofScript({
+      ...write,
+      settlementSource: 'explore_auto_matrix',
+    })
     const dump = JSON.stringify({ out, counters: [...hosted.counters] })
     assert.equal(hosted.counter('db_row_bracket.opened'), 1, dump)
     assert.equal(rowOf(hosted.file, ROWS.victim), undefined, dump)

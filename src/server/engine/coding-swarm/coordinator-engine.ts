@@ -340,10 +340,16 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
           })
         }
         // DJ-WRM S2: inline host auto-prove lines + raw Option C facts (never leads / ledger rows / footer counts).
-        const crossPrincipal = extractUnconfirmedCrossPrincipalFacts(autoMatrix, workerId, cfg.target)
+        const crossPrincipal = extractUnconfirmedCrossPrincipalFacts(
+          autoMatrix,
+          workerId,
+          cfg.target,
+        )
         unconfirmed2xx.fold(autoMatrix, crossPrincipal)
         orchestrator.spillRouteCoverage() // `/kovo-shared/route-coverage.json` after every round fold
-        const autoProve = hostAutoProveNotesOf(formatHostAutoProveLines(autoMatrix, crossPrincipal, cfg.target))
+        const autoProve = hostAutoProveNotesOf(
+          formatHostAutoProveLines(autoMatrix, crossPrincipal, cfg.target),
+        )
         return { ...folded, notes: [...folded.notes, ...autoProve] }
       },
     }

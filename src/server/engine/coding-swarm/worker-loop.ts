@@ -19,8 +19,8 @@ import type {
   ExploreScriptExchange,
   ExploreScriptOutcome,
   KovoScanRuntime,
-  ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import {
   createTurnProgress,
   isRunRefusal,

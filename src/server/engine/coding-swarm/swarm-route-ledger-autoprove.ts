@@ -41,7 +41,10 @@ function routeOf(
   if (!path.startsWith('/')) return null
   const home = URL.canParse(target) ? new URL(target).origin : null
   const where = url === null || url.origin === home ? '' : url.origin
-  return { method: canonicalMethod(endpoint.slice(0, at)), route: `${where}${normalizePathTemplate(path)}` }
+  return {
+    method: canonicalMethod(endpoint.slice(0, at)),
+    route: `${where}${normalizePathTemplate(path)}`,
+  }
 }
 
 const isLive2xx = (status: number): boolean => status >= 200 && status < 300

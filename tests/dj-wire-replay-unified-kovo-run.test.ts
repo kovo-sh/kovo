@@ -272,7 +272,10 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
 
   test('method-exact board keys: GET /x and DELETE /x board apart, a repeat GET /x is a duplicate', async () => {
     // No `--op`: the host's decisive probe method + path template alone key each confirmation.
-    const call = { command: 'kovo-run --oracle tenancy_canary', stdin: "await kovo.http('b', '/api/x')" }
+    const call = {
+      command: 'kovo-run --oracle tenancy_canary',
+      stdin: "await kovo.http('b', '/api/x')",
+    }
     const { result, board, counters } = await runScriptedWorker(
       [call, call, call, call, call],
       [
@@ -291,7 +294,11 @@ describe('2. worker loop: one kovo-run command, routed by script shape, boarded 
       { oracle: 'tenancy_canary', subject: null, receiptId: 'rcpt-bare-2' },
     ])
     assert.equal(board.confirmedCount, 4)
-    assert.equal(counters.filter(c => c.endsWith('confirmed.duplicate')).length, 1, counters.join(','))
+    assert.equal(
+      counters.filter(c => c.endsWith('confirmed.duplicate')).length,
+      1,
+      counters.join(','),
+    )
   })
 })
 
