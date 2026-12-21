@@ -50,7 +50,14 @@ test('an engine switch whose lab does not come back reports the lab boot, not re
     labBoot: async () => {
       h.calls.push('lab_boot')
       return h.calls.filter(c => c === 'lab_boot').length === 1
-        ? { kind: 'ready', origin: 'http://web:3000', projectId: 'project-1', services: [] }
+        ? {
+            kind: 'ready',
+            origin: 'http://web:3000',
+            projectId: 'project-1',
+            services: [],
+            blockedHosts: [],
+            baseImageRegistries: [],
+          }
         : { kind: 'error', reason: 'the web container exited' }
     },
   })

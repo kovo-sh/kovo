@@ -196,19 +196,36 @@ async function dockerClients(ctx) {
 }
 
 /**
- * Kovo's pinned compose for its OWN engine, run with DOCKER_CONFIG = the runtime root so compose finds the pinned
- * buildx plugin next to it in `cli-plugins/` (a user-owned engine keeps the user's `~/.docker`).
+ * Kovo's pinned docker CLI, run with DOCKER_CONFIG = the runtime root so it finds the pinned compose and buildx plugins
+ * in `cli-plugins/` (a user-owned client keeps the user's `~/.docker`). The one argv prefix for every command Kovo's
+ * client runs (plain docker, buildx and compose alike).
  * @param {ReturnType<typeof linuxPaths>} p @returns {string[]}
  */
-const managedCompose = p => ['env', `DOCKER_CONFIG=${p.root}`, p.compose]
+const managedDocker = p => ['env', `DOCKER_CONFIG=${p.root}`, p.docker]
 
-/** Readiness with a known engine + compose, as the Ready ADT. */
-function ready(engine, dockerHost, client, compose = [client, 'compose']) {
-  return { kind: 'ready', engine, dockerHost, dockerArgv: args => [client, ...args], composeArgv: args => [...compose, ...args] }
+/**
+ * Readiness with a known engine + compose, as the Ready ADT. `docker` is the client argv prefix; compose defaults to
+ * its plugin.
+ * @param {string[]} docker @param {string[]} [compose]
+ */
+function ready(engine, dockerHost, docker, compose = [...docker, 'compose']) {
+  return { kind: 'ready', engine, dockerHost, dockerArgv: args => [...docker, ...args], composeArgv: args => [...compose, ...args] }
 }
 
+/**
+ * The argv prefix of a docker client: Kovo's own through {@link managedDocker}, the system one as is.
+ * @param {ReturnType<typeof linuxPaths>} p @param {string} client `docker` or Kovo's pinned CLI path
+ */
+const clientArgv = (p, client) => (client === p.docker ? managedDocker(p) : [client])
+/**
+ * Compose for a client when its own `compose` plugin is missing: Kovo's client finds Kovo's pinned plugin through
+ * {@link managedDocker}; the system client runs Kovo's pinned compose binary.
+ * @param {ReturnType<typeof linuxPaths>} p @param {string} client
+ */
+const pinnedCompose = (p, client) => (client === p.docker ? [...managedDocker(p), 'compose'] : [p.compose])
+
 /** The caller-configured Docker CLI used by existing standalone stack installations. */
-export const systemDocker = () => ready('docker', null, 'docker')
+export const systemDocker = () => ready('docker', null, ['docker'])
 
 const PODMAN_NOTE =
   'Podman is installed but Kovo cannot use it yet (it rejects Kovo\'s seccomp profile); Kovo installs rootless Docker side by side.'
@@ -238,14 +255,15 @@ async function probe(ctx) {
   const { clients, podman } = await dockerClients(ctx)
   const endpoints = [null, 'unix:///var/run/docker.sock', ...[...rootlessDirs].map(dir => `unix://${join(dir, 'docker.sock')}`)]
   for (const client of clients) {
+    const engine = client === 'docker' ? 'docker' : 'kovo-rootless-docker'
+    const [cmd, ...base] = clientArgv(p, client)
     for (const endpoint of endpoints) {
       const env = engineEnv(ctx, endpoint)
-      if ((await run(ctx, client, ['info', '--format', '{{.ServerVersion}}'], env)).code !== 0) continue
-      const engine = client === 'docker' ? 'docker' : 'kovo-rootless-docker'
+      if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code !== 0) continue
       ctx.log(`linux runtime: ${engine} engine answers via ${endpoint ?? 'CLI default endpoint'}`)
-      if ((await run(ctx, client, ['compose', 'version'], env)).code === 0) return ready(engine, endpoint, client)
-      if (await exists(ctx, p.compose))
-        return ready(engine, endpoint, client, engine === 'kovo-rootless-docker' ? managedCompose(p) : [p.compose])
+      if ((await run(ctx, cmd, [...base, 'compose', 'version'], env)).code === 0)
+        return ready(engine, endpoint, clientArgv(p, client))
+      if (await exists(ctx, p.compose)) return ready(engine, endpoint, clientArgv(p, client), pinnedCompose(p, client))
       return { kind: 'needs_compose', engine, endpoint, client }
     }
   }
@@ -335,7 +353,7 @@ export async function ensureRunning(ctx) {
   const endpoint = `unix://${join(started.xdg, 'docker.sock')}`
   const how = alive && recorded === current ? `found dockerd pid ${pid}` : `started dockerd (${started.mode})`
   ctx.log(`linux runtime: ensureRunning ${how}; waiting for ${endpoint}`)
-  if (await waitForEngine(ctx, endpoint)) return ready('kovo-rootless-docker', endpoint, p.docker, managedCompose(p))
+  if (await waitForEngine(ctx, endpoint)) return ready('kovo-rootless-docker', endpoint, managedDocker(p))
   return engineDidNotStart(ctx, ident, started.mode)
 }
 
@@ -567,9 +585,9 @@ async function unpack(ctx, file, dest, opts) {
  * @param {string} home @param {'kovo-vm'} engine @param {string} dockerHost @returns {ClientReady}
  */
 export function kovoClientsReady(home, engine, dockerHost) {
-  const p = linuxPaths(home)
-  const compose = managedCompose(p)
-  return { kind: 'ready', engine, dockerHost, dockerArgv: args => [p.docker, ...args], composeArgv: args => [...compose, ...args] }
+  const docker = managedDocker(linuxPaths(home))
+  const composeArgv = args => [...docker, 'compose', ...args]
+  return { kind: 'ready', engine, dockerHost, dockerArgv: args => [...docker, ...args], composeArgv }
 }
 
 /** @param {RuntimeCtx} ctx */
@@ -629,7 +647,7 @@ async function installBinaries(ctx, pins, { engine }) {
   await ctx.fs.rm(p.downloads, { recursive: true, force: true })
 }
 
-/** The pinned buildx CLI plugin beside Kovo's compose (its own engine only; see {@link managedCompose}). */
+/** The pinned buildx CLI plugin beside Kovo's compose (Kovo's own client only; see {@link managedDocker}). */
 async function installBuildx(ctx, pins) {
   const p = linuxPaths(ctx.homedir)
   const name = `buildx-v${BUILDX_VERSION}.linux-${BUILDX_ARCH[pins.arch]}`
@@ -754,10 +772,10 @@ async function spawnBackground(ctx, ident, launch) {
 }
 
 async function waitForEngine(ctx, endpoint) {
-  const p = linuxPaths(ctx.homedir)
+  const [cmd, ...base] = managedDocker(linuxPaths(ctx.homedir))
   const env = engineEnv(ctx, endpoint)
   for (let i = 0; i < ENGINE_START_POLLS; i++) {
-    if ((await run(ctx, p.docker, ['info', '--format', '{{.ServerVersion}}'], env)).code === 0) return true
+    if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code === 0) return true
     await ctx.sleep(ENGINE_START_POLL_MS)
   }
   return false
@@ -797,7 +815,7 @@ async function installWith(ctx, pinTable) {
   if (found.kind === 'needs_compose') {
     // A working engine without compose: add only Kovo's pinned compose binary.
     await installBinaries(ctx, pins, { engine: false })
-    return ready(found.engine, found.endpoint, found.client, [p.compose])
+    return ready(found.engine, found.endpoint, clientArgv(p, found.client), pinnedCompose(p, found.client))
   }
   const ident = await identity(ctx)
   const fixes = await hostFixes(ctx, ident)
@@ -811,7 +829,7 @@ async function installWith(ctx, pinTable) {
   const { mode, xdg } = await startEngine(ctx, ident)
   const endpoint = `unix://${join(xdg, 'docker.sock')}`
   ctx.log(`linux runtime: dockerd started (${mode}); waiting for ${endpoint}`)
-  if (await waitForEngine(ctx, endpoint)) return ready('kovo-rootless-docker', endpoint, p.docker, managedCompose(p))
+  if (await waitForEngine(ctx, endpoint)) return ready('kovo-rootless-docker', endpoint, managedDocker(p))
   return engineDidNotStart(ctx, ident, mode)
 }
 

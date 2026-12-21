@@ -6,7 +6,7 @@
 //   leaks    refuses the boot when a committable file under `.kovo/` contains a value of `.kovo/.env` (exact bytes, no
 //            secret-shape heuristics), or when git would commit `.kovo/.env` itself
 //   services reads the real external hosts the agent listed in `.kovo/lab.json` (test mode only), surfaced in the
-//            boot envelope
+//            boot envelope, and its `buildHosts` (bare host names the image builds may reach, never the running lab)
 //   vendors  warns (never refuses) when a committable repo env file holds a value shaped like a live vendor key
 //            (documented prefixes of the vendors Emulate fakes), naming file:line and the variable, never the value,
 //            unless the lab already overrides the variable as the warning asks (`.kovo/.env`, or after compose
@@ -26,8 +26,11 @@ import { LAB_ENV_FILE, listCommittable, listIgnored } from './lab-repo-copy.mjs'
  * @typedef {{ name: string, host: string, mode: 'test' }} ExternalService a real third-party host the lab app calls
  *   (step 2 of the external-services ladder); `mode` is always `test`: live keys are never allowed in a lab
  * @typedef {{ name: string, value: string }} LabSecret one `NAME=value` entry of `.kovo/.env`
- * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[], warnings: LabWarning[] }
- *   | { kind: 'refused', hint: string }} LabRepoPreflight
+ * @typedef {{ kind: 'prepared', secrets: LabSecret[], externalServices: ExternalService[], buildHosts: string[],
+ *   warnings: LabWarning[] } | { kind: 'refused', hint: string }} LabRepoPreflight `buildHosts`: hosts only the image
+ *   builds may reach (`.kovo/lab.json`), never the running lab
+ * @typedef {{ kind: 'manifest', externalServices: ExternalService[], buildHosts: string[] }
+ *   | { kind: 'invalid', reason: string }} LabManifest
  */
 
 /** Committed lab config dir, repo-relative POSIX. */
@@ -79,7 +82,8 @@ export async function prepareLabRepo(repo, git) {
   if (manifest.kind === 'invalid') return { kind: 'refused', hint: manifest.reason }
   const vendorKeys = await committedVendorKeyWarnings(repo, git)
   if (vendorKeys.kind === 'failed') return { kind: 'refused', hint: vendorKeys.reason }
-  return { kind: 'prepared', secrets, externalServices: manifest.externalServices, warnings: vendorKeys.warnings }
+  const { externalServices, buildHosts } = manifest
+  return { kind: 'prepared', secrets, externalServices, buildHosts, warnings: vendorKeys.warnings }
 }
 
 /**
@@ -133,13 +137,14 @@ function unquote(raw) {
 
 /**
  * `.kovo/lab.json` `externalServices` (absent file: none). Every entry needs a name, a bare host name and
- * `mode: 'test'`; anything else is refused so the boot envelope never shows a guess.
+ * `mode: 'test'`; anything else is refused so the boot envelope never shows a guess. `buildHosts` lists bare host
+ * names the image builds may reach (a build-time download the app never makes at runtime).
  * @param {string} repo
- * @returns {{ kind: 'manifest', externalServices: ExternalService[] } | { kind: 'invalid', reason: string }}
+ * @returns {LabManifest}
  */
 export function readLabManifest(repo) {
   const file = hostPath(repo, LAB_MANIFEST)
-  if (!isFile(file)) return { kind: 'manifest', externalServices: [] }
+  if (!isFile(file)) return { kind: 'manifest', externalServices: [], buildHosts: [] }
   const invalid = why => ({ kind: 'invalid', reason: `${LAB_MANIFEST} ${why}. Fix it, then retry.` })
   let parsed
   try {
@@ -160,7 +165,11 @@ export function readLabManifest(repo) {
       return invalid(`${at}.mode must be "test": a lab only uses real services with test-mode keys`)
     externalServices.push({ name: entry.name.trim(), host: entry.host.toLowerCase(), mode: 'test' })
   }
-  return { kind: 'manifest', externalServices }
+  const hosts = parsed.buildHosts ?? []
+  if (!Array.isArray(hosts)) return invalid('needs `buildHosts` to be an array of bare host names')
+  for (const [i, host] of hosts.entries())
+    if (!isHostName(host)) return invalid(`buildHosts[${i}] must be a bare host name such as downloads.example.com`)
+  return { kind: 'manifest', externalServices, buildHosts: [...new Set(hosts.map(h => h.toLowerCase()))].sort() }
 }
 
 /** A host name with no scheme, path, port or credentials: what `new URL` keeps as the whole host. */

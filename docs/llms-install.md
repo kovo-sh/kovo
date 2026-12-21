@@ -536,7 +536,7 @@ mounts read-only, so it works in `read_only: true` services; do not name a servi
 
 Build-time vendor calls: images build before Emulate starts, so the fakes are not reachable while images build. A
 build step that calls a faked vendor host (for example prerendering a page that fetches vendor data) is blocked,
-never sent to the real vendor, and listed in `data.blockedHosts` with `"phase": "build"`. A faked host cannot also be
+never sent to the real vendor, and listed in `data.blockedHosts` with `"phases": ["build"]`. A faked host cannot also be
 listed in `externalServices`; `kovo lab boot` refuses that. What happens next depends on the build:
 
 - If the build keeps going (it logs the failed fetch and renders the page later), nothing to do.
@@ -556,10 +556,11 @@ List every real host the lab app still calls in `.kovo/lab.json`. Keys go in `.k
 { "externalServices": [{ "name": "Maps", "host": "maps.example.com", "mode": "test" }] }
 ```
 
-`mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. A lab reaches only
-hosts someone allowed: its own services, Kovo's fakes, the hosts listed here, and package registries (npm, PyPI, Go,
-crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine mirrors, Docker Hub and GitHub's registry for base images,
-with the download and CDN hosts they serve files from) while images build. Kovo makes the lab networks internal, each on a fixed private subnet, and adds its own `kovo-egress`
+`mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. A host only the image
+build downloads from (never the running app) goes in `buildHosts` instead, as bare host names:
+`{ "buildHosts": ["downloads.example.com"] }`. A lab reaches only hosts someone allowed: its own services, Kovo's
+fakes, the hosts listed here, and while images build, `buildHosts` and package registries (npm, PyPI, Go, crates,
+RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine mirrors, with the download and CDN hosts they serve files from). Kovo makes the lab networks internal, each on a fixed private subnet, and adds its own `kovo-egress`
 service, the only way out and the lab's name server: every app service gets `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`
 (and `NODE_USE_ENV_PROXY=1` for Node), and compose `dns:` pointing at `kovo-egress` (Kovo replaces any `dns:` in the
 lab file, and refuses a lab network that sets its own subnet in `ipam.config`). Lab service names still resolve as usual. A listed host
@@ -567,13 +568,20 @@ resolves to `kovo-egress`, which forwards HTTPS by its TLS name and plain HTTP b
 without decrypting it, so SDKs with their own HTTP agent (for example stripe-node) work with a listed host too. Any
 other name does not resolve. Ports the lab publishes are served by `kovo-egress`. `kovo lab boot --json` lists each
 refused host, whether looked up or requested through the proxy, in `data.blockedHosts`
-(`[{ "host", "phase": "build" | "runtime", "via", "count" }]`, `via` being how it was refused: `proxy` (a proxy
-request), `dns` (a name lookup), `tls` or `http` (a direct connection)) without failing the boot: point the app at a fake, or list
-the host here if the app really needs it. Images build the same way: Kovo builds them with its own Docker buildx
-builder on a sealed build network whose only way out and name server is a build `kovo-egress`, so a build step that
-ignores the proxy settings is blocked and reported too (`"phase": "build"`). If buildx cannot set this up, the boot
-fails with a clear message instead of building with open network access. When a build fails because the gate
-blocked a host of one of those registries that Kovo's list misses, `data.fixBy` is `kovo`, not `compose_file`. Kovo's own server and scan browser keep
+(`[{ "host", "count", "phases": ["build" | "runtime"], "via" }]`, one entry per host, `via` listing how it was
+refused: `proxy` (a proxy request), `dns` (a name lookup), `tls` or `http` (a direct connection)) without failing the
+boot, and `data.blockedSummary` says what they mean: after a ready boot, that they did not stop it; after a failed
+one, that one may be why, with the hosts ordered by their latest attempt first. Point the app at a fake, or list the
+host here if the app really needs it. Images build the same way: Kovo builds them with its own Docker buildx builder
+on a sealed build network whose only way out and name server is a build `kovo-egress`, so a build step that ignores
+the proxy settings is blocked and reported too (`"phases": ["build"]`). Base images do not go through that gate:
+before the build, the engine pulls every image the Dockerfiles name (`FROM`, `COPY --from=<image>`,
+`RUN --mount=from=<image>`) on its normal network, so any registry works, and the sealed build reads them from there;
+`data.baseImageRegistries` lists the registries pulled from. An image reference must resolve from the Dockerfile
+text or a `build.args` value that is not secret: one using a build arg whose value comes from `.kovo/.env` is refused.
+If buildx cannot set the builder up, the boot fails with Docker's own error lines
+instead of building with open network access. When a build fails because the gate blocked a host of one of those
+registries that Kovo's list misses, `data.fixBy` is `kovo`, not `compose_file`. Kovo's own server and scan browser keep
 their normal name lookups, and Kovo's own probes only ever target the app.
 
 ### Boot the lab

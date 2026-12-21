@@ -2,31 +2,34 @@
 // a direct route out, so Kovo builds lab images with its own buildx builder instead:
 //
 //   network  `<project>_kovo-build`, `internal: true` (no route out) on the lab's fixed build /24 (`lab-dns.mjs`)
-//   gate     Kovo's build egress gate at the network's fixed address (`lab-egress.mjs`): package registries and listed
-//            hosts only, both as a proxy and as the name server
+//   gate     Kovo's build egress gate at the network's fixed address (`lab-egress.mjs`): package registries,
+//            `buildHosts` and listed hosts only, both as a proxy and as the name server
 //   builder  `docker buildx create --driver docker-container` attached to that network, BuildKit pinned by digest:
 //            build steps share the builder's network (`--oci-worker-net=host`) and look names up at the gate
 //            (`[dns]` in its buildkitd config, a private temp file buildx reads at create and Kovo then removes: not
-//            `/dev/stdin`, which Node hands the child as a socket on Linux and buildx cannot read); BuildKit itself pulls
-//            base images through the gate's proxy
+//            `/dev/stdin`, which Node hands the child as a socket on Linux and buildx cannot read); base images come
+//            from the engine as named build contexts (`lab-base-images.mjs`), never through the gate
 //
-// If buildx cannot set this up, the boot fails with a clear message: Kovo never builds with open network access.
+// If buildx cannot set this up, the boot fails with a clear message and the relevant Docker output (a missing buildx
+// plugin is checked with `docker buildx version` first, so only a client without one is told to install it): Kovo
+// never builds with open network access.
 // Everything is removed after the builds except the builder's cache volume, which `kovo lab down` removes.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BUILD_LABEL, startBuildGate, stopBuildGate } from './lab-egress.mjs'
-import { lastLine, PROJECT_LABEL } from './lab-network.mjs'
+import { boundedLogTail, lastLine, PROJECT_LABEL } from './lab-network.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {import('./lab-network.mjs').RunResult} RunResult
  * @typedef {import('./lab-dns.mjs').LabNet} LabNet
  * @typedef {import('./lab-egress.mjs').EgressReport} EgressReport
  * @typedef {import('./lab-repo-config.mjs').ExternalService} ExternalService
  * @typedef {Extract<import('./lab-egress.mjs').BuildGate, { kind: 'started' }>} StartedBuildGate
  * @typedef {{ kind: 'started', builder: string, network: string, gate: StartedBuildGate, buildArgs: string[] }
- *   | { kind: 'failed', reason: string }} LabBuild `buildArgs`: the `compose build` flags (builder and proxy build
- *   args) to put before the service name
+ *   | { kind: 'failed', reason: string, logTail: string[] }} LabBuild `buildArgs`: the `compose build` flags (builder
+ *   and proxy build args) to put before the service name; `logTail`: the Docker output behind a failure
  */
 
 /** moby/buildkit v0.35.2, by multi-arch index digest. */
@@ -34,9 +37,19 @@ const BUILDKIT_IMAGE = 'moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a
 const PROXY_ENV = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
 const NO_OPEN_BUILD =
   'Kovo builds lab images only on the sealed lab network (a Docker buildx builder with the docker-container driver ' +
-  'attached to it) and never with open network access. This is not a problem in your lab file. If the error says ' +
-  'the sandbox engine has no Docker buildx, install buildx there; otherwise show the user this message. Then retry ' +
-  '`kovo lab boot --json`.'
+  'attached to it) and never with open network access. This is not a problem in your lab file: show the user this ' +
+  'message and the logs, then retry `kovo lab boot --json`.'
+const NO_BUILDX =
+  'Kovo builds lab images only with Docker buildx, on the sealed lab network. For Kovo\'s own sandbox engine, run ' +
+  '`kovo setup --json` to repair it; for a Docker engine the user runs themselves, ask the user to install its buildx ' +
+  'plugin. Then retry `kovo lab boot --json`.'
+/** Docker's closing pointer to its usage text, which says nothing about the failure. */
+const DOCKER_HELP_POINTER = /^(?:Run|See) '?docker\b.*--help/
+
+/** The Docker output of a failed call, its usage pointer dropped. @param {RunResult} res @returns {string[]} */
+const dockerErrorLines = res => boundedLogTail(`${res.stderr ?? ''}\n${res.stdout ?? ''}`).filter(l => !DOCKER_HELP_POINTER.test(l))
+/** @param {RunResult} res */
+const dockerError = res => dockerErrorLines(res).join(' ') || `exit ${res.code}`
 
 const buildNetwork = project => `${project}_kovo-build`
 /** The builder's name; buildx keeps its cache in the `buildx_buildkit_<name>0_state` volume. */
@@ -52,13 +65,19 @@ const buildkitdConfig = net => `[dns]\n  nameservers = [${JSON.stringify(net.gat
 /**
  * Create the sealed build network, its gate and the builder. On failure nothing is left running.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
- * @param {{ project: string, externalServices: ExternalService[], fakedHosts: string[], net: LabNet, deadline: number }}
- *   where `net`: the build /24 (`planLabSubnets`); `fakedHosts`: hosts the build gate blocks (`startBuildGate`)
+ * @param {{ project: string, externalServices: ExternalService[], buildHosts: string[], fakedHosts: string[],
+ *   net: LabNet, deadline: number }} where `net`: the build /24 (`planLabSubnets`); `buildHosts`: `.kovo/lab.json`
+ *   hosts only the build may reach; `fakedHosts`: hosts the build gate blocks (`startBuildGate`)
  * @returns {Promise<LabBuild>}
  */
-export async function startLabBuild(ctx, engine, { project, externalServices, fakedHosts, net, deadline }) {
+export async function startLabBuild(ctx, engine, { project, externalServices, buildHosts, fakedHosts, net, deadline }) {
   const network = buildNetwork(project)
   const builder = builderName(project)
+  const buildx = await engine.docker(['buildx', 'version'])
+  if (buildx.code !== 0) {
+    const reason = `The Docker client Kovo drives has no working buildx plugin (\`docker buildx version\`: ${dockerError(buildx)}).`
+    return { kind: 'failed', reason: `${reason} ${NO_BUILDX}`, logTail: dockerErrorLines(buildx) }
+  }
   // Leftovers of a boot that stopped mid-build; each is absent on a clean engine, so their failures say nothing.
   await engine.docker(['buildx', 'rm', '--keep-state', builder])
   await engine.docker(['rm', '-f', `${project}-kovo-egress-build`])
@@ -67,12 +86,14 @@ export async function startLabBuild(ctx, engine, { project, externalServices, fa
     'network', 'create', '--driver', 'bridge', '--internal', '--subnet', net.subnet, '--ip-range', net.ipRange,
     '--gateway', net.gateway, '--label', `${PROJECT_LABEL}=${project}`, '--label', `${BUILD_LABEL}=${project}`, network,
   ])
-  if (created.code !== 0)
-    return { kind: 'failed', reason: `Kovo could not create the sealed build network ${network}: ${lastLine(created)}` }
-  const gate = await startBuildGate(ctx, engine, { project, externalServices, fakedHosts, network, net, deadline })
+  if (created.code !== 0) {
+    const reason = `Kovo could not create the sealed build network ${network}: ${dockerError(created)}`
+    return { kind: 'failed', reason, logTail: dockerErrorLines(created) }
+  }
+  const gate = await startBuildGate(ctx, engine, { project, externalServices, buildHosts, fakedHosts, network, net, deadline })
   if (gate.kind === 'failed') {
     await engine.docker(['network', 'rm', network])
-    return gate
+    return { kind: 'failed', reason: gate.reason, logTail: [] }
   }
   // buildx reads the config file itself (client side) while it creates the builder, so it can go right after.
   const dir = mkdtempSync(join(tmpdir(), 'kovo-buildkitd-'))
@@ -97,7 +118,8 @@ export async function startLabBuild(ctx, engine, { project, externalServices, fa
     await engine.docker(['buildx', 'rm', '--keep-state', builder])
     await stopBuildGate(engine, gate)
     await engine.docker(['network', 'rm', network])
-    return { kind: 'failed', reason: `Kovo could not set up its lab builder: ${lastLine(made)}. ${NO_OPEN_BUILD}` }
+    const reason = `Kovo could not set up its lab builder (\`docker buildx create\`): ${dockerError(made)}. ${NO_OPEN_BUILD}`
+    return { kind: 'failed', reason, logTail: dockerErrorLines(made) }
   }
   return { kind: 'started', builder, network, gate, buildArgs: ['--builder', builder, ...gate.buildArgs] }
 }

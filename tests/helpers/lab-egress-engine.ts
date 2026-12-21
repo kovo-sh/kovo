@@ -2,9 +2,11 @@
  * Fake-engine wrapper for `kovo lab boot` tests: answers the egress gate's own engine calls (`lab-dns.mjs`: the network
  * list and the engine host's routes; `lab-build.mjs` / `lab-egress.mjs`: the sealed build network, the build gate's
  * `docker run` / `logs` / `inspect` / `rm`, the buildx builder, the lab network seal check, the runtime gate's
- * `compose logs`) and hands every other call to the wrapped fake. No Docker, no network.
+ * `compose logs`; `lab-base-images.mjs`: `docker pull` and `docker save -o`, which writes an OCI layout tar) and hands
+ * every other call to the wrapped fake. No Docker, no network.
  */
-import { readFileSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { readFileSync, statSync, writeFileSync } from 'node:fs'
 
 type Res = { code: number; stdout: string; stderr: string }
 type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>
@@ -25,6 +27,50 @@ export const blockedLine = (
   via: 'proxy' | 'dns' | 'tls' | 'http' = 'proxy',
 ): string => `${JSON.stringify({ kovoEgress: 'blocked', phase, host, via })}\n`
 
+/** The image manifest digest of a fake `docker save` of `ref`. */
+export const savedDigest = (ref: string): string =>
+  `sha256:${createHash('sha256').update(ref).digest('hex')}`
+
+/** A ustar archive of regular files, as `docker save` writes (no compression). */
+export function tarOf(files: Record<string, string>): Buffer {
+  const blocks: Buffer[] = []
+  for (const [name, text] of Object.entries(files)) {
+    const body = Buffer.from(text)
+    const header = Buffer.alloc(512)
+    header.write(name, 0)
+    header.write('0000644\0', 100)
+    header.write('0000000\0', 108)
+    header.write('0000000\0', 116)
+    header.write(`${body.length.toString(8).padStart(11, '0')}\0`, 124)
+    header.write('00000000000\0', 136)
+    header.write('        ', 148)
+    header.write('0', 156)
+    header.write('ustar\0', 257)
+    header.write('00', 263)
+    const sum = header.reduce((a, b) => a + b, 0)
+    header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148)
+    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512))
+  }
+  blocks.push(Buffer.alloc(1024))
+  return Buffer.concat(blocks)
+}
+
+/** `docker save <ref>` output: an OCI layout with one image manifest. */
+const savedImage = (ref: string): Buffer =>
+  tarOf({
+    'oci-layout': '{"imageLayoutVersion":"1.0.0"}',
+    'index.json': JSON.stringify({
+      schemaVersion: 2,
+      manifests: [
+        {
+          mediaType: 'application/vnd.oci.image.manifest.v1+json',
+          digest: savedDigest(ref),
+          size: 1,
+        },
+      ],
+    }),
+  })
+
 export interface EgressFakeOptions {
   /** stdout of the build gate (`docker logs`); the listening line is always first. */
   buildLog?: string
@@ -40,6 +86,10 @@ export interface EgressFakeOptions {
   engineRoutes?: string
   /** The answer to `docker buildx create` (default: created). */
   buildx?: Res
+  /** The answer to `docker buildx version` (default: installed). */
+  buildxVersion?: Res
+  /** The answer to `docker pull <ref>` (default: pulled). */
+  pull?: (ref: string) => Res
   /** The buildkitd config file of each `docker buildx create`, read while the call runs (its path, text and mode). */
   buildkitdConfigs?: { path: string; text: string; mode: number }[]
 }
@@ -62,6 +112,13 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(ok(networks.map(n => `${JSON.stringify(n)}\n`).join('')))
       if (args[0] === 'run' && args.includes('--rm') && args.at(-1) === '/proc/net/route')
         return mine(ok(options.engineRoutes ?? ENGINE_ROUTES))
+      if (cmd === 'buildx version')
+        return mine(options.buildxVersion ?? ok('github.com/docker/buildx v0.39.1\n'))
+      if (args[0] === 'pull') return mine(options.pull?.(args[1]) ?? ok())
+      if (args[0] === 'save' && args[1] === '-o') {
+        writeFileSync(args[2], savedImage(args[3]))
+        return mine(ok())
+      }
       if (args[0] === 'buildx' && args[1] === 'create') {
         const path = args[args.indexOf('--buildkitd-config') + 1]
         options.buildkitdConfigs?.push({

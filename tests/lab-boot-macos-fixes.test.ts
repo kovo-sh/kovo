@@ -293,6 +293,8 @@ test('kovo lab boot --json: the hint is data.message of a strict kovo.agent/v1 e
     fixBy: 'compose_file',
     services: [{ name: 'web', healthy: false, logTail: ['Error: boom'] }],
     hint,
+    blockedHosts: [],
+    baseImageRegistries: [],
   }
   const failed = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], {
     setup: { labBoot: async () => result },

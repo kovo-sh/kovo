@@ -121,6 +121,8 @@ export function harness(t: TestContext, platform = 'linux') {
         origin: 'http://web:3000',
         projectId: 'project-1',
         services: [{ name: 'web', healthy: true }],
+        blockedHosts: [],
+        baseImageRegistries: [],
         vendors: [],
       }
     },

@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { awaitJob, detachedSpawner, JOB_SCHEMA, JOB_WAIT_MS, peekJob, publishJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { loadPrefetchedImages } from './image-prefetch.mjs'
+import { blockedHostsSummary } from './lab-egress.mjs'
 import { connectedLabRpc, labBoot, labEngine, labProjectName, LAB_PROJECT_PREFIX, recordLabHostPorts } from './lab-boot.mjs'
 import { labLive, labRestore, loopbackPortOpen } from './lab-restore.mjs'
 import { labVmDeps } from './lab-vm.mjs'
@@ -562,6 +563,8 @@ export function labData(result) {
           externalServices: result.externalServices,
           warnings: result.warnings,
           blockedHosts: result.blockedHosts,
+          blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'ready' }),
+          baseImageRegistries: result.baseImageRegistries,
           vendors: result.vendors,
         }
       return {
@@ -570,6 +573,8 @@ export function labData(result) {
         stage: result.stage,
         fixBy: result.fixBy,
         blockedHosts: result.blockedHosts,
+        blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'failed', stage: result.stage }),
+        baseImageRegistries: result.baseImageRegistries,
       }
     }
     default:

@@ -3,8 +3,10 @@
 // stays refused behind docker-proxy; nothing here loosens that.
 //
 //   validate  `docker compose config --format json`, then the fail-closed policy (`lab-compose-policy.mjs`)
-//   build     `docker compose build <service>` per built service (failures carry that service's build log), with
-//             Kovo's buildx builder on a sealed build network (`lab-build.mjs`: package registries and listed hosts only)
+//   build     the engine pulls the Dockerfiles' base images on its normal network (`lab-base-images.mjs`), then
+//             `docker compose build <service>` per built service (failures carry that service's build log), with
+//             Kovo's buildx builder on a sealed build network (`lab-build.mjs`: package registries and listed hosts
+//             only) reading those images as named build contexts
 //   start     `docker compose up -d --wait` in the lab's own project networks, made internal on fixed subnets
 //             (`lab-dns.mjs`): Kovo's egress gate is the only way out and the lab's name server, to hosts listed in
 //             `.kovo/lab.json`; the result reports every blocked host
@@ -44,9 +46,11 @@ import {
   diagnoseBuildBlocks,
   egressOverride,
   egressViolations,
+  groupBlockedHosts,
   mergeEgressReports,
   runtimeEgressReport,
 } from './lab-egress.mjs'
+import { planBaseImages, stageBaseImages } from './lab-base-images.mjs'
 import { removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
 import { planTransparentMode, removeLabCa } from './lab-ca.mjs'
 import { labVolumes, mountedVolumes } from './lab-down-volumes.mjs'
@@ -148,13 +152,14 @@ export const LAB_UP_ARGS = Object.freeze(['up', '-d', '--wait', '--wait-timeout'
  * @typedef {import('./lab-egress.mjs').EgressReport} EgressReport
  * @typedef {{ kind: 'ready', origin: string, projectId: string, services: LabService[], externalServices: ExternalService[],
  *     warnings: (LabWarning | import('./lab-egress.mjs').EgressWarning)[], blockedHosts: BlockedHost[],
- *     vendors: import('./lab-vendors.mjs').VendorReport[] }
+ *     baseImageRegistries: string[], vendors: import('./lab-vendors.mjs').VendorReport[] }
  *   | { kind: 'needs_human', reason: string, candidates: LabEntryCandidate[] }
  *   | { kind: 'vendor_choice', reason: string, questions: import('./lab-vendors.mjs').VendorQuestion[] }
  *   | { kind: 'failed', stage: LabBootStage, fixBy: LabBootFixBy, services: FailedLabService[], hint: string,
- *     blockedHosts: BlockedHost[] }
+ *     blockedHosts: BlockedHost[], baseImageRegistries: string[] }
  * } LabBootResult `blockedHosts`: outside hosts the lab's egress gate refused (`lab-egress.mjs`); a block alone never
- *   fails a boot. `vendor_choice`: a vendor the lab uses needs the user's fake/test/off choice (`lab-vendors.mjs`)
+ *   fails a boot. `baseImageRegistries`: the registries the engine pulled the builds' base images from.
+ *   `vendor_choice`: a vendor the lab uses needs the user's fake/test/off choice (`lab-vendors.mjs`)
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
  * @typedef {import('./lab-network.mjs').EnableLocalLab} EnableLocalLab writes the CLI's local-lab consent overlay
  *   and recreates the Kovo server (`stack.mjs` `enableLocalLab`)
@@ -276,7 +281,7 @@ export function labProjectName(repo) {
  * @returns {LabBootResult}
  */
 function failed(stage, fixBy, services, hint) {
-  return { kind: 'failed', stage, fixBy, services, hint, blockedHosts: [] }
+  return { kind: 'failed', stage, fixBy, services, hint, blockedHosts: [], baseImageRegistries: [] }
 }
 
 /** Join repo-relative segments onto the engine's view of the repo (POSIX unless a Windows drive path). */
@@ -365,9 +370,9 @@ export function unreachableHint(reach, what) {
 }
 
 /**
- * @typedef {{ reports: EgressReport[], runtime: { lab: import('./lab-egress.mjs').LabCompose, override: string } | null }}
- *   EgressSink filled with the build gate's report, and the compose binding plus the `compose up` override (which
- *   defines the runtime gate service) once each gate ran
+ * @typedef {{ reports: EgressReport[], runtime: { lab: import('./lab-egress.mjs').LabCompose, override: string } | null,
+ *   registries: string[] }} EgressSink filled with the build gate's report, the compose binding plus the `compose up`
+ *   override (which defines the runtime gate service) once each gate ran, and the base images' registries once pulled
  */
 
 /**
@@ -377,15 +382,16 @@ export function unreachableHint(reach, what) {
 export async function labBoot(ctx, input) {
   const secrets = []
   /** @type {EgressSink} */
-  const egress = { reports: [], runtime: null }
+  const egress = { reports: [], runtime: null, registries: [] }
   const result = await bootLab(ctx, input, secrets, egress)
   if (result.kind === 'needs_human' || result.kind === 'vendor_choice') return result
   if (egress.runtime !== null) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
-  const { blockedHosts, warnings } = mergeEgressReports(egress.reports)
+  const { attempts, warnings } = mergeEgressReports(egress.reports)
+  const egressed = { blockedHosts: groupBlockedHosts(attempts, result.kind), baseImageRegistries: egress.registries }
   const reported =
     result.kind === 'ready'
-      ? { ...result, blockedHosts, warnings: [...result.warnings, ...warnings] }
-      : { ...result, blockedHosts }
+      ? { ...result, ...egressed, warnings: [...result.warnings, ...warnings] }
+      : { ...result, ...egressed }
   return scrubLabSecrets(reported, secrets)
 }
 
@@ -498,11 +504,14 @@ async function bootLab(ctx, input, secrets, egress) {
     )
   }
   const { targets } = reachable
+  const baseImages = planBaseImages(model, { root: input.labRoot, hostRoot: repoDir, secrets })
+  if (baseImages.kind === 'refused') return failed('validate', 'compose_file', [], baseImages.reason)
 
   const builds = Object.keys(model.services)
     .sort()
     .filter(name => model.services[name]?.build)
-  const total = builds.length + 5 + (emulate.probes.length > 0 ? 1 : 0)
+  const pulls = baseImages.refs.length > 0 ? 1 : 0
+  const total = builds.length + pulls + 5 + (emulate.probes.length > 0 ? 1 : 0)
   let step = 1
   const stage = label => input.onProgress({ label, step: ++step, total })
   const { externalServices } = prepared
@@ -512,15 +521,30 @@ async function bootLab(ctx, input, secrets, egress) {
   const gateDeadline = ctx.now() + LAB_BOOT_WAIT_MS
   const net = plan.subnets.build
   const fakedHosts = await fakedVendorHosts(vendors.vendors)
+  if (pulls > 0) stage(`pulling ${baseImages.refs.length} base image(s) from ${baseImages.registries.join(', ')}`)
+  const pulled = await stageBaseImages(engine, { home: input.home, project, plan: baseImages })
+  if (pulled.kind === 'failed')
+    return failed('build', 'compose_file', [{ name: 'base images', healthy: false, logTail: pulled.logTail }], pulled.reason)
+  egress.registries = baseImages.registries
   const gate = builds.length === 0 ? null : await startLabBuild(ctx, engine, {
-    project, externalServices, fakedHosts: fakedHosts.map(f => f.host), net, deadline: gateDeadline,
+    project, externalServices, buildHosts: prepared.buildHosts, fakedHosts: fakedHosts.map(f => f.host), net,
+    deadline: gateDeadline,
   })
-  if (gate?.kind === 'failed') return failed('build', 'kovo', [], gate.reason)
+  if (gate?.kind === 'failed') {
+    rmSync(pulled.dir, { recursive: true, force: true })
+    const logs = gate.logTail.length === 0 ? [] : [{ name: 'kovo-builder', healthy: false, logTail: gate.logTail }]
+    return failed('build', 'kovo', logs, gate.reason)
+  }
+  // The base images' layouts as named build contexts (`lab-base-images.mjs`), on stdin like the `up` override.
+  const contexts = pulled.override === null ? null : Buffer.from(pulled.override)
   let buildReport = /** @type {EgressReport | null} */ (null)
   try {
     for (const name of builds) {
       stage(`building ${name}`)
-      const built = await lab(['build', ...(gate?.buildArgs ?? []), name])
+      const flags = [...(gate?.buildArgs ?? []), name]
+      const built = await (contexts === null
+        ? lab(['build', ...flags])
+        : lab(['-f', '-', 'build', ...flags], { input: contexts }))
       if (built.code !== 0) {
         const services = [{ name, healthy: false, logTail: boundedLogTail(output(built)) }]
         const oom = await outOfMemory(`Building ${name}`, [output(built)], false)
@@ -536,6 +560,7 @@ async function bootLab(ctx, input, secrets, egress) {
     }
   } finally {
     if (gate !== null) egress.reports.push(buildReport ?? (await stopLabBuild(engine, gate)))
+    rmSync(pulled.dir, { recursive: true, force: true })
   }
 
   stage('starting the lab')
@@ -652,7 +677,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const warnings = withoutOverriddenVendorKeys(prepared.warnings, model)
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
-    vendors: vendors.vendors,
+    baseImageRegistries: [], vendors: vendors.vendors,
   }
 }
 

@@ -1,0 +1,382 @@
+// Base images outside the sealed build. Kovo's lab builder (`lab-build.mjs`) has no route out but its build gate, so
+// before the builds Kovo pulls every image the lab's Dockerfiles build on through the engine, on its normal network
+// (so any registry, mirror or engine login works), and hands each one to the sealed build as a named build context:
+//
+//   read     each built service's Dockerfile (or `dockerfile_inline`) from the host repo: `FROM`, `COPY --from=<image>`
+//            and `RUN --mount=...,from=<image>` references, after `ARG` / compose `build.args` substitution; stage
+//            names, `scratch`, the lab's own named contexts and images another lab service builds are not pulled.
+//            A reference must resolve from the Dockerfile text or a non-secret build arg: one using a build arg whose
+//            value comes from `.kovo/.env` is refused, since the boot output lists what was pulled. A Dockerfile the
+//            repo does not hold (a remote context, a missing file) pulls nothing: its build reports the problem
+//   pull     `docker pull <ref>` through the engine
+//   export   `docker save` into `<kovo home>/lab-images/<project>/`, unpacked into an OCI layout (the engine's images are
+//            not the builder's: the docker-container driver keeps its own store)
+//   build    `compose build` gets an override on stdin naming each layout as the build's `additional_contexts` entry for
+//            that reference (`oci-layout://`, the image name BuildKit looks a named context up by), so BuildKit reads
+//            the base image from the layout and never asks a registry; the layouts are removed after the builds
+//
+// The layout paths are relative to the Kovo home, the working directory of every lab compose command (`stack.mjs`
+// `runCompose`), so they name the same files where the compose client runs (the host, or the `kovo` WSL distro
+// through `/mnt`).
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { join, posix, win32 } from 'node:path'
+import { extractPlainTar } from './extract-tgz.mjs'
+import { boundedLogTail, output } from './lab-network.mjs'
+
+/**
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {import('./lab-repo-config.mjs').LabSecret} LabSecret
+ * @typedef {{ key: string, ref: string }} BaseImageUse `ref`: what Kovo pulls; `key`: the named build context BuildKit
+ *   looks up for it (the image's short name without `:latest`, or the lab's own context name)
+ * @typedef {{ kind: 'planned', uses: Record<string, BaseImageUse[]>, refs: string[], registries: string[] }
+ *   | { kind: 'refused', reason: string }} BaseImagePlan `uses` per built service; `refs`: every image to pull, once;
+ *   `registries`: the registries they come from
+ * @typedef {{ kind: 'staged', dir: string, override: string | null }
+ *   | { kind: 'failed', reason: string, logTail: string[] }} BaseImageStage `override`: the `compose build` override
+ *   (JSON, fed on stdin) naming each layout; null when nothing was pulled. `dir`: the layouts, removed after the builds
+ * @typedef {{ name: string, from: 'dockerfile' | 'build_args', value: string }} UsedArg a variable a reference used
+ * @typedef {{ ref: string, line: number, args: UsedArg[] }} DockerfileImage
+ * @typedef {{ kind: 'images', images: DockerfileImage[] }
+ *   | { kind: 'unresolved', line: number, reason: string }} DockerfileImages
+ */
+
+/** Where the layouts go, under the Kovo home (compose's working directory). */
+const LAB_IMAGES_DIR = 'lab-images'
+const DOCKER_HUB = 'docker.io'
+const SCRATCH = 'scratch'
+/** Named contexts the lab file gives that are images (`additional_contexts: { name: docker-image://<ref> }`). */
+const DOCKER_IMAGE_CONTEXT = 'docker-image://'
+/** Image reference grammar pieces (distribution `reference`): host[:port], path components, tag, digest. */
+const DOMAIN = /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*(?::[0-9]+)?$/
+const PATH_COMPONENT = /^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*$/
+const TAG = /^[\w][\w.-]{0,127}$/
+const DIGEST = /^[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*:[0-9a-fA-F]{32,}$/
+/** A parser directive line at the top of a Dockerfile (`# escape=`, `# syntax=`). */
+const DIRECTIVE = /^\s*#\s*([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(.*?)\s*$/
+/** A heredoc opener in a RUN / COPY / ADD line: `<<EOF`, `<<-EOF`, `<<"EOF"`. */
+const HEREDOC = /<<(-?)(["']?)([A-Za-z_][A-Za-z0-9_]*)\2/g
+const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*/
+
+/**
+ * A pullable image reference: its registry and the short name BuildKit looks named contexts up by
+ * (`reference.FamiliarString`, `:latest` trimmed); null for text that is not one.
+ * @param {string} ref @returns {{ registry: string, key: string } | null}
+ */
+function parseImageRef(ref) {
+  const at = ref.indexOf('@')
+  const digest = at === -1 ? null : ref.slice(at + 1)
+  const named = at === -1 ? ref : ref.slice(0, at)
+  const slash = named.lastIndexOf('/')
+  const colon = named.lastIndexOf(':')
+  const tag = colon > slash ? named.slice(colon + 1) : null
+  const name = colon > slash ? named.slice(0, colon) : named
+  const first = name.split('/')[0]
+  const domained = name.includes('/') && (first.includes('.') || first.includes(':') || first === 'localhost')
+  const path = domained ? name.slice(first.length + 1) : name
+  if (domained && !DOMAIN.test(first)) return null
+  if (!path.split('/').every(c => PATH_COMPONENT.test(c))) return null
+  if ((tag !== null && !TAG.test(tag)) || (digest !== null && !DIGEST.test(digest))) return null
+  const registry = !domained || first === 'index.docker.io' ? DOCKER_HUB : first
+  const short =
+    registry === DOCKER_HUB ? (/^library\/[^/]+$/.test(path) ? path.slice('library/'.length) : path) : `${first}/${path}`
+  const full = `${short}${tag === null ? '' : `:${tag}`}${digest === null ? '' : `@${digest}`}`
+  return { registry, key: digest === null && tag === 'latest' ? short : full }
+}
+
+/**
+ * The logical instructions of a Dockerfile: parser directives read, comments and blank lines dropped, continuation
+ * lines joined (`\` or the `# escape=` character), heredoc bodies skipped.
+ * @param {string} text @returns {{ keyword: string, rest: string, line: number }[]}
+ */
+function dockerfileInstructions(text) {
+  const lines = text.split(/\r?\n/)
+  let escape = '\\'
+  let i = 0
+  for (; i < lines.length; i++) {
+    const directive = DIRECTIVE.exec(lines[i])
+    if (directive === null) break
+    if (directive[1].toLowerCase() === 'escape' && (directive[2] === '`' || directive[2] === '\\')) escape = directive[2]
+  }
+  const out = []
+  /** @type {string | null} */
+  let buffer = null
+  let start = 0
+  for (; i < lines.length; i++) {
+    const raw = lines[i]
+    if (/^\s*#/.test(raw) || raw.trim() === '') continue
+    const trimmed = raw.replace(/\s+$/, '')
+    const continued = trimmed.endsWith(escape)
+    const piece = continued ? trimmed.slice(0, -1) : trimmed
+    if (buffer === null) start = i + 1
+    buffer = (buffer ?? '') + piece
+    if (continued && i < lines.length - 1) continue
+    const [, keyword = '', rest = ''] = /^\s*(\S+)\s*(.*)$/.exec(buffer) ?? []
+    buffer = null
+    out.push({ keyword: keyword.toUpperCase(), rest, line: start })
+    if (!['RUN', 'COPY', 'ADD'].includes(keyword.toUpperCase())) continue
+    for (const [, strip, , word] of rest.matchAll(HEREDOC)) {
+      for (i++; i < lines.length; i++) if ((strip === '-' ? lines[i].replace(/^\t+/, '') : lines[i]) === word) break
+    }
+  }
+  return out
+}
+
+/**
+ * Substitute `$NAME`, `${NAME}`, `${NAME:-word}` and `${NAME:+word}` (an escaped `$` stays literal).
+ * @param {string} word @param {(name: string) => UsedArg | undefined} lookup
+ * @returns {{ kind: 'ok', value: string, args: UsedArg[] } | { kind: 'unresolved', name: string }}
+ */
+function expand(word, lookup) {
+  let value = ''
+  /** @type {UsedArg[]} */
+  const args = []
+  for (let i = 0; i < word.length; i++) {
+    const c = word[i]
+    if (c === '\\' && word[i + 1] === '$') {
+      value += '$'
+      i++
+      continue
+    }
+    if (c !== '$') {
+      value += c
+      continue
+    }
+    const braced = word[i + 1] === '{'
+    const body = braced ? word.slice(i + 2, word.indexOf('}', i + 2)) : (VARIABLE.exec(word.slice(i + 1))?.[0] ?? '')
+    if (body === '' || (braced && word.indexOf('}', i + 2) === -1)) return { kind: 'unresolved', name: word.slice(i) }
+    const [, name = '', op = '', alt = ''] = /^([A-Za-z_][A-Za-z0-9_]*)(?:(:[-+])(.*))?$/.exec(body) ?? []
+    if (name === '') return { kind: 'unresolved', name: body }
+    const arg = lookup(name)
+    const set = arg !== undefined && arg.value !== ''
+    if (op === ':+' || (op === ':-' && !set)) {
+      const inner = set || op === ':-' ? expand(alt, lookup) : { kind: 'ok', value: '', args: [] }
+      if (inner.kind === 'unresolved') return inner
+      value += inner.value
+      args.push(...inner.args, ...(op === ':+' && arg !== undefined ? [arg] : []))
+    } else if (arg === undefined) return { kind: 'unresolved', name }
+    else {
+      value += arg.value
+      args.push(arg)
+    }
+    i += braced ? body.length + 2 : body.length
+  }
+  return { kind: 'ok', value, args }
+}
+
+/**
+ * Every image a Dockerfile builds on (`FROM`, `COPY --from`, `RUN --mount=...,from=`), each resolved from the
+ * Dockerfile's `ARG`s and the compose `build.args`; stage names and `scratch` are left out.
+ * @param {string} text @param {Record<string, unknown>} buildArgs compose `build.args` (null: no value)
+ * @returns {DockerfileImages}
+ */
+function dockerfileBaseImages(text, buildArgs) {
+  /** @param {string} name @param {string | undefined} fallback @returns {UsedArg | undefined} */
+  const declare = (name, fallback) => {
+    const given = buildArgs[name]
+    if (typeof given === 'string') return { name, from: 'build_args', value: given }
+    return fallback === undefined ? undefined : { name, from: 'dockerfile', value: fallback }
+  }
+  /** @type {Map<string, UsedArg | undefined>} */
+  const globals = new Map()
+  /** @type {Map<string, UsedArg | undefined> | null} the current stage's ARGs (null before the first FROM) */
+  let stage = null
+  const stages = []
+  /** @type {DockerfileImage[]} */
+  const images = []
+  /** @param {string} raw @param {number} line @param {Map<string, UsedArg | undefined>} scope */
+  const reference = (raw, line, scope) => {
+    const expanded = expand(raw, name => scope.get(name))
+    if (expanded.kind === 'unresolved') {
+      const reason = `the image reference ${raw} uses ${expanded.name}, which has no value from an ARG or build arg`
+      return { kind: 'unresolved', line, reason }
+    }
+    const ref = expanded.value
+    const index = /^\d+$/.test(ref) ? Number(ref) : -1
+    if (ref.toLowerCase() === SCRATCH || stages.includes(ref.toLowerCase()) || index >= 0) return null
+    images.push({ ref, line, args: expanded.args })
+    return null
+  }
+  for (const { keyword, rest, line } of dockerfileInstructions(text)) {
+    const words = rest.split(/\s+/).filter(Boolean)
+    const flags = words.filter(w => w.startsWith('--'))
+    if (keyword === 'ARG') {
+      const scope = stage ?? globals
+      for (const word of words) {
+        const eq = word.indexOf('=')
+        const name = eq === -1 ? word : word.slice(0, eq)
+        // `ARG NAME` in a stage takes the global default; a default may use earlier ARGs.
+        const raw = eq === -1 ? undefined : unquote(word.slice(eq + 1))
+        const expanded = raw === undefined ? null : expand(raw, n => scope.get(n))
+        const fallback = expanded === null ? (stage === null ? undefined : globals.get(name)?.value) : expanded.kind === 'ok' ? expanded.value : undefined
+        scope.set(name, declare(name, fallback))
+      }
+    } else if (keyword === 'FROM') {
+      const [image, as, name] = words.filter(w => !w.startsWith('--'))
+      if (image === undefined) return { kind: 'unresolved', line, reason: 'a FROM line names no image' }
+      const failed = reference(image, line, globals)
+      if (failed !== null) return failed
+      stages.push(as?.toLowerCase() === 'as' && name !== undefined ? name.toLowerCase() : `\u0000${stages.length}`)
+      stage = new Map()
+    } else if (keyword === 'COPY' && stage !== null) {
+      const from = flags.find(f => f.startsWith('--from='))
+      const failed = from === undefined ? null : reference(unquote(from.slice('--from='.length)), line, stage)
+      if (failed !== null) return failed
+    } else if (keyword === 'RUN' && stage !== null) {
+      for (const mount of flags.filter(f => f.startsWith('--mount='))) {
+        const from = unquote(mount.slice('--mount='.length))
+          .split(',')
+          .find(o => o.startsWith('from='))
+        const failed = from === undefined ? null : reference(from.slice('from='.length), line, stage)
+        if (failed !== null) return failed
+      }
+    }
+  }
+  return { kind: 'images', images }
+}
+
+/** @param {string} s */
+const unquote = s => (/^(["']).*\1$/.test(s) ? s.slice(1, -1) : s)
+
+/**
+ * The base images of every built lab service, read from the host repo. Refused (never guessed) when a reference cannot
+ * be resolved or uses a build arg whose value comes from `.kovo/.env`.
+ * @param {any} model normalized compose model
+ * @param {{ root: string, hostRoot: string, secrets: LabSecret[] }} where `root`: the repo as the engine sees it;
+ *   `hostRoot`: the same repo on the host; `secrets`: the `.kovo/.env` entries
+ * @returns {BaseImagePlan}
+ */
+export function planBaseImages(model, { root, hostRoot, secrets }) {
+  const api = /^[A-Za-z]:[\\/]/.test(root) ? win32 : posix
+  /** @param {string} path engine-view path @returns {string | null} host path, null outside the repo */
+  const onHost = path => {
+    const rel = api.relative(api.resolve(root), api.resolve(path))
+    if (rel.startsWith('..') || api.isAbsolute(rel)) return null
+    return join(hostRoot, ...rel.split(api.sep).filter(Boolean))
+  }
+  const services = model?.services ?? {}
+  const built = Object.keys(services)
+    .sort()
+    .filter(name => services[name]?.build)
+  const labImages = new Set(built.map(name => services[name].image).filter(i => typeof i === 'string'))
+  /** @type {Record<string, BaseImageUse[]>} */
+  const uses = {}
+  const registries = new Set()
+  for (const name of built) {
+    const build = services[name].build
+    const contexts = /** @type {Record<string, unknown>} */ (build.additional_contexts ?? {})
+    const dockerfile = typeof build.dockerfile === 'string' && build.dockerfile !== '' ? build.dockerfile : 'Dockerfile'
+    const context = typeof build.context === 'string' ? build.context : ''
+    const file = typeof build.dockerfile_inline === 'string' ? null : api.isAbsolute(context) ? onHost(api.resolve(context, dockerfile)) : null
+    const shown = typeof build.dockerfile_inline === 'string' ? `the inline Dockerfile of ${name}` : `${name}'s ${dockerfile}`
+    const text = typeof build.dockerfile_inline === 'string' ? build.dockerfile_inline : file !== null && isFile(file) ? readFileSync(file, 'utf8') : null
+    // No Dockerfile in the repo (a remote context, or a missing file): nothing to pull, and the build reports it.
+    if (text === null) {
+      uses[name] = []
+      continue
+    }
+    const found = dockerfileBaseImages(text, /** @type {Record<string, unknown>} */ (build.args ?? {}))
+    if (found.kind === 'unresolved')
+      return refuse(`${shown} line ${found.line}: ${found.reason}. Give it a value in the Dockerfile or in the lab file's \`build.args\``)
+    /** @type {BaseImageUse[]} */
+    const own = []
+    for (const image of found.images) {
+      const leaked = image.args.find(a => a.from === 'build_args' && secrets.some(s => s.value !== '' && s.value === a.value))
+      if (leaked !== undefined)
+        return refuse(
+          `${shown} line ${image.line}: the image reference uses the build arg ${leaked.name}, whose value comes from ` +
+            '.kovo/.env. Kovo pulls base images before the sealed build and lists their registries in the boot output, ' +
+            'so a reference may only use the Dockerfile text or a build arg that is not secret: set the value in the ' +
+            "lab file's `build.args` or the Dockerfile",
+        )
+      // A named context the lab file gives replaces the reference: Kovo pulls it only when it names an image.
+      const named = contexts[image.ref]
+      const namedImage = typeof named === 'string' && named.startsWith(DOCKER_IMAGE_CONTEXT)
+      const ref = namedImage ? named.slice(DOCKER_IMAGE_CONTEXT.length) : image.ref
+      if ((named !== undefined && !namedImage) || labImages.has(ref)) continue
+      const parsed = parseImageRef(ref)
+      if (parsed === null) return refuse(`${shown} line ${image.line}: ${ref} is not a valid image reference`)
+      registries.add(parsed.registry)
+      own.push({ key: named === undefined ? parsed.key : image.ref, ref })
+    }
+    uses[name] = own
+  }
+  const refs = [...new Set(Object.values(uses).flatMap(u => u.map(x => x.ref)))].sort()
+  return { kind: 'planned', uses, refs, registries: [...registries].sort() }
+}
+
+/** @param {string} why */
+const refuse = why => ({ kind: /** @type {const} */ ('refused'), reason: `${why}. Then retry \`kovo lab boot --json\`.` })
+/** @param {string} path */
+const isFile = path => existsSync(path) && statSync(path).isFile()
+
+/**
+ * Pull every planned image through the engine (its normal network) and export each as an OCI layout for the sealed
+ * build. On failure the partial layouts are removed.
+ * @param {LabEngine} engine @param {{ home: string, project: string, plan: Extract<BaseImagePlan, { kind: 'planned' }> }}
+ *   where `home`: the Kovo home (the lab compose working directory)
+ * @returns {Promise<BaseImageStage>}
+ */
+export async function stageBaseImages(engine, { home, project, plan }) {
+  const dir = join(home, LAB_IMAGES_DIR, project)
+  rmSync(dir, { recursive: true, force: true })
+  if (plan.refs.length === 0) return { kind: 'staged', dir, override: null }
+  mkdirSync(dir, { recursive: true })
+  /** @type {Map<string, string>} */
+  const layouts = new Map()
+  for (const [i, ref] of plan.refs.entries()) {
+    const fail = (/** @type {string} */ reason, /** @type {string[]} */ logTail) => {
+      rmSync(dir, { recursive: true, force: true })
+      return { kind: /** @type {const} */ ('failed'), reason, logTail }
+    }
+    const pulled = await engine.docker(['pull', ref])
+    if (pulled.code !== 0) {
+      const tail = boundedLogTail(output(pulled))
+      return fail(
+        `Kovo could not pull the base image ${ref} through the sandbox engine: ${tail.at(-1) ?? `exit ${pulled.code}`}. ` +
+          'Check the image name and tag in the Dockerfile (a private image needs the engine signed in to its ' +
+          'registry), then retry `kovo lab boot --json`.',
+        tail,
+      )
+    }
+    const archive = join(dir, `${i}.tar`)
+    const saved = await engine.docker(['save', '-o', archive, ref])
+    if (saved.code !== 0) {
+      const tail = boundedLogTail(output(saved))
+      return fail(`Kovo could not export the base image ${ref} for its sealed build: ${tail.at(-1) ?? `exit ${saved.code}`}`, tail)
+    }
+    const layout = join(dir, String(i))
+    mkdirSync(layout)
+    const digest = await unpackLayout(archive, layout)
+    rmSync(archive, { force: true })
+    if (digest.kind === 'failed') return fail(`Kovo could not read the exported base image ${ref}: ${digest.reason}`, [])
+    layouts.set(ref, `oci-layout://${LAB_IMAGES_DIR}/${project}/${i}@${digest.digest}`)
+  }
+  const services = Object.fromEntries(
+    Object.entries(plan.uses)
+      .filter(([, own]) => own.length > 0)
+      .map(([name, own]) => [
+        name,
+        { build: { additional_contexts: Object.fromEntries(own.map(u => [u.key, /** @type {string} */ (layouts.get(u.ref))])) } },
+      ]),
+  )
+  return { kind: 'staged', dir, override: JSON.stringify({ services }) }
+}
+
+/**
+ * Unpack `docker save` output into an OCI layout and name its one image manifest.
+ * @param {string} archive @param {string} layout
+ * @returns {Promise<{ kind: 'unpacked', digest: string } | { kind: 'failed', reason: string }>}
+ */
+async function unpackLayout(archive, layout) {
+  try {
+    await extractPlainTar(archive, layout)
+    const index = JSON.parse(readFileSync(join(layout, 'index.json'), 'utf8'))
+    const manifests = Array.isArray(index?.manifests) ? index.manifests : []
+    const digest = manifests.length === 1 ? manifests[0]?.digest : undefined
+    if (typeof digest !== 'string' || !DIGEST.test(digest))
+      return { kind: 'failed', reason: `its OCI index lists ${manifests.length} images, not one` }
+    return { kind: 'unpacked', digest }
+  } catch (error) {
+    return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) }
+  }
+}
