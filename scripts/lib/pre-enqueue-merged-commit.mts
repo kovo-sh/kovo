@@ -171,7 +171,7 @@ export function trainNormalizedCommit(
     repo: ref.repoRoot,
     base: ref.main,
     tip: ref.merged,
-    branches: [{ name: ref.branch }],
+    branches: [{ name: ref.branch, sha: ref.tip }],
     env: { ...env, ...identityEnv(ref.repoRoot, env) },
     tipOwner: ref.merged === ref.tip ? 'branch' : 'train',
   })

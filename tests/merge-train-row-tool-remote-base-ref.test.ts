@@ -11,6 +11,10 @@
  * lowers each key independently, so the subset is re-derived through the baseline codec: it passes the strict
  * integrity decode with every per-file and subdir count at or below base. A carried copy its codec rejects is a defect
  * (the reset discards it and regenerates from the base copy).
+ *
+ * The reset's seed (`seedShrinkOnlyCopy`, in-process): per key the tightest committed value across base and every
+ * member's committed changes (read against the member's own fork point), members' new keys carried, prunes winning;
+ * a bl seed is re-derived through the codec. The real-process reset over it: tests/merge-train-shrink-only-reset.test.ts.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -26,7 +30,11 @@ import {
 } from '../scripts/lib/bl-audit-debt.mts'
 import { formatBlHeuristicBaseline } from '../scripts/lib/bl-baseline-format.mts'
 import { formatGeneratedResetFailedLine } from '../scripts/lib/merge-train-generated-reset.mts'
-import { fenceRatchetRegen, ratchetCopyDefect } from '../scripts/lib/ratchet-regen-fence.mts'
+import {
+  fenceRatchetRegen,
+  ratchetCopyDefect,
+  seedShrinkOnlyCopy,
+} from '../scripts/lib/ratchet-regen-fence.mts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -281,4 +289,91 @@ test('a carried copy that fails integrity is a defect; a consistent copy and a n
     ratchetCopyDefect(formatBlHeuristicBaseline(buildBlHeuristicBaseline('src', []))),
     null,
   )
+})
+
+test('seed: per key the tightest committed value; raises and new keys as committed; prunes win; stale forks ignored', () => {
+  const base = JSON.stringify({
+    counts: { a: 5, b: 5, c: 5, d: 5 },
+    list: ['p', 'q'],
+    name: 'base',
+  })
+  const members = [
+    // m1 forked at base: lowers a, raises b (a move), removes c, adds e, adds list member r, renames.
+    {
+      label: 'm1',
+      fork: base,
+      head: JSON.stringify({
+        counts: { a: 2, b: 7, d: 5, e: 1 },
+        list: ['p', 'q', 'r'],
+        name: 'x',
+      }),
+    },
+    // m2 forked at an older main (d was 9, f existed, q absent): lowers d below base only.
+    {
+      label: 'm2',
+      fork: JSON.stringify({ counts: { a: 5, b: 5, c: 5, d: 9, f: 1 }, list: ['p'] }),
+      head: JSON.stringify({ counts: { a: 5, b: 5, c: 5, d: 4, f: 1 }, list: ['p'] }),
+    },
+    // m3 raises d to 6 (m2's committed 4 is tighter) and adds e at 3 (m1's committed 1 is tighter).
+    {
+      label: 'm3',
+      fork: base,
+      head: JSON.stringify({
+        counts: { a: 5, b: 5, c: 5, d: 6, e: 3 },
+        list: ['p', 'q'],
+        name: 'base',
+      }),
+    },
+  ]
+  const seeded = JSON.parse(seedShrinkOnlyCopy(base, members, () => true))
+  assert.deepEqual(seeded, {
+    counts: { a: 2, b: 7, d: 4, e: 1 },
+    list: ['p', 'q', 'r'],
+    name: 'base',
+  })
+  // Admission refuses a new array member; nothing touched returns the base text verbatim.
+  const refused = JSON.parse(seedShrinkOnlyCopy(base, members.slice(0, 1), () => false))
+  assert.deepEqual(refused.list, ['p', 'q'])
+  assert.equal(
+    seedShrinkOnlyCopy(base, [{ label: 'm', fork: base, head: base }], () => true),
+    base,
+  )
+})
+
+/** A bl baseline over per-file `regexHits` (zero `wordlistSets`), in the codec layout. */
+const blOf = (regexHits: Record<string, number>, zeroSubdirs: readonly string[] = []): string => {
+  const b = baseline(
+    Object.fromEntries(
+      Object.entries(regexHits).map(([f, n]) => [f, { regexHits: n, wordlistSets: 0 }]),
+    ),
+  )
+  const zero = Object.fromEntries(zeroSubdirs.map(s => [s, { regexHits: 0, wordlistSets: 0 }]))
+  return formatBlHeuristicBaseline({ ...b, subdirs: { ...b.subdirs, ...zero } })
+}
+
+test('seed: a bl baseline re-derives subdirs and total from the seeded per-file counts', () => {
+  const base = blOf({ 'app/w.ts': 3, 'core/x.ts': 5 })
+  // Member 1's committed regen: a regex moved into a new core/y.ts, a new zero subdir, every subdir tighter.
+  const head = blOf({ 'app/w.ts': 2, 'core/x.ts': 2, 'core/y.ts': 1 }, ['session'])
+  const seeded = seedShrinkOnlyCopy(base, [{ label: 'm1', fork: base, head }], () => true)
+  assert.equal(seeded, head)
+  // A second member lowering app/w.ts further: subdirs and total follow the seeded files, not either copy.
+  const m2 = blOf({ 'app/w.ts': 1, 'core/x.ts': 5 })
+  const both = seedShrinkOnlyCopy(
+    base,
+    [
+      { label: 'm1', fork: base, head },
+      { label: 'm2', fork: base, head: m2 },
+    ],
+    () => true,
+  )
+  assert.equal(ratchetCopyDefect(both), null)
+  const kept = parseBlHeuristicBaseline(both, 'seed')
+  assert.deepEqual(kept.files.regexHits, { 'app/w.ts': 1, 'core/x.ts': 2, 'core/y.ts': 1 })
+  assert.deepEqual(kept.subdirs, {
+    app: { regexHits: 1, wordlistSets: 0 },
+    core: { regexHits: 3, wordlistSets: 0 },
+    session: { regexHits: 0, wordlistSets: 0 },
+  })
+  assert.deepEqual(kept.total, { regexHits: 4, wordlistSets: 0 })
 })

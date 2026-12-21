@@ -32,8 +32,9 @@ export type RowTool = ToolSpec & { readonly host: ToolHost }
  * The merge train's final normalization of a composed batch tip (merge-train-generated-reset.mts): a row the batch
  * edited is reset to the base copy, then
  *   - `derived`: rebuilt from the merged tree (a regen row's generator);
- *   - `shrink-only-ratchet`: the batch's own ticketed adds carried onto the base copy, then the regen row's generator
- *     prunes it (it refuses growth: the reset copy stays and the merged-tree gate attributes the regression);
+ *   - `shrink-only-ratchet`: seeded per key with the tightest committed value across base and the members' committed
+ *     changes (never looser than a member's copy), then the regen row's generator prunes it (it refuses growth: the
+ *     seeded copy stays and the merged-tree gate attributes the regression);
  *   - `none`: never reset (hand-reviewed or conflict-only rows).
  */
 export type BaseReset = 'derived' | 'shrink-only-ratchet' | 'none'

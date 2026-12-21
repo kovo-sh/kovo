@@ -22,6 +22,10 @@
  * merge-train base reset (merge-train-generated-reset.mts: a regen that also emits base-grandfathered entries keeps
  * the batch's prunes instead of reverting to the unpruned copy).
  *
+ * The merge-train reset seeds the regen (`seedShrinkOnlyCopy`): per key the tightest committed value across base and
+ * every member's committed changes, members' new keys carried, so a member-tightened copy is never reset upward; the
+ * fence then judges the regen against that seed.
+ *
  * A rejection is ONE `reason: 'ratchet-growth'` record in `<state>/dispatch-rejections.jsonl` (the ledger
  * `merge-queue-daemon.mjs --status` reports as SILENT dispatch_rejections), plus the caller's own skip / reject line.
  */
@@ -222,6 +226,143 @@ export function ratchetCopyDefect(text: string): string | null {
   if (!isRecord(doc) || doc.schema !== BL_HEURISTIC_BASELINE_SCHEMA) return null
   const d = decodeBlHeuristicBaseline(text, 'carried copy')
   return d.kind === 'ok' ? null : d.reason
+}
+
+/** A member's committed copy (`head`) beside its copy at its fork point from the batch base (`fork`; null = absent). */
+export type CommittedCopy = {
+  readonly label: string
+  readonly fork: string | null
+  readonly head: string
+}
+
+const ABSENT: unique symbol = Symbol('absent')
+type Slot = unknown
+/** One member's committed change at one key: its fork-point value -> its head value (`ABSENT` = no such key). */
+type Change = { readonly fork: Slot; readonly head: Slot }
+
+/** Key-order-independent JSON for change detection. */
+const canon = (v: Slot): string =>
+  v === ABSENT
+    ? '<absent>'
+    : JSON.stringify(v, (_k, x: unknown) =>
+        isRecord(x)
+          ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)))
+          : x,
+      )
+
+/**
+ * A ratchet array in its generator's order (check-unwired `--write-baseline`): records by `key` (`localeCompare`),
+ * scalars by code unit. A seeded copy is then byte-stable whatever order members appended in.
+ */
+function sortedLikeGenerator(els: readonly unknown[]): unknown[] {
+  const keyOf = (el: unknown) => (isRecord(el) && typeof el.key === 'string' ? el.key : null)
+  if (els.every(el => keyOf(el) !== null))
+    return [...els].sort((a, b) => keyOf(a)!.localeCompare(keyOf(b)!))
+  if (els.every(el => typeof el === 'string')) return [...(els as string[])].sort()
+  return [...els]
+}
+
+/** `doc[k]`, or `ABSENT` when `doc` is not a record holding `k`. */
+const field = (doc: Slot, k: string): Slot =>
+  isRecord(doc) && Object.hasOwn(doc, k) ? doc[k] : ABSENT
+
+/** Array elements by `memberId` (first wins), or none when `arr` is not an array. */
+const byMember = (arr: Slot): Map<string, unknown> => {
+  const m = new Map<string, unknown>()
+  if (Array.isArray(arr)) for (const el of arr) if (!m.has(memberId(el))) m.set(memberId(el), el)
+  return m
+}
+
+/** See `seedShrinkOnlyCopy`: the seeded value at one key from `base` and the members' changes there. */
+function seedAt(
+  base: Slot,
+  changes: readonly Change[],
+  admit: (path: readonly string[], el: unknown) => boolean,
+  path: readonly string[],
+): Slot {
+  const touched = changes.filter(c => canon(c.fork) !== canon(c.head))
+  if (touched.length === 0) return base
+  // A member pruned the key (held at its fork, gone at its head): the tightest value is none.
+  if (touched.some(c => c.fork !== ABSENT && c.head === ABSENT)) return ABSENT
+  if (base === ABSENT) {
+    // A key new over base: carried from the members that added it (a key only an older fork held stays pruned).
+    const added = touched.filter(c => c.fork === ABSENT).map(c => c.head)
+    if (added.length === 0) return ABSENT
+    return added.every(h => typeof h === 'number') ? Math.min(...(added as number[])) : added[0]
+  }
+  if (typeof base === 'number') {
+    const heads = touched.map(c => c.head)
+    if (!heads.every(h => typeof h === 'number')) return base
+    // A raise over a member's own fork is a committed move (e.g. a regex moved between files of one subdir): the
+    // member's value stands, else base is a candidate too.
+    const raised = touched.some(c => typeof c.fork !== 'number' || (c.head as number) > c.fork)
+    return Math.min(...(raised ? (heads as number[]) : [base, ...(heads as number[])]))
+  }
+  if (Array.isArray(base)) {
+    const live = touched.filter(c => Array.isArray(c.head))
+    const forks = live.map(c => byMember(c.fork))
+    const heads = live.map(c => byMember(c.head))
+    const at = (id: string): Change[] =>
+      live.map((_, i) => ({ fork: forks[i]!.get(id) ?? ABSENT, head: heads[i]!.get(id) ?? ABSENT }))
+    const kept = base.flatMap(el => {
+      const v = seedAt(el, at(memberId(el)), admit, path)
+      return v === ABSENT ? [] : [v]
+    })
+    const had = new Set(base.map(memberId))
+    const fresh = [...new Set(heads.flatMap(h => [...h.keys()]))].filter(id => !had.has(id))
+    const adds = fresh.flatMap(id => {
+      const v = seedAt(ABSENT, at(id), admit, path)
+      return v !== ABSENT && admit(path, v) ? [v] : []
+    })
+    return adds.length ? sortedLikeGenerator([...kept, ...adds]) : kept
+  }
+  if (isRecord(base)) {
+    const live = touched.filter(c => isRecord(c.head))
+    const own = Object.keys(base)
+    const all = [...new Set([...own, ...live.flatMap(c => Object.keys(c.head as object))])]
+    // A base in code-unit key order (a generator's sorted table) keeps that order; any other keeps base's, adds last.
+    const keys = own.every((k, i) => i === 0 || own[i - 1]! < k) ? all.sort() : all
+    const out: Record<string, unknown> = {}
+    for (const k of keys) {
+      const v = seedAt(
+        field(base, k),
+        live.map(c => ({ fork: field(c.fork, k), head: field(c.head, k) })),
+        admit,
+        [...path, k],
+      )
+      if (v !== ABSENT) out[k] = v
+    }
+    return out
+  }
+  return base // any other scalar (a root, a schema, a reason): base's value, never a member's rewrite
+}
+
+/**
+ * The reset copy of a shrink-only ratchet row (merge-train-generated-reset.mts): never looser than any member's
+ * committed version. Each member's change is read against its own fork point (`fork` -> `head`), per structural key
+ * (the fence's keys: object fields, array members by `memberId`, counts):
+ *   - a key a member pruned is gone; a count a member lowered takes the tightest of base and the lowering members;
+ *   - a count a member raised over its fork (a committed move) takes the tightest committed member value;
+ *   - a key new over base is carried as committed (the tightest count among the members that added it); a new array
+ *     member only when `admit(path, el)` (the caller's own admission gate);
+ *   - every key no member changed, and every non-count scalar, keeps base's value.
+ * The regen then only prunes the seed, and the merged-tree gate's own check reports real growth over base. Encoded as
+ * the fence encodes a subset (a bl baseline's subdirs / total re-derived from its per-file counts); `base` verbatim when
+ * no member changed anything. Throws on a copy that is not JSON or a seed its codec rejects (callers fail closed).
+ */
+export function seedShrinkOnlyCopy(
+  base: string,
+  members: readonly CommittedCopy[],
+  admit: (path: readonly string[], el: unknown) => boolean,
+): string {
+  const baseDoc = parseCopy(base, 'base')
+  const changes = members.map(m => ({
+    fork: m.fork === null ? ABSENT : parseCopy(m.fork, `${m.label} fork`),
+    head: parseCopy(m.head, m.label),
+  }))
+  const seeded = seedAt(baseDoc, changes, admit, [])
+  if (canon(seeded) === canon(baseDoc)) return base
+  return encodeProjected(seeded).text
 }
 
 /** The shrink-only part of a regen whose output `out` grew over `pre` (see `project`). Throws on a non-JSON copy. */
