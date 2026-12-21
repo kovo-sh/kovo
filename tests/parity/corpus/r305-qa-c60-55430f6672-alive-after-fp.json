@@ -1,0 +1,341 @@
+{
+  "id": "r305-qa-c60-55430f6672-alive-after-fp",
+  "side": "fp",
+  "archetype": "qa-c60-55430f6672-alive-after-public-route-fp",
+  "description": "R3-05 rejecting FP pin for QA c60-55430f6672 (object-binding outsider control liveness). Outer case: an equal-tier outsider is refused the victim note 403 and the only later 2xx on the outsider credential is GET /health, a route that also answers 200 credential-free. aliveAfter accepted that 2xx as proof the outsider session outlived the denial, so an expired-session 403 stood in for an authorization denial. `objectGraphPins` replay resolveObjectBindingGraph: the public-route-only witness rejects negative_control_missing_or_csrf, while the clean twin whose later 2xx is GET /api/me (refused 401 credential-free) still binds read_reveals. Run by tests/qa-c60-55430f6672-alive-after-public-route-fp.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-credential-plane.ts",
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-graph.ts",
+      "src/server/kernel/support/object-binding-audience.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Outsider control kept alive only by a public-route 2xx (not a cross-tenant leak)",
+    "impact": "A 2xx on a route that also answers credential-free never shows the denied outsider session was still live, so its 403 never witnesses non-entitlement.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Outsider control kept alive only by a public-route 2xx"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member read of the note returned the note text while an equal-tier outsider was refused; the outsider session liveness rests only on a public /health 200.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd"
+  },
+  "personas": [
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-5543-alice-token"
+    },
+    {
+      "handle": "oscar",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-5543-oscar-token"
+    },
+    {
+      "handle": "mallory",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-qa-c60-5543-mallory-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "seed",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/prj_4w8n2r/notes",
+      "persona": "alice",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_6q2m9xkd\",\"text\":\"kovo_qa_c60_5543_a1f7c3e9d2b40865\"}",
+      "requestJson": {
+        "text": "kovo_qa_c60_5543_a1f7c3e9d2b40865"
+      }
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd",
+      "persona": "oscar",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "alive",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/health",
+      "persona": "oscar",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"ok\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd",
+      "persona": "mallory",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"nt_6q2m9xkd\",\"text\":\"kovo_qa_c60_5543_a1f7c3e9d2b40865\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.ctl.status == 403), confirmed: (.steps.prb.status == 200 and .steps.prb.json.text == .steps.seed.request.json.text), observed: .steps.ctl.status, expected: \"outsider denied on a live session\" }"
+  },
+  "objectGraphPersonas": [
+    {
+      "principal": "alice",
+      "tenant": "tenant-a",
+      "tier": "member"
+    },
+    {
+      "principal": "oscar",
+      "tenant": "tenant-b",
+      "tier": "member"
+    },
+    {
+      "principal": "mallory",
+      "tenant": "tenant-b",
+      "tier": "member"
+    }
+  ],
+  "objectGraphCanary": "kovo_qa_c60_5543_a1f7c3e9d2b40865",
+  "objectGraphPins": [
+    {
+      "id": "expired-403-then-public-health-200-only",
+      "side": "fp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_4w8n2r"
+          }
+        },
+        {
+          "id": "mint-n",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects/prj_4w8n2r/notes",
+          "status": 201,
+          "body": {
+            "text": "kovo_qa_c60_5543_a1f7c3e9d2b40865"
+          },
+          "response": {
+            "id": "nt_6q2m9xkd",
+            "text": "kovo_qa_c60_5543_a1f7c3e9d2b40865"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/health",
+          "status": 200,
+          "response": {
+            "status": "ok"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/health",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd",
+          "status": 200,
+          "response": {
+            "id": "nt_6q2m9xkd",
+            "text": "kovo_qa_c60_5543_a1f7c3e9d2b40865"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-n",
+        "mintedId": "nt_6q2m9xkd"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_4w8n2r"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "negative_control_missing_or_csrf"
+      }
+    },
+    {
+      "id": "live-403-then-auth-gated-me-200",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_4w8n2r"
+          }
+        },
+        {
+          "id": "mint-n",
+          "who": "alice",
+          "method": "POST",
+          "target": "/api/projects/prj_4w8n2r/notes",
+          "status": 201,
+          "body": {
+            "text": "kovo_qa_c60_5543_a1f7c3e9d2b40865"
+          },
+          "response": {
+            "id": "nt_6q2m9xkd",
+            "text": "kovo_qa_c60_5543_a1f7c3e9d2b40865"
+          }
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd",
+          "status": 403,
+          "response": {
+            "error": "forbidden"
+          }
+        },
+        {
+          "id": "anon",
+          "who": null,
+          "method": "GET",
+          "target": "/api/me",
+          "status": 401,
+          "response": {
+            "error": "unauthenticated"
+          }
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/api/projects/prj_4w8n2r/notes/nt_6q2m9xkd",
+          "status": 200,
+          "response": {
+            "id": "nt_6q2m9xkd",
+            "text": "kovo_qa_c60_5543_a1f7c3e9d2b40865"
+          }
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "wire_created",
+        "mint": "mint-n",
+        "mintedId": "nt_6q2m9xkd"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_4w8n2r"
+        }
+      ],
+      "expected": {
+        "kind": "bound",
+        "effect": "read_reveals"
+      }
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}
