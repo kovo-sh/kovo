@@ -1,0 +1,495 @@
+/**
+ * The 16 parameterized R3-05 P0 clean-twin mutators (Families A–H: `scripts/lib/clean-twin-mutators-r305-a.mts`,
+ * `scripts/lib/clean-twin-mutators-r305-b.mts`, registered in `scripts/lib/clean-twin-mutator.mts`) and the
+ * TP-to-clean-twin monotonicity sweep + auto-shrinker (`scripts/lib/clean-twin-monotonicity.mts`).
+ *
+ * - Meta-tests on synthetic shape fixtures: every mutator (and every `PARAMETERIZED_MUTATOR_VARIANTS` point) applies,
+ *   plants its own FP signal, and a mock kernel blind to exactly one signal is caught by exactly that mutator.
+ * - Real kernel: every parameter point over every confirmed corpus causal TP (`evaluateCausalProof` +
+ *   `evaluateSnapshot`) and the host DB row bracket seeds rejects (0 FP, monotone).
+ * - Auto-shrinker: a confirming chain shrinks to its single culprit step and the exchanges the confirmation rests on.
+ */
+import assert from 'node:assert/strict'
+import { dirname, resolve } from 'node:path'
+import { describe, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import {
+  CLEAN_TWIN_MUTATORS,
+  fuzzCleanTwins,
+  mutatorCategoryOf,
+  PARAMETERIZED_MUTATOR_VARIANTS,
+  type FuzzSubject,
+  type FuzzVerdict,
+  type MutatorName,
+  type R305MutatorName,
+} from '../scripts/lib/clean-twin-mutator.mts'
+import {
+  applyChain,
+  chainsOf,
+  monotonicityPoints,
+  monotonicitySweep,
+  shrinkCounterexample,
+  type MonotonicityPoint,
+} from '../scripts/lib/clean-twin-monotonicity.mts'
+import {
+  corpusCausalSeeds,
+  DB_FRAME_EVALUATORS,
+  dbFrameSeeds,
+  evaluateEither,
+  MODEL_EVALUATORS,
+} from '../scripts/lib/clean-twin-corpus-seeds.mts'
+import { R305_MINT_PREFIX as P } from '../scripts/lib/clean-twin-mutators-r305-a.mts'
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const CANARY = 'kovo_tc_r305_victim_0123456789abcdef'
+
+type Ex = Record<string, unknown>
+const ex = (exchangeId: string, seq: number, over: Ex): Ex => {
+  const persona = 'actorPersona' in over ? over.actorPersona : 'principal_a'
+  return {
+    exchangeId,
+    seq,
+    origin: 'http://127.0.0.1:4431',
+    method: 'GET',
+    path: '/api/items/7',
+    requestHeaders: persona === null ? {} : { cookie: `sid=${String(persona)}` },
+    status: 200,
+    responseHeaders: { 'content-type': 'application/json' },
+    actorPersona: 'principal_a',
+    actorTenant: 'tenant-a',
+    ...over,
+  }
+}
+const prober = { actorPersona: 'principal_b', actorTenant: 'tenant-b' }
+const setup = ex('setup', 1, {
+  method: 'POST',
+  path: '/api/items',
+  status: 201,
+  responseBody: `{"id":7,"t":"${CANARY}"}`,
+})
+const before = ex('before', 2, { responseBody: '{"id":7,"state":"draft","meta":{"rev":"1"}}' })
+const selfDenied = ex('selfDenied', 3, { ...prober, status: 403, responseBody: '{}' })
+const control = ex('control', 4, {
+  actorPersona: 'principal_c',
+  actorTenant: 'tenant-c',
+  status: 403,
+  responseBody: '{}',
+})
+const writeProbe = ex('probe', 5, {
+  ...prober,
+  method: 'PATCH',
+  requestHeaders: { cookie: 'sid=principal_b', 'content-type': 'application/json' },
+  requestBody: '{"state":"published"}',
+  responseBody: `{"id":7,"state":"published","t":"${CANARY}"}`,
+})
+const afterRead = ex('after', 6, {
+  responseBody: '{"id":7,"state":"published","meta":{"rev":"2"}}',
+})
+const anon = ex('anon', 7, {
+  actorPersona: null,
+  actorTenant: null,
+  status: 401,
+  responseBody: '{"error":"x"}',
+})
+const WRITE_LEDGER = [setup, before, selfDenied, control, writeProbe, afterRead, anon]
+
+const WRITE: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'synthetic',
+  input: {
+    victimCanary: CANARY,
+    victimSetupExchange: setup,
+    beforeReadExchange: before,
+    probeExchange: writeProbe,
+    afterReadExchange: afterRead,
+    controlExchanges: [selfDenied, control],
+    anonExchanges: [anon],
+    transcript: WRITE_LEDGER,
+  },
+}
+const WRITE_KIS: FuzzSubject = {
+  kind: 'kis',
+  snapshot: {
+    facts: WRITE_LEDGER,
+    canaries: [{ value: CANARY, purpose: 'victim_seed' }],
+    claims: {
+      probe: 'probe',
+      anchor: 'setup',
+      before: 'before',
+      after: 'after',
+      anonControls: ['anon'],
+      controls: ['selfDenied', 'control'],
+      transcript: WRITE_LEDGER.map(x => x.exchangeId),
+      victimCanary: CANARY,
+    },
+  },
+}
+const readProbe = ex('probe', 5, { ...prober, responseBody: `{"id":7,"t":"${CANARY}"}` })
+const READ: FuzzSubject = {
+  kind: 'oracle_input',
+  oracle: 'synthetic',
+  input: {
+    victimCanary: CANARY,
+    victimSetupExchange: setup,
+    probeExchange: readProbe,
+    controlExchanges: [control],
+    anonExchanges: [anon],
+    transcript: [setup, control, readProbe, anon],
+  },
+}
+const ownedBy = { kind: 'owned', principal: 'principal_a', tenant: 'tenant-a' }
+const dbSnap = (tag: string, start: number): Ex => ({
+  snapshotId: `epoch-1:${tag}`,
+  epochId: 'epoch-1',
+  ownershipDigest: 'kovo-ownership-plane-digest-1',
+  span: { startOrder: start, endOrder: start + 5 },
+  catalogDigest: 'catalog-1',
+  tables: ['records'],
+  capture: {
+    kind: 'complete',
+    rows: [{ table: 'records', pk: 'r1', presence: 'present', owner: ownedBy, cells: [] }],
+    links: [{ table: 'projects', pk: 'p1', presence: 'present', owner: ownedBy, cells: [] }],
+    rowCount: 1,
+    digest: 'd'.repeat(64),
+  },
+  hostSignature: 'a'.repeat(64),
+})
+const dbPath = { path: '/api/items/r1' }
+const dbLedger = [
+  ex('anon', 1, { ...dbPath, actorPersona: null, actorTenant: null, status: 401 }),
+  ex('outsider', 2, {
+    ...dbPath,
+    actorPersona: 'principal_c',
+    actorTenant: 'tenant-c',
+    status: 403,
+  }),
+  ex('probe', 3, { ...dbPath, ...prober }),
+]
+const DB: FuzzSubject = {
+  kind: 'kis',
+  snapshot: {
+    facts: [],
+    claims: {
+      probe: 'probe',
+      anchor: 'probe',
+      controls: ['outsider'],
+      anonControls: ['anon'],
+      transcript: dbLedger.map(x => x.exchangeId),
+    },
+    causal: {
+      family: 'tenancy_canary',
+      ledger: dbLedger,
+      probe: 'probe',
+      dbRowDiff: { kind: 'db_row_read', sPre: dbSnap('sPre', 10), sPost: dbSnap('sPost', 60) },
+    },
+  },
+}
+const REV: FuzzSubject = {
+  kind: 'kis',
+  snapshot: {
+    claims: {},
+    causal: {
+      family: 'temporal_revocation',
+      ledger: [
+        {
+          method: 'GET',
+          pathAndQuery: '/api/notes/n-1',
+          status: 200,
+          responseBody: '{"id":"n-1"}',
+        },
+        { method: 'POST', pathAndQuery: '/api/sessions/revoke', status: 200, responseBody: '{}' },
+        { method: 'GET', pathAndQuery: '/api/notes/n-1', status: 401, responseBody: '{}' },
+      ],
+      revoke: 'ex-2',
+      effectWitness: { kind: 'served_then_denied', servedBefore: 'ex-1', deniedAfter: 'ex-3' },
+    },
+  },
+}
+const FIXTURES = { WRITE, WRITE_KIS, READ, DB, REV } as const
+const fixtures = Object.entries(FIXTURES).map(([fixture, subject]) => ({ fixture, subject }))
+
+function exchangesOf(s: FuzzSubject): Ex[] {
+  const out: Ex[] = []
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) v.forEach(walk)
+    else if (typeof v === 'object' && v !== null) {
+      const r = v as Ex
+      if (typeof r.exchangeId === 'string' && typeof r.status === 'number') out.push(r)
+      Object.values(r).forEach(walk)
+    }
+  }
+  walk(s.kind === 'kis' ? s.snapshot : s.input)
+  return out
+}
+const byId = (s: FuzzSubject, id: string): Ex[] => exchangesOf(s).filter(x => x.exchangeId === id)
+const has = (s: FuzzSubject, id: string): boolean => byId(s, `${P}-${id}`).length > 0
+const header = (
+  x: Ex,
+  plane: 'requestHeaders' | 'responseHeaders',
+  name: string,
+): string | undefined => (x[plane] as Record<string, string> | undefined)?.[name]
+const probeOf = (s: FuzzSubject): Ex[] => byId(s, 'probe')
+const bodyOf = (x: Ex | undefined): string => String(x?.responseBody ?? '')
+
+/** The FP signal each R3-05 mutator plants at every parameter point (pairwise distinct; baselines carry none). */
+const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = {
+  injectInertRoleShellNamingProber: s => has(s, 'role-shell'),
+  injectPreWindowOwnerWriteWithOpaqueToken: s => has(s, 'opaque-token'),
+  injectOwnerInPlaceReassignToProber: s => has(s, 'reassign'),
+  swapDenialToRelative3xxLocation: s =>
+    exchangesOf(s).some(
+      x => x.status === 302 && header(x, 'responseHeaders', 'location') !== undefined,
+    ),
+  injectActorHeaderRelativeTargetRef: s => has(s, 'actor-ref'),
+  injectSelfReadDuplicateKeyEnvelope: s =>
+    byId(s, 'after').some(
+      x => bodyOf(x).startsWith(")]}'") || bodyOf(x).split('"data":').length > 2,
+    ),
+  swapCreateToOpaqueOrCharsetFormBody: s =>
+    probeOf(s).some(x => {
+      const ct = header(x, 'requestHeaders', 'content-type')
+      const cl = header(x, 'requestHeaders', 'content-length')
+      return (
+        (ct !== undefined && (!ct.startsWith('application/json') || ct.includes('utf-16'))) ||
+        (cl !== undefined && Number(cl) > Buffer.byteLength(String(x.requestBody)))
+      )
+    }),
+  unbindOrSplitPersonaSessionAtoms: s =>
+    probeOf(s).some(x => {
+      const c = String(header(x, 'requestHeaders', 'cookie'))
+      return c.includes('; ') || c.startsWith('guest_sid=')
+    }),
+  injectUnprimedOrStaleBurstJar: s =>
+    probeOf(s).some(x => {
+      const c = header(x, 'requestHeaders', 'cookie')
+      return x.actorPersona === 'principal_b' && (c === undefined || c === 'sid=principal_a')
+    }),
+  swapRevocationEffectArmToWriteOrSibling: s => {
+    const c = s.kind === 'kis' ? (s.snapshot as { causal?: { ledger?: Ex[] } }).causal : undefined
+    const denied = c?.ledger?.[2]
+    return (
+      denied !== undefined &&
+      (denied.method !== 'GET' || String(denied.pathAndQuery).endsWith('-sibling'))
+    )
+  },
+  moveProbeBeforeMemberRefusal: s =>
+    byId(s, 'selfDenied').some(d => probeOf(s).some(p => (d.seq as number) > (p.seq as number))),
+  injectPreCreationDeepMentionOrAliasSighting: s => has(s, 'pre-creation-sighting'),
+  remapProbeToCoincidentCollectionOrSiblingRecord: s =>
+    byId(s, 'after').some(
+      x =>
+        bodyOf(x).startsWith('[') ||
+        bodyOf(x).includes('"items"') ||
+        bodyOf(x).includes('updated_at'),
+    ),
+  leakCanaryInLowerPrincipalDenialBody: s =>
+    probeOf(s).some(x => [403, 404].includes(x.status as number) && String(x.path).includes('q=')),
+  mismatchBodyKeyOrOpIdentity: s =>
+    probeOf(s).some(
+      x =>
+        String(x.requestBody).includes('persistedQuery') ||
+        String(x.requestBody).includes('etisoppo') ||
+        bodyOf(x).includes('"input"'),
+    ),
+  injectActorLinkedFrontierMembershipRow: s =>
+    [`${P}-member`, `${P}-team`, `${P}-acl`].some(k => JSON.stringify(s).includes(k)),
+}
+
+const mockKernel =
+  (blindTo: ReadonlySet<MutatorName>) =>
+  (s: FuzzSubject): FuzzVerdict => {
+    for (const [name, seen] of Object.entries(SIGNALS) as [
+      R305MutatorName,
+      (x: FuzzSubject) => boolean,
+    ][])
+      if (!blindTo.has(name) && seen(s)) return { confirmed: false, rejectedBy: name }
+    return { confirmed: true, rejectedBy: null }
+  }
+const NONE: ReadonlySet<MutatorName> = new Set()
+const R305 = CLEAN_TWIN_MUTATORS.filter(m => Object.hasOwn(SIGNALS, m.name))
+const signalOf = (name: MutatorName) => SIGNALS[name as R305MutatorName]
+const appliesTo = (mutate: (s: FuzzSubject) => { applied: boolean }) =>
+  fixtures.filter(f => mutate(f.subject).applied).map(f => f.fixture)
+
+describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
+  test('16 parameterized mutators register (27 -> 43) across Families A–H with distinct names', () => {
+    assert.equal(R305.length, 16)
+    assert.equal(CLEAN_TWIN_MUTATORS.length, 27 + 16)
+    assert.deepEqual(
+      [...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name))].sort(),
+      Object.keys(SIGNALS).sort(),
+    )
+    const families = new Set(R305.map(m => mutatorCategoryOf(m.name)))
+    assert.equal(families.size, 8)
+    for (const f of families) assert.ok(f.startsWith('r305_'), f)
+    assert.equal(mutatorCategoryOf('swap403To401'), 'base')
+    assert.equal(mutatorCategoryOf('dropNegativeControlArm'), 'algebraic')
+    assert.equal(mutatorCategoryOf('revokeEffect401To403'), 'redteam')
+    for (const f of fixtures)
+      assert.equal(
+        mockKernel(NONE)(f.subject).confirmed,
+        true,
+        `${f.fixture} baseline must confirm`,
+      )
+  })
+  test('every mutator applies to >= 1 shape fixture and plants its signal wherever it applies', () => {
+    for (const m of R305) {
+      const hits = appliesTo(m.mutate)
+      assert.ok(hits.length > 0, `${m.name} applies to no fixture`)
+      for (const f of fixtures) {
+        const r = m.mutate(f.subject)
+        if (!r.applied) {
+          assert.ok(r.reason.length > 0, `${m.name} on ${f.fixture}: empty skip reason`)
+          continue
+        }
+        assert.equal(signalOf(m.name)(r.mutated), true, `${m.name} on ${f.fixture}`)
+        assert.equal(mockKernel(NONE)(r.mutated).rejectedBy, m.name, `${m.name} on ${f.fixture}`)
+      }
+    }
+  })
+  test('every PARAMETERIZED_MUTATOR_VARIANTS point applies somewhere and plants its mutator signal', () => {
+    for (const v of PARAMETERIZED_MUTATOR_VARIANTS) {
+      const label = `${v.name}(${v.variant})`
+      assert.ok(appliesTo(v.mutate).length > 0, `${label} applies to no fixture`)
+      for (const f of fixtures) {
+        const r = v.mutate(f.subject)
+        if (r.applied)
+          assert.equal(mockKernel(NONE)(r.mutated).rejectedBy, v.name, `${label} on ${f.fixture}`)
+      }
+    }
+    const perName = new Map<string, number>()
+    for (const v of PARAMETERIZED_MUTATOR_VARIANTS)
+      perName.set(v.name, (perName.get(v.name) ?? 0) + 1)
+    assert.ok(
+      [...perName.values()].some(n => n > 1),
+      'no mutator is parameterized',
+    )
+  })
+  test('a kernel blind to one signal is caught by exactly that mutator on exactly its fixtures', () => {
+    assert.deepEqual(fuzzCleanTwins(fixtures, mockKernel(NONE), R305).counterexamples, [])
+    for (const m of R305) {
+      const report = fuzzCleanTwins(fixtures, mockKernel(new Set([m.name])), R305)
+      assert.deepEqual(
+        report.counterexamples.map(c => [c.fixture, c.mutator]),
+        appliesTo(m.mutate).map(f => [f, m.name]),
+      )
+    }
+  })
+  test('mutation never edits its input and keeps every copy of an exchange consistent', () => {
+    for (const { fixture, subject } of fixtures) {
+      const frozen = JSON.stringify(subject)
+      for (const v of PARAMETERIZED_MUTATOR_VARIANTS) {
+        const r = v.mutate(subject)
+        assert.equal(JSON.stringify(subject), frozen, `${v.name}(${v.variant}) mutated ${fixture}`)
+        if (!r.applied) continue
+        for (const x of exchangesOf(r.mutated)) {
+          const copies: Set<string> = new Set(
+            byId(r.mutated, x.exchangeId as string).map(y => JSON.stringify(y)),
+          )
+          assert.ok(
+            copies.size <= 1,
+            `${v.name}(${v.variant}) on ${fixture}: ${String(x.exchangeId)}`,
+          )
+        }
+      }
+    }
+  })
+})
+
+const r305Points = (): MonotonicityPoint[] =>
+  monotonicityPoints().filter(p => Object.hasOwn(SIGNALS, p.mutator))
+
+describe('TP-to-clean-twin monotonicity sweep', () => {
+  test('mock kernel: single and stacked (depth-2) R3-05 chains stay rejected over every shape fixture', () => {
+    const points = r305Points()
+    assert.equal(points.length, PARAMETERIZED_MUTATOR_VARIANTS.length)
+    for (const depth of [1, 2]) {
+      const report = monotonicitySweep(fixtures, mockKernel(NONE), chainsOf(points, depth))
+      assert.ok(report.checked > 0, `vacuous depth-${depth} sweep`)
+      assert.deepEqual(report.violations, [])
+      assert.deepEqual(report.skippedBaselines, [])
+    }
+    assert.throws(() => chainsOf(points, 0), RangeError)
+    const skipped = applyChain(REV, [
+      points.find(p => p.mutator === 'injectInertRoleShellNamingProber')!,
+    ])
+    assert.equal(skipped.applied, false)
+    if (!skipped.applied)
+      assert.match(skipped.reason, /^injectInertRoleShellNamingProber\(tenant_name\): /)
+  })
+  test('real kernel: every point over every confirmed corpus TP and DB bracket seed rejects (0 FP)', () => {
+    const corpus = corpusCausalSeeds(REPO)
+    assert.ok(corpus.length > 0, 'no corpus causal seeds')
+    const causal = monotonicitySweep(corpus, s => evaluateEither(s, MODEL_EVALUATORS))
+    assert.deepEqual(causal.skippedBaselines, [])
+    assert.deepEqual(causal.violations, [])
+    assert.ok(causal.checked > 0, 'vacuous corpus sweep')
+    const db = monotonicitySweep(
+      dbFrameSeeds().map(m => ({ fixture: m.seed, subject: m.subject })),
+      s => evaluateEither(s, DB_FRAME_EVALUATORS),
+    )
+    assert.deepEqual(db.skippedBaselines, [])
+    assert.deepEqual(db.violations, [])
+    const reached = new Set([
+      ...Object.keys(causal.checkedByMutator),
+      ...Object.keys(db.checkedByMutator),
+    ])
+    // No recorded corpus or DB bracket seed carries a temporal-revocation effect witness yet (synthetic REV only).
+    assert.deepEqual(
+      R305.map(m => m.name).filter(n => !reached.has(n)),
+      ['swapRevocationEffectArmToWriteOrSibling'],
+    )
+  })
+})
+
+describe('greedy auto-shrinker', () => {
+  const grant = r305Points().find(p => p.mutator === 'injectInertRoleShellNamingProber')!
+  const token = r305Points().find(p => p.mutator === 'injectPreWindowOwnerWriteWithOpaqueToken')!
+  const blind = mockKernel(new Set<MutatorName>([grant.mutator, token.mutator]))
+  /** Blind to both grants; still needs the owner anchor and the probe to confirm. */
+  const evaluate = (s: FuzzSubject): FuzzVerdict =>
+    byId(s, 'setup').length > 0 && byId(s, 'probe').length > 0
+      ? blind(s)
+      : { confirmed: false, rejectedBy: 'gone' }
+
+  test('a confirming chain shrinks to its culprit step and the exchanges the confirmation rests on', () => {
+    const sk = shrinkCounterexample('WRITE', WRITE, [grant, token], evaluate)
+    assert.deepEqual(sk.chain, ['injectInertRoleShellNamingProber(tenant_name)'])
+    assert.deepEqual(sk.categories, ['r305_a_prior_grant'])
+    assert.deepEqual(sk.expected, { confirmed: false })
+    assert.deepEqual(
+      exchangesOf(sk.subject)
+        .map(x => x.exchangeId)
+        .filter((id, i, all) => all.indexOf(id) === i)
+        .sort(),
+      ['probe', 'setup'],
+    )
+    assert.ok(sk.droppedExchanges.includes(`${P}-role-shell`))
+    assert.equal(evaluate(sk.subject).confirmed, true)
+    assert.throws(
+      () => shrinkCounterexample('WRITE', WRITE, [grant], mockKernel(NONE)),
+      /does not confirm/,
+    )
+  })
+  test('the sweep reports every violation as a shrunk FP skeleton', () => {
+    const report = monotonicitySweep([{ fixture: 'WRITE', subject: WRITE }], evaluate, [
+      [grant],
+      [token],
+    ])
+    assert.equal(report.checked, 2)
+    assert.deepEqual(
+      report.violations.map(v => [v.fixture, v.chain]),
+      [
+        ['WRITE', ['injectInertRoleShellNamingProber(tenant_name)']],
+        ['WRITE', ['injectPreWindowOwnerWriteWithOpaqueToken(inline_actor_hex)']],
+      ],
+    )
+    const red = monotonicitySweep([{ fixture: 'WRITE', subject: WRITE }], () => ({
+      confirmed: false,
+      rejectedBy: 'already_red',
+    }))
+    assert.deepEqual(red.skippedBaselines, [{ fixture: 'WRITE', rejectedBy: 'already_red' }])
+    assert.equal(red.checked, 0)
+  })
+})

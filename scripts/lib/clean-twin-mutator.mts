@@ -14,6 +14,16 @@
 import { ALGEBRAIC_MUTATORS, type AlgebraicMutatorName } from './clean-twin-mutators-algebraic.mts'
 import { REDTEAM_MUTATORS, type RedTeamMutatorName } from './clean-twin-mutators-redteam.mts'
 import {
+  R305_A_FACTORIES,
+  R305_A_VARIANTS,
+  type R305AMutatorName,
+} from './clean-twin-mutators-r305-a.mts'
+import {
+  R305_B_FACTORIES,
+  R305_B_VARIANTS,
+  type R305BMutatorName,
+} from './clean-twin-mutators-r305-b.mts'
+import {
   compact,
   done,
   exchangeIndex,
@@ -33,9 +43,15 @@ import {
 } from './clean-twin-subject.mts'
 
 export type { FuzzSubject, MutationResult } from './clean-twin-subject.mts'
+export type { RedTeamMutatorName } from './clean-twin-mutators-redteam.mts'
 export { grantInWindow, type GrantWindowGrantor } from './clean-twin-subject.mts'
 
-export type MutatorName = BaseMutatorName | AlgebraicMutatorName | RedTeamMutatorName
+export type MutatorName =
+  | BaseMutatorName
+  | AlgebraicMutatorName
+  | RedTeamMutatorName
+  | R305MutatorName
+export type R305MutatorName = R305AMutatorName | R305BMutatorName
 type BaseMutatorName =
   | 'swap403To401'
   | 'makeAnonControl200'
@@ -251,6 +267,50 @@ function injectDuplicateJsonKey(s: FuzzSubject): MutationResult {
   )
 }
 
+/** One parameter point of an R3-05 P0 mutator: the mutator name, its variant, and the variant's rewrite. */
+export interface MutatorVariant {
+  readonly name: R305MutatorName
+  readonly variant: string
+  readonly mutate: (subject: FuzzSubject) => MutationResult
+}
+type Factory = (variant: string) => (subject: FuzzSubject) => MutationResult
+function variantsOf<N extends R305MutatorName>(
+  variants: Readonly<Record<N, readonly string[]>>,
+  factories: Readonly<Record<N, unknown>>,
+): MutatorVariant[] {
+  return (Object.keys(variants) as N[]).flatMap(name =>
+    variants[name].map(variant => ({
+      name,
+      variant,
+      mutate: (factories[name] as Factory)(variant),
+    })),
+  )
+}
+/** Every variant of the 16 parameterized R3-05 P0 mutators (Families A–H), in registry order. */
+export const PARAMETERIZED_MUTATOR_VARIANTS: readonly MutatorVariant[] = [
+  ...variantsOf(R305_A_VARIANTS, R305_A_FACTORIES),
+  ...variantsOf(R305_B_VARIANTS, R305_B_FACTORIES),
+]
+
+/** The registry face of a parameterized mutator: its first applicable variant (every skip reason, else). */
+const R305_MUTATORS: readonly CleanTwinMutator[] = [
+  ...new Set(PARAMETERIZED_MUTATOR_VARIANTS.map(v => v.name)),
+].map(name => {
+  const points = PARAMETERIZED_MUTATOR_VARIANTS.filter(v => v.name === name)
+  return {
+    name,
+    mutate: (subject: FuzzSubject): MutationResult => {
+      const reasons: string[] = []
+      for (const p of points) {
+        const r = p.mutate(subject)
+        if (r.applied) return r
+        reasons.push(`${p.variant}: ${r.reason}`)
+      }
+      return skip(reasons.join('; '))
+    },
+  }
+})
+
 export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
   { name: 'swap403To401', mutate: swap403To401 },
   { name: 'makeAnonControl200', mutate: makeAnonControl200 },
@@ -260,7 +320,48 @@ export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
   { name: 'injectDuplicateJsonKey', mutate: injectDuplicateJsonKey },
   ...ALGEBRAIC_MUTATORS,
   ...REDTEAM_MUTATORS,
+  ...R305_MUTATORS,
 ]
+
+/** Which library a mutator comes from; an R3-05 P0 mutator names its protocol-algebraic family (A–H). */
+export type MutatorCategory = 'base' | 'algebraic' | 'redteam' | R305Family
+export type R305Family =
+  | 'r305_a_prior_grant'
+  | 'r305_b_uri_reference'
+  | 'r305_c_wire_envelope'
+  | 'r305_d_session_atom'
+  | 'r305_e_temporal_revocation'
+  | 'r305_f_pre_creation_shadow'
+  | 'r305_g_op_key_disclosure'
+  | 'r305_h_db_grant_frontier'
+const R305_FAMILY: { readonly [N in R305MutatorName]: R305Family } = {
+  injectInertRoleShellNamingProber: 'r305_a_prior_grant',
+  injectPreWindowOwnerWriteWithOpaqueToken: 'r305_a_prior_grant',
+  injectOwnerInPlaceReassignToProber: 'r305_a_prior_grant',
+  swapDenialToRelative3xxLocation: 'r305_b_uri_reference',
+  injectActorHeaderRelativeTargetRef: 'r305_b_uri_reference',
+  injectSelfReadDuplicateKeyEnvelope: 'r305_c_wire_envelope',
+  swapCreateToOpaqueOrCharsetFormBody: 'r305_c_wire_envelope',
+  unbindOrSplitPersonaSessionAtoms: 'r305_d_session_atom',
+  injectUnprimedOrStaleBurstJar: 'r305_d_session_atom',
+  swapRevocationEffectArmToWriteOrSibling: 'r305_e_temporal_revocation',
+  moveProbeBeforeMemberRefusal: 'r305_e_temporal_revocation',
+  injectPreCreationDeepMentionOrAliasSighting: 'r305_f_pre_creation_shadow',
+  remapProbeToCoincidentCollectionOrSiblingRecord: 'r305_f_pre_creation_shadow',
+  leakCanaryInLowerPrincipalDenialBody: 'r305_g_op_key_disclosure',
+  mismatchBodyKeyOrOpIdentity: 'r305_g_op_key_disclosure',
+  injectActorLinkedFrontierMembershipRow: 'r305_h_db_grant_frontier',
+}
+const BASE_NAMES: ReadonlySet<string> = new Set(CLEAN_TWIN_MUTATORS.slice(0, 6).map(m => m.name))
+const ALGEBRAIC_NAMES: ReadonlySet<string> = new Set(ALGEBRAIC_MUTATORS.map(m => m.name))
+const REDTEAM_NAMES: ReadonlySet<string> = new Set(REDTEAM_MUTATORS.map(m => m.name))
+export function mutatorCategoryOf(name: MutatorName): MutatorCategory {
+  if (Object.hasOwn(R305_FAMILY, name)) return R305_FAMILY[name as R305MutatorName]
+  if (REDTEAM_NAMES.has(name)) return 'redteam'
+  if (ALGEBRAIC_NAMES.has(name)) return 'algebraic'
+  if (BASE_NAMES.has(name)) return 'base'
+  throw new TypeError(`unregistered clean-twin mutator ${JSON.stringify(name)}`)
+}
 
 /** Run every mutator over every confirming fixture; a confirming mutant is an FP counterexample. */
 export function fuzzCleanTwins(

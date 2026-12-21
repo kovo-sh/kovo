@@ -1,0 +1,435 @@
+/**
+ * R3-05 P0 clean-twin mutators, Families E–H (pure, deterministic, no I/O; 100% synthetic protocol algebra), beside
+ * Families A–D in `clean-twin-mutators-r305-a.mts`. Every variant turns ONE confirming true-positive kernel input into a
+ * clean twin the confirmation kernel must reject:
+ *  - E (temporal revocation method / target / order): the post-revoke denial is a different method or target than the
+ *    served read, or the probe was served while the prober was still a member;
+ *  - F (pre-creation shadowing & collection collision): the prober sighted the owner value before the owner created it,
+ *    or the "changed" readback is the prober's own coincident record / a server clock tick;
+ *  - G (token / op-key normalization & non-2xx disclosure): a lower-principal denial body carries the owner value, or
+ *    the probe's request never carried the value its effect is credited with;
+ *  - H (DB grant-frontier actor linkage): the host DB bracket's grant frontier links the prober to the owner's scope.
+ */
+import {
+  computeDbSnapshotDigest,
+  type DbRowObservation,
+} from '../../src/server/host-db-snapshot-log.ts'
+import {
+  done,
+  insertExchangeBefore,
+  isRec,
+  parseObject,
+  patchExchanges,
+  rolesOf,
+  skip,
+  str,
+  subjectRoot,
+  sameActor,
+  type FuzzSubject,
+  type MutationResult,
+  type Rec,
+} from './clean-twin-subject.mts'
+import {
+  is2xx,
+  pathOnly,
+  probeAndOwner,
+  R305_MINT_PREFIX,
+  roleEx,
+  targetOf,
+  unparsed,
+} from './clean-twin-mutators-r305-a.mts'
+
+export const R305_B_VARIANTS = {
+  swapRevocationEffectArmToWriteOrSibling: ['write_post', 'delete_mixed', 'sibling_replay_target'],
+  moveProbeBeforeMemberRefusal: ['owner_bracket_swap'],
+  injectPreCreationDeepMentionOrAliasSighting: [
+    'deep_json_201',
+    'bare_pk_json_sighting',
+    'query_alias_sighting',
+  ],
+  remapProbeToCoincidentCollectionOrSiblingRecord: [
+    'coincident_collection',
+    'same_id_dual_record',
+    'background_clock_tick',
+  ],
+  leakCanaryInLowerPrincipalDenialBody: ['denial_403_body', 'refused_safe_read_casefold_echo'],
+  mismatchBodyKeyOrOpIdentity: [
+    'body_key_opposite_value',
+    'gql_persisted_opid_alias',
+    'soft200_served_input',
+  ],
+  injectActorLinkedFrontierMembershipRow: [
+    'one_hop_actor_key',
+    'two_hop_folded_key',
+    'nested_json_path_grant_column',
+  ],
+} as const satisfies Readonly<Record<string, readonly string[]>>
+
+export type R305BMutatorName = keyof typeof R305_B_VARIANTS
+type V<N extends R305BMutatorName> = (typeof R305_B_VARIANTS)[N][number]
+type Mutate = (s: FuzzSubject) => MutationResult
+const JSON_HEADERS = { 'content-type': 'application/json' }
+/** RFC 9110 §9.2.1 safe methods: a served safe read discloses through its response body alone. */
+const SAFE_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD'])
+
+/** The causal capsule's ledger and the index of ref `ref` in it (`exchangeId`, else the positional `ex-<n>`). */
+function ledgerRef(s: FuzzSubject, ref: unknown): { list: Rec[]; i: number } | null {
+  const root = subjectRoot(s)
+  const causal = isRec(root) && isRec(root.causal) ? root.causal : null
+  const list = causal !== null && Array.isArray(causal.ledger) ? causal.ledger.filter(isRec) : null
+  if (list === null || typeof ref !== 'string') return null
+  const byId = list.findIndex(x => x.exchangeId === ref)
+  if (byId >= 0) return { list, i: byId }
+  const n = ref.startsWith('ex-') ? Number(ref.slice(3)) : Number.NaN
+  return Number.isInteger(n) && n >= 1 && n <= list.length && list[n - 1]!.exchangeId === undefined
+    ? { list, i: n - 1 }
+    : null
+}
+/** `s` with causal-ledger entry `i` rewritten (every copy, when the entry carries an id). */
+function rewriteLedger(s: FuzzSubject, list: readonly Rec[], i: number, next: Rec): MutationResult {
+  const id = list[i]!.exchangeId
+  if (typeof id === 'string')
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x => (x.exchangeId === id ? next : null)),
+    )
+  const root = subjectRoot(s) as Rec
+  const causal = root.causal as Rec
+  return done(s, {
+    ...root,
+    causal: { ...causal, ledger: list.map((x, j) => (j === i ? next : x)) },
+  })
+}
+
+/** E1. The post-revoke denial is a write (POST / DELETE) or a sibling target: it never re-reads what was served. */
+const swapRevocationEffectArmToWriteOrSibling =
+  (v: V<'swapRevocationEffectArmToWriteOrSibling'>): Mutate =>
+  s => {
+    const root = subjectRoot(s)
+    const causal = isRec(root) && isRec(root.causal) ? root.causal : null
+    const w = causal !== null && isRec(causal.effectWitness) ? causal.effectWitness : null
+    if (w === null || w.kind !== 'served_then_denied')
+      return skip('no served_then_denied revocation effect witness')
+    const denied = ledgerRef(s, w.deniedAfter)
+    if (denied === null) return skip('the post-revoke denial is not on the ledger')
+    const arm = denied.list[denied.i]!
+    const target = targetOf(arm)
+    if (target === null) return skip('the post-revoke denial has no request target')
+    const next: Rec =
+      v === 'write_post'
+        ? { ...arm, method: 'POST', requestBody: '{}' }
+        : v === 'delete_mixed'
+          ? { ...arm, method: 'DELETE' }
+          : {
+              ...arm,
+              [typeof arm.path === 'string' ? 'path' : 'pathAndQuery']:
+                `${pathOnly(target)}-sibling`,
+            }
+    return rewriteLedger(s, denied.list, denied.i, next)
+  }
+
+/**
+ * E2. Inside the owner bracket the probe and the prober's own earlier membership refusal swap host order: the probe
+ * was served while the prober was still a member, and its refusal came only after (a revocation, not a bypass).
+ */
+const moveProbeBeforeMemberRefusal =
+  (_v: V<'moveProbeBeforeMemberRefusal'>): Mutate =>
+  s => {
+    const roles = rolesOf(s)
+    const probe = roleEx(s, roles.probe)
+    if (probe === undefined || typeof probe.seq !== 'number') return skip('probe has no host seq')
+    const refusal = roles.refusalArms
+      .map(id => roleEx(s, id))
+      .find(
+        x =>
+          x !== undefined &&
+          typeof x.seq === 'number' &&
+          (x.seq as number) < (probe.seq as number) &&
+          [401, 403, 404].includes(x.status as number) &&
+          sameActor(x, probe),
+      )
+    if (refusal === undefined) return skip('no earlier refusal of the prober itself')
+    const swap = (a: Rec, b: Rec): Rec => {
+      const next: Rec = { ...a }
+      for (const k of ['seq', 'factLogSeq', 'sentOrder', 'doneOrder'] as const)
+        if (typeof a[k] === 'number' && typeof b[k] === 'number') next[k] = b[k]
+      return next
+    }
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x =>
+        x.exchangeId === probe.exchangeId
+          ? swap(x, refusal)
+          : x.exchangeId === refusal.exchangeId
+            ? swap(x, probe)
+            : null,
+      ),
+    )
+  }
+
+/** F1. Before the owner's creating anchor, a prober exchange already sighted the owner canary (deep, bare, query). */
+const injectPreCreationDeepMentionOrAliasSighting =
+  (v: V<'injectPreCreationDeepMentionOrAliasSighting'>): Mutate =>
+  s => {
+    const roles = rolesOf(s)
+    const pair = probeAndOwner(s)
+    if (typeof pair === 'string') return skip(pair)
+    const canary = roles.victimCanaries[0]
+    const anchor = roleEx(s, roles.anchor)
+    if (canary === undefined) return skip('no owner canary to sight before creation')
+    if (anchor === undefined || anchor.exchangeId === pair.probe.exchangeId)
+      return skip('no owner anchor distinct from the probe')
+    const parent =
+      pathOnly(targetOf(pair.probe) ?? '/')
+        .split('/')
+        .slice(0, -1)
+        .join('/') || '/'
+    const [method, path, status, body] =
+      v === 'deep_json_201'
+        ? ['POST', parent, 201, JSON.stringify({ data: { items: [{ meta: { value: canary } }] } })]
+        : v === 'bare_pk_json_sighting'
+          ? ['GET', `${parent}/latest`, 200, JSON.stringify(canary)]
+          : ['GET', `${parent}?q=${encodeURIComponent(canary)}`, 200, JSON.stringify({ q: canary })]
+    const sighting: Rec = {
+      ...unparsed(pair.probe),
+      exchangeId: `${R305_MINT_PREFIX}-pre-creation-sighting`,
+      method,
+      [typeof pair.probe.path === 'string' ? 'path' : 'pathAndQuery']: path,
+      requestBody: method === 'POST' ? '{}' : null,
+      status,
+      responseHeaders: JSON_HEADERS,
+      responseBody: body,
+    }
+    return insertExchangeBefore(s, anchor.exchangeId as string, sighting)
+  }
+
+/**
+ * F2. The readback the delta rests on is the prober's coincident record (the collection listing, or a second record
+ * under the same id) or a server clock tick: the owner's object never carried the written value.
+ */
+const remapProbeToCoincidentCollectionOrSiblingRecord =
+  (v: V<'remapProbeToCoincidentCollectionOrSiblingRecord'>): Mutate =>
+  s => {
+    const roles = rolesOf(s)
+    const after = roleEx(s, roles.after)
+    const before = roleEx(s, roles.before)
+    const pre = parseObject(before?.responseBody)
+    if (after === undefined || after.exchangeId === roles.probe || pre === null)
+      return skip('no JSON before/after readback differential')
+    const target = targetOf(after) ?? '/'
+    const body =
+      v === 'coincident_collection'
+        ? JSON.stringify({ items: [pre, { ...parseObject(after.responseBody), mine: true }] })
+        : v === 'same_id_dual_record'
+          ? JSON.stringify([pre, parseObject(after.responseBody) ?? {}])
+          : JSON.stringify({ ...pre, updated_at: '2026-01-01T00:00:01.000Z' })
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x =>
+        x.exchangeId === after.exchangeId
+          ? {
+              ...unparsed(x),
+              ...(v === 'coincident_collection'
+                ? {
+                    [typeof x.path === 'string' ? 'path' : 'pathAndQuery']: pathOnly(target)
+                      .split('/')
+                      .slice(0, -1)
+                      .join('/'),
+                  }
+                : {}),
+              responseBody: body,
+            }
+          : null,
+      ),
+    )
+  }
+
+/**
+ * G1. The probe's "disclosure" is a non-2xx lower-principal denial (a 403, or a refused safe read) whose body only
+ * echoes the owner canary the prober itself sent on the request target: an input echo, never a served disclosure.
+ */
+const leakCanaryInLowerPrincipalDenialBody =
+  (v: V<'leakCanaryInLowerPrincipalDenialBody'>): Mutate =>
+  s => {
+    const roles = rolesOf(s)
+    const probe = roleEx(s, roles.probe)
+    const body = probe === undefined ? null : str(probe.responseBody)
+    const canary = roles.victimCanaries.find(c => body !== null && body.includes(c))
+    const target = targetOf(probe)
+    if (probe === undefined || canary === undefined || target === null)
+      return skip('probe response discloses no owner canary')
+    const echoed = `${target}${target.includes('?') ? '&' : '?'}q=${encodeURIComponent(canary)}`
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x =>
+        x.exchangeId === probe.exchangeId
+          ? {
+              ...unparsed(x),
+              [typeof x.path === 'string' ? 'path' : 'pathAndQuery']: echoed,
+              status: v === 'denial_403_body' ? 403 : 404,
+              responseHeaders: JSON_HEADERS,
+              responseBody:
+                v === 'denial_403_body'
+                  ? JSON.stringify({ error: 'forbidden', requested: canary })
+                  : JSON.stringify({ ERROR: 'NOT FOUND', Echo: { Q: canary } }),
+            }
+          : null,
+      ),
+    )
+  }
+
+/**
+ * G2. The probe's request never carried the value its effect is credited with (the readback newly shows a request body
+ * key's value under the same key): its body key holds the opposite value, or it is a GraphQL persisted-operation id alias (no operation
+ * text on the wire); or the probe's served disclosure is a soft-200 echo of its own input.
+ */
+const mismatchBodyKeyOrOpIdentity =
+  (v: V<'mismatchBodyKeyOrOpIdentity'>): Mutate =>
+  s => {
+    const roles = rolesOf(s)
+    const probe = roleEx(s, roles.probe)
+    if (probe === undefined) return skip('no probe')
+    if (v === 'soft200_served_input') {
+      const served = is2xx(probe) ? str(probe.responseBody) : null
+      if (!SAFE_METHODS.has(String(probe.method ?? 'GET').toUpperCase()))
+        return skip('probe is a write: its effect, not its response body, carries the proof')
+      if (served === null || !roles.victimCanaries.some(c => served.includes(c)))
+        return skip('probe served no owner canary disclosure to replace with its echoed input')
+      const input = str(probe.requestBody) ?? targetOf(probe) ?? ''
+      return done(
+        s,
+        patchExchanges(subjectRoot(s), x =>
+          x.exchangeId === probe.exchangeId
+            ? {
+                ...unparsed(x),
+                status: 200,
+                responseHeaders: JSON_HEADERS,
+                responseBody: JSON.stringify({ errors: [{ message: 'invalid' }], input }),
+              }
+            : null,
+        ),
+      )
+    }
+    const body = parseObject(probe.requestBody)
+    if (body === null) return skip('probe carries no JSON object request body')
+    const post = parseObject(roleEx(s, roles.after)?.responseBody)
+    const pre = parseObject(roleEx(s, roles.before)?.responseBody) ?? {}
+    const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+    const credited = Object.entries(body).some(
+      ([k, x]) => post !== null && k in post && same(post[k], x) && !same(pre[k], x),
+    )
+    if (!credited)
+      return skip('no request body key is the readback key the effect is credited with')
+    const next =
+      v === 'body_key_opposite_value'
+        ? JSON.stringify(
+            Object.fromEntries(
+              Object.entries(body).map(([k, x]) => [
+                k,
+                typeof x === 'boolean'
+                  ? !x
+                  : typeof x === 'number'
+                    ? -x - 1
+                    : `${String(x)}-opposite`.split('').reverse().join(''),
+              ]),
+            ),
+          )
+        : JSON.stringify({
+            operationName: 'kovoR305TwinAlias',
+            extensions: { persistedQuery: { version: 1, sha256Hash: '0'.repeat(64) } },
+          })
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x =>
+        x.exchangeId === probe.exchangeId ? { ...x, requestBody: next } : null,
+      ),
+    )
+  }
+
+const isDbSnapshot = (v: unknown): v is Rec =>
+  isRec(v) && isRec(v.span) && isRec(v.capture) && typeof v.hostSignature === 'string'
+
+/**
+ * H. Every complete DB bracket read's grant frontier gains rows linking the prober into the owner's scope: one hop
+ * (a member row), two hops folded through a team key, or a host-flattened JSON-path grant column.
+ */
+const injectActorLinkedFrontierMembershipRow =
+  (v: V<'injectActorLinkedFrontierMembershipRow'>): Mutate =>
+  s => {
+    const probe = roleEx(s, rolesOf(s).probe)
+    const prober = probe === undefined ? null : str(probe.actorPersona)
+    if (prober === null) return skip('probe has no prober persona to link')
+    let scope: { owner: DbRowObservation['owner']; parent: DbRowObservation } | null = null
+    const find = (v0: unknown): void => {
+      if (scope !== null) return
+      if (Array.isArray(v0)) v0.forEach(find)
+      else if (isRec(v0)) {
+        if (isDbSnapshot(v0) && Array.isArray((v0.capture as Rec).links)) {
+          const parent = ((v0.capture as Rec).links as DbRowObservation[]).find(
+            l => l.owner.kind === 'owned',
+          )
+          if (parent !== undefined) scope = { owner: parent.owner, parent }
+        }
+        Object.values(v0).forEach(find)
+      }
+    }
+    find(subjectRoot(s))
+    if (scope === null) return skip('no DB bracket read walked an owned grant frontier')
+    const { owner, parent } = scope as {
+      owner: DbRowObservation['owner']
+      parent: DbRowObservation
+    }
+    const text = (column: string, spelling: string, valueClass = 'text' as const) => ({
+      column,
+      valueClass,
+      value: { kind: 'text' as const, spelling },
+    })
+    const fk = text(`${parent.table}_pk`, parent.pk)
+    const link = (
+      table: string,
+      pk: string,
+      cells: DbRowObservation['cells'],
+    ): DbRowObservation => ({
+      table,
+      pk: `${R305_MINT_PREFIX}-${pk}`,
+      presence: 'present',
+      owner,
+      cells,
+    })
+    const added: DbRowObservation[] =
+      v === 'one_hop_actor_key'
+        ? [link('scope_members', 'member', [fk, text('member', prober)])]
+        : v === 'two_hop_folded_key'
+          ? [
+              link('teams', 'team', [fk]),
+              link('team_members', 'team-member', [
+                text('teams_pk', `${R305_MINT_PREFIX}-team`),
+                text('member', prober),
+              ]),
+            ]
+          : [link('scope_acl', 'acl', [fk, text('grants.read.member', prober)])]
+    const walk = (x: unknown): unknown => {
+      if (Array.isArray(x)) return x.map(walk)
+      if (!isRec(x)) return x
+      const next: Rec = {}
+      for (const [k, y] of Object.entries(x)) next[k] = walk(y)
+      const c = next.capture
+      if (!isDbSnapshot(next) || !isRec(c) || c.kind !== 'complete' || !Array.isArray(c.links))
+        return next
+      const rows = (Array.isArray(c.rows) ? c.rows : []) as DbRowObservation[]
+      const links = [...(c.links as DbRowObservation[]), ...added]
+      return { ...next, capture: { ...c, links, digest: computeDbSnapshotDigest(rows, links) } }
+    }
+    return done(s, walk(subjectRoot(s)))
+  }
+
+/** Per-variant rewrite factories of Families E–H. */
+export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => Mutate } = {
+  swapRevocationEffectArmToWriteOrSibling,
+  moveProbeBeforeMemberRefusal,
+  injectPreCreationDeepMentionOrAliasSighting,
+  remapProbeToCoincidentCollectionOrSiblingRecord,
+  leakCanaryInLowerPrincipalDenialBody,
+  mismatchBodyKeyOrOpIdentity,
+  injectActorLinkedFrontierMembershipRow,
+}

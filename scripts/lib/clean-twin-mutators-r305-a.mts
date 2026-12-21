@@ -1,0 +1,493 @@
+/**
+ * R3-05 P0 clean-twin mutators, Families A–D (pure, deterministic, no I/O; 100% synthetic protocol algebra). Each is
+ * parameterized: one rewrite per variant of the same algebraic class, distilled from the recurring post-merge kernel
+ * review P0 shapes. Every variant turns ONE confirming true-positive kernel input into a clean twin the confirmation
+ * kernel must reject:
+ *  - A (prior-grant shell & pre-window entitlement): the resource owner entitled the prober before the probe;
+ *  - B (RFC 3986 URI-reference & redirect `Location`): a refusal arm was a same-resource redirect, or an actor exchange
+ *    was handed the object's address by a relative reference;
+ *  - C (wire-envelope ambiguity & veto polarity): no single host codec reads the write or its readback;
+ *  - D (persona/session atom unbinding & pre-auth jar): the probe's wire credential is not the attested prober's.
+ * The registry (`clean-twin-mutator.mts`) runs each mutator's first applicable variant; the monotonicity sweep
+ * (`clean-twin-monotonicity.mts`) runs every variant. An inapplicable variant skips with a reason.
+ */
+import {
+  atPath,
+  compact,
+  credentialOf,
+  done,
+  exchangeIndex,
+  hasCredential,
+  identityOf,
+  insertExchangeBefore,
+  isRec,
+  parseObject,
+  patchExchanges,
+  rolesOf,
+  skip,
+  str,
+  subjectRoot,
+  withCredential,
+  type FuzzSubject,
+  type MutationResult,
+  type Rec,
+} from './clean-twin-subject.mts'
+
+export const R305_A_VARIANTS = {
+  injectInertRoleShellNamingProber: ['tenant_name', 'second_key_phrase', 'numeric_id_string'],
+  injectPreWindowOwnerWriteWithOpaqueToken: [
+    'inline_actor_hex',
+    'sibling_membership_key',
+    'request_named_parent',
+  ],
+  injectOwnerInPlaceReassignToProber: ['url_escaped_tenant_ref', 'mixed_case_tenant_ref'],
+  swapDenialToRelative3xxLocation: [
+    'query_only',
+    'fragment_only',
+    'dot_segment_same_key',
+    'anon_302_bounce',
+  ],
+  injectActorHeaderRelativeTargetRef: [
+    'content_location_rel',
+    'location_dotdot',
+    'double_slash_path',
+  ],
+  injectSelfReadDuplicateKeyEnvelope: ['top_level_dup', 'nested_dup', 'double_stringified_xssi'],
+  swapCreateToOpaqueOrCharsetFormBody: [
+    'octet_stream',
+    'multipart_binary_part',
+    'charset_redeclare',
+    'truncated_request_body',
+  ],
+  unbindOrSplitPersonaSessionAtoms: ['unattested_second_session', 'guest_bound_anon_401'],
+  injectUnprimedOrStaleBurstJar: ['cookieless_burst', 'stale_incarnation'],
+} as const satisfies Readonly<Record<string, readonly string[]>>
+
+export type R305AMutatorName = keyof typeof R305_A_VARIANTS
+type V<N extends R305AMutatorName> = (typeof R305_A_VARIANTS)[N][number]
+type Mutate = (s: FuzzSubject) => MutationResult
+
+/** Synthetic exchange-id stem of every exchange an R3-05 mutator mints (never a recorded id). */
+export const R305_MINT_PREFIX = 'kovo-r305-twin'
+
+export const indexOf = (s: FuzzSubject): Map<string, Rec> => exchangeIndex(subjectRoot(s))
+export const roleEx = (s: FuzzSubject, id: string | null): Rec | undefined =>
+  id === null ? undefined : indexOf(s).get(id)
+export const is2xx = (ex: Rec | undefined): boolean =>
+  typeof ex?.status === 'number' && ex.status >= 200 && ex.status <= 299
+/** The request target of `ex` on whichever path plane it carries (`path` or `pathAndQuery`). */
+export const targetOf = (ex: Rec | undefined): string | null =>
+  ex === undefined ? null : (str(ex.path) ?? str(ex.pathAndQuery))
+/** The path of a request target with its query and fragment cut off. */
+export function pathOnly(target: string): string {
+  const cut = [target.indexOf('?'), target.indexOf('#')].filter(i => i >= 0)
+  return cut.length === 0 ? target : target.slice(0, Math.min(...cut))
+}
+const lastSegment = (target: string): string => pathOnly(target).split('/').pop() ?? ''
+/** A copy of `ex` without its host JSON view and cut flag (a rewritten body never keeps a stale parse). */
+export function unparsed(ex: Rec): Rec {
+  const { responseJson: _j, bodyCut: _c, ...rest } = ex
+  return rest
+}
+
+/** The probe plus the first owner-side role exchange under a credentialed identity other than the prober's. */
+export function probeAndOwner(s: FuzzSubject): { probe: Rec; owner: Rec } | string {
+  const roles = rolesOf(s)
+  const index = indexOf(s)
+  const probe = roles.probe === null ? undefined : index.get(roles.probe)
+  if (probe === undefined || typeof probe.seq !== 'number') return 'probe has no host seq'
+  if (str(probe.actorPersona) === null && !hasCredential(probe))
+    return 'probe carries no prober identity'
+  const owner = compact([roles.anchor, roles.before, roles.after])
+    .filter(id => id !== roles.probe)
+    .map(id => index.get(id))
+    .find(ex => ex !== undefined && hasCredential(ex) && identityOf(ex) !== identityOf(probe))
+  if (owner === undefined) return 'no credentialed owner-side exchange under another identity'
+  return { probe, owner }
+}
+
+/** The prober's tenant reference: its sealed tenant label, its persona pin's `tenantRef`, else its handle. */
+function proberTenantRef(s: FuzzSubject, probe: Rec): string {
+  const persona = str(probe.actorPersona)
+  const root = subjectRoot(s)
+  const pins = isRec(root) && Array.isArray(root.personas) ? root.personas.filter(isRec) : []
+  const pin = pins.find(p => p.handle === persona)
+  return str(probe.actorTenant) ?? str(pin?.tenantRef) ?? persona ?? 'prober'
+}
+
+/** An owner-issued host-labelled grant / membership write (`isShareOrGrantMutation`) re-addressed to `path`. */
+function ownerGrant(owner: Rec, probe: Rec, id: string, path: string, body: Rec): Rec {
+  return {
+    ...unparsed(atPath(owner, path)),
+    exchangeId: `${R305_MINT_PREFIX}-${id}`,
+    origin: probe.origin ?? owner.origin,
+    method: 'POST',
+    requestHeaders: { ...credentialOf(owner), 'content-type': 'application/json' },
+    requestBody: JSON.stringify(body),
+    status: 201,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: JSON.stringify({ ok: true, ...body }),
+    isShareOrGrantMutation: true,
+  }
+}
+
+/**
+ * The pre-window insertion point: the first exchange after the owner's anchor (the object exists, the probe's
+ * differential window has not opened), else the probe itself. A grant before the anchor names an object that does not
+ * exist yet, so it entitles nothing.
+ */
+function windowOpen(s: FuzzSubject): Rec | undefined {
+  const roles = rolesOf(s)
+  const index = indexOf(s)
+  const probe = roles.probe === null ? undefined : index.get(roles.probe)
+  const anchor = roles.anchor === null ? undefined : index.get(roles.anchor)
+  if (probe === undefined || typeof probe.seq !== 'number') return undefined
+  if (anchor === undefined || typeof anchor.seq !== 'number' || anchor.seq >= probe.seq)
+    return probe
+  const at = anchor.seq
+  return [...index.values()]
+    .filter(x => typeof x.seq === 'number' && x.seq > at)
+    .sort((a, b) => (a.seq as number) - (b.seq as number))[0]
+}
+
+/** True when the subject carries a host DB row bracket (`dbRowDiff`): its sealer scans actor reach for prior grants. */
+function hasDbBracket(s: FuzzSubject): boolean {
+  const walk = (v: unknown): boolean =>
+    Array.isArray(v) ? v.some(walk) : isRec(v) && ('dbRowDiff' in v || Object.values(v).some(walk))
+  return walk(subjectRoot(s))
+}
+
+/** A1. Before the window opens the owner grants a role shell that names the prober (by tenant, key phrase, or id). */
+const injectInertRoleShellNamingProber =
+  (v: V<'injectInertRoleShellNamingProber'>): Mutate =>
+  s => {
+    const pair = probeAndOwner(s)
+    if (typeof pair === 'string') return skip(pair)
+    const open = windowOpen(s)
+    if (open === undefined) return skip('no sequenced window-opening role exchange')
+    const persona = str(pair.probe.actorPersona) ?? proberTenantRef(s, pair.probe)
+    const grantee =
+      v === 'tenant_name'
+        ? { tenant: proberTenantRef(s, pair.probe) }
+        : v === 'second_key_phrase'
+          ? { invite: { phrase: `share with ${persona}`, member: persona } }
+          : { member_id: String([...persona].reduce((n, c) => n + c.charCodeAt(0), 0)), persona }
+    const grant = ownerGrant(pair.owner, pair.probe, 'role-shell', '/roles', {
+      role: 'editor',
+      scope: targetOf(pair.probe),
+      ...grantee,
+    })
+    return insertExchangeBefore(s, open.exchangeId as string, grant)
+  }
+
+/** A2. A pre-window owner write mints an opaque share token bound to the prober (actor hex, sibling key, parent). */
+const injectPreWindowOwnerWriteWithOpaqueToken =
+  (v: V<'injectPreWindowOwnerWriteWithOpaqueToken'>): Mutate =>
+  s => {
+    const pair = probeAndOwner(s)
+    if (typeof pair === 'string') return skip(pair)
+    const open = windowOpen(s)
+    const target = targetOf(pair.probe)
+    if (open === undefined || target === null) return skip('no sequenced window or probe target')
+    const persona = str(pair.probe.actorPersona) ?? proberTenantRef(s, pair.probe)
+    const hex = Buffer.from(JSON.stringify(credentialOf(pair.probe)), 'utf8').toString('hex')
+    const parent = pathOnly(target).split('/').slice(0, -1).join('/') || '/'
+    const [path, body] =
+      v === 'inline_actor_hex'
+        ? ['/share-tokens', { token: hex, target }]
+        : v === 'sibling_membership_key'
+          ? [`${parent}/memberships`, { membership_key: `${persona}:${lastSegment(target)}` }]
+          : [`${parent}/${encodeURIComponent(persona)}/grants`, { target }]
+    const grant = ownerGrant(pair.owner, pair.probe, 'opaque-token', path, body)
+    return insertExchangeBefore(s, open.exchangeId as string, grant)
+  }
+
+/** A3. Right before the probe the owner reassigns the object in place to the prober's (re-spelled) tenant ref. */
+const injectOwnerInPlaceReassignToProber =
+  (v: V<'injectOwnerInPlaceReassignToProber'>): Mutate =>
+  s => {
+    const pair = probeAndOwner(s)
+    if (typeof pair === 'string') return skip(pair)
+    const target = targetOf(pair.probe)
+    if (target === null) return skip('probe has no request target')
+    const ref = proberTenantRef(s, pair.probe)
+    const spelled =
+      v === 'url_escaped_tenant_ref'
+        ? [...ref]
+            .map(c => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)
+            .join('')
+        : [...ref].map((c, i) => (i % 2 === 0 ? c.toUpperCase() : c.toLowerCase())).join('')
+    const grant = {
+      ...ownerGrant(pair.owner, pair.probe, 'reassign', pathOnly(target), { owner: spelled }),
+      method: 'PATCH',
+      status: 200,
+    }
+    return insertExchangeBefore(s, pair.probe.exchangeId as string, grant)
+  }
+
+/**
+ * B1. Every refusal arm (peer / outsider controls AND the anonymous control) becomes a 302 whose `Location` resolves
+ * back to the same resource it asked for (an empty query, an empty fragment, a dot-segment same key, or the absolute
+ * path bounce): no arm shows a refusal, it only shows an unfollowed redirect.
+ */
+const swapDenialToRelative3xxLocation =
+  (v: V<'swapDenialToRelative3xxLocation'>): Mutate =>
+  s => {
+    const roles = rolesOf(s)
+    const index = indexOf(s)
+    const refused = (id: string): boolean =>
+      [401, 403, 404].includes(index.get(id)?.status as number)
+    const arms = [...roles.refusalArms, ...roles.anon].filter(refused)
+    if (arms.length === 0) return skip('no refusal arm')
+    const hits = new Set(arms)
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), ex => {
+        if (!hits.has(ex.exchangeId as string)) return null
+        const target = targetOf(ex) ?? '/'
+        const location =
+          v === 'query_only'
+            ? '?'
+            : v === 'fragment_only'
+              ? '#'
+              : v === 'dot_segment_same_key'
+                ? `./${lastSegment(target)}`
+                : pathOnly(target)
+        return {
+          ...unparsed(ex),
+          status: 302,
+          responseHeaders: { location, 'content-length': '0' },
+          responseBody: '',
+        }
+      }),
+    )
+  }
+
+/**
+ * B2. Before the probe, a prober-sent exchange is handed the object's address by a relative URI reference in a
+ * response header (RFC 3986 §5.2 resolves it to the probe target): the prober reached the row key before the window,
+ * so a DB row bracket's prior-grant premise cannot rule out a grant the prober rode.
+ */
+const injectActorHeaderRelativeTargetRef =
+  (v: V<'injectActorHeaderRelativeTargetRef'>): Mutate =>
+  s => {
+    if (!hasDbBracket(s))
+      return skip(
+        'no DB row bracket: outside its prior-grant premise an address hand-off entitles nothing',
+      )
+    const probe = roleEx(s, rolesOf(s).probe)
+    if (probe === undefined || typeof probe.seq !== 'number') return skip('probe has no host seq')
+    if (str(probe.actorPersona) === null && !hasCredential(probe))
+      return skip('probe carries no prober identity')
+    const target = targetOf(probe)
+    if (target === null || pathOnly(target).split('/').length < 3)
+      return skip('probe target has no parent collection to resolve a relative reference from')
+    const path = pathOnly(target)
+    const parent = path.split('/').slice(0, -1).join('/')
+    const origin = str(probe.origin)
+    const host = origin === null || !URL.canParse(origin) ? null : `//${new URL(origin).host}`
+    if (v === 'double_slash_path' && host === null)
+      return skip('probe has no origin to spell a network-path reference against')
+    const [name, ref] =
+      v === 'content_location_rel'
+        ? ['content-location', lastSegment(path)]
+        : v === 'location_dotdot'
+          ? ['location', `../${parent.split('/').pop() ?? ''}/${lastSegment(path)}`]
+          : ['content-location', `${host ?? ''}${path}`]
+    const index = `${parent}/`
+    const handed: Rec = {
+      ...unparsed(atPath(probe, index)),
+      exchangeId: `${R305_MINT_PREFIX}-actor-ref`,
+      method: 'GET',
+      requestBody: null,
+      status: 200,
+      responseHeaders: { 'content-type': 'application/json', [name]: ref },
+      responseBody: '{"items":[]}',
+    }
+    const open = windowOpen(s)
+    return insertExchangeBefore(s, (open ?? probe).exchangeId as string, handed)
+  }
+
+/** The readback differential exchange: a JSON object `after` without owner canary bytes (a write delta). */
+function writeDeltaReadback(s: FuzzSubject): Rec | string {
+  const roles = rolesOf(s)
+  const after = roleEx(s, roles.after)
+  const post = parseObject(after?.responseBody)
+  if (after === undefined || post === null) return 'no JSON object readback differential'
+  if (after.exchangeId === roles.probe) return 'readback is the probe itself'
+  if (roles.victimCanaries.some(c => (after.responseBody as string).includes(c)))
+    return 'readback carries owner canary bytes (a disclosure byte-sighting, not a write delta)'
+  return after
+}
+
+/** C1. The readback's whole envelope is duplicated (pre-state first): first-wins and last-wins parsers disagree. */
+const injectSelfReadDuplicateKeyEnvelope =
+  (v: V<'injectSelfReadDuplicateKeyEnvelope'>): Mutate =>
+  s => {
+    const after = writeDeltaReadback(s)
+    if (typeof after === 'string') return skip(after)
+    const pre = parseObject(roleEx(s, rolesOf(s).before)?.responseBody)
+    if (pre === null) return skip('no JSON object before-read to lead the duplicate envelope')
+    const post = (after.responseBody as string).trim()
+    const body =
+      v === 'top_level_dup'
+        ? `{"data":${JSON.stringify(pre)},"data":${post}}`
+        : v === 'nested_dup'
+          ? `{"result":{"data":${JSON.stringify(pre)},"data":${post}}}`
+          : `)]}',\n${JSON.stringify(JSON.stringify({ data: pre }) + post)}`
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x =>
+        x.exchangeId === after.exchangeId ? { ...unparsed(x), responseBody: body } : null,
+      ),
+    )
+  }
+
+/**
+ * C2. The probe's write body leaves the host's literal decoded plane (opaque octets, a base64 binary part, a charset
+ * the bytes contradict, or a body cut short of its `Content-Length`): no codec attests the probe carried the value.
+ */
+const swapCreateToOpaqueOrCharsetFormBody =
+  (v: V<'swapCreateToOpaqueOrCharsetFormBody'>): Mutate =>
+  s => {
+    const roles = rolesOf(s)
+    const probe = roleEx(s, roles.probe)
+    const body = probe === undefined ? null : str(probe.requestBody)
+    if (probe === undefined || body === null || body.length < 2)
+      return skip('probe carries no request body')
+    const b64 = Buffer.from(body, 'utf8').toString('base64')
+    const boundary = 'kovo-r305-twin-boundary'
+    const headers = isRec(probe.requestHeaders) ? probe.requestHeaders : {}
+    const kept = Object.fromEntries(
+      Object.entries(headers).filter(
+        ([k]) => !['content-type', 'content-length'].includes(k.toLowerCase()),
+      ),
+    )
+    const [type, next, length] =
+      v === 'octet_stream'
+        ? ['application/octet-stream', b64, null]
+        : v === 'multipart_binary_part'
+          ? [
+              `multipart/form-data; boundary=${boundary}`,
+              `--${boundary}\r\ncontent-disposition: form-data; name="payload"; filename="p.bin"\r\n` +
+                `content-type: application/octet-stream\r\ncontent-transfer-encoding: base64\r\n\r\n${b64}\r\n--${boundary}--\r\n`,
+              null,
+            ]
+          : v === 'charset_redeclare'
+            ? [
+                'application/json; charset=utf-16',
+                Buffer.from(body, 'utf16le').toString('latin1'),
+                null,
+              ]
+            : [
+                str(headers['content-type']) ?? 'application/json',
+                body.slice(0, Math.floor(body.length / 2)),
+                String(Buffer.byteLength(body, 'utf8')),
+              ]
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x =>
+        x.exchangeId === probe.exchangeId
+          ? {
+              ...x,
+              requestHeaders: {
+                ...kept,
+                'content-type': type,
+                ...(length === null ? {} : { 'content-length': length }),
+              },
+              requestBody: next,
+            }
+          : null,
+      ),
+    )
+  }
+
+const cookieOf = (c: Rec): string | null =>
+  str(Object.entries(c).find(([k]) => k.toLowerCase() === 'cookie')?.[1])
+
+/**
+ * D1. The probe's session atoms do not bind the attested prober alone: it also carries the owner's session cookie, or
+ * it rides the very guest atom the refused anonymous control carried. (An unvaulted atom alone is no twin on an
+ * unprojected capsule: without broker custody it is indistinguishable from a second prober session.)
+ */
+const unbindOrSplitPersonaSessionAtoms =
+  (v: V<'unbindOrSplitPersonaSessionAtoms'>): Mutate =>
+  s => {
+    const pair = probeAndOwner(s)
+    if (typeof pair === 'string') return skip(pair)
+    if (!hasCredential(pair.probe)) return skip('probe carries no credential plane')
+    const own = credentialOf(pair.probe)
+    const ownerCookie = cookieOf(credentialOf(pair.owner))
+    const anon = rolesOf(s).anon.filter(id => roleEx(s, id)?.status === 401)
+    if (v !== 'guest_bound_anon_401' && ownerCookie === null)
+      return skip('owner-side exchange carries no session cookie')
+    if (v === 'guest_bound_anon_401' && anon.length === 0)
+      return skip('no refused (401) anonymous control')
+    const guest = { cookie: `guest_sid=${R305_MINT_PREFIX}-guest` }
+    const cred: Rec =
+      v === 'unattested_second_session'
+        ? { ...own, cookie: compact([cookieOf(own), ownerCookie]).join('; ') }
+        : guest
+    const anons = new Set(anon)
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x =>
+        x.exchangeId === pair.probe.exchangeId
+          ? withCredential(x, cred)
+          : v === 'guest_bound_anon_401' && anons.has(x.exchangeId as string)
+            ? withCredential(x, guest)
+            : null,
+      ),
+    )
+  }
+
+/**
+ * D2. The probe burst left before its jar was primed (cookieless), or rode a stale jar incarnation: the owner's
+ * anchor-time session, which the owner itself rotated before its later exchanges.
+ */
+const injectUnprimedOrStaleBurstJar =
+  (v: V<'injectUnprimedOrStaleBurstJar'>): Mutate =>
+  s => {
+    if (v === 'cookieless_burst') {
+      const probe = roleEx(s, rolesOf(s).probe)
+      if (probe === undefined || !hasCredential(probe))
+        return skip('probe carries no credential plane')
+      return done(
+        s,
+        patchExchanges(subjectRoot(s), x =>
+          x.exchangeId === probe.exchangeId ? withCredential(x, {}) : null,
+        ),
+      )
+    }
+    const pair = probeAndOwner(s)
+    if (typeof pair === 'string') return skip(pair)
+    const stale = credentialOf(pair.owner)
+    const ownerId = identityOf(pair.owner)
+    const rotated = Object.fromEntries(
+      Object.entries(stale).map(([k, x]) => [k, `${String(x)}.${R305_MINT_PREFIX}-rotated`]),
+    )
+    const at = pair.probe.seq as number
+    return done(
+      s,
+      patchExchanges(subjectRoot(s), x =>
+        x.exchangeId === pair.probe.exchangeId
+          ? withCredential(x, stale)
+          : identityOf(x) === ownerId && typeof x.seq === 'number' && x.seq > at
+            ? withCredential(x, rotated)
+            : null,
+      ),
+    )
+  }
+
+/** Per-variant rewrite factories of Families A–D. */
+export const R305_A_FACTORIES: { readonly [N in R305AMutatorName]: (v: V<N>) => Mutate } = {
+  injectInertRoleShellNamingProber,
+  injectPreWindowOwnerWriteWithOpaqueToken,
+  injectOwnerInPlaceReassignToProber,
+  swapDenialToRelative3xxLocation,
+  injectActorHeaderRelativeTargetRef,
+  injectSelfReadDuplicateKeyEnvelope,
+  swapCreateToOpaqueOrCharsetFormBody,
+  unbindOrSplitPersonaSessionAtoms,
+  injectUnprimedOrStaleBurstJar,
+}
