@@ -352,7 +352,9 @@ test('a renamed or prebuilt Emulate sidecar is still gated; unrelated services a
   )
   // An unseeded Emulate image fails the read-only seed rule.
   assert.match(
-    checkOf(sidecars['Emulate image, unseeded']).violations.map((v: any) => v.problem).join('\n'),
+    checkOf(sidecars['Emulate image, unseeded'])
+      .violations.map((v: any) => v.problem)
+      .join('\n'),
     /does not seed Emulate from \.kovo\/emulate\.config\.json mounted read-only/,
   )
   // A service that merely mentions `emulate` as an argument is not a sidecar.
