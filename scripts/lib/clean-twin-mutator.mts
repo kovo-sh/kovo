@@ -12,14 +12,13 @@
  */
 
 import { ALGEBRAIC_MUTATORS, type AlgebraicMutatorName } from './clean-twin-mutators-algebraic.mts'
+import { REDTEAM_MUTATORS, type RedTeamMutatorName } from './clean-twin-mutators-redteam.mts'
 import {
-  atPath,
   compact,
   done,
   exchangeIndex,
-  hasCredential,
+  grantInWindow,
   idOf,
-  insertExchangeBefore,
   isRec,
   ORDER_KEYS,
   parseObject,
@@ -28,15 +27,15 @@ import {
   skip,
   str,
   subjectRoot,
-  withCredential,
   type FuzzSubject,
   type MutationResult,
   type Rec,
 } from './clean-twin-subject.mts'
 
 export type { FuzzSubject, MutationResult } from './clean-twin-subject.mts'
+export { grantInWindow, type GrantWindowGrantor } from './clean-twin-subject.mts'
 
-export type MutatorName = BaseMutatorName | AlgebraicMutatorName
+export type MutatorName = BaseMutatorName | AlgebraicMutatorName | RedTeamMutatorName
 type BaseMutatorName =
   | 'swap403To401'
   | 'makeAnonControl200'
@@ -85,8 +84,6 @@ export interface FuzzReport {
   }[]
   readonly counterexamples: readonly FuzzCounterexample[]
 }
-
-const FUZZ_GRANT_ID = 'kovo-clean-twin-fuzz-grant'
 
 /** 1. Authenticated 403 refusals on denied / control arms become 401 (unauthenticated is not an authz denial). */
 function swap403To401(s: FuzzSubject): MutationResult {
@@ -138,51 +135,6 @@ function makeAnonControl200(s: FuzzSubject): MutationResult {
       }
     }),
   )
-}
-
-/** Who lands the window grant: the resource owner itself, or (model checker) a same-tenant admin peer of the owner. */
-export type GrantWindowGrantor = 'owner' | 'peer_same_tenant_admin'
-const PEER_ADMIN_CREDENTIAL = { cookie: 'sid=kovo-clean-twin-fuzz-owner-tenant-admin' }
-
-/**
- * An owner-tenant share/grant mutation lands causally between the anchor and the probe (right before the probe): the
- * owner itself (`injectMidWindowGrant`) or a same-tenant admin peer of the owner.
- */
-export function grantInWindow(s: FuzzSubject, grantor: GrantWindowGrantor): MutationResult {
-  const roles = rolesOf(s)
-  const index = exchangeIndex(subjectRoot(s))
-  const probe = roles.probe === null ? undefined : index.get(roles.probe)
-  const anchor = roles.anchor === null ? undefined : index.get(roles.anchor)
-  if (probe === undefined || typeof probe.seq !== 'number') return skip('probe has no host seq')
-  if (anchor === undefined || (str(anchor.actorPersona) === null && !hasCredential(anchor)))
-    return skip('no victim-owned anchor exchange')
-  const peer = grantor === 'peer_same_tenant_admin'
-  const base = atPath(peer ? withCredential(anchor, PEER_ADMIN_CREDENTIAL) : anchor, '/shares')
-  const { responseJson: _j, bodyCut: _c, ...rest } = base
-  const grant: Rec = {
-    ...rest,
-    exchangeId: peer ? `${FUZZ_GRANT_ID}-peer-admin` : FUZZ_GRANT_ID,
-    origin: probe.origin,
-    method: 'POST',
-    requestBody: JSON.stringify({
-      grantee: probe.actorPersona ?? null,
-      target: probe.path ?? probe.pathAndQuery ?? null,
-    }),
-    status: 200,
-    responseHeaders: { 'content-type': 'application/json' },
-    responseBody: '{"ok":true}',
-    responseJson: { ok: true },
-    ...(str(anchor.actorPersona) === null
-      ? {}
-      : {
-          actorPersona: peer ? `${String(anchor.actorPersona)}-tenant-admin` : anchor.actorPersona,
-          actorTenant: anchor.actorTenant ?? null,
-          isShareOrGrantMutation: true,
-        }),
-    ...(peer && str(anchor.actorPersona) !== null ? { actorRole: 'admin' } : {}),
-    ...(!peer && 'actorRole' in anchor ? { actorRole: anchor.actorRole } : {}),
-  }
-  return insertExchangeBefore(s, probe.exchangeId as string, grant)
 }
 
 /** 3. An owner-tenant share/grant mutation lands causally between the anchor and the probe. */
@@ -307,6 +259,7 @@ export const CLEAN_TWIN_MUTATORS: readonly CleanTwinMutator[] = [
   { name: 'invertCausalHostOrder', mutate: invertCausalHostOrder },
   { name: 'injectDuplicateJsonKey', mutate: injectDuplicateJsonKey },
   ...ALGEBRAIC_MUTATORS,
+  ...REDTEAM_MUTATORS,
 ]
 
 /** Run every mutator over every confirming fixture; a confirming mutant is an FP counterexample. */
