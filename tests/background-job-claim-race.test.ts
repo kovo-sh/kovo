@@ -77,15 +77,21 @@ function jobCaller(mod: BackgroundJobModule, home: string, spawns: { count: numb
         offset += ms
       },
     }
-    return mod.awaitJob(ctx, home, JOB, { app: 'app-a' }, {
-      spawnJob: async () => {
-        spawns.count += 1
-        return process.pid // alive: the spawned job stays `running`
+    return mod.awaitJob(
+      ctx,
+      home,
+      JOB,
+      { app: 'app-a' },
+      {
+        spawnJob: async () => {
+          spawns.count += 1
+          return process.pid // alive: the spawned job stays `running`
+        },
+        deadline: ctx.now(),
+        yieldOn: () => false,
+        keep: () => true,
       },
-      deadline: ctx.now(),
-      yieldOn: () => false,
-      keep: () => true,
-    })
+    )
   }
 }
 
