@@ -49,6 +49,7 @@ import { heldBranches } from './lib/merge-train-operator.mts'
 import { release, status as pressureStatus, type Released } from './lib/merge-train-pressure.mts'
 import { queuePath, readQueue } from './lib/merge-train-queue.mjs'
 import { mergeLockDir, readMergeLockOwner, type MergeLockOwner } from './lib/merge-train-stall.mts'
+import { readStateRecord, type StateRecordRead } from './lib/state-record-read.mts'
 
 /** Consecutive unhealthy ticks that file the backlog row (the brief's escalation rule; a decision threshold). */
 export const ESCALATION_TICKS = 3
@@ -382,19 +383,35 @@ const livenessLine = (r: LivenessRecord): string =>
   `MERGE_TRAIN_LIVENESS state=${r.state} idle_s=${r.idleSeconds ?? '-'} streak=${r.streak}` +
   (r.backlog ? ` backlog=${r.backlog}` : '')
 
-/** The last tick record under `stateDir` (the gate state dir), or null when no tick ran yet. Malformed throws. */
-function readLivenessRecord(stateDir: string): LivenessRecord | null {
-  let text: string
-  try {
-    text = readFileSync(join(stateDir, RECORD_FILE), 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
-    throw err
+const decodeLivenessRecord = (v: unknown): LivenessRecord | null => {
+  const r = v as LivenessRecord | null
+  return r?.v === 1 && typeof r.at === 'string' && typeof r.state === 'string' ? r : null
+}
+
+/**
+ * The last tick record under `stateDir` (the gate state dir), through the shared state-record reader. The record has
+ * no owner: a tick reads an unreadable one (torn by a host crash) as absent and rewrites it; `--status` reports it.
+ */
+function readLivenessRecord(stateDir: string): StateRecordRead<LivenessRecord> {
+  return readStateRecord(join(stateDir, RECORD_FILE), decodeLivenessRecord)
+}
+
+/** The prior tick's record for the next tick: absent or unreadable both start a fresh streak (the tick rewrites it). */
+function priorLivenessRecord(stateDir: string, say: (l: string) => void): LivenessRecord | null {
+  const read = readLivenessRecord(stateDir)
+  switch (read.kind) {
+    case 'parsed':
+      return read.value
+    case 'absent':
+      return null
+    case 'unreadable':
+      say(
+        `MERGE_TRAIN_LIVENESS_RECORD_UNREADABLE why=${JSON.stringify(read.why)} (rewritten this tick)`,
+      )
+      return null
+    default:
+      return assertNever(read)
   }
-  const r = JSON.parse(text) as LivenessRecord
-  if (r?.v !== 1 || typeof r.at !== 'string' || typeof r.state !== 'string')
-    throw new Error(`${join(stateDir, RECORD_FILE)}: not a v1 liveness record`)
-  return r
 }
 
 /** `--status` view of the last tick: never recorded, the record, or why it could not be read. */
@@ -404,11 +421,21 @@ export type LivenessStatus =
   | { readonly kind: 'unreadable'; readonly error: string }
 
 export function readLivenessStatus(stateDir: string): LivenessStatus {
+  let read: StateRecordRead<LivenessRecord>
   try {
-    const record = readLivenessRecord(stateDir)
-    return record ? { kind: 'ok', record } : { kind: 'none' }
+    read = readLivenessRecord(stateDir)
   } catch (err) {
     return { kind: 'unreadable', error: errText(err) }
+  }
+  switch (read.kind) {
+    case 'parsed':
+      return { kind: 'ok', record: read.value }
+    case 'absent':
+      return { kind: 'none' }
+    case 'unreadable':
+      return { kind: 'unreadable', error: `${join(stateDir, RECORD_FILE)}: ${read.why}` }
+    default:
+      return assertNever(read)
   }
 }
 
@@ -514,7 +541,7 @@ export function liveLivenessPorts(
       },
       progressClockMs: () => progressClockMs(env),
       mergeLockOwner: () => readMergeLockOwner(mergeLockDir(repo)),
-      readRecord: () => readLivenessRecord(gate),
+      readRecord: () => priorLivenessRecord(gate, say),
       writeRecord: r => writeJsonAtomic(join(gate, RECORD_FILE), r),
       appendLedger: row => appendDispatchRejection(gate, row),
     },
