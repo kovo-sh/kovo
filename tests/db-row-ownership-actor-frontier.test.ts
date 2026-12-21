@@ -55,3 +55,20 @@ describe('actorLinked: an actor membership in the grant frontier keyed by the ac
     )
   })
 })
+
+describe('actorLinked near-miss (independent review r305-dbop-actor-frontier-two-hop-folded-key-4071fd84-fp)', () => {
+  test('clean twin: a two-hop team membership carries a folded spelling of the actor user key (read and write)', () => {
+    const grant = row('project_teams', 'pt-3', owned(OWNER), {
+      project_id: ['uuid', PROJECT_PK],
+      team_id: ['text', 'team-4471'],
+    })
+    const team = row('teams', 'team-4471', owned(OWNER), { name: ['text', 'guests'] })
+    const member = row('team_members', 'tm-8', owned(OWNER), {
+      team_id: ['text', 'team-4471'],
+      user_id: ['text', ACTOR_PK.replaceAll('-', '').toUpperCase()],
+    })
+    const frontier = [...FRONTIER, OWNER_USER, grant, team, member, ACTOR_USER]
+    assert.equal(reasonOf(settle({ frontier })), 'db_row_diff_row_owner_unattested')
+    assert.equal(reasonOf(settle({ mode: 'write', frontier })), 'db_row_diff_row_owner_unattested')
+  })
+})
