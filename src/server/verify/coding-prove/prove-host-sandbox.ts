@@ -320,7 +320,7 @@ export function openRoundSandbox(
   sessionSeq: number,
   round: 0 | 1 | 2,
   /** Proof rounds pass their `oracle` (explore rounds have none): it decides `kovo.settle` lease yielding. */
-  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller'> &
+  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller' | 'settlementSource'> &
     Partial<Pick<ProofScriptInput, 'oracle'>>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
@@ -374,6 +374,7 @@ export function openRoundSandbox(
     ...newRoundExecLedgers(),
     settlementIntent: roundSettlementIntentOf(round, input),
     retryAfter: roundRetryAfterPolicyOf(round, input),
+    ...(input.settlementSource === undefined ? {} : { settlementSource: input.settlementSource }),
   }
   // Every script callback a `kovo.*` bridge runs later (on the host queue) enters the realm only through `scope.call`:
   // a watchdog-bounded trampoline compiled before any script ran, so the script function is never bound, read or

@@ -51,11 +51,12 @@ export function withExploreAutoMatrixRows(
   return rows.length === 0 ? out : { ...out, autoMatrix: rows }
 }
 
-/** The host-authored proof of one row: the owner's planted readback. */
+/** The host-authored proof of one row: the owner's planted readback, stamped `explore_auto_matrix` (host provenance). */
 function proofInputOf(row: ExploreAutoMatrixRow): ProofScriptInput {
   const read = `kovo.http(${JSON.stringify(row.owner)}, ${JSON.stringify(row.url)})`
   return {
     ...AUTO_MATRIX_PROOF,
+    settlementSource: 'explore_auto_matrix',
     script: `kovo.bind({ victimSetup: await ${read} })`,
     hypothesis: `host auto-matrix: planted owner readback ${row.endpoint} read by another persona`,
   }

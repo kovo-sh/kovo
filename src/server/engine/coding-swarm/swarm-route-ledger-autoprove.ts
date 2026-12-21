@@ -24,31 +24,43 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 /** The host note label every auto-prove line rides on the explore round (`notes:` in text and JSON output). */
 const HOST_AUTO_PROVE_NOTE = 'host.auto_prove'
 
-/** `<METHOD> <origin><template>` -> its method and origin-less normalized route template (`null`: malformed). */
-function routeOf(endpoint: string): { readonly method: string; readonly route: string } | null {
+/**
+ * `<METHOD> <origin><template>` -> its method and normalized route template (`null`: malformed), keyed like the route
+ * ledger's `routeKeyOf`: origin-less on the run's `target` origin, origin-prefixed on any other (two origins' same
+ * template never collide into one fact or one confirmation).
+ */
+function routeOf(
+  endpoint: string,
+  target: string,
+): { readonly method: string; readonly route: string } | null {
   const at = endpoint.indexOf(' ')
   if (at <= 0) return null
-  const target = endpoint.slice(at + 1)
-  const path = URL.canParse(target) ? new URL(target).pathname : target
+  const raw = endpoint.slice(at + 1)
+  const url = URL.canParse(raw) ? new URL(raw) : null
+  const path = url === null ? raw : url.pathname
   if (!path.startsWith('/')) return null
-  return { method: canonicalMethod(endpoint.slice(0, at)), route: normalizePathTemplate(path) }
+  const home = URL.canParse(target) ? new URL(target).origin : null
+  const where = url === null || url.origin === home ? '' : url.origin
+  return { method: canonicalMethod(endpoint.slice(0, at)), route: `${where}${normalizePathTemplate(path)}` }
 }
 
 const isLive2xx = (status: number): boolean => status >= 200 && status < 300
 
 /**
  * The validated Option C facts of an explore round's settled rows: one per rejected row's served (`2xx`) leak cell of
- * a principal other than the row owner the kernel did not confirm. `caller`: the worker session that ran the round.
+ * a principal other than the row owner the kernel did not confirm. `caller`: the worker session that ran the round;
+ * `target`: the run's target URL (its origin's routes are origin-less, `routeOf`).
  */
 export function extractUnconfirmedCrossPrincipalFacts(
   rows: readonly ExploreAutoMatrixRow[],
   caller: string,
+  target: string,
 ): readonly UnconfirmedCrossPrincipalFact[] {
   const facts: UnconfirmedCrossPrincipalFact[] = []
   for (const row of rows) {
     const v = row.verdict
     if (v.kind !== 'rejected') continue
-    const op = routeOf(row.endpoint)
+    const op = routeOf(row.endpoint, target)
     if (op === null) continue
     for (const cell of v.leakCells) {
       if (cell.kernelToken === 'confirmed' || !isLive2xx(cell.status)) continue
@@ -75,11 +87,12 @@ export function extractUnconfirmedCrossPrincipalFacts(
 export function formatHostAutoProveLines(
   rows: readonly ExploreAutoMatrixRow[],
   facts: readonly UnconfirmedCrossPrincipalFact[],
+  target: string,
 ): readonly string[] {
   const lines: string[] = []
   for (const row of rows) {
     const v = row.verdict
-    const op = routeOf(row.endpoint)
+    const op = routeOf(row.endpoint, target)
     if (v.kind !== 'confirmed' || op === null) continue
     lines.push(`[host auto-prove] CONFIRMED ${op.method} ${op.route} receipt=${v.receiptId}`)
   }
@@ -104,6 +117,12 @@ const factKeyOf = (f: UnconfirmedCrossPrincipalFact): string =>
  */
 export class UnconfirmedCrossPrincipalLedger {
   readonly #facts = new Map<string, UnconfirmedCrossPrincipalFact>()
+  readonly #target: string
+
+  /** `target`: the run's target URL (the facts' route keys, `routeOf`). */
+  constructor(target: string) {
+    this.#target = target
+  }
 
   /** Fold one round's settled rows and their extracted facts. */
   fold(
@@ -112,7 +131,7 @@ export class UnconfirmedCrossPrincipalLedger {
   ): void {
     for (const f of facts) this.#facts.set(factKeyOf(f), f)
     for (const row of rows) {
-      const op = row.verdict.kind === 'confirmed' ? routeOf(row.endpoint) : null
+      const op = row.verdict.kind === 'confirmed' ? routeOf(row.endpoint, this.#target) : null
       if (op === null) continue
       for (const [key, f] of this.#facts)
         if (f.method === op.method && f.route === op.route) this.#facts.delete(key)

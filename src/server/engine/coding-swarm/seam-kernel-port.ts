@@ -417,7 +417,7 @@ export function createSeamKernelPort(
       if (first) st.bump('kernel.proof_drain_ms', Math.round(performance.now() - startedMs))
       if (first) rounds.reportQuiesceTelemetry()
     },
-    runProofScript: input => runProofScript(input, 'agent_prove'),
+    runProofScript: ({ settlementSource: _s, ...input }) => runProofScript(input, 'agent_prove'),
   }
 
   /** One tracked proof of `source` (an agent's `--prove`, or a host-authored explore auto-matrix row). */

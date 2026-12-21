@@ -49,7 +49,7 @@ test('grammar: --parent-receipt parses distinct trimmed ids; absent = []; empty 
   assert.equal(JSON.parse(empty as string).error, 'usage_error')
   assert.match(String(empty), /--parent-receipt needs comma-separated receipt ids/)
   const explore = parseKovoRunArgv(['--parent-receipt', 'f-1'])
-  assert.match(String(explore), /--parent-receipt is only valid with --prove/)
+  assert.match(String(explore), /--parent-receipt is only valid in proof mode \(--oracle <o>/)
 })
 
 const confirmedOutcome = (receiptId: string): ProofScriptOutcome => ({

@@ -109,7 +109,7 @@ export function strayKovoRunFlagReason(flag: KovoRunFlag, mode: KovoRunMode): st
   if (KOVO_RUN_FLAG_SPEC[flag].modes.includes('premise') && !kovoRunFlagAllowsMode(flag, 'prove'))
     return `--${flag} is only valid with --premise '<METHOD> <path>'`
   return mode === 'explore'
-    ? `--${flag} is only valid with --prove [<oracle>]`
+    ? `--${flag} is only valid in proof mode (--oracle <o>, or the legacy --prove [<oracle>])`
     : `--${flag} is only valid for explore runs (a prove verdict is already JSON)`
 }
 
