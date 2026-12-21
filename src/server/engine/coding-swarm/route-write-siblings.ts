@@ -20,8 +20,12 @@ export const isStateChangingOp = (op: string): boolean => isStateChangingMethod(
 /** The `/shape` of one `METHOD /template[ oracle]` op. */
 export const opShapeOf = (op: string): string => normalizeRouteShape(templateOf(op))
 
-/** `true` when the op's `/shape` carries an object-id segment (`{id}`, the canonical route normalizer's fold). */
-export const isIdBearingOp = (op: string): boolean => opShapeOf(op).split('/').includes('{id}')
+/**
+ * A single-stratum live write foothold: one stratum's `2xx` on a state-changing op whose `/shape` carries an object-id
+ * segment (`{id}`, the canonical route normalizer's fold): raw method + status, no path vocabulary.
+ */
+export const isLiveWriteFoothold = (op: string, strata2xx: readonly string[]): boolean =>
+  strata2xx.length === 1 && isStateChangingOp(op) && opShapeOf(op).split('/').includes('{id}')
 
 /**
  * Method-class route family key (`read /x` / `write /x`): a read prove or read thrash on a family never retires or
