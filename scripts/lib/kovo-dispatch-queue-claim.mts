@@ -14,7 +14,13 @@
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type BootIdentity, bootIdentity, parseBootIdentity, sameOwner } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  type OwnerAlive,
+  parseBootIdentity,
+  sameOwner,
+} from './boot-safe-lock.mts'
 import { acquirePidLock, releasePidLock } from './pid-claim.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 
@@ -75,7 +81,7 @@ function readLiveReservation(file: string): StoredReservation | null {
   }
 }
 
-type ClaimDeps = { pid: number; isPidAlive: (pid: number) => boolean; overlap: Overlap }
+type ClaimDeps = { pid: number; isPidAlive: OwnerAlive; overlap: Overlap }
 
 /** First live foreign reservation colliding with `mine` (dead holders pruned), or null. */
 function firstCollision(dir: string, mine: QueueReservation, deps: ClaimDeps): string | null {
@@ -84,7 +90,7 @@ function firstCollision(dir: string, mine: QueueReservation, deps: ClaimDeps): s
     const file = join(dir, name)
     const other = readLiveReservation(file)
     if (other === null || other.pid === deps.pid) continue
-    if (!deps.isPidAlive(other.pid) || !sameOwner(other.pid, other.owner)) {
+    if (!deps.isPidAlive(other.pid, other.owner) || !sameOwner(other.pid, other.owner)) {
       rmSync(file, { force: true })
       continue
     }

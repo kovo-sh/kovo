@@ -975,7 +975,7 @@ test(
     const undecodable: string[] = []
     const deps = {
       selfPid: process.pid,
-      isPidAlive: (pid: number) => ownerAlive(pid, null),
+      isPidAlive: ownerAlive,
       onUndecodable: (f: string, why: string) => undecodable.push(`${f}: ${why}`),
     }
     assert.equal(parkedRedispatchPid(stateDir, 's1', deps), peer, 'a live parked dispatcher holds')

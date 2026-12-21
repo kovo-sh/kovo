@@ -9,8 +9,8 @@
  * dispatcher publishes `<runs>/.queue-parked/<pid>.json` `{ pid, streams }`. The reap counts a live foreign entry
  * naming the stream as live work and keeps the park. A dead pid's entry is pruned on sight (stale-lock safe), so a
  * crashed dispatcher never holds a waiter. The `.`-prefixed directory is skipped by the run-descriptor scan. The
- * prune (on the file-name pid) and the stream filter run before an entry is validated, so a bad entry of another
- * stream never blocks this wait. A LIVE entry that names the stream but cannot take part in the mutual-park order
+ * prune (on the file-name pid, judged with the entry's recorded owner: a reused PID is dead) and the stream filter run
+ * before an entry is validated, so a bad entry of another stream never blocks this wait. A LIVE entry that names the stream but cannot take part in the mutual-park order
  * (legacy `{ pid, streams }`, pid not matching its file) or whose streams cannot be read at all (unreadable,
  * unparseable, no streams list) fails closed (pmr-674c1670ea35): it is reported and holds as non-mutual live work
  * until its pid exits and the prune removes it.
@@ -23,7 +23,12 @@
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type BootIdentity, bootIdentity, parseBootIdentity, sameOwner } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  type OwnerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 
 interface ParkedEntry {
@@ -86,7 +91,7 @@ function readEntry(file: string, pid: number, key: string): EntryRead {
   }
 }
 
-/** `<pid>.json` -> pid (the prune runs on the file name, before any parse); null for any other name. */
+/** `<pid>.json` -> pid (the prune runs on the file-name pid, before the entry is validated); null for any other name. */
 function entryPid(name: string): number | null {
   const stem = name.slice(0, -'.json'.length)
   const pid = Number(stem)
@@ -136,7 +141,7 @@ export function parkedRedispatchPid(
     onUndecodable,
   }: {
     selfPid: number
-    isPidAlive: (pid: number) => boolean
+    isPidAlive: OwnerAlive
     onUndecodable: (file: string, why: string) => void
   },
 ): number | null {
@@ -159,11 +164,12 @@ export function parkedRedispatchPid(
       onUndecodable(file, 'file name is not <pid>.json')
       continue
     }
-    if (pid !== selfPid && !isPidAlive(pid)) {
+    const read = readEntry(file, pid, key)
+    // A dead pid, or a live one whose recorded owner proves it reused (another boot, another start time): a dead entry.
+    if (pid !== selfPid && !isPidAlive(pid, read.kind === 'entry' ? read.entry.owner : null)) {
       rmSync(file, { force: true })
       continue
     }
-    const read = readEntry(file, pid, key)
     switch (read.kind) {
       case 'gone':
       case 'other-streams':
@@ -174,11 +180,6 @@ export function parkedRedispatchPid(
         if (pid !== selfPid) foreign.push({ pid, tie: null })
         continue
       case 'entry':
-        // A live pid whose recorded owner proves it reused (another boot, another start time) is a dead entry.
-        if (pid !== selfPid && !sameOwner(pid, read.entry.owner)) {
-          rmSync(file, { force: true })
-          continue
-        }
         if (pid === selfPid) self = read.entry
         else foreign.push({ pid, tie: read.entry })
         continue

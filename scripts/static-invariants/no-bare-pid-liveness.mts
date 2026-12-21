@@ -10,17 +10,34 @@
  *   - a record pid is a `pid` property read off a record (`rec.pid`, `meta?.pid`, `entry['pid']`; `process.pid` is the
  *     caller itself), a binding destructured off a record (`const { pid } = meta`, `({ pid: holder }) => …`,
  *     `for (const { pid } of rows)`), or a const initialised from such a read (`const pid = meta.pid`);
- *   - a probe wrapper is a function that hands one of its parameters to `process.kill(<param>, 0)`, or that hands it to
- *     another probe wrapper while judging nothing else (no other parameter of its own reaches its body: `ownerAlive(pid,
- *     id)` judges `id` too, so it is no bare wrapper). Wrappers are followed across files: an exported wrapper
- *     (`export function`, `export const`, `export { a as b }`, `export { a } from`) is a wrapper in every importer
- *     (named, renamed or namespace import), to a fixed point;
- *   - a violation is `process.kill(<record pid>, 0)` or a wrapper call with a record pid in the probed slot.
- * A module-private function named `spawnedChildAlive` / `spawnedChildGroupAlive` is the same-boot probe of a child
- * THIS process spawned (a live `ChildProcess` handle, never a persisted record) and is no wrapper; exporting one makes
- * it an ordinary wrapper again, so the name never carries a record pid out of its module.
+ *   - a probe is `process.kill(<x>, 0)` or `ownerAlive(<x>, null | undefined)` / `ownerAlive(<x>)` (no identity: it
+ *     judges the PID alone, QA bug-hunt c5f18ef02). A probe wrapper is a function that probes one of its parameters,
+ *     directly or through another probe wrapper, while judging nothing else (no other parameter of its own reaches its
+ *     body: `ownerAlive(pid, id)` judges `id` too, so it is no bare wrapper). Wrappers are followed across files: an
+ *     exported wrapper (`export function`, `export const`, `export { a as b }`, `export { a } from`) is a wrapper in
+ *     every importer (named, renamed or namespace import), to a fixed point;
+ *   - an injected probe is a parameter (positional, or a destructured option) whose value is a probe: its default
+ *     (`isAlive = pidLive`, `{ isAlive = p => ownerAlive(p, null) }`) or what a caller hands in (`f(x, pidLive)`,
+ *     `f({ isPidAlive: alive })`). A function that calls such a parameter with a record pid (`isAlive(h.pid)`), or hands
+ *     it on to one that does, is a sink of that parameter, followed across files like wrappers;
+ *   - a violation is a probe or wrapper call with a record pid in the probed slot (and no identity in an `ownerAlive`
+ *     identity slot), or a probe reaching a sink (the injected `isAlive(h.pid, h.owner)` with `ownerAlive` is clean).
+ * A legacy record that carries no owner identity at all keeps its PID probe only through a DIRECT call of
+ * `legacyPidOnlyAlive` exported by scripts/lib/boot-safe-lock.mts; handed on as a value or wrapped, it is an ordinary
+ * probe. A module-private function named `spawnedChildAlive` / `spawnedChildGroupAlive` is the same-boot probe of a
+ * child THIS process spawned (a live `ChildProcess` handle, never a persisted record) and is no wrapper; exporting one
+ * makes it an ordinary wrapper again, so the name never carries a record pid out of its module.
  */
 import ts from 'typescript-v6'
+import {
+  type FunctionLike,
+  type ParamRef,
+  exportedFns,
+  isFunctionLiteral,
+  localExports,
+  paramRef,
+  resolveBinding,
+} from '../lib/ts-lexical-binding.mts'
 import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
 
@@ -31,20 +48,42 @@ const SPAWNED_CHILD_PROBES: ReadonlySet<string> = new Set([
   'spawnedChildAlive',
   'spawnedChildGroupAlive',
 ])
+const BOOT_SAFE_LOCK = 'scripts/lib/boot-safe-lock.mts'
+/** The one legacy owner-less PID probe, honoured only as a direct call of the boot-safe-lock export. */
+const LEGACY_PID_PROBE = 'legacyPidOnlyAlive'
 
-/** Probed parameter index per wrapper name. */
-type Wrappers = Map<string, number>
-/** What a file imports: local binding -> wrapper slot, namespace binding -> the module's exported wrappers. */
-interface ImportedWrappers {
-  readonly named: Wrappers
-  readonly namespaces: Map<string, Wrappers>
+/** A probe's call shape: the slot it judges, and the identity slot that makes it no probe (null: always a probe). */
+interface ProbeSig {
+  readonly slot: number
+  readonly identity: number | null
+}
+const KILL_PROBE: ProbeSig = { slot: 0, identity: null }
+/** `ownerAlive(pid, id)`: a probe of `pid` only while `id` is absent. */
+const OWNER_ALIVE: ProbeSig = { slot: 0, identity: 1 }
+
+/** One call through a parameter-held function: what each argument is (`null` = absent / null / undefined). */
+type ArgKind = 'record' | 'null' | 'other'
+interface Sink {
+  readonly index: number
+  /** The destructured option / property of the parameter called (`{ isAlive }`, `o.isAlive`), or null. */
+  readonly key: string | null
+  readonly args: readonly ArgKind[]
+  /** The record pid read it is called with (reported). */
+  readonly read: string
+}
+/** What a file binds by name: probe wrappers, or sink functions. */
+type Named<T> = Map<string, T>
+interface Imported<T> {
+  readonly named: Named<T>
+  readonly namespaces: Map<string, Named<T>>
 }
 interface FileView {
-  readonly local: Wrappers
-  readonly exported: Wrappers
+  readonly local: Named<ProbeSig>
+  readonly exported: Named<ProbeSig>
+  readonly imported: Imported<ProbeSig>
+  /** Local names (`x`, `ns.x`) bound to the boot-safe-lock legacy probe. */
+  readonly legacy: ReadonlySet<string>
 }
-type FunctionLike = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction
-
 /** `process.kill(<x>, 0)`: the signal-0 existence probe. */
 function isBareKillProbe(n: ts.CallExpression): boolean {
   const callee = unwrapExpression(n.expression)
@@ -63,6 +102,17 @@ const isProcess = (e: ts.Expression | undefined): boolean => {
   return ts.isIdentifier(n) && n.text === 'process'
 }
 
+/** Absent, `null`, `undefined` or `void x`: no identity. */
+function isNullish(e: ts.Expression | undefined): boolean {
+  if (e === undefined) return true
+  const n = unwrapExpression(e)
+  return (
+    n.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isIdentifier(n) && n.text === 'undefined') ||
+    ts.isVoidExpression(n)
+  )
+}
+
 /** `rec.pid` / `rec?.pid` / `rec['pid']`, wrappers peeled; `process.pid` (the caller itself) is no record read. */
 function isPidPropertyRead(n: ts.Expression): boolean {
   const named =
@@ -71,63 +121,6 @@ function isPidPropertyRead(n: ts.Expression): boolean {
       ts.isStringLiteralLike(n.argumentExpression) &&
       n.argumentExpression.text === 'pid')
   return named && !isProcess(n.expression)
-}
-
-function bindingNames(name: ts.BindingName, out: ts.Identifier[]): void {
-  if (ts.isIdentifier(name)) out.push(name)
-  else for (const el of name.elements) if (!ts.isOmittedExpression(el)) bindingNames(el.name, out)
-}
-
-function declaredIn(decls: readonly ts.VariableDeclaration[], text: string): ts.Identifier | null {
-  for (const d of decls) {
-    const ids: ts.Identifier[] = []
-    bindingNames(d.name, ids)
-    const hit = ids.find(id => id.text === text)
-    if (hit) return hit
-  }
-  return null
-}
-
-function declaredInStatements(stmts: readonly ts.Statement[], text: string): ts.Node | null {
-  for (const s of stmts) {
-    if (ts.isVariableStatement(s)) {
-      const hit = declaredIn(s.declarationList.declarations, text)
-      if (hit) return hit
-    } else if ((ts.isFunctionDeclaration(s) || ts.isClassDeclaration(s)) && s.name?.text === text)
-      return s.name
-  }
-  return null
-}
-
-/** The binding identifier `id` refers to: the nearest enclosing declaration of its name (lexical walk). */
-function resolveBinding(id: ts.Identifier): ts.Node | null {
-  for (let at: ts.Node | undefined = id.parent; at !== undefined; at = at.parent) {
-    let hit: ts.Node | null = null
-    if (ts.isFunctionLike(at)) {
-      for (const p of at.parameters) {
-        const ids: ts.Identifier[] = []
-        bindingNames(p.name, ids)
-        hit ??= ids.find(n => n.text === id.text) ?? null
-      }
-    } else if (
-      ts.isBlock(at) ||
-      ts.isSourceFile(at) ||
-      ts.isModuleBlock(at) ||
-      ts.isCaseClause(at)
-    ) {
-      hit = declaredInStatements(at.statements, id.text)
-    } else if (
-      (ts.isForStatement(at) || ts.isForOfStatement(at) || ts.isForInStatement(at)) &&
-      at.initializer &&
-      ts.isVariableDeclarationList(at.initializer)
-    ) {
-      hit = declaredIn(at.initializer.declarations, id.text)
-    } else if (ts.isCatchClause(at) && at.variableDeclaration) {
-      hit = declaredIn([at.variableDeclaration], id.text)
-    }
-    if (hit) return hit
-  }
-  return null
 }
 
 /** The record a destructured `pid` binding came off (`meta` in `const { pid } = meta`), or null when it is no such. */
@@ -169,20 +162,28 @@ function recordPidRead(e: ts.Expression | undefined, sf: ts.SourceFile): string 
   return null
 }
 
-/** The probed slot of a call through a known wrapper (`alive(x)`, `ns.alive(x)`), or undefined. */
-function wrapperSlot(call: ts.CallExpression, wrappers: Wrappers, imported: ImportedWrappers) {
-  const callee = unwrapExpression(call.expression)
-  if (ts.isIdentifier(callee)) return wrappers.get(callee.text) ?? imported.named.get(callee.text)
-  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression))
-    return imported.namespaces.get(callee.expression.text)?.get(callee.name.text)
+const argKind = (e: ts.Expression | undefined, sf: ts.SourceFile): ArgKind =>
+  recordPidRead(e, sf) !== null ? 'record' : isNullish(e) ? 'null' : 'other'
+
+/** Does a call shaped `args` through `sig` probe a record pid bare? */
+const bareRecordProbe = (args: readonly ArgKind[], sig: ProbeSig): boolean =>
+  args[sig.slot] === 'record' &&
+  (sig.identity === null || (args[sig.identity] ?? 'null') === 'null')
+
+/** The wrapper a call goes through by name (`alive(x)`, `ns.alive(x)`), or undefined. */
+function namedSig(callee: ts.Expression, local: Named<ProbeSig>, imported: Imported<ProbeSig>) {
+  const n = unwrapExpression(callee)
+  if (ts.isIdentifier(n)) return local.get(n.text) ?? imported.named.get(n.text)
+  if (ts.isPropertyAccessExpression(n) && ts.isIdentifier(n.expression))
+    return imported.namespaces.get(n.expression.text)?.get(n.name.text)
   return undefined
 }
 
 /** Index of the parameter `fn` probes bare (directly, or through a wrapper while judging nothing else), or -1. */
 function probedParamIndex(
   fn: FunctionLike,
-  wrappers: Wrappers,
-  imported: ImportedWrappers,
+  wrappers: Named<ProbeSig>,
+  imported: Imported<ProbeSig>,
 ): number {
   const names = fn.parameters.map(p => (ts.isIdentifier(p.name) ? p.name.text : null))
   const used = new Set<string>()
@@ -196,8 +197,13 @@ function probedParamIndex(
     if (ts.isIdentifier(n) && names.includes(n.text)) used.add(n.text)
     if (ts.isCallExpression(n)) {
       if (isBareKillProbe(n)) direct = direct >= 0 ? direct : paramAt(n.arguments[0])
-      const slot = wrapperSlot(n, wrappers, imported)
-      if (slot !== undefined && derived < 0) derived = paramAt(n.arguments[slot])
+      const sig = namedSig(n.expression, wrappers, imported)
+      if (
+        sig !== undefined &&
+        derived < 0 &&
+        (sig.identity === null || isNullish(n.arguments[sig.identity]))
+      )
+        derived = paramAt(n.arguments[sig.slot])
     }
     ts.forEachChild(n, visit)
   }
@@ -206,181 +212,341 @@ function probedParamIndex(
   return derived >= 0 && used.size === 1 ? derived : -1
 }
 
-const hasExportModifier = (n: ts.Node): boolean =>
-  ts.canHaveModifiers(n) &&
-  (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
-
 /** Wrapper functions and aliases of `sf` (to a same-file fixed point) and the names it exports them under. */
 function fileWrappers(
+  rel: string,
   sf: ts.SourceFile,
-  imported: ImportedWrappers,
-  reexported: Wrappers,
-): FileView {
-  const local: Wrappers = new Map()
-  const exportedLocals = new Set<string>()
+  imported: Imported<ProbeSig>,
+  reexported: Named<ProbeSig>,
+): { local: Named<ProbeSig>; exported: Named<ProbeSig> } {
+  // boot-safe-lock's `ownerAlive` is a probe whenever its identity is absent.
+  const local: Named<ProbeSig> = new Map(
+    rel === BOOT_SAFE_LOCK ? [['ownerAlive', OWNER_ALIVE]] : [],
+  )
+  const exportAs = localExports(sf)
+  const exportedLocals = new Set(exportAs.values())
   const candidates: Array<{ name: string; fn: FunctionLike | null; alias: string | null }> = []
   const visit = (n: ts.Node): void => {
-    if (ts.isFunctionDeclaration(n) && n.name) {
+    if (ts.isFunctionDeclaration(n) && n.name)
       candidates.push({ name: n.name.text, fn: n, alias: null })
-      if (hasExportModifier(n)) exportedLocals.add(n.name.text)
-    } else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
+    else if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) {
       const init = unwrapExpression(n.initializer)
-      const exported = hasExportModifier(n.parent.parent)
-      if (exported) exportedLocals.add(n.name.text)
-      if (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
-        candidates.push({ name: n.name.text, fn: init, alias: null })
+      if (isFunctionLiteral(init)) candidates.push({ name: n.name.text, fn: init, alias: null })
       else if (ts.isIdentifier(init))
         candidates.push({ name: n.name.text, fn: null, alias: init.text })
     }
     ts.forEachChild(n, visit)
   }
   visit(sf)
-  const exportAs = new Map<string, string>()
-  for (const s of sf.statements) {
-    if (
-      !ts.isExportDeclaration(s) ||
-      s.moduleSpecifier ||
-      !s.exportClause ||
-      !ts.isNamedExports(s.exportClause)
-    )
-      continue
-    for (const el of s.exportClause.elements)
-      exportAs.set(el.name.text, (el.propertyName ?? el.name).text)
-  }
-  for (const name of exportAs.values()) exportedLocals.add(name)
   let grew = true
   while (grew) {
     grew = false
     for (const c of candidates) {
       if (local.has(c.name)) continue
       if (SPAWNED_CHILD_PROBES.has(c.name) && !exportedLocals.has(c.name)) continue
-      const index =
+      const sig =
         c.fn !== null
-          ? probedParamIndex(c.fn, local, imported)
-          : (local.get(c.alias!) ?? imported.named.get(c.alias!) ?? -1)
-      if (index >= 0) {
-        local.set(c.name, index)
+          ? { slot: probedParamIndex(c.fn, local, imported), identity: null }
+          : (local.get(c.alias!) ?? imported.named.get(c.alias!))
+      if (sig !== undefined && sig.slot >= 0) {
+        local.set(c.name, sig)
         grew = true
       }
     }
   }
-  const exported: Wrappers = new Map(reexported)
-  const slotOf = (name: string) => local.get(name) ?? imported.named.get(name)
-  for (const name of exportedLocals) {
-    const slot = exportAs.has(name) ? undefined : slotOf(name)
-    if (slot !== undefined) exported.set(name, slot)
-  }
+  const exported: Named<ProbeSig> = new Map(reexported)
   for (const [as, name] of exportAs) {
-    const slot = slotOf(name)
-    if (slot !== undefined) exported.set(as, slot)
+    const sig = local.get(name) ?? imported.named.get(name)
+    if (sig !== undefined) exported.set(as, sig)
   }
   return { local, exported }
 }
 
-/** Import bindings of `rel` that name an exported wrapper of the module they come from. */
-function importedWrappers(
+/** Import bindings of `rel` naming an export of the module they come from (`exportsOf`), and its re-exports. */
+function importedFrom<T>(
   ctx: RepoInvariantContext,
   rel: string,
-  exportsOf: ReadonlyMap<string, Wrappers>,
-): { imported: ImportedWrappers; reexported: Wrappers } {
-  const imported: ImportedWrappers = { named: new Map(), namespaces: new Map() }
-  const reexported: Wrappers = new Map()
+  exportsOf: ReadonlyMap<string, Named<T>>,
+): { imported: Imported<T>; reexported: Named<T>; legacy: Set<string> } {
+  const imported: Imported<T> = { named: new Map(), namespaces: new Map() }
+  const reexported: Named<T> = new Map()
+  const legacy = new Set<string>()
   const sf = ctx.sourceFile(rel)
   let resolvedBySpec: Map<string, string | null> | null = null
-  const target = (spec: ts.Expression): Wrappers | undefined => {
-    if (!ts.isStringLiteralLike(spec)) return undefined
+  const resolved = (spec: ts.Expression): string | null => {
+    if (!ts.isStringLiteralLike(spec)) return null
     resolvedBySpec ??= new Map(ctx.imports(rel).map(e => [e.specifier, e.resolved]))
-    const to = resolvedBySpec.get(spec.text)
-    return to ? exportsOf.get(to) : undefined
+    return resolvedBySpec.get(spec.text) ?? null
   }
   for (const s of sf.statements) {
     if (ts.isImportDeclaration(s) && s.importClause && !s.importClause.isTypeOnly) {
       const bindings = s.importClause.namedBindings
-      if (!bindings) continue
-      const mod = target(s.moduleSpecifier)
-      if (!mod) continue
-      if (ts.isNamespaceImport(bindings)) imported.namespaces.set(bindings.name.text, mod)
-      else
-        for (const el of bindings.elements) {
-          const slot = mod.get((el.propertyName ?? el.name).text)
-          if (slot !== undefined && !el.isTypeOnly) imported.named.set(el.name.text, slot)
-        }
+      const to = bindings ? resolved(s.moduleSpecifier) : null
+      const mod = to === null ? undefined : exportsOf.get(to)
+      if (!bindings || to === null) continue
+      if (ts.isNamespaceImport(bindings)) {
+        if (mod) imported.namespaces.set(bindings.name.text, mod)
+        if (to === BOOT_SAFE_LOCK) legacy.add(`${bindings.name.text}.${LEGACY_PID_PROBE}`)
+        continue
+      }
+      for (const el of bindings.elements) {
+        if (el.isTypeOnly) continue
+        const name = (el.propertyName ?? el.name).text
+        if (to === BOOT_SAFE_LOCK && name === LEGACY_PID_PROBE) legacy.add(el.name.text)
+        const v = mod?.get(name)
+        if (v !== undefined) imported.named.set(el.name.text, v)
+      }
     } else if (
       ts.isExportDeclaration(s) &&
       s.moduleSpecifier &&
       s.exportClause &&
       ts.isNamedExports(s.exportClause)
     ) {
-      const mod = target(s.moduleSpecifier)
+      const to = resolved(s.moduleSpecifier)
+      const mod = to === null ? undefined : exportsOf.get(to)
       if (!mod) continue
       for (const el of s.exportClause.elements) {
-        const slot = mod.get((el.propertyName ?? el.name).text)
-        if (slot !== undefined) reexported.set(el.name.text, slot)
+        const v = mod.get((el.propertyName ?? el.name).text)
+        if (v !== undefined) reexported.set(el.name.text, v)
       }
     }
   }
-  return { imported, reexported }
+  return { imported, reexported, legacy }
 }
 
-const sameWrappers = (a: Wrappers | undefined, b: Wrappers): boolean =>
-  (a?.size ?? 0) === b.size && [...b].every(([k, v]) => a?.get(k) === v)
+function sameMap<T>(a: Named<T> | undefined, b: Named<T>, eq: (x: T, y: T) => boolean): boolean {
+  return (
+    (a?.size ?? 0) === b.size && [...b].every(([k, v]) => a?.has(k) === true && eq(a.get(k)!, v))
+  )
+}
+const sameSig = (x: ProbeSig, y: ProbeSig) => x.slot === y.slot && x.identity === y.identity
+const sinkId = (s: Sink) => `${s.index}|${s.key ?? ''}|${s.args.join(',')}`
+const sameSinks = (x: readonly Sink[], y: readonly Sink[]) =>
+  x.length === y.length && x.every((s, i) => sinkId(s) === sinkId(y[i]!))
 
-/** `line: text [pid read]` of each bare liveness probe of a record's pid in `sf`. */
-function recordPidProbes(
+/** The probe a value expression is (a wrapper, an inline probe function, `ownerAlive`, a probe default), or null. */
+function probeOf(
+  e: ts.Expression | undefined,
+  v: FileView,
+  seen = new Set<ts.Node>(),
+): ProbeSig | null {
+  if (e === undefined) return null
+  const n = unwrapExpression(e)
+  if (seen.has(n)) return null
+  seen.add(n)
+  if (isFunctionLiteral(n)) {
+    const slot = probedParamIndex(n, v.local, v.imported)
+    return slot >= 0 ? { slot, identity: null } : null
+  }
+  if (ts.isConditionalExpression(n))
+    return probeOf(n.whenTrue, v, seen) ?? probeOf(n.whenFalse, v, seen)
+  if (ts.isBinaryExpression(n)) {
+    const op = n.operatorToken.kind
+    if (op !== ts.SyntaxKind.QuestionQuestionToken && op !== ts.SyntaxKind.BarBarToken) return null
+    return probeOf(n.left, v, seen) ?? probeOf(n.right, v, seen)
+  }
+  const named = namedSig(n, v.local, v.imported)
+  if (named !== undefined || !ts.isIdentifier(n)) return named ?? null
+  // A parameter / option default, or a const alias (`const isAlive = o.isAlive ?? alive`).
+  const b = resolveBinding(n)
+  const holder = b?.parent
+  if (holder === undefined || !('name' in holder) || holder.name !== b) return null
+  if (ts.isParameter(holder) || ts.isBindingElement(holder))
+    return probeOf(holder.initializer, v, seen)
+  if (
+    ts.isVariableDeclaration(holder) &&
+    holder.initializer &&
+    !isFunctionLiteral(holder.initializer)
+  )
+    return probeOf(holder.initializer, v, seen)
+  return null
+}
+
+/** The value a call hands to a sink's parameter (`f(x, alive)`, `f({ isAlive: alive })`, `f(deps)`), or undefined. */
+function injectedAt(call: ts.CallExpression, s: Sink): ts.Expression | undefined {
+  const arg = call.arguments[s.index]
+  if (arg === undefined || s.key === null) return arg
+  let obj = unwrapExpression(arg)
+  if (ts.isIdentifier(obj)) {
+    const holder = resolveBinding(obj)?.parent
+    if (holder && ts.isVariableDeclaration(holder) && holder.initializer)
+      obj = unwrapExpression(holder.initializer)
+  }
+  if (!ts.isObjectLiteralExpression(obj)) return undefined
+  for (const p of obj.properties) {
+    if (ts.isShorthandPropertyAssignment(p) && p.name.text === s.key) return p.name
+    if (
+      ts.isPropertyAssignment(p) &&
+      (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) &&
+      p.name.text === s.key
+    )
+      return p.initializer
+  }
+  return undefined
+}
+
+/** Sinks of the function a call goes through: same-file (any scope) by binding, else imported by name. */
+function calleeSinks(
+  call: ts.CallExpression,
+  byFn: ReadonlyMap<FunctionLike, readonly Sink[]>,
+  imported: Imported<readonly Sink[]>,
+): readonly Sink[] {
+  const callee = unwrapExpression(call.expression)
+  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression))
+    return imported.namespaces.get(callee.expression.text)?.get(callee.name.text) ?? []
+  if (!ts.isIdentifier(callee)) return []
+  const holder = resolveBinding(callee)?.parent
+  if (holder === undefined) return imported.named.get(callee.text) ?? []
+  if (ts.isFunctionDeclaration(holder)) return byFn.get(holder) ?? []
+  if (ts.isVariableDeclaration(holder) && holder.initializer) {
+    const init = unwrapExpression(holder.initializer)
+    return isFunctionLiteral(init) ? (byFn.get(init) ?? []) : []
+  }
+  return []
+}
+
+/** Every function of `sf` that calls a parameter with a record pid, or hands one on to a sink (same-file fixed point). */
+function fileSinks(
   sf: ts.SourceFile,
-  wrappers: Wrappers,
-  imported: ImportedWrappers,
-): string[] {
-  const probes: string[] = []
+  imported: Imported<readonly Sink[]>,
+): Map<FunctionLike, Sink[]> {
+  const byFn = new Map<FunctionLike, Sink[]>()
+  let grew = true
+  const add = (ref: ParamRef | null, s: Omit<Sink, 'index' | 'key'>): void => {
+    if (ref === null) return
+    const sink: Sink = { ...s, index: ref.index, key: ref.key }
+    const list = byFn.get(ref.fn) ?? []
+    if (list.some(x => sinkId(x) === sinkId(sink))) return
+    byFn.set(ref.fn, [...list, sink])
+    grew = true
+  }
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n)) {
-      const slot = wrapperSlot(n, wrappers, imported)
-      const read =
-        (isBareKillProbe(n) ? recordPidRead(n.arguments[0], sf) : null) ??
-        (slot !== undefined ? recordPidRead(n.arguments[slot], sf) : null)
-      if (read !== null) {
-        const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
-        probes.push(`${line}: ${n.getText(sf)} [pid read: ${read}]`)
+      const args = n.arguments.map(a => argKind(a, sf))
+      const at = args.indexOf('record')
+      if (at >= 0) add(paramRef(n.expression), { args, read: recordPidRead(n.arguments[at], sf)! })
+      for (const s of calleeSinks(n, byFn, imported)) {
+        const value = injectedAt(n, s)
+        if (value !== undefined) add(paramRef(value), s)
+        else if (s.key !== null && n.arguments[s.index] !== undefined) {
+          // The whole options object is a parameter: its option is that parameter's option.
+          const whole = paramRef(n.arguments[s.index]!)
+          if (whole !== null && whole.key === null) add({ ...whole, key: s.key }, s)
+        }
       }
     }
     ts.forEachChild(n, visit)
   }
-  visit(sf)
-  return probes
+  while (grew) {
+    grew = false
+    visit(sf)
+  }
+  return byFn
 }
 
-function violations(ctx: RepoInvariantContext): string[] {
-  const files = ctx.files('scripts').filter(rel => SCRIPT_FILE.test(rel) && !DECL_FILE.test(rel))
-  const none: ImportedWrappers = { named: new Map(), namespaces: new Map() }
-  const views = new Map<string, FileView & { imported: ImportedWrappers }>()
-  const exportsOf = new Map<string, Wrappers>()
-  // Fixed point over the import graph: a file is re-judged once a module it imports gains an exported wrapper.
+/** Fixed point over the import graph: a file is re-judged once a module it imports gains an export of interest. */
+function crossFile<T>(
+  files: readonly string[],
+  relevant: (src: string, names: ReadonlySet<string>) => boolean,
+  ctx: RepoInvariantContext,
+  judge: (rel: string, from: ReturnType<typeof importedFrom<T>>) => Named<T>,
+  same: (a: Named<T> | undefined, b: Named<T>) => boolean,
+): Map<string, Named<T>> {
+  const exportsOf = new Map<string, Named<T>>()
   let changed = true
   while (changed) {
     changed = false
     const names = new Set([...exportsOf.values()].flatMap(m => [...m.keys()]))
     for (const rel of files) {
-      const src = ctx.read(rel)
-      const importsWrapper = [...names].some(name => src.includes(name))
-      if (!src.includes('process.kill(') && !importsWrapper) continue
-      const { imported, reexported } = importsWrapper
-        ? importedWrappers(ctx, rel, exportsOf)
-        : { imported: none, reexported: new Map<string, number>() }
-      const view = fileWrappers(ctx.sourceFile(rel), imported, reexported)
-      views.set(rel, { ...view, imported })
-      if (!sameWrappers(exportsOf.get(rel), view.exported)) {
-        exportsOf.set(rel, view.exported)
+      if (!relevant(ctx.read(rel), names)) continue
+      const exported = judge(rel, importedFrom(ctx, rel, exportsOf))
+      if (!same(exportsOf.get(rel), exported)) {
+        exportsOf.set(rel, exported)
         changed = true
       }
     }
   }
+  return exportsOf
+}
+
+const mentions = (src: string, names: ReadonlySet<string>) => [...names].some(n => src.includes(n))
+
+function violations(ctx: RepoInvariantContext): string[] {
+  const files = ctx.files('scripts').filter(rel => SCRIPT_FILE.test(rel) && !DECL_FILE.test(rel))
+  const views = new Map<string, FileView>()
+  crossFile<ProbeSig>(
+    files,
+    (src, names) => src.includes('process.kill(') || mentions(src, names),
+    ctx,
+    (rel, { imported, reexported, legacy }) => {
+      const view = fileWrappers(rel, ctx.sourceFile(rel), imported, reexported)
+      views.set(rel, { ...view, imported, legacy })
+      return view.exported
+    },
+    (a, b) => sameMap(a, b, sameSig),
+  )
+  const sinks = new Map<
+    string,
+    { byFn: Map<FunctionLike, Sink[]>; imported: Imported<readonly Sink[]> }
+  >()
+  crossFile<readonly Sink[]>(
+    files,
+    (src, names) => src.includes('pid') || mentions(src, names),
+    ctx,
+    (rel, { imported, reexported }) => {
+      const sf = ctx.sourceFile(rel)
+      const byFn = fileSinks(sf, imported)
+      sinks.set(rel, { byFn, imported })
+      const exported: Named<readonly Sink[]> = new Map(reexported)
+      for (const [as, fn] of exportedFns(sf)) {
+        const list = byFn.get(fn)
+        if (list) exported.set(as, list)
+      }
+      return exported
+    },
+    (a, b) => sameMap(a, b, sameSinks),
+  )
+  const none: FileView = {
+    local: new Map(),
+    exported: new Map(),
+    imported: { named: new Map(), namespaces: new Map() },
+    legacy: new Set(),
+  }
   const out: string[] = []
-  for (const [rel, view] of views) {
-    if (!ctx.read(rel).includes('pid')) continue
-    for (const hit of recordPidProbes(ctx.sourceFile(rel), view.local, view.imported))
-      out.push(
-        `${rel}:${hit} (a persisted pid judged by a bare kill(pid, 0): record owner: bootIdentity(pid) and judge it with ownerAlive)`,
-      )
+  for (const rel of new Set([...views.keys(), ...sinks.keys()])) {
+    const sf = ctx.sourceFile(rel)
+    const view = views.get(rel) ?? none
+    const own = sinks.get(rel)
+    const at = (n: ts.Node, what: string) => {
+      const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
+      out.push(`${rel}:${line}: ${n.getText(sf)} ${what}`)
+    }
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n)) {
+        const sig = isBareKillProbe(n) ? KILL_PROBE : probeOf(n.expression, view)
+        const args = n.arguments.map(a => argKind(a, sf))
+        if (
+          sig !== null &&
+          bareRecordProbe(args, sig) &&
+          !view.legacy.has(n.expression.getText(sf))
+        )
+          at(
+            n,
+            `[pid read: ${recordPidRead(n.arguments[sig.slot], sf)}] (a persisted pid judged by a bare PID probe: record owner: bootIdentity(pid) and judge it with ownerAlive(pid, owner))`,
+          )
+        for (const s of own ? calleeSinks(n, own.byFn, own.imported) : []) {
+          const value = injectedAt(n, s)
+          const injected = probeOf(value, view)
+          if (injected !== null && bareRecordProbe(s.args, injected))
+            at(
+              n,
+              `[injected probe: ${value!.getText(sf)} -> pid read: ${s.read}] (a PID-only probe handed in where a record pid is judged: inject ownerAlive and pass the record's owner identity)`,
+            )
+        }
+      }
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
   }
   return out
 }
@@ -388,7 +554,7 @@ function violations(ctx: RepoInvariantContext): string[] {
 export const invariant: RepoInvariant = {
   id: 'no-bare-pid-liveness',
   description:
-    'a pid read off a record is judged by its boot-safe owner identity (ownerAlive), never a bare kill(pid, 0)',
+    'a pid read off a record is judged by its boot-safe owner identity (ownerAlive), never a bare PID probe',
   check: violations,
   fixtures: {
     clean: {
@@ -456,6 +622,18 @@ export function bootIdentity(pid) {
 export function ownerAlive(pid, id) {
   return signalable(pid) && sameOwner(pid, id)
 }
+export function legacyPidOnlyAlive(pid) {
+  return ownerAlive(pid, null)
+}
+`,
+      'scripts/lib/pid-holder.mts': `import { readFileSync } from 'node:fs'
+import { legacyPidOnlyAlive, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+const holderLive = (h, isAlive) => isAlive(h.pid, parseBootIdentity(h.owner))
+export function readHolder(file, { isAlive = ownerAlive } = {}) {
+  const h = JSON.parse(readFileSync(file, 'utf8'))
+  return h.owner === undefined ? legacyPidOnlyAlive(h.pid) : holderLive(h, isAlive)
+}
+export const holderAlive = file => readHolder(file, { isAlive: ownerAlive })
 `,
     },
     violating: {
@@ -524,6 +702,29 @@ export const spawnedChildAlive = pid => {
 export function holderLive(file) {
   return spawnedChildAlive(JSON.parse(readFileSync(file, 'utf8')).pid)
 }
+`,
+      'scripts/lib/null-owner.mts': `import { readFileSync } from 'node:fs'
+import { ownerAlive } from './boot-safe-lock.mts'
+export function runLive(file) {
+  const meta = JSON.parse(readFileSync(file, 'utf8'))
+  return ownerAlive(meta.pid, null)
+}
+`,
+      'scripts/lib/null-owner-default.mts': `import { readFileSync } from 'node:fs'
+import { ownerAlive, sameOwner } from './boot-safe-lock.mts'
+const pidLive = pid => ownerAlive(pid)
+const claimLive = (h, isAlive) => isAlive(h.pid) && sameOwner(h.pid, h.owner)
+export function readClaim(file, isAlive = pidLive) {
+  return claimLive(JSON.parse(readFileSync(file, 'utf8')), isAlive)
+}
+`,
+      'scripts/lib/injected-option.mts': `import { ownerAlive } from './boot-safe-lock.mts'
+import { readHolder } from './pid-holder.mts'
+export const holderLive = file => readHolder(file, { isAlive: pid => ownerAlive(pid, undefined) })
+`,
+      'scripts/lib/legacy-injected.mts': `import { legacyPidOnlyAlive } from './boot-safe-lock.mts'
+import { readHolder } from './pid-holder.mts'
+export const holderLive = file => readHolder(file, { isAlive: legacyPidOnlyAlive })
 `,
     },
   },

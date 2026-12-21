@@ -330,7 +330,7 @@ for (const c of [
     writeFileSync(theirs, JSON.stringify({ pid: HOLDER, owner: c.owner(), ...reservation }))
     const claim = tryQueueClaim(stateDir, reservation, {
       pid: process.pid,
-      isPidAlive: pid => ownerAlive(pid, null),
+      isPidAlive: ownerAlive,
       overlap: () => false,
     })
     if (c.dead) {

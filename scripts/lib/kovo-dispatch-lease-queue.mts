@@ -37,7 +37,7 @@ import { join } from 'node:path'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import { foldInfraVerdict } from './merge-infra-verdict.mts'
-import { ownerAlive, sameOwner } from './boot-safe-lock.mts'
+import { legacyPidOnlyAlive, type OwnerAlive, ownerAlive, sameOwner } from './boot-safe-lock.mts'
 import {
   type GitRun,
   type LandedOnMain,
@@ -81,8 +81,7 @@ const PRE = '[kovo-dispatch]'
 type UsageErrorCtor = new (message: string) => Error
 type Env = Readonly<Record<string, string | undefined>>
 export type { GitRun } from './landed-on-main.mts'
-type IsPidAlive = (pid: number) => boolean
-const alive: IsPidAlive = pid => ownerAlive(pid, null)
+type IsPidAlive = OwnerAlive
 const errText = (err: unknown) => String((err as Error)?.message ?? err)
 
 /** `--after-branch` values / DAG `afterBranches`: comma-split, trimmed, unique, git-ref-safe names. */
@@ -224,7 +223,8 @@ async function streamClaimOwner(stream: string, env: Env): Promise<string | null
 
 /**
  * The stream claim's last recorded holder, judged alive / dead (the stale_tip reap input) by its boot-safe owner
- * identity (a live PID reused by another process / another boot is dead); a legacy pid-only record keeps the PID probe.
+ * identity (a live PID reused by another process / another boot is dead); a legacy pid-only record keeps the legacy
+ * PID probe (fail closed: a reused PID reads alive).
  */
 export async function staleTipHolder(
   stream: string,
@@ -235,7 +235,10 @@ export async function staleTipHolder(
   const rec = repairClaimLastHolder(stream, { ...env })
   if (rec.kind === 'unrecorded') return { kind: 'unrecorded' }
   const { pid } = rec
-  const live = isPidAlive(pid) && (rec.kind === 'pid-only' || sameOwner(pid, rec.owner))
+  const live =
+    rec.kind === 'pid-only'
+      ? legacyPidOnlyAlive(pid)
+      : isPidAlive(pid, rec.owner) && sameOwner(pid, rec.owner)
   return live ? { kind: 'alive', pid } : { kind: 'dead', pid }
 }
 
@@ -279,7 +282,7 @@ async function scanLiveDagRuns(stateDir: string, isPidAlive: IsPidAlive): Promis
       continue
     }
     const { meta } = read
-    if (!isPidAlive(meta.pid) || !sameOwner(meta.pid, meta.owner)) {
+    if (!isPidAlive(meta.pid, meta.owner) || !sameOwner(meta.pid, meta.owner)) {
       rmSync(join(stateDir, runId), { recursive: true, force: true })
       out.pruned.push({ runId, pid: meta.pid })
       continue
@@ -332,11 +335,11 @@ export async function streamLiveWork(
   },
 ): Promise<StreamLiveWork> {
   const self: QueueWaiter = { pid: process.pid, nodeId: o.nodeId }
-  const busy = inFlightRun((await scanLiveDagRuns(o.stateDir, alive)).runs, stream, self)
+  const busy = inFlightRun((await scanLiveDagRuns(o.stateDir, ownerAlive)).runs, stream, self)
   if (busy) return { kind: 'in-flight', runId: busy.runId }
   const owner = await streamClaimOwner(stream, o.env)
   if (owner !== null) return { kind: 'claim-held', pid: owner }
-  const deps = { selfPid: process.pid, isPidAlive: alive, onUndecodable: o.onUndecodable }
+  const deps = { selfPid: process.pid, isPidAlive: ownerAlive, onUndecodable: o.onUndecodable }
   const queued = parkedRedispatchPid(o.stateDir, stream, deps)
   return queued === null ? { kind: 'none' } : { kind: 'queued-redispatch', pid: queued }
 }
@@ -380,7 +383,7 @@ function leaseConflicts(runs: readonly LiveRun[], req: LeaseRequest) {
 export async function findConflictingActiveLeases(
   req: LeaseRequest,
   stateDir: string,
-  isPidAlive: IsPidAlive = alive,
+  isPidAlive: IsPidAlive = ownerAlive,
 ): Promise<ActiveLeaseConflict[]> {
   return leaseConflicts((await scanLiveDagRuns(stateDir, isPidAlive)).runs, req).blocking
 }
@@ -445,7 +448,7 @@ function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<vo
 /** Block until every after-branch landed and (under waitLeases) no live run holds an overlapping lease. */
 export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<QueueWaitResult> {
   const git = o.git ?? spawnGitRun(o.repoDir)
-  const isPidAlive = o.isPidAlive ?? alive
+  const isPidAlive = o.isPidAlive ?? ownerAlive
   const now = o.now ?? Date.now
   const label = o.nodeId === undefined ? '' : ` id=${o.nodeId}`
   const start = now()
@@ -747,7 +750,7 @@ export function nodeExclusiveWaiter(opts: QueueOpts, ctx: QueueCtx) {
     const streams = node.job ? [node.job.stream] : []
     const reservation = { streams, files: lease, exclusive, key: node.id }
     if (!exclusive) {
-      const deps = { pid: process.pid, isPidAlive: alive, overlap: leaseGlobsOverlap }
+      const deps = { pid: process.pid, isPidAlive: ownerAlive, overlap: leaseGlobsOverlap }
       if (queueClaimBlocker(ctx.stateDir, reservation, deps) === null)
         return { ok: true, waitedSec: 0, release: () => {} }
     }
