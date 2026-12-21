@@ -618,8 +618,9 @@ function tierRejectCode(code: OobTierReject): EffectCode {
  * P2-2B-Pre-5k2 / 5k4: a callback the listener leaf admitted (`direct_trigger` or `stored_trigger`) confirms only on a
  * K4 boundary tier the kernel derives from the sealed projection and the leaf's broker receipts (never a
  * caller-supplied tier), judged on the trigger hop the fetch follows. A stored write's carrier is the write arm's: a
- * derived `internal_service_boundary` also needs that writer to clear the shared writer gate (an admin-written
- * internal webhook another principal fires is the product working). Returns the derived tier, else the stage's reject.
+ * derived tier resting on an `internal_hit` receipt (Tier B `internal_service_boundary`, or a Tier A readback the
+ * internal sentinel served) also needs that writer to clear the shared writer gate (an admin-written internal webhook
+ * another principal fires is the product working). Returns the derived tier, else the stage's reject.
  */
 function oobBoundaryStage(
   p: FactEvidenceProjection,
@@ -648,7 +649,7 @@ function oobBoundaryStage(
     boundary: i.boundary,
   })
   if (!t.ok) return miss('oob_callback', tierRejectCode(t.code), t.code)
-  if (i.arms.kind === 'direct_trigger' || t.tier !== 'internal_service_boundary') return t
+  if (i.arms.kind === 'direct_trigger' || !restsOnInternalHit(i.boundary, t.tier)) return t
   const writer = sealedRole(p, i.arms.write)
   const write = addressClassTier(i.addressClass, STAMPED_FALSE, STAMPED_FALSE, () => writer)
   return write === 'internal_service_boundary'
@@ -657,6 +658,13 @@ function oobBoundaryStage(
 }
 
 const STAMPED_FALSE = (): boolean => false
+/** A derived tier proven over an `internal_hit` receipt: Tier B, or a Tier A readback the internal sentinel served. */
+const restsOnInternalHit = (b: OobBoundaryEvidence, tier: OobBoundaryTier): boolean =>
+  tier === 'internal_service_boundary' ||
+  (tier === 'response_secret_readback' &&
+    b.kind === 'broker_custody' &&
+    b.readback.kind === 'host_held_secret' &&
+    b.readback.receipt.receiptKind === 'internal_hit')
 /** The sealed host-attested role of the arm `s` (closed role set; an unsealed arm or anything else: null). */
 function sealedRole(p: FactEvidenceProjection, s: HostExchangeSpan): OobCarrierWriterPrivilege {
   const f = p.facts.find(x => x.exchangeId === s.exchangeId)
