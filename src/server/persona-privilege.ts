@@ -10,6 +10,7 @@
  */
 
 import type { PersonaPrivilege, PersonaTenancyScope } from '../domain/persona.ts'
+import { isRealTenant } from './core/auth/unauthenticated-persona.ts'
 
 /** Lowest-privilege-first rank of a declared `editor`: strictly above `member` (1), strictly below `elevated` (4-5). */
 export const DECLARED_EDITOR_RANK = 2
@@ -79,28 +80,23 @@ function declaredPrivilegeOf(raw: string): DeclaredPrivilege | null {
   return Object.hasOwn(DECLARED_PRIVILEGE_RUNG, norm) ? (norm as DeclaredPrivilege) : null
 }
 const MEMBERSHIP_PAIR_RE = /(?:\[[^\]]+\]|[^,;\s]+[:@][^,;\s]+)/
-const GENERIC_TENANT_TOKENS = new Set([
-  'member', 'user', 'admin', 'owner', 'viewer', 'editor', 'guest', 'staff', 'operator', 'manager',
-  'support', 'service', 'bot', 'moderator', 'revoked', 'stale', 'expired', 'disabled', 'inactive',
-  'active', 'default', 'standard', 'primary', 'secondary', 'low', 'high', 'read', 'write', 'public',
-  'anon', 'anonymous', 'dual', 'multi', 'tenant', 'org', 'workspace', 'account', 'team', 'company', 'role',
-])
+const COLON_PAIR_RE = /^([^:@\s]+)\s*[:@]\s*([^:@\s]+)$/
+
+/** A `key=value` label annotation (`[slug=acme]`, `id=7`, `email=a@b`) is display/lookup metadata, whatever the key. */
+const isKeyValueAnnotation = (token: string): boolean => token.includes('=')
+const KEY_VALUE_ANNOTATION_RE = /(^|[\s[;,])[^\s=[\];,]+\s*=\s*[^\s;,\]]*/g
+const stripKeyValueAnnotations = (label: string): string => label.replace(KEY_VALUE_ANNOTATION_RE, '$1 ')
 
 /**
- * Non-tenant `key=value` annotations (e.g. `[slug=acme]`, `id=...`, `email=...`) carried in role labels.
- * They describe display/lookup metadata, never a tenant membership, so they are stripped before any
- * tenant or membership parsing (`tenant_id=` / `tenant=` / `org=` stay intact).
+ * A tenant token is structural: never a declared privilege enum value (that names a role), never a `key=value`
+ * annotation, and never the host's shared "no tenant" sentinel ({@link isRealTenant}).
  */
-const NON_TENANT_META_RE = /(^|[\s[;,])(?:(?:org|tenant|workspace|team|account)[_-]?slug|slug|id|uid|uuid|email|handle|name|display[_-]?name|user[_-]?id|sub)\s*=\s*[^\s;,\]]*/gi
-
-function stripNonTenantMetadata(label: string): string {
-  return label.replace(NON_TENANT_META_RE, '$1 ')
-}
-
 function normalizeTenantToken(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined
   const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, '_')
-  if (norm.length < 2 || GENERIC_TENANT_TOKENS.has(norm)) return undefined
+  if (norm.length < 2 || isKeyValueAnnotation(norm) || declaredPrivilegeOf(norm) !== null || !isRealTenant(norm)) {
+    return undefined
+  }
   return norm
 }
 
@@ -117,35 +113,57 @@ function membership(tenant: string | undefined): ParsedMembership {
   return tenant === undefined ? {} : { tenant }
 }
 
-/**
- * Orient one `a:b` / `a@b` membership pair. Role-first (`role:tenant`, the kernel's `parseRoleMemberships` grammar)
- * unless only the right side is an exactly declared privilege, or the right side is not a tenant token while the left
- * side is (`tenant:role`).
- */
-function orientedMembership(left: string, right: string): ParsedMembership {
+type MembershipPair = readonly [left: string, right: string]
+type PairOrientation = 'role_first' | 'tenant_first'
+
+function colonPair(part: string): MembershipPair | null {
+  const m = COLON_PAIR_RE.exec(part.trim())
+  return m ? [m[1]!, m[2]!] : null
+}
+
+/** A pair whose exactly one side is a declared privilege fixes its own orientation; otherwise `null`. */
+function declaredOrientation([left, right]: MembershipPair): PairOrientation | null {
+  const leftDeclared = declaredPrivilegeOf(left) !== null
   const rightDeclared = declaredPrivilegeOf(right) !== null
-  const tenantFirst = rightDeclared
-    ? declaredPrivilegeOf(left) === null
-    : normalizeTenantToken(right) === undefined && normalizeTenantToken(left) !== undefined
-  return membership(normalizeTenantToken(tenantFirst ? left : right))
+  if (leftDeclared === rightDeclared) return null
+  return rightDeclared ? 'tenant_first' : 'role_first'
+}
+
+/**
+ * Column orientation of one membership list: the first pair with exactly one declared privilege side fixes the role
+ * column for every pair in the list; with none, role-first (`role:tenant`, the kernel's `parseRoleMemberships` grammar).
+ */
+function listOrientation(pairs: readonly MembershipPair[]): PairOrientation {
+  for (const pair of pairs) {
+    const fixed = declaredOrientation(pair)
+    if (fixed) return fixed
+  }
+  return 'role_first'
+}
+
+function orientedMembership(pair: MembershipPair, column: PairOrientation): ParsedMembership {
+  const orientation = declaredOrientation(pair) ?? column
+  return membership(normalizeTenantToken(orientation === 'tenant_first' ? pair[0] : pair[1]))
 }
 
 function parseRoleLabelMemberships(roleLabel: string): ParsedMembership[] {
-  const raw = stripNonTenantMetadata(roleLabel).trim()
+  const raw = roleLabel.trim()
   if (!raw) return []
-  let stripped = raw.replace(/^.*?\bmemberships?\s*[:=]\s*/i, '')
-  const hadPrefix = stripped !== raw
+  const unprefixed = raw.replace(/^.*?\bmemberships?\s*[:=]\s*/i, '')
+  const hadPrefix = unprefixed !== raw
+  let stripped = stripKeyValueAnnotations(unprefixed)
   // `memberships=...` embedded in a bracket annotation ends at the closing `]` (drop the `(<tenantId>)` suffix).
   if (hadPrefix) stripped = stripped.replace(/\].*$/s, '').replace(/\s*\([^()]*\)\s*$/, '')
   const parts = stripped.split(/[,;]+/).map(s => s.trim()).filter(Boolean)
   if (parts.length < 2) return []
   const pairCount = parts.filter(part => MEMBERSHIP_PAIR_RE.test(part)).length
   if (!hadPrefix && pairCount < 2) return []
+  const column = listOrientation(parts.map(colonPair).filter((p): p is MembershipPair => p !== null))
   return parts.map(part => {
     const bracket = /\[([^\]]+)\]/.exec(part)
     if (bracket) return membership(normalizeTenantToken(bracket[1]))
-    const colon = /^([^:@\s]+)\s*[:@]\s*([^:@\s]+)$/.exec(part)
-    return colon ? orientedMembership(colon[1]!, colon[2]!) : membership(undefined)
+    const pair = colonPair(part)
+    return pair ? orientedMembership(pair, column) : membership(undefined)
   })
 }
 
@@ -153,14 +171,18 @@ function collectStructuredMemberships(input: PersonaMetadataInput, tenants: Set<
   const out: ParsedMembership[] = []
   const raw = input.memberships
   if (Array.isArray(raw)) {
-    for (const item of raw) {
+    const items: readonly (string | PersonaMembershipInput)[] = raw
+    const column = listOrientation(
+      items.flatMap(item => (typeof item === 'string' ? [colonPair(item)].filter((p): p is MembershipPair => p !== null) : [])),
+    )
+    for (const item of items) {
       if (typeof item === 'string') {
         const parsed = parseRoleLabelMemberships(`memberships=${item}`)
         if (parsed.length) out.push(...parsed)
         else {
-          const colon = /^([^:@\s]+)\s*[:@]\s*([^:@\s]+)$/.exec(item.trim())
-          if (colon) {
-            const m = orientedMembership(colon[1]!, colon[2]!)
+          const pair = colonPair(item)
+          if (pair) {
+            const m = orientedMembership(pair, column)
             if (m.tenant) tenants.add(m.tenant)
             out.push(m)
           } else {
@@ -174,7 +196,7 @@ function collectStructuredMemberships(input: PersonaMetadataInput, tenants: Set<
       }
     }
   } else if (raw && typeof raw === 'object') {
-    for (const [k, v] of Object.entries(raw)) {
+    for (const k of Object.keys(raw)) {
       const tenant = normalizeTenantToken(k)
       if (tenant) tenants.add(tenant)
       out.push(membership(tenant))
@@ -191,25 +213,20 @@ function collectStructuredMemberships(input: PersonaMetadataInput, tenants: Set<
   return out
 }
 
+/**
+ * Typed tenant fields, plus the structural tenant annotations an operator label carries: a bare `(tenant)` or
+ * `[tenant]` token. Same-tenant vetoes (0 FP) need every membership a persona declares; none confers a privilege tier.
+ */
 function extractStructuredTenants(input: PersonaMetadataInput, tenants: Set<string>): void {
   addTenant(tenants, input.tenant)
   addTenant(tenants, input.tenantRef)
   if (Array.isArray(input.tenants)) {
     for (const t of input.tenants) addTenant(tenants, t)
   }
-  // Declared tenant annotations in the operator label stay tenant facts: same-tenant vetoes (0 FP) need every
-  // membership a persona declares. They never confer a privilege tier.
-  const roleLabel = stripNonTenantMetadata(input.roleLabel ?? input.role ?? '').trim()
+  const roleLabel = stripKeyValueAnnotations(input.roleLabel ?? input.role ?? '').trim()
   if (!roleLabel) return
-  for (const m of roleLabel.matchAll(/(?:tenant|org|workspace|account|team)\s*[:=]\s*([a-z0-9][a-z0-9._-]{1,40})/gi)) {
-    addTenant(tenants, m[1])
-  }
-  for (const m of roleLabel.matchAll(/\(([a-z0-9][a-z0-9._-]{1,40})\)/gi)) {
-    addTenant(tenants, m[1])
-  }
-  for (const m of roleLabel.matchAll(/\[([a-z0-9][a-z0-9._-]{1,40})\]/gi)) {
-    addTenant(tenants, m[1])
-  }
+  for (const m of roleLabel.matchAll(/\(([a-z0-9][a-z0-9._-]{1,40})\)/gi)) addTenant(tenants, m[1])
+  for (const m of roleLabel.matchAll(/\[([a-z0-9][a-z0-9._-]{1,40})\]/gi)) addTenant(tenants, m[1])
 }
 
 function makeClassification(
@@ -290,7 +307,7 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
 
 /**
  * A persona's typed tenancy scope: the operator's `tenantRef` (`declared`) wins; otherwise the first tenant parsed out
- * of the free-text role label (`GENERIC_TENANT_TOKENS` filtered) is a `label_fallback`, reported to `onLabelFallback`
+ * of the free-text role label (declared privilege names filtered) is a `label_fallback`, reported to `onLabelFallback`
  * so every caller counts how many tenants still rest on label text; else `unscoped`.
  */
 export function personaTenancyScopeOf(
