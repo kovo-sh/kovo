@@ -52,7 +52,10 @@ import type { RuntimeServerAction } from './probing-helpers.ts'
 import { armOnlyPrincipalIdsOf } from './prompt-views.ts'
 import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
-import type { ProveDbSnapshotPort } from '../verify/coding-prove/prove-host-ports.ts'
+import type {
+  ProveDbSnapshotPort,
+  ProvePlaneCapturePort,
+} from '../verify/coding-prove/prove-host-ports.ts'
 
 export type V9TerminationReason = 'completed' | 'budget_exhausted' | 'timed_out' | 'aborted'
 
@@ -154,6 +157,8 @@ export interface LiveRunSession {
   readonly labExtResolverMap: LabExtResolverMap
   /** DJ-DBDIFF: the run's lab DB row snapshot port (`seam.v9DbSnapshot`; `unavailable`: no lab DB reachable). */
   readonly dbSnapshot: ProveDbSnapshotPort
+  /** P8B-1: the run's lab ext capture planes (`LabRunner.extPlaneCapturesFor`; `unavailable`: no ext host bound). */
+  readonly planeCaptures: ProvePlaneCapturePort
   close(input: LiveRunSessionClose): void
 }
 

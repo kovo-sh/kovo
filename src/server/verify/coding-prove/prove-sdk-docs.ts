@@ -405,6 +405,17 @@ const verdictAndSettlement = (): string =>
       "const code = kovo.bindFromHop(issued, '/code')",
       "kovo.hop(await outsider.fetch('/api/invites/redeem', { method: 'POST', json: { code } }))",
     ),
+    '',
+    "A value the hop mailed (or posted to a `/sink/<canary>` webhook) binds with `{ from: 'smtp' | 'webhook' }` when",
+    "the hop sent your own `kovo.mint.canary({ format: 'email' })` address; pointers: `/headers/<name>`, `/body/<pointer>`,",
+    '`/links/<idx>[/<searchParam>]` (SMTP).',
+    '',
+    ...fence(
+      "const inbox = kovo.mint.canary({ format: 'email' })",
+      "const sent = await outsider.fetch('/api/password/forgot', { method: 'POST', json: { email: inbox } })",
+      'kovo.hop(sent)',
+      "const token = kovo.bindFromHop(sent, '/links/0/token', { from: 'smtp' })",
+    ),
   )
 
 /** The eleven topic docs in file order (deterministic: a pure render of the host catalogs). */

@@ -23,6 +23,7 @@ import {
   bindChainValueFromHop,
   declareRoundChain,
 } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
 import {
   confirmedChainCompositeOf,
   settleChainReceipt,
@@ -175,7 +176,10 @@ async function runChain(
   declareRoundChain(h.state, [], () => {})
   const leak = await dispatchExchange(h.core, h.state, producer, { url: '/leak', method: 'GET' })
   appendChainHop(h.state, leak)
-  const token = bindChainValueFromHop(h.state, leak, '/token', undefined, { maskMinted: t => t })
+  const token = bindChainValueFromHop(h.state, leak, '/token', undefined, {
+    maskMinted: t => t,
+    plane: chainPlaneBindPortsOf(h.core, h.state),
+  })
   const act = await dispatchExchange(h.core, h.state, consumer, {
     url: `/act?token=${token}`,
     method,

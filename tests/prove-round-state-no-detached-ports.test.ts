@@ -34,11 +34,12 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
 test('the kovo SDK surface advertises no fork or sealed-plane binding without a production port', () => {
   const dts = renderKovoSdkDts()
   assert.doesNotMatch(dts, /readonly fork\s*:/)
+  // P8B-1: `smtp` / `webhook` ride the live `ProveHostCore.planeCaptures` port (`LabRunner.extPlaneCapturesFor`).
   assert.match(
     dts,
-    /readonly bindFromHop: \(hop: KovoExchangeRef, pointer: string, options\?: \{ from\?: 'body' \| 'location' \}\)/,
+    /readonly bindFromHop: \(hop: KovoExchangeRef, pointer: string, options\?: \{ from\?: 'body' \| 'location' \| 'smtp' \| 'webhook' \}\)/,
   )
-  for (const plane of ['smtp', 'dom', 'db']) assert.ok(!dts.includes(`from: '${plane}'`), plane)
+  for (const plane of ['dom', 'db']) assert.ok(!dts.includes(`from: '${plane}'`), plane)
   for (const doc of renderProveSdkDocs()) {
     assert.ok(!doc.markdown.includes('kovo.fork'), doc.file)
     assert.ok(!doc.markdown.includes('fork_unavailable'), doc.file)

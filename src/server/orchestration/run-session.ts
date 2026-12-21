@@ -81,6 +81,7 @@ import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
 import {
   labFsSentinelPortOf,
   type ProveDbSnapshotPort,
+  type ProvePlaneCapturePort,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { runEngineArgv } from '../runtime/lab/container-engine-runner.ts'
@@ -203,6 +204,19 @@ export function runLabExtResolverMap(
   return labRunner?.extResolverFor(runId) ?? new LabExtResolverMap([])
 }
 
+/**
+ * P8B-1: a live run's lab ext capture planes (SMTP inbox / HTTP sink / physical-sensor journal) its LabRunner bound,
+ * else `unavailable` (no runner, or no ext host bound for the run): cross-plane chain binds then fail closed.
+ */
+export function runPlaneCaptureBinding(
+  labRunner: Pick<LabRunner, 'extPlaneCapturesFor'> | undefined,
+  runId: string,
+): ProvePlaneCapturePort {
+  const captures = labRunner?.extPlaneCapturesFor(runId)
+  if (captures === undefined) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
+  return captures.kind === 'bound' ? captures : { kind: 'unavailable', reason: captures.reason }
+}
+
 interface SessionPersonas {
   readonly personas: Map<string, ResolvedPersona>
   readonly secrets: NamedSecret[]
@@ -296,6 +310,7 @@ export function openRunSession(
   const fsSentinel = runFsSentinelBinding(labRunner?.fsSentinelMountFor(run.id))
   const oobTarget = runOobTargetScope(labRunner?.oobPeerTopologyFor(run.id))
   const labExtResolverMap = runLabExtResolverMap(labRunner, run.id)
+  const planeCaptures = runPlaneCaptureBinding(labRunner, run.id)
   const approvedCandidateOrigins = [
     ...new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
   ]
@@ -475,6 +490,7 @@ export function openRunSession(
     primaryOrigin,
     fsSentinel,
     dbSnapshot,
+    planeCaptures,
     oobTarget,
     labExtResolverMap,
     routes,

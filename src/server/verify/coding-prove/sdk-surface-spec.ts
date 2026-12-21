@@ -396,10 +396,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '`kovo.bindFromHop` handle its request carried becomes a declared chain edge (`edges` = total so far).',
   ),
   bindFromHop: member(
-    "(hop: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' }) => KovoMintHandle",
+    "(hop: KovoExchangeRef, pointer: string, options?: { from?: 'body' | 'location' | 'smtp' | 'webhook' }) => " +
+      'KovoMintHandle',
     "Opaque handle of the scalar at `pointer` of a `kovo.hop` response's 2xx JSON body (or its created Location);",
     'send the handle in a later hop (the host substitutes the value). Pre-auth hops may produce values. Refused:',
     "low-entropy values, values carrying a host mint, and values the hop's own request already sent.",
+    "`from: 'smtp' | 'webhook'` reads the ONE mail / `/sink/<canary>` request the hop caused to an address it sent",
+    "from `kovo.mint.canary({ format: 'email' | 'slug' })`: `'/headers/<name>'`, `'/body/<pointer>'`, `'/links/0/token'`.",
   ),
   browser: member(
     'KovoBrowser',

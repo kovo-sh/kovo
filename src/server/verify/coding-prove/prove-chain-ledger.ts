@@ -12,7 +12,9 @@
  *     or with `from: 'location'` its created-object `Location`, read with the same pointer grammar as `adoptRecordedValue`)
  *     and returns an opaque `__KOVO_MINT_<hex>__` handle of mint kind `chainValue`; the plaintext stays host-side
  *     and is substituted on egress. Unlike `adoptRecordedValue` there is no authenticated-tenant precondition: a pre-auth
- *     hop (login, signup, token issue) is a legitimate producer.
+ *     hop (login, signup, token issue) is a legitimate producer. With `from: 'smtp' | 'webhook'` the value is read from
+ *     the one live lab SMTP mail / webhook delivery the hop caused to a host-minted actor mailbox / `/sink/*` path
+ *     (`prove-chain-plane-capture.ts`: journal-complete, host-ordered, digest-verified, actor-custodied).
  *
  * Bind-time refusals (fail closed, message-coded `chain_*`): a value the kernel would not treat as a binding token
  * (`chain_value_not_binding_token`), a value carrying a host-minted plaintext (`chain_bind_minted_value`), and a value
@@ -36,7 +38,13 @@ import { isBindingLeafToken } from '../../kernel/receipts/composite-receipt-1.ts
 import { getJsonAtPath } from '../../protocol/slot-codec-framings.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
-import type { ChainValueHandle } from './prove-chain-types.ts'
+import {
+  bindRequestOf,
+  KOVO_BIND_FROM_HOP_USAGE,
+  readPlaneValue,
+  type ChainPlaneBindPorts,
+} from './prove-chain-plane-capture.ts'
+import type { ChainValueHandle, ChainValueSource } from './prove-chain-types.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
@@ -60,10 +68,6 @@ const KOVO_CHAIN_USAGE =
 const KOVO_HOP_USAGE =
   `kovo.hop(exchangeIdOrResponse) -> { step, edges } — appends a recorded exchange of this round as the chain's ` +
   `next step (host order; at most ${CHAIN_HOP_CEILING} hops)`
-const KOVO_BIND_FROM_HOP_USAGE =
-  "kovo.bindFromHop(hopResponse, '/token' | 'data.id', { from?: 'body' | 'location' }) -> opaque handle — the " +
-  "scalar at the pointer of a kovo.hop response's 2xx JSON body (or its created Location), carried forward by " +
-  'sending the handle in a later hop'
 
 /** Bind-time refusal codes of `kovo.bindFromHop` (named in the misuse message, never a raw value). */
 type ChainBindRefusalCode =
@@ -76,10 +80,11 @@ type DeclaredChain = Extract<RoundChainState, { readonly kind: 'declared' }>
 
 /**
  * Host ports of `kovo.bindFromHop`: the round mint scrub (a value carries a mint when masking changes it, e.g. a math
- * challenge's evaluated result).
+ * challenge's evaluated result) and the cross-plane capture ports (`{ from: 'smtp' | 'webhook' }`).
  */
 export interface ChainBindPorts {
   readonly maskMinted: (text: string) => string
+  readonly plane: ChainPlaneBindPorts
 }
 
 const misuse = (problem: string, usage: string) => new ProveSandboxApiMisuseError(problem, usage)
@@ -196,20 +201,6 @@ export function appendChainHop(
   return Object.freeze({ step, edges: chain.edges.length })
 }
 
-/** `kovo.bindFromHop`'s options: `{ from?: 'body' | 'location' }`; anything else fails closed. */
-function bindSourceOf(raw: unknown): 'body' | 'location' {
-  if (raw === undefined) return 'body'
-  const keys = isPlainObject(raw) ? Object.keys(raw) : null
-  const from = isPlainObject(raw) ? raw['from'] : null
-  if (keys !== null && keys.every(k => k === 'from') && (from === undefined || from === 'body'))
-    return 'body'
-  if (keys !== null && keys.every(k => k === 'from') && from === 'location') return 'location'
-  throw misuse(
-    "kovo.bindFromHop: options must be { from?: 'body' | 'location' }",
-    KOVO_BIND_FROM_HOP_USAGE,
-  )
-}
-
 /** The document a hop's value is read from: its 2xx JSON body, or its created-object `Location`. */
 function hopDocumentOf(ex: RecordedProveExchange, from: 'body' | 'location'): unknown {
   if (from === 'location') {
@@ -239,12 +230,35 @@ function hopRequestCarries(ex: RecordedProveExchange, value: string): boolean {
   )
 }
 
+/** The scalar at `rawPointer` of the producing hop's own 2xx JSON body or created `Location`. */
+function httpResponseValueOf(
+  ex: RecordedProveExchange,
+  from: 'body' | 'location',
+  rawPointer: unknown,
+): string {
+  const doc = hopDocumentOf(ex, from)
+  let segs: readonly string[]
+  try {
+    segs = parseProveJsonPath(rawPointer as string | readonly string[])
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err
+    throw misuse(`kovo.bindFromHop: ${err.message}`, KOVO_BIND_FROM_HOP_USAGE)
+  }
+  const leaf = getJsonAtPath(doc, segs)
+  return typeof leaf === 'string'
+    ? leaf
+    : typeof leaf === 'number' && Number.isFinite(leaf)
+      ? String(leaf)
+      : ''
+}
+
 /**
  * `kovo.bindFromHop(res, pointer, options?)`: the opaque `chainValue` handle of the scalar at `pointer` of a chain hop's
- * response. Re-binding a value already bound from the same hop returns its existing handle.
+ * response, or of the one sealed SMTP / webhook delivery it caused. Re-binding a value already bound from the same hop
+ * (and source) returns its existing handle.
  */
 export function bindChainValueFromHop(
-  state: Pick<RoundState, 'chain' | 'exchanges' | 'mints'>,
+  state: Pick<RoundState, 'chain' | 'exchanges' | 'mints' | 'canaries'>,
   raw: unknown,
   rawPointer: unknown,
   rawOptions: unknown,
@@ -264,22 +278,11 @@ export function bindChainValueFromHop(
       KOVO_BIND_FROM_HOP_USAGE,
     )
   }
-  const source = bindSourceOf(rawOptions)
-  const doc = hopDocumentOf(ex, source)
-  let segs: readonly string[]
-  try {
-    segs = parseProveJsonPath(rawPointer as string | readonly string[])
-  } catch (err) {
-    if (!(err instanceof TypeError)) throw err
-    throw misuse(`kovo.bindFromHop: ${err.message}`, KOVO_BIND_FROM_HOP_USAGE)
-  }
-  const leaf = getJsonAtPath(doc, segs)
-  const value =
-    typeof leaf === 'string'
-      ? leaf
-      : typeof leaf === 'number' && Number.isFinite(leaf)
-        ? String(leaf)
-        : ''
+  const request = bindRequestOf(rawOptions)
+  const { value, source }: { readonly value: string; readonly source: ChainValueSource } =
+    request.kind === 'http_response'
+      ? { value: httpResponseValueOf(ex, request.from, rawPointer), source: request }
+      : readPlaneValue(state, ex, request.plane, rawPointer, ports.plane)
   if (value.length === 0) {
     throw misuse(
       `kovo.bindFromHop: ${JSON.stringify(rawPointer)} of ${id} is not a non-empty string or number`,
@@ -287,7 +290,10 @@ export function bindChainValueFromHop(
     )
   }
   const bound = chain.values.find(
-    v => v.producer === id && state.mints.get(v.handle)?.plaintext === value,
+    v =>
+      v.producer === id &&
+      v.source.kind === source.kind &&
+      state.mints.get(v.handle)?.plaintext === value,
   )
   if (bound !== undefined) return bound.handle
   // The mask diff misses self-substituting formatted mints (handle === plaintext): check containment directly too.

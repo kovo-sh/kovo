@@ -33,6 +33,7 @@ import {
   bindChainValueFromHop,
   declareRoundChain,
 } from '../src/server/verify/coding-prove/prove-chain-ledger.ts'
+import { chainPlaneBindPortsOf } from '../src/server/verify/coding-prove/prove-chain-plane-capture.ts'
 import {
   confirmedChainCompositeOf,
   settleChainReceipt,
@@ -200,7 +201,10 @@ async function runChain(h: Harness, consumer: string, producer = 'anonymous') {
   declareRoundChain(h.state, [], () => {})
   const leak = await dispatchExchange(h.core, h.state, producer, { url: '/leak', method: 'GET' })
   appendChainHop(h.state, leak)
-  const token = bindChainValueFromHop(h.state, leak, '/token', undefined, { maskMinted: t => t })
+  const token = bindChainValueFromHop(h.state, leak, '/token', undefined, {
+    maskMinted: t => t,
+    plane: chainPlaneBindPortsOf(h.core, h.state),
+  })
   const act = await dispatchExchange(h.core, h.state, consumer, {
     url: `/act?token=${token}`,
     method: 'GET',
@@ -321,7 +325,7 @@ describe('P8A causal edges', () => {
     ({
       kind: 'declared',
       hops: ['p:x1', 'p:x2'],
-      values: [{ handle: 'H', producer: 'p:x1', source }],
+      values: [{ handle: 'H', producer: 'p:x1', source: { kind: 'http_response', from: source } }],
       edges: [{ producer: 'p:x1', consumerStep: 1, value: 'H' }],
     }) as unknown as DeclaredRoundChain
   const edge = {
@@ -379,6 +383,7 @@ describe('P8A causal edges', () => {
         { from: 'location' },
         {
           maskMinted: t => t,
+          plane: chainPlaneBindPortsOf(h.core, h.state),
         },
       )
       appendChainHop(
