@@ -32,14 +32,28 @@ test('setup polling a lab reboot after `kovo lab down` copies the repo into the 
     projectId: 'project-1',
   }
   const progress = { label: 'building web', step: 3, total: 7 }
-  const record = { schema: JOB_SCHEMA, kind: 'running', pid: process.pid, task, startedAt: Date.now(), progress }
+  const record = {
+    schema: JOB_SCHEMA,
+    kind: 'running',
+    pid: process.pid,
+    task,
+    startedAt: Date.now(),
+    progress,
+  }
   publishJob(h.home, labJobName(h.repo), record)
   h.win.length = 0
   let clock = Date.now()
   for (let poll = 0; poll < 5; poll++) {
-    const out = await h.cli(['setup', '--json'], { now: () => (clock += 5_000), sleep: async () => {} })
+    const out = await h.cli(['setup', '--json'], {
+      now: () => (clock += 5_000),
+      sleep: async () => {},
+    })
     assert.equal(out.envelope?.status, 'ok', JSON.stringify(out.data))
-    assert.deepEqual(out.data.next, { kind: 'running', step: 'lab_boot', command: 'kovo setup --json' })
+    assert.deepEqual(out.data.next, {
+      kind: 'running',
+      step: 'lab_boot',
+      command: 'kovo setup --json',
+    })
     assert.deepEqual(out.data.job.progress, progress)
   }
   assert.deepEqual(
@@ -56,10 +70,16 @@ test('a lab failure the resume window shows stays for the agent: its next `kovo 
     boots += 1
     return { kind: 'error', reason: `the web container exited (boot ${boots})` }
   }
-  const window = await h.cli(['setup', '--skip-model-key', '--app-current'], { env: { KOVO_SETUP_WINDOW: '1' } })
+  const window = await h.cli(['setup', '--skip-model-key', '--app-current'], {
+    env: { KOVO_SETUP_WINDOW: '1' },
+  })
   assert.equal(window.code, 5, window.stderr)
   assert.equal(boots, 1)
-  assert.equal(readJob(h.home, labJobName(h.repo))?.kind, 'finished', 'the window leaves the failure in the job record')
+  assert.equal(
+    readJob(h.home, labJobName(h.repo))?.kind,
+    'finished',
+    'the window leaves the failure in the job record',
+  )
 
   const read = await h.cli(['lab', 'boot', '--json'])
   assert.equal(read.envelope?.status, 'lab_boot_failed', JSON.stringify(read.data))
@@ -89,18 +109,34 @@ test('the agent reads a failure the window showed through `kovo setup --json` to
 
 test('a ready lab is consumed by the window: the agent never reads a stale ready result', async t => {
   const h = harness(t, 'win32')
-  const window = await h.cli(['setup', '--skip-model-key', '--app-current'], { env: { KOVO_SETUP_WINDOW: '1' } })
+  const window = await h.cli(['setup', '--skip-model-key', '--app-current'], {
+    env: { KOVO_SETUP_WINDOW: '1' },
+  })
   assert.equal(window.code, 0, window.stderr)
   assert.equal(readJob(h.home, labJobName(h.repo)), null)
 })
 
 test('`--repo` in lab remediation is quoted for PowerShell on Windows and for POSIX shells elsewhere', () => {
-  const windows = { kind: 'cwd', repo: "C:\\Users\\a\\it's app", selectedRepo: null, platform: 'win32' }
-  assert.equal(labCommand(windows, 'kovo lab boot --json'), "kovo lab boot --repo 'C:\\Users\\a\\it''s app' --json")
+  const windows = {
+    kind: 'cwd',
+    repo: "C:\\Users\\a\\it's app",
+    selectedRepo: null,
+    platform: 'win32',
+  }
+  assert.equal(
+    labCommand(windows, 'kovo lab boot --json'),
+    "kovo lab boot --repo 'C:\\Users\\a\\it''s app' --json",
+  )
   const plainWindows = { ...windows, repo: 'C:\\Users\\a\\app' }
-  assert.equal(labCommand(plainWindows, 'kovo lab down --json'), 'kovo lab down --repo C:\\Users\\a\\app --json')
+  assert.equal(
+    labCommand(plainWindows, 'kovo lab down --json'),
+    'kovo lab down --repo C:\\Users\\a\\app --json',
+  )
   const posix = { kind: 'cwd', repo: "/home/a/it's app", selectedRepo: null, platform: 'linux' }
-  assert.equal(labCommand(posix, 'kovo lab boot --json'), "kovo lab boot --repo '/home/a/it'\\''s app' --json")
+  assert.equal(
+    labCommand(posix, 'kovo lab boot --json'),
+    "kovo lab boot --repo '/home/a/it'\\''s app' --json",
+  )
   // The same shell the key prompt line is shaped for.
   const ctx = { env: {}, homedir: '/nowhere', platform: 'win32', readTextFile: () => '' }
   assert.match(keyPromptCommand(ctx), /^& "\$HOME/)
@@ -117,5 +153,6 @@ test('a Windows `kovo lab boot` for a repo other than the setup app keeps a Powe
   assert.equal(out.envelope?.status, 'lab_boot_failed', JSON.stringify(out.data))
   const commands = out.envelope.remediation.map(r => r.command).filter(Boolean)
   assert.ok(commands.length > 0)
-  for (const command of commands) assert.ok(command.includes(`--repo '${other.replace(/'/g, "''")}'`), command)
+  for (const command of commands)
+    assert.ok(command.includes(`--repo '${other.replace(/'/g, "''")}'`), command)
 })
