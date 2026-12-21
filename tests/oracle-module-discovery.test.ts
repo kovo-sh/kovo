@@ -24,7 +24,11 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { GENERATED_JSON_REGISTRY } from '../scripts/lib/merge-train-regen-registry.mts'
-import { ZERO_CONTENTION_KINDS } from '../scripts/lib/zero-contention-kinds.mts'
+import {
+  checkZeroContentionKinds,
+  ZERO_CONTENTION_KINDS,
+  zeroContentionKindOk,
+} from '../scripts/lib/zero-contention-kinds.mts'
 import type { ArmedSettlementTable } from '../src/server/verify/coding-prove/auto-armer/engine.ts'
 import type {
   ResolvedAutoArmerPlan,
@@ -398,4 +402,19 @@ describe('zero-contention wiring', () => {
       assert.deepEqual(row.check.argv.slice(-2), ['scripts/gen-oracle-module-index.mts', '--check'])
     }
   })
+})
+
+it('zero-contention kinds: empty root is not_shipped; missing generator beside its outputs fails', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'zc-kinds-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const empty = await checkZeroContentionKinds(root)
+  assert.ok(empty.every(r => r.status === 'not_shipped' && zeroContentionKindOk(r)))
+  const kind = ZERO_CONTENTION_KINDS[0]!
+  const output = join(root, kind.outputs[0]!)
+  mkdirSync(dirname(output), { recursive: true })
+  writeFileSync(output, '// generated\n')
+  const orphan = (await checkZeroContentionKinds(root)).find(r => r.id === kind.id)!
+  assert.equal(orphan.status, 'checked')
+  assert.equal(zeroContentionKindOk(orphan), false)
+  assert.ok(orphan.status === 'checked' && orphan.check.kind === 'invalid')
 })

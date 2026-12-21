@@ -51,7 +51,10 @@ export const ZERO_CONTENTION_KINDS: readonly ZeroContentionKind[] = Object.freez
   }),
 ])
 
-/** `not_shipped`: a fixture root without the kind's generator (the real checkout always ships every generator). */
+/**
+ * `not_shipped`: a fixture root without the kind's generator or any of its generated outputs. A generated output
+ * present without its generator is an orphaned index and fails closed as `invalid` (it can no longer be checked).
+ */
 export type ZeroContentionKindReport =
   | { readonly id: string; readonly status: 'not_shipped'; readonly generator: string }
   | {
@@ -76,10 +79,17 @@ async function checkKind(
   root: string,
   kind: ZeroContentionKind,
 ): Promise<ZeroContentionKindReport> {
-  if (!existsSync(join(root, kind.generator)))
-    return { id: kind.id, status: 'not_shipped', generator: kind.generator }
-  const mod: unknown = await import(pathToFileURL(join(OWN_REPO_ROOT, kind.generator)).href)
   const checked = { id: kind.id, status: 'checked', generator: kind.generator } as const
+  if (!existsSync(join(root, kind.generator))) {
+    const orphans = kind.outputs.filter(p => existsSync(join(root, p)))
+    if (orphans.length === 0)
+      return { id: kind.id, status: 'not_shipped', generator: kind.generator }
+    const errors = orphans.map(
+      p => `${kind.generator} is missing but ${p} exists (generated index unverifiable)`,
+    )
+    return { ...checked, check: { kind: 'invalid', errors } }
+  }
+  const mod: unknown = await import(pathToFileURL(join(OWN_REPO_ROOT, kind.generator)).href)
   if (!isGeneratorModule(mod))
     return {
       ...checked,

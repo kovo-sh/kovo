@@ -3,8 +3,9 @@
  * Verdict-Flip parity-corpus pin guard (`R3-05`).
  *
  * Existing `tests/parity/corpus/*.json` cases are immutable pins: modifying or deleting one in
- * merge-base(<base>, HEAD)..HEAD requires a `Verdict-flip: <case> <reason>` trailer on some commit in the
- * range. Newly added corpus cases are always allowed. Existing kernel suites (`KERNEL_TEST_RE`, or a
+ * merge-base(<base>, HEAD)..HEAD requires a `Verdict-flip: <case>[,<case>...] <reason>` trailer on some commit in
+ * the range naming that pin: a corpus pin's case id is its file basename without `.json`, a kernel suite's is its
+ * basename without `.test.ts` (the repo-relative path also matches). A trailer authorizes only the pins it names. Newly added corpus cases are always allowed. Existing kernel suites (`KERNEL_TEST_RE`, or a
  * `@kernel` header tag at the merge-base) are pinned too: a `true <-> false` / `'confirmed' <-> 'rejected'`
  * flip or a removal of a verdict assertion in a modified/deleted suite needs the same trailer. `.test.*`
  * files are outside `check-kernel-review.ts` and `scripts/kernel-manifest.json`, so this is their only
@@ -24,7 +25,7 @@ import { gateExits } from './lib/merge-infra-verdict.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CORPUS_DIR = 'tests/parity/corpus/'
-const VERDICT_FLIP_TRAILER_RE = /^[ \t]*Verdict-flip:[ \t]*(\S{2,})[ \t]+(\S.{5,})$/im
+const VERDICT_FLIP_TRAILER_RE = /^[ \t]*Verdict-flip:[ \t]*(\S{2,})[ \t]+(\S.{5,})$/gim
 const KERNEL_TAG_LINE_RE = /^\s*(?:\/\/|\/\*|\*)\s*@kernel\b/i
 const KERNEL_TAG_HEADER_LINES = 40
 const NO_PREFIX_CONFIG = ['-c', 'diff.mnemonicPrefix=false', '-c', 'diff.noprefix=false'] as const
@@ -51,6 +52,8 @@ export interface VerdictFlipRepoResult {
   /** Verdict assertion flips/removals in existing kernel `.test.ts` suites in the range. */
   kernelSuiteFlips: KernelSuiteVerdictFlip[]
   authorized: boolean
+  /** Touched pins (corpus files and flipped kernel suites) no `Verdict-flip:` trailer names by case id. */
+  unauthorizedPins: string[]
 }
 
 function stripLineComment(line: string): string {
@@ -158,6 +161,19 @@ function isKernelSuiteAtBase(rootDir: string, baseRef: string, file: string): bo
   return header.some(line => KERNEL_TAG_LINE_RE.test(line))
 }
 
+/** The case id a trailer must name to authorize an edit of `file` (corpus `.json` or kernel `.test.ts`). */
+function pinCaseId(file: string): string {
+  const base = file.slice(file.lastIndexOf('/') + 1)
+  return base.endsWith('.test.ts') ? base.slice(0, -'.test.ts'.length) : base.replace(/\.json$/, '')
+}
+
+/** Every case id named by a `Verdict-flip:` trailer in the commit messages (comma-separated lists split). */
+function trailerCaseIds(log: string): Set<string> {
+  const ids = new Set<string>()
+  for (const m of log.matchAll(VERDICT_FLIP_TRAILER_RE)) for (const id of m[1]!.split(',')) if (id) ids.add(id)
+  return ids
+}
+
 function isSuitePath(file: string): boolean {
   return file.startsWith('tests/') && file.endsWith('.test.ts')
 }
@@ -179,7 +195,9 @@ function findKernelSuiteVerdictFlips(rootDir: string, baseRef: string, range: st
 
 export function checkVerdictFlipRepo(opts: { rootDir: string; baseRef: string | null }): VerdictFlipRepoResult {
   const baseRef = resolveCommitBaseRef(opts.rootDir, opts.baseRef)
-  if (!baseRef) return { ok: true, range: null, touchedCorpusFiles: [], kernelSuiteFlips: [], authorized: false }
+  if (!baseRef) {
+    return { ok: true, range: null, touchedCorpusFiles: [], kernelSuiteFlips: [], authorized: false, unauthorizedPins: [] }
+  }
   const range = `${baseRef}..HEAD`
   const nameStatus = gateGitRead(opts.rootDir, ['diff', '--name-status', '-z', '--no-renames', '--diff-filter=MD', range, '--', CORPUS_DIR])
   const fields = nameStatus.split('\0').filter(Boolean)
@@ -190,10 +208,13 @@ export function checkVerdictFlipRepo(opts: { rootDir: string; baseRef: string | 
   }
   const kernelSuiteFlips = findKernelSuiteVerdictFlips(opts.rootDir, baseRef, range)
   if (touchedCorpusFiles.length === 0 && kernelSuiteFlips.length === 0) {
-    return { ok: true, range, touchedCorpusFiles, kernelSuiteFlips, authorized: false }
+    return { ok: true, range, touchedCorpusFiles, kernelSuiteFlips, authorized: false, unauthorizedPins: [] }
   }
-  const authorized = VERDICT_FLIP_TRAILER_RE.test(gateGitRead(opts.rootDir, ['log', '--format=%B', range]))
-  return { ok: authorized, range, touchedCorpusFiles, kernelSuiteFlips, authorized }
+  const named = trailerCaseIds(gateGitRead(opts.rootDir, ['log', '--format=%B', range]))
+  const pins = [...new Set([...touchedCorpusFiles, ...kernelSuiteFlips.map(f => f.file)])]
+  const unauthorizedPins = pins.filter(f => !named.has(pinCaseId(f)) && !named.has(f))
+  const authorized = unauthorizedPins.length === 0
+  return { ok: authorized, range, touchedCorpusFiles, kernelSuiteFlips, authorized, unauthorizedPins }
 }
 
 export function formatVerdictFlipReport(r: VerdictFlipRepoResult): string {
@@ -204,8 +225,9 @@ export function formatVerdictFlipReport(r: VerdictFlipRepoResult): string {
     ...r.touchedCorpusFiles.map(f => `  - ${f}`),
     ...r.kernelSuiteFlips.map(f => `  - ${f.file}:${f.line}: ${f.before} -> ${f.after ?? '(verdict assertion removed)'}`),
   ].join('\n')
-  if (r.ok) return `check-verdict-flip [${label}]: PASS (${n} pinned verdict edit(s) authorized by Verdict-flip trailer)\n${files}`
-  return `check-verdict-flip [${label}]: FAIL existing parity corpus pins or kernel suite verdict assertions changed without a "Verdict-flip: <case> <reason>" commit trailer:\n${files}\nAdd new cases as new files/tests, or add the trailer to authorize the verdict change.`
+  if (r.ok) return `check-verdict-flip [${label}]: PASS (${n} pinned verdict edit(s) authorized by Verdict-flip trailers naming each case)\n${files}`
+  const missing = r.unauthorizedPins.map(f => `  - ${pinCaseId(f)} (${f})`).join('\n')
+  return `check-verdict-flip [${label}]: FAIL existing parity corpus pins or kernel suite verdict assertions changed without a "Verdict-flip: <case>[,<case>...] <reason>" commit trailer naming each pin:\n${files}\nUnnamed case ids:\n${missing}\nAdd new cases as new files/tests, or add a trailer naming each case id to authorize the verdict change.`
 }
 
 const usage = `Kovo Verdict-Flip parity-corpus pin guard (R3-05)
