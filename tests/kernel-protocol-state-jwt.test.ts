@@ -37,6 +37,11 @@ import {
   type JwtCausalArming,
 } from '../src/server/verify/coding-prove/prove-causal-jwt-producer.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
+import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
 interface Pin {
   id: string
@@ -374,8 +379,8 @@ function brokerCustody(ex: RecordedProveExchange): WireAuthCustodyPlane {
   const atoms: WireCredentialAtom[] = []
   const sid = h['cookie']?.slice('sid='.length)
   if (sid !== undefined) atoms.push({ carrier: 'cookie', name: 'sid', valueHmac: hmac(sid) })
-  if (h['authorization'] !== undefined)
-    atoms.push({ carrier: 'header', name: 'authorization', valueHmac: hmac(h['authorization']) })
+  for (const name of ['authorization', 'x-auth-token'])
+    if (h[name] !== undefined) atoms.push({ carrier: 'header', name, valueHmac: hmac(h[name]) })
   return {
     kind: 'projected',
     custody: {
@@ -407,6 +412,7 @@ const factLedger = (xs: readonly RecordedProveExchange[]): RawFactExchangeInput[
 
 interface JwtTwin {
   readonly probeCreds?: Record<string, string>
+  readonly controlCreds?: Record<string, string>
   readonly probeStatus?: number
   readonly probeMethod?: 'PATCH' | 'GET'
   readonly served?: readonly string[]
@@ -432,7 +438,7 @@ function jwtRound(t: JwtTwin = {}) {
       body: { code: '0' },
       res: { id: 'n-1', code: '0' },
     },
-    patch(bearer('kovo-invalid-jws-control'), 401),
+    patch(t.controlCreds ?? bearer('kovo-invalid-jws-control'), 401),
     patch({}, 401),
     { creds: owner, method: 'GET', status: 200, res: { id: 'n-1', code: '0' } },
     t.probeMethod === 'GET'
@@ -448,7 +454,7 @@ function jwtRound(t: JwtTwin = {}) {
   const at = (n: number) => xs[n - 1]!
   return buildJwtOauthBypassCausalRequest(
     { exchanges: xs, ledger: factLedger(xs), deltaMints: MINTS },
-    { invalidControl: at(2), unauthControl: at(3), probe: at(5) },
+    { baseline: at(4), invalidControl: at(2), unauthControl: at(3), probe: at(5) },
     {
       probeJwsSha256: t.attested === undefined ? sha(FORGED) : t.attested,
       servedJwsDigests: t.served ?? [sha(GENUINE)],
@@ -502,8 +508,26 @@ describe('P2-2B-Pre-2h jwt causal producer: JwtOauthBypassCausalRequest -> settl
     })
   })
 
-  it('unarmed: unrepresentable carrier, unattested token, repeated header; read probe has no effect', () => {
-    assert.deepEqual(jwtRound({ probeCreds: { 'x-auth-token': FORGED } }), {
+  it('TP (2B-Pre-2k2): the attested JWS in a custom credential header is a first-class carrier', () => {
+    const custom = (t: JwtTwin) =>
+      jwtRound({
+        probeCreds: { 'x-auth-token': FORGED },
+        controlCreds: { 'x-auth-token': 'kovo-bad' },
+        ...t,
+      })
+    const a = custom({})
+    assert.equal(a.kind, 'armed', JSON.stringify(a))
+    if (a.kind !== 'armed') return
+    assert.deepEqual(a.request.carrier, { kind: 'custom_header', name: 'x-auth-token' })
+    assert.equal(kernelOf(a).ok, true, JSON.stringify(kernelOf(a)))
+    // The invalid control must garble the same carrier: a bearer control never controls a custom header.
+    const v = kernelOf(custom({ controlCreds: bearer('kovo-bad') }))
+    assert.equal(!v.ok && 'reason' in v.unsat && v.unsat.reason, 'invalid_control_not_garbage')
+  })
+
+  it('unarmed: unrepresentable carrier, unattested token, repeated header', () => {
+    // No header carries the attested JWS whole: an opaque custom credential is no representable carrier.
+    assert.deepEqual(jwtRound({ probeCreds: { 'x-auth-token': `v1.${FORGED}` } }), {
       kind: 'unarmed',
       reason: 'carrier_unrepresentable',
     })
@@ -519,6 +543,231 @@ describe('P2-2B-Pre-2h jwt causal producer: JwtOauthBypassCausalRequest -> settl
       jwtRound({ probeCreds: { ...bearer(FORGED), Authorization: `Bearer ${GENUINE}` } }),
       { kind: 'unarmed', reason: 'header_name_repeated' },
     )
-    assert.deepEqual(jwtRound({ probeMethod: 'GET' }), { kind: 'not_applicable' })
+    // A read probe arms the private-leaf read; its PATCH controls are no same-request invalid control.
+    const read = jwtRound({ probeMethod: 'GET' })
+    assert.equal(read.kind === 'armed' && read.request.effect.kind, 'baseline_private_leaf_read')
+    assert.equal(kernelOf(read).ok, false)
   })
 })
+
+// ---------------------------------------------------------------- 2B-Pre-2k2 custom-header carrier + private-leaf read
+
+const ME = '/api/me'
+const XAT = 'x-auth-token'
+const PROFILE = { user: { id: 'user-7', plan: 'team', email: 'u7@corp.example.test' } }
+const DENIED = { error: 'invalid_token' }
+interface ReadTwin {
+  readonly baseline?: unknown
+  readonly probeCreds?: Record<string, string>
+  readonly probeRes?: unknown
+  readonly control?: readonly [number, unknown]
+  readonly unauth?: readonly [number, unknown]
+  readonly served?: readonly string[]
+}
+/** ex-1 owner read, ex-2 garbage custom-header control, ex-3 credential-free control, ex-4 forged probe. */
+function readRound(t: ReadTwin = {}): JwtCausalArming {
+  const get = (creds: Record<string, string>, status: number, res: unknown): Hop => ({
+    creds,
+    method: 'GET',
+    status,
+    res,
+    path: ME,
+  })
+  const xs = recordedHops([
+    get(owner, 200, t.baseline ?? PROFILE),
+    get({ [XAT]: 'kovo-invalid-jws-control' }, ...(t.control ?? ([401, DENIED] as const))),
+    get({}, ...(t.unauth ?? ([401, DENIED] as const))),
+    get(t.probeCreds ?? { [XAT]: FORGED }, 200, t.probeRes ?? t.baseline ?? PROFILE),
+  ])
+  const at = (n: number) => xs[n - 1]!
+  return buildJwtOauthBypassCausalRequest(
+    { exchanges: xs, ledger: factLedger(xs), deltaMints: [] },
+    { baseline: at(1), invalidControl: at(2), unauthControl: at(3), probe: at(4) },
+    { probeJwsSha256: sha(FORGED), servedJwsDigests: t.served ?? [sha(GENUINE)] },
+    'unverified_signature',
+  )
+}
+type ArmedJwt = Extract<JwtCausalArming, { kind: 'armed' }>['request']
+const armed = (a: JwtCausalArming): ArmedJwt => {
+  assert.equal(a.kind, 'armed', JSON.stringify(a))
+  return (a as Extract<JwtCausalArming, { kind: 'armed' }>).request
+}
+const PUBLIC = { site: 'app-a', motd: 'maintenance at noon' }
+/** Every rejecting twin of the custom-header forged read (the corpus pins replay exactly these requests). */
+function readPins(): readonly {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly request: ArmedJwt
+}[] {
+  const tp = armed(readRound())
+  const ledger = tp.ledger.map(x =>
+    x.exchangeId === 'ex-4'
+      ? { ...x, requestHeaders: { ...x.requestHeaders, 'X-Auth-Token': FORGED } }
+      : x,
+  )
+  const forgery = tp.forgery as Extract<ArmedJwt['forgery'], { kind: 'host_forged' }>
+  const effect = tp.effect as Extract<ArmedJwt['effect'], { kind: 'baseline_private_leaf_read' }>
+  return [
+    { id: 'custom-header-forged-private-leaf-read-tp', side: 'tp', request: tp },
+    { id: 'duplicate-custom-auth-header-fp', side: 'fp', request: { ...tp, ledger } },
+    {
+      id: 'public-leaf-in-unauth-control-fp',
+      side: 'fp',
+      request: armed(
+        readRound({ baseline: PUBLIC, unauth: [401, { error: 'login_required', ...PUBLIC }] }),
+      ),
+    },
+    {
+      id: 'anon-served-identical-leaf-fp',
+      side: 'fp',
+      request: armed(readRound({ unauth: [200, PROFILE] })),
+    },
+    {
+      id: 'target-served-probe-jws-fp',
+      side: 'fp',
+      request: armed(readRound({ served: [sha(GENUINE), sha(FORGED)] })),
+    },
+    {
+      id: 'jws-custody-unobserved-fp',
+      side: 'fp',
+      request: { ...tp, forgery: { ...forgery, custody: { kind: 'unobserved' } } },
+    },
+    {
+      id: 'invalid-control-accepted-fp',
+      side: 'fp',
+      request: armed(readRound({ control: [200, { user: { id: 'guest', plan: 'none' } }] })),
+    },
+    {
+      id: 'probe-shape-diverged-fp',
+      side: 'fp',
+      request: armed(readRound({ probeRes: { user: { id: 'user-7', plan: 'team' } } })),
+    },
+    {
+      id: 'invalid-control-not-withheld-fp',
+      side: 'fp',
+      request: { ...tp, effect: { ...effect, withheld: ['ex-3'] } },
+    },
+    {
+      id: 'anon-control-not-withheld-fp',
+      side: 'fp',
+      request: { ...tp, effect: { ...effect, withheld: ['ex-2'] } },
+    },
+  ]
+}
+
+const READ_CASE = 'r305-p2-2bpre2k2-jwt-carrier-read-fp'
+interface ReadPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly request: ArmedJwt
+  readonly expected: {
+    readonly confirmed: boolean
+    readonly rejectCode?: string
+    readonly reason?: string
+  }
+}
+const readCorpus = JSON.parse(
+  readFileSync(new URL(`./parity/corpus/${READ_CASE}.json`, import.meta.url), 'utf8'),
+) as { readonly id: string; readonly side: string; readonly causalSealerPins: readonly ReadPin[] }
+/** The rejecting obligation's code (an obligation UNSAT) or the primitive / adapter reason. */
+const missOf = (u: object): string =>
+  String(('cause' in u ? (u as { code?: unknown }).code : (u as { reason?: unknown }).reason) ?? '')
+
+describe('2B-Pre-2k2: custom-header WireJwtCarrier + baseline private-leaf read (settleCausalProofRequest)', () => {
+  it('producer: a forged custom-header read arms the private-leaf effect over both denied controls', () => {
+    const r = armed(readRound())
+    assert.deepEqual(r.carrier, { kind: 'custom_header', name: XAT })
+    assert.deepEqual(r.effect, {
+      kind: 'baseline_private_leaf_read',
+      baseline: 'ex-1',
+      probe: 'ex-4',
+      withheld: ['ex-3', 'ex-2'],
+      otherWrites: [],
+    })
+    assert.deepEqual(readRound({ probeCreds: { [XAT]: FORGED, 'X-Auth-Token': FORGED } }), {
+      kind: 'unarmed',
+      reason: 'header_name_repeated',
+    })
+  })
+
+  it('the corpus is a rejecting FP case pinning every required twin and one TP', () => {
+    assert.equal(readCorpus.id, READ_CASE)
+    assert.equal(readCorpus.side, 'fp')
+    assert.deepEqual(
+      readCorpus.causalSealerPins.map(p => p.request),
+      readPins().map(p => p.request),
+      'corpus requests drifted from the builders',
+    )
+    assert.equal(readCorpus.causalSealerPins.filter(p => p.side === 'tp').length, 1)
+    const reasons = readCorpus.causalSealerPins.map(p => p.expected.reason)
+    for (const r of [
+      'private_leaf_unwitnessed',
+      'probe_token_target_served',
+      'token_custody_unobserved',
+      'invalid_control_not_auth_denied',
+    ])
+      assert.ok(reasons.includes(r), r)
+  })
+
+  for (const pin of readCorpus.causalSealerPins)
+    it(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
+      const { live, row } = settleWithKis(pin.request)
+      assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
+      if (!live.ok) {
+        assert.equal(live.rejectCode, pin.expected.rejectCode)
+        assert.equal(missOf(live.unsat), pin.expected.reason)
+      }
+      // The custom-header carrier and the private-leaf read survive the capsule losslessly.
+      const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson(row))
+      assert.ok(snapshot, 'the capsule parses')
+      const causal = snapshot.causal as Pick<ArmedJwt, 'carrier' | 'effect'>
+      assert.deepEqual([causal.carrier, causal.effect], [pin.request.carrier, pin.request.effect])
+      const replayed = evaluateSnapshot(snapshot)
+      assert.equal(replayed?.confirmed, live.ok)
+      assert.equal(replayed?.reasonCode, live.ok ? null : live.rejectCode)
+    })
+
+  it('a capsule naming an unknown carrier or a malformed private-leaf read is refused whole', () => {
+    const json = inlineInsertedSnapshotJson(
+      settleWithKis(readCorpus.causalSealerPins[0]!.request).row,
+    )
+    assert.ok(parseKernelInputSnapshot(json))
+    for (const patch of [
+      { carrier: { kind: 'query_param', name: 'token' } },
+      {
+        effect: {
+          kind: 'baseline_private_leaf_read',
+          baseline: 'ex-1',
+          probe: 'ex-4',
+          withheld: [3],
+          otherWrites: [],
+        },
+      },
+    ]) {
+      const copy = JSON.parse(json) as { causal: Record<string, unknown> }
+      Object.assign(copy.causal, patch)
+      assert.equal(parseKernelInputSnapshot(JSON.stringify(copy)), null, JSON.stringify(patch))
+    }
+  })
+})
+
+/** Settles one request live through the production KIS tap; returns the verdict and the persisted capsule. */
+function settleWithKis(request: ArmedJwt) {
+  const rows: Array<KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>> = []
+  const store = {
+    insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
+      const row = { ...r, id: `kis-${rows.length + 1}`, createdAt: '2026-12-21T00:00:00.000Z' }
+      rows.push({ ...row, attemptIndex: rows.length } as (typeof rows)[number])
+      return rows.at(-1)!
+    },
+  }
+  const taps = liveKernelKisTaps(() => ({ store, runId: 'run-jwt-read' }), new Map())
+  const core = {
+    kernel: createKernel(),
+    kernelSnapshots: { kind: 'bound', ...taps },
+    onCounter: () => undefined,
+  } as unknown as Parameters<typeof evaluateCausalProofWithKis>[0]
+  const live = evaluateCausalProofWithKis(core, request)
+  assert.equal(rows.length, 1, 'every settlement persists one capsule')
+  return { live, row: rows[0]! }
+}
