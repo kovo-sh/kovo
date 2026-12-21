@@ -22,7 +22,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { spawnAsync } from './helpers/spawn-async.ts'
-import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SCRIPT = join(ROOT, 'scripts', 'kovo-housekeeping.mts')
@@ -31,8 +30,11 @@ const q = await import(lib('merge-train-queue.mjs'))
 const { appendDispatchRejection } = await import(lib('dispatch-rejection-ledger.mts'))
 const { readDispatchRejections } = await import(lib('merge-queue-silent-failures.mts'))
 const { scheduleHousekeeping } = await import(lib('housekeeping-throttle.mts'))
+const { bootIdentity } = await import(lib('boot-safe-lock.mts'))
 
-const BOOT_ID = { skip: existsSync('/proc/sys/kernel/random/boot_id') ? false : 'needs /proc boot_id' }
+const BOOT_ID = {
+  skip: existsSync('/proc/sys/kernel/random/boot_id') ? false : 'needs /proc boot_id',
+}
 const DAY_S = 86_400
 const nowS = Math.floor(Date.now() / 1000)
 const gitDate = (daysAgo: number) => `@${nowS - daysAgo * DAY_S} +0000`
