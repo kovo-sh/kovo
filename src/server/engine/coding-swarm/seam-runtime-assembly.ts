@@ -227,6 +227,8 @@ function toRuntimeResponse(st: SeamBridgeState, res: EngineHttpResponse): Runtim
     ...(view.trailers ? { trailers: view.trailers } : {}),
     ...(view.headerCustody ? { headerCustody: view.headerCustody } : {}),
     ...(view.credentialFingerprint ? { credentialFingerprint: view.credentialFingerprint } : {}),
+    ...(view.jarLineage ? { jarLineage: view.jarLineage } : {}),
+    ...(view.responseSetCookieHeaderTruncated ? { responseSetCookieHeaderTruncated: true } : {}),
     ...(view.wireRequest ? { wireRequest: view.wireRequest } : {}),
     ...(view.egressIp ? { egressIp: view.egressIp } : {}),
     ...(view.evidenceInvalid ? { evidenceInvalid: view.evidenceInvalid } : {}),

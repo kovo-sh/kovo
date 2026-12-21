@@ -25,6 +25,7 @@ import {
 import { principalLineage } from '../src/server/boundary/transport/broker-jar-types.ts'
 import { workerCsrfHandle } from '../src/server/boundary/transport/broker-jar-csrf.ts'
 import {
+  allSetCookiesToleratedForJar,
   bumpJarIncarnation,
   computeNonCookieContextHeaderDigest,
   computeSentCookieSources,
@@ -299,23 +300,96 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
     assert.deepEqual(browserWsPrincipalOf(runId, null), { kind: 'anonymous' })
   })
 
-  test('CE-18: a 403 re-issue of a strong cookie is tolerated (no incarnation move); a 200 re-issue is not', async () => {
-    const h = harness((_url, n) =>
-      n === 0
-        ? ok({ 'set-cookie': `tok=${STRONG_A}; Path=/` })
-        : n === 1
-          ? ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 403)
-          : ok({ 'set-cookie': `tok=${STRONG_A}; Path=/` }),
-    )
-    await h.get('/a')
-    const tolerated = attested(await h.get('/b'))
-    assert.equal(tolerated.incarnationAtSettle, tolerated.incarnationAtSend)
-    assert.ok(
-      tolerated.principalEpochAtSettle > tolerated.principalEpochAtSend,
-      'the epoch still moves',
-    )
-    const moved = attested(await h.get('/c'))
-    assert.ok(moved.incarnationAtSettle > moved.incarnationAtSend)
+  test('CE-18 / FIX2: a tolerated 403 / 422 strong re-issue keeps BOTH incarnation and epoch quiet; a 200 re-issue moves both', async () => {
+    for (const status of [403, 422]) {
+      const h = harness((_url, n) =>
+        n === 0
+          ? ok({ 'set-cookie': `tok=${STRONG_A}; Path=/` })
+          : n === 1
+            ? ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, status)
+            : ok({ 'set-cookie': `tok=${STRONG_A}; Path=/` }),
+      )
+      await h.get('/a')
+      const tolerated = attested(await h.get('/b'))
+      assert.equal(tolerated.incarnationAtSettle, tolerated.incarnationAtSend, `${status}: incarnation`)
+      assert.equal(tolerated.principalEpochAtSettle, tolerated.principalEpochAtSend, `${status}: epoch`)
+      const moved = attested(await h.get('/c'))
+      assert.ok(moved.incarnationAtSettle > moved.incarnationAtSend)
+      assert.ok(moved.principalEpochAtSettle > moved.principalEpochAtSend)
+    }
+  })
+
+  test('FIX2 (CE-1/CE-2/CE-4/CE-18/CE-22): every non-tolerated Set-Cookie response moves the principal epoch', async () => {
+    const seed = `tok=${STRONG_A}; Path=/`
+    const a = jws({ sub: 'user-1', org: 'o1', iat: 1 }, 'sigAAAA')
+    const cases: readonly {
+      readonly label: string
+      readonly seed: readonly string[]
+      readonly second: (n: number) => RawHttpResponse
+      readonly path?: string
+      readonly extra?: Record<string, unknown>
+    }[] = [
+      { label: '401', seed: [seed], second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 401) },
+      { label: '407', seed: [seed], second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 407) },
+      { label: '200', seed: [seed], second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }) },
+      {
+        label: '302',
+        seed: [seed],
+        second: n =>
+          n === 1
+            ? ok({ location: '/landing', 'set-cookie': `tok=${STRONG_B}; Path=/` }, 302)
+            : ok({}, 403),
+      },
+      { label: '500', seed: [seed], second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 500) },
+      { label: 'delete', seed: [seed], second: () => ok({ 'set-cookie': 'tok=; Path=/; Max-Age=0' }, 403) },
+      { label: 'new key', seed: [seed], second: () => ok({ 'set-cookie': `other=${STRONG_B}; Path=/` }, 403) },
+      {
+        label: 'shadow',
+        seed: [seed, `tok=${STRONG_A}; Path=/b`],
+        path: '/b/x',
+        second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 403),
+      },
+      { label: 'weak value', seed: [seed], second: () => ok({ 'set-cookie': 'tok=1; Path=/' }, 403) },
+      {
+        label: 'JWS claim change',
+        seed: [`tok=${a}; Path=/`],
+        second: () =>
+          ok({ 'set-cookie': `tok=${jws({ sub: 'user-1', org: 'o2', iat: 2 }, 'sigBBBB')}; Path=/` }, 403),
+      },
+      {
+        label: 'truncated',
+        seed: [seed],
+        second: () => ({
+          ...ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 403),
+          setCookieLineTruncated: true,
+        }),
+      },
+      {
+        label: 'frozen_jar',
+        seed: [seed],
+        extra: { session: 'frz-fix2' },
+        second: () => ok({ 'set-cookie': `tok=${STRONG_B}; Path=/` }, 403),
+      },
+    ]
+    for (const c of cases) {
+      const h = harness((_url, n) => (n === 0 ? ok({ 'set-cookie': [...c.seed] }) : c.second(n)))
+      await h.get('/a', c.extra ?? {})
+      const before = epochOf(h.runId, 'member_a')
+      await h.get(c.path ?? '/b', c.extra ?? {})
+      assert.ok(epochOf(h.runId, 'member_a') > before, `${c.label}: the principal epoch moves`)
+    }
+  })
+
+  test('FIX2: a non-read hop that is not a clean refusal moves the epoch; a clean-refusal write and a plain read do not', async () => {
+    const h = harness((_url, n) => (n === 0 ? ok({}, 201) : n === 1 ? ok({}, 422) : ok()))
+    Object.assign(h.grant, { tier: 3, isStateChangeApproved: () => true })
+    const post = (path: string) => h.get(path, { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })
+    const write = attested(await post('/w'))
+    assert.ok(write.principalEpochAtSettle > write.principalEpochAtSend, '201 write moves')
+    const refused = attested(await post('/w'))
+    assert.equal(refused.principalEpochAtSettle, refused.principalEpochAtSend, '422 refusal stays quiet')
+    const read = attested(await h.get('/r'))
+    assert.equal(read.principalEpochAtSettle, read.principalEpochAtSend, 'plain read stays quiet')
   })
 
   test('CE-21/CE-22: a cut Set-Cookie line is projected and stamps header_truncated', async () => {
@@ -379,6 +453,61 @@ describe('DJ-RCP S2 pure lineage rules', () => {
     assert.equal(isToleratedCookieRotation({ ...base, oldValue: a, newValue: refreshed }), true)
     assert.equal(isToleratedCookieRotation({ ...base, oldValue: a, newValue: escalated }), false)
     assert.equal(isToleratedCookieRotation({ ...base, oldValue: a, newValue: STRONG_B }), false)
+  })
+
+  test('FIX2: allSetCookiesToleratedForJar fails closed on jar-less / frozen / torn-down / cut / unparseable responses', () => {
+    const registry = createPrincipalLineageRegistry()
+    const jarOf = (session: string) => {
+      const jar = newSessionJar(
+        registry,
+        {
+          jarKey: `k-${session}`,
+          assignmentKey: 'a',
+          runId: 'r-fix2',
+          assignmentId: 'w',
+          role: 'default',
+          runScoped: true,
+        },
+        { session, persona: 'p', scopeRevision: 0, roundBaseKey: null, vaultRefreshedAt: undefined },
+      )
+      const key = `host:${origin}\0/\0tok`
+      jar.cookies.set(key, {
+        key,
+        origin,
+        domain: 'app.lineage.example',
+        hostOnly: true,
+        name: 'tok',
+        value: STRONG_A,
+        path: '/',
+        secure: true,
+        httpOnly: true,
+        sameSite: null,
+        setAt: 0,
+      } as JarCookieEntry)
+      return jar
+    }
+    const base = {
+      status: 403,
+      jar: jarOf('p'),
+      setCookieLines: [`tok=${STRONG_B}; Path=/`] as readonly string[],
+      url: `${origin}/b`,
+      responseSetCookieHeaderTruncated: false,
+    }
+    assert.equal(allSetCookiesToleratedForJar(base), true)
+    assert.equal(allSetCookiesToleratedForJar({ ...base, jar: undefined }), false, 'jar-less')
+    assert.equal(allSetCookiesToleratedForJar({ ...base, jar: jarOf('frz-x') }), false, 'frozen_jar')
+    const torn = jarOf('p')
+    torn.lifecycle = { kind: 'torn_down', cause: 'run_purged' }
+    assert.equal(allSetCookiesToleratedForJar({ ...base, jar: torn }), false, 'torn down')
+    assert.equal(allSetCookiesToleratedForJar({ ...base, responseSetCookieHeaderTruncated: true }), false)
+    assert.equal(allSetCookiesToleratedForJar({ ...base, setCookieLines: [] }), false, 'no line')
+    assert.equal(allSetCookiesToleratedForJar({ ...base, setCookieLines: [...base.setCookieLines, ''] }), false)
+    assert.equal(
+      allSetCookiesToleratedForJar({ ...base, setCookieLines: [...base.setCookieLines, `tok=${STRONG_A}; Path=/`] }),
+      false,
+      'a repeated name',
+    )
+    assert.equal(allSetCookiesToleratedForJar({ ...base, status: 401 }), false)
   })
 
   test('CE-12/CE-20: the context digest ignores framing / broker / CSRF headers and keeps tenancy selectors', () => {

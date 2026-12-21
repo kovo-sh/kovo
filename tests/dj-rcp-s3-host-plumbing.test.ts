@@ -6,12 +6,20 @@
  *   - attested: the broker lineage rides only beside the broker-attested wire fingerprint and round-trips the KIS;
  *   - fail closed: a persona-directory fingerprint fallback, an anonymous / unrecorded custody snapshot and an anon hop
  *     drop it; a cut response `Set-Cookie` line seals `header_truncated`; a malformed lineage seals `malformed`;
- *   - legacy KIS snapshots with no lineage hydrate it as `undefined` (never bridged).
+ *   - legacy KIS snapshots with no lineage hydrate it as `undefined` (never bridged);
+ *   - FIX2: the main coding-swarm scan path (`createSeamSend` -> `toRuntimeResponse`) keeps both the lineage and the
+ *     per-line `Set-Cookie` cut on the `RuntimeHttpResponse`.
  * Defensive QA verification only: in-memory fact log and fake transport, no network.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { responseCredentialAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
+import {
+  createSeamSend,
+  type SeamBridgeState,
+} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import type { EngineHttpResponse } from '../src/server/engine/engine-contracts.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import type { JarLineage, WireBindingHmac } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
@@ -285,5 +293,43 @@ describe('end to end: broker custody -> prior-run grant -> KIS capture -> JSON -
     const hydrated = hydrateTenancyCanaryInput(parsed)
     assert.equal(lineageOf(hydrated.probeExchange), undefined)
     for (const g of hydrated.priorRunGrants) assert.equal(lineageOf(g), undefined, g.exchangeId)
+  })
+})
+
+describe('FIX2 main scan path: toRuntimeResponse keeps the lineage and the Set-Cookie cut', () => {
+  const sendThrough = async (engine: EngineHttpResponse) => {
+    const transport = async (): Promise<EngineHttpResponse> => engine
+    const counters = new Map<string, number>()
+    const st: SeamBridgeState = {
+      runId: 'run-dj-rcp-fix2-seam',
+      seam: { v9Transport: transport } as unknown as V9Option7ExecutionSeam,
+      counters,
+      refusals: new Map(),
+      visited: new Set(),
+      bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    }
+    const { send } = createSeamSend(st, new Map(), () => {}, transport)
+    return send('anonymous', { method: 'GET', url: `${ORIGIN}/api/me` })
+  }
+
+  test('an attested lineage and a cut Set-Cookie line survive unchanged', async () => {
+    const res = await sendThrough({
+      status: 200,
+      exchangeId: 'bx-fix2-1',
+      headers: { 'content-type': 'application/json' },
+      bodyText: '{}',
+      credentialFingerprint: WIRE_FP,
+      jarLineage: LINEAGE,
+      responseSetCookieHeaderTruncated: true,
+    })
+    assert.equal(res.credentialFingerprint, WIRE_FP)
+    assert.deepEqual(res.jarLineage, LINEAGE)
+    assert.equal(res.responseSetCookieHeaderTruncated, true)
+  })
+
+  test('absent stays absent (never synthesized)', async () => {
+    const res = await sendThrough({ status: 200, exchangeId: 'bx-fix2-2', bodyText: '' })
+    assert.equal(Object.hasOwn(res, 'jarLineage'), false)
+    assert.equal(Object.hasOwn(res, 'responseSetCookieHeaderTruncated'), false)
   })
 })

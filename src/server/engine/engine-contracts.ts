@@ -9,6 +9,7 @@ import type {
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../core/ports/kovo-scan-runtime.ts'
+import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { CrownJewelAsset, SecurityInvariantKind } from './engine-types.ts'
 import type { ProviderCircuitRouterSnapshot } from './provider-circuit-breaker.ts'
@@ -112,6 +113,13 @@ export interface EngineHttpResponse {
    * `credentialFingerprint`); absent = no attested persona credential rode the wire (anonymous / unattested hop).
    */
   readonly credentialFingerprint?: string
+  /**
+   * DJ-RCP FIX2: the broker's sealed session-jar lineage of this hop, present only beside an attested
+   * `credentialFingerprint` (`responseCredentialAttestationOf`); absent = legacy / unattested, never synthesized.
+   */
+  readonly jarLineage?: JarLineage
+  /** DJ-RCP FIX2 (CE-13/CE-21): the broker cut at least one raw response `Set-Cookie` line; absent = no cut attested. */
+  readonly responseSetCookieHeaderTruncated?: boolean
   /** Broker-attested wire request facts (`responseWireRequestAttestationOf`); absent = unattested. */
   readonly wireRequest?: RuntimeWireRequestAttestation
   /** Broker-observed local socket address the exchange egressed from; absent = unattested. */

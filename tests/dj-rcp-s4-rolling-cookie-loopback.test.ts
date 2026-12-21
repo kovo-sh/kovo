@@ -17,10 +17,9 @@
  *     and each rejects at `baseline_id_invalid`. On the wire no twin is vacuous: the probe really succeeds, and the
  *     refusal and probe legs carry an attested in-run-jar lineage on distinct fingerprints.
  *
- * Known recall gap (the TP is parked `todo`, see `TP_BLOCKER`): the S2 broker settles every hop whose response carried
- * `Set-Cookie` at a moved principal epoch, while the S1 seal admits only quiet bracket legs, so on a cookie rolled on
- * every response the TP still rejects at the same `baseline_id_invalid` the twins pin. Until a kernel-reviewed seal /
- * producer change lands, the twin verdicts are 0-FP pins only, not proof the seal discriminates them from the TP.
+ * FIX2: the broker settles a tolerated rolled 403 / 422 (`allSetCookiesToleratedForJar`) with BOTH its principal
+ * epoch and jar incarnation quiet, so the TP's refusals bracket the probe (`sealedLineage` reads `sealed`) while each
+ * twin pins the seal's own discriminating gap (`bracketGap`).
  * Defensive QA verification only: a local synthetic app, benign canary values, no external network.
  */
 import assert from 'node:assert/strict'
@@ -35,11 +34,20 @@ import {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { sealedLineage } from '../src/server/kernel/support/object-binding-lineage-seal.ts'
+import { runPool, sealedRun } from '../src/server/kernel/support/tenancy-sealed-run.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
+import {
+  factPrincipalKey,
+  sealFactTranscript,
+  sealedAddressRequest,
+} from '../src/server/kernel/support/tenancy-wire-primitives.ts'
 import {
   credentialCustodySnapshotOf,
   factCredentialCustodyOf,
@@ -547,11 +555,42 @@ function assertRollingWire(hops: readonly Hop[], probeStatus: number): void {
   )
 }
 
-function rejectsAtBaseline(hops: readonly Hop[], label: string): void {
+function rejectsAtBaseline(hops: readonly Hop[], label: string, gap: string): void {
   const v = evaluateTenancyCanary(kernelInput(hops))
   assert.equal(v.confirmed, false, label)
   assert.equal(v.rejectedBy, 'baseline_id_invalid', `${label}: ${v.reason}`)
   assert.equal(v.subReason, 'small_int_fk', `${label}: ${v.reason}`)
+  // The seal itself names why neither refusal brackets the probe (the TP's same legs read `sealed`).
+  for (const refusal of ['prober_team_denied', 'prober_control'])
+    assert.equal(bracketGap(hops, refusal), gap, `${label}: ${refusal}`)
+}
+
+/**
+ * The kernel seal's own verdict on the Branch 1 bracket `refusal` < `prb` over the sealed view of the run (the window
+ * 422 named the same-operation control): `sealed`, or the first lineage gap it found.
+ */
+function bracketGap(hops: readonly Hop[], refusal: string): string {
+  const input = kernelInput(hops)
+  const pending = runPool(input)
+  const all = [...pending, ...(input.transcript ?? [])]
+  const mint = all.find(x => x.exchangeId === 'victim_team_create')
+  assert.ok(mint, 'victim mint')
+  const run = sealedRun(buildOracleFactGraph(all), input, oracleFactId(mint), pending, {
+    sealFactTranscript,
+    factPrincipalKey,
+    sealedAddressRequest,
+  })
+  assert.ok(run, 'sealed run')
+  const row = (id: string) => {
+    const x = all.find(y => y.exchangeId === id)
+    const r = x === undefined ? null : run.rowOfFact(oracleFactId(x))
+    assert.ok(r, `row ${id}`)
+    return r
+  }
+  const control = row('prober_control')
+  const probe = row('prb')
+  const seal = sealedLineage(run.view, run.ledger, row(refusal), probe, probe, x => x === control)
+  return seal.ok ? 'sealed' : seal.gap
 }
 
 const SWITCH_ORG: Step = {
@@ -575,22 +614,9 @@ const RELOGIN: Step = {
   json: { organization_id: 'tenant-b' },
 }
 
-/**
- * Blocker (S1 seal x S2 producer): the broker settles every hop whose response carried `Set-Cookie` at a moved
- * principal epoch (`broker-exchange-hop-custody.ts` `bumpEpoch`), and the probe's own 201 re-issue also moves its
- * incarnation, while the seal (`object-binding-lineage-seal.ts` `hopGap`) admits only quiet bracket legs. On an app
- * that rolls the cookie on every response the refusal and the probe legs are never quiet (`leg_spans_transition`), so
- * the TP rejects at `baseline_id_invalid` until a kernel-reviewed seal / producer change lands.
- */
-const TP_BLOCKER =
-  'awaiting a kernel-reviewed S1 seal / S2 producer change: rolled Set-Cookie legs settle at a moved principal epoch'
-
 describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact log -> kernel)', () => {
   test(
     'TP: the rolled-cookie 403 / 422 refusals pair with the probe through the sealed lineage and confirm',
-    {
-      todo: TP_BLOCKER,
-    },
     async () => {
       const hops = await drive('tp', TP_STEPS)
       assertRollingWire(hops, 201)
@@ -609,6 +635,13 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
         return `${id}: epoch ${l.principalEpochAtSend}->${l.principalEpochAtSettle} inc ${l.incarnationAtSend}->${l.incarnationAtSettle}`
       })
       assert.equal(v.confirmed, true, `${v.rejectedBy ?? ''} ${v.reason} [${legs.join('; ')}]`)
+      // FIX2: a tolerated rolled 403 / 422 keeps BOTH counters quiet, so each refusal brackets the probe.
+      for (const id of ['prober_team_denied', 'prober_control']) {
+        const l = attestedOf(hopOf(hops, id))
+        assert.equal(l.principalEpochAtSettle, l.principalEpochAtSend, `${id}: epoch quiet`)
+        assert.equal(l.incarnationAtSettle, l.incarnationAtSend, `${id}: incarnation quiet`)
+        assert.equal(bracketGap(hops, id), 'sealed', id)
+      }
     },
   )
 
@@ -644,7 +677,7 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
     const sw = hopOf(hops, 'prober_switch_org')
     assert.equal(sw.res.status, 200)
     assert.ok(sw.res.setCookies.some(c => c.name === 'sid'))
-    rejectsAtBaseline(hops, 'switch-org')
+    rejectsAtBaseline(hops, 'switch-org', 'lineage_mismatch:incarnation')
   })
 
   test('clean twin 2 (CE-1 302 + Set-Cookie redirect switch): the redirect hop between refusal and probe rejects', async () => {
@@ -656,7 +689,7 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
     const sw = hopOf(hops, 'prober_switch_redirect')
     assert.equal(sw.res.status, 200, 'the broker followed the 302')
     assert.equal(attestedOf(sw).redirectHopCount, 1)
-    rejectsAtBaseline(hops, 'redirect switch')
+    rejectsAtBaseline(hops, 'redirect switch', 'lineage_mismatch:incarnation')
   })
 
   test('clean twin 3 (CE-10 401 + Set-Cookie re-login): an expired-session refusal and a re-login reject', async () => {
@@ -673,9 +706,11 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
       denied.res.setCookies.some(c => c.name === 'sid'),
       'the 401 clears the session cookie',
     )
+    const deniedLineage = attestedOf(denied)
+    assert.ok(deniedLineage.principalEpochAtSettle > deniedLineage.principalEpochAtSend, '401 + SC moves the epoch')
     assert.equal(hopOf(hops, 'prober_relogin').res.status, 200)
     assert.equal(hopOf(hops, 'prb').res.status, 201, 'the probe is served on the wire')
-    rejectsAtBaseline(hops, 're-login')
+    rejectsAtBaseline(hops, 're-login', 'credit_leg_unsealed')
   })
 
   test('clean twin 4 (CE-12 / CE-20 X-Org-Id swap): a different selector header on the probe rejects', async () => {
@@ -689,6 +724,6 @@ describe('DJ-RCP S4 rolling-cookie plane over real loopback HTTP (broker -> fact
       attestedOf(hopOf(hops, 'prober_team_denied')).nonCookieContextHeaderDigest,
       'the selector header moves the context digest',
     )
-    rejectsAtBaseline(hops, 'x-org-id')
+    rejectsAtBaseline(hops, 'x-org-id', 'lineage_mismatch:selector_context')
   })
 })

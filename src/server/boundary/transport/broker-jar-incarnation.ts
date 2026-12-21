@@ -23,7 +23,9 @@ import {
   type JarLineageGap,
   type WireBindingHmac,
 } from '../../core/ports/kernel-host-ports.ts'
+import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
 import { cookieValueStrength, decodeCookieValue } from '../identity/cookie-ablation.ts'
+import { parseSetCookieHeaderEntries } from './broker-jar-cookies.ts'
 import type { JarCookieEntry, SessionJar } from './broker-jar-types.ts'
 
 /** The jar's incarnation cell (one object per base jar; never a primitive written through a handle). */
@@ -256,6 +258,42 @@ export function isToleratedCookieRotation(params: {
   if (oldStrength !== newStrength) return false
   const before = jwsPrincipalClaims(oldValue)
   return before !== null && before === jwsPrincipalClaims(newValue)
+}
+
+/**
+ * CE-3/CE-18/CE-22: the ONE tolerance decision of a response's `Set-Cookie` lines against the PRE-capture `jar`, read by
+ * the hop settle (`principalEpoch`) and the jar capture (`jarIncarnation`) alike so the two never disagree. `true` only
+ * when a live, non-`frozen_jar` jar is present, no line was cut, at least one line arrived, every line parses, no name
+ * repeats, and every entry is an {@link isToleratedCookieRotation} re-issue. Anything else (`false`) bumps both.
+ */
+export function allSetCookiesToleratedForJar(params: {
+  readonly status: number
+  readonly jar: SessionJar | undefined
+  readonly setCookieLines: readonly string[]
+  readonly url: string
+  readonly responseSetCookieHeaderTruncated: boolean
+}): boolean {
+  const { jar, setCookieLines } = params
+  if (!jar || jar.lifecycle.kind !== 'live' || sessionScopeOf(jar.session)?.kind === 'frozen_jar')
+    return false
+  if (params.responseSetCookieHeaderTruncated || setCookieLines.length === 0) return false
+  if (!URL.canParse(params.url)) return false
+  const items = parseSetCookieHeaderEntries({ 'set-cookie': [...setCookieLines] }, new URL(params.url))
+  if (items.length !== setCookieLines.length) return false // an unparseable / empty line (fail closed)
+  if (new Set(items.map(i => i.entry.name)).size !== items.length) return false
+  return items.every(item => {
+    const existing = jar.cookies.get(item.entry.key)
+    let sameName = 0
+    for (const c of jar.cookies.values()) if (c.name === item.entry.name) sameName += 1
+    return isToleratedCookieRotation({
+      status: params.status,
+      existingEntryKey: existing !== undefined,
+      action: item.action,
+      singleEntryForName: sameName === 1,
+      oldValue: existing?.value ?? '',
+      newValue: item.entry.value,
+    })
+  })
 }
 
 /** Run-scoped broker HMAC of one domain-separated value (`BrokerWireAuthCustody.bind` under the hop's run). */
