@@ -146,7 +146,11 @@ describe('W5-3 PRG query selector swap', () => {
 
   it('FP pin 1: a shared directory without the prober refused the show page never binds', () => {
     for (const [spelling, at] of SPELLINGS)
-      assert.equal(verdict(capsule({ name: 'x', at, denied: null, swap: EMPTY })), UNBOUND, spelling)
+      assert.equal(
+        verdict(capsule({ name: 'x', at, denied: null, swap: EMPTY })),
+        UNBOUND,
+        spelling,
+      )
     assert.equal(verdict(pinned('shared-directory')), UNBOUND)
   })
 

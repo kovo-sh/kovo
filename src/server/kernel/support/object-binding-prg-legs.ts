@@ -30,7 +30,11 @@ import { observedBodyText, requestBodyObservation } from './body-presence.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 import { prgLocation } from './object-binding-containment.ts'
-import { ownerAwareCollision, resolveScopedAddress, responseShowsKey } from './object-binding-scope.ts'
+import {
+  ownerAwareCollision,
+  resolveScopedAddress,
+  responseShowsKey,
+} from './object-binding-scope.ts'
 import type { ScopedAddress } from './object-binding-scope.ts'
 import {
   isSuccess,

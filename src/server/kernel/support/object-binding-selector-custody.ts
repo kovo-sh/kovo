@@ -173,7 +173,10 @@ export interface Selection {
 }
 
 /** Leg 1 (see the module header): the ONE slot of `request` selecting `key`, or the typed rejection. */
-export function selectionOf(request: AddressRequest, key: AttestedObjectId): Selection | BindingRejection {
+export function selectionOf(
+  request: AddressRequest,
+  key: AttestedObjectId,
+): Selection | BindingRejection {
   const surface = extractRequestAddressSurface(request)
   if (surface.kind === 'undecidable')
     return rejected('probe_target_object_mismatch', `address plane ${surface.gap}`)
