@@ -122,10 +122,7 @@
     "src/server/orchestration/assignments/oob-drain.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/orchestration/browser-lifecycle.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/orchestration/frontier/exec-board.ts": { "ARBITRARY-SLICE": 1 },
-    "src/server/orchestration/planner/exec-recon-planner.ts": {
-      "ARBITRARY-SLICE": 1,
-      "UNPAGED-STORE-READ": 2
-    },
+    "src/server/orchestration/planner/exec-recon-planner.ts": { "UNPAGED-STORE-READ": 2 },
     "src/server/orchestration/telemetry/telemetry-hooks.ts": { "COUNT-CAP-CONST": 1 },
     "src/server/orchestration/telemetry/telemetry.ts": { "ARBITRARY-SLICE": 1 },
     "src/server/proof-kernel/boolean-differential.ts": {
