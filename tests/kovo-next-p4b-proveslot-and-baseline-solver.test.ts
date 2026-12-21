@@ -44,10 +44,14 @@ describe('kovo.solveBaseline: 400 / 422 error-cardinality coordinate descent', (
       `await kovo.http('bob', '/api/projects')
       await kovo.http('alice', '/api/projects')
       const r = await kovo.solveBaseline('alice', 'POST /api/previews', { json: { title: 'hello' } })
-      console.log(JSON.stringify({ kind: r.kind, status: r.response.status, request: r.request, slots: r.slots }))`,
+      console.log(JSON.stringify({ kind: r.kind, status: r.response.status, last: r.lastStatus,
+        remaining: r.remainingErrorCount, request: r.request, slots: r.slots }))`,
     )
     assert.equal(receipt['kind'], 'solved', JSON.stringify(receipt))
     assert.equal(receipt['status'], 201)
+    // A solved receipt reads like an unsolved one: its 2xx status and no remaining validation error.
+    assert.equal(receipt['last'], 201)
+    assert.equal(receipt['remaining'], 0)
     const request = receipt['request'] as { json: Record<string, unknown>; method: string }
     assert.deepEqual(request.json, { title: 'hello', projectId: 'prj-a-71c2' })
     assert.equal(request.method, 'POST')

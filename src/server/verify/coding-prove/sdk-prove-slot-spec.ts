@@ -7,19 +7,19 @@
 import type { SdkMemberSpec } from './sdk-surface-spec.ts'
 
 const RECEIPT_FIELDS =
-  'readonly response: KovoResponse; readonly request: KovoHttpRequest; readonly slots: readonly string[]; ' +
-  'readonly attempts: number'
+  'readonly lastStatus: number; readonly response: KovoResponse; readonly request: KovoHttpRequest; ' +
+  'readonly slots: readonly string[]; readonly attempts: number'
 
 export const SOLVE_BASELINE_MEMBER: SdkMemberSpec = {
   type:
-    `(persona: KovoPersonaId, url: string, opts?: KovoHttpOptions) => Promise<{ readonly kind: 'solved'; ` +
-    `${RECEIPT_FIELDS} } | { readonly kind: 'unsolved'; readonly lastStatus: number; ` +
+    "(persona: KovoPersonaId, url: string, opts?: KovoHttpOptions) => Promise<{ readonly kind: 'solved'; " +
+    `readonly remainingErrorCount: 0; ${RECEIPT_FIELDS} } | { readonly kind: 'unsolved'; ` +
     `readonly remainingErrorCount: number; ${RECEIPT_FIELDS} }>`,
   doc: [
     'Repair a write the target refuses with 400 / 422 (same arguments as `kovo.http`): the host retries one body /',
     'query slot at a time, keeping a change only when the reply turns 2xx / 3xx or lists strictly fewer error leaves.',
     'Values come from the ids this persona received in its own 2xx replies this round, then benign scalars.',
-    '`solved`: `request` is the working template (pass it to `kovo.proveSlot`); `unsolved`: fix the rest by hand.',
+    "`kind: 'solved'`: `request` is the working template (pass it to `kovo.proveSlot`); else fix the rest by hand.",
   ],
   optional: false,
 }

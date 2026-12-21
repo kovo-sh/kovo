@@ -293,24 +293,19 @@ function candidateValuesOf(c: Coordinate, observed: readonly unknown[], fresh: s
   return out
 }
 
-/** The receipt of a `kovo.solveBaseline` descent. */
+/** Fields every `kovo.solveBaseline` receipt carries (`lastStatus` reads the same whatever the outcome). */
+interface BaselineReceiptFields {
+  readonly lastStatus: number
+  readonly response: unknown
+  readonly request: Readonly<Record<string, unknown>>
+  readonly slots: readonly string[]
+  readonly attempts: number
+}
+
+/** The receipt of a `kovo.solveBaseline` descent: a solved baseline (a 2xx / 3xx) has no validation error left. */
 export type SolveBaselineReceipt =
-  | {
-      readonly kind: 'solved'
-      readonly response: unknown
-      readonly request: Readonly<Record<string, unknown>>
-      readonly slots: readonly string[]
-      readonly attempts: number
-    }
-  | {
-      readonly kind: 'unsolved'
-      readonly lastStatus: number
-      readonly remainingErrorCount: number
-      readonly response: unknown
-      readonly request: Readonly<Record<string, unknown>>
-      readonly slots: readonly string[]
-      readonly attempts: number
-    }
+  | (BaselineReceiptFields & { readonly kind: 'solved'; readonly remainingErrorCount: 0 })
+  | (BaselineReceiptFields & { readonly kind: 'unsolved'; readonly remainingErrorCount: number })
 
 function statusOf(response: unknown): number {
   const status = isRecord(response) ? response['status'] : undefined
@@ -370,20 +365,19 @@ export function kovoSolveBaselineApi(deps: SlotSolverDeps): (...args: unknown[])
     }
     const request = requestObjectOf(req, tree)
     const slots = Object.freeze(dataLeaves(tree).map(l => l.path))
-    if (isBaselineStatus(last.status)) {
-      deps.onCounter?.('coding_prove.solve_baseline.solved')
-      return Object.freeze({ kind: 'solved', response: last.response, request, slots, attempts })
-    }
-    deps.onCounter?.('coding_prove.solve_baseline.unsolved')
-    return Object.freeze({
-      kind: 'unsolved',
+    const fields: BaselineReceiptFields = {
       lastStatus: last.status,
-      remainingErrorCount: last.errors,
       response: last.response,
       request,
       slots,
       attempts,
-    })
+    }
+    if (isBaselineStatus(last.status)) {
+      deps.onCounter?.('coding_prove.solve_baseline.solved')
+      return Object.freeze({ ...fields, kind: 'solved', remainingErrorCount: 0 })
+    }
+    deps.onCounter?.('coding_prove.solve_baseline.unsolved')
+    return Object.freeze({ ...fields, kind: 'unsolved', remainingErrorCount: last.errors })
   }
 }
 
