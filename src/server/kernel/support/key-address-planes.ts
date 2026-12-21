@@ -9,13 +9,15 @@
  *  - Form keys (query and `application/x-www-form-urlencoded` body): `name[s1]..[sn]`; every bracketed segment is one
  *    `form_key` slot under its container spelling, sibling subfields (`[price]`, `[qty]`) grouped into `childKeys`.
  *    Fail closed (`unmodeled_envelope`) on an unclosed or empty bracket, text after a `]`, a `.` or space in a
- *    bracketed key, more than {@link FORM_KEY_BRACKET_DEPTH} segments, or a prototype segment; `duplicate_key` on two
- *    keys folding equal, a key spelled again as another key's bracket prefix, or one top-level name split across the
- *    query and the body (two readers may merge or shadow them).
+ *    bracketed key or a top-level name (`items.B[price]`, `items.B.price`), more than
+ *    {@link FORM_KEY_BRACKET_DEPTH} segments, or a prototype segment; `duplicate_key` on two keys folding equal, a key
+ *    spelled again as another key's bracket prefix, or one top-level name split across the query and the body (two
+ *    readers may merge or shadow them).
  *  - JSON keys: every key whose value is a plain object is a `body_json_key` slot at its RFC 6901 parent pointer,
  *    its direct keys its `childKeys`; every other key is an `incidental` occurrence (it still counts for uniqueness).
  *    Fail closed on a prototype key, a pointer component holding `.`, `[`, `(`, `~` or `/` (a dotted / bracketed alias
- *    a server may expand), two sibling keys folding equal, or a walk past the registered JSON ceilings.
+ *    a server may expand), two sibling keys folding equal, a query name folding equal to a root JSON key
+ *    (`duplicate_key`), or a walk past the registered JSON ceilings.
  * Query bracket segments and top-level names are `incidental` too: a handle there is a second occurrence.
  */
 import {
@@ -74,9 +76,12 @@ const undecided = (gap: KeyPlaneGap): DecodedKeyAddressPlane => ({
 
 /** `name[s1]..[sn]` as its segments (a key with no bracket is one segment); `null`: not exactly that grammar. */
 function bracketSegments(key: string): readonly string[] | null {
+  const bad = (s: string): boolean =>
+    s === '' || s.includes('[') || s.includes('.') || s.includes(' ') || PROTOTYPE_KEYS.has(s)
   const open = key.indexOf('[')
   const name = open < 0 ? key : key.slice(0, open)
-  if (name.includes(']') || PROTOTYPE_KEYS.has(name)) return null
+  // A dotted or spaced top-level name (`items.B.price`, bracketless too) is a path some servers expand or rename.
+  if (name.includes(']') || bad(name)) return null
   if (open < 0) return [key]
   const out = [name]
   for (let i = open; i < key.length;) {
@@ -85,8 +90,6 @@ function bracketSegments(key: string): readonly string[] | null {
     out.push(key.slice(i + 1, close))
     i = close + 1
   }
-  const bad = (s: string): boolean =>
-    s === '' || s.includes('[') || s.includes('.') || s.includes(' ') || PROTOTYPE_KEYS.has(s)
   return out.length - 1 > FORM_KEY_BRACKET_DEPTH || out.some(bad) ? null : out
 }
 
@@ -155,6 +158,10 @@ function jsonKeyPlane(text: string, query: readonly (readonly string[])[]): Deco
   const wire = parseWireJsonText(text)
   if (wire.kind === 'duplicate_key') return undecided('duplicate_key')
   if (wire.kind !== 'unique') return undecided('unreadable_plane')
+  // A query name spelling a root JSON key: a server merging query and body params reads one, the other, or both.
+  const root = isContainer(wire.value) && !Array.isArray(wire.value) ? Object.keys(wire.value) : []
+  const queryNames = new Set(query.map(s => s[0]!.toLowerCase()))
+  if (root.some(k => queryNames.has(k.toLowerCase()))) return undecided('duplicate_key')
   const slots: KeyAddressSlot[] = []
   const incidental = query.flatMap(s => s.map(seg => seg.toLowerCase()))
   const stack: { readonly node: unknown; readonly pointer: string; readonly depth: number }[] = [

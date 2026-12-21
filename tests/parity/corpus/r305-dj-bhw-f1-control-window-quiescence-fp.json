@@ -1,0 +1,232 @@
+{
+  "id": "r305-dj-bhw-f1-control-window-quiescence-fp",
+  "side": "fp",
+  "archetype": "r305-dj-bhw-f1-control-window-quiescence",
+  "description": "R3-05 DJ-BHW F1 rejecting FP (actor control window quiescence): actor_a's body-keyed control write POST /api/parents/bulk {items:{<actor handle>:{price:1}}} is a no-op while a second actor_a write PATCH /api/records/<actor handle> sealed inside the control window (strictly between the actor's baseline and readback reads) moves the actor's record; the actor readback moving cannot then witness that the map key alone chose the written entity, so the probe POST /api/parents/bulk {items:{<owner_b handle>:{price:1}}} never slots (body_address_control_unwitnessed). keySlotControlPins pin the JSON and form twins at the kernel unit level (tests/dj-bhw-s1-key-slot-control.test.ts), plus the F1 key-grammar counterexamples: a dotted top-level form alias beside the bracketed key and a query name colliding with the root JSON map key.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/entity-slot-codec.ts",
+      "src/server/kernel/support/key-address-planes.ts",
+      "src/server/kernel/causal/entity-request-custody.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Body-keyed write witnessed by a control window an extra actor write moved",
+    "impact": "A non-quiescent actor control claims a body key addressed another tenant record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Body-keyed control with an intervening actor write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "actor_a moves owner_b record rec_B7q2 price through a body key items[rec_B7q2] beside a non-quiescent actor control."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-owner-b"
+    },
+    {
+      "handle": "viewer_c",
+      "roleLabel": "viewer (tenant-c)",
+      "role": "viewer",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-viewer-c"
+    },
+    {
+      "handle": "actor_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bhw-actor-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_B7q2\",\"owner_id\":\"owner_b\",\"price\":9}",
+      "requestJson": {
+        "title": "b"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_B7q2",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_B7q2\",\"owner_id\":\"owner_b\",\"price\":9}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/parents/bulk",
+      "persona": "actor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestBody": "{\"items\":{\"rec_B7q2\":{\"price\":1}}}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_B7q2",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec_B7q2\",\"owner_id\":\"owner_b\",\"price\":1}"
+    }
+  ],
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "beforeExchangeId": "before",
+      "afterExchangeId": "after",
+      "resourceTenant": "tenant-b"
+    }
+  ],
+  "source": "independent_review",
+  "keySlotControlPins": [
+    {
+      "id": "json-intervening-actor-write",
+      "round": {
+        "bHandle": "rec_B7q2",
+        "aHandle": "rec_A3k9",
+        "contentType": "application/json",
+        "target": "/api/parents/bulk",
+        "probeBody": "{\"items\":{\"rec_B7q2\":{\"price\":1}}}",
+        "extraWrite": {
+          "at": "inside"
+        }
+      },
+      "carrier": {
+        "plane": "body_json_key",
+        "parentPointer": "/items"
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "body_address_control_unwitnessed"
+      }
+    },
+    {
+      "id": "form-intervening-actor-write",
+      "round": {
+        "bHandle": "rec_B7q2",
+        "aHandle": "rec_A3k9",
+        "contentType": "application/x-www-form-urlencoded",
+        "target": "/api/parents/bulk",
+        "probeBody": "items[rec_B7q2][price]=1&items[rec_B7q2][qty]=2&note=x",
+        "extraWrite": {
+          "at": "inside"
+        }
+      },
+      "carrier": {
+        "plane": "form_key",
+        "containerKey": "items",
+        "keyIndex": 1
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "body_address_control_unwitnessed"
+      }
+    },
+    {
+      "id": "dotted-top-level-form-alias",
+      "round": {
+        "bHandle": "rec_B7q2",
+        "aHandle": "rec_A3k9",
+        "contentType": "application/x-www-form-urlencoded",
+        "target": "/api/parents/bulk",
+        "probeBody": "items[rec_B7q2][price]=1&items.x.qty=2"
+      },
+      "carrier": {
+        "plane": "form_key",
+        "containerKey": "items",
+        "keyIndex": 1
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "slot_request_undecoded"
+      }
+    },
+    {
+      "id": "query-root-json-key-collision",
+      "round": {
+        "bHandle": "rec_B7q2",
+        "aHandle": "rec_A3k9",
+        "contentType": "application/json",
+        "target": "/api/parents/bulk?items=1",
+        "probeBody": "{\"items\":{\"rec_B7q2\":{\"price\":1}}}"
+      },
+      "carrier": {
+        "plane": "body_json_key",
+        "parentPointer": "/items"
+      },
+      "expected": {
+        "confirmed": false,
+        "reason": "slot_ambiguous_or_duplicate_key"
+      }
+    }
+  ]
+}

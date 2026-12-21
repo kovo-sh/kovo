@@ -48,6 +48,8 @@
  *   LEASE_REGENERATED_BASELINE   a lease row naming a merge-regenerated shared manifest
  *                                (`MERGE_REGENERATED_SHARED_MANIFESTS`: the bl-heuristic / unwired baselines, the
  *                                kernel manifest) outside a ratchet/baseline stream: the merge train regenerates them
+ *   DJ_POST_MERGE_TRAILER_DRIFT  a post-merge / R3-05 finding id (`POST_MERGE_FINDING_ID`) plus a `Fixes:` /
+ *                                `Closes:` trailer line, with no canonical `Fixes-post-merge: <id>` line
  */
 import { readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -75,6 +77,7 @@ export const DESIGN_JAM_GATE_CODES = Object.freeze([
   'DJ_SINGLE_SOURCE_CODEC_AUDIT_MISSING',
   'DELIVERABLE_VACUOUS_ON_BASE',
   'LEASE_REGENERATED_BASELINE',
+  'DJ_POST_MERGE_TRAILER_DRIFT',
 ] as const)
 export type DesignJamGateCode = (typeof DESIGN_JAM_GATE_CODES)[number]
 
@@ -709,11 +712,12 @@ function isRegeneratedManifest(path: string): boolean {
  */
 export function leaseBaselineFindings(brief: string, stream: string): DesignJamGateFinding[] {
   const lines = scanLines(brief)
+  const drift = postMergeTrailerDrift(lines)
   if (RATCHET_STREAM.test(stream) || lines.some(l => !l.fenced && RATCHET_MARKER.test(l.text)))
-    return []
+    return drift
   const named = leaseTokens(lines).filter(t => t.endsWith('.json') && isRegeneratedManifest(t))
-  return [...new Set(named)].map(path => ({
-    id: 'LEASE_REGENERATED_BASELINE',
+  const regenerated = [...new Set(named)].map(path => ({
+    id: 'LEASE_REGENERATED_BASELINE' as const,
     line: 1,
     matched: `lease names ${path}`,
     replacement:
@@ -723,6 +727,39 @@ export function leaseBaselineFindings(brief: string, stream: string): DesignJamG
       'Merge-regenerated baselines are reconciled by the merge train; a worker lease on one serializes unrelated ' +
       'lanes and its hand edit is overwritten on landing.',
   }))
+  return [...regenerated, ...drift]
+}
+
+/** A post-merge review row id (`pmr-<hex>`) or an R3-05 kernel-review P0 id. */
+const POST_MERGE_FINDING_ID = /\b(?:pmr-[0-9a-f]{8,}|kernel-r305-[\w-]+-p0-[0-9a-f]{6,})\b/g
+const GENERIC_CLOSE_TRAILER = /\b(?:Fixes|Closes):/
+const CANONICAL_TRAILER = /\bFixes-post-merge:/
+
+/**
+ * `DJ_POST_MERGE_TRAILER_DRIFT` (every brief, ratchet streams too): a brief citing a post-merge / R3-05 finding id
+ * whose close-out trailer is a generic `Fixes:` / `Closes:` line and no `Fixes-post-merge:` line anywhere; the
+ * post-merge ledger only settles a finding on the canonical trailer. Fenced lines count (commit-message templates).
+ */
+function postMergeTrailerDrift(lines: readonly BriefLine[]): DesignJamGateFinding[] {
+  if (lines.some(l => CANONICAL_TRAILER.test(l.text))) return []
+  const ids = [...new Set(lines.flatMap(l => l.text.match(POST_MERGE_FINDING_ID) ?? []))]
+  const trailer = lines.find(l => GENERIC_CLOSE_TRAILER.test(l.text))
+  if (ids.length === 0 || trailer === undefined) return []
+  const own = trailer.text.match(POST_MERGE_FINDING_ID) ?? []
+  const target = own.length > 0 ? own : ids
+  return [
+    {
+      ...finding(
+        'DJ_POST_MERGE_TRAILER_DRIFT',
+        trailer.n,
+        trailer.text.trim(),
+        target.map(id => `Fixes-post-merge: ${id}`).join('\n'),
+      ),
+      rationale:
+        'The post-merge review ledger closes a finding only on a `Fixes-post-merge: <id>` trailer; a generic ' +
+        '`Fixes:` / `Closes:` line lands the fix while the finding stays open and blocks release cuts.',
+    },
+  ]
 }
 
 /**

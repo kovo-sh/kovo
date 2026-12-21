@@ -15,7 +15,9 @@ import {
   assessCreatedLocationCustody,
   assessEntityRequestCustody,
   assessPlantedEntityCustody,
+  type AddressedArm,
 } from './entity-request-custody.ts'
+import type { SealedBodyKeyAddressControl } from './entity-slot-codec.ts'
 import {
   readCodecPath,
   type CodecDocument,
@@ -110,6 +112,8 @@ export type CausalEffect =
       readonly rounds: readonly TypedStateRoundArms[]
       /** Every other host-recorded write on the origin (host-declared, never model-picked). */
       readonly otherWrites: readonly string[]
+      /** DJ-BHW: the sealed key control a body-keyed probe slots beside (absent: CE-01 path slot only). */
+      readonly bodyKeyControl?: SealedBodyKeyAddressControl
     }
   | { readonly kind: 'count_dose'; readonly witness: DoseResponseWitness }
   /** A value another principal owns served to the probe's (exposure) read. */
@@ -158,6 +162,8 @@ export interface SmallDomainTransitionEffect {
   readonly outsider: ThirdTenantControl
   /** Every other host-recorded write on the origin (host-declared, never model-picked). */
   readonly otherWrites: readonly string[]
+  /** DJ-BHW: the sealed key control a body-keyed probe slots beside (absent: CE-01 path slot only). */
+  readonly bodyKeyControl?: SealedBodyKeyAddressControl
 }
 /** Every effect a dimension-bounded `CausalProofSpec` may carry (C101 M3: a `twin_delete` only under anon custody). */
 export type DimensionBoundedEffect =
@@ -348,6 +354,12 @@ export function assertNeverEntitlement(e: never): never {
   throw new TypeError(`unknown actor entitlement ${JSON.stringify(e)}`)
 }
 
+/** DJ-BHW: the probe as an addressed request, beside its sealed body-key control when the effect carries one. */
+export const addressedProbe = (
+  probe: CustodyArm,
+  control: SealedBodyKeyAddressControl | undefined,
+): AddressedArm => (control === undefined ? probe : { probe, control })
+
 /**
  * The victim entity's request custody: another principal's server-minted create, else (a `host_planted` origin only)
  * the host DB custody of the victim's planted row through the victim's own planted-row read
@@ -361,7 +373,7 @@ export function originEntityCustody(
   create: CustodyArm,
   origin: EntityOrigin,
   entityPath: CodecPath,
-  addressed: readonly CustodyArm[],
+  addressed: readonly AddressedArm[],
   createdLocationAnchor: CustodyArm | null,
 ):
   | { readonly slotted: boolean; readonly document: CodecDocument }

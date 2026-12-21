@@ -204,7 +204,7 @@
       },
       "expected": {
         "confirmed": false,
-        "reason": "body_address_carrier_mismatch"
+        "reason": "slot_request_undecoded"
       }
     },
     {
