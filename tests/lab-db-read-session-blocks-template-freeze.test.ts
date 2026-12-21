@@ -10,7 +10,11 @@ import { after, describe, it } from 'node:test'
 import type { TeardownHost } from '../src/server/core/fx/run-scope.ts'
 import { spawnDisposable, type DisposableChild } from '../src/server/runtime/disposable-handles.ts'
 import type { DbReadSessionSpawner } from '../src/server/runtime/lab/db-plant-read-session.ts'
-import { sqlRunner, type DbConnection, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  sqlRunner,
+  type DbConnection,
+  type DbPlantExecutor,
+} from '../src/server/runtime/lab/db-plant.ts'
 import { createPostgresTemplateForker } from '../src/server/runtime/lab/db-plant-template-fork.ts'
 
 /** A statement ends at a lone `;` line; `\echo S` prints `S`; `ECHO <text>` prints text. */
@@ -94,7 +98,11 @@ describe('persistent read sessions vs Postgres template freeze', () => {
         return ''
       },
     }
-    const forker = createPostgresTemplateForker({ kind: 'postgres_template', conn: live, exec: forkExec })
+    const forker = createPostgresTemplateForker({
+      kind: 'postgres_template',
+      conn: live,
+      exec: forkExec,
+    })
     await forker.freeze(signal())
     assert.ok(statements[0]!.includes(`WITH TEMPLATE "${live.database}"`))
     assert.deepEqual(events, [`reaped:${live.database}`, 'create_from_template'])
