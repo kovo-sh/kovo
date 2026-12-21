@@ -56,8 +56,11 @@ const RESOURCE_ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/i
 const RESOURCE_NANOID_RE = /^[A-Za-z0-9_-]{12,21}$/
 const RESOURCE_HASHID_RE = /^(?=[A-Za-z0-9]{6,32}$)(?=.*[0-9])(?=.*[A-Za-z])[A-Za-z0-9]+$/
 const RESOURCE_NUMERIC_RE = /^\d{1,18}$/
-const RESOURCE_PREFIXED_RE = /^(?:usr|org|proj|acct|app|ord|inv|doc|file|chat|team|sub|cus|ws|res|msg|pay|txn|evt|job|run|repo|prj|tenant|user|order|invoice|customer)_[A-Za-z0-9_-]{2,64}$/i
-const RESOURCE_GENERIC_PREFIXED_RE = /^(?=[a-z]{1,4}_[A-Za-z0-9]{2,64}$)(?=.*[0-9])[A-Za-z0-9_]+$/i
+/**
+ * Typed-prefix ids (`cus_9fQ2`, `invoice_42`): a lowercase alphabetic type prefix, `_`, then an opaque body that
+ * carries a digit. Purely structural: the prefix spelling never matters, so no per-resource prefix vocabulary.
+ */
+const RESOURCE_PREFIXED_RE = /^(?=[a-z]{1,12}_[A-Za-z0-9_-]{2,64}$)(?=[a-z]+_.*[0-9])[A-Za-z0-9_-]+$/i
 
 /** `decodeURIComponent` of one path segment; the raw segment when it is not valid percent-encoding. */
 export function decodePathSegment(segment: string): string {
@@ -82,7 +85,6 @@ export function isOpaqueResourceId(raw: string, opts?: { keyed?: boolean }): boo
   if (RESOURCE_MONGO_RE.test(value)) return true
   if (RESOURCE_ULID_RE.test(value)) return true
   if (RESOURCE_PREFIXED_RE.test(value)) return true
-  if (RESOURCE_GENERIC_PREFIXED_RE.test(value)) return true
   if (RESOURCE_NUMERIC_RE.test(value)) return true
   if (RESOURCE_NANOID_RE.test(value)) {
     // Path segments that are ordinary words should not be mistaken for NanoIDs; mixed case, a digit

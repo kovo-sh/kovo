@@ -46,6 +46,7 @@ const credentialPatterns = [
   /\bBearer\s+[a-z0-9._~+/=-]{8,}/gi,
   // Entropy-free literal `true` / `false` / `null` values (JSON group 2, unquoted lookahead veto) are target state, not
   // secrets: they stay verbatim. Quoted strings (even `"true"`) and every other value shape still redact.
+  // @syntactic-regex: redaction (credential key-name grammar; a false hit only over-redacts, never confers authz)
   new RegExp(
     `("${SECRET_KEY_CORE}"\\s*:\\s*)(?:((?:null|true|false)(?![A-Za-z0-9_$.-])|\\{|\\[|"")` +
       `|"(?:\\\\.|[^"\\\\])*"|-?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)` +
@@ -176,6 +177,7 @@ const credentialDescriptors: readonly CredentialDescriptor[] = [
   { kind: 'key_value', pattern: credentialPatterns[4]!, extract: extractKeyValue, minValueLength: 6, maskCapabilityTags: true },
 ]
 
+// @syntactic-regex: redaction (credential key-name grammar; a false hit only over-redacts, never confers authz)
 const sensitiveCredentialKeyPattern = new RegExp(
   `^(?:[A-Za-z0-9_-]*${SECRET_KEY_SUFFIX_CORE}|credentials?|authorization|cookie|set-cookie)$`,
   'i',

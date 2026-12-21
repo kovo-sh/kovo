@@ -11,8 +11,6 @@
 
 import type { PersonaPrivilege, PersonaTenancyScope } from '../domain/persona.ts'
 
-/** The declared mid-tier privilege (`viewer < member < editor < admin < owner`); matched exactly, never by label text. */
-const DECLARED_EDITOR: PersonaPrivilege = 'editor'
 /** Lowest-privilege-first rank of a declared `editor`: strictly above `member` (1), strictly below `elevated` (4-5). */
 export const DECLARED_EDITOR_RANK = 2
 
@@ -52,19 +50,34 @@ export interface PersonaPrivilegeClassification {
 }
 
 const REVOKED_TOKEN_RE = /(?:^|[^a-z0-9])(?:revoked|demoted|stale|disabled|suspended|former|expired)(?:[^a-z0-9]|$)/i
-const HIGH_ADMIN_TOKEN_RE = /(?:^|[^a-z0-9])(?:owner|admin|superadmin|superuser|root)(?:[^a-z0-9]|$)/i
-const ELEVATED_ROLE_TOKEN_RE = /(?:^|[^a-z0-9])(?:owner|admin|superadmin|superuser|root|elevated|bot|service|svc|system|internal|moderator|mod|staff|operator)(?:[^a-z0-9]|$)/i
+
+/** A declared typed privilege: the `PersonaPrivilege` enum, plus the classifier's own `elevated` tier name. */
+type DeclaredPrivilege = PersonaPrivilege | 'elevated'
+interface DeclaredRung {
+  readonly privilege: Exclude<PersonaPrivilegeLevel, 'revoked'>
+  readonly tier: PersonaPrivilegeTier
+  readonly rank: number
+}
 /**
- * Universal privilege rank ladder (aligned with `principal.ts` `EXPLICIT_PRIVILEGE_RANK`):
- *   rank 0 `low`      — anonymous / outsider / non-member / guest / viewer / read-only personas;
- *   rank 1 `standard` — ordinary tenant members / users;
- *   rank 2 `standard` — a declared mid-tier `editor` (`DECLARED_EDITOR_RANK`): above members, below every elevated tier;
- *   rank 2 `multi_tenant`, rank 3 `revoked_stale`, rank 4-5 `elevated`.
+ * Universal privilege rank ladder over the declared enum only (aligned with `principal.ts` `EXPLICIT_PRIVILEGE_RANK`):
+ *   rank 0 `low` — `viewer`; rank 1 `standard` — `member`; rank 2 `standard` — the declared mid-tier `editor`
+ *   (`DECLARED_EDITOR_RANK`); rank 5 `elevated` — `admin` / `owner`. Other tiers: rank 2 `multi_tenant`,
+ *   rank 3 `revoked_stale`. Any other spelling is not a declared privilege, so the persona stays untyped (fail closed).
  */
-const LOWEST_PRIV_ROLE_TOKEN_RE = /(?:^|[^a-z0-9])(?:anon|anonymous|unauthenticated|public|outsider|non[_-]?member|no[_-]?org|external|guest|viewer|readonly|read[_-]?only|observer|limited|basic|free|low|unprivileged)(?:[^a-z0-9]|$)/i
-const STANDARD_ROLE_TOKEN_RE = /(?:^|[^a-z0-9])(?:member|user|standard|customer|employee|analyst|contributor|reader)(?:[^a-z0-9]|$)/i
-const isNonElevatedRoleToken = (text: string): boolean => LOWEST_PRIV_ROLE_TOKEN_RE.test(text) || STANDARD_ROLE_TOKEN_RE.test(text)
-const isRoleToken = (text: string): boolean => ELEVATED_ROLE_TOKEN_RE.test(text) || isNonElevatedRoleToken(text)
+const DECLARED_PRIVILEGE_RUNG: Readonly<Record<DeclaredPrivilege, DeclaredRung>> = {
+  viewer: { privilege: 'low', tier: 'low', rank: 0 },
+  member: { privilege: 'low', tier: 'standard', rank: 1 },
+  editor: { privilege: 'low', tier: 'standard', rank: DECLARED_EDITOR_RANK },
+  admin: { privilege: 'elevated', tier: 'elevated', rank: 5 },
+  owner: { privilege: 'elevated', tier: 'elevated', rank: 5 },
+  elevated: { privilege: 'elevated', tier: 'elevated', rank: 5 },
+}
+
+/** Exact (case-insensitive) declared privilege lookup; never a substring or token match. */
+function declaredPrivilegeOf(raw: string): DeclaredPrivilege | null {
+  const norm = raw.trim().toLowerCase()
+  return Object.hasOwn(DECLARED_PRIVILEGE_RUNG, norm) ? (norm as DeclaredPrivilege) : null
+}
 const MEMBERSHIP_PAIR_RE = /(?:\[[^\]]+\]|[^,;\s]+[:@][^,;\s]+)/
 const GENERIC_TENANT_TOKENS = new Set([
   'member', 'user', 'admin', 'owner', 'viewer', 'editor', 'guest', 'staff', 'operator', 'manager',
@@ -98,11 +111,23 @@ function addTenant(target: Set<string>, raw: unknown): void {
 
 interface ParsedMembership {
   tenant?: string
-  roleText: string
 }
 
-function membership(tenant: string | undefined, roleText: string): ParsedMembership {
-  return tenant === undefined ? { roleText } : { tenant, roleText }
+function membership(tenant: string | undefined): ParsedMembership {
+  return tenant === undefined ? {} : { tenant }
+}
+
+/**
+ * Orient one `a:b` / `a@b` membership pair. Role-first (`role:tenant`, the kernel's `parseRoleMemberships` grammar)
+ * unless only the right side is an exactly declared privilege, or the right side is not a tenant token while the left
+ * side is (`tenant:role`).
+ */
+function orientedMembership(left: string, right: string): ParsedMembership {
+  const rightDeclared = declaredPrivilegeOf(right) !== null
+  const tenantFirst = rightDeclared
+    ? declaredPrivilegeOf(left) === null
+    : normalizeTenantToken(right) === undefined && normalizeTenantToken(left) !== undefined
+  return membership(normalizeTenantToken(tenantFirst ? left : right))
 }
 
 function parseRoleLabelMemberships(roleLabel: string): ParsedMembership[] {
@@ -118,18 +143,9 @@ function parseRoleLabelMemberships(roleLabel: string): ParsedMembership[] {
   if (!hadPrefix && pairCount < 2) return []
   return parts.map(part => {
     const bracket = /\[([^\]]+)\]/.exec(part)
-    if (bracket) {
-      return membership(normalizeTenantToken(bracket[1]), part.replace(bracket[0], ' ').trim())
-    }
+    if (bracket) return membership(normalizeTenantToken(bracket[1]))
     const colon = /^([^:@\s]+)\s*[:@]\s*([^:@\s]+)$/.exec(part)
-    if (colon) {
-      const left = colon[1]!, right = colon[2]!
-      const leftIsRole = isRoleToken(left)
-      const rightIsRole = isRoleToken(right)
-      if (rightIsRole && !leftIsRole) return membership(normalizeTenantToken(left), right)
-      return membership(normalizeTenantToken(right), left)
-    }
-    return { roleText: part }
+    return colon ? orientedMembership(colon[1]!, colon[2]!) : membership(undefined)
   })
 }
 
@@ -144,13 +160,9 @@ function collectStructuredMemberships(input: PersonaMetadataInput, tenants: Set<
         else {
           const colon = /^([^:@\s]+)\s*[:@]\s*([^:@\s]+)$/.exec(item.trim())
           if (colon) {
-            const left = colon[1]!, right = colon[2]!
-            const rightIsRole = isRoleToken(right)
-            const leftIsRole = isRoleToken(left)
-            const tenant = normalizeTenantToken(rightIsRole && !leftIsRole ? left : right)
-            const roleText = rightIsRole && !leftIsRole ? right : left
-            if (tenant) tenants.add(tenant)
-            out.push(membership(tenant, roleText))
+            const m = orientedMembership(colon[1]!, colon[2]!)
+            if (m.tenant) tenants.add(m.tenant)
+            out.push(m)
           } else {
             addTenant(tenants, item)
           }
@@ -158,14 +170,14 @@ function collectStructuredMemberships(input: PersonaMetadataInput, tenants: Set<
       } else if (item && typeof item === 'object') {
         const tenant = normalizeTenantToken(item.tenant)
         if (tenant) tenants.add(tenant)
-        out.push(membership(tenant, `${item.privilege ?? ''} ${item.role ?? ''}`.trim()))
+        out.push(membership(tenant))
       }
     }
   } else if (raw && typeof raw === 'object') {
     for (const [k, v] of Object.entries(raw)) {
       const tenant = normalizeTenantToken(k)
       if (tenant) tenants.add(tenant)
-      out.push(membership(tenant, typeof v === 'string' ? v : ''))
+      out.push(membership(tenant))
     }
   }
   // An explicit `memberships=...` annotation is structured config; it can only demote to `multi_tenant`.
@@ -225,10 +237,10 @@ function makeClassification(
  * Precedence:
  *   1. Revoked/stale status (explicit `privilege`, else a revoked marker in `roleLabel` / `handle`; only ever
  *      removes eligibility, never confers a tier)
- *   2. Explicit multi-tenant structured `memberships` (array/map): any non-elevated membership => `multi_tenant`
- *      (even when the primary `privilege` is `admin`, since a single-tenant privilege field cannot describe a
- *      persona's other memberships)
- *   3. Explicit single-tenant typed `privilege` config field
+ *   2. Two or more `memberships` (array/map or a `memberships=` label annotation) => `multi_tenant`, whatever the
+ *      membership role words say (even when the primary `privilege` is `admin`: a single-tenant privilege field
+ *      cannot describe a persona's other memberships, and label text only ever demotes)
+ *   3. Explicit single-tenant typed `privilege` config field, matched exactly against the declared enum
  *   4. Explicit typed `tenants: [a, b]` => `multi_tenant`
  *   5. Otherwise untyped (`typed: false`): free-text `roleLabel` and `handle` spelling never confer a tier, so an
  *      untyped persona is never a default low-privilege actor nor an elevated one (fail closed).
@@ -237,6 +249,8 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
   const handle = (input.handle ?? '').trim()
   const roleLabel = (input.roleLabel ?? input.role ?? '').trim()
   const explicitPriv = (input.privilege ?? '').trim().toLowerCase()
+  const declared = declaredPrivilegeOf(explicitPriv)
+  const rung = declared === null ? null : DECLARED_PRIVILEGE_RUNG[declared]
 
   const tenantSet = new Set<string>()
   const memberships = collectStructuredMemberships(input, tenantSet)
@@ -249,42 +263,20 @@ export function classifyPersonaMetadata(input: PersonaMetadataInput): PersonaPri
   //    (a non-elevated privilege enum like `viewer`/`member` cannot itself express revocation).
   const nonElevatedRevokedMeta = (Boolean(roleLabel) && REVOKED_TOKEN_RE.test(roleLabel)) ||
     (Boolean(handle) && REVOKED_TOKEN_RE.test(handle))
-  if (explicitPriv
-    ? (REVOKED_TOKEN_RE.test(explicitPriv) || (nonElevatedRevokedMeta && !ELEVATED_ROLE_TOKEN_RE.test(explicitPriv)))
-    : nonElevatedRevokedMeta) {
+  const declaredElevated = rung?.privilege === 'elevated'
+  if (REVOKED_TOKEN_RE.test(explicitPriv) || (nonElevatedRevokedMeta && !declaredElevated)) {
     return makeClassification('revoked', 'revoked_stale', 3, tenants, false)
   }
 
-  // 2. Explicit multi-tenant memberships win over a single-tenant `privilege` field.
-  if (memberships.length >= 2) {
-    const hasNonElevated = memberships.some(
-      m => isNonElevatedRoleToken(m.roleText) || !ELEVATED_ROLE_TOKEN_RE.test(m.roleText),
-    )
-    if (hasNonElevated) {
-      return makeClassification('low', 'multi_tenant', 2, tenants, true)
-    }
-    return makeClassification('elevated', 'elevated', 5, tenants, false)
-  }
+  // 2. Multi-tenant memberships win over a single-tenant `privilege` field.
+  if (memberships.length >= 2) return makeClassification('low', 'multi_tenant', 2, tenants, true)
 
-  // 3. Explicit single-tenant typed `privilege` field (never overridden by label or handle text). Without
-  //    structured memberships an elevated privilege over bare `tenants: [a, b]` stays elevated.
-  if (explicitPriv) {
-    if (HIGH_ADMIN_TOKEN_RE.test(explicitPriv) || explicitPriv === 'elevated') {
-      return makeClassification('elevated', 'elevated', 5, tenants, false)
-    }
-    if (ELEVATED_ROLE_TOKEN_RE.test(explicitPriv)) {
-      return makeClassification('elevated', 'elevated', 4, tenants, false)
-    }
-    if (hasExplicitMultiTenants) return makeClassification('low', 'multi_tenant', 2, tenants, true)
-    // The declared mid tier keeps its own rung (never collapsed into `member`), yet stays non-elevated.
-    if (explicitPriv === DECLARED_EDITOR) {
-      return makeClassification('low', 'standard', DECLARED_EDITOR_RANK, tenants, false)
-    }
-    // `viewer`-style typed privileges are the lowest rung; every other non-elevated typed privilege
-    // (`member`, ...) is a standard tenant member.
-    return LOWEST_PRIV_ROLE_TOKEN_RE.test(explicitPriv)
-      ? makeClassification('low', 'low', 0, tenants, false)
-      : makeClassification('low', 'standard', 1, tenants, false)
+  // 3. Explicit single-tenant declared `privilege` (never overridden by label or handle text). Without structured
+  //    memberships an elevated privilege over bare `tenants: [a, b]` stays elevated. The declared mid tier `editor`
+  //    keeps its own rung (never collapsed into `member`), yet stays non-elevated.
+  if (rung !== null) {
+    if (!declaredElevated && hasExplicitMultiTenants) return makeClassification('low', 'multi_tenant', 2, tenants, true)
+    return makeClassification(rung.privilege, rung.tier, rung.rank, tenants, false)
   }
 
   // 4. Typed multi-tenant `tenants` list without a privilege: multi-tenant personas are never default actors.
