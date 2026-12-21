@@ -8,6 +8,7 @@ import type {
   BrowserNavigation,
   BrowserSinkCustody,
 } from '../../src/server/kernel/causal/adapters/browser-exec-parity.ts'
+import type { CausalProofRequest } from '../../src/server/kernel/index.ts'
 
 /** 24-char base64url, 22 distinct (default tier). */
 export const SINK_NONCE = 'p3kSinkN0nce_7fQ2xLmZ9aB'
@@ -49,4 +50,20 @@ export function browserSinkCustody(
       witnesses: [],
     },
   }
+}
+
+/**
+ * A corpus `causalSealerPins` browser_exec request recorded before P2-2B-Pre-3k judges principal-echo custody, not the
+ * Playwright witness model: attach the canonical attested sink custody (`low` writer, silent clean twin) of its cited
+ * executing frame load's page. Every other request (and a non-app-origin frame) passes through unchanged.
+ */
+export function withSinkCustody(req: CausalProofRequest): CausalProofRequest {
+  if (req.family !== 'browser_exec' || req.frame.kind !== 'app_origin_frame') return req
+  // A pin recorded after P2-2B-Pre-3k carries its own custody: never overwrite it.
+  if ((req as { readonly sinkCustody?: unknown }).sinkCustody !== undefined) return req
+  const id = req.frame.frameLoad
+  const row = req.ledger.find(x => x.exchangeId === id)
+  if (typeof row?.origin !== 'string') throw new TypeError(`frame load ${id} is not a ledger row`)
+  const path = new URL(row.pathAndQuery ?? '/', row.origin).pathname
+  return { ...req, sinkCustody: browserSinkCustody(row.origin, path) }
 }
