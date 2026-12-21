@@ -118,7 +118,9 @@ export function addedCorpusScope(
   const keep = (reason: string): AddedCorpusScope => ({ kind: 'kernel-metadata', reason })
   if (base.kind !== 'git') return keep('no git change base')
   if (changed.length === 0) return keep('empty diff')
-  const other = changed.find(f => !PARITY_CORPUS_FILE_RE.test(f) && !PARITY_PIN_SIGNATURE_RE.test(f))
+  const other = changed.find(
+    f => !PARITY_CORPUS_FILE_RE.test(f) && !PARITY_PIN_SIGNATURE_RE.test(f),
+  )
   if (other !== undefined) return keep(`co-changed non-corpus file: ${other}`)
   const cases = changed.filter(f => PARITY_CORPUS_FILE_RE.test(f))
   if (cases.length === 0) return keep('pin-signature diff without an added corpus case')
@@ -126,7 +128,8 @@ export function addedCorpusScope(
   /** A pin signature pairs only with its same-named corpus case added in this diff. */
   const pairedCase = (sig: string): string => CORPUS_DIR + sig.slice(PIN_SIGNATURE_DIR.length)
   const orphan = changed.find(f => PARITY_PIN_SIGNATURE_RE.test(f) && !caseSet.has(pairedCase(f)))
-  if (orphan !== undefined) return keep(`pin signature without a paired added corpus case: ${orphan}`)
+  if (orphan !== undefined)
+    return keep(`pin signature without a paired added corpus case: ${orphan}`)
   try {
     for (const f of changed) {
       const listed = inBaseTree(root, f, base.ref)
