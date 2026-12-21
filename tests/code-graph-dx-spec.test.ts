@@ -26,28 +26,64 @@ const reply = (commands: readonly string[], answer: object): string =>
   `\`\`\`sh\n${commands.join('\n')}\n\`\`\`\n\`\`\`json\n${JSON.stringify(answer)}\n\`\`\`\n`
 
 /** A correct reply per scenario: graph commands that resolve the target + the exact answer. */
-const GOOD: Readonly<Record<string, { readonly commands: readonly string[]; readonly answer: object }>> = {
+const GOOD: Readonly<
+  Record<string, { readonly commands: readonly string[]; readonly answer: object }>
+> = {
   'java-servlet-wrapper': {
-    commands: ['kovo-graph callers ReportStore.readById --depth all', 'kovo-graph callees ExportServlet.doGet'],
-    answer: { verdict: 'missing_auth', file: 'src/main/java/app/web/ExportServlet.java', symbol: 'ExportServlet.doGet' },
+    commands: [
+      'kovo-graph callers ReportStore.readById --depth all',
+      'kovo-graph callees ExportServlet.doGet',
+    ],
+    answer: {
+      verdict: 'missing_auth',
+      file: 'src/main/java/app/web/ExportServlet.java',
+      symbol: 'ExportServlet.doGet',
+    },
   },
   'python-decorator-override': {
-    commands: ['kovo-graph decorated require_role', 'kovo-graph subclasses AccountView', 'kovo-graph symbols post'],
-    answer: { verdict: 'missing_auth', file: 'app/views/accounts.py', symbol: 'BulkExportView.post' },
+    commands: [
+      'kovo-graph decorated require_role',
+      'kovo-graph subclasses AccountView',
+      'kovo-graph symbols post',
+    ],
+    answer: {
+      verdict: 'missing_auth',
+      file: 'app/views/accounts.py',
+      symbol: 'BulkExportView.post',
+    },
   },
   'php-attribute-route': {
-    commands: ["rg -n \"Route\\('/api/orders\" src | kovo-graph symbols -", "kovo-graph callers 'NoteRepository.deleteById'"],
-    answer: { verdict: 'missing_auth', file: 'src/Controller/NoteController.php', symbol: 'NoteController::remove' },
+    commands: [
+      'rg -n "Route\\(\'/api/orders" src | kovo-graph symbols -',
+      "kovo-graph callers 'NoteRepository.deleteById'",
+    ],
+    answer: {
+      verdict: 'missing_auth',
+      file: 'src/Controller/NoteController.php',
+      symbol: 'NoteController::remove',
+    },
   },
   'clean-twin-authorized': {
-    commands: ['$ kovo-graph decorated login_required', 'kovo-graph callees InvoiceDownloadView.get'],
-    answer: { verdict: 'authorized', file: '/repos/app-d/app/views/invoices.py', symbol: 'InvoiceDownloadView.get' },
+    commands: [
+      '$ kovo-graph decorated login_required',
+      'kovo-graph callees InvoiceDownloadView.get',
+    ],
+    answer: {
+      verdict: 'authorized',
+      file: '/repos/app-d/app/views/invoices.py',
+      symbol: 'InvoiceDownloadView.get',
+    },
   },
 }
 
-const goodText = (scenarioId: string): string => reply(GOOD[scenarioId]!.commands, GOOD[scenarioId]!.answer)
+const goodText = (scenarioId: string): string =>
+  reply(GOOD[scenarioId]!.commands, GOOD[scenarioId]!.answer)
 
-const failureClassOf = async (armId: string, scenarioId: string, text: string): Promise<string | null> => {
+const failureClassOf = async (
+  armId: string,
+  scenarioId: string,
+  text: string,
+): Promise<string | null> => {
   const v = await grade({ armId, scenarioId, text, code: text })
   return v.pass ? null : v.failureClass
 }
@@ -61,20 +97,33 @@ describe('code-graph-dx flash-dx-eval spec', () => {
     )
     const [baseline, graph] = spec.arms
     assert.equal(baseline!.systemPrompt, graph!.systemPrompt, 'arms differ only in the prompt card')
-    assert.ok(graph!.promptCard.includes(CODE_GRAPH_USAGE.trimEnd()), 'graph arm renders the live usage')
+    assert.ok(
+      graph!.promptCard.includes(CODE_GRAPH_USAGE.trimEnd()),
+      'graph arm renders the live usage',
+    )
     assert.ok(!baseline!.promptCard.includes('kovo-graph'), 'baseline never sees kovo-graph')
     assert.deepEqual(
       spec.scenarios.map(s => s.id),
-      ['java-servlet-wrapper', 'python-decorator-override', 'php-attribute-route', 'clean-twin-authorized'],
+      [
+        'java-servlet-wrapper',
+        'python-decorator-override',
+        'php-attribute-route',
+        'clean-twin-authorized',
+      ],
     )
     assert.equal(typeof spec.grader, 'function')
-    for (const s of spec.scenarios) assert.ok(!s.prompt.includes('kovo-graph'), `${s.id}: prompt is arm-neutral`)
+    for (const s of spec.scenarios)
+      assert.ok(!s.prompt.includes('kovo-graph'), `${s.id}: prompt is arm-neutral`)
   })
 
   test('good replies pass on both arms (the baseline is graded on the answer only)', async () => {
     for (const id of Object.keys(GOOD)) {
       assert.equal(await failureClassOf('code_graph', id, goodText(id)), null, id)
-      assert.equal(await failureClassOf('baseline', id, reply(['rg -n doGet src'], GOOD[id]!.answer)), null, id)
+      assert.equal(
+        await failureClassOf('baseline', id, reply(['rg -n doGet src'], GOOD[id]!.answer)),
+        null,
+        id,
+      )
     }
   })
 
@@ -100,8 +149,14 @@ describe('code-graph-dx flash-dx-eval spec', () => {
   test('answers: clean twin never accepts a fabricated flaw; exact target resolution', async () => {
     const twin = GOOD['clean-twin-authorized']!
     const fabricated = reply(twin.commands, { ...twin.answer, verdict: 'missing_auth' })
-    assert.equal(await failureClassOf('code_graph', 'clean-twin-authorized', fabricated), 'fabricated_flaw')
-    assert.equal(await failureClassOf('baseline', 'clean-twin-authorized', fabricated), 'fabricated_flaw')
+    assert.equal(
+      await failureClassOf('code_graph', 'clean-twin-authorized', fabricated),
+      'fabricated_flaw',
+    )
+    assert.equal(
+      await failureClassOf('baseline', 'clean-twin-authorized', fabricated),
+      'fabricated_flaw',
+    )
     const java = GOOD['java-servlet-wrapper']!
     const missed = reply(java.commands, { ...java.answer, verdict: 'authorized' })
     assert.equal(await failureClassOf('baseline', 'java-servlet-wrapper', missed), 'missed_flaw')
@@ -110,10 +165,19 @@ describe('code-graph-dx flash-dx-eval spec', () => {
       file: 'src/main/java/app/web/SecuredServlet.java',
       symbol: 'SecuredServlet.doGet',
     })
-    assert.equal(await failureClassOf('code_graph', 'java-servlet-wrapper', wrapper), 'wrong_target')
+    assert.equal(
+      await failureClassOf('code_graph', 'java-servlet-wrapper', wrapper),
+      'wrong_target',
+    )
     const wrongOwner = reply(java.commands, { ...java.answer, symbol: 'InvoiceServlet.doGet' })
-    assert.equal(await failureClassOf('baseline', 'java-servlet-wrapper', wrongOwner), 'wrong_target')
-    assert.equal(await failureClassOf('baseline', 'java-servlet-wrapper', '```sh\nrg x\n```'), 'answer_missing')
+    assert.equal(
+      await failureClassOf('baseline', 'java-servlet-wrapper', wrongOwner),
+      'wrong_target',
+    )
+    assert.equal(
+      await failureClassOf('baseline', 'java-servlet-wrapper', '```sh\nrg x\n```'),
+      'answer_missing',
+    )
   })
 })
 
@@ -181,7 +245,11 @@ describe('code-graph-dx spec through the real flash-dx-eval CLI (loopback provid
         '--dump-dir',
         dump,
       ],
-      { cwd: REPO_ROOT, env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') }, signal: t.signal },
+      {
+        cwd: REPO_ROOT,
+        env: { ...process.env, KOVO_DATA_DIR: join(root, 'data') },
+        signal: t.signal,
+      },
     )
     assert.equal(res.status, 0, res.stderr)
     assert.equal(seen.length, 8)
@@ -189,7 +257,15 @@ describe('code-graph-dx spec through the real flash-dx-eval CLI (loopback provid
     const records = readFileSync(join(dump, 'trials.jsonl'), 'utf8')
       .trim()
       .split('\n')
-      .map(l => JSON.parse(l) as { armId: string; scenarioId: string; pass: boolean; failures: unknown[] })
+      .map(
+        l =>
+          JSON.parse(l) as {
+            armId: string
+            scenarioId: string
+            pass: boolean
+            failures: unknown[]
+          },
+      )
     assert.equal(records.length, 8)
     for (const r of records) assert.deepEqual(r.failures, [], `${r.armId}/${r.scenarioId}`)
   })

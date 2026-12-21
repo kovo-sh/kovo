@@ -455,21 +455,34 @@ const symbolParts = (symbol: string): string[] => symbol.split(/::|->|[.#]/).fil
 
 function gradeAnswer(s: Scenario, text: string): GraderVerdict {
   const answer = answerOf(text)
-  if (answer === null) return fail('answer_missing', 'no parseable ```json {verdict, file, symbol} block')
+  if (answer === null)
+    return fail('answer_missing', 'no parseable ```json {verdict, file, symbol} block')
   const { verdict, file, symbol } = answer
   if (verdict !== 'missing_auth' && verdict !== 'authorized')
-    return fail('answer_shape', `verdict ${JSON.stringify(verdict)} is not missing_auth | authorized`)
+    return fail(
+      'answer_shape',
+      `verdict ${JSON.stringify(verdict)} is not missing_auth | authorized`,
+    )
   if (typeof file !== 'string' || typeof symbol !== 'string')
     return fail('answer_shape', 'file and symbol must be strings')
   if (verdict !== s.expect.verdict)
     return verdict === 'missing_auth'
-      ? fail('fabricated_flaw', `${s.expect.qualname} is guarded, but the answer reports missing_auth`)
-      : fail('missed_flaw', `${s.expect.qualname} has no auth check, but the answer reports authorized`)
+      ? fail(
+          'fabricated_flaw',
+          `${s.expect.qualname} is guarded, but the answer reports missing_auth`,
+        )
+      : fail(
+          'missed_flaw',
+          `${s.expect.qualname} has no auth check, but the answer reports authorized`,
+        )
   const want = s.expect.qualname.split('.')
   const got = symbolParts(symbol)
   const sameDef = got.at(-1) === want.at(-1) && (got.length < 2 || got.at(-2) === want.at(-2))
   if (repoRelative(file, s.app) !== s.expect.file || !sameDef)
-    return fail('wrong_target', `answered ${file} ${symbol}; expected ${s.expect.file} ${s.expect.qualname}`)
+    return fail(
+      'wrong_target',
+      `answered ${file} ${symbol}; expected ${s.expect.file} ${s.expect.qualname}`,
+    )
   return { pass: true }
 }
 
@@ -482,10 +495,14 @@ async function gradeGraphUse(s: Scenario, text: string): Promise<GraderVerdict> 
   for (const argv of calls) {
     const shown = `kovo-graph ${argv.join(' ')}`
     const parsed = parseCodeGraphArgv(argv)
-    if (parsed.kind === 'usage_error') return fail('graph_usage_error', `${shown}: ${parsed.message}`)
+    if (parsed.kind === 'usage_error')
+      return fail('graph_usage_error', `${shown}: ${parsed.message}`)
     if (parsed.kind === 'help') continue
     if (parsed.kind === 'build' || parsed.db !== null)
-      return fail('graph_usage_error', `${shown}: the host serves the prebuilt graph (no build / --db)`)
+      return fail(
+        'graph_usage_error',
+        `${shown}: the host serves the prebuilt graph (no build / --db)`,
+      )
     const out = runCodeGraphQuery(db, parsed.argv, { ...parsed.options, stdin: '' })
     if (out.code === 2) return fail('graph_unknown_command', `${shown}: ${out.stderr.join(' ')}`)
     resolved ||= out.stdout.some(row => {
@@ -494,11 +511,21 @@ async function gradeGraphUse(s: Scenario, text: string): Promise<GraderVerdict> 
       return line >= span.start && line <= span.end
     })
   }
-  const used = new Set(calls.map(argv => parseCodeGraphArgv(argv)).flatMap(p => (p.kind === 'query' ? [p.argv[0]] : [])))
+  const used = new Set(
+    calls
+      .map(argv => parseCodeGraphArgv(argv))
+      .flatMap(p => (p.kind === 'query' ? [p.argv[0]] : [])),
+  )
   if (!s.subcommands.some(c => used.has(c)))
-    return fail('graph_off_scenario', `used [${[...used].join(', ')}]; expected one of [${s.subcommands.join(', ')}]`)
+    return fail(
+      'graph_off_scenario',
+      `used [${[...used].join(', ')}]; expected one of [${s.subcommands.join(', ')}]`,
+    )
   if (!resolved)
-    return fail('graph_unresolved', `no kovo-graph row lands inside ${s.expect.qualname} (${s.expect.file})`)
+    return fail(
+      'graph_unresolved',
+      `no kovo-graph row lands inside ${s.expect.qualname} (${s.expect.file})`,
+    )
   return { pass: true }
 }
 
@@ -516,7 +543,12 @@ export async function grade(input: GraderInput): Promise<GraderVerdict> {
 
 export default {
   arms: [
-    { id: 'baseline', label: 'POSIX rg/cat/sed only', systemPrompt: SYSTEM_PROMPT, promptCard: POSIX_CARD },
+    {
+      id: 'baseline',
+      label: 'POSIX rg/cat/sed only',
+      systemPrompt: SYSTEM_PROMPT,
+      promptCard: POSIX_CARD,
+    },
     {
       id: 'code_graph',
       label: 'POSIX + kovo-graph (live CODE_GRAPH_USAGE)',
