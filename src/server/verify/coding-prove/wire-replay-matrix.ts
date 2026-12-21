@@ -210,6 +210,10 @@ function writeReplayListings(
   })
   for (const reason of plan.refused)
     core.onCounter?.(`coding_prove.explore_auto_matrix.write_replay_refused.${reason}`)
+  for (const u of plan.unaddressable)
+    core.onCounter?.(
+      `coding_prove.explore_auto_matrix.write_replay_refused.pk_unaddressable.${u.table}.${u.pkCol}`,
+    )
   const listings: MatrixListing[] = []
   for (const r of plan.rows) {
     const sweepKey = sweepKeyOf(r.owner.tenant, r.endpoint)

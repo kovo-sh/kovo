@@ -697,6 +697,29 @@ async function frontierOf(
   return [...out.values()]
 }
 
+/** Present same-table frontier siblings re-classified by the ONE live `custodyOf` walk against `target.owner`. */
+export async function classifyFrontierSiblings(
+  plant: DbPlant,
+  resolution: LiveOwnershipResolution,
+  target: OwnedRowTarget,
+  frontier: readonly FrontierRow[],
+  signal: AbortSignal,
+): Promise<readonly FrontierRow[]> {
+  const out: FrontierRow[] = []
+  for (const f of frontier) {
+    if (f.row.table !== target.table || f.row.presence !== 'present') {
+      out.push(f)
+      continue
+    }
+    const cells = new Map(
+      f.row.cells.map(c => [c.column, c.value.kind === 'text' ? c.value.spelling : null]),
+    )
+    const { owner } = await custodyOf(plant, resolution, { ...target, pk: f.row.pk }, cells, signal)
+    out.push({ key: f.key, row: { ...f.row, owner } })
+  }
+  return out
+}
+
 /**
  * One keyed row's live custody and grant frontier (module doc). The row is read whole by its single-column primary
  * key; a row the read does not find exactly once is `owner_fk_unproven` with no frontier. Throws on a read failure.
@@ -731,7 +754,11 @@ export async function classifyRowWithFrontier(
   try {
     const custody = await custodyOf(plant, resolution, target, cells, signal)
     const ref = { table: target.table, pk: target.pk }
-    const frontier = await frontierOf(plant, graph, ref, columns, values, signal)
+    const read = await frontierOf(plant, graph, ref, columns, values, signal)
+    const frontier =
+      custody.owner.kind === 'owned' && target.owner !== null
+        ? await classifyFrontierSiblings(plant, resolution, target, read, signal)
+        : read
     const links = new Map(frontier.map(f => [f.key, f.row] as const))
     // A party identity row keeps its party custody even when it is also an FK ancestor of the row.
     for (const r of resolution.partyIdentityRows)

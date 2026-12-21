@@ -56,6 +56,7 @@ import {
 import { workerLogsDir } from './lib/housekeeping-throttle.mts'
 import { type JsonlRotation, rotateJsonl } from './lib/jsonl-rotation.mts'
 import { DISPATCH_REJECTIONS_FILE } from './lib/dispatch-rejection-ledger.mts'
+import { ownerAlive } from './lib/boot-safe-lock.mts'
 import { readDagRunMeta } from './lib/kovo-dispatch-dag-inbox.mts'
 import {
   resolveKovoStateDir,
@@ -137,7 +138,8 @@ function dispatchJobHolders(stateRoot: string): Holder[] {
   return out
 }
 
-/** `dag-runs/<run>/meta.json` (kovo-dispatch-dag-inbox.mts): every stream / afterBranch of a live-pid run holds. */
+/** `dag-runs/<run>/meta.json` (kovo-dispatch-dag-inbox.mts): every stream / afterBranch of a live run holds
+ * (boot-safe owner; a reused PID never holds). */
 function dagRunHolders(stateRoot: string): Holder[] {
   const dir = join(stateRoot, 'dag-runs')
   const out: Holder[] = []
@@ -145,7 +147,7 @@ function dagRunHolders(stateRoot: string): Holder[] {
     if (name.startsWith('.')) continue // mid-init (kovo-dispatch-dag-inbox.mts)
     const read = readDagRunMeta(join(dir, name))
     if (!read.ok) throw new Error(`dag-runs/${name}: ${read.why}`)
-    if (!pidAlive(read.meta.pid)) continue
+    if (!ownerAlive(read.meta.pid, read.meta.owner)) continue
     for (const n of read.meta.nodes) {
       const branches = [...(n.afterBranches ?? [])]
       if (n.stream) branches.push(`${STREAM_BRANCH_PREFIX}${n.stream}`)

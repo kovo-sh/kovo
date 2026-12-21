@@ -40,7 +40,12 @@ import {
   foldInfraVerdict,
   inconclusive,
 } from './merge-infra-verdict.mts'
-import { pidAlive } from './pid-claim.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 import type { WaitTicket } from './merge-train-dag-wait.mts'
 import { followFreshMergeWait } from './merge-train-fresh-wait.mts'
 
@@ -103,10 +108,15 @@ export function repairClaimOwner(lockPath: string): string {
   return /^pid=(\d+)$/m.exec(text)?.[1] ?? 'unknown'
 }
 
-/** Persist this process as the claim's last holder (read by `repairOwnerDone`; never removed on release). */
+/**
+ * Persist this process as the claim's last holder (`pid=` + boot-safe `owner=` identity; read by `repairOwnerDone`).
+ * Never removed on release: a live owner may release and re-take the claim (orphan-sweep spawn, timeout-rescue
+ * checkpoint -> executeDispatch), so only a proven-ended holder means the owner is done.
+ */
 function recordHolder(lockPath: string, say: Say): void {
   try {
-    writeFileSync(`${lockPath}.holder`, `pid=${process.pid}\n`)
+    const owner = JSON.stringify(bootIdentity(process.pid))
+    writeFileSync(`${lockPath}.holder`, `pid=${process.pid}\nowner=${owner}\n`)
   } catch (err) {
     // No record: waiters treat a later release as inconclusive and keep waiting to their deadline (fail closed).
     say(
@@ -115,8 +125,14 @@ function recordHolder(lockPath: string, say: Say): void {
   }
 }
 
-/** The recorded last holder pid; a missing / unreadable / malformed record is inconclusive. */
-function recordedHolder(lockPath: string): InfraVerdict<number> {
+interface HolderRecord {
+  readonly pid: number
+  /** null = a record written before boot identities (judged by the PID probe alone). */
+  readonly owner: BootIdentity | null
+}
+
+/** The recorded last holder; a missing / unreadable / malformed record is inconclusive (fail closed). */
+function recordedHolder(lockPath: string): InfraVerdict<HolderRecord> {
   let text
   try {
     text = readFileSync(`${lockPath}.holder`, 'utf8')
@@ -128,15 +144,28 @@ function recordedHolder(lockPath: string): InfraVerdict<number> {
     )
   }
   const pid = Number(/^pid=(\d+)$/m.exec(text)?.[1])
-  return Number.isSafeInteger(pid) && pid > 0
-    ? conclusive(pid)
-    : inconclusive('no_verdict', 'claim released with a malformed holder record')
+  if (!Number.isSafeInteger(pid) || pid <= 0)
+    return inconclusive('no_verdict', 'claim released with a malformed holder record')
+  const ownerText = /^owner=(.*)$/m.exec(text)?.[1]
+  if (ownerText === undefined) return conclusive({ pid, owner: null })
+  let owner: BootIdentity | null
+  try {
+    owner = parseBootIdentity(JSON.parse(ownerText))
+  } catch (err) {
+    return inconclusive(
+      'no_verdict',
+      `claim holder owner identity unparsable (${(err as Error).message})`,
+    )
+  }
+  return owner === null
+    ? inconclusive('no_verdict', 'claim released with a malformed holder owner identity')
+    : conclusive({ pid, owner })
 }
 
 /** The stream claim's last recorded holder pid (`<claim>.holder`), or null when unrecorded / malformed. */
 export function repairClaimLastHolder(stream: string, env: Env = process.env): number | null {
   return foldInfraVerdict(recordedHolder(repairClaimPath(stream, env)), {
-    conclusive: (pid: number): number | null => pid,
+    conclusive: (rec: HolderRecord): number | null => rec.pid,
     inconclusive: () => null,
   })
 }
@@ -175,8 +204,9 @@ export function flockHeld(lockPath: string): InfraVerdict<boolean> {
 
 /**
  * Waiter-side owner probe (never records a holder, never takes the claim) -> conclusive(false) while the claim is
- * held, conclusive(true) once it is free AND its recorded holder process has ended, else inconclusive (released
- * between passes, or the lock table is unreadable).
+ * held, conclusive(true) once it is free AND its recorded last holder is proven ended (boot-safe: a reused PID or
+ * another boot is not the owner), else inconclusive (a live owner released between passes and may re-take the claim,
+ * a missing / unreadable record, or an unreadable lock table).
  */
 function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
   if (held.has(stream)) return conclusive(false)
@@ -186,11 +216,11 @@ function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
       busy
         ? conclusive(false)
         : foldInfraVerdict(recordedHolder(path), {
-            conclusive: pid =>
-              pidAlive(pid)
+            conclusive: rec =>
+              ownerAlive(rec.pid, rec.owner)
                 ? inconclusive(
                     'no_verdict',
-                    `claim released by live owner pid=${pid} (between passes)`,
+                    `claim released by live owner pid=${rec.pid} (between passes)`,
                   )
                 : conclusive(true),
             inconclusive,
@@ -281,11 +311,20 @@ interface DagRunNode {
   readonly lease: readonly string[] | null
 }
 type DagRunRead =
-  | { ok: true; meta: { closed: boolean; pid: number; runId: string; nodes: DagRunNode[] } }
+  | {
+      ok: true
+      meta: {
+        closed: boolean
+        pid: number
+        owner: BootIdentity | null
+        runId: string
+        nodes: DagRunNode[]
+      }
+    }
   | { ok: false; why: string }
 
 /**
- * Production LeaseHolders for `self`: every pending / active node of a live (unclosed, owner pid alive) `--dag` run
+ * Production LeaseHolders for `self`: every pending / active node of a live (unclosed, boot-safe owner alive) `--dag` run
  * whose declared lease matches the file, plus the files other running registry workers hold in their worktrees
  * (`activeRegistryHolds`). Rows of `self.stream` never count. Any unreadable run descriptor or registry -> null.
  */
@@ -319,7 +358,7 @@ function liveLeaseHolders(
       const read = readDagRunMeta(join(root, name))
       if (!read.ok) return null
       const { meta } = read
-      if (meta.closed || !pidAlive(meta.pid)) continue
+      if (meta.closed || !ownerAlive(meta.pid, meta.owner)) continue
       for (const n of meta.nodes) {
         if (!LIVE_DAG_NODE_STATUSES.has(n.status) || !n.lease || n.stream === self.stream) continue
         for (const f of files) {

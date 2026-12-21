@@ -13,7 +13,7 @@ describe('proof-script handle guidance', () => {
     const note = CODING_SWARM_PROOF_API_PREAMBLE
     assert.match(
       note,
-      /Send kovo\.mint values verbatim in the target slot \(never wrap or invent\)/,
+      /Send kovo\.mint values verbatim in the target slot \(never wrap or invent\s+them\)/,
     )
     assert.match(note, /keep other bytes identical across arms/)
   })

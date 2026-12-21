@@ -23,7 +23,12 @@ import { availableParallelism, cpus, homedir, loadavg, totalmem } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createLiveSlotGovernor, hostCpuProbe } from './lib/dynamic-test-slots.mts'
-import { acquirePidLock, pidAlive, readPidLockHolder, releasePidLock } from './lib/pid-claim.mts'
+import {
+  acquirePidLock,
+  pidAlive,
+  readLivePidLockHolder,
+  releasePidLock,
+} from './lib/pid-claim.mts'
 import { createTestSlotCustody } from './lib/test-slot-custody.mts'
 import { readFlakeRowHost, writeFlakeRows } from './lib/flake-ledger-sink.mts'
 
@@ -363,11 +368,14 @@ export function createTestSlotPool({
     holdsHead = false
     releasePidLock(headPaths, { pid })
   }
-  /** Another live runner's waiter is the host-wide head: defer to it, never take the slots it is waiting for. */
+  /**
+   * Another live runner's waiter is the host-wide head: defer to it, never take the slots it is waiting for. Judged
+   * by the head claim's boot-safe owner, so a dead head whose pid was reused is reclaimed by `acquirePidLock`.
+   */
   const headHeldByOther = () => {
     if (holdsHead) return false
-    const holder = readPidLockHolder(headPaths.pidFile)
-    return Number.isInteger(holder) && holder > 0 && holder !== pid && isAlive(holder)
+    const holder = readLivePidLockHolder(headPaths.pidFile, isAlive)
+    return holder !== null && holder !== pid
   }
   // The slot dir as this pool's last attempt left it: a watch event only wakes a waiter when ANOTHER runner changed
   // it (a release or claim), never for this pool's own all-or-none claim + rollback writes (a self-wake storm).

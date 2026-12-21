@@ -6,6 +6,8 @@
  *   - `classifyRowWithFrontier`: owner custody through the live FK walk, the grant frontier (a share row to an
  *     outsider, the owner FK ancestor), a site-wide row with no owner FK, an absent row, and a frontier past the
  *     registered `DB_ROW_SNAPSHOT_MAX_ROWS` ceiling (`truncated`, fail closed);
+ *   - `classifyFrontierSiblings` (G4): same-table frontier siblings carry live `custodyOf` custody (owned / foreign /
+ *     unproven, never assumed), and a multi-target capture never erases it with another target's unclassified copy;
  *   - the bound port: an unreadable sibling database refuses a capture AND a locate no verified database answers as
  *     `database_unverified` (CE-5, per-database since PULSE13 S3); a duplicate canary copy refuses the locate as
  *     `row_ambiguous` (CE-12); one copy names the row.
@@ -26,6 +28,7 @@ import {
 } from '../src/server/runtime/lab/db-plant.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import {
+  classifyFrontierSiblings,
   classifyRowWithFrontier,
   resolveLiveRowOwnership,
 } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
@@ -199,6 +202,49 @@ describe('classifyRowWithFrontier', () => {
     })
   })
 
+  it('G4: attests live custody on same-table frontier siblings, never assuming owned', async () => {
+    // notes 2: bob's own sibling; notes 3: alice's sibling under bob's project (a foreign owner FK).
+    const plant = plantOf(
+      seedDb(`INSERT INTO notes (id, owner_id, project_id, title) VALUES (2, 102, 7, 'b2'), (3, 101, 7, 'a3');
+        INSERT INTO share_links (id, note_id, grantee_id) VALUES (9, 1, 101);`),
+    )
+    const res = await resolveLiveRowOwnership(plant, PERSONAS, signal())
+    const c = await classifyRowWithFrontier(
+      plant,
+      { table: 'notes', pk: '1', owner: BOB },
+      res,
+      signal(),
+    )
+    assert.equal(c.kind, 'classified')
+    if (c.kind !== 'classified') return
+    const linked = (table: string, pk: string) =>
+      c.links.find(l => l.table === table && l.pk === pk)
+    assert.deepEqual(linked('notes', '2')?.owner, { kind: 'owned', ...BOB })
+    assert.equal(linked('notes', '3')?.owner.kind, 'owner_fk_foreign')
+    assert.deepEqual(linked('share_links', '9')?.owner, { kind: 'owner_fk_unproven', reason: 'U6' })
+    // Direct: the same frontier judged for alice flips bob's sibling to foreign; a null owner proves nothing.
+    const frontier = c.links.map(row => ({ key: `${row.table}:${row.pk}`, row }))
+    const target = { table: 'notes', pk: '1', owner: { principal: 'alice', tenant: 'tenant_a' } }
+    const asAlice = await classifyFrontierSiblings(plant, res, target, frontier, signal())
+    const of = (rows: typeof asAlice, pk: string) =>
+      rows.find(f => f.row.pk === pk && f.row.table === 'notes')
+    assert.equal(of(asAlice, '2')?.row.owner.kind, 'owner_fk_foreign')
+    assert.deepEqual(of(asAlice, '3')?.row.owner, {
+      kind: 'owned',
+      principal: 'alice',
+      tenant: 'tenant_a',
+    })
+    const ownerless = await classifyFrontierSiblings(
+      plant,
+      res,
+      { ...target, owner: null },
+      frontier,
+      signal(),
+    )
+    for (const pk of ['2', '3'])
+      assert.deepEqual(of(ownerless, pk)?.row.owner, { kind: 'owner_fk_unproven', reason: 'U6' })
+  })
+
   it('fails closed as truncated when the frontier passes the registered row ceiling', async () => {
     const rows = Array.from(
       { length: DB_ROW_SNAPSHOT_MAX_ROWS + 1 },
@@ -261,6 +307,25 @@ describe('bound lab DB snapshot port', () => {
     assert.equal(cap.capture.rows.length, 1)
     assert.equal(cap.capture.rows[0]!.owner.kind, 'owned')
     assert.ok(cap.capture.links.some(l => l.table === 'projects'))
+  })
+})
+
+describe('bound port: multi-target frontier merge (G4)', () => {
+  it('keeps a sibling’s live `owned` custody when another target’s frontier reads it unclassified', async () => {
+    // projects:7 (sorted after notes) reads notes:2 as an inbound non-sibling row (`U6`): it never erases the owner.
+    const file = seedDb(
+      `INSERT INTO notes (id, owner_id, project_id, title) VALUES (2, 102, 7, 'b2');`,
+    )
+    const port = boundPort([conn(file)])
+    const targets = [
+      { table: 'notes', pk: '1', owner: BOB },
+      { table: 'projects', pk: '7', owner: BOB },
+    ]
+    const cap = await port.capture(targets, { personas: PERSONAS }, signal())
+    assert.equal(cap.capture.kind, 'complete')
+    if (cap.capture.kind !== 'complete') return
+    const sibling = cap.capture.links.find(l => l.table === 'notes' && l.pk === '2')
+    assert.deepEqual(sibling?.owner, { kind: 'owned', ...BOB })
   })
 })
 

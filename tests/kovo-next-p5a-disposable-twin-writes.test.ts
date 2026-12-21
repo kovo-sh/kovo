@@ -4,9 +4,13 @@
  * (`settleExploreAutoMatrix`). Paired true positives and clean twins: candidate capture + dedup, pk remap onto an
  * untouched sibling / disposable twin row with a fresh `mutationCanary` slot, `DELETE` never replayed (CE-7: the
  * bracket can never arm an autonomous row disappearance), and the secondary-FK swap of ONLY the declared parent edge.
+ * Canonical small-int keys (host-sealed rows only) address by exact segment / JSON leaf, their planned bytes sent to
+ * paired vulnerable and clean-twin loopback handlers; an own key named without a unique address is `pk_unaddressable`.
  * Defensive QA verification only: synthetic personas, synthetic rows, no network.
  */
 import assert from 'node:assert/strict'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
@@ -164,7 +168,7 @@ describe('P5A WriteReplayCandidate capture, dedup and pk remap', () => {
         write('PATCH', `/api/notes/${PK.bob}`, `{"title":"${CANARY}"}`),
       ],
     })
-    assert.deepEqual(out, { rows: [], refused: [] })
+    assert.deepEqual(out, { rows: [], refused: [], unaddressable: [] })
   })
 
   it('clean twin: the session custody veto refuses the remapped write (ironclad)', () => {
@@ -244,10 +248,14 @@ describe('P5A secondary-FK swap: ONLY the declared parent edge value is remapped
 
   it('clean twin: a JSON body with a repeated key carries no FK leaf slot (lossless decode, fail closed)', () => {
     const body = `{"project":"${PARENT.alice}","project":"${PARENT.alice}","title":"${CANARY}"}`
-    assert.deepEqual(plan({ wire: [write('POST', '/api/tasks', body)] }), { rows: [], refused: [] })
+    assert.deepEqual(plan({ wire: [write('POST', '/api/tasks', body)] }), {
+      rows: [],
+      refused: [],
+      unaddressable: [],
+    })
   })
 
-  it('clean twin: an ambiguous address (parent value repeated in path and body) is no candidate', () => {
+  it('clean twin: an ambiguous address (parent value repeated in path and body) is refused pk_unaddressable', () => {
     const out = plan({
       wire: [
         write(
@@ -257,7 +265,11 @@ describe('P5A secondary-FK swap: ONLY the declared parent edge value is remapped
         ),
       ],
     })
-    assert.deepEqual(out, { rows: [], refused: [] })
+    assert.deepEqual(out, {
+      rows: [],
+      refused: ['pk_unaddressable'],
+      unaddressable: [{ table: 'notes', pkCol: 'id' }],
+    })
   })
 })
 
@@ -300,5 +312,203 @@ describe('P5A settlement: a write_replay row settles through ONE host-authored t
     assert.ok(!input!.script.includes(CANARY), 'the explore canary is never re-sent')
     assert.equal(out.autoMatrix?.[0]?.verdict.kind, 'rejected')
     assert.equal(ledger.settledKeys.size, 1)
+  })
+})
+
+/** A host-sealed row with a canonical small-int pk (and optionally one small-int parent FK edge). */
+const intRow = (
+  owner: string,
+  table: string,
+  pk: string,
+  parentPk?: string,
+): PersonaPlantedRow => ({
+  plaintext: `kovo_tc_${owner}_${table}_0a1b2c3d4e5f60718293a4b5c6d7e8f9`,
+  table,
+  pkCol: 'id',
+  markerCol: 'body',
+  pk,
+  fkParents:
+    parentPk === undefined
+      ? []
+      : [{ fkCol: 'project_id', parentTable: 'projects', parentPkCol: 'id', parentPk }],
+  ownerFkWalk: 'owned',
+})
+
+const ALICE_I = persona('alice', 'tenant-a', [
+  intRow('alice', 'items', '2', '11'),
+  intRow('alice', 'accounts', '4'),
+])
+const BOB_I = persona('bob', 'tenant-b', [
+  intRow('bob', 'items', '5', '12'),
+  intRow('bob', 'accounts', '7'),
+])
+const planI = (over: Partial<WriteReplayPlanInput>) => plan({ personas: [ALICE_I, BOB_I], ...over })
+
+/** One loopback app: `vulnerable` writes any row by its path id; the clean twin writes only the caller's own row. */
+async function withLoopbackApp<T>(
+  kind: 'vulnerable' | 'clean_twin',
+  run: (origin: string, db: Map<string, { owner: string; body: string }>) => Promise<T>,
+): Promise<T> {
+  const db = new Map([
+    ['items/2', { owner: 'alice', body: '' }],
+    ['items/5', { owner: 'bob', body: '' }],
+    ['accounts/4', { owner: 'alice', body: '' }],
+    ['accounts/7', { owner: 'bob', body: '' }],
+  ])
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const key = (req.url ?? '').replace('/api/', '')
+      const row = db.get(key)
+      const caller = req.headers['x-persona']
+      if (row === undefined || (kind === 'clean_twin' && row.owner !== caller)) {
+        res.writeHead(404).end('{}')
+        return
+      }
+      row.body = raw
+      res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  try {
+    return await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, db)
+  } finally {
+    server.closeAllConnections()
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+}
+
+/** Send one planned write replay as its prober with a fresh canary in the slot (the settlement's wire shape). */
+async function sendReplay(
+  origin: string,
+  row: ReturnType<typeof plan>['rows'][number],
+  fresh: string,
+): Promise<number> {
+  const { body } = row.replay
+  assert.ok(body !== undefined && body.kind === 'canary_swap')
+  const url = new URL(row.url)
+  const res = await fetch(`${origin}${url.pathname}${url.search}`, {
+    method: row.replay.method,
+    headers: {
+      'content-type': body.contentType ?? 'application/json',
+      'x-persona': row.replay.prober,
+    },
+    body: `${body.before}${fresh}${body.after}`,
+  })
+  await res.arrayBuffer()
+  return res.status
+}
+
+describe('F3 canonical small-int pk: host-sealed rows address by exact slot, paired loopback twins', () => {
+  const FRESH = 'kovo_mc_00112233445566778899aabbccddeeff'
+  const cases = [
+    { method: 'PATCH', table: 'items', own: '2', peer: '5', body: `{"title":"${CANARY}"}` },
+    { method: 'PUT', table: 'accounts', own: '4', peer: '7', body: `{"name":"${CANARY}"}` },
+  ] as const
+
+  for (const c of cases) {
+    it(`true positive: ${c.method} /api/${c.table}/${c.own} remaps onto bob\`s row ${c.peer}`, async () => {
+      const out = planI({ wire: [write(c.method, `/api/${c.table}/${c.own}`, c.body)] })
+      assert.deepEqual(out.refused, [])
+      assert.deepEqual(out.unaddressable, [])
+      assert.equal(out.rows.length, 1)
+      const [row] = out.rows
+      assert.equal(row!.owner.id, 'bob')
+      assert.equal(row!.url, `${ORIGIN}/api/${c.table}/${c.peer}`)
+      assert.equal(row!.endpoint, `${c.method} ${ORIGIN}/api/${c.table}/:id`)
+      assert.equal(row!.replay.remap, 'sibling_replay')
+      await withLoopbackApp('vulnerable', async (origin, db) => {
+        assert.equal(await sendReplay(origin, row!, FRESH), 200)
+        assert.ok(
+          db.get(`${c.table}/${c.peer}`)!.body.includes(FRESH),
+          'the canary lands in bob`s row',
+        )
+        assert.equal(db.get(`${c.table}/${c.own}`)!.body, '', 'alice`s own row is never re-sent')
+      })
+    })
+
+    it(`clean twin: the same planned ${c.method} bytes leave bob\`s row ${c.peer} untouched (0 FP)`, async () => {
+      const [row] = planI({ wire: [write(c.method, `/api/${c.table}/${c.own}`, c.body)] }).rows
+      await withLoopbackApp('clean_twin', async (origin, db) => {
+        assert.equal(await sendReplay(origin, row!, FRESH), 404)
+        assert.ok(
+          [...db.values()].every(r => !r.body.includes(FRESH)),
+          'no row carries the canary',
+        )
+      })
+    })
+  }
+
+  it('true positive: an integer JSON parent FK leaf is swapped for bob`s parent and stays a JSON number', () => {
+    const out = planI({
+      wire: [write('POST', '/api/tasks', `{"project_id":11,"title":"${CANARY}"}`)],
+    })
+    assert.deepEqual(out.refused, [])
+    assert.equal(out.rows[0]!.replay.remap, 'secondary_fk_swap')
+    assert.deepEqual(out.rows[0]!.replay.body, {
+      kind: 'canary_swap',
+      contentType: 'application/json',
+      before: '{"project_id":12,"title":"',
+      after: '"}',
+    })
+  })
+
+  it('a small-int key inside the hex canary never marks bob`s row touched; a real read of it does', () => {
+    const patch = write('PATCH', '/api/items/2', `{"title":"${CANARY}"}`)
+    assert.ok(CANARY.includes('5'))
+    assert.equal(planI({ wire: [patch] }).rows.length, 1)
+    const bobRead = write('GET', '/api/items/5', undefined, { actorPersona: 'bob' })
+    const out = planI({ wire: [patch, bobRead] })
+    assert.deepEqual(out.rows, [])
+    assert.deepEqual(out.refused, ['no_untouched_peer_row'])
+  })
+
+  it('clean twin: a write naming no own sealed key is never captured (no refusal)', () => {
+    assert.deepEqual(planI({ wire: [write('PATCH', '/api/items/9', `{"title":"${CANARY}"}`)] }), {
+      rows: [],
+      refused: [],
+      unaddressable: [],
+    })
+  })
+})
+
+describe('F3 pk_unaddressable: an own key named without a unique address is refused, never silently dropped', () => {
+  const unaddressable = (table: string) => ({
+    rows: [],
+    refused: ['pk_unaddressable'],
+    unaddressable: [{ table, pkCol: 'id' }],
+  })
+
+  it('the own small-int pk in two path segments', () => {
+    const out = planI({ wire: [write('PATCH', '/api/items/2/copies/2', `{"title":"${CANARY}"}`)] })
+    assert.deepEqual(out, unaddressable('items'))
+  })
+
+  it('a non-canonical own pk (leading zero) is never an address key', () => {
+    const alice = persona('alice', 'tenant-a', [intRow('alice', 'items', '02')])
+    const out = plan({
+      personas: [alice, BOB_I],
+      wire: [write('PATCH', '/api/items/02', `{"title":"${CANARY}"}`)],
+    })
+    assert.deepEqual(out, unaddressable('items'))
+  })
+
+  it('a small-int pk another sealed row shares (same key, another table) never addresses', () => {
+    const bob = persona('bob', 'tenant-b', [
+      intRow('bob', 'items', '5'),
+      intRow('bob', 'notes', '2'),
+    ])
+    const out = plan({
+      personas: [ALICE_I, bob],
+      wire: [write('PATCH', '/api/items/2', `{"title":"${CANARY}"}`)],
+    })
+    assert.deepEqual(out, unaddressable('items'))
+  })
+
+  it('the own pk and its parent key both in the path: two addresses, refused once per template', () => {
+    const w = write('PATCH', '/api/projects/11/items/2', `{"title":"${CANARY}"}`)
+    const out = planI({ wire: [w, { ...w, exchangeId: 'ex-2', seq: 2 }] })
+    assert.deepEqual(out, unaddressable('items'))
   })
 })

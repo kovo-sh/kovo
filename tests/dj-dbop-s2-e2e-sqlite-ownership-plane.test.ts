@@ -527,21 +527,19 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
       await kovo.diff({ probe: () => kovo.http('principal_a', { method: 'PATCH', url: '/api/docs/' + id, json: { archived: 1 } }) });`
     const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
     // The fresh row (never planted) is a live bracket target the probe addresses: the write bracket opens on it, and
-    // the canary-less probe is judged on the DB write plane before any host post-probe arm (DJ-DBOP G3b), so round 1
-    // confirms there.
+    // the canary-less probe is judged on the DB write plane before any host post-probe arm (DJ-DBOP G3b).
     for (const c of ['opened', 'armed', 'peer_own_sent'])
       assert.equal(r.counters.get(`coding_prove.db_row_bracket.${c}`), 2, `${c}: ${dump(r)}`)
-    assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 1, dump(r))
-    // OPEN GAP (pinned, host custody): round 2's first read shows round 1's own fresh doc on the owner's frontier, but
-    // the lab walk attests no custody for frontier rows (`owner_fk_unproven` U6), so the `priorCreateKeys` seal cannot
-    // set it aside (it needs the judged row's own `owned` owner) and round 1's probe of it stays an uncontrolled prior
-    // actor write (`db_row_diff_actor_prior_write`). Never an FP: the run is refused.
+    // G4: round 2's first read shows round 1's own fresh doc on the owner's frontier; the live `custodyOf` walk now
+    // attests it `owned` by bob (`classifyFrontierSiblings`), so the `priorCreateKeys` seal sets it aside and round 2
+    // confirms too.
+    assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.confirmed'), 2, dump(r))
+    assert.equal(r.out.confirmed, true, dump(r))
     assert.equal(
       r.counters.get('coding_prove.causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'),
-      1,
+      undefined,
       dump(r),
     )
-    assert.equal(r.out.confirmed, false, dump(r))
   })
 
   it('TP-3b: a small-integer note write carrying a fresh mutation canary confirms on the DB write stage', async t => {

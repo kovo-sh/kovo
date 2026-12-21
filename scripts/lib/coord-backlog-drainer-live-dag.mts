@@ -8,7 +8,7 @@ import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { CapacityDemand } from './coord-backlog-drainer-capacity.mts'
 import { readDagRunMeta } from './kovo-dispatch-dag-inbox.mts'
-import { pidAlive } from './pid-claim.mts'
+import { ownerAlive } from './boot-safe-lock.mts'
 
 const { DAG_ABORTED, DAG_SKIPPED, parseLease } = (await import(
   new URL('./kovo-dispatch-dag.mjs', import.meta.url).href
@@ -70,9 +70,9 @@ export function readLiveDag(
       if (read.why === 'no meta.json' && !pathPresent(path)) continue // Pruned during the scan.
       throw new Error(`${path}: ${read.why}`)
     }
-    const { pid, closed, nodes } = read.meta
+    const { pid, owner, closed, nodes } = read.meta
     if (pid <= 0) throw new Error(`${path}: invalid DAG owner PID`)
-    if (closed || !pidAlive(pid)) continue
+    if (closed || !ownerAlive(pid, owner)) continue
     const streams = observed.get(pid) ?? new Set<string>()
     observed.set(pid, streams)
     for (const node of nodes) {

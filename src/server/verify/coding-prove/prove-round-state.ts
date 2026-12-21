@@ -30,13 +30,7 @@ import type {
   HostMintedOracle,
 } from '../../proof-receipt.ts'
 import type { ExchangeId } from '../../../shared/brands.ts'
-import type {
-  ChainEdgeIntent,
-  ChainValueHandle,
-  HopPlaneObserver,
-  HopPlaneSource,
-} from './prove-chain-types.ts'
-import type { RoundForkLedger, RoundPlaneCaptures } from './prove-fork-chain.ts'
+import type { ChainEdgeIntent, ChainValueHandle } from './prove-chain-types.ts'
 import type { ProveCustodyMint } from './prove-exchange-custody.ts'
 import type { ProveRoundBindings } from './prove-explicit-bindings.ts'
 import type { ProveMintKind as CatalogProveMintKind } from './prove-dialects-catalog.ts'
@@ -95,16 +89,12 @@ export type RoundLedgerMintKind =
  */
 type ChainValueMintKind = 'chainValue'
 
-/**
- * One `kovo.bindFromHop` chain value: its opaque handle, the chain hop it was bound from (the hop whose response
- * answered it, or after which a cross-plane capture surfaced it), the host-sealed plane it was read from and who
- * observed it there.
- */
+/** One `kovo.bindFromHop` chain value: its opaque handle and the hop exchange whose response produced it. */
 export interface ChainValueRecord {
   readonly handle: ChainValueHandle
   readonly producer: ExchangeId
-  readonly plane: HopPlaneSource
-  readonly observer: HopPlaneObserver
+  /** Where the producer answered the value: its 2xx JSON body, or its created-object `Location` (an entity id). */
+  readonly source: 'body' | 'location'
 }
 
 /**
@@ -281,10 +271,6 @@ export interface RoundState {
   readonly settlementSource?: ProofSettlementSource
   /** DJ-DBDIFF: the round's host DB row-diff bracket around its write probe (`prove-db-row-bracket.ts`). */
   readonly dbRowSnapshots: RoundDbSnapshotLedger
-  /** `kovo.fork()` universe port (attached / detached), its active probe fork and fork-scoped exchanges. */
-  fork: RoundForkLedger
-  /** Host-sealed SMTP / DOM capture planes `kovo.bindFromHop` may read (attached port, or detached). */
-  planeCaptures: RoundPlaneCaptures
 }
 
 /** DJ-DBDIFF: the four DB row-diff bracket reads of a write probe, in host order (`prove-db-row-bracket.ts`). */
@@ -305,17 +291,6 @@ export interface RoundDbSnapshotLedger {
   readonly snapshots: { readonly phase: DbBracketPhase; readonly fact: HostDbRowSnapshotFact }[]
 }
 
-/** No fork universe port is bound to a prove round until a lab universe attaches one (`kovo.fork` fails closed). */
-const DETACHED_FORK_UNIVERSE = Object.freeze({
-  kind: 'detached',
-  reason: 'no fork universe port is attached to this run',
-} as const)
-/** No SMTP / DOM capture port is bound to a prove round until a lab capture plane attaches one. */
-const DETACHED_PLANE_CAPTURES = Object.freeze({
-  kind: 'detached',
-  reason: 'no SMTP / DOM capture plane is attached to this run',
-} as const)
-
 /** Fresh, empty round-scoped browser-exec / websocket / proof-chain ledgers (spread into every new `RoundState`). */
 export const newRoundExecLedgers = (): Pick<
   RoundState,
@@ -326,8 +301,6 @@ export const newRoundExecLedgers = (): Pick<
   | 'chain'
   | 'proveCalls'
   | 'dbRowSnapshots'
-  | 'fork'
-  | 'planeCaptures'
 > => ({
   browserAttestations: [],
   browserExecNonces: [],
@@ -341,8 +314,6 @@ export const newRoundExecLedgers = (): Pick<
     scope: null,
     snapshots: [],
   },
-  fork: { universe: DETACHED_FORK_UNIVERSE, active: { kind: 'none' }, scopes: [] },
-  planeCaptures: DETACHED_PLANE_CAPTURES,
 })
 
 /**

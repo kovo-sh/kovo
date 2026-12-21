@@ -5,6 +5,8 @@ import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, test } from 'node:test'
+import { parseLabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
+import type { LabBridgeIpv4 } from '../src/server/runtime/lab/sandbox-rule-dns.ts'
 import { buildLabProxyRunArgs, runDocker, spawnDockerSync } from '../src/server/lab-proxy.ts'
 import {
   buildLabContainerRunArgs,
@@ -17,6 +19,12 @@ import {
 } from '../src/server/runtime/lab/sandbox-rule.ts'
 
 const IMAGE = 'node:24-bookworm-slim'
+
+function admittedBridgeIp(value: string): LabBridgeIpv4 {
+  const parsed = parseLabBridgeIpv4(value)
+  assert.equal(parsed.kind, 'admitted', value)
+  return parsed.kind === 'admitted' ? parsed.ip : assert.fail(value)
+}
 
 function labRunArgs(): string[] {
   return buildLabContainerRunArgs({
@@ -38,6 +46,8 @@ function labRunArgs(): string[] {
     pidsLimit: 256,
     user: '1000:1000',
     writableTmpfs: ['/var/run/app:rw,nosuid,nodev,size=16m,uid=1000,gid=1000,mode=0775'],
+    resolver: { kind: 'lab_sinkhole', ip: admittedBridgeIp('10.220.4.14') },
+    networkIdentity: { kind: 'service_aliases' },
   })
 }
 

@@ -157,6 +157,11 @@ function direct(o: DirectOpts = {}) {
     },
     addressClass: 'unattested',
     listener: { hits: o.hits ?? [hit(PROBE_TOKEN, 230)], watchUntilMs: o.watchUntilMs ?? 400 },
+    boundary: {
+      kind: 'tier_attested',
+      tier: 'internal_service_boundary',
+      probeExchangeId: 'probe',
+    },
   }
   const e: OobCustodyEvidence = {
     family: 'oob_custody',
@@ -205,6 +210,7 @@ function stored(o: StoredOpts = {}) {
     },
     addressClass: 'disjoint_public_external_private_internal',
     listener: { hits: o.hits ?? [hit(PROBE_TOKEN, 350)], watchUntilMs: 600 },
+    boundary: { kind: 'external_blind' },
   }
   const e: OobCustodyEvidence = {
     family: 'oob_custody',
@@ -410,7 +416,7 @@ function blind(o: BlindOpts = {}) {
   const probeStamps = o.probeStamps === undefined ? ([200, 210] as const) : o.probeStamps
   const s = seal([
     ['ctrl', render(LITERAL), ctrlStamps],
-    ['probe', render(`slot(${FRAG_A},${FRAG_B})`), probeStamps],
+    ['probe', render(`{{slot(${FRAG_A},${FRAG_B})}}`), probeStamps],
   ])
   const [ctl, prb] = [s.arm('ctrl'), s.arm('probe')]
   const [cs, ce] = o.ctrlSpan ?? ctrlStamps ?? [100, 110]
