@@ -95,6 +95,7 @@ test('an explicit --exposed-seeds path adds to the host-wide store, never replac
       startIndex: 0,
       endIndex: 4,
       seeds: [SEED],
+      overlap: 'refuse',
     })
     const fresh = join(scratch, 'fresh-registry.json')
     const view = loadExposedSeedState(fresh)
@@ -115,6 +116,7 @@ test('an explicit --exposed-seeds path adds to the host-wide store, never replac
         startIndex: 5,
         endIndex: 9,
         seeds: [SEED + 1],
+        overlap: 'dedupe',
       },
       fresh,
     )
