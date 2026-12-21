@@ -97,6 +97,10 @@ Run `node scripts/velocity-gate.mjs --json` (default `--window-hours 6`; `--wind
 - **`action === "GREEN"`:** **100% silent**, `$0` LLM, ZERO `scripts/` edits.
 - **`action === "TRIPPED"`:** yield (log only) while a P0 release cut or big-bang cutover is in flight. Otherwise dispatch **ONE** targeted Opus fix (`scripts/kovo-dispatch.mjs`) scoped strictly to the tripped `id` and `detail`. Core merge/CI policy changes → one `<pino-action>` card instead of dispatching.
 
+### A2c. R305GAP: kernel P0 mutator coverage (daily)
+
+The hygiene runner checks every merged `fix-p0-kernel-r305-*` branch: each needs a clean-twin mutator citing its P0 id ([R3-05 rule 8](../../rules/r3-05-kernel-review.md)). File uncovered P0s to coord-backlog as infra p2 items, batched 5 per row. Owner: `@qa-bug-hunt-hygiene-ops`.
+
 ### A3. Green night (ALL of A–G green): silent
 
 Append exactly **6 lines** to `~/.config/kovo/priorities.md` under `## Hygiene retro log` **below** `<!-- AUTO:LIVE-END -->` (create heading if missing; never write inside AUTO:LIVE markers; keep only the latest 7 entries = 42 lines). **Post nothing to chat** ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
