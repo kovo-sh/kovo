@@ -528,8 +528,9 @@ describe('v6-auth', () => {
     }
   })
 
-  test('browser login defaults to <targetOrigin>/login, keeps a credential form over SSO, fails closed without inputs', async t => {
-    // 1. No loginUrl: the login page is <targetOrigin>/login; a rendered credential form wins over an SSO link.
+  test('browser login defaults to the app root <targetOrigin>/, keeps a credential form over SSO, fails closed without inputs', async t => {
+    // 1. No loginUrl: the login page is the app root <targetOrigin>/ (never a guessed path); a rendered credential
+    //    form wins over an SSO link.
     {
       const storage = makeStorage(t)
       const { projectId, persona } = makeLoginPersona(storage, { origins: [appOrigin] })
@@ -540,7 +541,7 @@ describe('v6-auth', () => {
       const manager = new PersonaAuthManager({ launchBrowser: async () => mock.browser, resolveHost: async () => ['93.184.216.34'] })
       const result = await manager.authenticatePersona(storage, projectId, persona.id)
       assert.equal(result.adapterUsed, 'browser_session')
-      assert.deepEqual(mock.gotoUrls, [`${appOrigin}/login`])
+      assert.deepEqual(mock.gotoUrls, [`${appOrigin}/`])
       assert.equal(mock.ssoClicked(), false)
       assert.ok(mock.filled.some(entry => entry.value === 'bundle@example.com'))
       assert.ok(mock.filled.some(entry => entry.value === 'V6BundlePassword!42'))
