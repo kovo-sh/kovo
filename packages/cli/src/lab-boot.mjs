@@ -75,7 +75,13 @@ import {
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
-import { completedOneShot, oneShotOutcome, oneShotServices } from './lab-oneshot.mjs'
+import {
+  awaitLabelledOneShots,
+  completedOneShot,
+  labelledOneShots,
+  oneShotOutcome,
+  oneShotServices,
+} from './lab-oneshot.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
@@ -540,9 +546,10 @@ async function bootLab(ctx, input, secrets, egress) {
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
   const oneShots = oneShotServices(model)
+  const labelled = labelledOneShots(model)
   let up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], { input: Buffer.from(override) })
   // A seed that exited 0 can fail `--wait`: then wait for the long-running services alone (`--no-deps` reruns no seed).
-  const seeded = up.code === 0 ? null : oneShotOutcome(await serviceStates(lab), oneShots)
+  const seeded = up.code === 0 ? null : oneShotOutcome(await serviceStates(lab), oneShots, labelled)
   if (seeded?.kind === 'seeded') {
     const left = String(Math.max(1, Math.ceil((deadline - ctx.now()) / 1000)))
     up = await lab(['-f', '-', 'up', '-d', '--wait', '--wait-timeout', left, '--no-deps', ...seeded.waitFor], {
@@ -615,6 +622,11 @@ async function bootLab(ctx, input, secrets, egress) {
     if (oom.kind === 'out_of_memory') return failed('health', oom.fixBy, [{ name: service, healthy: false, logTail: tail }], oom.hint)
     return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + reusedVolumesNote(volumes))
   }
+
+  // A labelled seed that signs accounts up through the app runs once the app answers: wait for it to exit.
+  const seeds = await awaitLabelledOneShots(ctx, () => serviceStates(lab), labelled, deadline)
+  if (seeds.kind === 'failed')
+    return failed('start', 'compose_file', [{ name: seeds.service, healthy: false, logTail: await logTail(seeds.service) }], seeds.hint)
 
   if (emulate.probes.length > 0) {
     stage('checking that Emulate refuses bogus credentials')

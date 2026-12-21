@@ -112,7 +112,7 @@ export function cmdPersonaList(ctx, flags, positionals) {
       if (!personas.length) {
         return emit('ok', `Project ${project.projectId} has no test accounts yet. Add one with kovo persona add.`, data)
       }
-      const thin = coverage.kind === 'thin' ? ` ${coverage.hint}` : ''
+      const thin = coverage.hint ? ` ${coverage.hint}` : ''
       const message = `Project ${project.projectId} has ${personas.length} test account(s): `
         + `${personas.map(describe).join(', ')}. Scan signed in with kovo scan --persona <handle>.${thin}`
       return emit('ok', message, data)
@@ -199,7 +199,8 @@ function checkAddFlags(flags) {
     const loginUrl = flags['login-url']
     if (loginUrl !== undefined && !(URL.canParse(loginUrl) && ['http:', 'https:'].includes(new URL(loginUrl).protocol))) {
       throw usage(`--login-url must be the sign-in page's absolute URL (got "${loginUrl}"). Pass it only when the sign-in `
-        + 'page is not at the app root, for example --login-url http://web:3000/account/login.', example)
+        + 'page is not at the app root: the lab origin (data.origin of kovo lab boot --json) plus its path, for example '
+        + '--login-url <origin>/account/login.', example)
     }
     if (flags.adapter !== undefined && !LOGIN_ADAPTERS.includes(flags.adapter)) {
       throw usage(`--adapter must be ${LOGIN_ADAPTERS.join(' or ')}.`, example)
@@ -215,6 +216,21 @@ function checkAddFlags(flags) {
     throw usage('--header-name is required with --kind header, and only applies to it.', example)
   }
   return flags.kind
+}
+
+/**
+ * Kovo signs in only on the persona's origins (the server's credential-target allowlist), so a `--login-url` on any
+ * other origin is refused here instead of at `persona test`, naming the origin to use.
+ * @param {string | undefined} loginUrl checked by {@link checkAddFlags} @param {string[]} origins the persona's origins
+ */
+function checkLoginUrlOrigin(loginUrl, origins) {
+  if (loginUrl === undefined) return
+  const url = new URL(loginUrl)
+  if (origins.includes(url.origin)) return
+  const expected = origins.join(' or ')
+  const fixed = `--login-url ${origins[0]}${url.pathname}${url.search}`
+  throw usage(`--login-url ${loginUrl} is not on this persona's origin (${expected}), so Kovo would never sign in there. `
+    + `Use the lab origin from data.origin of kovo lab boot --json: ${fixed}`, `kovo persona add … ${fixed}`)
 }
 
 /** A Playwright `storageState.json` export, sent as-is; its contents never reach an error message. */
@@ -260,6 +276,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
       ? [...new Set(flags.origin.map(o => normalizeOrigin(o)))]
       : (detail?.assets ?? []).filter(a => !a?.thirdParty && typeof a?.origin === 'string').map(a => a.origin)
     if (!origins.length) throw usage(`Project ${project.projectId} has no origins yet: pass --origin <url>.`, 'kovo persona add --help')
+    checkLoginUrlOrigin(flags['login-url'], origins)
     const base = {
       requestId: randomUUID(), projectId: project.projectId, handle: flags.handle, roleLabel: flags.role ?? flags.handle,
       tenantRef: flags.tenant ?? null, privilege: flags.privilege ?? null, originAllowlist: origins, canaryMarkers: [],
@@ -340,6 +357,29 @@ function signInNextStep(outcome) {
 }
 
 /**
+ * The remediation for a failed sign-in, matching {@link signInNextStep}: only a refusal of the credentials
+ * (`rejected`) removes the persona to add it again; every other outcome fixes the cause, then tests again.
+ * @param {string} outcome @param {PersonaView} persona @param {string} projectId
+ */
+function signInRemediation(outcome, persona, projectId) {
+  const project = `--project ${projectId}`
+  const again = `kovo persona test ${persona.handle} ${project}`
+  switch (outcome) {
+    case 'rejected':
+      return [{ text: 'Remove the persona, then add it again with the right secret',
+        command: `kovo persona remove ${persona.handle} ${project}` }]
+    case 'expired':
+      return [{ text: `Test again against a page only signed-in users can open: ${again} --verify-path /<path>; if the `
+        + 'sign-in page is not the app root, remove the persona and add it again with --login-url <data.origin>/<path>',
+      command: null }]
+    case 'blocked':
+      return [{ text: 'Resolve the block on the account, then test again', command: again }]
+    default:
+      return [{ text: 'Fix what Kovo observed, then test again', command: again }]
+  }
+}
+
+/**
  * `kovo persona test <handle|id> [--origin <url>] [--verify-path <path>]`: sign in as the persona on the server and
  * report the server's verdict (`ok` signed in; `inconclusive` looked like anonymous; anything else failed).
  */
@@ -355,9 +395,6 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     const conn = connect(ctx, flags)
     const persona = await findPersona(ctx, conn, project, ref)
     const again = `kovo persona test ${persona.handle} --project ${project.projectId}`
-    const readd = [
-      { text: 'Remove the persona, then add it again', command: `kovo persona remove ${persona.handle} --project ${project.projectId}` },
-    ]
     let result
     try {
       result = await rpcCall(ctx, conn, 'testPersonaAuthAction', {
@@ -369,7 +406,8 @@ export function cmdPersonaTest(ctx, flags, positionals) {
       if (!(error instanceof RpcServerError)) throw error
       const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, hint: error.message }
       const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed')}`
-      return emit('error', message, { projectId: project.projectId, persona, check }, readd)
+      const data = { projectId: project.projectId, persona, check }
+      return emit('error', message, data, signInRemediation('failed', persona, project.projectId))
     }
     const check = {
       outcome: String(result?.outcome ?? 'failed'), origin: result?.origin ?? null, path: result?.path ?? null,
@@ -399,6 +437,6 @@ export function cmdPersonaTest(ctx, flags, positionals) {
     const observed = check.hint ? ` Kovo observed: ${check.hint}.`.replace(/\.\.$/, '.') : ''
     const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed} `
       + signInNextStep(check.outcome)
-    return emit('error', message, data, readd)
+    return emit('error', message, data, signInRemediation(check.outcome, persona, project.projectId))
   })
 }

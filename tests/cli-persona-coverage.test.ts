@@ -22,15 +22,14 @@ const persona = (handle: string, tenantRef: string | null, privilege: string | n
   authKind: 'login',
   adapter: 'browser_session',
   originAllowlist: ['http://web:3000'],
+  accountKey: `account-${handle}`,
 })
+const NONE = { duplicates: [], unconfirmed: [] }
 
 test('an app without roles is covered by two accounts in different tenants', () => {
   assert.deepEqual(
     personaCoverage([persona('alice', 'org-a', null), persona('bob', 'org-b', null)]),
-    {
-      kind: 'covered',
-      pairs: ['cross_tenant'],
-    },
+    { kind: 'covered', pairs: ['cross_tenant'], notApplicable: [], accounts: NONE, hint: '' },
   )
 })
 
@@ -40,7 +39,13 @@ test('an app with roles is covered by an admin and a member in tenant A and a me
     persona('alice', 'org-a', 'member'),
     persona('bob', 'org-b', 'member'),
   ]
-  assert.deepEqual(personaCoverage(set), { kind: 'covered', pairs: ['cross_tenant', 'privilege'] })
+  assert.deepEqual(personaCoverage(set), {
+    kind: 'covered',
+    pairs: ['cross_tenant', 'privilege'],
+    notApplicable: [],
+    accounts: NONE,
+    hint: '',
+  })
 })
 
 test('roles split across tenants without a same-tenant pair is thin on privilege', () => {
@@ -54,15 +59,18 @@ test('roles split across tenants without a same-tenant pair is thin on privilege
   assert.match(coverage.hint, /different --privilege in the same --tenant/)
 })
 
-test('two accounts in one tenant with different roles is thin on cross-tenant', () => {
+test('two accounts in one tenant with different roles cover privilege; cross-tenant is not applicable', () => {
   const coverage = personaCoverage([
-    persona('ada', 'org-a', 'admin'),
-    persona('alice', 'org-a', 'member'),
+    persona('ada', 'app', 'admin'),
+    persona('alice', 'app', 'member'),
   ])
-  assert.equal(coverage.kind, 'thin')
+  assert.equal(coverage.kind, 'covered')
   assert.deepEqual(coverage.pairs, ['privilege'])
-  assert.deepEqual(coverage.missing, ['cross_tenant'])
-  assert.match(coverage.hint, /another tenant/)
+  assert.deepEqual(coverage.notApplicable, ['cross_tenant'])
+  assert.match(
+    coverage.hint,
+    /^Cross-tenant access is not applicable: every account is in one tenant/,
+  )
 })
 
 test('a single persona is thin and points at a second account in another tenant', () => {
@@ -90,10 +98,7 @@ test('personas without a tenant join no pair and an empty set is thin', () => {
 test('an unset privilege is unknown, not a second role', () => {
   assert.deepEqual(
     personaCoverage([persona('alice', 'org-a', 'member'), persona('bob', 'org-b', null)]),
-    {
-      kind: 'covered',
-      pairs: ['cross_tenant'],
-    },
+    { kind: 'covered', pairs: ['cross_tenant'], notApplicable: [], accounts: NONE, hint: '' },
   )
 })
 
@@ -103,7 +108,8 @@ test('the scan plan reports the coverage of the personas it signs in as, and a t
   }
   const both = planScanPersonas({ projectId: 'p', detail, refs: ['alice', 'bob'], tier: undefined })
   assert.equal(both.kind, 'planned')
-  assert.deepEqual(both.summary.coverage, { kind: 'covered', pairs: ['cross_tenant'] })
+  assert.equal(both.summary.coverage.kind, 'covered')
+  assert.deepEqual(both.summary.coverage.pairs, ['cross_tenant'])
   const one = planScanPersonas({ projectId: 'p', detail, refs: ['alice'], tier: undefined })
   assert.equal(one.kind, 'planned')
   assert.deepEqual(one.approvedIds, ['id-alice'])

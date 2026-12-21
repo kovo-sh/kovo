@@ -134,6 +134,19 @@ export async function testPersonaAuth(
             authHint: scrub(err.message),
           }
         }
+        // The sign-in adapter's own structural refusal of the credentials (the form stayed on sign-in, no session was
+        // minted, or the login API answered 401/403) is a typed `rejected` verdict, not an untyped sign-in failure.
+        if (err instanceof PersonaAuthError && err.code === 'INVALID_CREDENTIALS') {
+          return {
+            ok: false,
+            outcome: 'rejected',
+            origin,
+            path: initialPath,
+            status: 0,
+            durationMs: 0,
+            authHint: scrub(err.message),
+          }
+        }
         // Liveness refusals keep their typed code/verdict and carry an actionable, secret-free message.
         throw personaSignInFailureError(err, scrub)
       }

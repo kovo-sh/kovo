@@ -205,6 +205,7 @@ test('only services waited on to complete are one-shots, and any other stopped s
         ['web', 'running', null],
       ]),
       oneShots,
+      new Set(),
     ),
     { kind: 'seeded', waitFor: ['web'] },
   )
@@ -239,5 +240,112 @@ test('only services waited on to complete are one-shots, and any other stopped s
     ],
     ['only seeds exist', [['seed', 'exited', 0]]],
   ])
-    assert.deepEqual(oneshot.oneShotOutcome(states(rows), oneShots), { kind: 'failed' }, why)
+    assert.deepEqual(
+      oneshot.oneShotOutcome(states(rows), oneShots, new Set()),
+      { kind: 'failed' },
+      why,
+    )
+})
+
+/**
+ * A seed that signs accounts up through the running app: nobody waits on it, it waits for the app, and the lab file
+ * marks it with the `sh.kovo.one-shot` label. `seedRows` is what `compose ps` reports for it on each call (the last
+ * entry repeats); `upFails` makes the first `compose up --wait` fail on its exit, as Compose does.
+ */
+function labelledSeedEngine(f, { seedRows, upFails }) {
+  const { seed, web } = f.model.services
+  f.model.services.seed = {
+    ...seed,
+    labels: { [oneshot.ONE_SHOT_LABEL]: 'true' },
+    depends_on: { web: { condition: 'service_healthy', required: true } },
+  }
+  f.model.services.web = {
+    ...web,
+    depends_on: { db: { condition: 'service_healthy', required: true } },
+  }
+  const base = seedEngine(f, 0)
+  let ps = 0
+  const compose = base.engine.compose
+  base.engine.compose = async args => {
+    let rest = args.slice(args.lastIndexOf('-f') + 2)
+    while (rest[0] === '--env-file') rest = rest.slice(2)
+    if (rest[0] === 'up') {
+      base.ups.push(rest)
+      return upFails && base.ups.length === 1
+        ? { code: 1, stdout: '', stderr: 'container app-a-seed-1 exited (0)\n' }
+        : ok()
+    }
+    if (rest[0] === 'ps') {
+      const [state, exitCode] = seedRows[Math.min(ps++, seedRows.length - 1)]
+      return ok(
+        [row('db', 'running', 0, 'healthy'), row('seed', state, exitCode), row('web', 'running')]
+          .map(r => JSON.stringify(r))
+          .join('\n'),
+      )
+    }
+    return compose(args)
+  }
+  return { ...base, psCalls: () => ps }
+}
+
+test('a labelled seed nobody waits on that exits 0 during the wait is done, never restarted', async t => {
+  const f = fixture(t)
+  const { engine, ups } = labelledSeedEngine(f, { seedRows: [['exited', 0]], upFails: true })
+  const result = await boot(f, engine)
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+  assert.equal(ups.length, 2)
+  assert.deepEqual(
+    ups[1].slice(ups[1].indexOf('--no-deps') + 1),
+    ['db', 'web'],
+    'the seed is never started again',
+  )
+  assert.deepEqual(
+    result.services.find(s => s.name === 'seed'),
+    { name: 'seed', healthy: true },
+  )
+})
+
+test('a labelled seed still running once the app answers is waited for until it exits 0', async t => {
+  const f = fixture(t)
+  const rows = [
+    ['running', null],
+    ['running', null],
+    ['running', null],
+    ['exited', 0],
+  ]
+  const { engine, ups, psCalls } = labelledSeedEngine(f, { seedRows: rows, upFails: false })
+  const result = await boot(f, engine)
+  assert.equal(result.kind, 'ready', JSON.stringify(result))
+  assert.equal(ups.length, 1)
+  assert.ok(
+    psCalls() > rows.length,
+    'the boot polled the seed until it exited, then read the final states',
+  )
+  assert.deepEqual(
+    result.services.find(s => s.name === 'seed'),
+    { name: 'seed', healthy: true },
+  )
+})
+
+test('a labelled seed that exits non-zero after the app answers fails the boot with its log tail', async t => {
+  const f = fixture(t)
+  const { engine } = labelledSeedEngine(f, {
+    seedRows: [
+      ['running', null],
+      ['exited', 3],
+    ],
+    upFails: false,
+  })
+  const result = await boot(f, engine)
+  assert.equal(result.kind, 'failed', JSON.stringify(result))
+  assert.equal(result.stage, 'start')
+  assert.equal(result.fixBy, 'compose_file')
+  assert.match(result.hint, /^seed exited \(3\)/)
+  assert.deepEqual(
+    result.services.map(s => s.name),
+    ['seed'],
+  )
+  assert.ok(
+    result.services[0].logTail.some(line => line.includes('relation "users" does not exist')),
+  )
 })

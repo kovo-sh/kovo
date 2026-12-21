@@ -34,7 +34,7 @@ export interface DiscoveredGithubRepo {
 }
 
 export const LOGIN_URL_PLACEHOLDERS: Record<PersonaLoginAdapter, string> = {
-  browser_session: 'Optional — defaults to <origin>/login',
+  browser_session: 'Optional — defaults to the app root (<origin>/)',
   json: 'https://app.example.com/api/auth/sign-in/email',
   imported: 'Not used — the imported cookie/token is sent as-is',
 }

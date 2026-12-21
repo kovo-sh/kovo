@@ -500,7 +500,7 @@ test('browser_session login fails closed when the login page renders no credenti
     roleLabel: 'No Inputs',
     originAllowlist: [targetOrigin],
     authKind: 'login',
-    // No loginUrl: the universal browser login defaults to <targetOrigin>/login.
+    // No loginUrl: the universal browser login opens the app root (<targetOrigin>/), never a guessed sign-in path.
     loginConfig: { adapter: 'browser_session', email: 'none@northstar.example' },
     secret: 'NoInputsPassword!1',
     canaryMarkers: [],
@@ -540,7 +540,7 @@ test('browser_session login fails closed when the login page renders no credenti
       err.code === 'AUTH_FAILED' &&
       /Could not locate an email\/username or password input/.test(err.message),
   )
-  assert.deepEqual(visited, [`${targetOrigin}/login`])
+  assert.deepEqual(visited, [`${targetOrigin}/`])
   assert.deepEqual(clicked, [])
   assert.equal(readdirSync(join(dir, 'credentials')).filter(f => f.endsWith('.session')).length, 0)
 })

@@ -292,6 +292,11 @@ services:
 as a one-shot: exiting 0 means done. A seed that exits non-zero fails the boot, and its log tail is in
 `data.services`. Make the seed safe to run again (it runs on every boot), or let it skip data that already exists.
 
+A seed that signs accounts up through the running app has no service waiting on it: make it wait for the app
+(`depends_on: { web: { condition: service_healthy } }`, or retry until the app answers) and mark it with the label
+`sh.kovo.one-shot: 'true'` (`labels: { sh.kovo.one-shot: 'true' }`). `kovo lab boot` then waits for it to exit once
+the app answers: exiting 0 means done, and any other exit fails the boot with its log tail in `data.services`.
+
 ### The lab lives in the repo
 
 Write the whole lab setup into `<repo>/.kovo/`, so the user or a teammate can boot the same lab again from a fresh
@@ -681,7 +686,12 @@ kovo persona list --json
 
 `data.personas` lists the accounts the project already has. `data.coverage` says whether they cover the pairs
 above: `covered`, or `thin` with `data.coverage.missing` (`cross_tenant`, `privilege`) and a one-line
-`data.coverage.hint`. A thin set never blocks a scan: add the missing account if you can, else tell the user in one
+`data.coverage.hint`. Two accounts with different roles in one tenant are `covered` with
+`data.coverage.notApplicable: ["cross_tenant"]`: right for an app with roles but no tenants; an app with tenants still
+needs a member in another tenant. Each account must be a different user: two handles that sign in with the same
+email are listed in `data.coverage.accounts.duplicates` and count once. Kovo cannot tell cookie, token or
+`--storage-state` accounts apart, so it lists them in `data.coverage.accounts.unconfirmed`: make sure each one is a
+different user. A thin set never blocks a scan: add the missing account if you can, else tell the user in one
 sentence what the scan cannot check. Add each missing account. A real secret (password, cookie, token) is never an
 argument, and never ask for it in chat:
 
@@ -689,7 +699,10 @@ argument, and never ask for it in chat:
   alice@example.com --json`
 - Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
   `--kind header --header-name X-Api-Key` instead of `--kind login --email …`
-- Sign-in page not at the app root: pass its absolute URL, e.g. `--login-url http://web:3000/account/login`.
+- Sign-in page: Kovo opens the app root (`data.origin`) to sign in. When the sign-in page is anywhere else, pass
+  its absolute URL on the lab origin: `data.origin` from `kovo lab boot --json` plus the page's path, e.g.
+  `--login-url "<data.origin>/account/login"`. A URL on any other origin (such as the compose service name
+  `http://web:3000`) is refused.
 - Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
   `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
 
@@ -711,8 +724,12 @@ kovo persona test alice --json
   Do not remove the account. Plain `http://` sign-in only works on a local-lab project at a lab address (the lab
   service name such as `http://app:3000`, `localhost`, or a private IP). Anywhere else, the app needs `https://`.
   `message` says which rule refused it.
-- `error` with any other outcome: the sign-in failed. Read `message`. Only when it shows the app refused the
-  account (wrong or expired secret), run `kovo persona remove <handle> --json` and add the account again.
+- `error` with `data.check.outcome` `rejected`: the app refused the account (wrong or expired secret, or a challenge
+  such as a CAPTCHA blocked the form). Fix the account in the seed if needed, then run `kovo persona remove <handle>
+  --json` and add it again.
+- `error` with any other outcome: the sign-in failed for another reason. Read `message` and follow
+  `remediation`: for `expired`, check the sign-in page (`--login-url`) and retry with `--verify-path /<path>`; the
+  secret is not the first suspect.
 
 Scan signed in by passing every account:
 
