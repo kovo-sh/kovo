@@ -485,7 +485,9 @@ const DB_ROWS = {
   aliceContainer: uuidOf(hex()),
   carolContainer: uuidOf(hex()),
 } as const
-const DB_MARKERS = new Map([DB_ROWS.victim, DB_ROWS.alice, DB_ROWS.carol].map(pk => [pk, `kovo_tc_${hex()}`]))
+const DB_MARKERS = new Map(
+  [DB_ROWS.victim, DB_ROWS.alice, DB_ROWS.carol].map(pk => [pk, `kovo_tc_${hex()}`]),
+)
 const dbMarker = (pk: string): string => DB_MARKERS.get(pk)!
 
 const dbDir = mkdtempSync(join(tmpdir(), 'dj-bhw-f2-'))
@@ -551,16 +553,24 @@ async function startRecordsApp(t: Pick<TestContext, 'after'>, file: string, vari
       try {
         const group = DB_PERSONAS[who].group
         const ownerOf = (table: string, pk: string) =>
-          (db.prepare(`SELECT owner_group_id AS g FROM ${table} WHERE id = ?`).get(pk) as { g: number } | undefined)
-            ?.g
+          (
+            db.prepare(`SELECT owner_group_id AS g FROM ${table} WHERE id = ?`).get(pk) as
+              | { g: number }
+              | undefined
+          )?.g
         if (req.method === 'GET' && kind === 'records') {
           const row = db.prepare('SELECT * FROM records WHERE id = ?').get(id)
           if (row === undefined) return reply(404, { error: 'not_found' })
-          return ownerOf('records', id) === group ? reply(200, row) : reply(403, { error: 'forbidden' })
+          return ownerOf('records', id) === group
+            ? reply(200, row)
+            : reply(403, { error: 'forbidden' })
         }
-        if (req.method !== 'PATCH' || kind !== 'containers') return reply(404, { error: 'not_found' })
+        if (req.method !== 'PATCH' || kind !== 'containers')
+          return reply(404, { error: 'not_found' })
         if (ownerOf('containers', id) === undefined) return reply(404, { error: 'not_found' })
-        const keyed = Object.entries((JSON.parse(raw) as { records: Record<string, { state: string }> }).records)
+        const keyed = Object.entries(
+          (JSON.parse(raw) as { records: Record<string, { state: string }> }).records,
+        )
         for (const [pk] of keyed) {
           const owner = ownerOf('records', pk)
           if (owner === undefined) return reply(404, { error: 'not_found' })
@@ -647,7 +657,8 @@ async function proveRecords(t: Pick<TestContext, 'after'>, variant: Variant, scr
     dbSnapshots: lab,
     runId: 'run-dj-bhw-f2',
     targetOrigin: origin,
-    onCounter: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
@@ -662,7 +673,12 @@ async function proveRecords(t: Pick<TestContext, 'after'>, variant: Variant, scr
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `dj-bhw-f2:x${++seq}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
@@ -687,9 +703,11 @@ async function proveRecords(t: Pick<TestContext, 'after'>, variant: Variant, scr
   })
   const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
   const state = new DatabaseSync(file, { readOnly: true })
-  const victimState = (state.prepare('SELECT state FROM records WHERE id = ?').get(DB_ROWS.victim) as {
-    state: string
-  }).state
+  const victimState = (
+    state.prepare('SELECT state FROM records WHERE id = ?').get(DB_ROWS.victim) as {
+      state: string
+    }
+  ).state
   state.close()
   return { out, counters, victimState }
 }
@@ -715,9 +733,15 @@ describe('DJ-BHW F2 P0-2: a causal producer miss falls through to the DB row-dif
     const dump = JSON.stringify([r.out, ...r.counters])
     assert.equal(r.victimState, 'archived', 'the vulnerable route archived principal_b record')
     assert.equal(r.counters.get('coding_prove.causal_write.planted_row_anchor'), 1, dump)
-    const unarmed = [...r.counters.keys()].filter(k => k.startsWith('coding_prove.causal_write.unarmed.'))
+    const unarmed = [...r.counters.keys()].filter(k =>
+      k.startsWith('coding_prove.causal_write.unarmed.'),
+    )
     assert.deepEqual(unarmed, [], dump)
-    assert.equal(r.counters.get('coding_prove.causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'), 1, dump)
+    assert.equal(
+      r.counters.get('coding_prove.causal_write.db_row_diff.vetoed.causal_boundary_uncontrolled'),
+      1,
+      dump,
+    )
     assert.equal(r.out.reasonCode, 'causal_boundary_uncontrolled', dump)
     assert.match(r.out.hint ?? '', /primitive:db_row_diff_victim_wire_write\b/, dump)
   })
