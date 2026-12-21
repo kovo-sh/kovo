@@ -241,6 +241,7 @@ function stallEntry(ticket: object): StallEntry {
     updatedAt: text(row.updatedAt),
     claimedBy: typeof claimedBy === 'number' ? claimedBy : null,
     claimedAt: text(row.claimedAt) ?? null,
+    claimOwner: row.claimOwner,
   }
 }
 
