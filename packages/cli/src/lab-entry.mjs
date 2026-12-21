@@ -35,7 +35,8 @@ export function entryNetwork(model, service) {
 }
 
 /**
- * The reachable candidates as probe targets; candidates on no lab network are dropped (Kovo cannot reach them).
+ * Every candidate as a probe target. A candidate on no lab network fails closed as unreachable instead of being dropped:
+ * Kovo cannot probe it, so dropping it would let the remaining candidate(s) become the entry by elimination, a guess.
  * @param {any} model @param {LabEntryCandidate[]} candidates @param {(service: string) => string} aliasOf
  * @returns {{ kind: 'targets', targets: EntryTarget[] } | { kind: 'unreachable', service: string }}
  */
@@ -43,11 +44,11 @@ export function entryTargets(model, candidates, aliasOf) {
   const targets = []
   for (const { service, port } of candidates) {
     const network = entryNetwork(model, service)
-    if (network === null) continue
+    if (network === null) return { kind: 'unreachable', service }
     const alias = aliasOf(service)
     targets.push({ service, port, network, alias, origin: `http://${alias}:${port}` })
   }
-  return targets.length ? { kind: 'targets', targets } : { kind: 'unreachable', service: candidates[0].service }
+  return { kind: 'targets', targets }
 }
 
 /**
