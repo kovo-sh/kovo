@@ -26,7 +26,6 @@ import {
 } from '../../protocol/slot-codec.ts'
 import {
   classifyTargetLoadStatus,
-  PROBE_INDUCED_EXEMPT_HTTP_STATUSES,
   resolveBrokerPerOriginRpsCap,
   resolveThrottleCooldownMs,
   stepThrottlePacing,
@@ -34,6 +33,7 @@ import {
   TARGET_LOAD_POLICY_DEFAULTS,
 } from '../../target-load-policy.ts'
 import { parseRateLimitHeaders } from '../../boundary/transport/rate-limit-headers.ts'
+import { isApplicationErrorStatus } from '../../boundary/transport/breaker-status-exemptions.ts'
 import { ddmin, type DdminTestOutcome } from './ddmin-compactor.ts'
 
 // ── Grammar ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -345,6 +345,12 @@ export type ExploreHaltReason =
       readonly lastStatus: number
     }
   | { readonly kind: 'transport_error'; readonly message: string }
+  /** A non-idempotent request reached the target but answered 429/5xx: replaying it could duplicate a write. */
+  | {
+      readonly kind: 'non_idempotent_unreplayable'
+      readonly method: string
+      readonly status: number
+    }
 
 export type ExploreRejection =
   | { readonly kind: 'grammar'; readonly reason: GrammarRejection }
@@ -411,31 +417,38 @@ function coerceToSlotType(original: SlotValue | undefined, text: string): SlotVa
 
 /**
  * Sequential, load-policy-respecting sender. 429 answers pace the origin (AIMD halving via `stepThrottlePacing`,
- * cooldown via `resolveThrottleCooldownMs` / declared reset) and are retried; origin-down and non-exempt 5xx answers
- * back off with the doubling circuit backoff and are retried until `circuit5xxThreshold` consecutive failures open the
- * circuit; plain 500/501 are probe-induced evidence (observed) until their own multiplied threshold. Healthy answers
- * reset the backoff and step AIMD recovery. Every send — retries included — spends one unit of the active budget.
+ * cooldown via `resolveThrottleCooldownMs` / declared reset); origin-down and non-exempt 5xx answers back off with the
+ * doubling circuit backoff until `circuit5xxThreshold` consecutive failures open the circuit. Only idempotent methods
+ * (GET/HEAD/OPTIONS, the transport's own replay rule) are retried: a non-idempotent request that reached the target
+ * halts with `non_idempotent_unreplayable` instead of replaying a possible write. Plain 500/501 are application
+ * evidence (`isApplicationErrorStatus`, the broker's single exemption owner): always observed, never a breaker trip.
+ * Healthy answers reset the backoff and step AIMD recovery. Every send — retries included — spends one unit of the
+ * active budget. Any halt (open circuit, transport failure, unreplayable answer) latches: every later send — ddmin
+ * compaction included — returns the same halt without touching the origin.
  */
 function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: AbortSignal) {
   const d = TARGET_LOAD_POLICY_DEFAULTS
-  const probeInducedThreshold = Math.max(
-    d.minProbeInduced5xxThreshold,
-    d.circuit5xxThreshold * d.probeInduced5xxThresholdMultiplier,
-  )
   let adaptiveRps = configuredRps
   let lastStepAt = ports.now()
   let nextSendAt = ports.now()
   let echoCredit = 0
   let backoffMs: number = d.circuitBackoffBaseMs
   let consecutiveServerFailures = 0
-  let consecutiveProbeInduced = 0
+  let latched: ExploreHaltReason | null = null
+  const halt = (reason: ExploreHaltReason): SendResult => {
+    latched = reason
+    return { kind: 'halted', reason }
+  }
   const telemetry = { sends: 0, throttled: 0, retriedServerErrors: 0 }
 
   const send = async (
     request: WireEnvelopeOutput,
     budget: { remaining: number },
   ): Promise<SendResult> => {
+    const method = request.method.toUpperCase()
+    const idempotent = method === 'GET' || method === 'HEAD' || method === 'OPTIONS'
     for (;;) {
+      if (latched !== null) return { kind: 'halted', reason: latched }
       if (signal.aborted) return { kind: 'halted', reason: { kind: 'aborted' } }
       if (budget.remaining <= 0) return { kind: 'budget_exhausted' }
       const wait = nextSendAt - ports.now()
@@ -448,13 +461,10 @@ function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: Abor
         observation = await ports.send(request, signal)
       } catch (err) {
         if (signal.aborted) return { kind: 'halted', reason: { kind: 'aborted' } }
-        return {
-          kind: 'halted',
-          reason: {
-            kind: 'transport_error',
-            message: err instanceof Error ? err.message : String(err),
-          },
-        }
+        return halt({
+          kind: 'transport_error',
+          message: err instanceof Error ? err.message : String(err),
+        })
       }
       const now = ports.now()
       nextSendAt = now + 1000 / adaptiveRps
@@ -479,38 +489,24 @@ function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: Abor
               resolveThrottleCooldownMs({ backoffMs, declaredResetSec: declared.resetSec }),
             )
           backoffMs = Math.min(d.circuitBackoffMaxMs, backoffMs * 2)
+          if (!idempotent)
+            return halt({ kind: 'non_idempotent_unreplayable', method, status: observation.status })
           continue
         }
         case 'origin_down':
         case 'transient': {
-          if (
-            statusClass === 'transient' &&
-            PROBE_INDUCED_EXEMPT_HTTP_STATUSES.has(observation.status)
-          ) {
-            consecutiveProbeInduced += 1
-            if (consecutiveProbeInduced >= probeInducedThreshold) {
-              return {
-                kind: 'halted',
-                reason: {
-                  kind: 'origin_circuit_open',
-                  consecutiveFailures: consecutiveProbeInduced,
-                  lastStatus: observation.status,
-                },
-              }
-            }
+          if (statusClass === 'transient' && isApplicationErrorStatus(observation.status))
             return { kind: 'observed', observation }
-          }
           consecutiveServerFailures += 1
           if (consecutiveServerFailures >= d.circuit5xxThreshold) {
-            return {
-              kind: 'halted',
-              reason: {
-                kind: 'origin_circuit_open',
-                consecutiveFailures: consecutiveServerFailures,
-                lastStatus: observation.status,
-              },
-            }
+            return halt({
+              kind: 'origin_circuit_open',
+              consecutiveFailures: consecutiveServerFailures,
+              lastStatus: observation.status,
+            })
           }
+          if (!idempotent)
+            return halt({ kind: 'non_idempotent_unreplayable', method, status: observation.status })
           telemetry.retriedServerErrors += 1
           nextSendAt =
             now + resolveThrottleCooldownMs({ backoffMs, declaredResetSec: declared.resetSec })
@@ -520,7 +516,6 @@ function createPacedSender(ports: FuzzPorts, configuredRps: number, signal: Abor
         case 'client_error':
         case 'healthy': {
           consecutiveServerFailures = 0
-          consecutiveProbeInduced = 0
           backoffMs = d.circuitBackoffBaseMs
           const recovered = stepThrottleRecovery({
             adaptiveRps,
