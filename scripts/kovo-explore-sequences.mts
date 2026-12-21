@@ -61,7 +61,11 @@ function parseBindings(raw: unknown, id: string): StepBinding[] | string {
   if (raw === undefined) return []
   if (!Array.isArray(raw)) return `step "${id}": bind must be an array`
   for (const b of raw as Partial<StepBinding>[]) {
-    if (typeof b?.slot !== 'string' || typeof b.from?.step !== 'string' || typeof b.from.pointer !== 'string')
+    if (
+      typeof b?.slot !== 'string' ||
+      typeof b.from?.step !== 'string' ||
+      typeof b.from.pointer !== 'string'
+    )
       return `step "${id}": every binding must be { slot, from: { step, pointer } }`
   }
   return raw as StepBinding[]
@@ -76,12 +80,21 @@ function parseRequest(raw: unknown, id: string): RawRequest | string {
 
 function parseStep(raw: unknown): SequenceStep | string {
   if (typeof raw !== 'object' || raw === null) return 'every step must be an object'
-  const s = raw as { id?: unknown; role?: unknown; request?: unknown; bind?: unknown; affects?: unknown; of?: unknown }
+  const s = raw as {
+    id?: unknown
+    role?: unknown
+    request?: unknown
+    bind?: unknown
+    affects?: unknown
+    of?: unknown
+  }
   if (typeof s.id !== 'string') return 'every step needs a string id'
   const id = s.id
   switch (s.role) {
     case 'replay':
-      return typeof s.of === 'string' ? { role: 'replay', id, of: s.of } : `step "${id}": replay needs "of"`
+      return typeof s.of === 'string'
+        ? { role: 'replay', id, of: s.of }
+        : `step "${id}": replay needs "of"`
     case 'setup':
     case 'act':
     case 'mutate':
@@ -109,7 +122,12 @@ function parseStep(raw: unknown): SequenceStep | string {
 function parseSpec(text: string): Spec | string {
   const raw: unknown = JSON.parse(text)
   if (typeof raw !== 'object' || raw === null) return 'spec must be a JSON object'
-  const s = raw as { steps?: unknown; seed?: unknown; rps?: unknown; budget?: Partial<Spec['budget']> }
+  const s = raw as {
+    steps?: unknown
+    seed?: unknown
+    rps?: unknown
+    budget?: Partial<Spec['budget']>
+  }
   if (!Array.isArray(s.steps)) return 'spec.steps must be an array'
   const steps: SequenceStep[] = []
   for (const rawStep of s.steps) {
@@ -138,7 +156,9 @@ async function main(argv: readonly string[]): Promise<number> {
       strict: true,
     }).values
   } catch (err) {
-    process.stderr.write(`kovo-explore-sequences: ${err instanceof Error ? err.message : String(err)}\n${USAGE}\n`)
+    process.stderr.write(
+      `kovo-explore-sequences: ${err instanceof Error ? err.message : String(err)}\n${USAGE}\n`,
+    )
     return 2
   }
   if (values.help === true) {
@@ -168,7 +188,12 @@ async function main(argv: readonly string[]): Promise<number> {
         ...(req.body === undefined ? {} : { body: req.body }),
         signal,
       })
-      return { status: res.status, headers: res.headers, body: await res.text(), serverLog: { kind: 'unobserved' } }
+      return {
+        status: res.status,
+        headers: res.headers,
+        body: await res.text(),
+        serverLog: { kind: 'unobserved' },
+      }
     },
     now: () => Date.now(),
     sleep: (ms, signal) =>

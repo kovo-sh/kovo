@@ -162,7 +162,12 @@ function expansionDepth(g: CompiledGrammar, symbols: readonly GrammarSymbol[]): 
 }
 
 /** Uniform expansion choice among the expansions still derivable within the remaining depth. */
-export function derive(g: CompiledGrammar, rule: string, remaining: number, rng: Rng): DerivationNode {
+export function derive(
+  g: CompiledGrammar,
+  rule: string,
+  remaining: number,
+  rng: Rng,
+): DerivationNode {
   const viable = g.rules.get(rule)!.filter(e => expansionDepth(g, e) <= remaining)
   const symbols = pick(rng, viable)
   return {

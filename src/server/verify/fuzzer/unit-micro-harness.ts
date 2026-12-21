@@ -23,9 +23,10 @@
  * Zero built-in input tables: every byte sent comes from the caller grammar. Never throws on target misbehaviour:
  * protocol violations, engine failures and aborts halt cleanly with a typed reason.
  */
-import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createInterface } from 'node:readline'
+import type { TeardownHost } from '../../core/fx/run-scope.ts'
+import { runEngineArgv, spawnEngineArgv } from '../../runtime/lab/container-engine-runner.ts'
 import { assertSandboxRuleArgv } from '../../runtime/lab/sandbox-rule.ts'
 import {
   UNIT_HARNESS_CONTAINER_CPUS,
@@ -71,7 +72,10 @@ export type UnitHarnessArgv =
   | { readonly kind: 'rejected'; readonly message: string }
 
 /** Engine `run` argv for one harness container, admitted by `assertSandboxRuleArgv(argv, 'lab')` or rejected. */
-export function buildUnitHarnessArgv(target: UnitHarnessTarget, containerName: string): UnitHarnessArgv {
+export function buildUnitHarnessArgv(
+  target: UnitHarnessTarget,
+  containerName: string,
+): UnitHarnessArgv {
   const memory = `${UNIT_HARNESS_CONTAINER_MEMORY_BYTES / (1024 * 1024)}m`
   const mount: string[] = []
   switch (target.mount.kind) {
@@ -138,8 +142,8 @@ export interface UnitChannel {
   /** Stdout lines; ends when the process closes stdout. */
   readonly lines: AsyncIterator<string>
   readonly exited: Promise<UnitExit>
-  /** Force-stop the container (idempotent). */
-  readonly kill: () => void
+  /** Force-stop and remove the container; idempotent (every call returns the same settlement). */
+  readonly kill: () => Promise<void>
 }
 
 export interface UnitHarnessPorts {
@@ -152,43 +156,62 @@ export interface UnitHarnessPorts {
 }
 
 /**
- * Production channel over a container-engine binary. `kill` stops the engine client and force-removes the container
- * by name (an attached client cannot forward SIGKILL, so killing the client alone could orphan a hung container).
+ * Production channel through the one admitted engine path (`spawnEngineArgv`, role `lab`: SANDBOX-RULE re-check,
+ * local Docker Unix socket only, process group reaped by `host`). `kill` force-removes the container by name, then
+ * closes our pipe ends and SIGKILLs the engine client's process group (an attached client cannot forward SIGKILL, so
+ * killing the client alone could orphan a hung container).
  */
-export function spawnUnitChannel(engine: string): UnitHarnessPorts['open'] {
+export function engineUnitChannel(host: TeardownHost, env: NodeJS.ProcessEnv): UnitHarnessPorts['open'] {
   return ({ argv, containerName }) => {
-    const child = spawn(engine, [...argv], { stdio: ['pipe', 'pipe', 'inherit'] })
+    const { child, killGroup } = spawnEngineArgv(host, argv, 'lab', env)
+    const { stdin, stdout, stderr } = child
+    if (stdin === null || stdout === null || stderr === null)
+      throw new Error('unit-micro-harness: engine child spawned without piped stdio')
+    // Engine / harness diagnostics stay visible to the operator (draining also keeps a chatty harness from blocking).
+    stderr.on('data', (chunk: Buffer) => process.stderr.write(chunk))
     const exited = new Promise<UnitExit>(resolve => {
       child.once('error', err => resolve({ kind: 'spawn_error', message: err.message }))
       child.once('close', (code, signal) =>
-        resolve(
-          signal !== null ? { kind: 'signal', signal } : { kind: 'code', code: code ?? -1 },
-        ),
+        resolve(signal !== null ? { kind: 'signal', signal } : { kind: 'code', code: code ?? -1 }),
       )
     })
     // A write after the harness died raises EPIPE here; that death is reported through `exited` (crash / halt).
-    child.stdin.on('error', () => undefined)
-    let killed = false
+    stdin.on('error', () => undefined)
+    let killing: Promise<void> | null = null
     return {
       write: chunk => {
-        if (child.stdin.writable) child.stdin.write(chunk)
+        if (stdin.writable) stdin.write(chunk)
       },
-      lines: createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator](),
+      lines: createInterface({ input: stdout, crlfDelay: Infinity })[Symbol.asyncIterator](),
       exited,
-      kill: () => {
-        if (killed) return
-        killed = true
-        child.kill('SIGKILL')
-        // Release our pipe ends too: a grandchild still holding them would otherwise keep this process alive.
-        child.stdin.destroy()
-        child.stdout.destroy()
-        const rmArgv = ['rm', '--force', containerName]
-        assertSandboxRuleArgv(rmArgv, 'lab')
-        spawn(engine, rmArgv, { stdio: 'ignore' }).once('error', err => {
-          process.stderr.write(`unit-micro-harness: ${engine} rm --force ${containerName}: ${err.message}\n`)
-        })
-      },
+      kill: () =>
+        (killing ??= (async () => {
+          // Remove first, while the container still runs: closing stdin first would let the harness exit and
+          // start the daemon's own `--rm` removal, racing ours.
+          await forceRemoveContainer(containerName, env)
+          stdin.destroy()
+          stdout.destroy()
+          await killGroup('SIGKILL')
+        })()),
     }
+  }
+}
+
+/**
+ * `rm --force` by name. A harness exiting on its own at the same instant starts the daemon's `--rm` auto-removal,
+ * which races ours; a failed `rm` therefore only stands when the container still exists outside the daemon's reaping
+ * states `removing` / `dead` (no process left), read back through `ps --format {{.State}}`, never from error text.
+ */
+async function forceRemoveContainer(containerName: string, env: NodeJS.ProcessEnv): Promise<void> {
+  try {
+    await runEngineArgv(['rm', '--force', containerName], undefined, 'lab', env)
+  } catch (rmErr) {
+    const listArgv = ['ps', '--all', '--filter', `name=^/${containerName}$`, '--format', '{{.State}}']
+    const states = (await runEngineArgv(listArgv, undefined, 'lab', env))
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => line !== '')
+    if (states.some(state => state !== 'removing' && state !== 'dead')) throw rmErr
   }
 }
 
@@ -203,6 +226,8 @@ export type UnitInputOutcome =
 export type UnitHaltReason =
   | { readonly kind: 'aborted' }
   | { readonly kind: 'sandbox_rejected'; readonly message: string }
+  /** The engine refused to launch (endpoint / grammar re-check in the production channel). */
+  | { readonly kind: 'engine_unavailable'; readonly message: string }
   /** The container never printed `{"ready":true}` within its wall cap. */
   | { readonly kind: 'harness_unresponsive' }
   | { readonly kind: 'harness_exited_before_ready'; readonly exit: UnitExit }
@@ -225,8 +250,6 @@ type ReadEvent =
 interface LiveContainer {
   readonly channel: UnitChannel
   readonly wallCap: Promise<'wall_cap'>
-  /** Set before the wall-cap kill, so the stdout EOF that kill causes reads as `wall_cap`, never as a crash. */
-  readonly capped: { value: boolean }
   readonly stopWallTimer: AbortController
   pendingLine: Promise<IteratorResult<string>> | null
   nextId: number
@@ -268,18 +291,20 @@ class HarnessSession {
     this.aborted = abortPromise(signal)
   }
 
-  close(): void {
-    if (this.live === null) return
-    this.live.stopWallTimer.abort()
-    this.live.channel.kill()
+  async close(): Promise<void> {
+    const c = this.live
+    if (c === null) return
     this.live = null
+    c.stopWallTimer.abort()
+    await c.channel.kill()
   }
 
   private async read(c: LiveContainer): Promise<ReadEvent> {
     c.pendingLine ??= c.channel.lines.next()
-    const winner = await Promise.race([c.pendingLine, c.wallCap, this.aborted])
+    // The cap and abort come first: once either settles it wins over already-buffered answer lines.
+    const winner = await Promise.race([c.wallCap, this.aborted, c.pendingLine])
     if (winner === 'aborted') return { kind: 'aborted' }
-    if (winner === 'wall_cap' || c.capped.value) return { kind: 'wall_cap' }
+    if (winner === 'wall_cap') return { kind: 'wall_cap' }
     c.pendingLine = null
     return winner.done === true ? { kind: 'eof' } : { kind: 'line', text: winner.value }
   }
@@ -289,46 +314,60 @@ class HarnessSession {
     const built = buildUnitHarnessArgv(this.target, containerName)
     if (built.kind === 'rejected') return { kind: 'sandbox_rejected', message: built.message }
     this.telemetry.spawns += 1
-    const channel = this.ports.open({ argv: built.argv, containerName })
+    let channel: UnitChannel
+    try {
+      channel = this.ports.open({ argv: built.argv, containerName })
+    } catch (err) {
+      return { kind: 'engine_unavailable', message: err instanceof Error ? err.message : String(err) }
+    }
     const stopWallTimer = new AbortController()
     // A stopped timer never settles: the container it guarded is already disposed and no longer read.
     const never = new Promise<'wall_cap'>(() => undefined)
-    const capped = { value: false }
     const wallCap = this.ports.sleep(UNIT_HARNESS_CONTAINER_WALL_MS, stopWallTimer.signal).then(
-      () => {
-        if (stopWallTimer.signal.aborted) return never
-        capped.value = true
-        channel.kill()
-        return 'wall_cap' as const
-      },
+      () => (stopWallTimer.signal.aborted ? never : ('wall_cap' as const)),
       (err: unknown) => {
         if (stopWallTimer.signal.aborted) return never
         throw err
       },
     )
-    const c: LiveContainer = { channel, wallCap, capped, stopWallTimer, pendingLine: null, nextId: 0, answered: 0 }
+    const c: LiveContainer = {
+      channel,
+      wallCap,
+      stopWallTimer,
+      pendingLine: null,
+      nextId: 0,
+      answered: 0,
+    }
     const first = await this.read(c)
-    const dispose = (): void => {
+    const dispose = async (): Promise<void> => {
       stopWallTimer.abort()
-      channel.kill()
+      await channel.kill()
     }
     switch (first.kind) {
       case 'line': {
         const parsed = parseLine(first.text)
-        if (typeof parsed === 'object' && parsed !== null && (parsed as { ready?: unknown }).ready === true)
+        if (
+          typeof parsed === 'object' &&
+          parsed !== null &&
+          (parsed as { ready?: unknown }).ready === true
+        )
           return c
-        dispose()
-        return { kind: 'protocol_error', message: `expected {"ready":true} as the first line, got ${JSON.stringify(first.text)}` }
+        await dispose()
+        return {
+          kind: 'protocol_error',
+          message: `expected {"ready":true} as the first line, got ${JSON.stringify(first.text)}`,
+        }
       }
       case 'eof': {
-        dispose()
-        return { kind: 'harness_exited_before_ready', exit: await channel.exited }
+        const exit = await channel.exited
+        await dispose()
+        return { kind: 'harness_exited_before_ready', exit }
       }
       case 'wall_cap':
-        dispose()
+        await dispose()
         return { kind: 'harness_unresponsive' }
       case 'aborted':
-        dispose()
+        await dispose()
         return { kind: 'aborted' }
       default: {
         const never: never = first
@@ -340,19 +379,19 @@ class HarnessSession {
   /** Evaluate `inputs` in order, pipelined over the live container, respawning on crash / wall cap. */
   async evaluate(inputs: readonly string[]): Promise<EvaluateResult> {
     const outcomes: UnitInputOutcome[] = []
-    const halt = (reason: UnitHaltReason): EvaluateResult => {
-      this.close()
+    const halt = async (reason: UnitHaltReason): Promise<EvaluateResult> => {
       this.latched = reason
+      await this.close()
       return { kind: 'halted', outcomes, reason }
     }
     if (this.latched !== null) return { kind: 'halted', outcomes, reason: this.latched }
     let i = 0
     while (i < inputs.length) {
-      if (this.signal.aborted) return halt({ kind: 'aborted' })
+      if (this.signal.aborted) return await halt({ kind: 'aborted' })
       if (this.live === null) {
         const spawned = await this.spawnReady()
         if ('channel' in spawned) this.live = spawned
-        else return halt(spawned)
+        else return await halt(spawned)
       }
       const c = this.live
       const firstId = c.nextId
@@ -363,7 +402,9 @@ class HarnessSession {
       for (let expected = firstId; expected < c.nextId; expected += 1) {
         const event = await this.read(c)
         if (event.kind === 'line') {
-          const parsed = parseLine(event.text) as { id?: unknown; verdict?: unknown; detail?: unknown } | undefined
+          const parsed = parseLine(event.text) as
+            | { id?: unknown; verdict?: unknown; detail?: unknown }
+            | undefined
           const verdict = parsed?.verdict
           const detail = parsed?.detail ?? ''
           if (
@@ -373,7 +414,7 @@ class HarnessSession {
             (verdict !== 'holds' && verdict !== 'violated') ||
             typeof detail !== 'string'
           ) {
-            return halt({
+            return await halt({
               kind: 'protocol_error',
               message: `expected {"id":${expected},"verdict":"holds"|"violated","detail"?:string}, got ${JSON.stringify(event.text)}`,
             })
@@ -383,14 +424,15 @@ class HarnessSession {
           i += 1
           continue
         }
-        if (event.kind === 'aborted') return halt({ kind: 'aborted' })
-        c.stopWallTimer.abort()
-        c.channel.kill()
+        if (event.kind === 'aborted') return await halt({ kind: 'aborted' })
+        // Read the real exit status before the kill (which would otherwise race it into a SIGKILL).
+        const exit: UnitExit | null = event.kind === 'eof' ? await c.channel.exited : null
         this.live = null
-        if (event.kind === 'eof') {
-          const exit = await c.channel.exited
+        c.stopWallTimer.abort()
+        await c.channel.kill()
+        if (exit !== null) {
           if (exit.kind === 'code' && exit.code === 0) {
-            return halt({
+            return await halt({
               kind: 'protocol_error',
               message: `harness exited 0 with ${c.nextId - expected} unanswered input(s)`,
             })
@@ -443,7 +485,8 @@ export function unitOutcomeKey(outcome: UnitInputOutcome, input: string): string
   }
 }
 
-const isAnomaly = (o: UnitInputOutcome): boolean => !(o.kind === 'answered' && o.verdict === 'holds')
+const isAnomaly = (o: UnitInputOutcome): boolean =>
+  !(o.kind === 'answered' && o.verdict === 'holds')
 
 export interface FuzzUnitRequest {
   readonly target: UnitHarnessTarget
@@ -510,7 +553,10 @@ export type FuzzUnitResult =
     }
 
 /** Run one budgeted, seeded, air-gapped grammar fuzz of a stdio unit harness. */
-export async function fuzzUnit(request: FuzzUnitRequest, ports: UnitHarnessPorts): Promise<FuzzUnitResult> {
+export async function fuzzUnit(
+  request: FuzzUnitRequest,
+  ports: UnitHarnessPorts,
+): Promise<FuzzUnitResult> {
   const compiled = compileGrammar(request.grammar, request.budget.maxDerivationDepth)
   if (compiled.kind === 'rejected')
     return { kind: 'rejected', reason: { kind: 'grammar', reason: compiled.reason } }
@@ -525,7 +571,11 @@ export async function fuzzUnit(request: FuzzUnitRequest, ports: UnitHarnessPorts
     const seen = new Set<string>()
     const tried = new Set<string>()
     const corpus: DerivationNode[] = []
-    const discovered: { readonly key: string; readonly outcome: UnitInputOutcome; readonly derived: string }[] = []
+    const discovered: {
+      readonly key: string
+      readonly outcome: UnitInputOutcome
+      readonly derived: string
+    }[] = []
     let remaining = request.budget.inputs
     let evaluated = 0
     let derivations = 0
@@ -588,11 +638,12 @@ export async function fuzzUnit(request: FuzzUnitRequest, ports: UnitHarnessPorts
         distinctOutcomeKeys: seen.size,
         ...session.telemetry,
         explorationMs,
-        inputsPerSecond: explorationMs > 0 ? Math.round((evaluated * 1000) / explorationMs) : evaluated,
+        inputsPerSecond:
+          explorationMs > 0 ? Math.round((evaluated * 1000) / explorationMs) : evaluated,
       },
     }
   } finally {
-    session.close()
+    await session.close()
   }
 }
 

@@ -28,7 +28,7 @@ export {
 } from './backward-slice.ts'
 export {
   fuzzUnit,
-  spawnUnitChannel,
+  engineUnitChannel,
   type FuzzUnitRequest,
   type FuzzUnitResult,
   type UnitChannel,

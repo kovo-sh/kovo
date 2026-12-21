@@ -57,7 +57,11 @@ class LineQueue implements AsyncIterator<string> {
   }
 }
 
-type MockAnswer = { readonly verdict: 'holds' | 'violated'; readonly detail?: string } | 'crash' | 'hang' | 'bad_id'
+type MockAnswer =
+  | { readonly verdict: 'holds' | 'violated'; readonly detail?: string }
+  | 'crash'
+  | 'hang'
+  | 'bad_id'
 
 interface MockHarness {
   readonly ready: 'ready' | 'exit' | 'silent'
@@ -99,13 +103,18 @@ function mockHarnessPorts(harness: MockHarness, wallCapMs: 'never' | number) {
               hung = true
               return
             }
-            lines.push(JSON.stringify({ id: a === 'bad_id' ? id + 7 : id, ...(a === 'bad_id' ? { verdict: 'holds' } : a) }))
+            lines.push(
+              JSON.stringify({
+                id: a === 'bad_id' ? id + 7 : id,
+                ...(a === 'bad_id' ? { verdict: 'holds' } : a),
+              }),
+            )
           }
         },
         lines,
         exited,
-        kill: () => {
-          killed.push(containerName)
+        kill: async () => {
+          if (!killed.includes(containerName)) killed.push(containerName)
           die({ kind: 'signal', signal: 'SIGKILL' })
         },
       }
@@ -173,7 +182,9 @@ describe('fuzzUnit sandbox argv', () => {
       '--pull never',
     ])
       assert.ok(joined.includes(flag), `missing ${flag}`)
-    assert.ok(joined.includes(`type=bind,source=${join(scratch, 'harness')},target=/harness,readonly`))
+    assert.ok(
+      joined.includes(`type=bind,source=${join(scratch, 'harness')},target=/harness,readonly`),
+    )
   })
 
   test('an argv SANDBOX-RULE refuses is a typed rejection and never opens a container', async () => {
@@ -200,7 +211,10 @@ describe('fuzzUnit exploration', () => {
       const { ports, opened } = mockHarnessPorts({ ready: 'ready', answer }, 'never')
       const started = performance.now()
       const result = await fuzzUnit(
-        unitRequest({ grammar, budget: { inputs: 10_000, compactEvaluations: 0, maxDerivationDepth: 2 } }),
+        unitRequest({
+          grammar,
+          budget: { inputs: 10_000, compactEvaluations: 0, maxDerivationDepth: 2 },
+        }),
         ports,
       )
       return { result, ms: performance.now() - started, opened }
@@ -214,7 +228,12 @@ describe('fuzzUnit exploration', () => {
     assert.equal(a.result.telemetry.spawns, 1, 'one persistent container session')
     assert.deepEqual(a.result.counterexamples, [])
     for (const argv of a.opened) assertSandboxRuleArgv(argv, 'lab')
-    checkPerfBudget({ file: import.meta.filename, name: 'fuzzUnit-10k-mock', ms: a.ms, budgetMs: 1_000 })
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'fuzzUnit-10k-mock',
+      ms: a.ms,
+      budgetMs: 1_000,
+    })
     const b = await once()
     assert.ok(b.result.kind === 'fuzzed')
     assert.equal(b.result.telemetry.evaluated, a.result.telemetry.evaluated)
@@ -240,7 +259,9 @@ describe('fuzzUnit exploration', () => {
       'never',
     )
     const result = await fuzzUnit(
-      unitRequest({ grammar: { start: '<s>', rules: { '<s>': ['<c><s>', '<c>'], '<c>': ['a', 'b'] } } }),
+      unitRequest({
+        grammar: { start: '<s>', rules: { '<s>': ['<c><s>', '<c>'], '<c>': ['a', 'b'] } },
+      }),
       ports,
     )
     assert.ok(result.kind === 'fuzzed')
@@ -306,7 +327,10 @@ describe('fuzzUnit exploration', () => {
       },
       'never',
     )
-    const grammar = { start: '<s>', rules: { '<s>': ['<c><c><c><c><c><c>'], '<c>': [...'abcdefghijklmnop'] } }
+    const grammar = {
+      start: '<s>',
+      rules: { '<s>': ['<c><c><c><c><c><c>'], '<c>': [...'abcdefghijklmnop'] },
+    }
     const result = await fuzzUnit(unitRequest({ grammar, signal: controller.signal }), ports)
     assert.ok(result.kind === 'fuzzed')
     assert.deepEqual(result.outcome, { kind: 'halted', reason: { kind: 'aborted' } })
@@ -349,7 +373,9 @@ function syntheticApp(flaws: AppFlaws) {
       }
       case 'GET /notes':
         if (revoked.has(token) && flaws.revokedReadThrows) return json(500, { error: 'internal' })
-        return live.has(token) ? json(200, { notes: [{ title: 'n' }] }) : json(401, { error: 'unauthenticated' })
+        return live.has(token)
+          ? json(200, { notes: [{ title: 'n' }] })
+          : json(401, { error: 'unauthenticated' })
       case 'POST /logout':
         if (!live.has(token)) return json(401, { error: 'unauthenticated' })
         if (!flaws.revokeIsNoop) live.delete(token)
@@ -396,7 +422,12 @@ const STEPS: readonly SequenceStep[] = [
     affects: ['read', 'redeem'],
   },
   { role: 'replay', id: 'again', of: 'read' },
-  { role: 'act', id: 'redeem', request: { method: 'POST', path: '/redeem?token=x' }, bind: tokenBind },
+  {
+    role: 'act',
+    id: 'redeem',
+    request: { method: 'POST', path: '/redeem?token=x' },
+    bind: tokenBind,
+  },
 ]
 
 const seqRequest = (over: Partial<ExploreSequencesRequest> = {}): ExploreSequencesRequest => ({
@@ -426,11 +457,15 @@ describe('exploreSequences', () => {
     const { ports } = virtualPorts(syntheticApp({ ...CLEAN, revokeIsNoop: true }))
     const result = await exploreSequences(seqRequest(), ports)
     assert.ok(result.kind === 'explored')
-    const read = result.anomalies.find(a => a.anomaly.kind === 'revoke_ineffective' && a.anomaly.step === 'read')
+    const read = result.anomalies.find(
+      a => a.anomaly.kind === 'revoke_ineffective' && a.anomaly.step === 'read',
+    )
     assert.ok(read, JSON.stringify(result.anomalies.map(a => a.key)))
     assert.equal(read.compaction.kind, 'minimal')
     assert.deepEqual(read.compaction.witness.steps, ['login', 'logout', 'read'])
-    const replay = result.anomalies.find(a => a.anomaly.kind === 'revoke_ineffective' && a.anomaly.step === 'again')
+    const replay = result.anomalies.find(
+      a => a.anomaly.kind === 'revoke_ineffective' && a.anomaly.step === 'again',
+    )
     assert.ok(replay)
     assert.deepEqual(replay.compaction.witness.steps, ['login', 'read', 'logout', 'again'])
     assert.ok(result.anomalies.every(a => a.anomaly.kind !== 'race_divergence'))
@@ -451,7 +486,10 @@ describe('exploreSequences', () => {
       race!.anomaly.concurrent.map(k => k.split('|')[0]),
       ['200', '200'],
     )
-    assert.deepEqual(race!.compaction.witness, { steps: ['login'], race: { kind: 'race', step: 'redeem', width: 2 } })
+    assert.deepEqual(race!.compaction.witness, {
+      steps: ['login'],
+      race: { kind: 'race', step: 'redeem', width: 2 },
+    })
   })
 
   test('a server error only reachable through an ordering is flagged against the isolated baseline', async () => {
@@ -481,7 +519,10 @@ describe('exploreSequences', () => {
     const { ports, sends } = virtualPorts(syntheticApp(CLEAN))
     const dup = await exploreSequences(seqRequest({ steps: [...STEPS, STEPS[0]!] }), ports)
     assert.deepEqual(dup, { kind: 'rejected', reason: { kind: 'duplicate_step_id', id: 'login' } })
-    const unknown = await exploreSequences(seqRequest({ steps: [{ role: 'replay', id: 'r', of: 'nope' }] }), ports)
+    const unknown = await exploreSequences(
+      seqRequest({ steps: [{ role: 'replay', id: 'r', of: 'nope' }] }),
+      ports,
+    )
     assert.deepEqual(unknown, {
       kind: 'rejected',
       reason: { kind: 'unknown_step_reference', step: 'r', reference: 'nope' },
@@ -490,12 +531,20 @@ describe('exploreSequences', () => {
       seqRequest({
         steps: [
           STEPS[0]!,
-          { ...(STEPS[1] as Extract<SequenceStep, { role: 'act' }>), bind: [{ slot: 'query.token', from: { step: 'login', pointer: 'token' } }] },
+          {
+            role: 'act',
+            id: 'read',
+            request: { method: 'GET', path: '/notes?token=x' },
+            bind: [{ slot: 'query.token', from: { step: 'login', pointer: 'token' } }],
+          },
         ],
       }),
       ports,
     )
-    assert.deepEqual(pointer, { kind: 'rejected', reason: { kind: 'invalid_pointer', step: 'read', pointer: 'token' } })
+    assert.deepEqual(pointer, {
+      kind: 'rejected',
+      reason: { kind: 'invalid_pointer', step: 'read', pointer: 'token' },
+    })
     assert.equal(sends(), 0)
   })
 })
@@ -519,15 +568,19 @@ rl.on('line', line => {
 rl.on('close', () => process.exit(0))
 `,
     )
-    const log = join(scratch, 'engine.log')
-    const engine = join(scratch, 'engine-shim.mjs')
+    // A `docker` PATH shim standing in for the engine CLI: it logs every argv beside itself (the lab engine path
+    // hands the CLI a restricted env) and runs the harness command named after the fixture image locally.
+    const bin = join(scratch, 'bin')
+    mkdirSync(bin, { recursive: true })
+    const log = join(bin, 'docker.log')
+    const engine = join(bin, 'docker')
     writeFileSync(
       engine,
       `#!/usr/bin/env node
 import { spawn } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
 const args = process.argv.slice(2)
-appendFileSync(process.env.ENGINE_LOG, JSON.stringify(args) + '\\n')
+appendFileSync(new URL('docker.log', import.meta.url), JSON.stringify(args) + '\\n')
 if (args[0] === 'rm') process.exit(0)
 const at = args.indexOf('kovo-fixture-image')
 if (args[0] !== 'run' || at < 0) process.exit(125)
@@ -549,26 +602,34 @@ child.on('exit', code => process.exit(code ?? 1))
       }),
     )
     const script = join(ROOT, 'scripts/kovo-fuzz-unit.mts')
-    const out = await run(process.execPath, [script, '--spec', spec, '--engine', engine], {
-      env: { ...process.env, ENGINE_LOG: log },
+    const out = await run(process.execPath, [script, '--spec', spec], {
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, DOCKER_HOST: 'unix:///nonexistent/kovo-shim.sock' },
     })
     const result = JSON.parse(out.stdout)
     assert.equal(result.kind, 'fuzzed')
     assert.equal(result.outcome.kind, 'budget_spent')
     assert.equal(result.counterexamples.length, 1)
     assert.equal(result.counterexamples[0].compaction.input, '///')
-    const calls = readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l) as string[])
+    const calls = readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map(l => JSON.parse(l) as string[])
     const runs = calls.filter(c => c[0] === 'run')
     assert.ok(runs.length >= 1)
     for (const argv of calls) assertSandboxRuleArgv(argv, 'lab')
-    assert.ok(calls.some(c => c[0] === 'rm' && c[1] === '--force'), 'the container is force-removed by name')
+    assert.ok(
+      calls.some(c => c[0] === 'rm' && c[1] === '--force'),
+      'the container is force-removed by name',
+    )
 
     const help = await run(process.execPath, [script, '--help'])
     assert.match(help.stdout, /Usage: node scripts\/kovo-fuzz-unit\.mts/)
     const bad = join(scratch, 'bad.json')
     writeFileSync(bad, JSON.stringify({ image: 'x' }))
-    await assert.rejects(run(process.execPath, [script, '--spec', bad]), (err: { code?: number; stderr?: string }) =>
-      err.code === 2 && (err.stderr ?? '').includes('spec.command'),
+    await assert.rejects(
+      run(process.execPath, [script, '--spec', bad]),
+      (err: { code?: number; stderr?: string }) =>
+        err.code === 2 && (err.stderr ?? '').includes('spec.command'),
     )
   })
 
@@ -589,9 +650,13 @@ child.on('exit', code => process.exit(code ?? 1))
             live.add(`t${next}`)
             return send(201, { token: `t${next}` })
           case 'GET /notes':
-            return live.has(token) ? send(200, { notes: [] }) : send(401, { error: 'unauthenticated' })
+            return live.has(token)
+              ? send(200, { notes: [] })
+              : send(401, { error: 'unauthenticated' })
           case 'POST /logout':
-            return live.has(token) ? send(200, { ok: true }) : send(401, { error: 'unauthenticated' })
+            return live.has(token)
+              ? send(200, { ok: true })
+              : send(401, { error: 'unauthenticated' })
           case 'POST /redeem':
             if (!live.has(token)) return send(401, { error: 'unauthenticated' })
             if (redeemed.has(token)) return send(409, { error: 'already redeemed' })
@@ -613,7 +678,12 @@ child.on('exit', code => process.exit(code ?? 1))
         JSON.stringify({
           steps: [
             { id: 'login', role: 'setup', request: { method: 'POST', path: '/session' } },
-            { id: 'read', role: 'act', request: { method: 'GET', path: '/notes?token=x' }, bind: tokenBind },
+            {
+              id: 'read',
+              role: 'act',
+              request: { method: 'GET', path: '/notes?token=x' },
+              bind: tokenBind,
+            },
             {
               id: 'logout',
               role: 'revoke',
@@ -621,7 +691,12 @@ child.on('exit', code => process.exit(code ?? 1))
               request: { method: 'POST', path: '/logout?token=x' },
               bind: tokenBind,
             },
-            { id: 'redeem', role: 'act', request: { method: 'POST', path: '/redeem?token=x' }, bind: tokenBind },
+            {
+              id: 'redeem',
+              role: 'act',
+              request: { method: 'POST', path: '/redeem?token=x' },
+              bind: tokenBind,
+            },
           ],
           seed: 2,
           rps: 200,
@@ -637,9 +712,13 @@ child.on('exit', code => process.exit(code ?? 1))
       ])
       const result = JSON.parse(out.stdout)
       assert.equal(result.kind, 'explored')
-      const kinds = result.anomalies.map((a: { anomaly: { kind: string } }) => a.anomaly.kind).sort()
+      const kinds = result.anomalies
+        .map((a: { anomaly: { kind: string } }) => a.anomaly.kind)
+        .sort()
       assert.deepEqual(kinds, ['race_divergence', 'revoke_ineffective'])
-      const revoke = result.anomalies.find((a: { anomaly: { kind: string } }) => a.anomaly.kind === 'revoke_ineffective')
+      const revoke = result.anomalies.find(
+        (a: { anomaly: { kind: string } }) => a.anomaly.kind === 'revoke_ineffective',
+      )
       assert.deepEqual(revoke.compaction.witness.steps, ['login', 'logout', 'read'])
     } finally {
       server.closeAllConnections()

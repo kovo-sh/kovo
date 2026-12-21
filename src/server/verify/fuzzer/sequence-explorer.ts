@@ -124,7 +124,9 @@ export type SequenceAnomaly =
 /** A witness: setup + ordered steps (`race` = the raced step after `steps`, or none for a plain ordering). */
 export interface SequenceWitness {
   readonly steps: readonly string[]
-  readonly race: { readonly kind: 'none' } | { readonly kind: 'race'; readonly step: string; readonly width: number }
+  readonly race:
+    | { readonly kind: 'none' }
+    | { readonly kind: 'race'; readonly step: string; readonly width: number }
 }
 
 export type SequenceCompaction =
@@ -239,7 +241,11 @@ function validateSteps(steps: readonly SequenceStep[]): SequenceRejection | null
         try {
           encodeWireEnvelope(decodeWireEnvelope(step.request))
         } catch (err) {
-          return { kind: 'invalid_request', step: step.id, message: err instanceof Error ? err.message : String(err) }
+          return {
+            kind: 'invalid_request',
+            step: step.id,
+            message: err instanceof Error ? err.message : String(err),
+          }
         }
         break
       default: {
@@ -267,7 +273,11 @@ interface Execution {
 }
 
 type RunResult =
-  | { readonly kind: 'ran'; readonly executions: readonly Execution[]; readonly race: readonly Execution[] }
+  | {
+      readonly kind: 'ran'
+      readonly executions: readonly Execution[]
+      readonly race: readonly Execution[]
+    }
   | { readonly kind: 'ill_formed' }
   | { readonly kind: 'budget_exhausted' }
   | { readonly kind: 'halted'; readonly reason: ExploreHaltReason }
@@ -317,7 +327,11 @@ async function runWitness(
     }
     return encodeWireEnvelope(tree)
   }
-  const record = (step: SequenceStep, wire: WireEnvelopeOutput, observed: Extract<SendResult, { kind: 'observed' }>) => {
+  const record = (
+    step: SequenceStep,
+    wire: WireEnvelopeOutput,
+    observed: Extract<SendResult, { kind: 'observed' }>,
+  ) => {
     const fp = fingerprint(observed.observation, '')
     const target = step.role === 'replay' ? step.of : step.id
     bodies.set(step.id, parseJsonBody(observed.observation.body))
@@ -388,7 +402,10 @@ function anomalyKey(a: SequenceAnomaly): string {
 }
 
 /** Learn from `executions` (no-revoke healthy keys first, so in-run baselines count) and list its anomalies. */
-function sequenceAnomalies(executions: readonly Execution[], observed: Observed): SequenceAnomaly[] {
+function sequenceAnomalies(
+  executions: readonly Execution[],
+  observed: Observed,
+): SequenceAnomaly[] {
   for (const e of executions) {
     if (e.revokedBy.length > 0 || !isHealthy(e.fingerprint)) continue
     const keys = observed.healthy.get(e.target) ?? new Set<string>()
@@ -397,13 +414,22 @@ function sequenceAnomalies(executions: readonly Execution[], observed: Observed)
   }
   const found: SequenceAnomaly[] = []
   for (const e of executions) {
-    if (e.revokedBy.length > 0 && isHealthy(e.fingerprint) && observed.healthy.get(e.target)?.has(e.fingerprint.key)) {
+    if (
+      e.revokedBy.length > 0 &&
+      isHealthy(e.fingerprint) &&
+      observed.healthy.get(e.target)?.has(e.fingerprint.key)
+    ) {
       for (const revoke of e.revokedBy)
         found.push({ kind: 'revoke_ineffective', revoke, step: e.step, fingerprint: e.fingerprint })
     }
     const isolated = observed.isolated.get(e.step)
     if (isolated !== undefined && e.fingerprint.status >= 500 && isolated.status < 500)
-      found.push({ kind: 'order_dependent_server_error', step: e.step, fingerprint: e.fingerprint, isolated })
+      found.push({
+        kind: 'order_dependent_server_error',
+        step: e.step,
+        fingerprint: e.fingerprint,
+        isolated,
+      })
   }
   return found
 }
@@ -458,7 +484,10 @@ export async function exploreSequences(
     const j = Math.floor(rng.next() * (i + 1))
     ;[free[i], free[j]] = [free[j]!, free[i]!]
   }
-  const raceWidth = Math.min(request.budget.raceWidth, resolveBrokerPerOriginConcurrencyCap(request.origin))
+  const raceWidth = Math.min(
+    request.budget.raceWidth,
+    resolveBrokerPerOriginConcurrencyCap(request.origin),
+  )
   const sender = createPacedSender(
     ports,
     resolveBrokerPerOriginRpsCap(request.origin, request.requestedRps),
@@ -466,7 +495,10 @@ export async function exploreSequences(
   )
   const budget = { remaining: request.budget.sends }
   const observed: Observed = { healthy: new Map(), isolated: new Map() }
-  const discovered = new Map<string, { readonly anomaly: SequenceAnomaly; readonly found: SequenceWitness }>()
+  const discovered = new Map<
+    string,
+    { readonly anomaly: SequenceAnomaly; readonly found: SequenceWitness }
+  >()
   const counts = { sequencesRun: 0, racesRun: 0, illFormedRuns: 0 }
   let outcome:
     | { readonly kind: 'exhausted' }
@@ -494,18 +526,23 @@ export async function exploreSequences(
     }
     if (r.kind !== 'ran') return true
     counts.sequencesRun += 1
-    if (order.length === 1) observed.isolated.set(order[0]!, r.executions[r.executions.length - 1]!.fingerprint)
+    if (order.length === 1)
+      observed.isolated.set(order[0]!, r.executions[r.executions.length - 1]!.fingerprint)
     for (const a of sequenceAnomalies(r.executions, observed)) note(a, witness)
     return true
   }
 
   explore: {
-    for (const order of orderings(free, 1, stepsById, setupIds)) if (!(await runOrdering(order))) break explore
+    for (const order of orderings(free, 1, stepsById, setupIds))
+      if (!(await runOrdering(order))) break explore
     if (raceWidth >= 2) {
       for (const id of free) {
         const step = stepsById.get(id)!
         if (step.role !== 'act' && step.role !== 'mutate') continue
-        const witness: SequenceWitness = { steps: setup, race: { kind: 'race', step: id, width: raceWidth } }
+        const witness: SequenceWitness = {
+          steps: setup,
+          race: { kind: 'race', step: id, width: raceWidth },
+        }
         const race = await raceOnce(stepsById, witness, sender.send, budget)
         if (race.kind === 'stop') {
           stopped(race.run)
@@ -520,7 +557,8 @@ export async function exploreSequences(
       }
     }
     for (let length = 2; length <= request.budget.maxSequenceLength; length += 1)
-      for (const order of orderings(free, length, stepsById, setupIds)) if (!(await runOrdering(order))) break explore
+      for (const order of orderings(free, length, stepsById, setupIds))
+        if (!(await runOrdering(order))) break explore
   }
 
   const compactBudget = { remaining: request.budget.compactSends }
@@ -536,11 +574,21 @@ export async function exploreSequences(
       continue
     }
     if (confirmed.kind === 'halt') {
-      anomalies.push({ key, anomaly, found, compaction: haltCompaction(found, confirmSends, confirmed.halt) })
+      anomalies.push({
+        key,
+        anomaly,
+        found,
+        compaction: haltCompaction(found, confirmSends, confirmed.halt),
+      })
       continue
     }
     const compaction = await compactWitness(found, reproduce, compactBudget)
-    anomalies.push({ key, anomaly, found, compaction: { ...compaction, sends: compaction.sends + confirmSends } })
+    anomalies.push({
+      key,
+      anomaly,
+      found,
+      compaction: { ...compaction, sends: compaction.sends + confirmSends },
+    })
   }
   return {
     kind: 'explored',
@@ -570,7 +618,8 @@ async function raceOnce(
   send: Send,
   budget: { remaining: number },
 ): Promise<RaceOutcome> {
-  if (witness.race.kind !== 'race') throw new Error('sequence-explorer: raceOnce needs a race witness')
+  if (witness.race.kind !== 'race')
+    throw new Error('sequence-explorer: raceOnce needs a race witness')
   const concurrent = await runWitness(stepsById, witness, 'concurrent', send, budget)
   if (concurrent.kind === 'ill_formed') return { kind: 'ill_formed' }
   if (concurrent.kind !== 'ran') return { kind: 'stop', run: concurrent }
@@ -584,11 +633,21 @@ async function raceOnce(
     kind: 'raced',
     anomaly: same
       ? null
-      : { kind: 'race_divergence', step: witness.race.step, width: witness.race.width, sequential: s, concurrent: c },
+      : {
+          kind: 'race_divergence',
+          step: witness.race.step,
+          width: witness.race.width,
+          sequential: s,
+          concurrent: c,
+        },
   }
 }
 
-type HaltOutcome = { readonly kind: 'halt'; readonly reason: string; readonly halt: ExploreHaltReason | 'budget_exhausted' }
+type HaltOutcome = {
+  readonly kind: 'halt'
+  readonly reason: string
+  readonly halt: ExploreHaltReason | 'budget_exhausted'
+}
 
 /** Predicate: does re-running `witness` reproduce exactly anomaly `key`? */
 function reproducer(
@@ -597,9 +656,12 @@ function reproducer(
   observed: Observed,
   send: Send,
   budget: { remaining: number },
-): (witness: SequenceWitness) => Promise<{ readonly kind: 'reproduces' } | { readonly kind: 'differs' } | HaltOutcome> {
+): (
+  witness: SequenceWitness,
+) => Promise<{ readonly kind: 'reproduces' } | { readonly kind: 'differs' } | HaltOutcome> {
   const halted = (r: RunResult): HaltOutcome | null => {
-    if (r.kind === 'budget_exhausted') return { kind: 'halt', reason: 'budget_exhausted', halt: 'budget_exhausted' }
+    if (r.kind === 'budget_exhausted')
+      return { kind: 'halt', reason: 'budget_exhausted', halt: 'budget_exhausted' }
     if (r.kind === 'halted') return { kind: 'halt', reason: r.reason.kind, halt: r.reason }
     return null
   }
@@ -656,6 +718,7 @@ async function compactWitness(
   const witness: SequenceWitness = { steps: result.items, race: found.race }
   const sends = start - budget.remaining
   if (result.kind === 'minimal') return { kind: 'minimal', witness, sends }
-  if (halt === null) throw new Error(`sequence-explorer: ddmin halted without a recorded reason (${result.reason})`)
+  if (halt === null)
+    throw new Error(`sequence-explorer: ddmin halted without a recorded reason (${result.reason})`)
   return haltCompaction(witness, sends, halt)
 }
