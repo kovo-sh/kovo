@@ -109,7 +109,11 @@ const REPLAY_LOCATED = new WeakMap<RoundState, ReplayLocated>()
 
 /** The pre-window's located rows: a pending replay's own locate (its disclosed target), or a fresh locate. */
 type PreWindowLocated =
-  | { readonly kind: 'replay'; readonly located: readonly LocatedTarget[]; readonly target: LocatedTarget }
+  | {
+      readonly kind: 'replay'
+      readonly located: readonly LocatedTarget[]
+      readonly target: LocatedTarget
+    }
   | { readonly kind: 'fresh'; readonly located: readonly LocatedTarget[] }
 
 /** The settlement of a round's read bracket: none opened, a named host producer miss, or the kernel's verdict. */
@@ -242,7 +246,10 @@ async function preWindowLocated(
 ): Promise<PreWindowLocated> {
   const replayed = REPLAY_LOCATED.get(state)
   if (replayed === undefined)
-    return { kind: 'fresh', located: await locatedTargetsOf(core, state, signal, { kind: 'every_round' }) }
+    return {
+      kind: 'fresh',
+      located: await locatedTargetsOf(core, state, signal, { kind: 'every_round' }),
+    }
   REPLAY_LOCATED.delete(state)
   return { kind: 'replay', ...replayed }
 }

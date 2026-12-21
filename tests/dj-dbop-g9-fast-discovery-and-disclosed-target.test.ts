@@ -88,7 +88,11 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
         return realFind(argv)
       },
     }
-    const found = await discoverSqliteFiles({ id: 'ctr-app', workdir: app, mounts: [] }, exec, signal)
+    const found = await discoverSqliteFiles(
+      { id: 'ctr-app', workdir: app, mounts: [] },
+      exec,
+      signal,
+    )
     assert.deepEqual(found, {
       kind: 'files',
       files: [join(app, 'data', 'app.db'), join(app, 'data', 'store')],
@@ -122,10 +126,20 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
         return out
       },
     }
-    const found = await discoverSqliteFiles({ id: 'ctr-app', workdir: root, mounts: [] }, exec, signal)
+    const found = await discoverSqliteFiles(
+      { id: 'ctr-app', workdir: root, mounts: [] },
+      exec,
+      signal,
+    )
     assert.deepEqual(found, {
       kind: 'files',
-      files: [`${root}/a.db`, `${root}/b.sqlite`, `${root}/c.db`, `${root}/x/live`, `${root}/x/tail`],
+      files: [
+        `${root}/a.db`,
+        `${root}/b.sqlite`,
+        `${root}/c.db`,
+        `${root}/x/live`,
+        `${root}/x/tail`,
+      ],
       unsearchable: [],
     })
   })
@@ -142,7 +156,11 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
         return realFind(argv)
       },
     }
-    const found = await discoverSqliteFiles({ id: 'ctr-app', workdir: app, mounts: [] }, exec, signal)
+    const found = await discoverSqliteFiles(
+      { id: 'ctr-app', workdir: app, mounts: [] },
+      exec,
+      signal,
+    )
     assert.deepEqual(found, {
       kind: 'files',
       files: [join(app, 'data', 'app.db'), join(app, 'data', 'store')],
@@ -158,7 +176,11 @@ describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
         throw new Error("find: '/srv/app/private': Permission denied")
       },
     }
-    const found = await discoverSqliteFiles({ id: 'ctr-app', workdir: '/srv/app', mounts: [] }, exec, signal)
+    const found = await discoverSqliteFiles(
+      { id: 'ctr-app', workdir: '/srv/app', mounts: [] },
+      exec,
+      signal,
+    )
     assert.equal(found.kind, 'failed')
     assert.match(found.kind === 'failed' ? found.detail : '', /^find: .*Permission denied/)
   })
@@ -214,7 +236,11 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
 
   it('kovo_lab: discoverKovoLabDbConnections runs containers concurrently in container order', async () => {
     const lab = slowLab()
-    const conns = await discoverKovoLabDbConnections(lab.exec, { kind: 'kovo_lab', runId: 'run-g9' }, signal)
+    const conns = await discoverKovoLabDbConnections(
+      lab.exec,
+      { kind: 'kovo_lab', runId: 'run-g9' },
+      signal,
+    )
     assert.deepEqual(
       conns.map(c => (c.engine === 'sqlite' ? { c: c.container, f: c.file } : null)),
       expected,
@@ -228,9 +254,24 @@ describe('G9-2: concurrent container inspection and candidate discovery', () => 
 type PersonaId = 'principal_a' | 'principal_b' | 'principal_c'
 const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number; email: string }> =
   {
-    principal_a: { tenant: 'tenant_a', token: 'tok-a-g9-3c8e1d7b2a', user: 101, email: 'alice@tenant-a.test' },
-    principal_b: { tenant: 'tenant_b', token: 'tok-b-g9-6f2a9c4e0d', user: 102, email: 'bob@tenant-b.test' },
-    principal_c: { tenant: 'tenant_c', token: 'tok-c-g9-1b7d3e5f9c', user: 103, email: 'carol@tenant-c.test' },
+    principal_a: {
+      tenant: 'tenant_a',
+      token: 'tok-a-g9-3c8e1d7b2a',
+      user: 101,
+      email: 'alice@tenant-a.test',
+    },
+    principal_b: {
+      tenant: 'tenant_b',
+      token: 'tok-b-g9-6f2a9c4e0d',
+      user: 102,
+      email: 'bob@tenant-b.test',
+    },
+    principal_c: {
+      tenant: 'tenant_c',
+      token: 'tok-c-g9-1b7d3e5f9c',
+      user: 103,
+      email: 'carol@tenant-c.test',
+    },
   }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
 const marker = (): string => `kovo_tc_${randomBytes(16).toString('hex')}`
@@ -300,7 +341,9 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         if (note === undefined) return send(404, { error: 'not_found' })
         if (twin !== 'tenant_open' && note.owner_id < me) return send(403, { error: 'forbidden' })
         if (twin !== 'both_rows') return send(200, { id: note.id, title: note.title })
-        const rec = db.prepare('SELECT label FROM records WHERE id = ?').get(id) as { label: string } | undefined
+        const rec = db.prepare('SELECT label FROM records WHERE id = ?').get(id) as
+          | { label: string }
+          | undefined
         return send(200, { id: note.id, title: note.title, related: rec?.label ?? null })
       } finally {
         db.close()
@@ -339,7 +382,12 @@ function planted(
     markerCol: table === 'notes' ? 'title' : 'label',
     pk,
     fkParents: [
-      { fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk: String(PERSONAS[owner].user) },
+      {
+        fkCol: 'owner_id',
+        parentTable: 'users',
+        parentPkCol: 'id',
+        parentPk: String(PERSONAS[owner].user),
+      },
     ],
     ownerFkWalk: 'owned',
   }
@@ -399,7 +447,12 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin) {
       const ex = await broker.executeHttp(brokerReq, grant, sig)
       const exchangeId = `dj-dbop-g9:x${++seq}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
