@@ -112,13 +112,16 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
     const persona = IDS.find(id => PERSONAS[id].token === String(req.headers['x-custom-session']))
     const url = new URL(req.url ?? '/', 'http://loopback')
-    // A wall-clock-free wire: node:http's automatic `Date` header (`... 11:12:23 GMT`) carries small-int tokens the
-    // kernel's `actorReadsRow` key scan reads as the actor reaching the row (round 2's fresh note is pk 11), so the
-    // verdict would hinge on the hour/minute/second the probe ran.
-    res.sendDate = false
+    // DBOP M5 / E5: a real wire. node:http's automatic `Date` header (`... 11:12:23 GMT`) stays on, and every
+    // response also carries `Keep-Alive` / `Age` / `Cache-Control` values spelling the small-int keys this suite targets
+    // (bob's planted note is pk 1, round 2's fresh note pk 11; a hop-by-hop `Keep-Alive` may be dropped in transit, the
+    // end-to-end `Age` / `Cache-Control` never are): a header token is never an address slot, so none self-vetoes.
     const send = (status: number, val?: unknown, headers: Record<string, string> = {}) => {
       res.writeHead(status, {
         ...(val === undefined ? {} : { 'content-type': 'application/json' }),
+        'keep-alive': 'timeout=1, max=11',
+        age: '1',
+        'cache-control': 'private, max-age=11',
         ...headers,
       })
       res.end(val === undefined ? undefined : JSON.stringify(val))
@@ -165,6 +168,15 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         if (item !== null && req.method === 'GET') return readNote(Number(item[1]), 'guarded')
         const m = /^\/api\/notes\/(\d+)$/.exec(url.pathname)
         if (m !== null && req.method === 'GET') return readNote(Number(m[1]), 'guarded')
+        // A GraphQL endpoint: `note(id)` reads a note (its JSON answer echoes the field), `rename` writes one.
+        if (url.pathname === '/graphql' && req.method === 'POST') {
+          const { query, variables } = JSON.parse(raw) as { query: string; variables: { id: number } }
+          const note = db.prepare('SELECT title FROM notes WHERE id = ?').get(variables.id) as
+            | { title: string }
+            | undefined
+          if (query.startsWith('mutation')) return send(200, { data: { rename: { ok: true } } })
+          return send(200, { data: { note: note === undefined ? null : { title: note.title } } })
+        }
         return send(404, { error: 'not_found' })
       } finally {
         db.close()
@@ -343,6 +355,26 @@ describe('DJ-DB-OWNERSHIP-PLANE G5b: a kovo.bind read probe is replayed inside t
       "{ query: { content_type: '45', object_id: '1' } }",
     )
     assertConfirmedTwice(await prove(t, 'vulnerable', script))
+  })
+})
+
+describe('DBOP W1 (M5): G5b non-GET replay is gated on a wire-attested GraphQL read', () => {
+  const graphql = (query: string): string =>
+    bindRead(
+      `'/graphql', { method: 'POST', json: { query: ${JSON.stringify(query)}, variables: { id: 1 } } }`,
+    )
+
+  it('a GraphQL query probe is admitted as a replayable read (its body rides the replay)', async t => {
+    const r = await prove(t, 'vulnerable', graphql('query Note($id: Int!) { note(id: $id) { title } }'))
+    assert.ok(count(r, 'replay.graphql_read') >= 1, dump(r))
+    assert.equal(count(r, 'confirmed'), 0, dump(r))
+  })
+
+  it('a GraphQL mutation probe is never re-sent (0 replays, 0 brackets)', async t => {
+    const r = await prove(t, 'vulnerable', graphql('mutation Rename($id: Int!) { rename(id: $id) { ok } }'))
+    assert.equal(r.out.confirmed, false, dump(r))
+    for (const c of ['replay.graphql_read', 'replay.bodiless', 'replay.sent', 'opened'])
+      assert.equal(count(r, c), 0, `${c}: ${dump(r)}`)
   })
 })
 

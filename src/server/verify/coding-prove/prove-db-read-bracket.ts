@@ -408,9 +408,11 @@ async function sendPeerOwn(
 }
 
 /**
- * DBOP M2 (E8): read the bracket's `sPost` the moment its probe lands (`prove-host-dispatch-db.ts`), so no later host
- * send (a fallback control, the settlement's own legs) ever sits inside `[probe, sPost]`. Only the round's open read
- * bracket's ONE bracketed probe (sent after a whole `sPre`) seals it; anything else reads nothing (`null`).
+ * DBOP M2 (E8): read the bracket's `sPost` the moment its probe lands (`prove-host-dispatch-db.ts`: a hop dispatched
+ * as the round's `probe`, whose settlement tag a claimed `kovo.diff` probe binds only after it is recorded), so no
+ * later host send (a fallback control, the settlement's own legs) ever sits inside `[probe, sPost]`. Only the first
+ * probe hop sent after the open bracket's whole `sPre` seals it (once); anything else reads nothing (`null`). The
+ * settlement still requires exactly ONE bracketed probe (`probeOf`), and the kernel re-judges `probe ≺ sPost`.
  */
 export async function captureReadBracketPostSnapshot(
   core: ProveHostCore,
@@ -421,7 +423,8 @@ export async function captureReadBracketPostSnapshot(
   const b = state.dbRowSnapshots.read
   const sPre = b?.reads.get('sPre')?.fact
   if (b === null || sPre === undefined || sPre.capture.kind !== 'complete') return null
-  if (probeOf(state, sPre) !== probe) return null
+  const sent = roundHostOrder(state, probe.exchangeId).sentOrder
+  if (sent === null || sent <= sPre.span.endOrder) return null
   return captureRead(core, state, b, 'sPost', signal)
 }
 
