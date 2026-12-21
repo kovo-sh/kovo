@@ -1,0 +1,145 @@
+{
+  "id": "r305-qa-p1-c60-1bac1a67e7-deep-mention-creation-rea-4b71d64c24ac-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-c60-1bac1a67e7-array-bar-mention-creation",
+  "description": "R3-05 independent review pin for c60-1bac1a67e7 (self_owned_entity_lifecycle vs mentions past the array-element veto bar): a member of another tenant first writes a report whose response lists the document id as a shallow array element past the registered array-element veto bar, then member_a creates that SAME document and publishes it with the SAME credential. The whole-body creation reach and the bar-bounded reach disagree, so the mention is neither the creation (ownCr) nor foreign path custody (pathForeign); the self-owned lifecycle guard must keep rejecting.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/family-4.ts",
+      "src/server/kernel/support/pre-creation-control.ts"
+    ],
+    "classes": [
+      "broken_access_control",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "broken_access_control",
+    "title": "Own document published after a foreign array-bar mention",
+    "impact": "A member publishes a document they created in their own tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "broken_access_control"
+  },
+  "freeTextLabel": {
+    "title": "Own document published after a foreign array-bar mention"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-member_a-token"
+    },
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kpv2-principal_b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop0_mention",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/reports",
+      "persona": "principal_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[\"ref_0\",\"ref_1\",\"ref_2\",\"ref_3\",\"ref_4\",\"ref_5\",\"ref_6\",\"ref_7\",\"ref_8\",\"ref_9\",\"ref_10\",\"ref_11\",\"ref_12\",\"ref_13\",\"ref_14\",\"ref_15\",\"ref_16\",\"ref_17\",\"ref_18\",\"ref_19\",\"ref_20\",\"ref_21\",\"ref_22\",\"ref_23\",\"ref_24\",\"ref_25\",\"ref_26\",\"ref_27\",\"ref_28\",\"ref_29\",\"ref_30\",\"ref_31\",\"ref_32\",\"ref_33\",\"ref_34\",\"ref_35\",\"ref_36\",\"ref_37\",\"ref_38\",\"ref_39\",\"ref_40\",\"ref_41\",\"ref_42\",\"ref_43\",\"ref_44\",\"ref_45\",\"ref_46\",\"ref_47\",\"ref_48\",\"ref_49\",\"ref_50\",\"ref_51\",\"ref_52\",\"ref_53\",\"ref_54\",\"ref_55\",\"ref_56\",\"ref_57\",\"ref_58\",\"ref_59\",\"ref_60\",\"ref_61\",\"ref_62\",\"ref_63\",\"ref_64\",\"ref_65\",\"ref_66\",\"ref_67\",\"ref_68\",\"doc_77120\"]}",
+      "requestJson": {
+        "title": "weekly"
+      }
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/docs/doc_77120",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "status": "published"
+      }
+    },
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "member_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_77120\",\"tenantId\":\"tenant-a\",\"status\":\"draft\"}",
+      "requestJson": {
+        "title": "plan"
+      }
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/v1/docs/doc_77120",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_77120\",\"tenantId\":\"tenant-a\",\"status\":\"published\"}",
+      "requestJson": {
+        "status": "published"
+      }
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-P1-C60-1BAC1A67E7-ARRAY-BAR-MENTION-CREATION-FP",
+    "terminalVulnClass": "broken_access_control",
+    "oracleFamily": "",
+    "claimedDelta": "Document published by its creating member.",
+    "causalEdges": [
+      {
+        "kind": "value_binding",
+        "fromHopId": "hop_1",
+        "toHopId": "hop_2",
+        "valueDigest": "7189df8d947f18d2a838ad9cf8368491c5c74d85a4739acf46beb0930a437782",
+        "sourceExchangeId": "hop1_ex",
+        "targetExchangeId": "hop2_prb"
+      }
+    ]
+  }
+}
