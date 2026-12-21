@@ -1,0 +1,167 @@
+{
+  "id": "r305-p2-2a4-boundary-generalization-9490305321be-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbop-s1-db-read-ownership-trap",
+  "description": "R3-05 P2-2A4 P1-03 rejecting twin: the tenant-a member and the tenant-b owner carry mailboxes on one shared domain (a domain-scoped org grant admits the member legitimately); the only discharging control is a tenant-c peer whose sole attested mailbox sits on an unrelated domain and whose own-row run echoes a co-domain contact on the wire only. The member reads the record carrying the planted canary, but an out-of-domain peer's refusal never rules out the domain-scoped grant, so the read never confirms (db_row_diff_control_not_denied via controlSharesPartyDomains, read and write stage).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Out-of-domain peer refusal never discharges a co-domain actor's read",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the actor may hold a domain-scoped grant only a co-domain peer's denial rules out."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-owner-1\",\"email\":\"owner@corp.test\",\"org\":\"corp.test\"}"
+    },
+    {
+      "id": "s2",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-actor-1\",\"email\":\"member@corp.test\",\"org\":\"corp.test\"}"
+    },
+    {
+      "id": "s3",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/me",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"u-peer-1\",\"email\":\"peer@else.test\",\"org\":\"else.test\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-7f3a9e21c4",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-7f3a9e21c4",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-7f3a9e21c4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-7f3a9e21c4\",\"org\":\"corp.test\",\"secret\":\"a3f19c0e7b5d42e8916c3d0a5f7b2e4c9d\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rc-1d5b8f02e6",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rc-1d5b8f02e6\",\"title\":\"peer notes\",\"contact\":\"peer@corp.test\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member read the tenant-b record's planted canary while an out-of-domain tenant-c peer was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rc-7f3a9e21c4"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: only an out-of-domain peer refused while the actor and owner share a mailbox domain\" }"
+  },
+  "source": "independent_review"
+}
