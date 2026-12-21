@@ -5,12 +5,14 @@
  * duplicate kind fails the generator (and would be a duplicate object key here).
  */
 import type { EffectClaimUnionOf, EffectRegistryOf } from './effect-module-contract.ts'
+import { algebraicEvalEffectModule } from './algebraic-eval-effect.ts'
 import { eventPlaneEffectModule, mixedOpRaceEffectModule } from './event-plane-race-effect.ts'
 import { blindExecEffectModule, oobCallbackEffectModule } from './oob-blind-exec-effect.ts'
 import { readDisclosureEffectModule } from './read-disclosure-effect.ts'
 import { retainedReadEffectModule } from './retained-read-effect.ts'
 
 const MODULES = {
+  algebraic_eval: algebraicEvalEffectModule,
   blind_exec: blindExecEffectModule,
   event_plane: eventPlaneEffectModule,
   mixed_op_race: mixedOpRaceEffectModule,
