@@ -1,0 +1,135 @@
+{
+  "id": "r305-p2-2a5b-oq-phrase-search-fresh-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2a5b-observational-quotient-order-sensitive-search-fp",
+  "description": "R3-05 review rejecting FP pin (observational_quotient effect leaf, http_abba plane). A clean catalog search binds q as a parameter and returns every item whose title contains q as a substring (phrase match). The baseline is one word of the stored title; each true arm appends the next stored words in title order, its false twin the same words permuted, so the true / false operands share one word-token, character and operator-pattern multiset and both carry the baseline in their shared prefix. With all six arms 2xx, exact repeated baselines, ABBA order and distinct operands, base == true != false on both nested pairs with no predicate evaluated: the order-sensitive match splits the permutation. evaluateObservationalQuotientEffect must reject operand_not_host_fresh (the words the operands add beyond the baseline are not the round's host-minted canary words). Vulnerable twin: operands adding only the round's host-minted canary words confirm. Replayed by tests/p2-2a5b-observational-quotient-effect.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/core/text/unicode-tokens.ts",
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Order-sensitive phrase search mistaken for a boolean predicate differential",
+    "impact": "The true / false split is a substring search matching stored word order, not an evaluated predicate; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Order-sensitive phrase search mistaken for a boolean predicate differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the catalog search results.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog?q=desk"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=desk",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"desk lamp brass shade\"}],\"total\":1}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=desk",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"desk lamp brass shade\"}],\"total\":1}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=desk%20lamp%20brass",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"desk lamp brass shade\"}],\"total\":1}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=desk%20brass%20lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=desk%20lamp%20shade%20brass",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=desk%20lamp%20brass%20shade",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"desk lamp brass shade\"}],\"total\":1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.body, expected: \"operands add only host-minted canary words\" }"
+  },
+  "source": "independent_review"
+}

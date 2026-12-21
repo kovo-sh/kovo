@@ -15,12 +15,17 @@
  *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly.
  * Ported `query-differential.ts` guards: causal ordering, `route_mismatch`, `operation_unbound`,
  * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats and
- * all six arms `2xx`). Every failure is a typed miss in the evaluator's `CausalRejectCode` shape.
+ * all six arms `2xx`). The two observational planes (`http_abba`, `db_snapshot_diff`) credit `base ≈ true ≠ false`
+ * only over controlled, host-fresh operands (`operandControl`); the wire plane's per-arm canaries are distinct by
+ * design and its witness is the raw-command AST change itself. Every failure is a typed miss in the evaluator's
+ * `CausalRejectCode`.
  */
 import { createHash } from 'node:crypto'
 import type { OrderEpochId, SensorFactEnvelope } from '../../../core/ports/kernel-host-ports.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce } from '../db-row-diff-types.ts'
+import { operandSymmetryKey, unicodeTokens } from '../../../core/text/unicode-tokens.ts'
+import { booleanCarrierRejection } from '../../support/boolean-pair.ts'
 import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
@@ -66,12 +71,15 @@ export interface QuotientArm {
 export type QuotientCanary =
   | { readonly kind: 'host_minted'; readonly value: string; readonly entropyBits: number }
   | { readonly kind: 'model_supplied' }
+/** One host-minted canary per ABBA round (`round_1` = `true_1 / false_1`); the observational planes' fresh words. */
+export type QuotientRound = 'round_1' | 'round_2'
+export type RoundCanaries = Readonly<Record<QuotientRound, QuotientCanary>>
 export interface SnapshotPair {
   readonly pre: HostDbRowSnapshotFact
   readonly post: HostDbRowSnapshotFact
 }
 export type ObservationPlane =
-  | { readonly kind: 'http_abba' }
+  | { readonly kind: 'http_abba'; readonly operandCanaries: RoundCanaries }
   | {
       readonly kind: 'db_wire_ast_diff'
       readonly epoch: OrderEpochId
@@ -82,6 +90,7 @@ export type ObservationPlane =
       readonly kind: 'db_snapshot_diff'
       readonly originQuiesce: DbRowDiffOriginQuiesce
       readonly snapshots: Readonly<Record<QuotientArmName, SnapshotPair>>
+      readonly operandCanaries: RoundCanaries
     }
 export interface ObservationalQuotientInput {
   readonly slot: string
@@ -224,17 +233,79 @@ export function evaluateObservationalQuotientEffect(
   const p = i.plane
   switch (p.kind) {
     case 'http_abba':
-      return booleanQuotient(n => httpClass(a[n].response), 0)
+      return controlled(
+        v,
+        p.operandCanaries,
+        booleanQuotient(n => httpClass(a[n].response), 0),
+      )
     case 'db_wire_ast_diff':
       return wireAstQuotient(p, a, v)
     case 'db_snapshot_diff':
-      return snapshotQuotient(p, a)
+      return controlled(v, p.operandCanaries, snapshotQuotient(p, a))
     default: {
       const unknown: never = p
       return spec(`plane_unsupported:${canon(unknown)}`)
     }
   }
 }
+
+/** Longest common prefix / suffix (non-overlapping) of two operands: the bytes outside both arms' operand region. */
+function sharedRegion(t: string, f: string): readonly [string, string] {
+  const n = Math.min(t.length, f.length)
+  let p = 0
+  while (p < n && t[p] === f[p]) p++
+  let s = 0
+  while (s < n - p && t[t.length - 1 - s] === f[f.length - 1 - s]) s++
+  return [t.slice(0, p), t.slice(t.length - s)]
+}
+
+/**
+ * Operand control for the observational planes, checked after the plane's quotient so every plane defect keeps its own
+ * reason (as `query-differential.ts`). `base ≈ true ≠ false` is a predicate result only when nothing but evaluation
+ * can split the arms:
+ *  - `intentional_query_dsl_slot`: the baseline carrier is a scalar literal, never a query-DSL clause evaluated by design;
+ *  - `operand_token_asymmetry`: each round's true and false operands share one word-token, character and
+ *    operator-pattern multiset, so no token search, character filter or adjacency filter splits them;
+ *  - `baseline_not_carried`: the baseline value rides verbatim in the bytes both operands share, so a case-folding,
+ *    stripping or otherwise normalizing store / search cannot collapse a true arm onto the baseline while its
+ *    permuted false twin stays apart;
+ *  - `operand_not_host_fresh`: every word an operand adds beyond the baseline's is one of the round's host-minted
+ *    canary words, each of them present and none in the baseline. Symmetry alone never stops an order-sensitive
+ *    match (a substring / phrase / trigram search over `base w1 w2` vs `base w2 w1` with `w1 w2` in the data); a
+ *    fresh word no stored value carries (probability <= 2^-127) leaves only evaluation to split the arms.
+ */
+function operandControl(
+  v: Readonly<Record<QuotientArmName, string>>,
+  canaries: RoundCanaries,
+): Fail | null {
+  if (booleanCarrierRejection(v.base_1) !== null) return uncontrolled('intentional_query_dsl_slot')
+  const baseTokens = unicodeTokens(v.base_1)
+  for (const [t, f, c] of [
+    [v.true_1, v.false_1, canaries.round_1],
+    [v.true_2, v.false_2, canaries.round_2],
+  ] as const) {
+    if (operandSymmetryKey(t) !== operandSymmetryKey(f))
+      return uncontrolled('operand_token_asymmetry')
+    if (!sharedRegion(t, f).some(r => r.includes(v.base_1)))
+      return uncontrolled('baseline_not_carried')
+    if (c.kind !== 'host_minted' || c.value.length === 0) return spec('canary_not_host_minted')
+    if (!(c.entropyBits >= CANARY_FLOOR_BITS)) return spec('canary_entropy_too_narrow')
+    const fresh = unicodeTokens(c.value)
+    const added = unicodeTokens(t).filter(x => !baseTokens.includes(x))
+    if (
+      fresh.length === 0 ||
+      fresh.some(x => baseTokens.includes(x) || !added.includes(x)) ||
+      added.some(x => !fresh.includes(x))
+    )
+      return uncontrolled('operand_not_host_fresh')
+  }
+  return null
+}
+const controlled = (
+  v: Readonly<Record<QuotientArmName, string>>,
+  canaries: RoundCanaries,
+  r: ObservationalQuotientResult,
+): ObservationalQuotientResult => (r.ok ? (operandControl(v, canaries) ?? r) : r)
 
 const httpClass = (r: QuotientResponse): Obs =>
   r.kind === 'whole' ? cls(canon([r.status, r.text])) : AMBIGUOUS

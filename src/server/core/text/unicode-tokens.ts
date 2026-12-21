@@ -82,6 +82,28 @@ export function unicodeTokens(text: string): string[] {
   return out
 }
 
+// @syntactic-regex: Unicode General_Category Number class (character syntax, no vocabulary)
+const NUMBER_CHAR_RE = /^\p{N}$/u
+/** `0` for a Unicode Number, `a` for a Letter, null for every other character. */
+const wordClass = (c: string): '0' | 'a' | null =>
+  // @syntactic-regex: Unicode General_Category Letter / Number classes (character syntax, no vocabulary)
+  WORD_CHAR_RE.test(c) ? (NUMBER_CHAR_RE.test(c) ? '0' : 'a') : null
+const neighbour = (c: string | undefined): string => (c === undefined ? '^' : (wordClass(c) ?? c))
+
+/**
+ * Operand symmetry key of one value: its sorted word-token, character and operator-pattern multisets (every non-word
+ * character with its class-abstracted neighbours, so `digit=digit` and `digit>=digit` stay apart). Two operands with
+ * one key cannot be split by a token / trigram search, a character filter or an operator-adjacency filter.
+ */
+export function operandSymmetryKey(value: string): string {
+  const cs = [...value]
+  const pattern: string[] = []
+  cs.forEach((c, i) => {
+    if (wordClass(c) === null) pattern.push(`${neighbour(cs[i - 1])}${c}${neighbour(cs[i + 1])}`)
+  })
+  return JSON.stringify([unicodeTokens(value), cs, pattern].map(m => [...m].sort()))
+}
+
 /** One maximal non-matching stretch: `left[leftStart, leftEnd)` aligns against `right[rightStart, rightEnd)`. */
 export interface TokenHunk {
   readonly leftStart: number
