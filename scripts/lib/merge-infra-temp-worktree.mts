@@ -2,11 +2,13 @@
  * Merge-infra temporary detached worktrees (merge-train manifest resolver, post-merge reviewer) that never outlive
  * their owner process.
  *
- * Ownership rides on git's own worktree lock: `worktree add --lock --reason <OWNER_TAG><pid>` writes the reason before
- * checkout starts, so even an add killed mid-checkout leaves a registered worktree naming its owner pid. On every open
- * the creator first sweeps same-prefix worktrees under the kovo tmp dir whose owner pid is dead, or that carry no
- * owner tag (legacy creators, git's own "initializing" lock) and are no live process's cwd. Ownership is by pid only:
- * no age or TTL threshold, and nothing is ever killed.
+ * Ownership rides on git's own worktree lock: `worktree add --lock --reason <ownerRecord>` (`<OWNER_TAG><pid> host=…
+ * boot=… start=…`) writes the reason before checkout starts, so even an add killed mid-checkout leaves a registered
+ * worktree naming its owner. The owner is judged by boot-safe-lock.mts `ownerAlive`: a PID reused after a reboot or
+ * on the same boot (other boot id / start time) is dead; a legacy `<OWNER_TAG><pid>` record keeps the PID probe. On
+ * every open the creator first sweeps same-prefix worktrees under the kovo tmp dir whose owner is dead, or that carry no
+ * owner tag (legacy creators, git's own "initializing" lock) and are no live process's cwd. Ownership is by owner
+ * identity only: no age or TTL threshold, and nothing is ever killed.
  *
  * Removal is `worktree remove -f -f` (a locked worktree refuses a single `--force`), then rm, then `worktree prune`;
  * a worktree still registered or on disk afterwards is reported on stderr, never swallowed.
@@ -14,6 +16,7 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
+import { type BootIdentity, bootIdentity, ownerAlive } from './boot-safe-lock.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 
 type Env = Record<string, string | undefined>
@@ -58,16 +61,33 @@ function registered(repo: string, env: Env): Listing {
 
 const real = (p: string): string => (existsSync(p) ? realpathSync(p) : p)
 
-export function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ESRCH') return false
-    if (code === 'EPERM') return true // alive, owned by another user
-    throw err
-  }
+/**
+ * This process's owner record `<tag><pid> host=<host> boot=<bootId> start=<pidStart>` (empty value: unreadable here).
+ * One line with no quotes: git C-quotes a lock reason holding `"` in `worktree list --porcelain`.
+ */
+export function ownerRecord(tag: string): string {
+  const id = bootIdentity(process.pid)
+  return `${tag}${process.pid} host=${id.host} boot=${id.bootId ?? ''} start=${id.pidStart ?? ''}`
+}
+
+/**
+ * The owner named by an `ownerRecord` text; null when `text` is no `<tag><pid>` record (foreign / unreadable: no
+ * proof the owner is gone). A legacy record (`<tag><pid>`, no identity) or a malformed identity yields `id: null`,
+ * which `ownerAlive` judges by the PID probe alone.
+ */
+export function parseOwnerRecord(
+  text: string,
+  tag: string,
+): { readonly pid: number; readonly id: BootIdentity | null } | null {
+  if (!text.startsWith(tag)) return null
+  const [pidText = '', ...fields] = text.slice(tag.length).trim().split(' ')
+  const pid = Number(pidText)
+  if (!Number.isSafeInteger(pid) || pid <= 0) return null
+  const kv = new Map(fields.map(f => [f.slice(0, f.indexOf('=')), f.slice(f.indexOf('=') + 1)]))
+  const [host, boot, start] = [kv.get('host'), kv.get('boot'), kv.get('start')]
+  if (fields.length !== 3 || !host || boot === undefined || start === undefined)
+    return { pid, id: null }
+  return { pid, id: { host, bootId: boot || null, pidStart: start || null } }
 }
 
 /** Real cwds of every live process; null when /proc is unavailable (no proof of absence: keep). */
@@ -89,8 +109,8 @@ export function liveCwds(): readonly string[] | null {
 
 function ownerGone(w: Registered, cwds: () => readonly string[] | null): boolean {
   if (w.lock?.startsWith(OWNER_TAG)) {
-    const pid = Number(w.lock.slice(OWNER_TAG.length))
-    return Number.isSafeInteger(pid) && pid > 0 && !pidAlive(pid)
+    const owner = parseOwnerRecord(w.lock, OWNER_TAG)
+    return owner !== null && !ownerAlive(owner.pid, owner.id)
   }
   const live = cwds()
   if (!live) return false
@@ -138,7 +158,7 @@ export function openTempWorktree(repo: string, rev: string, prefix: string, env:
   if (listFault !== null) return { ok: false, err: listFault }
   const wt = mkdtempSync(join(tmp, prefix))
   rmSync(wt, { recursive: true, force: true })
-  const lock = `${OWNER_TAG}${process.pid}`
+  const lock = ownerRecord(OWNER_TAG)
   const add = git(
     repo,
     ['worktree', 'add', '--quiet', '--detach', '--lock', '--reason', lock, wt, rev],

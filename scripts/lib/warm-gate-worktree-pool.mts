@@ -5,9 +5,10 @@
  * a stable path under `~/.cache/kovo/gate-worktrees/` (NEVER the RAM-backed `/tmp`) so its `node_modules` links, the
  * `.kovo/` incremental tsc state and Node's path-keyed compile cache all survive between gates. Acquire:
  *
- *   1. Lock the first free slot `slot-<n>.lock` (create-only owner file `<host>\t<pid>\t<nonce>`); a same-host lock
- *      whose holder PID is dead is reclaimed through file-lock.mts `removeLockIf` (re-judged under the reclaim guard,
- *      so one reclaimer wins and no third gate can share the slot). A foreign-host or live holder is busy.
+ *   1. Lock the first free slot `slot-<n>.lock` (create-only owner file `<host>\t<pid>\t<nonce>\t<boot identity
+ *      JSON>`); a same-host lock whose holder is dead (boot-safe-lock.mts `ownerAlive`: gone PID, another boot, a
+ *      reused PID; a legacy 3-field lock keeps the PID probe) is reclaimed through file-lock.mts `removeLockIf`
+ *      (re-judged under the reclaim guard, so one reclaimer wins and no third gate can share the slot). A foreign-host or live holder is busy.
  *   2. Warm slot: `git checkout --force --detach <sha>` + `git clean -fdx -e /.kovo -e /build` in the existing
  *      checkout (only the changed files are rewritten; the slot never holds a branch, so reuse cannot move a branch
  *      ref; every tracked edit, untracked or ignored file is wiped, while the root `.kovo/` incremental tsc state and
@@ -31,7 +32,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join, resolve, sep } from 'node:path'
-import { createLockFile, pidSignalable, removeLockIf } from './file-lock.mts'
+import { bootIdentity, ownerAlive, parseBootIdentityText } from './boot-safe-lock.mts'
+import { createLockFile, removeLockIf } from './file-lock.mts'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 
 /** Concurrent warm gate worktrees kept per host (each slot is one full checkout on disk). */
@@ -144,17 +146,18 @@ const SLOT_KEPT_STATE = ['/.kovo', '/build'] as const
 
 const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 
-function ownerAlive(owner: string): boolean {
-  const [host, pidText] = owner.trim().split('\t')
+function lockHolderAlive(owner: string): boolean {
+  const [host, pidText, , identity] = owner.trim().split('\t')
   const pid = Number(pidText)
   // Another host (shared home) or an unreadable owner: never take over, the slot is busy.
-  return host !== hostname() || !Number.isInteger(pid) || pid <= 0 || pidSignalable(pid)
+  if (host !== hostname() || !Number.isInteger(pid) || pid <= 0) return true
+  return ownerAlive(pid, parseBootIdentityText(identity))
 }
 
 /** Reclaim a same-host lock whose holder PID is gone; returns the dead owner text when this process removed it. */
 function reclaimDeadLock(lock: string): string | null {
   // An empty lock (pre-link writer between create and token write) is busy, never stolen.
-  return removeLockIf(lock, cur => cur.text !== '' && !ownerAlive(cur.text))?.text ?? null
+  return removeLockIf(lock, cur => cur.text !== '' && !lockHolderAlive(cur.text))?.text ?? null
 }
 
 function gitOk(git: GitRunner, cwd: string, args: readonly string[]): GitResult {
@@ -281,7 +284,8 @@ interface LockedSlot {
 }
 
 function lockFreeSlot(cfg: WarmGatePoolConfig): LockedSlot | null {
-  const token = `${hostname()}\t${process.pid}\t${randomBytes(6).toString('hex')}\n`
+  const nonce = randomBytes(6).toString('hex')
+  const token = `${hostname()}\t${process.pid}\t${nonce}\t${JSON.stringify(bootIdentity(process.pid))}\n`
   for (let slot = 0; slot < cfg.slots; slot += 1) {
     const lock = join(cfg.poolDir, `slot-${slot}.lock`)
     if (createLockFile(lock, token)) return { slot, lock, token }

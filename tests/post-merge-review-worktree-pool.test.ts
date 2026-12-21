@@ -17,7 +17,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import {
   acquireReviewWorktree,
@@ -183,6 +183,22 @@ test('a claim held by a dead owner is swept with its worktree', t => {
   assert.equal(existsSync(first.wt), false)
   assert.equal(existsSync(`${first.wt}.claim`), false)
   assert.equal(registered(f.repo).includes(first.wt), false)
+  releaseReviewWorktree(next)
+})
+
+test('a claim whose owner PID was recorded on another boot is swept even while that PID is live', t => {
+  const f = fixture(t)
+  const first = acquire(f.repo, f.base, f.env)
+  assert.match(
+    readFileSync(`${first.wt}.claim`, 'utf8'),
+    /^kovo-review-pool owner pid=\d+ host=\S+ boot=\S* start=\S*$/m,
+  )
+  const stale = `host=${hostname()} boot=old-boot start=`
+  writeFileSync(`${first.wt}.claim`, `kovo-review-pool owner pid=${process.pid} ${stale}\n`)
+  const next = acquire(f.repo, f.base, f.env)
+  assert.notEqual(next.wt, first.wt)
+  assert.equal(existsSync(first.wt), false)
+  assert.equal(existsSync(`${first.wt}.claim`), false)
   releaseReviewWorktree(next)
 })
 
