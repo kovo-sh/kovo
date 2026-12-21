@@ -2,7 +2,8 @@
  * The fast-lane wait marker (`<gate>/fast-lane-wait.json`) is live only while its boot-safe owner is: a marker whose
  * pid was reused (another start time) or that was written on another boot never makes consumers yield, so a fast
  * lane killed by a signal or a reboot cannot park the merge train forever. A real `merge-queue-daemon.mjs --fast-lane`
- * child SIGTERMed while it waits for the consumer flock removes its own marker and exits 143.
+ * child SIGTERMed while it waits for the consumer flock removes its own marker and exits 143; once the wait is withdrawn
+ * (flock taken) the trap is gone, so a SIGTERM kills a fast lane blocked in synchronous merge-batch work at once.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -21,6 +22,7 @@ import {
 } from '../scripts/lib/merge-train-fast-lane-wait.mts'
 import { acquireQueueLock } from '../scripts/lib/merge-train-queue.mjs'
 
+const WAIT_MODULE = new URL('../scripts/lib/merge-train-fast-lane-wait.mts', import.meta.url).href
 const DAEMON = fileURLToPath(new URL('../scripts/merge-queue-daemon.mjs', import.meta.url))
 const linux = existsSync('/proc/self/stat') && existsSync('/proc/sys/kernel/random/boot_id')
 
@@ -112,4 +114,37 @@ test('a --fast-lane child SIGTERMed while waiting for the flock leaves no marker
   const r = await settled
   assert.deepEqual(r.exit, { kind: 'exited', code: 143 }, r.output)
   assert.equal(existsSync(file), false, `the SIGTERMed fast lane removed its marker:\n${r.output}`)
+})
+
+test('a SIGTERM after the wait is withdrawn kills a fast lane blocked in sync work at once', async t => {
+  const dir = stateDir(t)
+  const held = join(dir, 'held')
+  // The flock is taken (wait withdrawn), then the thread blocks like a spawnSync merge-batch.
+  const script = [
+    "import { writeFileSync } from 'node:fs'",
+    `import { clearFastLaneWait, writeFastLaneWait } from ${JSON.stringify(WAIT_MODULE)}`,
+    `const dir = ${JSON.stringify(dir)}`,
+    `writeFastLaneWait(dir, { since: 'now', branches: ['agents/fast'], holderPid: null })`,
+    'clearFastLaneWait(dir)',
+    `writeFileSync(${JSON.stringify(held)}, '')`,
+    'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000)',
+    "process.stdout.write('landed\\n')",
+  ].join('\n')
+  const { child, settled } = spawnExitSettled(
+    process.execPath,
+    ['--input-type=module', '-e', script],
+    { cwd: dir, env: process.env, detached: false, stderr: 'capture' },
+  )
+  let exited = false
+  void settled.then(() => (exited = true))
+  while (!existsSync(held) && !exited) await delay(10)
+  assert.ok(!exited, 'the child reached its blocking work')
+  process.kill(child.pid!, 'SIGTERM')
+  const r = await settled
+  assert.deepEqual(r.exit, { kind: 'signaled', signal: 'SIGTERM' }, r.output)
+  assert.ok(
+    !r.output.includes('landed'),
+    `the SIGTERM was deferred past the blocking work:\n${r.output}`,
+  )
+  assert.equal(existsSync(fastLaneWaitPath(dir)), false)
 })

@@ -4,8 +4,10 @@
  * at its cycle boundary (merge-train-queue.mjs `drainRollingTrain`) and yields (`YIELD_FAST_LANE`) instead of
  * claiming the next batch, so the fast lane takes the flock next. The marker records its writer's boot-safe owner
  * identity (boot-safe-lock.mts): a marker whose owner is gone, from another boot, or whose pid was reused is ignored (a
- * killed fast lane never parks the train). `withFastLaneWaitSignalCleanup` also removes the marker on SIGINT/SIGTERM.
- * `--status` shows the live wait.
+ * killed fast lane never parks the train). While its marker is published the writer also traps SIGINT/SIGTERM to remove it
+ * before exiting (128 + signo); the trap lives exactly as long as the marker, so once the flock is taken the default
+ * signal action is back and a SIGTERM still kills a fast lane blocked in a synchronous merge-batch at once (the kernel
+ * then releases the fd flock). `--status` shows the live wait.
  */
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -34,7 +36,10 @@ export function fastLaneWaitPath(stateDir: string): string {
   return join(stateDir, WAIT_FILE)
 }
 
-/** Publish (or refresh) this process's wait (tmp + rename: a reader never sees a torn marker). */
+/**
+ * Publish (or refresh) this process's wait (tmp + rename: a reader never sees a torn marker) and trap SIGINT/SIGTERM
+ * until `clearFastLaneWait` withdraws it.
+ */
 export function writeFastLaneWait(
   stateDir: string,
   w: Omit<FastLaneWait, 'schema' | 'pid' | 'owner'>,
@@ -48,6 +53,7 @@ export function writeFastLaneWait(
     ...w,
     owner: bootIdentity(process.pid),
   }
+  armSignalCleanup(stateDir)
   writeFileSync(tmp, `${JSON.stringify(rec)}\n`)
   renameSync(tmp, file)
 }
@@ -85,8 +91,13 @@ function readIfPresent(file: string): string | null {
   }
 }
 
-/** Remove the marker iff this process owns it (never another fast lane's wait). */
+/**
+ * Remove the marker iff this process owns it (never another fast lane's wait), and restore the default SIGINT/SIGTERM
+ * action: the trap must not outlive the wait, or a signal to a fast lane busy in synchronous merge-batch work would
+ * only queue until the event loop turns (an operator stop lost, the consumer flock held until SIGKILL).
+ */
 export function clearFastLaneWait(stateDir: string): void {
+  disarmSignalCleanup()
   const rec = readFastLaneWait(stateDir, () => true)
   if (rec?.pid !== process.pid) return
   try {
@@ -97,28 +108,31 @@ export function clearFastLaneWait(stateDir: string): void {
 }
 
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const
+type TrappedSignal = keyof typeof SIGNAL_EXIT_CODES
+
+/** The live trap (null: default signal actions). One per process: the fast lane publishes one wait. */
+let armed: ((sig: TrappedSignal) => void) | null = null
 
 /**
- * Run the fast lane with SIGINT/SIGTERM handlers that remove this process's wait marker before exiting with the
- * conventional code (128 + signo): a signal would otherwise skip `waitForFlock`'s `finally { endWait() }` and leave
- * the marker on disk. The handlers are removed once `run` settles.
+ * Trap SIGINT/SIGTERM while the marker is on disk: a signal would otherwise skip `waitForFlock`'s
+ * `finally { endWait() }` and leave the marker behind. The handler removes it and exits 128 + signo.
  */
-export async function withFastLaneWaitSignalCleanup<T>(
-  stateDir: string,
-  run: () => Promise<T>,
-): Promise<T> {
-  const onSignal = (sig: keyof typeof SIGNAL_EXIT_CODES) => {
+function armSignalCleanup(stateDir: string): void {
+  if (armed) return
+  const onSignal = (sig: TrappedSignal): void => {
     clearFastLaneWait(stateDir)
     process.exit(SIGNAL_EXIT_CODES[sig])
   }
+  armed = onSignal
   process.on('SIGINT', onSignal)
   process.on('SIGTERM', onSignal)
-  try {
-    return await run()
-  } finally {
-    process.off('SIGINT', onSignal)
-    process.off('SIGTERM', onSignal)
-  }
+}
+
+function disarmSignalCleanup(): void {
+  if (!armed) return
+  process.off('SIGINT', armed)
+  process.off('SIGTERM', armed)
+  armed = null
 }
 
 /** `--status` line for a live wait (null when no fast lane waits). */
