@@ -28,7 +28,7 @@
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
-import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { firstSight } from './first-sight.ts'
@@ -557,12 +557,10 @@ function querySwapProof(c: SelectorCustodyInput, sel: Selection, anchor: Binding
   if (!isReplaySafeReadMethod(method)) return false
   const carrier = carrierKey(sel.slot)
   const planes = (f: RowFact) => addressSlotsOf(f.x.request)
-  const pathOf = (x: BindingExchange): string => x.request.target.split('?', 1)[0]!
   const swapOf = (x: BindingExchange): string | null => {
     if (x === probe || x.principal !== probe.principal || x.generation !== 'current') return null
-    if (x.origin !== probe.origin || canonicalMethod(x.request.method) !== canonicalMethod(method))
-      return null
-    if (pathOf(x) !== pathOf(probe) || x.request.body !== probe.request.body) return null
+    if (x.origin !== probe.origin || !exchangeOperationBinding(x, probe).bound) return null
+    if (x.request.body !== probe.request.body) return null
     if (!samePlanes(rowFact(x), rowFact(probe), planes, carrier)) return null
     const slot = addressSlotsOf(x.request)?.find(s => carrierKey(s) === carrier)
     return slot === undefined ? null : swappedInt(sel.slot, slot, node)
