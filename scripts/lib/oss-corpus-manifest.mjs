@@ -193,7 +193,8 @@ function assertExistingTwinSameSplit(existing, member) {
  * Explicit cohort pin; held-out repos may only graduate to `graduated_eval`, and a repo with held-out
  * provenance (`wasHeldOut`) or in `graduated_eval` can never be demoted into `train` / `clean_twin`.
  * A vulnerable / clean-twin pair is ONE unit: a twin inherits its member's held-out / graduated provenance, and
- * pinning a member held out stamps `wasHeldOut` on every twin it has.
+ * pinning a member held out stamps `wasHeldOut` on every twin it has. A clean twin may only be pinned into a
+ * `held_out_*` cohort when its vulnerable member is already held out (never straddling train / held-out).
  */
 export function pinCohort(manifest, rawSlug, cohort) {
   const slug = normalizeSlug(rawSlug)
@@ -202,6 +203,12 @@ export function pinCohort(manifest, rawSlug, cohort) {
   if (prev && isHeldOut(prev.cohort) && !isHeldOut(cohort) && cohort !== 'graduated_eval')
     throw fail(`cohort firewall: a held-out repo can only graduate to graduated_eval`)
   const member = prev && 'cleanTwinOf' in prev ? repoEntry(manifest, prev.cleanTwinOf) : undefined
+  // The pair moves as ONE unit: a clean twin can sit held out only beside a held-out vulnerable member, else
+  // the member stays train-side (auditable) while its twin is held out. Pin the vulnerable member instead.
+  if (member && isHeldOut(cohort) && !isHeldOut(member.cohort))
+    throw fail(
+      `cohort firewall: pin the vulnerable member held out first (a clean twin follows its member's split)`,
+    )
   const sealed = entry => hasHeldOutProvenance(entry) || entry?.cohort === 'graduated_eval'
   if ((sealed(prev) || sealed(member)) && TRAINING_COHORTS.has(cohort))
     throw fail(
@@ -218,13 +225,16 @@ export function pinCohort(manifest, rawSlug, cohort) {
 }
 
 /**
- * THE authoritative held-out predicate (fail-closed): unknown repos, `held_out_*` repos, and clean twins whose
- * vulnerable member is held out, unknown, or itself a twin are all held out.
+ * THE authoritative held-out predicate (fail-closed): unknown repos, `held_out_*` repos, clean twins whose
+ * vulnerable member is held out, unknown, or itself a twin, and vulnerable members with a `held_out_*` twin
+ * (a pair is ONE unit) are all held out.
  */
 export function isHeldOutRepo(manifest, rawSlug) {
-  const entry = repoEntry(manifest, normalizeSlug(rawSlug))
+  const slug = normalizeSlug(rawSlug)
+  const entry = repoEntry(manifest, slug)
   if (!entry || isHeldOut(entry.cohort)) return true
-  if (!('cleanTwinOf' in entry)) return false
+  if (!('cleanTwinOf' in entry))
+    return Object.values(manifest.repos).some(t => t.cleanTwinOf === slug && isHeldOut(t.cohort))
   const member = repoEntry(manifest, entry.cleanTwinOf)
   return !member || 'cleanTwinOf' in member || isHeldOut(member.cohort)
 }
@@ -255,7 +265,7 @@ export function assertOfflineAuditAllowed(manifest, rawSlug) {
     throw fail(
       isHeldOut(entry.cohort)
         ? `cohort firewall: offline audit refused for ${entry.cohort} repos`
-        : `cohort firewall: offline audit refused for the clean twin of a held-out repo`,
+        : `cohort firewall: offline audit refused for a member of a held-out vulnerable / clean-twin pair`,
     )
   return { slug, cohort: entry.cohort }
 }
