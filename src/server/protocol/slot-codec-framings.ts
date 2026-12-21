@@ -87,13 +87,12 @@ function splitUnescapedDots(key: string): string[] {
   out.push(key.slice(start))
   return out
 }
-const MAX_JSONRPC_METHOD_LENGTH = 128
 const isJsonRpcMethodChar = (ch: string): boolean =>
   isLetter(ch) || isDigit(ch) || ch === '_' || ch === '.' || ch === ':' || ch === '/' || ch === '-'
 /** JSON-RPC method name: identifier start, then `[\w.:/-]`, at most 128 characters. */
 const isJsonRpcMethodName = (v: string): boolean =>
   v.length >= 1 &&
-  v.length <= MAX_JSONRPC_METHOD_LENGTH &&
+  v.length <= 128 &&
   (isLetter(v[0]!) || v[0] === '_') &&
   [...v.slice(1)].every(isJsonRpcMethodChar)
 /** JSON-RPC 2.0 envelope members (never entity slots). */

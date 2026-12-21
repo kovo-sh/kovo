@@ -52,11 +52,10 @@ const leadRun = (v: string, pred: (ch: string) => boolean): number => {
 /** ASCII-only lowercase (a non-ASCII letter never folds into an ASCII one, matching regex `/i` without `u`). */
 const asciiLower = (v: string): string => [...v].map(ch => (isUpper(ch) ? ch.toLowerCase() : ch)).join('')
 
-const MAX_PARAM_NAME_LENGTH = 64
 /** Route parameter name: an identifier start, then `[A-Za-z0-9_-]`, at most 64 characters. */
 const isParamName = (v: string): boolean =>
   v.length >= 1 &&
-  v.length <= MAX_PARAM_NAME_LENGTH &&
+  v.length <= 64 &&
   (isLetter(v[0]!) || v[0] === '_') &&
   every(v, ch => isAlnum(ch) || isIdSep(ch))
 
@@ -103,7 +102,7 @@ function djangoParamName(segment: string): string | undefined {
 function isGenericBracketParam(segment: string): boolean {
   for (const [open, close] of [['[', ']'], ['{', '}'], ['<', '>']] as const) {
     const inner = enclosed(segment, open, close)
-    if (inner !== undefined && inner.length >= 1 && inner.length <= MAX_PARAM_NAME_LENGTH && !inner.includes(close))
+    if (inner !== undefined && inner.length >= 1 && inner.length <= 64 && !inner.includes(close))
       return true
   }
   return false

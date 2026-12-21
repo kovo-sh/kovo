@@ -99,20 +99,20 @@ const isLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A'
 const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 const isAlnum = (ch: string): boolean => isLetter(ch) || isDigit(ch)
 const isSpace = (ch: string): boolean => ch !== '' && ch.trim() === ''
-const asciiLower = (v: string): string => [...v].map(ch => (ch >= 'A' && ch <= 'Z' ? ch.toLowerCase() : ch)).join('')
-const MAX_COMPOSE_NAME_LENGTH = 64
+const asciiLower = (v: string): string =>
+  [...v].map(ch => (ch >= 'A' && ch <= 'Z' ? ch.toLowerCase() : ch)).join('')
 
 /** Compose object name (service / network / profile / alias): alphanumeric start, then `[A-Za-z0-9_.-]`, <= 64 chars. */
 const isComposeName = (v: string): boolean =>
   v.length >= 1 &&
-  v.length <= MAX_COMPOSE_NAME_LENGTH &&
+  v.length <= 64 &&
   isAlnum(v[0]!) &&
   [...v].every(ch => isAlnum(ch) || ch === '_' || ch === '.' || ch === '-')
 
 /** POSIX environment variable name: letter or `_` start, then `[A-Za-z0-9_]`, <= 64 chars. */
 const isEnvName = (v: string): boolean =>
   v.length >= 1 &&
-  v.length <= MAX_COMPOSE_NAME_LENGTH &&
+  v.length <= 64 &&
   (isLetter(v[0]!) || v[0] === '_') &&
   [...v].every(ch => isAlnum(ch) || ch === '_')
 
@@ -351,7 +351,12 @@ function normalizeVolumes(value: unknown, path: string): ComposeVolumeSpec[] {
 }
 
 /** Compose duration units (case-sensitive) and their millisecond multipliers. */
-const DURATION_UNIT_MS: Readonly<Record<string, number>> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 }
+const DURATION_UNIT_MS: Readonly<Record<string, number>> = {
+  ms: 1,
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+}
 
 function parseDurationMs(value: unknown, label: string): number {
   if (typeof value === 'number') {
@@ -362,7 +367,8 @@ function parseDurationMs(value: unknown, label: string): number {
   const text = value.trim()
   const numberLength = leadingDecimalLength(text)
   const unit = text.slice(numberLength)
-  if (numberLength === 0 || !Object.hasOwn(DURATION_UNIT_MS, unit)) fail(label, 'must be a duration like "10s" or "500ms"')
+  if (numberLength === 0 || !Object.hasOwn(DURATION_UNIT_MS, unit))
+    fail(label, 'must be a duration like "10s" or "500ms"')
   const amount = Number(text.slice(0, numberLength))
   const multiplier = DURATION_UNIT_MS[unit]!
   const ms = Math.round(amount * multiplier)
@@ -488,7 +494,16 @@ const DEPLOY_RESOURCE_KEYS = ['limits', 'reservations']
 const DEPLOY_LIMIT_KEYS = ['cpus', 'memory', 'pids']
 const DEPLOY_RESERVATION_KEYS = ['cpus', 'memory', 'devices', 'generic_resources']
 /** Byte-size unit suffixes (case-insensitive); an empty suffix means bytes. */
-const BYTE_SIZE_UNITS: Readonly<Record<string, true>> = { '': true, b: true, k: true, kb: true, m: true, mb: true, g: true, gb: true }
+const BYTE_SIZE_UNITS: Readonly<Record<string, true>> = {
+  '': true,
+  b: true,
+  k: true,
+  kb: true,
+  m: true,
+  mb: true,
+  g: true,
+  gb: true,
+}
 
 /** A byte size like `512m`, `1.5 GB`, or `1024`: decimal, optional whitespace, optional unit. */
 function isByteSize(v: string): boolean {

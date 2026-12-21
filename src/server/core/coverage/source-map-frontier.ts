@@ -78,7 +78,9 @@ const SERVER_TEMPLATE_EXT_TABLE: Readonly<Record<string, true>> = {
   '.proto': true,
   '.sql': true,
 }
-export const SERVER_TEMPLATE_SOURCE_EXTS: ReadonlySet<string> = new Set(Object.keys(SERVER_TEMPLATE_EXT_TABLE))
+export const SERVER_TEMPLATE_SOURCE_EXTS: ReadonlySet<string> = new Set(
+  Object.keys(SERVER_TEMPLATE_EXT_TABLE),
+)
 
 /** Server-side source extensions across mainstream languages plus executable templates / schemas (lockfiles never match). */
 const POLYGLOT_CODE_EXT_TABLE: Readonly<Record<string, true>> = {
@@ -130,19 +132,21 @@ export const POLYGLOT_SOURCE_EXTS: ReadonlySet<string> = new Set([
 
 /** Toolchain output / dependency trees beyond the shared walker's skip set (incl. exported framework build assets). */
 const POLYGLOT_EXTRA_SKIP_DIR_TABLE: Readonly<Record<string, true>> = {
-  '_next': true,
-  '_build': true,
-  'deps': true,
+  _next: true,
+  _build: true,
+  deps: true,
   '.gradle': true,
-  'bower_components': true,
-  'Pods': true,
+  bower_components: true,
+  Pods: true,
   '.dart_tool': true,
   'zig-cache': true,
   'zig-out': true,
-  'Debug': true,
-  'Release': true,
+  Debug: true,
+  Release: true,
 }
-const POLYGLOT_EXTRA_SKIP_DIRS: ReadonlySet<string> = new Set(Object.keys(POLYGLOT_EXTRA_SKIP_DIR_TABLE))
+const POLYGLOT_EXTRA_SKIP_DIRS: ReadonlySet<string> = new Set(
+  Object.keys(POLYGLOT_EXTRA_SKIP_DIR_TABLE),
+)
 
 /** HTTP-method tokens (case-insensitive, optionally `*Mapping`) that register a route when applied to a path literal. */
 const ROUTE_METHOD_TOKENS: Readonly<Record<string, true>> = {
@@ -206,7 +210,8 @@ function pathLiteralCallStart(text: string, open: number): number {
   const paren = skipSpaceBack(text, open - 1)
   if (paren < 0 || text[paren] !== '(') return -1
   const wordEnd = skipSpaceBack(text, paren - 1)
-  for (let i = runStartBack(text, wordEnd, isWordChar); i <= wordEnd; i += 1) if (isIdentStart(text[i]!)) return i
+  for (let i = runStartBack(text, wordEnd, isWordChar); i <= wordEnd; i += 1)
+    if (isIdentStart(text[i]!)) return i
   return -1
 }
 
@@ -231,11 +236,17 @@ function routeRegistrationStart(text: string, open: number): number {
   if (wordStart > i) return -1
   const word = text.slice(wordStart, i + 1).toLowerCase()
   const method = word.endsWith(MAPPING_SUFFIX) ? word.slice(0, -MAPPING_SUFFIX.length) : ''
-  return Object.hasOwn(ROUTE_METHOD_TOKENS, word) || Object.hasOwn(ROUTE_METHOD_TOKENS, method) ? wordStart : -1
+  return Object.hasOwn(ROUTE_METHOD_TOKENS, word) || Object.hasOwn(ROUTE_METHOD_TOKENS, method)
+    ? wordStart
+    : -1
 }
 
 /** Non-overlapping, leftmost-first count of literals whose `startOf` shape matches (a later match never reuses text). */
-function countShapes(text: string, literals: readonly PathLiteral[], startOf: (text: string, open: number) => number): number {
+function countShapes(
+  text: string,
+  literals: readonly PathLiteral[],
+  startOf: (text: string, open: number) => number,
+): number {
   let n = 0
   let lastEnd = 0
   for (const lit of literals) {

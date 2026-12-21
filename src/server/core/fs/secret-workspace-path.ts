@@ -10,7 +10,8 @@
 import { extname } from 'node:path'
 
 /** Exact-key lookup over a literal table (`Object.hasOwn`, so prototype names like `constructor` never match). */
-const tableHas = (table: Readonly<Record<string, true>>, key: string): boolean => Object.hasOwn(table, key)
+const tableHas = (table: Readonly<Record<string, true>>, key: string): boolean =>
+  Object.hasOwn(table, key)
 
 const SECRET_EXTENSIONS: Readonly<Record<string, true>> = {
   '.key': true,
@@ -85,7 +86,12 @@ const CREDENTIAL_STEM = 'credentials'
 /** Leaf suffixes that always name a secret file (`app.credentials`, `db.secret`, `prod.secrets`). */
 const SECRET_LEAF_SUFFIXES = ['.credentials', '.secret', '.secrets'] as const
 /** SSH identity key algorithms (`id_rsa`, `id_ed25519`, ...). */
-const SSH_IDENTITY_ALGORITHMS: Readonly<Record<string, true>> = { rsa: true, dsa: true, ecdsa: true, ed25519: true }
+const SSH_IDENTITY_ALGORITHMS: Readonly<Record<string, true>> = {
+  rsa: true,
+  dsa: true,
+  ecdsa: true,
+  ed25519: true,
+}
 
 const isStemSeparator = (ch: string | undefined): boolean => ch === '.' || ch === '_' || ch === '-'
 
@@ -95,10 +101,18 @@ const isStemSeparator = (ch: string | undefined): boolean => ch === '.' || ch ==
  */
 function isCredentialFileBase(base: string): boolean {
   if (SECRET_LEAF_SUFFIXES.some(suffix => base.endsWith(suffix))) return true
-  for (let at = base.indexOf(CREDENTIAL_STEM); at >= 0; at = base.indexOf(CREDENTIAL_STEM, at + 1)) {
+  for (
+    let at = base.indexOf(CREDENTIAL_STEM);
+    at >= 0;
+    at = base.indexOf(CREDENTIAL_STEM, at + 1)
+  ) {
     if (at > 0 && !isStemSeparator(base[at - 1])) continue
     const rest = base.slice(at + CREDENTIAL_STEM.length)
-    if (rest === '' || (rest.startsWith('.') && tableHas(CREDENTIAL_FILE_EXTENSIONS, rest.slice(1)))) return true
+    if (
+      rest === '' ||
+      (rest.startsWith('.') && tableHas(CREDENTIAL_FILE_EXTENSIONS, rest.slice(1)))
+    )
+      return true
   }
   return false
 }
@@ -108,7 +122,8 @@ function isSshIdentityBase(base: string): boolean {
   if (!base.startsWith('id_')) return false
   for (const algorithm of Object.keys(SSH_IDENTITY_ALGORITHMS)) {
     const end = 3 + algorithm.length
-    if (base.startsWith(algorithm, 3) && (base.length === end || isStemSeparator(base[end]))) return true
+    if (base.startsWith(algorithm, 3) && (base.length === end || isStemSeparator(base[end])))
+      return true
   }
   return false
 }
@@ -130,6 +145,7 @@ export function isSecretWorkspacePath(filePath: string): boolean {
   const base = segments[segments.length - 1]!.toLowerCase()
   if (base === '.env.example') return false
   if (base.startsWith('.env.')) return true
-  if (tableHas(SECRET_EXACT_BASENAMES, base) || tableHas(SECRET_EXTENSIONS, extname(base))) return true
+  if (tableHas(SECRET_EXACT_BASENAMES, base) || tableHas(SECRET_EXTENSIONS, extname(base)))
+    return true
   return isSshIdentityBase(base) || isCredentialFileBase(base)
 }
