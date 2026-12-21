@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { brokerBearerCustody } from './helpers/broker-bearer-wire-auth-custody.ts'
+import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import type { ProveCredentialVaultPort } from '../src/server/verify/coding-prove/prove-auth-handshake.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import {
@@ -180,7 +180,7 @@ async function proveBridge(
   const origin = await serveApp(t, binds, roles, baked)
   const counters: string[] = []
   const factLog = new HostFactLog()
-  const wireAuthCustodyOf = brokerBearerCustody('bridge')
+  const wireAuthCustodyOf = brokerWireCustody('bridge')
   // Upstream-login session key -> the token its vault login minted (the broker's isolated-session custody).
   const minted = new Map<string, string>()
   let mints = 0
@@ -217,7 +217,7 @@ async function proveBridge(
         persona: anon ? null : persona,
         headers,
         url,
-        response: res.headers,
+        setCookie: res.headers.getSetCookie(),
       }),
     })
     const wire = anon

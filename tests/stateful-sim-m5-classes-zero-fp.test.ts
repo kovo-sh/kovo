@@ -6,7 +6,8 @@
  *
  *   1. protocol worlds  — `step_up_bypass` via `stepUpContractCustodyRequest` (host `stepUpFactorTwinAttested`, body AND
  *      header-carried `X-OTP`) -> `dispatchNonAuthzCustody`; `csrf_bypass` labelled by `csrfTokenStateOf`; sealed
- *      `temporal_revocation` over logout / refresh rotations. Invariant `inv:m5_protocol_clean_zero_fp`.
+ *      `temporal_revocation` (causal `read_replay_post_revoke` over a broker-custody ledger) over logout / refresh
+ *      rotations. Invariant `inv:m5_protocol_clean_zero_fp`.
  *   2. race + upload    — `serial_twin_race` (protocol_state dispatch), `economic_conservation` and
  *      `signed_url_upload_policy` over atomic voucher / purchase bursts and bounded presigned mints.
  *      Invariant `inv:m5_race_and_upload_clean_zero_fp`.
@@ -19,10 +20,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
-import {
-  evaluateEconomicConservation,
-  evaluateTemporalRevocation,
-} from '../src/server/kernel/index.ts'
+import { evaluateEconomicConservation } from '../src/server/kernel/index.ts'
 import {
   attestFileBoundaryDirSnapshot as attestSnap,
   attestFileBoundarySentinel as attestSentinel,
@@ -50,6 +48,12 @@ import {
   type StepContext,
 } from './sim/stateful-sim.ts'
 import { withHostCanaries } from './helpers/query-diff-canaries.ts'
+import {
+  settleTemporalCausal,
+  temporalLedger,
+  temporalReadReplayRequest,
+  type TemporalCausalVerdict,
+} from './helpers/temporal-causal-request.ts'
 
 const ORIGIN = 'https://app.m5.test'
 const EVIL = 'https://evil.m5.test'
@@ -305,6 +309,20 @@ const hostFact = (x: Rx) =>
     rawResponseBody: x.responseBody,
     actor: x.actor,
   }) as never
+/** The fact-ledger view of one recorded exchange (`temporal_revocation` causal settlement). */
+const ledgerHop = (x: Rx) => ({
+  exchangeId: x.exchangeId,
+  seq: x.seq,
+  origin: ORIGIN,
+  method: x.method,
+  pathAndQuery: x.pathAndQuery,
+  actorPersona: x.actor,
+  status: x.status,
+  requestHeaders: x.requestHeaders,
+  requestBody: x.requestBody ?? null,
+  responseHeaders: x.responseHeaders,
+  responseBody: x.responseBody,
+})
 /** Planted relaxation: the attestation reads `Authorization` as a plain (non-credential) factor header. */
 const authAsFactor = (x: Rx): Rx => {
   const { authorization, ...rest } = x.requestHeaders
@@ -417,11 +435,13 @@ function judgeCsrf(w: PWorld, probe: Rx, canary: string): void {
   }
 }
 
-/** Every logout / refresh, against every earlier same-persona 2xx read and every later same-persona replay. */
-function judgeRevocation(w: PWorld, event: Rx): void {
+/**
+ * Every logout / refresh, against every earlier same-persona 2xx read and every later same-persona replay, settled on
+ * the causal kernel path (a cited `read_replay_post_revoke` over the transcript's broker-custody-sealed `ledger`).
+ */
+const REVOCATION_VERDICTS = new WeakMap<PWorld, Map<string, TemporalCausalVerdict>>()
+function judgeRevocation(w: PWorld, event: Rx, ledger: ReturnType<typeof temporalLedger>): void {
   const rx = w.t.rx
-  const fp = (x: Rx) => (x.sid ? `fp-${x.sid}` : null)
-  const seal = (x: Rx) => sealed(x, fp(x))
   const kind = event.pathAndQuery.endsWith('/logout') ? 'logout' : 'token_revoke'
   const read = (x: Rx, p: string) => x.method === 'GET' && x.pathAndQuery === p
   const effBefore = rx.findLast(x => read(x, SECURITY) && x.sid === event.sid && x.seq < event.seq)
@@ -438,18 +458,31 @@ function judgeRevocation(w: PWorld, event: Rx): void {
     )) {
       const effect =
         effBefore && effAfter && effAfter.seq < replay.seq
-          ? { before: seal(effBefore), after: seal(effAfter) }
+          ? { servedBefore: effBefore.exchangeId, deniedAfter: effAfter.exchangeId }
           : null
-      const v = evaluateTemporalRevocation({
-        mode: 'same_surface_reuse',
-        revocationKind: kind,
-        revokedCredentialFingerprint: fp(event) ?? '',
-        baselineAuthRead: seal(base),
-        revocationEvent: seal(event),
-        postRevokeReplay: seal(replay),
-        anonControl: seal(anon),
-        revocationEffect: effect,
-      })
+      const cited = {
+        revocation: kind,
+        revoke: event.exchangeId,
+        ownBefore: base.exchangeId,
+        replay: replay.exchangeId,
+        anonControl: anon.exchangeId,
+        effect,
+      } as const
+      // The round window: every exchange from the earliest cited arm through the replay (its latest arm), as a live
+      // prove round's ledger holds; one arm tuple thus settles to one verdict at every later check (memoized per world).
+      const first = Math.min(base.seq, anon.seq, event.seq, effect ? effBefore!.seq : event.seq)
+      const memo = REVOCATION_VERDICTS.get(w) ?? new Map<string, TemporalCausalVerdict>()
+      REVOCATION_VERDICTS.set(w, memo)
+      const key = JSON.stringify(cited)
+      const v =
+        memo.get(key) ??
+        settleTemporalCausal(
+          temporalReadReplayRequest(
+            ledger.filter(x => x.seq >= first && x.seq <= replay.seq),
+            cited,
+          ),
+        )
+      memo.set(key, v)
       const arms = () =>
         `base=${base.exchangeId} event=${event.exchangeId} replay=${replay.exchangeId}`
       tally(w.tallies, 'temporal_revocation', v, 'inv:m5_protocol_clean_zero_fp', arms)
@@ -472,11 +505,14 @@ function judgeProtocol(w: PWorld): void {
       judgeCsrf(w, x, String(canary))
   }
   const fresh = rx.slice(w.judged).some(x => x.method === 'GET')
-  if (fresh)
-    for (const ev of rx.filter(
+  if (fresh) {
+    const events = rx.filter(
       x => x.method === 'POST' && /\/(logout|refresh)$/.test(x.pathAndQuery),
-    ))
-      judgeRevocation(w, ev)
+    )
+    // The transcript's complete fact ledger, sealed once per check under one run's broker wire-auth custody.
+    const ledger = events.length === 0 ? [] : temporalLedger('m5-protocol', rx.map(ledgerHop))
+    for (const ev of events) judgeRevocation(w, ev, ledger)
+  }
   w.judged = rx.length
 }
 
@@ -1272,7 +1308,7 @@ describe('stateful sim: M5 protocol-state clean worlds (step-up incl. X-OTP, CSR
       assertExplored(tallies, {
         step_up_bypass: 'step_up_bypass_probe_rejected',
         csrf_bypass: 'csrf_bypass_probe_rejected',
-        temporal_revocation: 'replay_denied_revocation_enforced',
+        temporal_revocation: 'probe_not_served',
       })
     })
 

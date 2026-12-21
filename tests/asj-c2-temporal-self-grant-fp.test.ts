@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { brokerBearerCustody } from './helpers/broker-bearer-wire-auth-custody.ts'
+import { brokerWireCustody } from './helpers/broker-wire-auth-custody.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import {
@@ -298,7 +298,7 @@ async function proveSelfGrant(t: TestContext, binds: boolean | 'principal_only',
   const origin = await serveApp(t, binds, roles)
   const counters: string[] = []
   const factLog = new HostFactLog()
-  const wireAuthCustodyOf = brokerBearerCustody('c2')
+  const wireAuthCustodyOf = brokerWireCustody('c2')
   let seq = 0
   const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
     const anon = persona === 'anonymous'
@@ -330,7 +330,7 @@ async function proveSelfGrant(t: TestContext, binds: boolean | 'principal_only',
         persona: anon ? null : persona,
         headers,
         url,
-        response: res.headers,
+        setCookie: res.headers.getSetCookie(),
       }),
     })
     const wire = anon
