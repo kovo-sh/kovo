@@ -19,11 +19,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import type { DbRowTarget, DbSnapshotOwnershipContext } from '../../runtime/lab/db-row-snapshot.ts'
-import type {
-  DbBracketQuiesceCursor,
-  DbPeerReplay,
-  ReadPlane,
-} from './prove-db-bracket-scope.ts'
+import type { DbBracketQuiesceCursor, DbPeerReplay, ReadPlane } from './prove-db-bracket-scope.ts'
 import type { ReadBracketState, ReplayLocated } from './prove-db-read-bracket.ts'
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { TenancyCanaryVerdict } from '../../kernel/index.ts'

@@ -230,7 +230,9 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         // The owner's server-rendered note page (HTML): only the note's owner is served it.
         const page = /^\/notes\/(\d+)$/.exec(url.pathname)
         if (page !== null && req.method === 'GET') {
-          const row = db.prepare('SELECT owner_id, title FROM notes WHERE id = ?').get(Number(page[1]))
+          const row = db
+            .prepare('SELECT owner_id, title FROM notes WHERE id = ?')
+            .get(Number(page[1]))
           const own = row as { owner_id: number; title: string } | undefined
           if (own === undefined || own.owner_id !== me) return send(404, { error: 'not_found' })
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -595,7 +597,10 @@ describe('DBOP W1: the sealed DB read window (M2, seam edges E8 / E9 / E10)', ()
       assert.equal(r.counters.get(`coding_prove.db_row_read.${c}`), 2, `${c}: ${dump(r)}`)
     assert.equal(r.counters.get('coding_prove.db_row_read.sPost.late'), undefined, dump(r))
     // E7: the seq cursor anchored each window on the round's lease (no warmup hop in the script).
-    assert.ok((r.counters.get('coding_prove.db_row_read.quiesce_cursor_anchored') ?? 0) >= 2, dump(r))
+    assert.ok(
+      (r.counters.get('coding_prove.db_row_read.quiesce_cursor_anchored') ?? 0) >= 2,
+      dump(r),
+    )
     for (const v of ['db_row_diff_window_intruded', 'db_row_diff_origin_not_quiesced'])
       assert.equal(r.counters.get(`coding_prove.db_row_read.vetoed.${v}`), undefined, dump(r))
   })

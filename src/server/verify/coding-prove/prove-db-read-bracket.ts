@@ -455,7 +455,8 @@ async function settleOnce(
   const sealedOnArrival = b.reads.get('sPost')?.fact
   if (sealedOnArrival === undefined) core.onCounter?.('coding_prove.db_row_read.sPost.late')
   const sPost =
-    sealedOnArrival ?? (await captureRead(core, state, b, 'sPost', effectiveRoundSignal(state.signal)))
+    sealedOnArrival ??
+    (await captureRead(core, state, b, 'sPost', effectiveRoundSignal(state.signal)))
   if (sPost === null) return unarmed('db_read_post_snapshot_missing')
   await sendPeerOwn(core, state, b)
   const controls = exchangesBetween(state, sPre.span.endOrder, probeOrder)
@@ -607,7 +608,12 @@ export async function replayBracketedDbRowRead(
     placement: 'sandwich_replay',
     persona: probe.actorPersona,
     role: 'probe',
-    request: { method: probe.method, url: url.href, headers, ...(body === undefined ? {} : { body }) },
+    request: {
+      method: probe.method,
+      url: url.href,
+      headers,
+      ...(body === undefined ? {} : { body }),
+    },
     demandKey: `${probe.actorPersona}\0${probe.method}\0${url.href}\0${body ?? ''}`,
   }
   const dispatch = hostPreProbeArmDispatch(core, state, 'round')

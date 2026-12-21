@@ -672,9 +672,17 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
   } as unknown as RoundState
   let ran = 0
   const signal = AbortSignal.timeout(5000)
-  await bracketDbRowPreWindow(core, state, hop, signal, async () => void ran++, (async () => {
-    throw new Error('no arm is dispatched before a complete s0')
-  }) as never, UNPLANTED_HOP)
+  await bracketDbRowPreWindow(
+    core,
+    state,
+    hop,
+    signal,
+    async () => void ran++,
+    (async () => {
+      throw new Error('no arm is dispatched before a complete s0')
+    }) as never,
+    UNPLANTED_HOP,
+  )
   assert.equal(ran, 1, 'the round own arms always run')
   return state.dbRowSnapshots.scope?.target.pk ?? null
 }

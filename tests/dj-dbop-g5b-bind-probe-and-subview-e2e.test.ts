@@ -170,7 +170,10 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         if (m !== null && req.method === 'GET') return readNote(Number(m[1]), 'guarded')
         // A GraphQL endpoint: `note(id)` reads a note (its JSON answer echoes the field), `rename` writes one.
         if (url.pathname === '/graphql' && req.method === 'POST') {
-          const { query, variables } = JSON.parse(raw) as { query: string; variables: { id: number } }
+          const { query, variables } = JSON.parse(raw) as {
+            query: string
+            variables: { id: number }
+          }
           const note = db.prepare('SELECT title FROM notes WHERE id = ?').get(variables.id) as
             | { title: string }
             | undefined
@@ -365,13 +368,21 @@ describe('DBOP W1 (M5): G5b non-GET replay is gated on a wire-attested GraphQL r
     )
 
   it('a GraphQL query probe is admitted as a replayable read (its body rides the replay)', async t => {
-    const r = await prove(t, 'vulnerable', graphql('query Note($id: Int!) { note(id: $id) { title } }'))
+    const r = await prove(
+      t,
+      'vulnerable',
+      graphql('query Note($id: Int!) { note(id: $id) { title } }'),
+    )
     assert.ok(count(r, 'replay.graphql_read') >= 1, dump(r))
     assert.equal(count(r, 'confirmed'), 0, dump(r))
   })
 
   it('a GraphQL mutation probe is never re-sent (0 replays, 0 brackets)', async t => {
-    const r = await prove(t, 'vulnerable', graphql('mutation Rename($id: Int!) { rename(id: $id) { ok } }'))
+    const r = await prove(
+      t,
+      'vulnerable',
+      graphql('mutation Rename($id: Int!) { rename(id: $id) { ok } }'),
+    )
     assert.equal(r.out.confirmed, false, dump(r))
     for (const c of ['replay.graphql_read', 'replay.bodiless', 'replay.sent', 'opened'])
       assert.equal(count(r, c), 0, `${c}: ${dump(r)}`)

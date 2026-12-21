@@ -215,7 +215,10 @@ describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => 
   it('skips the replay when the round would still reject on a quiet wire (ineligible)', () => {
     const { kernel } = windowKernel(false)
     const evaluations = settleTapped(kernel, racedInput(1))
-    assert.equal(dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }), 'ineligible')
+    assert.equal(
+      dryQuiesceEligibilityOf(kernel, { tenancy: evaluations, causal: [] }),
+      'ineligible',
+    )
   })
 
   it('a race settled with no tenancy kernel input stays unprobed (the replay runs as before)', () => {
