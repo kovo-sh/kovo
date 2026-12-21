@@ -1,4 +1,5 @@
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { decodeRawWireJson } from '../evidence-view/wire-completeness.ts'
 import { isSubstantiveMetaKey, jsonSubstantiveness } from '../fact-graph/predicates.ts'
 import {
@@ -150,13 +151,23 @@ function stepWithDecodedJson(step: ImpactStep): ImpactStep {
   return raw?.decoded.ok ? { ...step, json: raw.decoded.value } : step
 }
 
-/** Self-read check over decoded wire JSON (replacing `step` in `steps` so reference exclusion holds). */
+/** Self-read readings: `step.json` (else the decoded body) plus BOTH readings of a raw body repeating a key. */
+function selfReadJsonReadings(step: ImpactStep): readonly unknown[] {
+  const given = step.json !== undefined ? [step.json] : []
+  const raw = decodeStepBodyJson(step)
+  if (raw?.decoded.ok) return step.json !== undefined ? given : [raw.decoded.value]
+  const wj = raw?.decoded.reason === 'json_duplicate_key' ? parseWireJsonText(raw.trimmed) : null
+  return wj?.kind === 'duplicate_key' ? [...given, wj.firstWins, wj.lastWins] : given
+}
+
+/** Self-read veto over every reading (replacing `step` in `steps` so reference exclusion holds); ANY own reading vetoes. */
 function probeSelfRead(step: ImpactStep, steps: readonly ImpactStep[]): boolean {
-  const decoded = stepWithDecodedJson(step)
-  return probeOwnsServedRecord(
-    decoded,
-    decoded === step ? steps : steps.map(s => (s === step ? decoded : s)),
-  )
+  const readings = selfReadJsonReadings(step)
+  if (readings.length === 0) return probeOwnsServedRecord(step, steps)
+  return readings.some(json => {
+    const read: ImpactStep = { ...step, json }
+    return probeOwnsServedRecord(read, steps.map(s => (s === step ? read : s)))
+  })
 }
 
 /** The step serves a record with substantive (non-denial, non-metadata, non-empty) JSON or body content. */
