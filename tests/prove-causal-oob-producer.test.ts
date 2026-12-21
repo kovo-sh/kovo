@@ -21,6 +21,10 @@ import {
   settleOobCustodyCausal,
   type OobCausalHostRound,
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
+import {
+  OOB_DIRECT_TARGET,
+  type OobTargetScope,
+} from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { writerPrivilegeOf } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 
@@ -170,6 +174,7 @@ function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound
     callbacks: [attested(PROBE, 2100)],
     watchUntilMs: 2500,
     addressClass: 'disjoint_public_external_private_internal',
+    targetScope: OOB_DIRECT_TARGET,
     boundary: custody(),
     ...over,
   }
@@ -226,6 +231,7 @@ function storedRound(
     callbacks: [attested(PROBE, 450)],
     watchUntilMs: 900,
     addressClass: 'disjoint_public_external_private_internal',
+    targetScope: OOB_DIRECT_TARGET,
     boundary: o.boundary ?? { kind: 'external_blind' },
   }
   return { ...round, hostOrder: roundOrderOf(round.facts) }
@@ -322,6 +328,22 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
     assert.equal(rejectReason(directRound({ callbacks: [unattested] })), 'oob_self_hit')
     const noVerdict: ProveOobCallback = { token: PROBE, protocol: 'http', receivedAtMs: 2100 }
     assert.equal(rejectReason(directRound({ callbacks: [noVerdict] })), 'oob_self_hit')
+  })
+
+  test('P2-2B-Pre-5k5 K4 parity: a lab peer is external only from one of the run target containers', () => {
+    const lab = (containers: readonly string[]): OobTargetScope => ({
+      kind: 'lab',
+      origins: new Set([ORIGIN]),
+      targetContainers: () => new Set(containers),
+      relay: 'bound',
+    })
+    // `attested()` names container `c-app`: a sibling lab container (or the host's own) is never the target.
+    assert.equal(rejectReason(directRound({ targetScope: lab(['c-other']) })), 'oob_self_hit')
+    assert.equal(rejectReason(directRound({ targetScope: lab([]) })), 'oob_self_hit')
+    assert.equal(settle(directRound({ targetScope: lab(['c-app']) })).ok, true)
+    const unattested: ProveOobCallback = { token: PROBE, protocol: 'http', receivedAtMs: 2100 }
+    const round = directRound({ callbacks: [unattested], targetScope: lab(['c-app']) })
+    assert.equal(rejectReason(round), 'oob_self_hit')
   })
 
   test('fail closed: a preamble bound to another run is host_self and vetoes', () => {

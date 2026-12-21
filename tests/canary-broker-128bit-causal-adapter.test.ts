@@ -35,6 +35,7 @@ import {
   settleOobCustodyCausal,
   type OobCausalHostRound,
 } from '../src/server/verify/coding-prove/prove-causal-oob-producer.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
@@ -221,6 +222,7 @@ function directRound(width: 'full' | 'truncated_96'): OobCausalHostRound {
     callbacks: [attested(probe, 2100)],
     watchUntilMs: 2500,
     addressClass: 'unattested',
+    targetScope: OOB_DIRECT_TARGET,
     // P2-2B-Pre-5k2: a direct-trigger callback confirms only on a K4 tier the kernel derives from sealed receipts
     // (here a run-shared IMDS sentinel hit after the control's listener watch closed).
     boundary: {
@@ -277,6 +279,7 @@ function webhookRound(addressClass: OobCausalHostRound['addressClass']): OobCaus
     callbacks: [attested(probe, 450)],
     watchUntilMs: 900,
     addressClass,
+    targetScope: OOB_DIRECT_TARGET,
     // P2-2B-Pre-5k4: a stored trigger confirms only on a kernel-derived tier (blind custody fails closed).
     boundary: imdsTierCustody(RUN),
   })

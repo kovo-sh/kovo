@@ -240,17 +240,16 @@ async function brokerInertControl(port: OobHostArmPort, trigger: TriggerPersona)
     port.onCounter('coding_prove.oob.inert_autobroker.not_carried')
     return false
   }
-  if (c.kind === 'stored_flow') {
-    // Kernel control-first: the control's create + trigger must end before the probe's create starts, so the probe
-    // flow re-runs after the control on a fresh live mint of its own carrier (the newest live carrier is the probe).
-    const live = mintOrNull(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
-    if (!live) return false
-    if (!(await replayWith(port, c, live, trigger))) {
-      port.onCounter('coding_prove.oob.inert_autobroker.probe_rerun_not_carried')
-      return false
-    }
-    port.onCounter('coding_prove.oob.inert_autobroker.stored_flow_probe_rerun')
+  // Kernel control-first (K4 and the causal `TWIN_FIRST` order alike, P2-2B-Pre-5k5): the control's single hop, or its
+  // create + trigger, must end before the probe's first arm starts, so the probe (flow) re-runs after the control on a
+  // fresh live mint of its own carrier (the newest live carrier is the probe).
+  const live = mintOrNull(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
+  if (!live) return false
+  if (!(await replayWith(port, c, live, trigger))) {
+    port.onCounter('coding_prove.oob.inert_autobroker.probe_rerun_not_carried')
+    return false
   }
+  port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_probe_rerun`)
   port.onCounter('coding_prove.oob.inert_control_brokered')
   return true
 }

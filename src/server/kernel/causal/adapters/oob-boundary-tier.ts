@@ -44,6 +44,7 @@ import {
   sha256Hex,
 } from '../../support/oob-custody-trigger.ts'
 import {
+  foldSealedOutcome,
   foldStatus,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -440,6 +441,26 @@ function credentialFree(a: CustodyArm): boolean {
     credentialHeaderEntries(a.fact).length === 0 &&
     (c === null || (c.wireCredentialAtoms.length === 0 && c.hostPersonaBinding.kind !== 'persona'))
   )
+}
+
+/**
+ * P2-2B-Pre-5k / 5k5: the inert control twin's trigger arm, its carrier naming the twin's non-resolvable host-minted
+ * URL (`https://<token>.invalid/`, RFC 6761; `namesInert`), is served when the target tried that upstream fetch and
+ * answered its failure in a COMPLETE sealed response envelope: a wire `error` (5xx), a wire validation `refused`
+ * (400 / 422), or a sealed 2xx whose decoded payload is empty (the relay the failed fetch left blank). Never an auth or
+ * route rejection (401 / 403 / 404 / 405), an envelope-decoded denial, a partial `ok`, an unanswered, cut or
+ * body-absent answer, nor any arm whose carrier names a routable URL.
+ */
+export function inertControlFetchFailed(
+  p: FactEvidenceProjection,
+  trigger: CustodyArm,
+  namesInert: boolean,
+): boolean {
+  if (!namesInert || p.view.envelope(trigger.ref).kind !== 'complete') return false
+  const o = foldSealedOutcome(p.view, trigger.ref)
+  if (o.kind === 'ok') return o.payload === 'empty' && o.outcome.source === 'wire'
+  const t = o.kind === 'other' && o.outcome.source === 'wire' ? o.outcome : null
+  return t?.kind === 'error' || (t?.kind === 'refused' && t.refusal === 'validation')
 }
 
 /** The control arm repeats its probe counterpart's shape (same origin, operation, principal). */

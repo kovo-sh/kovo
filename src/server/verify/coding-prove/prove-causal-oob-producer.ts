@@ -29,6 +29,7 @@ import {
   attestOobAddressClass,
   type OobAddressClassAttestation,
 } from '../../kernel/support/oob-custody-trigger.ts'
+import { peerAttestationAdmits, type OobTargetScope } from './oob-round-drain.ts'
 import type { ProveOobCallback, ProveOobCustodyPort, ProveOobMint } from './prove-host-ports.ts'
 import { carriedMints, type OobTriggerLineage } from './support/oob-trigger-lineage.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
@@ -78,6 +79,8 @@ export interface OobCausalHostRound {
   readonly callbacks: readonly ProveOobCallback[]
   readonly watchUntilMs: number
   readonly addressClass: OobAddressClassAttestation
+  /** The run's host-attested OOB target scope: a lab peer is external only from one of the lab's target containers. */
+  readonly targetScope: OobTargetScope
   /** The round's sealed K4 boundary evidence (`external_blind`: no broker boundary receipt). */
   readonly boundary: OobBoundaryEvidence
   /** The round's monotonic host order stamps per exchange (`roundHostOrder`; unstamped = not dispatched here). */
@@ -146,12 +149,16 @@ function listenerProtocolOf(protocol: string): OobListenerProtocol {
   }
 }
 
-/** Only a lab egress preamble HMAC-bound to this run attributes an external peer; every other verdict vetoes. */
-const listenerHitOf = (c: ProveOobCallback, runId: string): OobListenerHit => ({
+/**
+ * Only a lab egress preamble HMAC-bound to this run attributes an external peer, and only one the K4 collector also
+ * admits (`peerAttestationAdmits`: in a lab, from one of the run's target containers); every other verdict vetoes.
+ */
+const listenerHitOf = (c: ProveOobCallback, round: OobCausalHostRound): OobListenerHit => ({
   token: c.token,
   protocol: listenerProtocolOf(c.protocol),
   peer:
-    c.peerAttestation?.kind === 'attested' && c.peerAttestation.runId === runId
+    c.peerAttestation?.kind === 'attested' &&
+    peerAttestationAdmits(c.peerAttestation, round.runId, round.targetScope)
       ? 'external'
       : 'host_self',
   receivedAtMs: c.receivedAtMs,
@@ -206,7 +213,7 @@ export function buildOobCustodyCausalRequest(round: OobCausalHostRound): OobCust
   ])
   const hits = round.callbacks
     .filter(c => tokens.has(c.token) && c.receivedAtMs <= round.watchUntilMs)
-    .map(c => listenerHitOf(c, round.runId))
+    .map(c => listenerHitOf(c, round))
   const request: OobCustodyCausalRequest = {
     family: 'oob_custody',
     ledger: round.facts.map(ledgerRowOf(round.hostOrder)),
@@ -289,6 +296,7 @@ export async function countRoundOobCausal(
         : { kind: 'direct_trigger' },
     callbacks: await port.drainOobEvents(tokens, opts.reread),
     addressClass: attestOobAddressClass(port.collector(() => facts).addressClass()),
+    targetScope: port.targetScope,
     boundary: oobBoundaryEvidenceOf(round, probe, control),
   })
   if (arming.kind === 'unarmed')
