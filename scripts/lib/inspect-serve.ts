@@ -157,8 +157,15 @@ function intParam(values: ReadonlyMap<string, string>, key: string, min: number)
   const value = values.get(key)
   if (value === undefined) return null
   const n = Number(value)
-  if (value === '' || ![...value].every(c => c >= '0' && c <= '9') || !Number.isSafeInteger(n) || n < min)
-    throw new InspectQueryParamError(`${key} must be an integer >= ${min}, got ${JSON.stringify(value)}`)
+  if (
+    value === '' ||
+    ![...value].every(c => c >= '0' && c <= '9') ||
+    !Number.isSafeInteger(n) ||
+    n < min
+  )
+    throw new InspectQueryParamError(
+      `${key} must be an integer >= ${min}, got ${JSON.stringify(value)}`,
+    )
   return n
 }
 
@@ -167,12 +174,20 @@ const WHY_PARAMS = ['oracle', 'op', 'limit'] as const
 
 function timelineFilterOf(params: URLSearchParams): TimelineFilter {
   const v = routeParams(params, TIMELINE_PARAMS)
-  return { kind: textParam(v, 'kind'), afterId: intParam(v, 'after', 0), limit: intParam(v, 'limit', 1) }
+  return {
+    kind: textParam(v, 'kind'),
+    afterId: intParam(v, 'after', 0),
+    limit: intParam(v, 'limit', 1),
+  }
 }
 
 function whyFilterOf(params: URLSearchParams): WhyFilter {
   const v = routeParams(params, WHY_PARAMS)
-  return { oracle: textParam(v, 'oracle'), opSubstring: textParam(v, 'op'), limit: intParam(v, 'limit', 1) }
+  return {
+    oracle: textParam(v, 'oracle'),
+    opSubstring: textParam(v, 'op'),
+    limit: intParam(v, 'limit', 1),
+  }
 }
 
 function querySegments(
@@ -187,7 +202,8 @@ function querySegments(
     return ok(sq.runs())
   }
   if (root === 'runs' && id !== undefined) {
-    if (leaf === 'timeline' && rest.length === 0) return ok(sq.timeline(id, timelineFilterOf(params)))
+    if (leaf === 'timeline' && rest.length === 0)
+      return ok(sq.timeline(id, timelineFilterOf(params)))
     if (leaf === 'why' && rest.length === 0) return ok(sq.why(id, whyFilterOf(params)))
     routeParams(params, [])
     if (leaf === 'summary' && rest.length === 0) return ok(sq.summary(id))
@@ -242,7 +258,8 @@ export function answerInspectPath(
   try {
     resolved = querySegments(sq, segs, searchParams, scratch)
   } catch (error) {
-    if (error instanceof InspectQueryParamError) return { kind: 'bad_request', reason: error.message }
+    if (error instanceof InspectQueryParamError)
+      return { kind: 'bad_request', reason: error.message }
     throw error
   }
   if (resolved.kind !== 'result') return resolved

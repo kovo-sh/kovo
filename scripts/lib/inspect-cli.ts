@@ -148,7 +148,13 @@ function renderInspectText(value: unknown, indent = ''): string {
 }
 
 /** Filter flags (forwarded verbatim as query parameters of the same name) and their help-text argument names. */
-const FILTER_FLAG_ARG = { kind: 'name', after: 'id', limit: 'n', oracle: 'name', op: 'substr' } as const
+const FILTER_FLAG_ARG = {
+  kind: 'name',
+  after: 'id',
+  limit: 'n',
+  oracle: 'name',
+  op: 'substr',
+} as const
 type FilterFlag = keyof typeof FILTER_FLAG_ARG
 const FILTER_FLAGS = Object.keys(FILTER_FLAG_ARG) as FilterFlag[]
 
@@ -229,7 +235,9 @@ async function runServe(opts: ParsedInspect): Promise<AgentExitCode> {
     scratch: opts.scratch,
   })
   const scratch =
-    opts.scratch.kind === 'scratch' ? `scratch roots ${opts.scratch.roots.join(', ')}` : 'no scratch'
+    opts.scratch.kind === 'scratch'
+      ? `scratch roots ${opts.scratch.roots.join(', ')}`
+      : 'no scratch'
   console.log(
     `kovo inspect serve: listening on ${server.url} (read-only, data dir ${opts.dataDir}, ${scratch})`,
   )
@@ -246,7 +254,8 @@ async function runServe(opts: ParsedInspect): Promise<AgentExitCode> {
 function defaultRunId(name: QueryName, sq: SessionQuery, opts: ParsedInspect): string {
   const runs = sq.runs()
   const [newest] = runs
-  if (newest === undefined) throw new InspectUsageError(`kovo inspect ${name}: ${opts.dataDir} has no runs`)
+  if (newest === undefined)
+    throw new InspectUsageError(`kovo inspect ${name}: ${opts.dataDir} has no runs`)
   if (opts.latest || runs.length === 1) return newest.runId
   throw new InspectUsageError(
     `kovo inspect ${name}: <runId> omitted but ${opts.dataDir} has ${runs.length} runs; pass one or --latest. ` +
@@ -267,14 +276,18 @@ function runQuery(name: QueryName, opts: ParsedInspect): AgentExitCode {
   const refused = opts.filters.find(([f]) => !accepted.includes(f))
   if (refused !== undefined) {
     const takes = accepted.length === 0 ? 'no filter flags' : accepted.map(f => `--${f}`).join(' ')
-    throw new InspectUsageError(`kovo inspect ${name} does not take --${refused[0]} (takes ${takes})`)
+    throw new InspectUsageError(
+      `kovo inspect ${name} does not take --${refused[0]} (takes ${takes})`,
+    )
   }
   if (!omitsRun && opts.positionals.length !== query.args.length) {
     throw new InspectUsageError(
       `kovo inspect ${name} takes ${query.args.map(a => `<${a}>`).join(' ')}`,
     )
   }
-  const positionals = omitsRun ? [defaultRunId(name, sq, opts), ...opts.positionals] : opts.positionals
+  const positionals = omitsRun
+    ? [defaultRunId(name, sq, opts), ...opts.positionals]
+    : opts.positionals
   const search = new URLSearchParams(opts.filters.map(([f, v]) => [f, v])).toString()
   const path = query.path(positionals) + (search === '' ? '' : `?${search}`)
   const result = answerInspectPath(sq, path, opts.scratch, opts.overlay)

@@ -78,7 +78,13 @@ function dataDirWith(t: TestHost, runCount: number): DataDir {
         const worker = store.makeWorker(run, 'investigation', run.candidates[0], 'inspect', 'test')
         workerId = worker.id
         sessionId = worker.sessionId
-        for (const kind of ['probe.alpha', 'probe.beta', 'probe.alpha', 'probe.beta', 'probe.alpha'])
+        for (const kind of [
+          'probe.alpha',
+          'probe.beta',
+          'probe.alpha',
+          'probe.beta',
+          'probe.alpha',
+        ])
           store.event(run.id, kind, `${kind} event`, { kind })
       }
     }
@@ -127,7 +133,13 @@ function writeWorkspaces(d: DataDir): { wsA: string; wsB: string } {
   const ws = (name: string, toolCallId: string, exchangeId: string): string => {
     const root = join(runDir, name, 'scratch')
     const scratch = new WorkerScratch(root, undefined)
-    scratch.stageExploreScript('r1', 'a()', () => {}, { kind: 'tool_call', toolCallId }, d.sessionId)
+    scratch.stageExploreScript(
+      'r1',
+      'a()',
+      () => {},
+      { kind: 'tool_call', toolCallId },
+      d.sessionId,
+    )
     writeFileSync(join(scratch.exploreDir, 'r1-e1.meta.json'), JSON.stringify({ exchangeId }))
     return root
   }
@@ -154,11 +166,24 @@ interface CliResult {
   readonly stderr: string
 }
 
-function spawnCollect(t: TestHost, cmd: string, args: readonly string[], d: DataDir) {
+/**
+ * Query spawns opt out of failing on the 50 ms linear-regexp startup probe (`cli-process-hardening.ts`), which is
+ * wall-clock and flakes under a loaded test runner; they still launch with every hardening flag. `npm run inspect`
+ * runs strict.
+ */
+const QUERY_ENV = { KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' } as const
+
+function spawnCollect(
+  t: TestHost,
+  cmd: string,
+  args: readonly string[],
+  d: DataDir,
+  extraEnv: Readonly<Record<string, string>> = {},
+) {
   return new Promise<CliResult>((resolveRun, rejectRun) => {
     const { child } = spawnDisposable(t, cmd, [...args], {
       cwd: REPO_ROOT,
-      env: { ...process.env, KOVO_DATA_DIR: d.dataDir, NODE_ENV: 'test' },
+      env: { ...process.env, KOVO_DATA_DIR: d.dataDir, NODE_ENV: 'test', ...extraEnv },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let stdout = ''
@@ -176,7 +201,17 @@ const cli = (t: TestHost, d: DataDir, args: readonly string[]): Promise<CliResul
     process.execPath,
     [...CLI_NODE_FLAGS, 'scripts/cli.ts', 'inspect', ...args, '--data-dir', d.dataDir],
     d,
+    QUERY_ENV,
   )
+
+/** Run spawns one at a time (parallel spawns starve each other's startup probes). */
+async function inSequence<const T extends readonly (() => Promise<CliResult>)[]>(
+  runs: T,
+): Promise<{ [K in keyof T]: CliResult }> {
+  const results: CliResult[] = []
+  for (const run of runs) results.push(await run())
+  return results as { [K in keyof T]: CliResult }
+}
 
 function resultOf(r: CliResult): any {
   assert.equal(r.code, 0, r.stderr)
@@ -184,14 +219,17 @@ function resultOf(r: CliResult): any {
 }
 
 /** Real `kovo inspect serve --port 0`; resolves its URL from the startup line, stops it with SIGTERM. */
-async function serve(t: TestHost, d: DataDir): Promise<{ url: string; stop: () => Promise<number | null> }> {
+async function serve(
+  t: TestHost,
+  d: DataDir,
+): Promise<{ url: string; stop: () => Promise<number | null> }> {
   const { child } = spawnDisposable(
     t,
     process.execPath,
     [...CLI_NODE_FLAGS, 'scripts/cli.ts', 'inspect', 'serve', '--data-dir', d.dataDir],
     {
       cwd: REPO_ROOT,
-      env: { ...process.env, KOVO_DATA_DIR: d.dataDir, NODE_ENV: 'test' },
+      env: { ...process.env, KOVO_DATA_DIR: d.dataDir, NODE_ENV: 'test', ...QUERY_ENV },
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   )
@@ -222,10 +260,10 @@ test('multi-workspace auto-scratch: ws-a + ws-b r1 join per root without --scrat
   const { wsA, wsB } = writeWorkspaces(d)
   const runId = d.runIds[0]!
   const digest = runDbDigest(d)
-  const [exA, exB, missing] = await Promise.all([
-    cli(t, d, ['exchange', runId, 'ex-a', '--json']),
-    cli(t, d, ['exchange', runId, 'ex-b', '--json']),
-    cli(t, d, ['exchange', runId, 'ex-a', '--scratch', join(d.dir, 'no-such-scratch')]),
+  const [exA, exB, missing] = await inSequence([
+    () => cli(t, d, ['exchange', runId, 'ex-a', '--json']),
+    () => cli(t, d, ['exchange', runId, 'ex-b', '--json']),
+    () => cli(t, d, ['exchange', runId, 'ex-a', '--scratch', join(d.dir, 'no-such-scratch')]),
   ])
   const a = resultOf(exA)
   assert.equal(a.record.kind, 'found')
@@ -251,18 +289,22 @@ test('run discovery: runs newest first (CLI + HTTP); <runId> defaults on one run
   const single = dataDirWith(t, 1)
   const [oldest, middle, newest] = multi.runIds
   const digest = runDbDigest(multi)
-  const [runsJson, runsText, ambiguous, latest, latestWhy, alone, latestWithId] = await Promise.all([
-    cli(t, multi, ['runs', '--json']),
-    cli(t, multi, ['runs']),
-    cli(t, multi, ['summary']),
-    cli(t, multi, ['summary', '--latest', '--json']),
-    cli(t, multi, ['why', '--latest', '--json']),
-    cli(t, single, ['timeline', '--kind', 'probe.beta', '--json']),
-    cli(t, multi, ['summary', oldest!, '--latest']),
+  const [runsJson, runsText, ambiguous, latest, latestWhy, alone, latestWithId] = await inSequence([
+    () => cli(t, multi, ['runs', '--json']),
+    () => cli(t, multi, ['runs']),
+    () => cli(t, multi, ['summary']),
+    () => cli(t, multi, ['summary', '--latest', '--json']),
+    () => cli(t, multi, ['why', '--latest', '--json']),
+    () => cli(t, single, ['timeline', '--kind', 'probe.beta', '--json']),
+    () => cli(t, multi, ['summary', oldest!, '--latest']),
   ])
   const listed = resultOf(runsJson)
   assert.deepEqual(
-    listed.map((r: { runId: string; createdAt: number; goal: string }) => [r.runId, r.createdAt, r.goal]),
+    listed.map((r: { runId: string; createdAt: number; goal: string }) => [
+      r.runId,
+      r.createdAt,
+      r.goal,
+    ]),
     [
       [newest, 3000, 'goal-2'],
       [middle, 2000, 'goal-1'],
@@ -274,7 +316,9 @@ test('run discovery: runs newest first (CLI + HTTP); <runId> defaults on one run
 
   assert.equal(ambiguous.code, 8)
   assert.ok(
-    ambiguous.stderr.includes(`has 3 runs; pass one or --latest. Available run ids (newest first): ${newest}, ${middle}, ${oldest}`),
+    ambiguous.stderr.includes(
+      `has 3 runs; pass one or --latest. Available run ids (newest first): ${newest}, ${middle}, ${oldest}`,
+    ),
     ambiguous.stderr,
   )
   assert.equal(resultOf(latest).value.runId, newest)
@@ -286,7 +330,10 @@ test('run discovery: runs newest first (CLI + HTTP); <runId> defaults on one run
     'single-run data dir needs no <runId>',
   )
   assert.equal(latestWithId.code, 8)
-  assert.match(latestWithId.stderr, /--latest applies only to summary\|timeline\|why without <runId>/)
+  assert.match(
+    latestWithId.stderr,
+    /--latest applies only to summary\|timeline\|why without <runId>/,
+  )
 
   const server = await serve(t, multi)
   const res = await fetch(`${server.url}/api/inspect/runs`)
@@ -308,23 +355,51 @@ test('launch + filters: npm run inspect works; timeline / why return exactly the
   const runId = d.runIds[0]!
   const digest = runDbDigest(d)
   const [help, full, alpha, page, firstTwo, whyAll, whyOracle, whyOp, whyLimit, refused, badLimit] =
-    await Promise.all([
-      spawnCollect(t, 'npm', ['run', '--silent', 'inspect', '--', '--help'], d),
-      cli(t, d, ['timeline', runId, '--json']),
-      cli(t, d, ['timeline', runId, '--kind', 'probe.alpha', '--json']),
-      cli(t, d, ['timeline', runId, '--kind', 'probe.alpha', '--limit', '1', '--after', '0', '--json']),
-      cli(t, d, ['timeline', runId, '--limit', '2', '--json']),
-      cli(t, d, ['why', runId, '--json']),
-      cli(t, d, ['why', runId, '--oracle', 'flow_canary', '--json']),
-      cli(t, d, ['why', runId, '--oracle', 'flow_canary', '--op', 'notes/{id}', '--json']),
-      cli(t, d, ['why', runId, '--oracle', 'flow_canary', '--op', 'notes/{id}', '--limit', '1', '--json']),
-      cli(t, d, ['summary', runId, '--kind', 'probe.alpha']),
-      cli(t, d, ['timeline', runId, '--limit', '0']),
+    await inSequence([
+      () => spawnCollect(t, 'npm', ['run', '--silent', 'inspect', '--', '--help'], d),
+      () => cli(t, d, ['timeline', runId, '--json']),
+      () => cli(t, d, ['timeline', runId, '--kind', 'probe.alpha', '--json']),
+      () =>
+        cli(t, d, [
+          'timeline',
+          runId,
+          '--kind',
+          'probe.alpha',
+          '--limit',
+          '1',
+          '--after',
+          '0',
+          '--json',
+        ]),
+      () => cli(t, d, ['timeline', runId, '--limit', '2', '--json']),
+      () => cli(t, d, ['why', runId, '--json']),
+      () => cli(t, d, ['why', runId, '--oracle', 'flow_canary', '--json']),
+      () => cli(t, d, ['why', runId, '--oracle', 'flow_canary', '--op', 'notes/{id}', '--json']),
+      () =>
+        cli(t, d, [
+          'why',
+          runId,
+          '--oracle',
+          'flow_canary',
+          '--op',
+          'notes/{id}',
+          '--limit',
+          '1',
+          '--json',
+        ]),
+      () => cli(t, d, ['summary', runId, '--kind', 'probe.alpha']),
+      () => cli(t, d, ['timeline', runId, '--limit', '0']),
     ])
   assert.equal(help.code, 0, help.stderr)
   assert.match(help.stdout, /kovo inspect runs/)
-  assert.match(help.stdout, /kovo inspect timeline \[<runId> \| --latest\] \[--kind <name>\] \[--after <id>\] \[--limit <n>\]/)
-  assert.match(help.stdout, /kovo inspect why \[<runId> \| --latest\] \[--oracle <name>\] \[--op <substr>\] \[--limit <n>\]/)
+  assert.match(
+    help.stdout,
+    /kovo inspect timeline \[<runId> \| --latest\] \[--kind <name>\] \[--after <id>\] \[--limit <n>\]/,
+  )
+  assert.match(
+    help.stdout,
+    /kovo inspect why \[<runId> \| --latest\] \[--oracle <name>\] \[--op <substr>\] \[--limit <n>\]/,
+  )
 
   type Ev = { id: number; kind: string }
   const all: Ev[] = resultOf(full)
@@ -332,7 +407,17 @@ test('launch + filters: npm run inspect works; timeline / why return exactly the
   assert.equal(alphas.length, 3)
   assert.deepEqual(resultOf(alpha), alphas)
   const afterFirst: Ev[] = resultOf(
-    await cli(t, d, ['timeline', runId, '--kind', 'probe.alpha', '--after', String(alphas[0]!.id), '--limit', '1', '--json']),
+    await cli(t, d, [
+      'timeline',
+      runId,
+      '--kind',
+      'probe.alpha',
+      '--after',
+      String(alphas[0]!.id),
+      '--limit',
+      '1',
+      '--json',
+    ]),
   )
   assert.deepEqual(afterFirst, [alphas[1]], '--after is exclusive, --limit keeps the first n')
   assert.deepEqual(resultOf(page), [alphas[0]])
@@ -345,21 +430,41 @@ test('launch + filters: npm run inspect works; timeline / why return exactly the
     return [w.matchedRows, w.snapshots + w.invalidSnapshots, w.filter]
   }
   assert.deepEqual(counts(whyAll), [4, 4, { oracle: null, opSubstring: null, limit: null }])
-  assert.deepEqual(counts(whyOracle), [3, 3, { oracle: 'flow_canary', opSubstring: null, limit: null }])
-  assert.deepEqual(counts(whyOp), [2, 2, { oracle: 'flow_canary', opSubstring: 'notes/{id}', limit: null }])
-  assert.deepEqual(counts(whyLimit), [2, 1, { oracle: 'flow_canary', opSubstring: 'notes/{id}', limit: 1 }])
+  assert.deepEqual(counts(whyOracle), [
+    3,
+    3,
+    { oracle: 'flow_canary', opSubstring: null, limit: null },
+  ])
+  assert.deepEqual(counts(whyOp), [
+    2,
+    2,
+    { oracle: 'flow_canary', opSubstring: 'notes/{id}', limit: null },
+  ])
+  assert.deepEqual(counts(whyLimit), [
+    2,
+    1,
+    { oracle: 'flow_canary', opSubstring: 'notes/{id}', limit: 1 },
+  ])
 
   assert.equal(refused.code, 8)
-  assert.match(refused.stderr, /kovo inspect summary does not take --kind \(takes no filter flags\)/)
+  assert.match(
+    refused.stderr,
+    /kovo inspect summary does not take --kind \(takes no filter flags\)/,
+  )
   assert.equal(badLimit.code, 8)
   assert.match(badLimit.stderr, /limit must be an integer >= 1, got "0"/)
 
   const server = await serve(t, d)
-  const http = await fetch(`${server.url}/api/inspect/runs/${runId}/timeline?kind=probe.alpha&limit=2`)
+  const http = await fetch(
+    `${server.url}/api/inspect/runs/${runId}/timeline?kind=probe.alpha&limit=2`,
+  )
   assert.deepEqual((await http.json()).result, alphas.slice(0, 2))
   const bad = await fetch(`${server.url}/api/inspect/runs/${runId}/timeline?oracle=x`)
   assert.equal(bad.status, 400)
-  assert.match((await bad.json()).reason, /unexpected query parameter "oracle" \(accepted: kind, after, limit\)/)
+  assert.match(
+    (await bad.json()).reason,
+    /unexpected query parameter "oracle" \(accepted: kind, after, limit\)/,
+  )
   assert.equal(await server.stop(), 0)
   assert.equal(runDbDigest(d), digest)
   assertNoSidecars(d)

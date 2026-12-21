@@ -471,7 +471,11 @@ test('readWorkerSession delegates to session-query and keeps its clipped, redact
 
 test('why: SessionQuery.why matches scripts/kovo-why.ts --json and a direct analyzeCounterfactuals call', async t => {
   const h = harness(t)
-  const why = createSessionQuery(h.dataDir).why(h.runId, { oracle: null, opSubstring: null, limit: null })
+  const why = createSessionQuery(h.dataDir).why(h.runId, {
+    oracle: null,
+    opSubstring: null,
+    limit: null,
+  })
   assert.equal(why.snapshots, 4)
   assert.equal(why.invalidSnapshots, 0)
   assert.equal(why.analysis.totalRejected, 3)
@@ -571,7 +575,12 @@ test('joins: call / visit sidecars resolve fully when present and fall back when
   rmSync(join(scratchDir, 'exchanges', 'r1.call.json'))
   const fallback = sq.exchange(h.runId, 'ex-a', h.scratch)
   assert.deepEqual(fallback.rounds, [
-    { kind: 'call_sidecar_absent', scratchRoot: scratchDir, round: 1, exchangeIds: ['ex-a', 'ex-b'] },
+    {
+      kind: 'call_sidecar_absent',
+      scratchRoot: scratchDir,
+      round: 1,
+      exchangeIds: ['ex-a', 'ex-b'],
+    },
   ])
   assert.deepEqual(fallback.visits, [])
   const noCall = sq.toolCall(h.sessionId, h.scratch, 'call-1')
@@ -621,7 +630,13 @@ test('writer -> reader: real explore + browser sidecar writers resolve through S
   const ex = sq.exchange(h.runId, 'ex-a', scope)
   assert.equal(ex.record.kind, 'found')
   assert.deepEqual(ex.rounds, [
-    { kind: 'linked', scratchRoot: scratchDir, round: 1, toolCallId: 'call-1', exchangeIds: ['ex-a'] },
+    {
+      kind: 'linked',
+      scratchRoot: scratchDir,
+      round: 1,
+      toolCallId: 'call-1',
+      exchangeIds: ['ex-a'],
+    },
   ])
   assert.deepEqual(ex.visits, [
     {

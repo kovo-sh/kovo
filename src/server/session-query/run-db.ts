@@ -81,7 +81,9 @@ const countOf = (db: DatabaseSync, table: string, runId: string): number =>
 export function readRuns(db: DatabaseSync): RunListing[] {
   if (!hasTable(db, 'runs')) return []
   const rows = db
-    .prepare('SELECT id, status, phase, goal, created_at FROM runs ORDER BY created_at DESC, id DESC')
+    .prepare(
+      'SELECT id, status, phase, goal, created_at FROM runs ORDER BY created_at DESC, id DESC',
+    )
     .all() as Row[]
   return rows.map(r => ({
     runId: text(r.id),
