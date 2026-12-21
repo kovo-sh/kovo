@@ -13,22 +13,14 @@
  * The translation only ever credits the evidence: every FP pin must still reject and every TP pin still confirm.
  */
 import type {
-  HostWireAuthCustody,
-  WireBindingHmac,
-  WireCredentialAtom,
-} from '../../src/server/core/ports/kernel-host-ports.ts'
-import type {
   BrowserNavigation,
   BrowserSinkCustody,
 } from '../../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../../src/server/core/budgets/run-safety-budgets-witness.ts'
 import { pageOfHttpUrl, pageRoute } from '../../src/server/kernel/support/browser-page-route.ts'
 import type { RawFactExchangeInput } from '../../src/server/kernel/fact-graph/types.ts'
-import {
-  createKernel,
-  type CausalProofFacadeResult,
-  type CausalProofRequest,
-} from '../../src/server/kernel/index.ts'
+import { createKernel, type CausalProofRequest } from '../../src/server/kernel/index.ts'
+import { testWireAuthCustody } from './browser-exec-causal-host.ts'
 
 /** One retired legacy corpus pin (its recorded input is untyped JSON: malformed custody stays malformed). */
 export interface LegacyBrowserPin {
@@ -46,27 +38,9 @@ export type LegacyPinArming =
 type Rec = Record<string, unknown>
 const rec = (v: unknown): Rec => (typeof v === 'object' && v !== null ? (v as Rec) : {})
 const str = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null)
-const hmac = (v: string) => `hmac-${v}` as WireBindingHmac
 const unarmed = (reason: string): LegacyPinArming => ({ kind: 'unarmed', reason })
-
 /** Broker custody of a legacy actor: its credential context is the session atom, its persona the vault binding. */
-function custodyOf(
-  context: string | null,
-  persona: string | null,
-): RawFactExchangeInput['wireAuthCustody'] {
-  const atoms: WireCredentialAtom[] =
-    context === null ? [] : [{ carrier: 'cookie', name: 'sid', valueHmac: hmac(context) }]
-  const custody: HostWireAuthCustody = {
-    wireCredentialAtoms: atoms,
-    setCookieTransitions: [],
-    livenessAblatedAtomHmac: null,
-    hostPersonaBinding:
-      persona === null || atoms.length === 0
-        ? { kind: 'unbound' }
-        : { kind: 'persona', personaHandle: persona, atomHmacs: atoms.map(a => a.valueHmac) },
-  }
-  return { kind: 'projected', custody }
-}
+const custodyOf = testWireAuthCustody
 const cookie = (context: string | null): Record<string, string> =>
   context === null ? {} : { cookie: `sid=${context}` }
 
@@ -110,7 +84,8 @@ function navigationOf(nav: Rec, frameLoad: string): BrowserNavigation {
 const VULN_CLASSES = ['xss_stored', 'xss_reflected', 'xss_dom']
 
 /** Translate one legacy `browser_exec` pin input into the sealed causal request the host producer would arm. */
-export function legacyBrowserPinRequest(input: Rec): LegacyPinArming {
+export function legacyBrowserPinRequest(legacy: unknown): LegacyPinArming {
+  const input = rec(legacy)
   const cls = input['vulnClass']
   if (typeof cls !== 'string' || !VULN_CLASSES.includes(cls)) return unarmed('unsupported_class')
   const mint = rec(input['sinkNonce'])
@@ -218,33 +193,18 @@ export function legacyBrowserPinRequest(input: Rec): LegacyPinArming {
 
 const kernel = createKernel()
 
-/** The causal verdict of a translated legacy pin (`unarmed`: the host producer never arms it, so it never confirms). */
-export function judgeLegacyBrowserPin(input: Rec): {
-  readonly confirmed: boolean
-  readonly result: CausalProofFacadeResult | LegacyPinArming
-} {
-  const arming = legacyBrowserPinRequest(input)
-  if (arming.kind === 'unarmed') return { confirmed: false, result: arming }
-  const result = kernel.evaluateCausalProof(arming.request)
-  return { confirmed: result.ok, result }
-}
-
 /**
- * A translated pin's verdict as `{ confirmed, reasonCode }`: the kernel's typed reason of a miss (an obligation's need
- * code, else the gate / leaf reason, exactly as the settlement relays it), or `unarmed:<reason>` for custody the host
- * producer never arms.
+ * The causal verdict of a translated legacy pin: the kernel's typed reason of a miss (an obligation's need code, else
+ * the gate / leaf reason, exactly as the settlement relays it), or `unarmed:<reason>` for custody the host producer
+ * never arms (so it never confirms).
  */
-export function judgeLegacyBrowserVerdict(input: Rec): {
+export function judgeLegacyBrowserPin(legacy: unknown): {
   readonly confirmed: boolean
   readonly reasonCode?: string
 } {
-  const { confirmed, result } = judgeLegacyBrowserPin(input)
-  if ('kind' in result)
-    return {
-      confirmed,
-      reasonCode: result.kind === 'unarmed' ? `unarmed:${result.reason}` : 'armed',
-    }
-  if (result.ok) return { confirmed }
-  const u = result.unsat
-  return { confirmed, reasonCode: 'cause' in u ? u.code : u.reason }
+  const arming = legacyBrowserPinRequest(legacy)
+  if (arming.kind === 'unarmed') return { confirmed: false, reasonCode: `unarmed:${arming.reason}` }
+  const r = kernel.evaluateCausalProof(arming.request)
+  if (r.ok) return { confirmed: true }
+  return { confirmed: false, reasonCode: 'cause' in r.unsat ? r.unsat.code : r.unsat.reason }
 }

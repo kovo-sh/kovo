@@ -23,7 +23,7 @@ import {
   type ProveBrowserPort,
 } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
+import { judgeLegacyBrowserPin as evaluateBrowserExec } from './helpers/browser-exec-legacy-pin.ts'
 import { sealedLoad, sealedProveRun } from './helpers/browser-exec-causal-host.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { unexpectedRuntimeLivePage } from './helpers/live-page-test-fakes.ts'
@@ -46,8 +46,6 @@ interface BrowserExecInput {
   }
   readonly [k: string]: unknown
 }
-const evaluateBrowserExec = (input: BrowserExecInput) =>
-  judgeLegacyBrowserVerdict(input as unknown as Record<string, unknown>)
 
 /**
  * Known causal recall gaps (fail closed, never an FP): the causal same-page bind folds a route's numeric / hex ids but

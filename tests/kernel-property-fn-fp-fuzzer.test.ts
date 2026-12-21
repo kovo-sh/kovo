@@ -36,7 +36,7 @@ import {
   loadOverstrictFn,
   type QuirkCellOutcome,
 } from './helpers/quirk-kit/ratchet-and-shrink.ts'
-import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
+import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
 import { withHostCanaries } from './helpers/query-diff-canaries.ts'
@@ -279,7 +279,7 @@ const browserExec = spec<BxInput>('browser_exec', {
       cleanTwin: { ...nav('nav_twin', 'bctx_twin', t0 + 2_000), documentLoad },
     }
   },
-  run: judgeLegacyBrowserVerdict,
+  run: judgeLegacyBrowserPin,
   solo: [
     'tp_extra_console_witness',
     'tp_dom_sink_without_payload_carry',

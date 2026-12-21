@@ -3,12 +3,12 @@
  * confirms only when a writer persona plants it and a DISTINCT viewer persona renders it in another context, with the
  * clean twin rendered by that same viewer. Self-render, a missing persona, a clean twin under another persona, and a
  * render reusing the writer's context all reject; reflected / DOM classes stay persona-agnostic. Each legacy-shaped
- * round is judged by the causal microkernel through the corpus pin translator (`judgeLegacyBrowserVerdict`: the sealed
+ * round is judged by the causal microkernel through the corpus pin translator (`judgeLegacyBrowserPin`: the sealed
  * request the host producer would arm over a labelled synthetic ledger).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
+import { judgeLegacyBrowserPin as evaluateBrowserExec } from './helpers/browser-exec-legacy-pin.ts'
 
 interface BrowserNavigation {
   readonly navigationId: string
@@ -18,7 +18,6 @@ interface BrowserNavigation {
   readonly [k: string]: unknown
 }
 type BrowserExecInput = Record<string, unknown>
-const evaluateBrowserExec = (input: BrowserExecInput) => judgeLegacyBrowserVerdict(input)
 
 const ORIGIN = 'https://app.example.test'
 const RUN = 'run_stored_principal_sep'

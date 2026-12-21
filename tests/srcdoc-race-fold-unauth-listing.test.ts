@@ -19,7 +19,7 @@ import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy
 import { stampOperation } from '../src/server/protocol/operation-stamp.ts'
 import { isNonMutatingHop } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
-import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
+import { judgeLegacyBrowserPin as evaluateBrowserExec } from './helpers/browser-exec-legacy-pin.ts'
 
 /** The retired legacy pin input (recorded JSON), judged by the causal microkernel through the pin translator. */
 interface BrowserExecInput {
@@ -30,8 +30,6 @@ interface BrowserExecInput {
     } | null
   }
 }
-const evaluateBrowserExec = (input: BrowserExecInput) =>
-  judgeLegacyBrowserVerdict(input as unknown as Record<string, unknown>)
 
 const corpus = (id: string) =>
   JSON.parse(readFileSync(join(import.meta.dirname, 'parity', 'corpus', `${id}.json`), 'utf8'))

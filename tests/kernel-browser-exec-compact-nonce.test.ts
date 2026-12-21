@@ -12,7 +12,7 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { browserSinkGate } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
+import { judgeLegacyBrowserPin as evaluateBrowserExec } from './helpers/browser-exec-legacy-pin.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -40,8 +40,6 @@ interface BrowserExecInput {
   readonly cleanTwin?: BrowserExecNav | null
   readonly [k: string]: unknown
 }
-const evaluateBrowserExec = (input: BrowserExecInput) =>
-  judgeLegacyBrowserVerdict(input as unknown as Record<string, unknown>)
 
 interface Pin {
   id: string

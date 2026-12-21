@@ -24,7 +24,7 @@ import {
 } from '../../../src/server/kernel/wire-leaves.ts'
 import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir.ts'
 import { nestedArmSeq } from '../query-diff-send-order.ts'
-import { judgeLegacyBrowserVerdict } from '../browser-exec-legacy-pin.ts'
+import { judgeLegacyBrowserPin } from '../browser-exec-legacy-pin.ts'
 import { hostVerifiedPremiseForTest } from '../host-verified-premise.ts'
 // WRU-K4c: the kernel keeps no role ladder; the owner > member order rides a pre-probe wire separating pair.
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from '../rbac-wire-role-order.ts'
@@ -665,8 +665,6 @@ interface Witness {
   readonly navigationId: string
   readonly observedAtMs: number
 }
-/** The retired legacy browser input, judged by the causal microkernel through the corpus pin translator. */
-const browserExec = (i: Record<string, unknown>): Verdictish => judgeLegacyBrowserVerdict(i)
 const EXECUTED: Witness = {
   ...{ nonce: NONCE, origin: SPA, context: 'isolated_binding', bindingInvoked: true },
   ...{ navigationId: 'nav_probe', observedAtMs: T0 + 400 },
@@ -683,7 +681,8 @@ const SINK = {
 }
 const XSS = { vulnClass: 'xss_reflected' as const, reflectedInMarkup: true, ...SINK }
 const preview = (witnesses: Witness[]): Thunk =>
-  k(browserExec, () => {
+  // The retired legacy browser input, judged by the causal microkernel through the corpus pin translator.
+  k(judgeLegacyBrowserPin, () => {
     const tuples = witnesses.map(() => ({ frameUrl: `${SPA}/p`, runtimeOrigin: SPA }))
     const probe = {
       ...nav('nav_probe', true, T0, witnesses),

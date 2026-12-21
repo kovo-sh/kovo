@@ -73,7 +73,7 @@ const tpPin = <O extends Pin['oracle']>(oracle: O) => {
   assert.ok(p, `missing ${oracle} TP twin ${TWIN_IDS[oracle]}`)
   return structuredClone(p.input) as Extract<Pin, { oracle: O }>['input']
 }
-const judge = (input: BrowserExecInput) => judgeLegacyBrowserPin(input)
+const judge = judgeLegacyBrowserPin
 
 describe('c13 corpus pins (@kernel)', () => {
   it('ships >= 6 rejecting FP corpus cases, each with FP variants and a confirming clean twin', () => {
@@ -106,7 +106,7 @@ describe('c13 corpus pins (@kernel)', () => {
         assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
         if (p.oracle === 'browser_exec') {
           const v = judge(p.input)
-          assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${JSON.stringify(v.result)}`)
+          assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${String(v.reasonCode)}`)
           return
         }
         const v = evaluateOobCustody(p.input)
@@ -287,7 +287,7 @@ describe('browser_exec edge guards (@kernel)', () => {
     }
     const snapshot = JSON.stringify(probe)
     const v = judge({ ...input, probe })
-    assert.equal(v.confirmed, true, JSON.stringify(v.result))
+    assert.equal(v.confirmed, true, String(v.reasonCode))
     assert.deepEqual(judge({ ...input, probe }), v)
     assert.equal(JSON.stringify(probe), snapshot)
   })

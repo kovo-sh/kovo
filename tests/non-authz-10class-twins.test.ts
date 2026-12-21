@@ -21,7 +21,7 @@ import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carrie
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
-import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
+import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import { jwtCausalRequestOf, jwtCausalVerdict } from './helpers/jwt-causal-pin.ts'
 
 const RUN_ID = 'run-c13-10class-twins'
@@ -464,7 +464,7 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
       const probe = await nav(`nav-probe-${fam}`, sinkCall)
       const cleanTwin = await nav(`nav-twin-${fam}`, 'shoes')
       // P2-2B-3: the causal microkernel judges the round (the host producer's sealed request, via the pin translator).
-      const v = judgeLegacyBrowserVerdict({
+      const v = judgeLegacyBrowserPin({
         vulnClass: 'xss_reflected',
         runId: RUN_ID,
         targetOrigin: ORIGIN,

@@ -31,7 +31,7 @@ import type { RuntimeBrowserDocumentLoad } from '../src/server/core/ports/kovo-s
 import { normalizePathTemplate } from '../src/server/core/url/path-shape.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
-import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
+import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -118,7 +118,7 @@ function twinVerdict(
     },
   }
   // P2-2B-3: judged by the causal microkernel through the corpus pin translator (the host producer's sealed request).
-  return judgeLegacyBrowserVerdict(input)
+  return judgeLegacyBrowserPin(input)
 }
 
 describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () => {

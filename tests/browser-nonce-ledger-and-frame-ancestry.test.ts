@@ -3,9 +3,8 @@
  *   - a prior round's armed nonce firing from its stored payload never poisons a later round's clean twin when that
  *     nonce settled strictly before the twin started (it is tallied, not counted as a rejected call);
  *   - an unsettled (concurrent) or late-settled prior nonce on the clean twin fails closed as
- *     `browser_exec_twin_quiesce_breach` (custody alone still keeps the twin "fired" for the kernel);
- *   - every verified callback reaches the kernel on the channel that admits the sink nonce: the run alias is
- *     `isolated_short_binding` for a compact nonce and `isolated_binding` for a full-entropy (production) one;
+ *     `browser_exec_twin_quiesce_breach` (custody alone still keeps the twin "fired" for the kernel, and the
+ *     verified callbacks' witness channels: `tests/prove-causal-browser-exec-producer.test.ts`);
  *   - frame ancestry is bound at callback time (`executionContextId -> frameId`): a frame detached between the call and
  *     its ancestry read never attests (TOCTOU).
  */
@@ -17,11 +16,9 @@ import {
   SettledNonceLedger,
   type PriorNonceLookup,
 } from '../src/server/boundary/browser/scoped-browser-attestor.ts'
-import { KOVO_SHORT_EXECUTION_ATTESTATION_BINDING } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
 import type { BrowserExecutionAttestation } from '../src/server/boundary/browser/scoped-browser-types.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 import type { RuntimeBrowserPriorNonceCalls } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { createKernel } from '../src/server/kernel/index.ts'
 import { HostMintedOracle } from '../src/server/proof-receipt.ts'
 import {
   mintBrowserExecNonce,
@@ -37,12 +34,8 @@ import {
   type BrowserExecNonceMintRecord,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import {
-  buildBrowserExecCausalRequest,
-  type CausalAttestedNavigation,
-} from '../src/server/verify/coding-prove/prove-causal-browser-exec-producer.ts'
 import { callLongBinding, FakeCdpBrowserPage } from './helpers/scoped-browser-port-fake.ts'
-import { browserExecTestHost, testWireAuthCustody } from './helpers/browser-exec-causal-host.ts'
+import { browserExecTestHost } from './helpers/browser-exec-causal-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const RUN_ID = 'run-nonce-ledger'
@@ -325,137 +318,5 @@ describe('cross-round clean twin self-poisoning (C94 M1)', () => {
   it('regression: a production-minted nonce executed through the run alias confirms like the long binding', () => {
     const out = settle(round(() => NONE, 0, 'isolated_short_binding'))
     assert.equal(out.confirmed, true, out.hint ?? out.reasonCode)
-  })
-
-  it('custody alone (no settlement pre-check) keeps a breached twin invoked: the kernel rejects it', () => {
-    const twin = custodyNav('twin', { settled: 1, unsettled: 1, latestSettledAtMs: T0 }, [])
-    const { request, verdict } = judgeReflected(
-      custodyNav('probe', NONE, ['isolated_binding']),
-      twin,
-      LONG_NONCE,
-    )
-    assert.equal(request.sinkCustody.twin.bindingInvoked, true)
-    assert.equal(verdict, 'clean_twin_fired')
-  })
-})
-
-const LONG_NONCE = 'Zq3xK9vB2mN7pL4wR8tY1uE5aC6dF0gH'
-const COMPACT_NONCE = 'Zq3xK9vB2mN7pL4w'
-const kernel = createKernel()
-
-/** One armed host navigation of the reflected round (`/search`, the probe carrying the nonce in its sealed load). */
-function custodyNav(
-  id: string,
-  prior: RuntimeBrowserPriorNonceCalls,
-  channels: ReadonlyArray<'isolated_binding' | 'isolated_short_binding'>,
-  nonce = LONG_NONCE,
-): CausalAttestedNavigation {
-  const startedAtMs = id === 'probe' ? T0 + 1_000 : T0 + 2_000
-  const url = id === 'probe' ? `${ORIGIN}/search?q=${nonce}` : `${ORIGIN}/search?q=plain`
-  return {
-    navigationId: id,
-    startedAtMs,
-    endedAtMs: startedAtMs + 500,
-    bindingInstalled: true,
-    carriesNonce: id === 'probe',
-    attestation: {
-      nonce,
-      bindingName: '__kovoAttestExecution',
-      verified: channels.length > 0,
-      callbackCount: channels.length,
-      rejectedAttempts: 0,
-      attestedSinks: [],
-      sinkTagsOmitted: 0,
-      frameOrigin: channels.length > 0 ? ORIGIN : null,
-      attestedAt: channels.length > 0 ? startedAtMs + 100 : null,
-      callbacks: channels.map(channel => ({
-        frameUrl: url,
-        runtimeOrigin: ORIGIN,
-        attestedAt: startedAtMs + 100,
-        channel,
-      })),
-      shortAlias: { status: 'intact' },
-      priorNonceCalls: prior,
-    },
-    frameLoad: `load-${id}`,
-  }
-}
-
-/** The sealed document load of one navigation (test fill): bob's served GET of its page. */
-const loadRow = (id: string, url: string, seq: number) => {
-  const u = new URL(url)
-  return {
-    exchangeId: `load-${id}`,
-    seq,
-    sentOrder: 2 * seq - 1,
-    doneOrder: 2 * seq,
-    origin: u.origin,
-    method: 'GET',
-    pathAndQuery: `${u.pathname}${u.search}`,
-    actorPersona: 'bob',
-    requestHeaders: { cookie: 'sid=fp-bob', accept: 'text/html' },
-    wireAuthCustody: testWireAuthCustody('fp-bob', 'bob'),
-    status: 200,
-    responseHeaders: { 'content-type': 'text/html' },
-    responseBody: '<html><body>results</body></html>',
-  }
-}
-
-/** The host producer's reflected request over the two sealed loads, judged by the causal kernel. */
-function judgeReflected(
-  probe: CausalAttestedNavigation,
-  twin: CausalAttestedNavigation,
-  nonce: string,
-) {
-  const ledger = [
-    loadRow('twin', `${ORIGIN}/search?q=plain`, 1),
-    loadRow('probe', `${ORIGIN}/search?q=${nonce}`, 2),
-  ]
-  const arming = buildBrowserExecCausalRequest({
-    vulnClass: 'xss_reflected',
-    nonce,
-    probe,
-    twin,
-    write: null,
-    ledger,
-  })
-  assert.equal(arming.kind, 'armed', JSON.stringify(arming))
-  if (arming.kind !== 'armed') throw new Error('unarmed')
-  const r = kernel.evaluateCausalProof(arming.request)
-  const verdict = r.ok ? 'confirmed' : 'cause' in r.unsat ? r.unsat.code : r.unsat.reason
-  return { request: arming.request, verdict }
-}
-
-describe('channel-faithful witnesses: isolated_short_binding is live', () => {
-  const judge = (
-    channels: ReadonlyArray<'isolated_binding' | 'isolated_short_binding'>,
-    nonce: string,
-  ) =>
-    judgeReflected(
-      custodyNav('probe', NONE, channels, nonce),
-      custodyNav('twin', NONE, [], nonce),
-      nonce,
-    )
-
-  it('each verified callback reaches the kernel on the channel that admits the sink nonce', () => {
-    const channels = ['isolated_binding', 'isolated_short_binding'] as const
-    const contexts = (nonce: string) =>
-      judge(channels, nonce).request.sinkCustody.probe.witnesses.map(w => w.context)
-    assert.deepEqual(contexts(COMPACT_NONCE), ['isolated_binding', 'isolated_short_binding'])
-    assert.deepEqual(contexts(LONG_NONCE), ['isolated_binding', 'isolated_binding'])
-  })
-
-  it('a full-entropy nonce executed only through the run alias confirms', () => {
-    assert.equal(judge(['isolated_short_binding'], LONG_NONCE).verdict, 'confirmed')
-  })
-
-  it('a compact host-minted nonce confirms through the run alias channel only', () => {
-    assert.equal(judge(['isolated_short_binding'], COMPACT_NONCE).verdict, 'confirmed')
-    assert.equal(judge(['isolated_binding'], COMPACT_NONCE).verdict, 'witness_not_isolated_binding')
-  })
-
-  it('a default nonce keeps the long-binding channel (the kernel floor is unchanged)', () => {
-    assert.equal(judge(['isolated_binding'], LONG_NONCE).verdict, 'confirmed')
-    assert.equal(KOVO_SHORT_EXECUTION_ATTESTATION_BINDING.length, 2)
   })
 })
