@@ -82,10 +82,9 @@ export interface DbSnapshotReadOutcome {
 /** Where one host canary sits: the ONE keyed row holding it, or why no single row can be named. */
 export type CanaryLocation =
   | { readonly kind: 'row'; readonly table: string; readonly pk: string }
-  | {
-      readonly kind: 'refused'
-      readonly reason: 'row_absent' | 'row_ambiguous' | 'row_unkeyed' | 'database_unverified'
-    }
+  | { readonly kind: 'refused'; readonly reason: 'row_absent' | 'row_ambiguous' | 'row_unkeyed' }
+  /** No verified database could answer: `detail` names why (the failed candidates, discovery or read error). */
+  | { readonly kind: 'refused'; readonly reason: 'database_unverified'; readonly detail: string }
 
 /** One canary to locate: its owner persona handle and its host plaintext. */
 export interface DbCanary {

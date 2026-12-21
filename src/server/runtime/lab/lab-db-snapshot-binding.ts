@@ -6,10 +6,11 @@
  * table (several or none: a `refused` capture naming why, never a guess), and every canary location through
  * `locateDbCanaries` across ALL reachable databases. Verification is tracked per database (PULSE13 S3, narrowing
  * DJ-DB-OWNERSHIP-PLANE CE-5): a candidate that fails introspection is unverified, so a capture whose target tables no
- * verified database holds (they may sit in an unverified one), and a canary no verified database holds, refuse
- * `database_unverified`, as does every read when zero candidates verified; one unintrospectable auxiliary database
- * never blanks out a verified database that holds the read. A failed discovery is not cached: the next read retries
- * it. The port never throws: every failure is a typed refusal.
+ * verified database holds (they may sit in an unverified one) refuses `database_unverified`, as does every read when
+ * zero candidates verified; one unintrospectable auxiliary database never blanks out a verified database that holds
+ * the read, nor relabels a verified database's `row_absent` locate answer (a refused location arms nothing either
+ * way). A failed discovery is not cached: the next read retries it. The port never throws: every failure is a typed
+ * refusal, and a `database_unverified` location names its cause (`detail`).
  */
 import { createDbPlant, type DbConnection, type DbPlant, type DbPlantExecutor } from './db-plant.ts'
 import {
@@ -106,23 +107,29 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
       return captureDbRowSnapshot(holding[0]!.plant, targets, ownership, signal)
     },
     locate: async (canaries, ownership, signal): Promise<readonly CanaryLocation[]> => {
-      const all = (reason: Extract<CanaryLocation, { kind: 'refused' }>['reason']) =>
-        canaries.map((): CanaryLocation => ({ kind: 'refused', reason }))
+      // Every refusal here fails closed with its cause named (`detail`), never an erased exception.
+      const all = (detail: string) =>
+        canaries.map((): CanaryLocation => ({ kind: 'refused', reason: unverified, detail }))
+      let resolved: Resolved
       try {
-        const resolved = await resolve(signal)
-        if (resolved.plants.length === 0) return all(unverified)
-        const plants = resolved.plants.map(p => p.plant)
-        const located = await locateDbCanaries(plants, canaries, ownership, signal)
-        // A canary no verified database holds may sit in an unverified one: never `row_absent` while one stands.
-        if (resolved.skipped.length === 0) return located
-        return located.map((l): CanaryLocation =>
-          l.kind === 'refused' && l.reason === 'row_absent'
-            ? { kind: 'refused', reason: unverified }
-            : l,
+        resolved = await resolve(signal)
+      } catch (err) {
+        return all(`lab_db_discovery_failed: ${errText(err)}`)
+      }
+      if (resolved.plants.length === 0)
+        return all(resolved.skipped.length > 0 ? resolved.skipped.join('; ') : 'lab_db_none_reachable')
+      try {
+        // A canary no verified database holds stays `row_absent` of those databases: an unverified auxiliary candidate
+        // never relabels a verified database's answer (the skipped candidates are named on `capture` refusals).
+        return await locateDbCanaries(
+          resolved.plants.map(p => p.plant),
+          canaries,
+          ownership,
+          signal,
         )
-      } catch {
-        // A discovery or read failure leaves every database unverified: no location is provable (fail closed).
-        return all(unverified)
+      } catch (err) {
+        // A read failure leaves no location provable (fail closed), naming the failure.
+        return all(`lab_db_locate_failed: ${errText(err)}`)
       }
     },
   }
