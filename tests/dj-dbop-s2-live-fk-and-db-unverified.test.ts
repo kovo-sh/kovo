@@ -18,7 +18,11 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import { DB_ROW_SNAPSHOT_MAX_ROWS } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
-import { createDbPlant, type DbConnection, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  createDbPlant,
+  type DbConnection,
+  type DbPlantExecutor,
+} from '../src/server/runtime/lab/db-plant.ts'
 import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import {
   classifyRowWithFrontier,
@@ -77,7 +81,11 @@ function sqliteExecutor(): DbPlantExecutor {
   }
 }
 
-const conn = (file: string, container = 'lab-db'): DbConnection => ({ engine: 'sqlite', container, file })
+const conn = (file: string, container = 'lab-db'): DbConnection => ({
+  engine: 'sqlite',
+  container,
+  file,
+})
 const plantOf = (file: string) => createDbPlant(conn(file), sqliteExecutor())
 const signal = (): AbortSignal => new AbortController().signal
 
@@ -106,15 +114,25 @@ describe('resolveLiveRowOwnership', () => {
     const same = await resolveLiveRowOwnership(plantOf(file), PERSONAS, signal())
     assert.equal(same.ownershipDigest, a.ownershipDigest, 'a non-party row never moves the plane')
     const db2 = new DatabaseSync(file)
-    db2.exec(`UPDATE users SET username = 'carol' WHERE id = 104; UPDATE users SET username = 'carol-old' WHERE id = 103`)
+    db2.exec(
+      `UPDATE users SET username = 'carol' WHERE id = 104; UPDATE users SET username = 'carol-old' WHERE id = 103`,
+    )
     db2.close()
     const moved = await resolveLiveRowOwnership(plantOf(file), PERSONAS, signal())
-    assert.notEqual(moved.ownershipDigest, a.ownershipDigest, 'a party identity moving rows moves the digest')
+    assert.notEqual(
+      moved.ownershipDigest,
+      a.ownershipDigest,
+      'a party identity moving rows moves the digest',
+    )
   })
 
   it('names a persona with no live identity row in unresolvedParties', async () => {
     const file = seedDb()
-    const ghost: LabPlantPersona = { handle: 'mallory', tenant: 'tenant_m', identities: ['mallory'] }
+    const ghost: LabPlantPersona = {
+      handle: 'mallory',
+      tenant: 'tenant_m',
+      identities: ['mallory'],
+    }
     const r = await resolveLiveRowOwnership(plantOf(file), [...PERSONAS, ghost], signal())
     assert.deepEqual(r.unresolvedParties, ['mallory'])
   })
@@ -124,18 +142,33 @@ describe('classifyRowWithFrontier', () => {
   it('proves owner custody through the live FK and carries the owner ancestor into the frontier', async () => {
     const plant = plantOf(seedDb())
     const res = await resolveLiveRowOwnership(plant, PERSONAS, signal())
-    const c = await classifyRowWithFrontier(plant, { table: 'notes', pk: '1', owner: BOB }, res, signal())
+    const c = await classifyRowWithFrontier(
+      plant,
+      { table: 'notes', pk: '1', owner: BOB },
+      res,
+      signal(),
+    )
     assert.equal(c.kind, 'classified')
     if (c.kind !== 'classified') return
     assert.equal(c.owner.kind, 'owned')
     assert.ok(c.ownerParents.some(p => p.table === 'users' && p.pk === '102'))
-    assert.ok(c.links.some(l => l.table === 'projects' && l.pk === '7'), 'the FK ancestor rides the frontier')
+    assert.ok(
+      c.links.some(l => l.table === 'projects' && l.pk === '7'),
+      'the FK ancestor rides the frontier',
+    )
   })
 
   it('surfaces a pre-run share row to an outsider in the grant frontier', async () => {
-    const plant = plantOf(seedDb(`INSERT INTO share_links (id, note_id, grantee_id) VALUES (9, 1, 101);`))
+    const plant = plantOf(
+      seedDb(`INSERT INTO share_links (id, note_id, grantee_id) VALUES (9, 1, 101);`),
+    )
     const res = await resolveLiveRowOwnership(plant, PERSONAS, signal())
-    const c = await classifyRowWithFrontier(plant, { table: 'notes', pk: '1', owner: BOB }, res, signal())
+    const c = await classifyRowWithFrontier(
+      plant,
+      { table: 'notes', pk: '1', owner: BOB },
+      res,
+      signal(),
+    )
     assert.equal(c.kind, 'classified')
     if (c.kind !== 'classified') return
     assert.ok(c.links.some(l => l.table === 'share_links' && l.pk === '9'))
@@ -144,17 +177,40 @@ describe('classifyRowWithFrontier', () => {
   it('classifies a site-wide row as no_owner_fk and an absent row as owner_fk_unproven', async () => {
     const plant = plantOf(seedDb())
     const res = await resolveLiveRowOwnership(plant, PERSONAS, signal())
-    const w = await classifyRowWithFrontier(plant, { table: 'widgets', pk: '1', owner: null }, res, signal())
+    const w = await classifyRowWithFrontier(
+      plant,
+      { table: 'widgets', pk: '1', owner: null },
+      res,
+      signal(),
+    )
     assert.deepEqual(w.kind === 'classified' ? w.owner : w, { kind: 'no_owner_fk' })
-    const gone = await classifyRowWithFrontier(plant, { table: 'notes', pk: '999', owner: BOB }, res, signal())
-    assert.deepEqual(gone.kind === 'classified' ? gone.owner : gone, { kind: 'owner_fk_unproven', reason: 'U6' })
+    const gone = await classifyRowWithFrontier(
+      plant,
+      { table: 'notes', pk: '999', owner: BOB },
+      res,
+      signal(),
+    )
+    assert.deepEqual(gone.kind === 'classified' ? gone.owner : gone, {
+      kind: 'owner_fk_unproven',
+      reason: 'U6',
+    })
   })
 
   it('fails closed as truncated when the frontier passes the registered row ceiling', async () => {
-    const rows = Array.from({ length: DB_ROW_SNAPSHOT_MAX_ROWS + 1 }, (_, i) => `(${1000 + i}, 1, 103)`)
-    const plant = plantOf(seedDb(`INSERT INTO share_links (id, note_id, grantee_id) VALUES ${rows.join(', ')};`))
+    const rows = Array.from(
+      { length: DB_ROW_SNAPSHOT_MAX_ROWS + 1 },
+      (_, i) => `(${1000 + i}, 1, 103)`,
+    )
+    const plant = plantOf(
+      seedDb(`INSERT INTO share_links (id, note_id, grantee_id) VALUES ${rows.join(', ')};`),
+    )
     const res = await resolveLiveRowOwnership(plant, PERSONAS, signal())
-    const c = await classifyRowWithFrontier(plant, { table: 'notes', pk: '1', owner: BOB }, res, signal())
+    const c = await classifyRowWithFrontier(
+      plant,
+      { table: 'notes', pk: '1', owner: BOB },
+      res,
+      signal(),
+    )
     assert.deepEqual(c, { kind: 'truncated', cause: 'row_ceiling' })
   })
 })
@@ -178,7 +234,9 @@ describe('bound lab DB snapshot port', () => {
     assert.deepEqual(await clean.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal()), [
       { kind: 'row', table: 'notes', pk: '1' },
     ])
-    const dup = boundPort([conn(seedDb(`INSERT INTO activity_feed (actor_id, body) VALUES (102, '${M.bob}');`))])
+    const dup = boundPort([
+      conn(seedDb(`INSERT INTO activity_feed (actor_id, body) VALUES (102, '${M.bob}');`)),
+    ])
     assert.deepEqual(await dup.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal()), [
       { kind: 'refused', reason: 'row_ambiguous' },
     ])

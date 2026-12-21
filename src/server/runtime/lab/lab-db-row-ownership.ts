@@ -462,7 +462,8 @@ export async function resolveLiveRowOwnership(
   signal: AbortSignal,
 ): Promise<LiveOwnershipResolution> {
   const graph = await plant.introspect(signal)
-  const resolved = personas.length === 0 ? [] : await resolveIdentities(plant, graph, personas, signal)
+  const resolved =
+    personas.length === 0 ? [] : await resolveIdentities(plant, graph, personas, signal)
   const identities = new Map(personas.map((p, i) => [p, resolved[i]!] as const))
   const anchorsOf = new Map(personas.map(p => [p.handle, ownerAnchorsOf(p, identities)] as const))
   const unresolvedParties = personas
@@ -626,7 +627,10 @@ async function frontierOf(
     fkEdgesOf(graph, graph.tables.get(table)!, new Map(cols.map((c, i) => [c, vals[i] ?? null])))
   // Ancestors: one batched read per depth.
   const chain: DbRowRef[] = [ref]
-  let level = parentsOf(ref.table, columns, values).map(e => ({ table: e.parentTable, pk: e.parentPk }))
+  let level = parentsOf(ref.table, columns, values).map(e => ({
+    table: e.parentTable,
+    pk: e.parentPk,
+  }))
   while (level.length > 0) {
     const fresh = [...new Map(level.map(r => [rowKey(r), r] as const)).values()].filter(
       r => !visited.has(rowKey(r)),
@@ -664,7 +668,10 @@ async function frontierOf(
     const pk = singlePkOf(graph, r.table)
     for (const [via, j] of graph.tables)
       for (const fk of j.foreignKeys.filter(f => f.refTable === r.table && f.refColumn === pk))
-        inbound.push({ via, req: { table: via, keyColumn: fk.column, key: r.pk, columns: whole(via) } })
+        inbound.push({
+          via,
+          req: { table: via, keyColumn: fk.column, key: r.pk, columns: whole(via) },
+        })
   }
   const found = await selectWhole(
     plant,
@@ -675,11 +682,15 @@ async function frontierOf(
     const schema = graph.tables.get(via)!
     const jPk = singlePkOf(graph, via)
     for (const vals of found[i]!) {
-      const pk = jPk === null ? tupleKey(req.columns, vals) : (vals[req.columns.indexOf(jPk)] ?? null)
+      const pk =
+        jPk === null ? tupleKey(req.columns, vals) : (vals[req.columns.indexOf(jPk)] ?? null)
       if (pk === null) continue
       const key = rowKey({ table: via, pk })
       if (visited.has(key) || out.has(key)) continue
-      out.set(key, { key, row: observeRow(schema, { table: via, pk }, req.columns, vals, unclassified) })
+      out.set(key, {
+        key,
+        row: observeRow(schema, { table: via, pk }, req.columns, vals, unclassified),
+      })
       spaceLeft()
     }
   }

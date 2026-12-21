@@ -116,7 +116,9 @@ function seedDb(keyCollision: boolean): string {
   `)
   // G4 only: alice's task keyed by bob's record id (a row the live grant frontier reaches otherwise).
   if (keyCollision)
-    db.exec(`INSERT INTO tasks (id, owner_group_id, title) VALUES ('${ROWS.victim}', 1, '${TASK_MARKER}')`)
+    db.exec(
+      `INSERT INTO tasks (id, owner_group_id, title) VALUES ('${ROWS.victim}', 1, '${TASK_MARKER}')`,
+    )
   db.close()
   return file
 }

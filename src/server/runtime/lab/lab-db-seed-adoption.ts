@@ -240,7 +240,10 @@ function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutco
     case 'owner_fk_foreign':
       return refused({ reason: 'owner_fk_foreign' }, table)
     case 'owner_fk_unproven': {
-      const blockedBy = { unresolvedOutsiders: pending.unresolvedOutsiders, tables: w.blockedTables }
+      const blockedBy = {
+        unresolvedOutsiders: pending.unresolvedOutsiders,
+        tables: w.blockedTables,
+      }
       return refused({ reason: w.kind, unprovenReason: w.unprovenReason, blockedBy }, table)
     }
     default:

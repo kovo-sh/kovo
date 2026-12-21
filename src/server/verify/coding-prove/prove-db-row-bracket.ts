@@ -83,7 +83,6 @@ import {
 
 const PHASES: readonly DbBracketPhase[] = ['s0PreControl', 's1PreProbe', 's2PostProbe', 's3Persist']
 
-
 /** The kernel's slot name of one write-bracket phase (`snapshotId` is `<epochId>:<slot>`). */
 function kernelPhaseOf(phase: DbBracketPhase): DbSnapshotPhase {
   switch (phase) {
@@ -170,7 +169,12 @@ export function livePremiseOf(
 ): DbRowGrantPremise {
   const owner = target.owner
   const capture = first?.capture
-  if (first === undefined || owner === null || capture?.kind !== 'complete' || !first.ownershipDigest)
+  if (
+    first === undefined ||
+    owner === null ||
+    capture?.kind !== 'complete' ||
+    !first.ownershipDigest
+  )
     return hostPlantedRowCustodyOf(null)
   const row = capture.rows.find(r => r.table === target.table && r.pk === target.pk)
   const custody = row?.owner
@@ -368,7 +372,13 @@ export async function bracketDbRowPreWindow(
     intent.kind === 'tenancy' &&
     !isReplaySafeReadMethod(hop.method)
   const located = eligible ? await locatedTargetsOf(core, state, signal) : []
-  const planted = eligible ? buildLiveDbBracketScope(core, state, located.map(l => l.target)) : null
+  const planted = eligible
+    ? buildLiveDbBracketScope(
+        core,
+        state,
+        located.map(l => l.target),
+      )
+    : null
   const target = planted === null ? null : bracketTargetOf(planted.targets, hop)
   if (planted === null || target === null || intent.kind !== 'tenancy') return arms()
   state.dbRowSnapshots.scope = { ...planted, target }

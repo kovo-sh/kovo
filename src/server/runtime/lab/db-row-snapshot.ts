@@ -294,7 +294,11 @@ export async function captureDbRowSnapshot(
   } catch (err) {
     if (signal.aborted)
       return outcome(catalogDigest, { kind: 'truncated', cause: 'read_aborted' }, digest)
-    return outcome(catalogDigest, { kind: 'refused', reason: `read_failed: ${errText(err)}` }, digest)
+    return outcome(
+      catalogDigest,
+      { kind: 'refused', reason: `read_failed: ${errText(err)}` },
+      digest,
+    )
   }
 }
 
@@ -335,23 +339,31 @@ async function hitsIn(
     return o.keys.map(pk => ({ table, pk }))
   })
   // A composite-key table holding the canary is still a located row: never keyed, so never the one row.
-  const keyed = multi.length === 0 ? [[]] : await lookupMultiColumnKeyRows(plant, graph, multi, [token], signal)
+  const keyed =
+    multi.length === 0 ? [[]] : await lookupMultiColumnKeyRows(plant, graph, multi, [token], signal)
   const unkeyed = (keyed[0] ?? []).map(h => (h.kind === 'keyed' ? h.ref.table : h.table))
   const owner = resolution.personas.find(p => p.handle === canary.owner)
   const anchors = owner === undefined ? undefined : resolution.anchorsOf.get(owner.handle)
   const hits: Hit<CanaryHitVerdict>[] = []
   for (const ref of refs) {
     const t = graph.tables.get(ref.table)!
-    const columns = [...new Set([...markerColumns(graph, ref.table), ...t.foreignKeys.map(f => f.column)])]
+    const columns = [
+      ...new Set([...markerColumns(graph, ref.table), ...t.foreignKeys.map(f => f.column)]),
+    ]
     const keyColumn = singlePkOf(graph, ref.table)!
     const [first, ...rest] = columns
     if (first === undefined) continue
-    const [out] = await plant.selectRows([{ table: ref.table, keyColumn, key: ref.pk, columns: [first, ...rest] }], signal)
+    const [out] = await plant.selectRows(
+      [{ table: ref.table, keyColumn, key: ref.pk, columns: [first, ...rest] }],
+      signal,
+    )
     if (out === undefined || out.kind === 'refused' || out.rows.length !== 1)
       throw new Error(`canary locate: ${ref.table} row unreadable`)
     const cells = new Map(columns.map((c, k) => [c, out.rows[0]![k] ?? null] as const))
     const edges = fkEdgesOf(graph, t, cells)
-    const cellsHolding = markerColumns(graph, ref.table).filter(c => (cells.get(c) ?? '').includes(token)).length
+    const cellsHolding = markerColumns(graph, ref.table).filter(c =>
+      (cells.get(c) ?? '').includes(token),
+    ).length
     const owned = anchors !== undefined && ownership(ref, edges, anchors).kind === 'owned'
     hits.push({ ref, edges, verdict: { owned, cellsHolding } })
   }
@@ -392,7 +404,12 @@ export async function locateDbCanaries(
       out.push({ kind: 'refused', reason: 'row_absent' })
       continue
     }
-    const pick = await requestVerdict(db.hits, db.unkeyed, v => v.owned, async () => null)
+    const pick = await requestVerdict(
+      db.hits,
+      db.unkeyed,
+      v => v.owned,
+      async () => null,
+    )
     out.push(
       pick.kind === 'hit'
         ? pick.hit.verdict.cellsHolding === 1

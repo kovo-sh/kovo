@@ -134,7 +134,7 @@ export async function settleTenancy(
   if ((input.mode ?? 'read') !== 'read' || result.confirmed) return result
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const db = await settleBracketedDbRowRead({ core, state, pathTemplate })
-  return db.kind === 'settled' && db.confirmed ? db.result : result
+  return db.kind === 'confirmed' ? db.result : result
 }
 
 async function settleTenancyCanary(

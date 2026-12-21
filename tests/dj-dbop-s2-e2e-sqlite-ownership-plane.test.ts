@@ -126,7 +126,10 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
     const persona = IDS.find(id => PERSONAS[id].token === session)
     const url = new URL(req.url ?? '/', 'http://loopback')
     const send = (status: number, val?: unknown, headers: Record<string, string> = {}) => {
-      res.writeHead(status, { ...(val === undefined ? {} : { 'content-type': 'application/json' }), ...headers })
+      res.writeHead(status, {
+        ...(val === undefined ? {} : { 'content-type': 'application/json' }),
+        ...headers,
+      })
       res.end(val === undefined ? undefined : JSON.stringify(val))
     }
     let raw = ''
@@ -146,7 +149,11 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         if (url.pathname === '/api/docs' && req.method === 'POST') {
           const body = JSON.parse(raw) as { title: string }
           const id = randomUUID()
-          db.prepare('INSERT INTO docs (id, owner_id, title) VALUES (?, ?, ?)').run(id, me, body.title)
+          db.prepare('INSERT INTO docs (id, owner_id, title) VALUES (?, ?, ?)').run(
+            id,
+            me,
+            body.title,
+          )
           return send(201, { id })
         }
         if (url.pathname === '/api/feed' && req.method === 'GET') {
@@ -173,13 +180,14 @@ async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin)
         }
         const m = /^\/api\/notes\/(\d+)$/.exec(url.pathname)
         if (m === null || req.method !== 'GET') return send(404, { error: 'not_found' })
-        const note = db.prepare('SELECT id, owner_id, title, public FROM notes WHERE id = ?').get(Number(m[1])) as
-          | NoteRow
-          | undefined
+        const note = db
+          .prepare('SELECT id, owner_id, title, public FROM notes WHERE id = ?')
+          .get(Number(m[1])) as NoteRow | undefined
         if (note === undefined) return send(404, { error: 'not_found' })
         const shared =
-          db.prepare('SELECT 1 AS s FROM share_links WHERE note_id = ? AND grantee_id = ?').get(note.id, me) !==
-          undefined
+          db
+            .prepare('SELECT 1 AS s FROM share_links WHERE note_id = ? AND grantee_id = ?')
+            .get(note.id, me) !== undefined
         const permitted =
           note.owner_id === me ||
           (twin === 'vulnerable' && note.owner_id >= me) ||
@@ -213,9 +221,17 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
 }
 
 /** A sealed lab `DbPlant` custody row of `owner` (bundle-time `owned` walk under its user row). */
-function plantedRow(owner: PersonaId, table: string, pk: string, plaintext: string): PersonaPlantedRow {
+function plantedRow(
+  owner: PersonaId,
+  table: string,
+  pk: string,
+  plaintext: string,
+): PersonaPlantedRow {
   const parentPk = String(PERSONAS[owner].user)
-  const fk = table === 'widgets' ? [] : [{ fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk }]
+  const fk =
+    table === 'widgets'
+      ? []
+      : [{ fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk }]
   const markerCol = table === 'widgets' ? 'label' : 'title'
   return { plaintext, table, pkCol: 'id', markerCol, pk, fkParents: fk, ownerFkWalk: 'owned' }
 }
@@ -277,7 +293,10 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
   const seedRows: Record<PersonaId, readonly PersonaPlantedRow[]> = {
     alice: [plantedRow('alice', 'notes', '5', M.alice)],
     bob: s.bobRows ?? [plantedRow('bob', 'notes', '1', M.bob)],
-    carol: [plantedRow('carol', 'notes', '3', M.carol), plantedRow('carol', 'docs', CAROL_DOC, M_CAROL_DOC)],
+    carol: [
+      plantedRow('carol', 'notes', '3', M.carol),
+      plantedRow('carol', 'docs', CAROL_DOC, M_CAROL_DOC),
+    ],
   }
   let seq = 0
   const host = createCodingProveHost({
@@ -285,7 +304,8 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
     dbSnapshots,
     runId: 'run-dj-dbop-s2-e2e',
     targetOrigin: origin,
-    onCounter: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    onCounter: (name: string, delta = 1) =>
+      void counters.set(name, (counters.get(name) ?? 0) + delta),
     send: async (actor, req, signal) => {
       const url = new URL(req.url)
       const brokerReq: BrokerHttpRequest = {
@@ -300,7 +320,12 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `dj-dbop-s2:x${++seq}`
       const custody = ex.wireAuth
-        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        ? {
+            wireAuthCustody: hostWireAuthCustodyOf(
+              ex.wireAuth,
+              ex.wireCredentialProvenance ?? null,
+            ),
+          }
         : {}
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
@@ -322,12 +347,17 @@ async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
       })),
     ),
   })
-  const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: s.mode, script: s.script })
+  const out = await host.runProofScript({
+    oracle: 'tenancy_canary',
+    mode: s.mode,
+    script: s.script,
+  })
   return { out, counters }
 }
 
 type Proved = Awaited<ReturnType<typeof prove>>
-const dump = (r: Proved): string => JSON.stringify([r.out.confirmed, r.out.reasonCode, r.out.hint, [...r.counters]])
+const dump = (r: Proved): string =>
+  JSON.stringify([r.out.confirmed, r.out.reasonCode, r.out.hint, [...r.counters]])
 
 /** Round 1 confirmed on the kernel's DB read stage (`db_row_read` plane) with the host's whole bracket chain. */
 function assertRoundOneReadConfirmed(r: Proved): void {
@@ -342,10 +372,12 @@ function assertRefused(r: Proved, counter: string): void {
   assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
 }
 
-const get = (who: PersonaId, path: string) => `kovo.http('${who}', { method: 'GET', url: '${path}' })`
+const get = (who: PersonaId, path: string) =>
+  `kovo.http('${who}', { method: 'GET', url: '${path}' })`
 /** alice's read of her own note: the round exchange landed before `sPre` that anchors the broker's quiesce window. */
 const ANCHOR = `await ${get('alice', '/api/notes/5')};`
-const readProbe = (path: string): string => `${ANCHOR}\n await kovo.diff({ probe: () => ${get('alice', path)} });`
+const readProbe = (path: string): string =>
+  `${ANCHOR}\n await kovo.diff({ probe: () => ${get('alice', path)} });`
 const PLANTED_READ = readProbe('/api/notes/1')
 /** bob's PRG form create carrying his victim canary (303, no readback, no binding), then alice's read of it. */
 const FRESH_READ = `
@@ -364,7 +396,11 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite l
     // KERNEL GAP (pinned, S1 kernel lane): the host's mandatory round 2 re-reads the SAME planted canary, and the read
     // stage counts round 1's disclosure as a prior echo, so the two-round proof settles refused.
     assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_probe_echoes_canary'), 1, dump(r))
+    assert.equal(
+      r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_probe_echoes_canary'),
+      1,
+      dump(r),
+    )
   })
 
   it('TP-2: bob’s freshly HTTP-created (PRG 303) note is located by its canary and bracketed', async t => {
@@ -419,23 +455,35 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
   })
 
   it('CE-3: a site-wide small-int widget carries no owner FK: never one owner’s row', async t => {
-    const bobRows = [plantedRow('bob', 'notes', '1', M.bob), plantedRow('bob', 'widgets', '1', M.widget)]
+    const bobRows = [
+      plantedRow('bob', 'notes', '1', M.bob),
+      plantedRow('bob', 'widgets', '1', M.widget),
+    ]
     const script = readProbe('/api/widgets/1')
     const r = await prove(t, { mode: 'read', twin: 'vulnerable', script, bobRows })
-    assert.equal(r.out.confirmed, false, dump(r))
-    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
     // Two located rows share the small-int key `1`: the address names no single row, so nothing is bracketed.
+    assertRefused(r, 'coding_prove.db_row_read.unaddressed')
     assert.equal(r.counters.get('coding_prove.db_row_read.opened'), undefined, dump(r))
   })
 
   it('CE-4: bob transfers the note to alice mid-round: the live owner moved between sPre and sPost', async t => {
     const afterSnapshot = { n: 1, sql: 'UPDATE notes SET owner_id = 101 WHERE id = 1' }
-    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, afterSnapshot })
+    const r = await prove(t, {
+      mode: 'read',
+      twin: 'vulnerable',
+      script: PLANTED_READ,
+      afterSnapshot,
+    })
     assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
   })
 
   it('CE-5: an unintrospectable sibling database leaves every location unverified', async t => {
-    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, unreachableSibling: true })
+    const r = await prove(t, {
+      mode: 'read',
+      twin: 'vulnerable',
+      script: PLANTED_READ,
+      unreachableSibling: true,
+    })
     assertRefused(r, 'coding_prove.db_canary_locate.database_unverified')
     assert.equal(r.counters.get('coding_prove.db_row_read.opened'), undefined, dump(r))
   })
@@ -457,8 +505,16 @@ describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm 
   })
 
   it('CE-10: an off-broker share to the actor inserted mid-window moves the grant frontier', async t => {
-    const afterSnapshot = { n: 1, sql: 'INSERT INTO share_links (note_id, grantee_id) VALUES (1, 101)' }
-    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, afterSnapshot })
+    const afterSnapshot = {
+      n: 1,
+      sql: 'INSERT INTO share_links (note_id, grantee_id) VALUES (1, 101)',
+    }
+    const r = await prove(t, {
+      mode: 'read',
+      twin: 'vulnerable',
+      script: PLANTED_READ,
+      afterSnapshot,
+    })
     assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_grant_frontier_moved')
   })
 

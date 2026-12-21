@@ -15,10 +15,7 @@
  * Never branches on a route, table or column name.
  */
 import { sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
-import {
-  computeDbSnapshotDigest,
-  type DbSnapshotCapture,
-} from '../../host-db-snapshot-log.ts'
+import { computeDbSnapshotDigest, type DbSnapshotCapture } from '../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce } from '../../kernel/causal/db-row-diff-types.ts'
 import {
   probeRequestValues,
@@ -66,7 +63,8 @@ export type ReadPlane = Pick<DbSnapshotReadOutcome, 'ownerParents' | 'unresolved
 
 /** The probe's actor has no live identity row (by persona id or canonical alias): its link to the row is unseen. */
 export const actorUnresolved = (plane: ReadPlane, actor: string): boolean =>
-  plane.unresolvedParties.includes(actor) || plane.unresolvedParties.includes(canonicalPersonaId(actor))
+  plane.unresolvedParties.includes(actor) ||
+  plane.unresolvedParties.includes(canonicalPersonaId(actor))
 
 /** The bound snapshot port of the run (`null`: no lab DB, nothing is bracketed). */
 export const boundSnapshotPort = (core: ProveHostCore) =>
@@ -80,7 +78,14 @@ export function sealedRowsOf(rows: readonly PersonaPlantedRow[] | undefined) {
 export const plantedPersonasOf = (core: ProveHostCore) =>
   [...core.personaMap.values()].flatMap(p =>
     p.authenticated && p.tenant !== null
-      ? [{ id: p.id, principal: norm(p.id), tenant: norm(p.tenant), rows: sealedRowsOf(p.seedRows) }]
+      ? [
+          {
+            id: p.id,
+            principal: norm(p.id),
+            tenant: norm(p.tenant),
+            rows: sealedRowsOf(p.seedRows),
+          },
+        ]
       : [],
   )
 
@@ -93,9 +98,16 @@ export function roundLabPersonasOf(core: ProveHostCore): LabPlantPersona[] {
 
 /** Each key's sole claimant as owner (`null`: several claimants), sorted by key. */
 function claimedTargets(
-  claims: readonly { readonly table: string; readonly pk: string; readonly owner: DbRowTarget['owner'] }[],
+  claims: readonly {
+    readonly table: string
+    readonly pk: string
+    readonly owner: DbRowTarget['owner']
+  }[],
 ): DbRowTarget[] {
-  const byKey = new Map<string, { table: string; pk: string; owners: Map<string, DbRowTarget['owner']> }>()
+  const byKey = new Map<
+    string,
+    { table: string; pk: string; owners: Map<string, DbRowTarget['owner']> }
+  >()
   for (const c of claims) {
     const at = byKey.get(keyOf(c)) ?? { table: c.table, pk: c.pk, owners: new Map() }
     at.owners.set(JSON.stringify(c.owner), c.owner)
@@ -182,7 +194,9 @@ export async function locatedTargetsOf(
   return canaries.flatMap((c, i): LocatedTarget[] => {
     const at = locs[i]
     if (at === undefined || at.kind !== 'row') {
-      core.onCounter?.(`coding_prove.db_canary_locate.${at?.kind === 'refused' ? at.reason : 'missing'}`)
+      core.onCounter?.(
+        `coding_prove.db_canary_locate.${at?.kind === 'refused' ? at.reason : 'missing'}`,
+      )
       return []
     }
     if (c.planted !== null && (c.planted.table !== at.table || c.planted.pk !== at.pk)) {
@@ -289,7 +303,12 @@ export function exchangesBetween(
 ): RecordedProveExchange[] {
   return state.exchanges.filter(e => {
     const o = roundHostOrder(state, e.exchangeId)
-    return o.sentOrder !== null && o.doneOrder !== null && o.sentOrder > openEnd && o.doneOrder < closeStart
+    return (
+      o.sentOrder !== null &&
+      o.doneOrder !== null &&
+      o.sentOrder > openEnd &&
+      o.doneOrder < closeStart
+    )
   })
 }
 
@@ -299,7 +318,9 @@ export type SealedRoundLedger =
   | {
       readonly kind: 'sealed'
       readonly ledger: CrossTenantDeltaRequest['ledger']
-      readonly priorRunExchanges: NonNullable<CrossTenantDeltaRequest['runWide']>['priorRunExchanges']
+      readonly priorRunExchanges: NonNullable<
+        CrossTenantDeltaRequest['runWide']
+      >['priorRunExchanges']
       readonly originQuiesce: DbRowDiffOriginQuiesce
     }
 
@@ -323,7 +344,8 @@ export function sealedRoundLedgerOf(
     roundLedger,
     priorRunPersonasOf(core),
   )
-  if (run.kind === 'round_unstamped') return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
+  if (run.kind === 'round_unstamped')
+    return { kind: 'unarmed', reason: 'run_ledger_round_unstamped' }
   const byId = new Map(state.exchanges.map(e => [e.exchangeId, e] as const))
   const ledger = (run.kind === 'run_window' ? run.ledger : roundLedger).map(raw => {
     const ex = byId.get(raw.exchangeId)
@@ -346,5 +368,10 @@ export function sealedRoundLedgerOf(
   const anchor = anchors.length === 0 ? [] : [Math.max(...anchors.map(e => e.seq))]
   const first = Math.min(probe.seq, ...controls.map(e => e.seq), ...anchor)
   const judged = state.exchanges.filter(e => e.seq >= first)
-  return { kind: 'sealed', ledger, priorRunExchanges, originQuiesce: originQuiesceOf(core, state, judged) }
+  return {
+    kind: 'sealed',
+    ledger,
+    priorRunExchanges,
+    originQuiesce: originQuiesceOf(core, state, judged),
+  }
 }

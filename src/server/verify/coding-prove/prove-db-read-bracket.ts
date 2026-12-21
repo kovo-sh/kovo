@@ -89,7 +89,7 @@ const READ_BRACKETS = new WeakMap<RoundState, ReadBracketState>()
 export type DbRowReadSettleOutcome =
   | { readonly kind: 'not_applicable' }
   | { readonly kind: 'unarmed'; readonly reason: string }
-  | { readonly kind: 'settled'; readonly confirmed: boolean; readonly result: RoundExecutionResult }
+  | { readonly kind: 'refuted' | 'confirmed'; readonly result: RoundExecutionResult }
 
 /** The round whose read bracket settles, and the route template its result names. */
 export interface DbReadBracketSettleInput {
@@ -99,7 +99,10 @@ export interface DbReadBracketSettleInput {
 }
 
 /** The decoded request-target slots spelling `pk` exactly: terminal path segments and query values. */
-function targetSlotsOf(url: URL, pk: string): { readonly terminal: number; readonly other: number } {
+function targetSlotsOf(
+  url: URL,
+  pk: string,
+): { readonly terminal: number; readonly other: number } {
   const segments = url.pathname.split('/').filter(s => s.length > 0)
   const decoded = segments.map(s => {
     try {
@@ -136,10 +139,19 @@ function readTargetOf(located: readonly LocatedTarget[], hop: PreProbeHop): Loca
 
 /** The persona's host-custodied role as the one privilege comparator's identity (no attested tier). */
 const rankOf = (role: string | null) =>
-  ({ handle: null, role: normalizeRole(role), tenant: null, auth: 'unknown', sameSite: null }) as const
+  ({
+    handle: null,
+    role: normalizeRole(role),
+    tenant: null,
+    auth: 'unknown',
+    sameSite: null,
+  }) as const
 
 /** The peer's own row of the target's table in the live scope (`null`: none), the row its `peerOwn` runs on. */
-function peerRowOf(b: Pick<ReadBracketState, 'target' | 'targets'>, peer: string): DbRowTarget | null {
+function peerRowOf(
+  b: Pick<ReadBracketState, 'target' | 'targets'>,
+  peer: string,
+): DbRowTarget | null {
   const own = b.targets.filter(
     t => t.table === b.target.table && t.pk !== b.target.pk && t.owner?.principal === norm(peer),
   )
@@ -157,8 +169,11 @@ function readPeerOf(
 ): string | null {
   const owner = b.target.owner
   const ownerPersona =
-    owner === null ? undefined : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
-  const ownerTenant = ownerPersona === undefined ? null : liveTenantOf(core.personaMap, ownerPersona.id)
+    owner === null
+      ? undefined
+      : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
+  const ownerTenant =
+    ownerPersona === undefined ? null : liveTenantOf(core.personaMap, ownerPersona.id)
   const actorTenant = liveTenantOf(core.personaMap, actor)
   const prober = core.personaMap.get(actor) ?? core.personaMap.get(canonicalPersonaId(actor))
   const eligible = (id: string): boolean => {
@@ -168,7 +183,9 @@ function readPeerOf(
     return (order === 'above' || order === 'equal') && peerRowOf(b, peer.id) !== null
   }
   const peers = new Map(
-    [...core.personaMap].filter(([id]) => id === actor || id === canonicalPersonaId(actor) || eligible(id)),
+    [...core.personaMap].filter(
+      ([id]) => id === actor || id === canonicalPersonaId(actor) || eligible(id),
+    ),
   )
   return ownerTenant === null || actorTenant === null
     ? null
@@ -184,7 +201,8 @@ async function captureRead(
   signal: AbortSignal,
 ): Promise<HostDbRowSnapshotFact | null> {
   const port = boundSnapshotPort(core)
-  if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre'))) return null
+  if (port === null || b.reads.has(phase) || (phase === 'sPost' && !b.reads.has('sPre')))
+    return null
   const ledger = state.dbRowSnapshots
   const startOrder = nextHostTick(state)
   const read = await port.capture(b.targets, b.ownership, signal)
@@ -232,8 +250,17 @@ export async function bracketDbRowReadPreWindow(
     intent.mode === 'read'
   const located = eligible ? await locatedTargetsOf(core, state, signal) : []
   const hit = readTargetOf(located, hop)
+  // Located rows the probe names none (or several) of exactly: never bracketed, and the miss is named.
+  if (located.length > 0 && hit === null) core.onCounter?.('coding_prove.db_row_read.unaddressed')
   const canary = hit === null ? null : canaryTokenOf(hit.plaintext)
-  const scope = hit === null ? null : buildLiveDbBracketScope(core, state, located.map(l => l.target))
+  const scope =
+    hit === null
+      ? null
+      : buildLiveDbBracketScope(
+          core,
+          state,
+          located.map(l => l.target),
+        )
   if (hit === null || canary === null || scope === null || intent.kind !== 'tenancy') return arms()
   const b: ReadBracketState = {
     target: hit.target,
@@ -294,12 +321,22 @@ function swapTarget(url: string, from: string, to: string): string {
     .split('/')
     .map(s => (s === from || s === encodeURIComponent(from) ? encodeURIComponent(to) : s))
     .join('/')
-  for (const [k, v] of [...u.searchParams]) if (v === from) u.searchParams.set(k, to)
+  // Rebuild every pair in order (a repeated key keeps each of its values): only a value spelling `from` swaps.
+  const pairs = [...u.searchParams]
+  if (pairs.some(([, v]) => v === from)) {
+    const next = new URLSearchParams()
+    for (const [k, v] of pairs) next.append(k, v === from ? to : v)
+    u.search = next.toString()
+  }
   return u.href
 }
 
 /** The peer's served own-row run of the probe's request, sent right after `sPost` (module doc). */
-async function sendPeerOwn(core: ProveHostCore, state: RoundState, b: ReadBracketState): Promise<void> {
+async function sendPeerOwn(
+  core: ProveHostCore,
+  state: RoundState,
+  b: ReadBracketState,
+): Promise<void> {
   const replay = b.peer
   if (replay === null) return
   const own = peerRowOf(b, replay.arm.persona)
@@ -321,7 +358,11 @@ async function sendPeerOwn(core: ProveHostCore, state: RoundState, b: ReadBracke
     demandKey: `${replay.arm.demandKey}\0peer_own\0${own.pk}`,
   }
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
-  await runArmSandwich(state.exchanges, { intent: state.settlementIntent, arms: [arm], onCounter }, replay.dispatch)
+  await runArmSandwich(
+    state.exchanges,
+    { intent: state.settlementIntent, arms: [arm], onCounter },
+    replay.dispatch,
+  )
   core.onCounter?.('coding_prove.db_row_read.peer_own_sent')
 }
 
@@ -329,7 +370,12 @@ async function sendPeerOwn(core: ProveHostCore, state: RoundState, b: ReadBracke
 function readPremiseOf(b: ReadBracketState): DbRowGrantPremise {
   const pre = b.reads.get('sPre')
   const owner = b.target.owner
-  if (pre === undefined || owner === null || pre.read.kind !== 'complete' || !pre.fact.ownershipDigest)
+  if (
+    pre === undefined ||
+    owner === null ||
+    pre.read.kind !== 'complete' ||
+    !pre.fact.ownershipDigest
+  )
     return hostPlantedRowCustodyOf(null)
   const row = pre.read.rows.find(r => r.table === b.target.table && r.pk === b.target.pk)
   if (row?.owner.kind !== 'owned' || norm(row.owner.principal) !== owner.principal)
@@ -354,7 +400,10 @@ function probeOf(state: RoundState, sPre: HostDbRowSnapshotFact): RecordedProveE
   return probes.length === 1 ? probes[0]! : null
 }
 
-async function settleOnce(input: DbReadBracketSettleInput, b: ReadBracketState): Promise<DbRowReadSettleOutcome> {
+async function settleOnce(
+  input: DbReadBracketSettleInput,
+  b: ReadBracketState,
+): Promise<DbRowReadSettleOutcome> {
   const { core, state, pathTemplate } = input
   const unarmed = (reason: string): DbRowReadSettleOutcome => {
     core.onCounter?.(`coding_prove.db_row_read.unarmed.${reason}`)
@@ -376,7 +425,9 @@ async function settleOnce(input: DbReadBracketSettleInput, b: ReadBracketState):
   if (peer === null || outsider === undefined) return unarmed('db_bracket_outsider_control_missing')
   const owner = b.target.owner
   const ownerPersona =
-    owner === null ? undefined : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
+    owner === null
+      ? undefined
+      : [...core.personaMap.values()].find(p => norm(p.id) === owner.principal)
   if (ownerPersona === undefined) return unarmed('db_bracket_owner_unresolved')
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return unarmed(`tenancy_${tenancy.reason}`)
@@ -422,21 +473,31 @@ async function settleOnce(input: DbReadBracketSettleInput, b: ReadBracketState):
   if (!verdict.ok) {
     const u = verdict.unsat
     // The stage's own closed reject (`db_row_diff_*`) names the veto; an obligation miss names its family code.
-    core.onCounter?.(`coding_prove.db_row_read.vetoed.${'cause' in u ? verdict.rejectCode : u.reason}`)
-    return { kind: 'settled', confirmed: false, result: causalMissRejection(pathTemplate, verdict) }
+    core.onCounter?.(
+      `coding_prove.db_row_read.vetoed.${'cause' in u ? verdict.rejectCode : u.reason}`,
+    )
+    return { kind: 'refuted', result: causalMissRejection(pathTemplate, verdict) }
   }
   core.onCounter?.('coding_prove.db_row_read.confirmed')
   const exchangeIds = [...dbRowDiff.controlsInPreWindow, probe.exchangeId]
-  const receipt = { oracle: 'tenancy_canary', mode: 'read', causalFamily: verdict.family, plane: 'db_row_read', exchangeIds }
+  const receipt = {
+    oracle: 'tenancy_canary',
+    mode: 'read',
+    causalFamily: verdict.family,
+    plane: 'db_row_read',
+    exchangeIds,
+  }
   const { confirmed, reason } = verdict.verdict
-  return { kind: 'settled', confirmed: true, result: confirmedSettlement(confirmed, pathTemplate, reason, receipt) }
+  return { kind: 'confirmed', result: confirmedSettlement(confirmed, pathTemplate, reason, receipt) }
 }
 
 /**
  * Settle the round's read bracket (module doc): `not_applicable` when none was opened (or its `sPre` read failed), a
  * named host producer miss as `unarmed`, else the kernel's verdict. One settlement per round: a resettle adopts it.
  */
-export async function settleBracketedDbRowRead(input: DbReadBracketSettleInput): Promise<DbRowReadSettleOutcome> {
+export async function settleBracketedDbRowRead(
+  input: DbReadBracketSettleInput,
+): Promise<DbRowReadSettleOutcome> {
   const b = READ_BRACKETS.get(input.state)
   if (b === undefined) return { kind: 'not_applicable' }
   b.settled ??= await settleOnce(input, b)
