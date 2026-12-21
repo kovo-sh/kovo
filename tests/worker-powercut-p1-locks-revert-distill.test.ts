@@ -26,7 +26,7 @@ import {
   currentOwner,
   ownerAlive,
   ownerTag,
-  ownerTagAlive,
+  ownerTagDead,
   parseOwnerRecord,
 } from '../scripts/lib/boot-safe-lock.mts'
 import { type BundleExec, ensureCachedGitBundle } from '../scripts/lib/git-bundle-cache.mts'
@@ -992,12 +992,24 @@ test(
     const me = currentOwner()
     const rec = parseOwnerRecord(JSON.stringify({ pid: process.pid, owner: me, nonce: 'n' }))
     assert.deepEqual(rec, { pid: process.pid, owner: me })
-    assert.equal(parseOwnerRecord('4242:nonce'), null, 'a torn / pre-owner text names no owner')
+    // Legacy pre-owner texts still name their PID (PID probe only, module header), never "no owner".
+    assert.deepEqual(parseOwnerRecord('4242:nonce'), { pid: 4242, owner: null })
+    assert.deepEqual(parseOwnerRecord(String(process.pid)), { pid: process.pid, owner: null })
+    assert.deepEqual(parseOwnerRecord(`hostA:${process.pid}`), {
+      pid: process.pid,
+      owner: { host: 'hostA', bootId: null, pidStart: null },
+    })
+    const legacy = parseOwnerRecord(`${process.pid}:1700000000000`)
+    assert.ok(legacy !== null && ownerAlive(legacy.pid, legacy.owner), 'a live legacy holder stays alive')
+    assert.equal(parseOwnerRecord('garbage'), null)
     assert.equal(parseOwnerRecord(JSON.stringify({ pid: 0, owner: me })), null)
-    assert.equal(ownerTagAlive(ownerTag()), true)
-    assert.equal(ownerTagAlive(`${process.pid}-1`), false, 'same PID, another start time: recycled')
-    assert.equal(ownerTagAlive(`${deadPid()}-x`), false)
-    assert.equal(ownerTagAlive('garbage'), false)
+    assert.equal(ownerTagDead(ownerTag()), false)
+    assert.equal(ownerTagDead(`${process.pid}-1`), true, 'same PID, another start time: recycled')
+    assert.equal(ownerTagDead(`${deadPid()}-x`), true)
+    assert.equal(ownerTagDead(String(process.pid)), false, 'a live legacy bare-pid writer is kept')
+    assert.equal(ownerTagDead(String(deadPid())), true, 'a dead legacy bare-pid writer is pruned')
+    assert.equal(ownerTagDead('garbage'), false, 'a tag naming no PID proves nothing: kept')
+    assert.equal(ownerTagDead('0'), false)
   },
 )
 

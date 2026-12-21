@@ -125,13 +125,41 @@ export interface OwnerRecord {
   readonly owner: BootIdentity | null
 }
 
-/** A lock text written as JSON `{ pid, owner, ... }`; null when torn, foreign or not a positive-pid record. */
+const POSITIVE_PID_RE = /^[1-9]\d*$/
+const toPid = (text: string): number | null => {
+  const pid = Number(text)
+  return POSITIVE_PID_RE.test(text) && Number.isSafeInteger(pid) ? pid : null
+}
+
+/**
+ * The legacy (pre-owner) lock texts this module's writers replaced: `<pid>` (gate-unit maintain lock),
+ * `<pid>:<nonce|at>` (bundle / review locks) and `<host>:<pid>` (fuzzer lock). They name a PID without an identity,
+ * so the module-header promise holds: such an owner keeps the PID probe (an older-version writer may still hold it).
+ */
+function parseLegacyOwnerRecord(text: string): OwnerRecord | null {
+  const parts = text.split(':')
+  if (parts.length > 2) return null
+  const [first = '', second] = parts
+  const leading = toPid(first)
+  if (leading !== null) return { pid: leading, owner: null }
+  const trailing = second === undefined ? null : toPid(second)
+  if (first === '' || trailing === null) return null
+  return { pid: trailing, owner: { host: first, bootId: null, pidStart: null } }
+}
+
+/**
+ * A lock text written as JSON `{ pid, owner, ... }`, or a legacy pre-owner text (`parseLegacyOwnerRecord`: PID
+ * probe only); null only for text that names no positive PID at all (no writer of this repo publishes one).
+ */
 export function parseOwnerRecord(text: string): OwnerRecord | null {
+  const legacy = parseLegacyOwnerRecord(text)
+  if (legacy !== null) return legacy
   let rec: unknown
   try {
     rec = JSON.parse(text)
-  } catch {
-    return null // a torn / foreign write names no owner: callers treat it as a dead holder
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err
+    return null
   }
   if (typeof rec !== 'object' || rec === null) return null
   const { pid, owner } = rec as { pid?: unknown; owner?: unknown }
@@ -141,18 +169,27 @@ export function parseOwnerRecord(text: string): OwnerRecord | null {
 
 /**
  * A dot-free file-name token `<pid>-<pidStart|x>` naming this process (tmp files whose name is their only record).
- * `ownerTagAlive` judges it on this host: a reused PID (another start time) reads dead.
+ * `ownerTagDead` judges it on this host: a reused PID (another start time) reads dead.
  */
 export function ownerTag(): string {
   return `${process.pid}-${currentOwner().pidStart ?? 'x'}`
 }
 
-/** Is the writer named by an `ownerTag` token still alive here? False for a malformed token. */
-export function ownerTagAlive(tag: string): boolean {
-  const [pidText, start] = tag.split('-')
-  if (!pidText || !/^\d+$/.test(pidText) || start === undefined) return false
-  const pidStart = start === 'x' ? null : start
-  return ownerAlive(Number(pidText), { host: hostname(), bootId: null, pidStart })
+const OWNER_TAG_RE = /^(\d+)(?:-(\d+|x))?$/
+
+/**
+ * Is the writer named by a tmp-name tag proven dead here? Fail closed: true only for an `ownerTag` token or a legacy
+ * bare `<pid>` tag (pre-owner writers; PID probe only) whose owner `ownerAlive` rejects. A tag that names no PID
+ * proves nothing, so its file is kept.
+ */
+export function ownerTagDead(tag: string): boolean {
+  const m = OWNER_TAG_RE.exec(tag)
+  const pid = m ? toPid(m[1]!) : null
+  if (m === null || pid === null) return false
+  const start = m[2]
+  const id: BootIdentity | null =
+    start === undefined ? null : { host: hostname(), bootId: null, pidStart: start === 'x' ? null : start }
+  return !ownerAlive(pid, id)
 }
 
 // ── Heartbeat run lock ──────────────────────────────────────────────────────────────────────────────────────────

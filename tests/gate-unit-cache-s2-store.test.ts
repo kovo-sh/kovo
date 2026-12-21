@@ -246,6 +246,20 @@ test('hygiene: a replica hit refreshes atime only; maintain sweeps dead writers 
     assert.ok(!existsSync(recycled) && existsSync(live))
   }
   assert.ok(!existsSync(join(c.store.root, '.maintain.lock')), 'the lockfile is released')
+
+  // An older-version writer (pre-owner formats): a live `String(pid)` lock holds, a live bare-pid tmp and a name
+  // without a PID tag are kept, and only the dead bare-pid writer's tmp is removed.
+  writeFileSync(join(c.store.root, '.maintain.lock'), String(process.pid))
+  const legacyLive = join(dir, `${name}.${process.pid}.ab12cd34.tmp`)
+  const legacyDead = join(dir, `${name}.2147480000.ab12cd34.tmp`)
+  const untagged = join(dir, `${name}.notapid.ab12cd34.tmp`)
+  for (const f of [legacyLive, legacyDead, untagged]) writeFileSync(f, '')
+  c.store.maintain()
+  assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN skipped=lock_held', 'a live legacy holder is not reclaimed')
+  rmSync(join(c.store.root, '.maintain.lock'))
+  c.store.maintain()
+  assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN orphan_tmp_removed=1')
+  assert.ok(existsSync(legacyLive) && existsSync(untagged) && !existsSync(legacyDead))
 })
 
 test('backstop: the sweep forces KOVO_GATE_UNIT_CACHE=off; FULL_SWEEP_OVERDUE latches every consult off', () => {
