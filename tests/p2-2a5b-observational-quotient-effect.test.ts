@@ -58,7 +58,7 @@ const SLOT: Record<QuotientArmName, string> = {
 }
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 const isTrueLike = (n: QuotientArmName): boolean => !n.startsWith('false')
-const row = (value: string): DbRowObservation => ({
+const row = (value: string): Draft<DbRowObservation> => ({
   table: 'items',
   pk: '1',
   presence: 'present',
@@ -75,7 +75,7 @@ function build(plane: Plane): { input: Input; probeId: string } {
     { pre: Draft<HostDbRowSnapshotFact>; post: Draft<HostDbRowSnapshotFact> }
   >
   const records: WireRecord[] = []
-  const snap = (phase: string, rows: DbRowObservation[]): Draft<HostDbRowSnapshotFact> => {
+  const snap = (phase: string, rows: Draft<DbRowObservation>[]): Draft<HostDbRowSnapshotFact> => {
     order += 1
     return {
       snapshotId: `s-${order}-${phase}`,
@@ -472,8 +472,8 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
     false_2: 'f2',
   }
   /** The pin's recorded exchanges in send order (array index = host order), decoded once through `URL`. */
-  const fromPin = (edit: (byId: Map<string, PinExchange>) => void = () => {}): Input => {
-    const byId = new Map(pin.exchanges.map(e => [e.id, { ...e }]))
+  const fromPin = (edit: (byId: Map<string, Draft<PinExchange>>) => void = () => {}): Input => {
+    const byId = new Map(pin.exchanges.map(e => [e.id, { ...e } as Draft<PinExchange>]))
     edit(byId)
     const order = pin.exchanges.map(e => e.id)
     const arms = Object.fromEntries(
