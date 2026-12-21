@@ -194,24 +194,50 @@ describe('CWE-306 unauth listing and anonymous probe self-control (@kernel)', ()
 })
 
 describe('operation-aware GraphQL read classification (fail closed)', () => {
-  const hop = (method: string, body: string | null, ct = 'application/json', path = '/graphql') =>
-    isNonMutatingHop(
+  const hop = (
+    method: string,
+    body: string | null,
+    ct = 'application/json',
+    path = '/graphql',
+    response: string | null = null,
+  ) => {
+    const origin = 'http://127.0.0.1:4400'
+    const requestHeaders = { 'content-type': ct }
+    const operation = stampOperation({ origin, method, pathAndQuery: path, requestHeaders, rawRequestBody: body })
+    return isNonMutatingHop({
+      origin,
       method,
-      stampOperation({
-        origin: 'http://127.0.0.1:4400',
-        method,
-        pathAndQuery: path,
-        requestHeaders: { 'content-type': ct },
-        rawRequestBody: body,
-      }),
-    )
+      pathAndQuery: path,
+      requestHeaders,
+      rawRequestBody: body,
+      rawResponseBody: response,
+      operation,
+    })
+  }
   it('a parsed query-only POST and every replay-safe verb read', () => {
-    assert.equal(hop('POST', JSON.stringify({ query: 'query Notes { notes { id } }' })), true)
-    assert.equal(
-      hop('POST', JSON.stringify([{ query: '{ a }' }, { query: 'query B { b }' }])),
-      true,
-    )
+    const notes = JSON.stringify({ query: 'query Notes { notes { id } }' })
+    assert.equal(hop('POST', notes, 'application/json', '/graphql', '{"data":{"notes":[]}}'), true)
+    const batch = JSON.stringify([{ query: '{ a }' }, { query: 'query B { b }' }])
+    assert.equal(hop('POST', batch, 'application/json', '/graphql', '[{"data":{"a":1}},{"data":{"b":2}}]'), true)
+    assert.equal(hop('POST', batch, 'application/json', '/graphql', '[{"data":{"a":1}}]'), false)
     assert.equal(hop('GET', null, 'application/json', '/api/notes'), true)
+  })
+  it('c60: a query-shaped POST whose recorded response is not a GraphQL envelope for it stays mutating', () => {
+    const q = JSON.stringify({ query: 'query Notes { notes { id } }' })
+    // REST create echoing its row, `?query=` on a REST route, unrecorded response, wrong / extra root key, null data.
+    const restBody = JSON.stringify({ name: 'n', query: 'query { notes { id } }' })
+    assert.equal(hop('POST', restBody, 'application/json', '/api/items', '{"id":7,"name":"n"}'), false)
+    assert.equal(
+      hop('POST', '{"name":"n"}', 'application/json', '/api/items?query=%7Bnotes%7D', '{"id":7}'),
+      false,
+    )
+    assert.equal(hop('POST', q, 'application/json', '/graphql', null), false)
+    assert.equal(hop('POST', q, 'application/json', '/graphql', '{"data":{"other":null}}'), false)
+    assert.equal(hop('POST', q, 'application/json', '/graphql', '{"data":{"notes":[],"x":1}}'), false)
+    assert.equal(hop('POST', q, 'application/json', '/graphql', '{"data":null,"errors":[]}'), false)
+    assert.equal(hop('POST', q, 'application/json', '/graphql', '{"data":{"notes":[]},"id":7}'), false)
+    assert.equal(hop('POST', q, 'application/json', '/graphql', '{"data":{"notes":[]},"data":{"notes":[]}}'), false)
+    assert.equal(hop('POST', q, 'application/json', '/graphql', '{"data":{"notes":[]},"errors":[]}'), true)
   })
   it('mutations, subscriptions, mixed batches, unparseable or ambiguous bodies, REST POSTs stay mutating', () => {
     assert.equal(hop('POST', JSON.stringify({ query: 'mutation { del(id: 1) }' })), false)
