@@ -18,6 +18,7 @@ import {
   personaPrincipalIdentifierSchema,
   personaPrivilegeSchema,
   personaPrivileges,
+  personaTenantRefSchema,
 } from '../../src/domain.ts'
 import type {
   PersonaCustodyPolicy,
@@ -43,6 +44,11 @@ interface ParsedPersonaBase {
   handle: string
   roleLabel: string
   tenantRef?: string | null
+  /**
+   * Operator-declared parent tenant (JSON persona files and `@bundle` entries; absent = undeclared): an HQ persona over
+   * `tenantRef` children, judged by the same `declaredParentTenantOf` ancestry as UI/RPC-declared personas.
+   */
+  parentTenantRef?: string | null
   privilege?: PersonaPrivilege | null
   /**
    * Operator-attested platform scope (JSON persona files and `@bundle` entries; absent = undeclared): `true` makes the vault persona the
@@ -203,6 +209,7 @@ export function loadPersonaFile(
       typeof parsed.tenantRef === 'string' && parsed.tenantRef.trim()
         ? parsed.tenantRef.trim()
         : null
+    const parentTenantRef = parsePersonaFileParentTenantRef(filePath, parsed.parentTenantRef)
     const privilege = parsePersonaFilePrivilege(filePath, parsed.privilege)
     const custody = parsePersonaFileCustody(filePath, parsed.custody)
     const platformScope = parsePersonaFilePlatformScope(filePath, parsed.platformScope)
@@ -217,6 +224,7 @@ export function loadPersonaFile(
           ? parsed.roleLabel.trim()
           : handle,
       tenantRef,
+      ...(parentTenantRef !== undefined ? { parentTenantRef } : {}),
       privilege,
       ...(platformScope !== undefined ? { platformScope } : {}),
       ...(custody !== undefined ? { custody } : {}),
@@ -342,6 +350,18 @@ function parsePersonaFileCustody(filePath: string, raw: unknown): PersonaCustody
   )
 }
 
+/** The declared `parentTenantRef` of a persona JSON file, parsed by the vault's own tenant-ref schema; else fail closed. */
+function parsePersonaFileParentTenantRef(
+  filePath: string,
+  raw: unknown,
+): string | null | undefined {
+  const parsed = personaTenantRefSchema.safeParse(raw)
+  if (parsed.success) return parsed.data
+  throw new Error(
+    `Persona JSON file "${filePath}": "parentTenantRef" must be a string of at most 120 characters or null.`,
+  )
+}
+
 /** The declared `platformScope` of a persona JSON file (absent = undeclared); a non-boolean fails closed. */
 function parsePersonaFilePlatformScope(filePath: string, raw: unknown): boolean | undefined {
   const parsed = personaPlatformScopeSchema.safeParse(raw)
@@ -360,6 +380,7 @@ function bundleEntryConfig(
     handle: entry.handle,
     roleLabel: entry.roleLabel,
     tenantRef: entry.tenantRef,
+    parentTenantRef: entry.parentTenantRef,
     privilege: entry.privilege,
     ...(entry.platformScope !== undefined ? { platformScope: entry.platformScope } : {}),
     originAllowlist,
@@ -424,6 +445,7 @@ export function cliPersonaCreateInput(
     handle: p.handle,
     roleLabel: p.roleLabel,
     ...(p.tenantRef !== undefined ? { tenantRef: p.tenantRef } : {}),
+    ...(p.parentTenantRef !== undefined ? { parentTenantRef: p.parentTenantRef } : {}),
     ...(p.privilege !== undefined ? { privilege: p.privilege } : {}),
     ...(p.platformScope !== undefined ? { platformScope: p.platformScope } : {}),
     ...(p.custody !== undefined ? { custody: p.custody } : {}),
