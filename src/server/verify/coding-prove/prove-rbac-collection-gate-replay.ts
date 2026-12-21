@@ -12,7 +12,7 @@
  * never this one. No path, key or value is guessed: the request is the recorded one; the owner is the first persona the
  * witnessed order ranks above the probe persona, else (no pair witnessed yet) the declared role ladder does.
  */
-import { rankRole } from '../../core/auth/declared-role-rank.ts'
+import { declaredPersonaRankOf, type TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import {
   norm,
@@ -78,10 +78,9 @@ function unpairedCollectionDenialOf(
   )
 }
 
-interface CollectionGatePersona {
+interface CollectionGatePersona extends TypedPersonaPrivilege {
   readonly id: string
   readonly tenant: string | null
-  readonly role: string | null
 }
 
 /**
@@ -94,13 +93,14 @@ function outrankingOwnerOf(
   outranksProbe: (persona: string) => boolean,
 ): string | undefined {
   const actor = norm(probe.actorPersona)
-  const actorRank = rankRole(personas.find(p => norm(p.id) === actor)?.role ?? probe.actorRole)
+  const configured = personas.find(p => norm(p.id) === actor)
+  const actorRank = declaredPersonaRankOf(configured ?? { role: probe.actorRole })
   const same = personas.filter(
     p => norm(p.id) !== actor && p.tenant !== null && norm(p.tenant) === norm(probe.actorTenant),
   )
   return (
     same.find(p => outranksProbe(p.id)) ??
-    same.find(p => actorRank >= 0 && rankRole(p.role) > actorRank)
+    same.find(p => actorRank >= 0 && declaredPersonaRankOf(p) > actorRank)
   )?.id
 }
 

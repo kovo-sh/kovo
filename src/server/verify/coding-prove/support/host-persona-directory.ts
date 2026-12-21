@@ -6,7 +6,7 @@
  */
 import type { PersonaTenancyScope } from '../../../../domain/persona.ts'
 import type { ResolvedPersona } from '../../../boundary/custody/vault.ts'
-import { rankRole } from '../../../core/auth/persona-rank.ts'
+import { declaredPersonaRole, rankRole } from '../../../core/auth/persona-rank.ts'
 import { isRealTenant } from '../../../core/auth/unauthenticated-persona.ts'
 import { CREDENTIAL_HEADERS } from '../../../core/http/credential-headers.ts'
 import type { RecordedRequestExchange } from '../../../core/ports/recorded-exchange.ts'
@@ -33,11 +33,19 @@ const norm = (s: string | null | undefined): string =>
 
 /**
  * Declared host role of one vault persona on the ONE host role order (`core/auth/persona-rank.ts`, kernel-parity
- * pinned): the typed vault `privilege` when ranked, else its role-label membership; a handle spelling never confers one.
+ * pinned): the canonical `superadmin` under vault-attested `platformScope`, else the typed vault `privilege`
+ * (`declaredPersonaRole`), else its role-label membership; a handle spelling never confers one.
  */
 function resolveHostRole(p: ResolvedPersona): { role: string | null; roleRank: number } {
-  const priv = norm(p.privilege)
-  if (rankRole(priv) >= 0) return { role: priv, roleRank: rankRole(priv) }
+  const typed =
+    p.platformScope === true || p.privilege
+      ? declaredPersonaRole({
+          role: null,
+          privilege: p.privilege ?? null,
+          platformScope: p.platformScope === true,
+        })
+      : null
+  if (typed !== null) return { role: typed, roleRank: rankRole(typed) }
   const { role } = resolvePersonaIdentity({
     roleLabel: p.roleLabel,
     tenantRef: p.tenantRef ?? null,

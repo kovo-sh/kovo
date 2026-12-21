@@ -12,7 +12,13 @@ import { after, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import { createPersonaRankPort, rankRole } from '../src/server/core/auth/persona-rank.ts'
+import {
+  createPersonaRankPort,
+  declaredPersonaRankOf,
+  declaredPersonaRole,
+  rankRole,
+} from '../src/server/core/auth/persona-rank.ts'
+import { personaPrivileges } from '../src/domain/persona.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 
@@ -21,33 +27,62 @@ after(async () => {
   for (const fn of disposers.reverse()) await fn()
 })
 
-/** The host's declared ladder, pinned literally (the retired kernel `ROLE_RANK` table it once mirrored is gone). */
+/**
+ * The host's declared ladder, pinned literally: the closed `PersonaPrivilege` tiers plus the one platform-scope token
+ * (WAVE-BL12: the retired alias / free-text tiers `guest`, `readonly`, `user`, `manager`, `billing` are opaque).
+ */
 const HOST_ROLE_RANK: Readonly<Record<string, number>> = {
-  guest: 0,
-  readonly: 0,
   viewer: 0,
   member: 1,
-  user: 1,
   editor: 2,
-  manager: 2,
-  billing: 2,
   admin: 3,
   owner: 4,
   superadmin: 5,
 }
 
 describe('canonical ascending persona rank (host nomination order)', () => {
-  it('pins every declared rank case-folded, ascends superadmin > ... > guest, and ranks opaque roles -1', () => {
+  it('pins every declared rank case-folded, ascends superadmin > ... > viewer, and ranks opaque roles -1', () => {
     for (const [role, rank] of Object.entries(HOST_ROLE_RANK)) {
       assert.equal(rankRole(role), rank, role)
       assert.equal(rankRole(role.toUpperCase()), rank, role)
     }
-    const ladder = ['superadmin', 'owner', 'admin', 'manager', 'member', 'viewer']
+    const ladder = ['superadmin', 'owner', 'admin', 'editor', 'member', 'viewer']
     for (let i = 1; i < ladder.length; i++)
       assert.ok(rankRole(ladder[i - 1]) > rankRole(ladder[i]), `${ladder[i - 1]} > ${ladder[i]}`)
-    assert.ok(rankRole('guest') <= rankRole('viewer') && rankRole('guest') >= 0)
-    for (const opaque of ['', 'auditor', 'operator', 'org_admin_alice', null, undefined])
+    const retired = ['guest', 'readonly', 'user', 'manager', 'billing']
+    for (const opaque of [
+      '',
+      'auditor',
+      'operator',
+      'org_admin_alice',
+      ...retired,
+      null,
+      undefined,
+    ])
       assert.equal(rankRole(opaque), -1, String(opaque))
+    // Every typed `PersonaPrivilege` tier is a canonical ladder role; typed facts outrank the role string.
+    for (const privilege of personaPrivileges) {
+      assert.equal(declaredPersonaRole({ role: 'org_admin_alice', privilege }), privilege)
+      assert.equal(
+        declaredPersonaRankOf({ role: null, privilege }),
+        HOST_ROLE_RANK[privilege],
+        privilege,
+      )
+    }
+    assert.equal(
+      declaredPersonaRole({ role: 'member', privilege: 'owner', platformScope: true }),
+      'superadmin',
+    )
+    assert.equal(
+      declaredPersonaRole({ role: 'member@acme' }),
+      'member',
+      'structural membership split only',
+    )
+    assert.equal(
+      declaredPersonaRole({ role: 'Tenant Admin' }),
+      null,
+      'free-text role words never rank',
+    )
   })
 
   it('orders personas only by asymmetric witnesses; declared ranks veto, never promote; handles confer nothing', () => {

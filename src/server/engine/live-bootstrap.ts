@@ -578,9 +578,14 @@ function parentTenantIdOf(p: ResolvedPersona): Pick<GridPrincipal, 'parentTenant
   return parentTenantId ? { parentTenantId } : {}
 }
 
-/** The persona's vault-attested platform scope as a grid field; omitted unless the host declared it. */
-function platformScopeOf(p: ResolvedPersona): Pick<GridPrincipal, 'platformScope'> {
-  return p.platformScope === true ? { platformScope: true } : {}
+/** The persona's typed vault privilege + platform scope as grid fields; each omitted unless the host declared it. */
+function declaredPrivilegeOf(
+  p: ResolvedPersona,
+): Pick<GridPrincipal, 'platformScope' | 'privilege'> {
+  return {
+    ...(p.privilege ? { privilege: p.privilege } : {}),
+    ...(p.platformScope === true ? { platformScope: true } : {}),
+  }
 }
 
 export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPersona>): {
@@ -602,7 +607,7 @@ export function projectV9Principals(personas: ReadonlyMap<string, ResolvedPerson
       authState: cls.revokedStale ? 'revoked' : 'active',
       multiTenant: cls.multiTenant,
       ...parentTenantIdOf(p),
-      ...platformScopeOf(p),
+      ...declaredPrivilegeOf(p),
       ...v9PersonaOriginScope(p),
     }
   })

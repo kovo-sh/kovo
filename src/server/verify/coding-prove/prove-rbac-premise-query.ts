@@ -9,7 +9,11 @@
  * proof round would answer with one host-brokered liveness read (`missing_member_active_exchange`) is reported as is.
  * It takes no lease, gates nothing, mints nothing and never reaches the kernel; the settlement shares these helpers.
  */
-import { createPersonaRankPort, isDenialWitness } from '../../core/auth/persona-rank.ts'
+import {
+  createPersonaRankPort,
+  declaredPersonaRole,
+  isDenialWitness,
+} from '../../core/auth/persona-rank.ts'
 import type { PersonaRankPort, VerifiedSoftWitness } from '../../core/auth/persona-rank.ts'
 import type {
   RbacPremiseQuery,
@@ -103,7 +107,7 @@ export function settlementPersonaOrder(
   return createPersonaRankPort({
     witnesses,
     verifiedSoftWitnesses: verifiedSoftWitnesses(deps.roleWitnesses, witnesses),
-    roleOf: p => deps.personaInfoOf(p).role,
+    roleOf: p => declaredPersonaRole(deps.personaInfoOf(p)),
   })
 }
 

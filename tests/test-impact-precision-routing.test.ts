@@ -24,7 +24,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, before, describe, test } from 'node:test'
@@ -422,6 +422,25 @@ describe('real repo: the dj-prove parity shards run only when their closure or c
     const name = corpus.slice(corpus.lastIndexOf('/') + 1)
     const own = `tests/dj-prove-cross-oracle-parity-shard-${parityShardOf(name, shards.length)}.test.ts`
     assert.deepEqual(selectedShards([corpus], { kind: 'git', ref: emptyTree }), [own])
+  })
+
+  test('G1: a paired added corpus case + pin signature selects only its owning shard; orphan signature keeps all', () => {
+    const corpus = firstCorpus()
+    const name = corpus.slice(corpus.lastIndexOf('/') + 1)
+    const sig = `tests/parity/pin-signatures/${name}`
+    assert.ok(existsSync(join(REPO_ROOT, sig)), `no paired pin signature for ${name}`)
+    const emptyTree = spawnSync('git', ['hash-object', '-t', 'tree', '/dev/null'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    }).stdout.trim()
+    const base: ChangeBase = { kind: 'git', ref: emptyTree }
+    const shards = allShards()
+    const own = `tests/dj-prove-cross-oracle-parity-shard-${parityShardOf(name, shards.length)}.test.ts`
+    assert.deepEqual(selectedShards([corpus, sig], base), [own])
+    // The signature alone (its case not in the diff) is an orphan: every shard.
+    assert.deepEqual(selectedShards([sig], base), shards)
+    // A modified signature (present at HEAD) beside its case keeps every shard.
+    assert.deepEqual(selectedShards([corpus, sig], { kind: 'git', ref: 'HEAD' }), shards)
   })
 
   test("a change in the shard helper's import closure (the generated oracle index) selects every shard", () => {

@@ -567,6 +567,14 @@ describe('intra_tenant_rbac tenant_resource_admin lattice effect (@kernel)', () 
     editorGuard.premise.requiredRole = 'editor'
     editorGuard.premise.guardPattern = 'requireRole("editor")'
     assert.equal(evaluateIntraTenantRbac(editorGuard).confirmed, false)
+    // WAVE-BL12 Trap 4: the admin floor is the closed `admin` / `owner` tiers (or platform scope); an opaque guard role
+    // that once borrowed a mid-tier alias rank (`manager`, `billing`) is never an admin-tier guard.
+    for (const opaque of ['manager', 'billing', 'staff']) {
+      const g = tenantAdminTp() as any
+      g.premise.requiredRole = opaque
+      g.premise.guardPattern = `requireRole("${opaque}")`
+      assert.equal(evaluateIntraTenantRbac(g).confirmed, false, opaque)
+    }
     // A router guard must be a segment prefix of the probe route.
     const route = evaluateIntraTenantRbac(
       tenantAdminTp(undefined, undefined, 'route', '/api/projects/:id/members'),

@@ -2,22 +2,27 @@
  * Host-resolved declared privilege of a configured prove persona (`layer: verify`, pure, no I/O).
  *
  * The ONE persona rank the coding-prove host reads (`kovo.personas[i].rank`, signed-URL mint privilege, the
- * `protocol_state` writer authority, single-hop arm assignment): the core declared-role ladder (`rankRole`, exact
- * canonical match) over the persona's configured role, after a purely structural membership split (`role@tenant`,
- * `role (tenant)`). Free-text labels are never word-searched: `superadmin@acme` ranks as `superadmin`, while an opaque
- * label (`User Admin@acme`, `Billing Manager`) stays `undeclared` and is never treated as a low-privilege actor.
+ * `protocol_state` writer authority, single-hop arm assignment): the core declared-role ladder over the persona's
+ * TYPED privilege facts (`declaredPersonaRole`: vault-attested `platformScope`, then the typed `PersonaPrivilege` tier,
+ * then the exact canonical role after a purely structural membership split). Free-text labels are never
+ * word-searched: `superadmin@acme` ranks as `superadmin`, a typed `admin` privilege ranks as `admin` whatever its label
+ * says, while an opaque label (`User Admin@acme`, `Billing Manager`) with no typed privilege stays `undeclared` and is
+ * never treated as a low-privilege actor.
  */
-import { declaredRoleToken } from '../../core/auth/declared-role-rank.ts'
-import { isPrivilegedRole, rankRole } from '../../core/auth/persona-rank.ts'
+import {
+  declaredPersonaRole,
+  isPrivilegedRole,
+  rankRole,
+  type TypedPersonaPrivilege,
+} from '../../core/auth/persona-rank.ts'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
 import type { SignedUrlPersonaPrivilege } from '../../kernel/oracles/signed-url-upload-policy.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 
 /** The persona facts the privilege resolution reads (`CodingProvePersonaInfo` satisfies it). */
-export interface PrivilegePersona {
+export interface PrivilegePersona extends TypedPersonaPrivilege {
   readonly id: string
-  readonly role: string | null
   readonly authenticated: boolean
 }
 
@@ -29,24 +34,18 @@ export interface PrivilegePersona {
  */
 export type DeclaredPersonaPrivilege = 'anon' | 'low' | 'privileged' | 'undeclared'
 
-/** The declared canonical role token of a configured role string (core membership split, then ranked), else `null`. */
-function rankedRoleToken(role: string | null): string | null {
-  const token = declaredRoleToken(role)
-  return token !== null && rankRole(token) >= 0 ? token : null
-}
-
 /** Ascending declared rank of an authenticated persona (core ladder), else `null` (unauthenticated / undeclared). */
 export function declaredPersonaRank(p: PrivilegePersona): number | null {
-  const token = p.authenticated ? rankedRoleToken(p.role) : null
-  return token === null ? null : rankRole(token)
+  const role = p.authenticated ? declaredPersonaRole(p) : null
+  return role === null ? null : rankRole(role)
 }
 
 /** Declared privilege tier of a persona; the anonymous alias and unauthenticated ids are `anon`. */
 export function declaredPersonaPrivilege(p: PrivilegePersona): DeclaredPersonaPrivilege {
   if (!p.authenticated || canonicalPersonaId(p.id) === ANONYMOUS_PERSONA) return 'anon'
-  const token = rankedRoleToken(p.role)
-  if (token === null) return 'undeclared'
-  return isPrivilegedRole(token) ? 'privileged' : 'low'
+  const role = declaredPersonaRole(p)
+  if (role === null) return 'undeclared'
+  return isPrivilegedRole(role) ? 'privileged' : 'low'
 }
 
 /** Signed-URL mint privilege: only a declared low persona is an `unprivileged` minter (undeclared fails closed). */

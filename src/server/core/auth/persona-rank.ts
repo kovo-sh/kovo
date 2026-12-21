@@ -19,23 +19,48 @@
  * own-object serves and third-object denials (two personas this port leaves unordered are never peers by default).
  */
 
-import { ADMIN_RANK, MEMBER_RANK, canonicalRole, rankRole } from './declared-role-rank.ts'
+import type { PersonaPrivilege } from '../../../domain/persona.ts'
+import {
+  canonicalRole,
+  declaredRoleToken,
+  isPlatformScopeToken,
+  rankRole,
+} from './declared-role-rank.ts'
 
 export { canonicalRole, isPrivilegedRole, rankRole } from './declared-role-rank.ts'
 
 /**
- * Two DISTINCT functional mid-tier roles (`manager` vs `editor`): equal declared rank strictly between member and admin
- * under different canonical names. The ladder cannot order them (neither vetoes nor promotes).
+ * The typed, host-attested privilege facts of one configured persona: the vault/seed `privilege` tier
+ * (`PersonaPrivilege`), the vault-attested `platformScope` flag (host config only, never the wire), and the declared
+ * grid role string. Every host persona order reads them through {@link declaredPersonaRole}.
  */
-function distinctMidTier(a: string | null | undefined, b: string | null | undefined): boolean {
-  const ra = rankRole(a)
-  return (
-    ra > MEMBER_RANK &&
-    ra < ADMIN_RANK &&
-    ra === rankRole(b) &&
-    canonicalRole(a) !== canonicalRole(b)
-  )
+export interface TypedPersonaPrivilege {
+  readonly role: string | null
+  /** Vault/seed-declared privilege tier; absent / `null` => undeclared (the role string alone ranks the persona). */
+  readonly privilege?: PersonaPrivilege | null
+  /** Vault-attested platform (instance-wide) scope; absent => `false`. */
+  readonly platformScope?: boolean
 }
+
+/**
+ * The ONE canonical declared role of a configured persona (no free-text word search): the canonical `superadmin` when
+ * the host attests platform scope (typed `platformScope`, or a structural platform-scope role label), else the typed
+ * `privilege` tier, else the exact canonical role of the role string's membership-split token (`member@acme` ->
+ * `member`), else `null` (undeclared / opaque: `Tenant Admin`, `maintainer` never borrow a rank from a word).
+ */
+export function declaredPersonaRole(p: TypedPersonaPrivilege): string | null {
+  if (p.platformScope === true || isPlatformScopeToken(p.role)) return 'superadmin'
+  if (p.privilege) return p.privilege
+  return canonicalRole(declaredRoleToken(p.role))
+}
+
+/** Ascending declared rank of a configured persona ({@link declaredPersonaRole} on the ladder), else `-1`. */
+export const declaredPersonaRankOf = (p: TypedPersonaPrivilege): number =>
+  rankRole(declaredPersonaRole(p))
+
+/** True when the host attests platform scope for a persona (typed flag, or a structural platform-scope role). */
+export const holdsDeclaredPlatformScope = (p: TypedPersonaPrivilege): boolean =>
+  declaredPersonaRole(p) === 'superadmin'
 
 /** One host-recorded same-tenant denial witness (`LiveDynamicDenialWitness`): owner 2xx where member was denied. */
 export interface PersonaDenialWitness {
@@ -103,8 +128,8 @@ const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerC
  *      `/dashboard` against B's followed 200) never vetoes a pair the declared ladder strictly orders A above B AND a
  *      forward `403` witness backs; any hard reverse denial (401 / 403 / typed / unknown status) still vetoes;
  *   3. both declared: the declared ladder must agree (B ranking equal to or above A vetoes: `member` vs `member`
- *      behind a feature flag is never an order), EXCEPT two distinct functional mid-tier roles (`manager` vs `editor`):
- *      the ladder cannot compare them, so they order like undeclared sides (4). One ladder has no horizontal capability, so NO run-wide coverage
+ *      behind a feature flag is never an order); an opaque role off the closed ladder (`manager`) orders like an
+ *      undeclared side (4). One ladder has no horizontal capability, so NO run-wide coverage
  *      comparison applies: a sibling worker's unrelated exclusive-allow witness of B (e.g. B allowed where a viewer
  *      was denied on a route A never visited) never demotes A — only a direct A-denied / B-allowed pair (2) does;
  *   4. an undeclared side (never vetoes nor promotes by name): every operation B was witnessed exclusively allowed on,
@@ -146,15 +171,15 @@ export function createPersonaRankPort(input: {
     ;(allowedOps.get(k) ?? allowedOps.set(k, new Set()).get(k)!).add(opKey(w))
   }
   /**
-   * Declared ladder order of the pair: both declared -> whether A ranks strictly above B, else `null` (an opaque side,
-   * or two distinct functional mid-tier roles the ladder cannot compare: behavioral Rules 1, 2 and 4 decide).
+   * Declared ladder order of the pair: both declared -> whether A ranks strictly above B, else `null` (an opaque side:
+   * behavioral Rules 1, 2 and 4 decide).
    */
   const declaredAbove = (a: string, b: string): boolean | null => {
     const roleA = input.roleOf(a),
       roleB = input.roleOf(b)
     const ra = rankRole(roleA),
       rb = rankRole(roleB)
-    return ra >= 0 && rb >= 0 && !distinctMidTier(roleA, roleB) ? ra > rb : null
+    return ra >= 0 && rb >= 0 ? ra > rb : null
   }
   /** Rule 4: A covers B iff B has no witnessed exclusive allow A lacks (WF-11: unprobed never orders). */
   const covers = (tenant: string | null, a: string, b: string): boolean => {

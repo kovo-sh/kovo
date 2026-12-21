@@ -136,6 +136,8 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
       tenant,
       role: p?.role ?? null,
       authenticated: true,
+      ...(p?.privilege ? { privilege: p.privilege } : {}),
+      ...(p?.platformScope === true ? { platformScope: true } : {}),
       ...(parentTenant ? { parentTenant } : {}),
       label,
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),

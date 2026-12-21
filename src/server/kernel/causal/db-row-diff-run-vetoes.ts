@@ -20,7 +20,11 @@
  *    holding it is the row's, never a key) and never the row's key, the round's only such owner write, still judged by
  *    `crossMentions` (it names no other party). G3a: a prior round's owner write is one only as a re-send of that ONE
  *    create with one draw rotated (`sameProbeReplay`), and a prior round's re-send of the probe or `peerOwn` with one
- *    draw rotated, or of the probe on a prior create's fresh key (`keyRotatedProbe`), is the claim re-run.
+ *    draw rotated, or of the probe on a prior create's fresh key (`keyRotatedProbe`), is the claim re-run. DJ-WRM G1/G3
+ *    (write bracket only): the owner's served write that is the probe's own request re-addressed to ONE other
+ *    high-entropy row key (`siblingReplay`: same operation, method, path-and-query but for that key, byte-equal body and
+ *    shaping request, and no wire mention of the judged row or of a frontier row key) is no grant of the judged row
+ *    either, still judged by `crossMentions`.
  * `actorReadsRow` scans the whole run for the actor already reaching the row (the sealer's prior-grant premise).
  */
 import type {
@@ -28,6 +32,7 @@ import type {
   DbRowValueClass,
   HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
+import { BROKER_OWNED_HEADERS, isSessionCaptureHeader } from '../../core/http/credential-headers.ts'
 import { comparePrivilege, normalizeRole } from '../invariants/oracle-invariants-1.ts'
 import type { ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import {
@@ -38,9 +43,18 @@ import {
   type HostOrderArm,
   type HostSpanStamp,
 } from '../support/host-order.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
+import {
+  foldSealedOutcome,
+  outcomeIsRedirect,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
-import { isCleanClientRejection, poisons } from './adapters/authz-causal-bridge-helpers.ts'
+import {
+  bodyText,
+  isCleanClientRejection,
+  poisons,
+} from './adapters/authz-causal-bridge-helpers.ts'
 import {
   byteReplay,
   crossMentions,
@@ -548,6 +562,88 @@ function keyRotatedProbe(frame: DbRowFrame, x: CustodyArm, keys: readonly string
 }
 
 /**
+ * The request credential atoms the broker attests its persona vault injected on `arm` (`[carrier, name]`, header names
+ * lowercased): a carrier name whose every wire atom is a persona-bound HMAC (the rule `grant-window-hops.ts` reads).
+ */
+function vaultInjected(arm: CustodyArm): ReadonlySet<string> {
+  const custody = arm.fact.wireAuthCustody ?? null
+  if (custody === null || custody.hostPersonaBinding.kind !== 'persona') return new Set()
+  const bound = new Set<string>(custody.hostPersonaBinding.atomHmacs)
+  const [injected, unbound] = [new Set<string>(), new Set<string>()]
+  for (const a of custody.wireCredentialAtoms) {
+    if (a.carrier === 'query') continue
+    const key = JSON.stringify([a.carrier, a.name])
+    if (bound.has(a.valueHmac)) injected.add(key)
+    else unbound.add(key)
+  }
+  return new Set([...injected].filter(k => !unbound.has(k)))
+}
+
+/**
+ * A request's shape outside its target and body (`null`: not whole): every header value but session capture, broker
+ * custody and the sender's own vault-injected credential, plus the request cookie NAMES (a cookie value is a session).
+ */
+function requestShape(arm: CustodyArm): string | null {
+  const w = wholeWire(arm)
+  if (w === null) return null
+  const own = vaultInjected(arm)
+  const shape = w.request.flatMap(v => {
+    if (v.plane === 'cookie') return [JSON.stringify(['cookie', v.key])]
+    if (v.plane !== 'request_header') return []
+    const lower = v.key.trim().toLowerCase()
+    if (isSessionCaptureHeader(lower) || BROKER_OWNED_HEADERS.has(lower)) return []
+    if (own.has(JSON.stringify(['header', lower]))) return []
+    return [JSON.stringify(['header', lower, v.value])]
+  })
+  return JSON.stringify(shape.sort())
+}
+
+/**
+ * DJ-WRM G1/G3: write-bracket `x` is the probe's own request re-addressed to a sibling row (module doc): the probe's
+ * path-and-query names the high-entropy judged key verbatim exactly once, `x`'s is the same text with ONE other
+ * high-entropy key in its place, on the same origin, method and decoded operation, with a byte-equal request body (that
+ * never names the judged key) and request shape (`requestShape`), answered with no redirect and no `Set-Cookie`. Its
+ * whole wire (request and response) names neither the judged key in any folded spelling nor, in a request plane, a key of
+ * the bracket's walked grant frontier (a read that never walked it, or is not whole, exempts nothing). It is the judged
+ * operation itself run on another row, never a grant of this one.
+ */
+function siblingReplay(frame: DbRowFrame, x: CustodyArm): boolean {
+  const { p, probe, targetPk } = frame
+  const [a, b] = [x.fact, probe.fact]
+  const capture = frame.first.capture
+  if (frame.mode !== 'write' || capture.kind !== 'complete' || capture.links === undefined)
+    return false
+  // One conjunct chain: the raw origin / method equality rides beside the bound operation (`sameOperation`).
+  const sameTarget = sameOperation(x, probe) && a.origin === b.origin && a.method === b.method
+  if (!isValidBaselineObjectId(targetPk) || !sameTarget) return false
+  const parts = b.pathAndQuery.split(targetPk)
+  if (parts.length !== 2) return false
+  const [pre, post] = parts as [string, string]
+  const key = a.pathAndQuery.slice(pre.length, a.pathAndQuery.length - post.length)
+  const target = foldedId(targetPk)
+  if (
+    a.pathAndQuery.length <= pre.length + post.length ||
+    !a.pathAndQuery.startsWith(pre) ||
+    !a.pathAndQuery.endsWith(post) ||
+    !isValidBaselineObjectId(key) ||
+    foldedId(key).includes(target)
+  )
+    return false
+  const body = bodyText(p, x, 'request')
+  if (body === null || body !== bodyText(p, probe, 'request') || foldedId(body).includes(target))
+    return false
+  const shape = requestShape(x)
+  if (shape === null || shape !== requestShape(probe)) return false
+  const outcome = foldSealedOutcome(p.view, x.ref)
+  if (outcome.kind === 'unsealed' || outcomeIsRedirect(outcome.outcome)) return false
+  const w = wholeWire(x)
+  if (w === null || w.response.some(v => v.plane === 'set_cookie')) return false
+  if ([...w.request, ...w.response].some(v => foldedId(v.value).includes(target))) return false
+  const frontier = capture.links.map(r => r.pk)
+  return !w.request.some(v => frontier.some(k => carriesToken(v.value, k)))
+}
+
+/**
  * The run is quiet around discharge `d` (module doc): `null`, or the first vetoing exchange's reject. `ids` indexes the
  * owner's, the actor's and `d`'s peer's identities (`partyIdentitiesOf`), `parties` the same three; `exemption` names
  * the judged row's canaries and key for the owner's fresh create (`ownerCreates`). G3a: a prior round's exchange that
@@ -590,9 +686,13 @@ export function runQuietVeto(
     }
     const replays = round ? byteReplay : sameProbeReplay
     if (refused || replays(p, x, probe) || replays(p, x, d.peerOwn)) continue
-    const actor = s.kind === 'party' && s.party.role === 'actor'
+    const [actor, owner] = [
+      s.kind === 'party' && s.party.role === 'actor',
+      s.kind === 'party' && s.party.role === 'owner',
+    ]
     const rotated = !round && actor && writes ? keyRotatedProbe(frame, x, priorKeys) : null
-    if (writes && mayGrant(s, x, probe) && !creates.exempt.has(id) && rotated === null)
+    const sibling = owner && siblingReplay(frame, x)
+    if (writes && mayGrant(s, x, probe) && !creates.exempt.has(id) && rotated === null && !sibling)
       return codeOf(s)
     const own = s.kind === 'party' ? (ids.get(s.party.role) ?? null) : null
     const others = othersOf(ids, s)

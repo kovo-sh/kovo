@@ -3,7 +3,7 @@
  * (dispatch, mints, settlement, sandbox) reads, plus the persona / oracle-routing lookups over it.
  */
 import type { PersonaPlantedRow } from '../../../domain.ts'
-import type { PersonaCustodyPolicy } from '../../../domain/persona.ts'
+import type { PersonaCustodyPolicy, PersonaPrivilege } from '../../../domain/persona.ts'
 import type {
   ProofScriptOutcome,
   RuntimeHttpRequest,
@@ -93,6 +93,10 @@ export interface CodingProvePersonaInfo {
   readonly tenant: string | null
   readonly role: string | null
   readonly authenticated: boolean
+  /** Typed vault/seed privilege tier (`Persona.privilege`); absent / `null` => undeclared (`declaredPersonaRole`). */
+  readonly privilege?: PersonaPrivilege | null
+  /** Vault-attested platform (instance-wide) scope (`Persona.platformScope`, host config only); absent => `false`. */
+  readonly platformScope?: boolean
   /** Vault-attested parent tenant (`Persona.parentTenantRef`); absent / `null` => none declared. */
   readonly parentTenant?: string | null
   /** Operator / vault-attested credential identity (never a secret); absent => only broker wire attestations count. */

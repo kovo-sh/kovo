@@ -1,7 +1,7 @@
 /**
  * P0-4a: the auto-matrix sweep never probes a row with a persona that outranks the owner by authority the declared
  * persona model establishes: a same-tenant higher-tier admin (`same_tenant_non_peer`) or a global-authority persona
- * (declared platform-scope role, `isPlatformScopeRole`, e.g. `superadmin`). Every genuine cross-tenant peer (equal rank, unranked /
+ * (declared platform-scope role, `isPlatformScopeToken`, e.g. `superadmin`). Every genuine cross-tenant peer (equal rank, unranked /
  * opaque role, or another tenant's tenant-scoped admin: no parent-tenant link is attested) and every lower-privilege
  * prober stays a probe.
  */
@@ -16,6 +16,11 @@ import type {
   ProveHostCore,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import {
+  declaredPersonaPrivilege,
+  declaredPersonaRank,
+} from '../src/server/verify/coding-prove/prove-persona-privilege.ts'
+import { rankRole } from '../src/server/core/auth/persona-rank.ts'
 
 const persona = (id: string, tenant: string, role: string | null): CodingProvePersonaInfo => ({
   id,
@@ -98,6 +103,31 @@ describe('sweepProbesOf: outranking authority is never an auto-matrix prober', (
       assert.ok(adminProbes.includes(id), `${id} missing from ${adminProbes.join(',')}`)
     assert.ok(!adminProbes.includes('global'), adminProbes.join(','))
     assert.ok(!sweepProbesOf(core, round, of('root_e')).includes('global'))
+  })
+
+  it('BL12: typed vault platformScope / privilege rank the persona whatever its opaque role label says', () => {
+    const ops: CodingProvePersonaInfo = {
+      ...persona('ops', 'tenant-ops', 'Ops Lead'),
+      platformScope: true,
+    }
+    assert.equal(holdsPlatformScope(ops), true, 'typed platform scope is never undeclared')
+    const typedAdmin: CodingProvePersonaInfo = {
+      ...persona('ta', 'tenant-a', 'Ops Lead'),
+      privilege: 'admin',
+    }
+    assert.equal(
+      holdsPlatformScope(typedAdmin),
+      false,
+      'a tenant-scoped typed admin is no platform scope',
+    )
+    assert.equal(
+      declaredPersonaRank(typedAdmin),
+      rankRole('admin'),
+      'Trap 3: typed admin is never undeclared',
+    )
+    assert.equal(declaredPersonaPrivilege(typedAdmin), 'privileged')
+    assert.equal(declaredPersonaPrivilege({ ...typedAdmin, privilege: 'owner' }), 'privileged')
+    assert.equal(declaredPersonaPrivilege(persona('ol', 'tenant-a', 'Ops Lead')), 'undeclared')
   })
 
   it('platform scope is the prober own declared role: an undeclared owner rank never re-admits it', () => {
