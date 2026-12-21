@@ -19,76 +19,114 @@ import type {
 // Compose normalization
 // ---------------------------------------------------------------------------
 
-export const TOP_LEVEL_KEYS = new Set(['version', 'name', 'services', 'networks', 'volumes'])
+const TOP_LEVEL_KEY_TABLE: Readonly<Record<string, true>> = {
+  version: true,
+  name: true,
+  services: true,
+  networks: true,
+  volumes: true,
+}
+export const TOP_LEVEL_KEYS: Set<string> = new Set(Object.keys(TOP_LEVEL_KEY_TABLE))
 
 /**
  * Compose-spec service keys accepted by the parser. Intent-bearing keys the lab may not honour (`env_file`, `tmpfs`,
  * `deploy`, `profiles`, `secrets`, `configs`) are shape-validated here and stay on the raw `config`, so
  * `lab-proxy-compose.ts` lowers or rejects them with an explicit reason instead of a parse-time "unsupported key".
  */
-const SERVICE_KEYS = new Set([
-  'image',
-  'build',
-  'command',
-  'entrypoint',
-  'environment',
-  'env_file',
-  'expose',
-  'ports',
-  'depends_on',
-  'volumes',
-  'tmpfs',
-  'healthcheck',
-  'networks',
-  'network_mode',
-  'container_name',
-  'hostname',
-  'user',
-  'working_dir',
-  'restart',
-  'labels',
-  'cap_add',
-  'cap_drop',
-  'devices',
-  'privileged',
-  'read_only',
-  'pid',
-  'ipc',
-  'uts',
-  'userns_mode',
-  'security_opt',
-  'sysctls',
-  'extra_hosts',
-  'shm_size',
-  'stop_grace_period',
-  'pids_limit',
-  'mem_limit',
-  'cpus',
-  'deploy',
-  'profiles',
-  'secrets',
-  'configs',
-  'platform',
-  'tty',
-  'stdin_open',
-  'init',
-  'logging',
-  'ulimits',
-  'oom_score_adj',
-  'memswap_limit',
-  'dns',
-  'dns_search',
-  'domainname',
-  'mac_address',
-])
+const SERVICE_KEYS: Readonly<Record<string, true>> = {
+  image: true,
+  build: true,
+  command: true,
+  entrypoint: true,
+  environment: true,
+  env_file: true,
+  expose: true,
+  ports: true,
+  depends_on: true,
+  volumes: true,
+  tmpfs: true,
+  healthcheck: true,
+  networks: true,
+  network_mode: true,
+  container_name: true,
+  hostname: true,
+  user: true,
+  working_dir: true,
+  restart: true,
+  labels: true,
+  cap_add: true,
+  cap_drop: true,
+  devices: true,
+  privileged: true,
+  read_only: true,
+  pid: true,
+  ipc: true,
+  uts: true,
+  userns_mode: true,
+  security_opt: true,
+  sysctls: true,
+  extra_hosts: true,
+  shm_size: true,
+  stop_grace_period: true,
+  pids_limit: true,
+  mem_limit: true,
+  cpus: true,
+  deploy: true,
+  profiles: true,
+  secrets: true,
+  configs: true,
+  platform: true,
+  tty: true,
+  stdin_open: true,
+  init: true,
+  logging: true,
+  ulimits: true,
+  oom_score_adj: true,
+  memswap_limit: true,
+  dns: true,
+  dns_search: true,
+  domainname: true,
+  mac_address: true,
+}
 
-const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
-const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/
-const DEPENDS_ON_CONDITIONS = new Set([
-  'service_started',
-  'service_healthy',
-  'service_completed_successfully',
-])
+const DEPENDS_ON_CONDITIONS: Readonly<Record<string, true>> = {
+  service_started: true,
+  service_healthy: true,
+  service_completed_successfully: true,
+}
+
+const isLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+const isAlnum = (ch: string): boolean => isLetter(ch) || isDigit(ch)
+const isSpace = (ch: string): boolean => ch !== '' && ch.trim() === ''
+const asciiLower = (v: string): string => [...v].map(ch => (ch >= 'A' && ch <= 'Z' ? ch.toLowerCase() : ch)).join('')
+const MAX_COMPOSE_NAME_LENGTH = 64
+
+/** Compose object name (service / network / profile / alias): alphanumeric start, then `[A-Za-z0-9_.-]`, <= 64 chars. */
+const isComposeName = (v: string): boolean =>
+  v.length >= 1 &&
+  v.length <= MAX_COMPOSE_NAME_LENGTH &&
+  isAlnum(v[0]!) &&
+  [...v].every(ch => isAlnum(ch) || ch === '_' || ch === '.' || ch === '-')
+
+/** POSIX environment variable name: letter or `_` start, then `[A-Za-z0-9_]`, <= 64 chars. */
+const isEnvName = (v: string): boolean =>
+  v.length >= 1 &&
+  v.length <= MAX_COMPOSE_NAME_LENGTH &&
+  (isLetter(v[0]!) || v[0] === '_') &&
+  [...v].every(ch => isAlnum(ch) || ch === '_')
+
+/** Length of the leading unsigned decimal (`\d+` with an optional `.\d+` fraction), `0` when there is none. */
+function leadingDecimalLength(v: string): number {
+  let i = 0
+  while (i < v.length && isDigit(v[i]!)) i += 1
+  if (i === 0) return 0
+  if (v[i] === '.' && isDigit(v[i + 1] ?? '')) {
+    i += 1
+    while (i < v.length && isDigit(v[i]!)) i += 1
+  }
+  return i
+}
 
 function fail(path: string, message: string): never {
   throw new ComposeParseError(`${path} ${message}`)
@@ -156,7 +194,7 @@ function normalizeEnvironment(value: unknown, path: string): Record<string, stri
   const out: Record<string, string> = {}
   const assign = (key: unknown, val: unknown, at: string): void => {
     const name = ensureStringScalar(key, `${at} key`)
-    if (!ENV_NAME_PATTERN.test(name)) fail(at, `has invalid environment variable name "${name}"`)
+    if (!isEnvName(name)) fail(at, `has invalid environment variable name "${name}"`)
     if (val === null || val === undefined) return
     if (typeof val !== 'string' && typeof val !== 'number' && typeof val !== 'boolean')
       fail(at, 'must be a scalar')
@@ -237,7 +275,7 @@ function normalizeDependsOn(value: unknown, path: string): string[] {
       assertKnownKeys(spec, DEPENDS_ON_KEYS, at, 'depends_on')
       if (spec.condition !== undefined) {
         const condition = ensureStringScalar(spec.condition, `${at}.condition`)
-        if (!DEPENDS_ON_CONDITIONS.has(condition))
+        if (!Object.hasOwn(DEPENDS_ON_CONDITIONS, condition))
           fail(`${at}.condition`, `has unsupported value "${condition}"`)
       }
       if (spec.required !== undefined) ensureBoolean(spec.required, `${at}.required`)
@@ -248,7 +286,7 @@ function normalizeDependsOn(value: unknown, path: string): string[] {
       names.push([ensureStringScalar(entry, at), at])
   }
   for (const [name, at] of names) {
-    if (!NAME_PATTERN.test(name)) fail(at, `has invalid depends_on service name "${name}"`)
+    if (!isComposeName(name)) fail(at, `has invalid depends_on service name "${name}"`)
   }
   return [...new Set(names.map(([name]) => name))]
 }
@@ -312,17 +350,21 @@ function normalizeVolumes(value: unknown, path: string): ComposeVolumeSpec[] {
   return out
 }
 
+/** Compose duration units (case-sensitive) and their millisecond multipliers. */
+const DURATION_UNIT_MS: Readonly<Record<string, number>> = { ms: 1, s: 1_000, m: 60_000, h: 3_600_000 }
+
 function parseDurationMs(value: unknown, label: string): number {
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || value <= 0) fail(label, 'must be positive')
     return Math.round(value)
   }
   if (typeof value !== 'string') fail(label, 'must be a duration string')
-  const match = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(value.trim())
-  if (!match) fail(label, 'must be a duration like "10s" or "500ms"')
-  const amount = Number(match[1])
-  const multiplier =
-    match[2] === 'ms' ? 1 : match[2] === 's' ? 1_000 : match[2] === 'm' ? 60_000 : 3_600_000
+  const text = value.trim()
+  const numberLength = leadingDecimalLength(text)
+  const unit = text.slice(numberLength)
+  if (numberLength === 0 || !Object.hasOwn(DURATION_UNIT_MS, unit)) fail(label, 'must be a duration like "10s" or "500ms"')
+  const amount = Number(text.slice(0, numberLength))
+  const multiplier = DURATION_UNIT_MS[unit]!
   const ms = Math.round(amount * multiplier)
   if (!Number.isFinite(ms) || ms <= 0 || ms > 3_600_000) fail(label, 'is out of range')
   return ms
@@ -362,7 +404,7 @@ function normalizeNetworks(
   const networks: string[] = []
   const aliases: string[] = []
   const addNetwork = (name: string, at: string): void => {
-    if (!NAME_PATTERN.test(name)) fail(at, `has invalid network name "${name}"`)
+    if (!isComposeName(name)) fail(at, `has invalid network name "${name}"`)
     networks.push(name)
   }
   if (Array.isArray(value)) {
@@ -379,7 +421,7 @@ function normalizeNetworks(
     if (spec.aliases === undefined) continue
     for (const [alias, aliasAt] of listEntries(spec.aliases, `${at}.aliases`)) {
       const text = ensureStringScalar(alias, aliasAt)
-      if (!NAME_PATTERN.test(text)) fail(aliasAt, `has invalid network alias "${text}"`)
+      if (!isComposeName(text)) fail(aliasAt, `has invalid network alias "${text}"`)
       if (!aliases.includes(text)) aliases.push(text)
     }
   }
@@ -445,7 +487,17 @@ const DEPLOY_KEYS = [
 const DEPLOY_RESOURCE_KEYS = ['limits', 'reservations']
 const DEPLOY_LIMIT_KEYS = ['cpus', 'memory', 'pids']
 const DEPLOY_RESERVATION_KEYS = ['cpus', 'memory', 'devices', 'generic_resources']
-const BYTE_SIZE_PATTERN = /^\d+(?:\.\d+)?\s*(?:b|k|kb|m|mb|g|gb)?$/i
+/** Byte-size unit suffixes (case-insensitive); an empty suffix means bytes. */
+const BYTE_SIZE_UNITS: Readonly<Record<string, true>> = { '': true, b: true, k: true, kb: true, m: true, mb: true, g: true, gb: true }
+
+/** A byte size like `512m`, `1.5 GB`, or `1024`: decimal, optional whitespace, optional unit. */
+function isByteSize(v: string): boolean {
+  const numberLength = leadingDecimalLength(v)
+  if (numberLength === 0) return false
+  let at = numberLength
+  while (at < v.length && isSpace(v[at]!)) at += 1
+  return Object.hasOwn(BYTE_SIZE_UNITS, asciiLower(v.slice(at)))
+}
 
 function validateResourceSpec(value: unknown, allowed: readonly string[], path: string): void {
   const spec = ensureMapping(value, path)
@@ -456,7 +508,7 @@ function validateResourceSpec(value: unknown, allowed: readonly string[], path: 
   }
   if (spec.memory !== undefined) {
     const memory = ensureNonEmptyScalar(spec.memory, `${path}.memory`)
-    if (!BYTE_SIZE_PATTERN.test(memory))
+    if (!isByteSize(memory))
       fail(`${path}.memory`, `must be a byte size like "512m", got "${memory}"`)
   }
   if (spec.pids !== undefined && (!Number.isInteger(spec.pids) || Number(spec.pids) < -1)) {
@@ -497,7 +549,7 @@ function validateProfiles(value: unknown, path: string): void {
   if (!Array.isArray(value)) fail(path, 'must be a list')
   for (const [entry, at] of listEntries(value, path)) {
     const profile = ensureStringScalar(entry, at)
-    if (!NAME_PATTERN.test(profile)) fail(at, `has invalid profile name "${profile}"`)
+    if (!isComposeName(profile)) fail(at, `has invalid profile name "${profile}"`)
   }
 }
 
@@ -516,7 +568,7 @@ function validateGrants(value: unknown, path: string): void {
       }
     }
     const name = ensureNonEmptyScalar(source, sourcePath)
-    if (!NAME_PATTERN.test(name)) fail(sourcePath, `has invalid name "${name}"`)
+    if (!isComposeName(name)) fail(sourcePath, `has invalid name "${name}"`)
   }
 }
 
@@ -525,7 +577,7 @@ export function normalizeService(name: string, config: unknown): ComposeServiceS
   if (!isPlainMapping(config)) throw new ComposeParseError(`service "${name}" must be a mapping`)
   for (const key of Object.keys(config)) {
     if (key.startsWith('x-')) continue
-    if (!SERVICE_KEYS.has(key)) {
+    if (!Object.hasOwn(SERVICE_KEYS, key)) {
       throw new ComposeParseError(
         `unsupported compose service key "${key}" on service "${name}" (${path}.${key})`,
       )

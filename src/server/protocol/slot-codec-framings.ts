@@ -15,35 +15,117 @@ import { PROTOCOL_FRAMING_HEADERS } from './operation-ir.ts'
 
 /** Percent-decode one URI/form component; malformed escapes keep the raw text (never throws). */
 export function decodeComponentSafe(raw: string, plusAsSpace = false): string {
-  try { return decodeURIComponent(plusAsSpace ? raw.replace(/\+/g, ' ') : raw) } catch { return raw }
+  try { return decodeURIComponent(plusAsSpace ? raw.replaceAll('+', ' ') : raw) } catch { return raw }
 }
 
-const FLIGHT_SENTINEL_RE = /^\$(?:undefined|Infinity|-Infinity|NaN|-0|[0-9a-f]+|[A-Za-z@][0-9A-Za-z_:-]*)$/
-const FLIGHT_CONTROL_PART_RE = /(?:^|_)\$ACTION_/
-const FLIGHT_FORM_PREFIX_RE = /^(\d+)_(.+)$/
-const NUMERIC_KEY_RE = /^\d+$/
-const SJ_PATH_SPLIT_RE = /(?<!\\)\./
-const JSONRPC_METHOD_RE = /^[A-Za-z_][\w.:/-]{0,127}$/
-const JSONRPC_CONTROL_KEYS: ReadonlySet<string> = new Set(['jsonrpc', 'method', 'id'])
-const GQL_CONTROL_KEYS: ReadonlySet<string> = new Set(['query', 'operationName', 'extensions'])
+const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
+const isLetter = (ch: string): boolean => (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+const isLineTerminator = (ch: string): boolean => ch === '\n' || ch === '\r' || ch === '\u2028' || ch === '\u2029'
+const leadingDigits = (v: string): number => {
+  let i = 0
+  while (i < v.length && isDigit(v[i]!)) i += 1
+  return i
+}
+/** A non-empty ASCII digit string (array index / numeric batch key). */
+const isDigitString = (v: string): boolean => v.length > 0 && leadingDigits(v) === v.length
+/** A JSON integer lexeme (`-?\d+`). */
+const isIntLexeme = (v: string): boolean => isDigitString(v.startsWith('-') ? v.slice(1) : v)
+/** Holds a run of >= 16 ASCII digits (a candidate unsafe 64-bit integer lexeme). */
+function hasLongDigitRun(v: string): boolean {
+  let run = 0
+  for (let i = 0; i < v.length; i += 1) {
+    run = isDigit(v[i]!) ? run + 1 : 0
+    if (run >= 16) return true
+  }
+  return false
+}
+/** Undo slot-path backslash escapes (`\.` -> `.`, `\\` -> `\`); a backslash before a line terminator stays literal. */
+function unescapeBackslashes(v: string): string {
+  let out = ''
+  for (let i = 0; i < v.length; i += 1) {
+    if (v[i] === '\\' && i + 1 < v.length && !isLineTerminator(v[i + 1]!)) i += 1
+    out += v[i]
+  }
+  return out
+}
+
+/** React Flight signed-number sentinels that the identifier / hex reference forms below do not cover. */
+const FLIGHT_SIGNED_SENTINELS: Readonly<Record<string, true>> = { '-Infinity': true, '-0': true }
+const isFlightRefChar = (ch: string): boolean => isLetter(ch) || isDigit(ch) || ch === '_' || ch === ':' || ch === '-'
+const isLowerHexChar = (ch: string): boolean => isDigit(ch) || (ch >= 'a' && ch <= 'f')
+/**
+ * React Flight `$`-sentinel: `$-Infinity`, `$-0`, a lowercase-hex row reference (`$1f`), or a tagged reference / named
+ * sentinel (`$undefined`, `$Infinity`, `$NaN`, `$@1`, `$K2:x`).
+ */
+function isFlightSentinel(raw: string): boolean {
+  if (!raw.startsWith('$')) return false
+  const ref = raw.slice(1)
+  if (Object.hasOwn(FLIGHT_SIGNED_SENTINELS, ref)) return true
+  if (ref.length > 0 && [...ref].every(isLowerHexChar)) return true
+  return ref.length > 0 && (isLetter(ref[0]!) || ref[0] === '@') && [...ref.slice(1)].every(isFlightRefChar)
+}
+const FLIGHT_ACTION_MARKER = '$ACTION_'
+/** Next server-action control part: `$ACTION_*` at the start of the name or after a `_`. */
+const isFlightControlPartName = (name: string): boolean =>
+  name.startsWith(FLIGHT_ACTION_MARKER) || name.includes(`_${FLIGHT_ACTION_MARKER}`)
+/** `<digits>_<single-line field>` Flight form prefix (`1_title` -> `1_` + `title`); `null` otherwise. */
+function flightFormPrefix(name: string): { readonly prefix: string; readonly field: string } | null {
+  const digits = leadingDigits(name)
+  const field = name.slice(digits + 1)
+  if (digits === 0 || name[digits] !== '_' || field === '' || [...field].some(isLineTerminator)) return null
+  return { prefix: name.slice(0, digits + 1), field }
+}
+/** SuperJSON meta path keys split on unescaped dots (`a.b\.c` -> `a`, `b\.c`). */
+function splitUnescapedDots(key: string): string[] {
+  const out: string[] = []
+  let start = 0
+  for (let i = 0; i < key.length; i += 1) {
+    if (key[i] !== '.' || (i > 0 && key[i - 1] === '\\')) continue
+    out.push(key.slice(start, i))
+    start = i + 1
+  }
+  out.push(key.slice(start))
+  return out
+}
+const MAX_JSONRPC_METHOD_LENGTH = 128
+const isJsonRpcMethodChar = (ch: string): boolean =>
+  isLetter(ch) || isDigit(ch) || ch === '_' || ch === '.' || ch === ':' || ch === '/' || ch === '-'
+/** JSON-RPC method name: identifier start, then `[\w.:/-]`, at most 128 characters. */
+const isJsonRpcMethodName = (v: string): boolean =>
+  v.length >= 1 &&
+  v.length <= MAX_JSONRPC_METHOD_LENGTH &&
+  (isLetter(v[0]!) || v[0] === '_') &&
+  [...v.slice(1)].every(isJsonRpcMethodChar)
+/** JSON-RPC 2.0 envelope members (never entity slots). */
+const JSONRPC_CONTROL_KEYS: Readonly<Record<string, true>> = { jsonrpc: true, method: true, id: true }
+/** GraphQL-over-HTTP envelope members (never entity slots). */
+const GQL_CONTROL_KEYS: Readonly<Record<string, true>> = { query: true, operationName: true, extensions: true }
+/** Exact RFC / HTTP framing and negotiation headers that are never entity slots. */
+const RFC_FRAMING_HEADERS: Readonly<Record<string, true>> = {
+  'set-cookie': true,
+  'www-authenticate': true,
+  'content-type': true,
+  origin: true,
+  referer: true,
+  accept: true,
+  'accept-language': true,
+  'user-agent': true,
+  'cache-control': true,
+  pragma: true,
+}
 /**
  * Headers that are always immutable protocol controls: the authoritative `CREDENTIAL_HEADERS` vocabulary (a credential
  * is never an entity slot, even when the caller passes no `credentialHeaders`), the canonical transport-managed
  * `HOP_BY_HOP_HEADERS`, the Operation IR's `PROTOCOL_FRAMING_HEADERS`, plus exact RFC / HTTP framing.
  */
 const RFC_IMMUTABLE_HEADERS: ReadonlySet<string> = new Set([
-  ...CREDENTIAL_HEADERS, ...HOP_BY_HOP_HEADERS, 'set-cookie', 'www-authenticate',
-  'content-type', 'origin', 'referer',
-  'accept', 'accept-language', 'user-agent', 'cache-control', 'pragma',
-  ...PROTOCOL_FRAMING_HEADERS,
+  ...CREDENTIAL_HEADERS, ...HOP_BY_HOP_HEADERS, ...Object.keys(RFC_FRAMING_HEADERS), ...PROTOCOL_FRAMING_HEADERS,
 ])
 export const MAX_JSON_DEPTH = 16
 /** Physical byte bound on any body / JSON text decoded into a `SlotTree` (larger bodies stay opaque, unpatchable). */
 export const MAX_SLOT_BODY_BYTES = 1_048_576
 // kovo-cap: physical:SLOT_TREE_OOM_GUARD — JSON leaves indexed per SlotTree; the tail is marked `truncated`, never dropped.
 const MAX_SLOT_LEAVES = 20_000
-const INT_LEXEME_RE = /^-?\d+$/
-const LONG_DIGITS_RE = /\d{16}/
 const RAW_JSON = JSON as unknown as { rawJSON?: (text: string) => unknown; isRawJSON?: (v: unknown) => boolean }
 const hasOwn = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
 
@@ -74,7 +156,7 @@ function isSuperJsonEnvelope(v: unknown): v is { json: unknown; meta?: unknown }
 function isNumericBatchObj(v: unknown): v is Record<string, unknown> {
   if (!isPlainObj(v)) return false
   const keys = Object.keys(v)
-  return keys.length > 0 && keys.every(k => NUMERIC_KEY_RE.test(k))
+  return keys.length > 0 && keys.every(isDigitString)
 }
 
 export function parseJsonSafe(raw: string | undefined): { ok: true; value: unknown } | { ok: false } {
@@ -83,18 +165,18 @@ export function parseJsonSafe(raw: string | undefined): { ok: true; value: unkno
   if (!t || t.length > MAX_SLOT_BODY_BYTES) return { ok: false }
   // Unsafe 64-bit integers (snowflakes) keep their exact source lexeme so re-serialization never rounds them.
   const keepLexeme = (_k: string, v: unknown, ctx?: { source?: string }): unknown =>
-    typeof v === 'number' && !Number.isSafeInteger(v) && ctx?.source && INT_LEXEME_RE.test(ctx.source) && RAW_JSON.rawJSON
+    typeof v === 'number' && !Number.isSafeInteger(v) && ctx?.source && isIntLexeme(ctx.source) && RAW_JSON.rawJSON
       ? RAW_JSON.rawJSON(ctx.source)
       : v
   try {
-    return { ok: true, value: LONG_DIGITS_RE.test(t) ? JSON.parse(t, keepLexeme) : JSON.parse(t) }
+    return { ok: true, value: hasLongDigitRun(t) ? JSON.parse(t, keepLexeme) : JSON.parse(t) }
   } catch {
     return { ok: false }
   }
 }
 
 export function escapePathSegment(seg: string): string {
-  return seg.replace(/\\/g, '\\\\').replace(/\./g, '\\.')
+  return seg.replaceAll('\\', '\\\\').replaceAll('.', '\\.')
 }
 
 export function joinSlotPath(parent: string, segment: string | number): string {
@@ -108,7 +190,7 @@ const isScalar = (v: unknown): v is SlotValue => v === null || typeof v === 'str
 function leafWriteValue(prev: unknown, next: unknown): unknown {
   if (!isRawJsonLexeme(prev) || !RAW_JSON.rawJSON) return next
   const text = typeof next === 'number' && Number.isInteger(next) ? String(next) : typeof next === 'string' ? next.trim() : ''
-  return INT_LEXEME_RE.test(text) ? RAW_JSON.rawJSON(text) : next
+  return isIntLexeme(text) ? RAW_JSON.rawJSON(text) : next
 }
 
 function setJsonValue(root: unknown, jsonPath: JsonPath, nextValue: unknown): unknown {
@@ -151,7 +233,7 @@ function cloneJsonTree(v: unknown): unknown {
 }
 
 // SuperJSON `meta` hygiene: escaped dotted path keys (`a.b\.c` -> ['a', 'b.c']), prefix tests, pruned trees.
-const sjPath = (key: string): string[] => key.split(SJ_PATH_SPLIT_RE).map(seg => seg.replace(/\\(.)/g, '$1'))
+const sjPath = (key: string): string[] => splitUnescapedDots(key).map(unescapeBackslashes)
 const isPathPrefix = (p: readonly string[], q: readonly string[]): boolean => p.length <= q.length && p.every((s, i) => s === q[i])
 
 /** Drop `values` annotations on (or below) the patched leaf at `rest`; ancestor annotations (`map` / `set`) stay. */
@@ -289,7 +371,7 @@ export function buildJsonSubtree(
     const lexeme = isRawJsonLexeme(value)
     const raw = lexeme ? (value as { rawJSON: string }).rawJSON : isScalar(value) ? value : String(value)
     const flight = Boolean(opts?.markFlightSentinels && typeof raw === 'string')
-    const flightSentinel = flight && FLIGHT_SENTINEL_RE.test(raw as string)
+    const flightSentinel = flight && isFlightSentinel(raw as string)
     // React Flight escapes a literal leading `$` as `$$`: the slot exposes the logical string.
     const flightEscaped = flight && (raw as string).startsWith('$$')
     const meta = extraMeta || flightSentinel || flightEscaped || lexeme
@@ -322,12 +404,12 @@ export function buildJsonSubtree(
 function framePart(part: MultipartPart, partIndex: number, isNextFlight: boolean): MultipartPartFrame {
   const partName = part.name ?? `part_${partIndex}`
   const isFile = part.filename !== undefined
-  const isFlightControl = isNextFlight && FLIGHT_CONTROL_PART_RE.test(partName)
+  const isFlightControl = isNextFlight && isFlightControlPartName(partName)
   let jsonRoot: unknown
   if (!isFile && !isFlightControl) {
     const ctJson = Boolean(part.partContentType && part.partContentType.toLowerCase().includes('json'))
     const trimmed = part.rawBody.trim()
-    const flightNumericJson = isNextFlight && NUMERIC_KEY_RE.test(partName) && (trimmed.startsWith('[') || trimmed.startsWith('{'))
+    const flightNumericJson = isNextFlight && isDigitString(partName) && (trimmed.startsWith('[') || trimmed.startsWith('{'))
     if (ctJson || flightNumericJson) {
       const parsed = parseJsonSafe(part.rawBody)
       if (parsed.ok && (isPlainObj(parsed.value) || Array.isArray(parsed.value))) jsonRoot = parsed.value
@@ -362,7 +444,7 @@ export function serializeMultipartEnvelope(mp: NonNullable<WireFramingState['mul
 }
 
 function buildMultipartPartNode(part: MultipartPartFrame, idx: number, slotPath: string, isFlight: boolean, ctx: BuildIndexCtx): SlotNode {
-  const flightPrefixMatch = isFlight ? FLIGHT_FORM_PREFIX_RE.exec(part.name) : null
+  const flightPrefix = isFlight ? flightFormPrefix(part.name) : null
   const meta: Record<string, unknown> = {
     multipart: true,
     partName: part.name,
@@ -370,7 +452,7 @@ function buildMultipartPartNode(part: MultipartPartFrame, idx: number, slotPath:
     ...(part.filename !== undefined ? { filename: part.filename } : {}),
     ...(isFlight ? { nextFlight: true } : {}),
     ...(part.isFlightControl ? { flightControlPart: true } : {}),
-    ...(flightPrefixMatch ? { flightFieldPrefix: `${flightPrefixMatch[1]}_`, logicalFieldName: flightPrefixMatch[2] } : {}),
+    ...(flightPrefix ? { flightFieldPrefix: flightPrefix.prefix, logicalFieldName: flightPrefix.field } : {}),
   }
   // File parts and Next-Flight `$ACTION_*` control parts are framing, never mutable slots.
   if (part.isFile) {
@@ -501,7 +583,7 @@ export function buildTrpcPayloadNode(
 // ---------------------------------------------------------------------------
 
 function isJsonRpcCallObj(v: unknown): v is Record<string, unknown> {
-  if (!isPlainObj(v) || typeof v.method !== 'string' || !JSONRPC_METHOD_RE.test(v.method)) return false
+  if (!isPlainObj(v) || typeof v.method !== 'string' || !isJsonRpcMethodName(v.method)) return false
   return v.jsonrpc === '2.0' || ('id' in v && 'params' in v)
 }
 
@@ -583,13 +665,27 @@ export function buildHeaderSlots(
   const grp = { path: 'header', name: 'header', location: 'header' as const, kind: 'object' as const, mutable: false, children }
   return children.length === 0 ? null : registerGroup(ctx, grp)
 }
+const HEADER_SLOT_PREFIX = 'header.'
 /** Canonical slot path: header slots are case-insensitive (`header.X-Team-Id` -> `header.x-team-id`). */
 export function normalizeSlotPath(slotPath: string): string {
-  if (!/^header\./i.test(slotPath)) return slotPath
-  return joinSlotPath('header', slotPath.slice(7).replace(/\\(.)/g, '$1').trim().toLowerCase())
+  if (slotPath.slice(0, HEADER_SLOT_PREFIX.length).toLowerCase() !== HEADER_SLOT_PREFIX) return slotPath
+  return joinSlotPath('header', unescapeBackslashes(slotPath.slice(HEADER_SLOT_PREFIX.length)).trim().toLowerCase())
 }
 
-const DOLLAR_INDEX_SEG_RE = /^\$(\d+)$/
+/** `$<digits>` positional segment index (`$0` -> `0`), else `undefined`. */
+const dollarIndexOf = (seg: string): string | undefined => (seg.startsWith('$') && isDigitString(seg.slice(1)) ? seg.slice(1) : undefined)
+/** Bracketed array indexes as dotted segments (`a[0].b` -> `a.0.b`); a non-numeric `[...]` stays verbatim. */
+function dotBracketIndexes(slotPath: string): string {
+  let out = ''
+  for (let i = 0; i < slotPath.length; i += 1) {
+    const digits = slotPath[i] === '[' ? leadingDigits(slotPath.slice(i + 1)) : 0
+    if (digits > 0 && slotPath[i + 1 + digits] === ']') {
+      out += `.${slotPath.slice(i + 1, i + 1 + digits)}`
+      i += digits + 1
+    } else out += slotPath[i]
+  }
+  return out
+}
 
 /**
  * Positional array-slot aliases: `body[0].surveyId` / `body.$0.surveyId` name the same JSON node as the canonical
@@ -598,8 +694,8 @@ const DOLLAR_INDEX_SEG_RE = /^\$(\d+)$/
  */
 function slotPathAliases(slotPath: string): string[] {
   if (!slotPath.includes('[') && !slotPath.includes('$')) return []
-  const dotted = slotPath.replace(/\[(\d+)\]/g, '.$1')
-  const numeric = dotted.split('.').map(seg => DOLLAR_INDEX_SEG_RE.exec(seg)?.[1] ?? seg).join('.')
+  const dotted = dotBracketIndexes(slotPath)
+  const numeric = dotted.split('.').map(seg => dollarIndexOf(seg) ?? seg).join('.')
   return [...new Set([dotted, numeric])].filter(p => p !== slotPath)
 }
 
@@ -616,13 +712,13 @@ export function isImmutableProtocolControlSlot(tree: SlotTree, rawSlotPath: stri
   const existing = tree.nodes.get(slotPath)
   if (existing && (!existing.mutable || existing.meta?.protocolControl === true || existing.meta?.flightControlPart === true)) return true
   if (slotPath.startsWith('header.')) {
-    const name = slotPath.slice(7).replace(/\\(.)/g, '$1')
+    const name = unescapeBackslashes(slotPath.slice(7))
     return !isMutableHeaderSlot(name, tree.framing.allowHeaderNames, tree.framing.credentialHeaders)
   }
   const parts = slotPath.split('.')
-  const key = parts.length === 2 ? parts[1] : parts.length === 3 && NUMERIC_KEY_RE.test(parts[1] ?? '') ? parts[2] : ''
-  const isRpcCtrl = tree.format === 'jsonrpc' && JSONRPC_CONTROL_KEYS.has(key ?? '')
-  const isGqlCtrl = tree.format === 'graphql-json' && GQL_CONTROL_KEYS.has(key ?? '')
+  const key = parts.length === 2 ? parts[1] : parts.length === 3 && isDigitString(parts[1] ?? '') ? parts[2] : ''
+  const isRpcCtrl = tree.format === 'jsonrpc' && Object.hasOwn(JSONRPC_CONTROL_KEYS, key ?? '')
+  const isGqlCtrl = tree.format === 'graphql-json' && Object.hasOwn(GQL_CONTROL_KEYS, key ?? '')
   if (isRpcCtrl || isGqlCtrl) return true
   return (tree.format === 'trpc-superjson' || tree.format === 'trpc-batch') && parts[parts.length - 1] === 'meta' && !existing?.mutable
 }
