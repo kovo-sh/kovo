@@ -35,7 +35,8 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 const sqliteTextLiteral = (text: string): string =>
   `CAST(X'${Buffer.from(text, 'utf8').toString('hex')}' AS TEXT)`
 
-const mintFileId = (prefix: 'kovo-s0' | 'kovo-fork'): string => `${prefix}-${randomBytes(8).toString('hex')}`
+const mintFileId = (prefix: 'kovo-s0' | 'kovo-fork'): string =>
+  `${prefix}-${randomBytes(8).toString('hex')}`
 
 type SqliteBackend = Extract<LabUniverseBackend, { kind: 'sqlite_tmpfs' }>
 
@@ -47,7 +48,17 @@ function createSqliteTmpfsForker(backend: SqliteBackend): LabUniverseForker {
   const fromLive = sqlRunner(conn, exec)
   const fromFrozen = sqlRunner(frozen, exec)
   const remove = async (file: string, signal: AbortSignal): Promise<void> => {
-    const argv = ['exec', conn.container, 'rm', '-f', '--', file, `${file}-wal`, `${file}-shm`, `${file}-journal`]
+    const argv = [
+      'exec',
+      conn.container,
+      'rm',
+      '-f',
+      '--',
+      file,
+      `${file}-wal`,
+      `${file}-shm`,
+      `${file}-journal`,
+    ]
     assertSandboxRuleArgv(argv, 'lab')
     await exec.run(argv, signal)
   }
@@ -129,7 +140,12 @@ class WarmUniversePool {
     }
     const handle = this.handleOf(ready)
     this.queueMint()
-    return { kind: 'forked', handle, checkoutMs: performance.now() - startedAt, backend: this.forker.backend }
+    return {
+      kind: 'forked',
+      handle,
+      checkoutMs: performance.now() - startedAt,
+      backend: this.forker.backend,
+    }
   }
 
   dispose(): Promise<void> {
@@ -186,7 +202,9 @@ class WarmUniversePool {
   }
 }
 
-type RunUniverse = { readonly kind: 'unforkable' } | { readonly kind: 'forkable'; readonly pool: WarmUniversePool }
+type RunUniverse =
+  | { readonly kind: 'unforkable' }
+  | { readonly kind: 'forkable'; readonly pool: WarmUniversePool }
 
 /** The runner's run-scoped universes; `standby` is the warm depth each run keeps (`LAB_UNIVERSE_WARM_STANDBY_FORKS`). */
 export function createLabUniversePort(options: { readonly standby: number }): LabUniversePort {
@@ -227,14 +245,19 @@ export function createLabUniversePort(options: { readonly standby: number }): La
         return { kind: 'unsupported', reason: 'engine_unforkable' }
       }
       const forker =
-        backend.kind === 'sqlite_tmpfs' ? createSqliteTmpfsForker(backend) : createPostgresTemplateForker(backend)
+        backend.kind === 'sqlite_tmpfs'
+          ? createSqliteTmpfsForker(backend)
+          : createPostgresTemplateForker(backend)
       const pool = new WarmUniversePool(forker, standby, signal)
       runs.set(runId, { kind: 'forkable', pool })
       try {
         await pool.warm()
       } catch (error) {
         await disposeRun(runId).catch((teardown: unknown) => {
-          throw new AggregateError([error, teardown], `lab universe start failed (${forker.backend})`)
+          throw new AggregateError(
+            [error, teardown],
+            `lab universe start failed (${forker.backend})`,
+          )
         })
         throw error
       }
@@ -252,7 +275,10 @@ export function createLabUniversePort(options: { readonly standby: number }): La
         value = await probe(outcome.handle)
       } catch (error) {
         await outcome.handle.dispose().catch((teardown: unknown) => {
-          throw new AggregateError([error, teardown], 'ephemeral fork probe and teardown both failed')
+          throw new AggregateError(
+            [error, teardown],
+            'ephemeral fork probe and teardown both failed',
+          )
         })
         throw error
       }
@@ -262,9 +288,14 @@ export function createLabUniversePort(options: { readonly standby: number }): La
     disposeRun,
     async disposeAll() {
       const settled = await Promise.allSettled([...runs.keys()].map(disposeRun))
-      const failures = settled.flatMap(result => (result.status === 'rejected' ? [result.reason] : []))
+      const failures = settled.flatMap(result =>
+        result.status === 'rejected' ? [result.reason] : [],
+      )
       if (failures.length > 0)
-        throw new AggregateError(failures, `lab universe disposeAll: ${failures.length} run(s) failed teardown`)
+        throw new AggregateError(
+          failures,
+          `lab universe disposeAll: ${failures.length} run(s) failed teardown`,
+        )
     },
   }
 }

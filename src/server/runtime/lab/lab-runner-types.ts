@@ -120,7 +120,10 @@ export interface LaunchedLabService {
   volumes: string[]
 }
 
-type PostgresDbConnection = Extract<DbConnection, { readonly engine: 'postgres' | 'mysql' | 'mariadb' }> & {
+type PostgresDbConnection = Extract<
+  DbConnection,
+  { readonly engine: 'postgres' | 'mysql' | 'mariadb' }
+> & {
   readonly engine: 'postgres'
 }
 
@@ -135,7 +138,11 @@ export type LabUniverseBackend =
       readonly conn: Extract<DbConnection, { readonly engine: 'sqlite' }>
       readonly exec: DbPlantExecutor
     }
-  | { readonly kind: 'postgres_template'; readonly conn: PostgresDbConnection; readonly exec: DbPlantExecutor }
+  | {
+      readonly kind: 'postgres_template'
+      readonly conn: PostgresDbConnection
+      readonly exec: DbPlantExecutor
+    }
   | { readonly kind: 'unforkable'; readonly engine: 'mysql' | 'mariadb' }
 
 export type LabUniverseForkBackend = Exclude<LabUniverseBackend['kind'], 'unforkable'>
@@ -150,7 +157,11 @@ export interface LabUniverseForkHandle {
   dispose(): Promise<void>
 }
 
-export type LabUniverseUnsupportedReason = 'engine_unforkable' | 'pool_exhausted' | 'disposed' | 'not_started'
+export type LabUniverseUnsupportedReason =
+  | 'engine_unforkable'
+  | 'pool_exhausted'
+  | 'disposed'
+  | 'not_started'
 
 export type LabUniverseForkOutcome =
   | {

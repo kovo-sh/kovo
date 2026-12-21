@@ -11,7 +11,10 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import type { LabUniverseForkHandle, LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
+import type {
+  LabUniverseForkHandle,
+  LabUniversePort,
+} from '../src/server/runtime/lab/lab-runner-types.ts'
 import { createLabUniversePort } from '../src/server/runtime/lab/lab-universe-pool.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 
@@ -47,7 +50,12 @@ function sqliteEngine(): DbPlantExecutor & { readonly calls: string[][] } {
         return db
           .prepare(sql)
           .all()
-          .map(row => Object.values(row).map(v => (v === null ? '' : String(v))).join('|') + '\n')
+          .map(
+            row =>
+              Object.values(row)
+                .map(v => (v === null ? '' : String(v)))
+                .join('|') + '\n',
+          )
           .join('')
       } finally {
         db.close()
@@ -94,7 +102,10 @@ function forked(port: LabUniversePort, runId: string): LabUniverseForkHandle {
 }
 
 /** Yields to the event loop until the background refill handed out a ready fork. */
-async function forkedAfterRefill(port: LabUniversePort, runId: string): Promise<LabUniverseForkHandle> {
+async function forkedAfterRefill(
+  port: LabUniversePort,
+  runId: string,
+): Promise<LabUniverseForkHandle> {
   for (;;) {
     const outcome = port.checkout(runId)
     if (outcome.kind === 'forked') return outcome.handle
@@ -115,7 +126,11 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
     })
     // freeze (1 VACUUM INTO of the live DB) + 4 standby mints, all read-only snapshots.
     assert.equal(engine.calls.length, 5)
-    assert.ok(engine.calls.every(argv => argv.includes('-readonly') && argv.at(-1)!.startsWith('VACUUM INTO ')))
+    assert.ok(
+      engine.calls.every(
+        argv => argv.includes('-readonly') && argv.at(-1)!.startsWith('VACUUM INTO '),
+      ),
+    )
 
     const before = engine.calls.length
     const outcomes = [0, 1, 2, 3].map(() => port.checkout('run-1'))
@@ -126,7 +141,12 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
       assert.equal(o.backend, 'sqlite_tmpfs')
       assert.ok(Number.isFinite(o.checkoutMs) && o.checkoutMs >= 0)
       return o.handle
-    }) as [LabUniverseForkHandle, LabUniverseForkHandle, LabUniverseForkHandle, LabUniverseForkHandle]
+    }) as [
+      LabUniverseForkHandle,
+      LabUniverseForkHandle,
+      LabUniverseForkHandle,
+      LabUniverseForkHandle,
+    ]
     const files = [probe, ctrl, anon, noop].map(h => fileOf(h.connection))
     assert.equal(new Set([...files, live.file]).size, 5)
     for (const file of files) assert.deepEqual(rowsOf(file), SEED)
@@ -140,7 +160,11 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
     write(ctrl, "UPDATE notes SET body = 'ctrl' WHERE owner = 'tenant-b'")
     write(anon, "INSERT INTO notes (owner, body) VALUES ('anon', 'x')")
     assert.deepEqual(rowsOf(fileOf(probe.connection)), [])
-    assert.deepEqual(rowsOf(fileOf(ctrl.connection)), ['tenant-a:a1', 'tenant-a:a2', 'tenant-b:ctrl'])
+    assert.deepEqual(rowsOf(fileOf(ctrl.connection)), [
+      'tenant-a:a1',
+      'tenant-a:a2',
+      'tenant-b:ctrl',
+    ])
     assert.deepEqual(rowsOf(fileOf(anon.connection)), [...SEED, 'anon:x'])
     assert.deepEqual(rowsOf(fileOf(noop.connection)), SEED)
     assert.deepEqual(rowsOf(live.file), SEED)
@@ -150,7 +174,11 @@ describe('sqlite_tmpfs universe (real SQLite files)', () => {
     assert.deepEqual(rowsOf(fileOf(refilled.connection)), SEED)
 
     await port.disposeRun('run-1')
-    assert.deepEqual(readdirSync(join(live.file, '..')).sort(), ['app.sqlite', 'app.sqlite-shm', 'app.sqlite-wal'])
+    assert.deepEqual(readdirSync(join(live.file, '..')).sort(), [
+      'app.sqlite',
+      'app.sqlite-shm',
+      'app.sqlite-wal',
+    ])
     assert.deepEqual(port.checkout('run-1'), { kind: 'unsupported', reason: 'not_started' })
   })
 
@@ -222,7 +250,8 @@ function postgresEngine(failOn: (sql: string) => boolean = () => false) {
       assertSandboxRuleArgv(argv, 'lab')
       calls.push([...argv])
       const sql = argv.at(-1)!.replace(/^--command=/, '')
-      if (failOn(sql)) throw new Error(`psql: ERROR: source database "app" is being accessed by other users`)
+      if (failOn(sql))
+        throw new Error(`psql: ERROR: source database "app" is being accessed by other users`)
       return ''
     },
   }
@@ -249,11 +278,19 @@ describe('postgres_template universe (admitted psql argv)', () => {
       standby: 2,
     })
     const [freeze, close, mintA, mintB] = engine.sqls()
-    const s0 = /^CREATE DATABASE "(kovo_s0_[0-9a-f]{16})" WITH TEMPLATE "app" STRATEGY = FILE_COPY$/.exec(freeze!)?.[1]
+    const s0 =
+      /^CREATE DATABASE "(kovo_s0_[0-9a-f]{16})" WITH TEMPLATE "app" STRATEGY = FILE_COPY$/.exec(
+        freeze!,
+      )?.[1]
     assert.ok(s0, freeze)
     assert.equal(close, `ALTER DATABASE "${s0}" WITH ALLOW_CONNECTIONS false`)
     for (const mint of [mintA, mintB])
-      assert.match(mint!, new RegExp(`^CREATE DATABASE "kovo_fork_[0-9a-f]{16}" WITH TEMPLATE "${s0}" STRATEGY = FILE_COPY$`))
+      assert.match(
+        mint!,
+        new RegExp(
+          `^CREATE DATABASE "kovo_fork_[0-9a-f]{16}" WITH TEMPLATE "${s0}" STRATEGY = FILE_COPY$`,
+        ),
+      )
     for (const argv of engine.calls) {
       assert.deepEqual(argv.slice(0, 3), ['exec', 'app-a-db', 'psql'])
       assert.ok(argv.includes('--dbname=postgres'), 'statements run on the maintenance database')
@@ -266,12 +303,19 @@ describe('postgres_template universe (admitted psql argv)', () => {
     assert.equal(outcome.kind, 'forked')
     const handle = outcome.kind === 'forked' ? outcome.handle : assert.fail()
     assert.equal(handle.connection.engine, 'postgres')
-    assert.equal(handle.connection.engine === 'postgres' && handle.connection.database, handle.forkId)
-    assert.equal(mintA, `CREATE DATABASE "${handle.forkId}" WITH TEMPLATE "${s0}" STRATEGY = FILE_COPY`)
+    assert.equal(
+      handle.connection.engine === 'postgres' && handle.connection.database,
+      handle.forkId,
+    )
+    assert.equal(
+      mintA,
+      `CREATE DATABASE "${handle.forkId}" WITH TEMPLATE "${s0}" STRATEGY = FILE_COPY`,
+    )
     await handle.dispose()
     await handle.dispose()
     assert.equal(
-      engine.sqls().filter(sql => sql === `DROP DATABASE IF EXISTS "${handle.forkId}" WITH (FORCE)`).length,
+      engine.sqls().filter(sql => sql === `DROP DATABASE IF EXISTS "${handle.forkId}" WITH (FORCE)`)
+        .length,
       1,
     )
 
@@ -293,11 +337,18 @@ describe('postgres_template universe (admitted psql argv)', () => {
 
   it('a failed mint fails start closed and still drops S_0 and the interrupted fork', async () => {
     let mints = 0
-    const engine = postgresEngine(sql => sql.includes('"kovo_fork_') && sql.startsWith('CREATE') && ++mints === 2)
+    const engine = postgresEngine(
+      sql => sql.includes('"kovo_fork_') && sql.startsWith('CREATE') && ++mints === 2,
+    )
     const port = createLabUniversePort({ standby: 2 })
-    await assert.rejects(port.start('run-pg-fail', pgConn('app'), engine.executor, signal), /being accessed by other users/)
+    await assert.rejects(
+      port.start('run-pg-fail', pgConn('app'), engine.executor, signal),
+      /being accessed by other users/,
+    )
     const created = engine.sqls().flatMap(sql => /^CREATE DATABASE "([^"]+)"/.exec(sql)?.[1] ?? [])
-    const dropped = engine.sqls().flatMap(sql => /^DROP DATABASE IF EXISTS "([^"]+)"/.exec(sql)?.[1] ?? [])
+    const dropped = engine
+      .sqls()
+      .flatMap(sql => /^DROP DATABASE IF EXISTS "([^"]+)"/.exec(sql)?.[1] ?? [])
     assert.equal(created.length, 3)
     assert.deepEqual([...dropped].sort(), [...created].sort())
     assert.deepEqual(port.checkout('run-pg-fail'), { kind: 'unsupported', reason: 'not_started' })
@@ -310,7 +361,10 @@ describe('unforkable engines', () => {
     const port = createLabUniversePort({ standby: 2 })
     for (const engineName of ['mysql', 'mariadb'] as const) {
       const runId = `run-${engineName}`
-      const conn: DbConnection = { ...(pgConn('app') as DbConnection & { engine: 'postgres' }), engine: engineName }
+      const conn: DbConnection = {
+        ...(pgConn('app') as DbConnection & { engine: 'postgres' }),
+        engine: engineName,
+      }
       assert.deepEqual(await port.start(runId, conn, engine.executor, signal), {
         kind: 'unsupported',
         reason: 'engine_unforkable',

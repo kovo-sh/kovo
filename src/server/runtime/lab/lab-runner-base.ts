@@ -306,7 +306,9 @@ export abstract class LabRunnerBase {
   protected readonly stateDir: string
   protected readonly env: NodeJS.ProcessEnv
   /** Run-scoped forkable DB universes; dropped before the run's containers stop (`lab-universe-pool.ts`). */
-  readonly universePort: LabUniversePort = createLabUniversePort({ standby: LAB_UNIVERSE_WARM_STANDBY_FORKS })
+  readonly universePort: LabUniversePort = createLabUniversePort({
+    standby: LAB_UNIVERSE_WARM_STANDBY_FORKS,
+  })
 
   constructor(options: LabRunnerOptions = {}) {
     if (options.supervisor) {
