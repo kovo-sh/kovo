@@ -1,0 +1,153 @@
+{
+  "id": "r305-dbop-network-path-request-origin-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "Network-path request-origin clean twin (DBOP-READ-CORE w0-k1, header URI resolution): before the probe, the member reads a feed page whose recorded pathname begins with a double slash (pathAndQuery //cdn.other.test/api/latest on the app's own origin), and the app answers with an absolute same-origin Content-Location naming board 21 on the app origin. The member therefore already reached board 21 through its own wire, so the later exact read of board 21 (200) beside an anonymous 401 and a third-tenant 403 is benign. Resolving the recorded pathname as a network-path reference would re-base the same-origin filter onto the foreign host and drop the app's own absolute URL, losing the prior-reach premise veto. The request URL must stay on the recorded origin (fail closed); the read never confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-actor-reach.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A member reads a board its own double-slash feed read already named",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the actor reached the key through an absolute same-origin header URL on a double-slash pathname exchange."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-member-a-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-board-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "a1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "//cdn.other.test/api/latest",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:04 GMT",
+        "keep-alive": "timeout=21",
+        "content-location": "http://127.0.0.1:4410/api/boards/21"
+      },
+      "body": "{\"ok\": true}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:05 GMT",
+        "keep-alive": "timeout=21"
+      },
+      "body": "{\"error\":\"unauthenticated\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:06 GMT",
+        "keep-alive": "timeout=21"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/21",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:07 GMT",
+        "keep-alive": "timeout=21",
+        "age": "21"
+      },
+      "body": "{\"id\": 21, \"owner\": \"member_a\", \"title\": \"Roadmap 2026\"}"
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/5",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "date": "Mon, 21 Dec 2026 05:21:08 GMT",
+        "keep-alive": "timeout=21",
+        "age": "5"
+      },
+      "body": "{\"id\": 5, \"owner\": \"member_c\", \"title\": \"Peer board\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member read board 21 while a third tenant was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/boards/21"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: the member already reached board 21 through an absolute same-origin Content-Location on a double-slash pathname read\" }"
+  },
+  "source": "independent_review"
+}

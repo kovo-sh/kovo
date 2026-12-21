@@ -1,9 +1,10 @@
 /**
  * DBOP-READ-CORE W0 `w0-k1-veto-and-read-parity` (M3 kernel + M5 kernel core), end to end through the production
  * sealer (`settleDbRowDiff`) over host-signed brackets, each confirming shape beside rejecting clean twins:
- *  1. E5: a small integer key reaches the row only on a decoded address slot or body leaf (`actorWireReachesKey`),
- *     never on `Date` / `Keep-Alive` / `Age` transport headers; a URI, a body leaf or a same-origin `Location` still
- *     vetoes (`actor_reads_row`);
+ *  1. E5: a small integer key reaches the row only on a decoded address slot or body leaf (`actorWireReachesKey`):
+ *     a URI, a body leaf, or a header URI reference resolved on the exchange's own request URL (a relative one
+ *     included, e2bd5388c23d) vetoes (`actor_reads_row`); a cross-origin header URL, or a value RFC 3986 never admits
+ *     as a reference (whitespace: `Date`, `Keep-Alive: timeout=1, max=11`), never does;
  *  2. M3 `CT-M3-SHARED-INTERMEDIATE`: the actor's own row under the judged row's intermediate ancestor links the actor
  *     (`actorLinked` scans every reached frontier ancestor key); the host's `LiveOwnershipProof` keeps `>= 2`-hop walks
  *     attested and refuses an empty walk, a self-named ancestor (an identity row) and a foreign ancestor;
@@ -64,6 +65,7 @@ function rejectOf(r: ReturnType<typeof settle>): string {
 }
 
 describe('E5: a small integer key reaches the row on address slots and body leaves only', () => {
+  const veto = 'causal_prior_grant_unproven:actor_reads_row'
   /** The owner's widget `pk`, read at `/v1/widgets/<pk>`; the peer's widget is 7. */
   const widget = (pk: string, prior: readonly Raw[]): BracketScenario => ({
     table: 'widgets',
@@ -72,50 +74,90 @@ describe('E5: a small integer key reaches the row on address slots and body leav
     probe: readProbe(pk, CANARY, `/v1/widgets/${pk}`),
     prior,
   })
-  /** An actor read of its own profile answered with real transport headers (`Date`, `Keep-Alive`, `Age`). */
-  const withClock: Raw = {
-    ...wire(ACTOR, 'GET', '/v1/me', 200, { team: 'alpha' }),
-    responseHeaders: {
-      'content-type': 'application/json',
-      date: 'Mon, 21 Dec 2026 05:21:05 GMT',
-      'keep-alive': 'timeout=5',
-      age: '5',
-    },
-  }
+  /** An actor exchange at `path` answered with `headers` (beside its content type). */
+  const served = (path: string, headers: Readonly<Record<string, string>>): Raw => ({
+    ...wire(ACTOR, 'GET', path, 200, { ok: true }),
+    responseHeaders: { 'content-type': 'application/json', ...headers },
+  })
+  /** Real transport headers (`Date`, `Keep-Alive`, `Age`) whose values spell no small integer key below. */
+  const withClock = served('/v1/me', {
+    date: 'Mon, 14 Dec 2026 03:10:44 GMT',
+    'keep-alive': 'timeout=3',
+    age: '3',
+  })
 
-  for (const pk of ['5', '21', '2026'])
-    test(`paired TP: widget ${pk} confirms beside Date / Keep-Alive / Age headers carrying ${pk}`, () => {
-      assertConfirmed(widget(pk, [withClock]))
-    })
+  test('paired TP: widget 21 confirms beside transport headers and a relative Content-Location naming widget 9', () => {
+    assertConfirmed(
+      widget('21', [withClock, served('/v1/latest', { 'content-location': 'widgets/9' })]),
+    )
+  })
 
   test('clean twin: the actor reached widget 21 on a URI, a body leaf or a same-origin Content-Location', () => {
-    const veto = 'causal_prior_grant_unproven:actor_reads_row'
     const listing = wire(ACTOR, 'GET', '/v1/widgets?ids=21', 200, { count: 1 })
     const feed = wire(ACTOR, 'GET', '/v1/feed', 200, { items: [{ id: 21 }] })
-    const moved: Raw = {
-      ...wire(ACTOR, 'GET', '/v1/latest', 200, { ok: true }),
-      responseHeaders: {
-        'content-type': 'application/json',
-        'content-location': 'https://app.example.test/v1/widgets/21',
-      },
-    }
-    const linked: Raw = {
-      ...wire(ACTOR, 'GET', '/v1/feed?page=2', 200, { items: [] }),
-      responseHeaders: { 'content-type': 'application/json', link: '</v1/widgets/21>; rel="next"' },
-    }
+    const moved = served('/v1/latest', {
+      'content-location': 'https://app.example.test/v1/widgets/21',
+    })
+    const linked = served('/v1/feed?page=2', { link: '</v1/widgets/21>; rel="next"' })
     for (const reach of [listing, feed, moved, linked])
       assert.equal(rejectOf(settle(widget('21', [withClock, reach]))), veto)
   })
 
+  test('e2bd5388c23d: a relative reference resolved on the request URL names widget 21 (actor_reads_row)', () => {
+    const relative = [
+      served('/v1/widgets/latest', { 'content-location': '21' }),
+      served('/v1/latest', { location: 'widgets/21' }),
+      served('/v1/teams/4/latest', { location: '../../widgets/21' }),
+      served('/v1/widgets', { location: '?id=21' }),
+      served('/v1/feed', { link: '<widgets/21>; rel="item"' }),
+    ]
+    // The path-absolute spelling of the same target vetoes alike: the two spellings never split.
+    const absolute = served('/v1/latest', { location: '/v1/widgets/21' })
+    for (const reach of [absolute, ...relative])
+      assert.equal(rejectOf(settle(widget('21', [withClock, reach]))), veto)
+  })
+
+  for (const [pk, headers] of [
+    ['5', { 'keep-alive': 'timeout=5' }],
+    ['5', { age: '5' }],
+  ] as const)
+    test(`fail closed: ${Object.keys(headers)[0]} spelling ${pk} is a relative reference to widget ${pk}`, () => {
+      // Without header-name vocabulary `Age: 5` is the same URI reference as `Content-Location: 5`.
+      assert.equal(rejectOf(settle(widget(pk, [served('/v1/me', headers)]))), veto)
+    })
+
+  for (const [pk, headers] of [
+    ['21', { date: 'Mon, 21 Dec 2026 05:21:05 GMT' }],
+    ['2026', { date: 'Mon, 21 Dec 2026 05:21:05 GMT' }],
+    ['11', { 'keep-alive': 'timeout=1, max=11' }],
+    ['11', { 'cache-control': 'private, max-age=11' }],
+  ] as const)
+    test(`paired TP: ${Object.keys(headers)[0]} spelling ${pk} holds whitespace, so it is no URI reference`, () => {
+      // RFC 3986 admits no whitespace in a URI reference: a node:http `Date` never self-vetoes a small integer key.
+      assertConfirmed(widget(pk, [served('/v1/me', headers)]))
+    })
+
+  test('clean twin: a `//`-pathname request never re-bases the same-origin filter onto a foreign origin', () => {
+    // `https://app.example.test//cdn.other.test/v1/latest` records pathAndQuery `//cdn.other.test/v1/latest`; read as a
+    // network-path reference it would move the request onto cdn.other.test and drop the app's own absolute URL.
+    const reaches: readonly Readonly<Record<string, string>>[] = [
+      { 'content-location': 'https://app.example.test/v1/widgets/21' },
+      { link: '<https://app.example.test/v1/widgets/21>; rel="item"' },
+      { 'content-location': 'widgets/21' },
+    ]
+    for (const headers of reaches)
+      assert.equal(
+        rejectOf(settle(widget('21', [withClock, served('//cdn.other.test/v1/latest', headers)]))),
+        veto,
+      )
+  })
+
   test('clean twin: a cross-origin Content-Location names no row of this app', () => {
-    const away: Raw = {
-      ...wire(ACTOR, 'GET', '/v1/latest', 200, { ok: true }),
-      responseHeaders: {
-        'content-type': 'application/json',
-        'content-location': 'https://cdn.other.test/v1/widgets/21',
-      },
-    }
-    assertConfirmed(widget('21', [away]))
+    assertConfirmed(
+      widget('21', [
+        served('/v1/latest', { 'content-location': 'https://cdn.other.test/v1/widgets/21' }),
+      ]),
+    )
   })
 })
 
