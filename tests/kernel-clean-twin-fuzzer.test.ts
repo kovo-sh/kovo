@@ -563,11 +563,20 @@ describe('red-team clean-twin mutators (meta-test against mock kernels)', () => 
     const m = REDTEAM.find(x => x.name === 'hoistGrantBeforeS0')!
     const r = m.mutate(subject)
     assert.ok(r.applied, r.applied ? '' : r.reason)
-    const out = ((r as { mutated: FuzzSubject }).mutated as { snapshot: { claims: Ex; causal: Ex & { ledger: Ex[] } } }).snapshot
+    const out = (
+      (r as { mutated: FuzzSubject }).mutated as {
+        snapshot: { claims: Ex; causal: Ex & { ledger: Ex[] } }
+      }
+    ).snapshot
     const seqs = out.causal.ledger.map(x => x.seq)
     assert.deepEqual(seqs, [1, 2, 3, 4, 5])
     assert.equal(out.causal.ledger[0]!.exchangeId, 'kovo-redteam-pre-s0-owner-grant')
-    assert.deepEqual(out.claims, { probe: 'ex-4', anchor: 'ex-4', controls: ['ex-3'], anonControls: ['ex-2'] })
+    assert.deepEqual(out.claims, {
+      probe: 'ex-4',
+      anchor: 'ex-4',
+      controls: ['ex-3'],
+      anonControls: ['ex-2'],
+    })
     assert.equal(out.causal.probe, 'ex-4')
     assert.equal(out.causal.anon, 'ex-2')
     assert.deepEqual(out.causal.outsider, { exchangeId: 'ex-3', tenancy: 'cross_tenant' })
