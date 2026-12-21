@@ -3,7 +3,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { creditBelowCap, scanCreditBelowCap, withCreditWarning } from '../packages/cli/src/model-credit.mjs'
+import {
+  creditBelowCap,
+  scanCreditBelowCap,
+  withCreditWarning,
+} from '../packages/cli/src/model-credit.mjs'
 import { OPENROUTER_CREDITS_URL } from '../packages/cli/src/openrouter-auth.mjs'
 import { localConnection } from '../packages/cli/src/setup-recovery.mjs'
 import { readyCreditWarnings } from '../packages/cli/src/setup-ready.mjs'
@@ -41,15 +45,34 @@ test('a known balance below the scan cap names both amounts, the credits page an
 })
 
 test('the suggested cap rounds down to whole cents and never goes under the --budget-usd minimum', () => {
-  assert.match(creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: 4.699 }), 25, lower).warning.message, /--budget-usd 4\.69`/)
-  assert.match(creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: 0.05 }), 25, lower).warning.message, /--budget-usd 0\.10`/)
+  assert.match(
+    creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: 4.699 }), 25, lower).warning.message,
+    /--budget-usd 4\.69`/,
+  )
+  assert.match(
+    creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: 0.05 }), 25, lower).warning.message,
+    /--budget-usd 0\.10`/,
+  )
 })
 
 test('an unknown balance, enough credit, an open low warning or no saved key say nothing', () => {
-  assert.equal(creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: null }), 25, lower).kind, 'none')
-  assert.equal(creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: 25 }), 25, lower).kind, 'none')
-  assert.equal(creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: 80 }), 25, lower).kind, 'none')
-  assert.equal(creditBelowCap(stateWithCredit({ kind: 'low', cause: 'balance', amountUsd: 0.2 }), 25, lower).kind, 'none')
+  assert.equal(
+    creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: null }), 25, lower).kind,
+    'none',
+  )
+  assert.equal(
+    creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: 25 }), 25, lower).kind,
+    'none',
+  )
+  assert.equal(
+    creditBelowCap(stateWithCredit({ kind: 'ok', balanceUsd: 80 }), 25, lower).kind,
+    'none',
+  )
+  assert.equal(
+    creditBelowCap(stateWithCredit({ kind: 'low', cause: 'balance', amountUsd: 0.2 }), 25, lower)
+      .kind,
+    'none',
+  )
   assert.equal(creditBelowCap(initialSetupState(0), 25, lower).kind, 'none')
 })
 
@@ -65,9 +88,22 @@ test('the ready warning sits beside, not instead of, an open low-credit warning 
   withHome(home => {
     saveSetupState(home, stateWithCredit({ kind: 'low', cause: 'balance', amountUsd: 0.2 }))
     const calls = []
-    const emit = withCreditWarning((...args) => calls.push(args), home, () => 0)
-    emit('ok', 'Kovo is ready.', {}, [], readyCreditWarnings(stateWithCredit({ kind: 'low', cause: 'balance', amountUsd: 0.2 })))
-    assert.deepEqual(calls[0][4].map(w => w.code), ['model_credit_low'])
+    const emit = withCreditWarning(
+      (...args) => calls.push(args),
+      home,
+      () => 0,
+    )
+    emit(
+      'ok',
+      'Kovo is ready.',
+      {},
+      [],
+      readyCreditWarnings(stateWithCredit({ kind: 'low', cause: 'balance', amountUsd: 0.2 })),
+    )
+    assert.deepEqual(
+      calls[0][4].map(w => w.code),
+      ['model_credit_low'],
+    )
   })
 })
 
@@ -78,7 +114,10 @@ test('a scan of the local Kovo reads the saved balance; a scan of another Kovo s
     const result = scanCreditBelowCap(fakeCtx, home, local, 10)
     assert.equal(result.kind, 'below_cap')
     assert.match(result.warning.message, /cap \(\$10\.00\).*`kovo scan --budget-usd 4\.69`/)
-    assert.equal(scanCreditBelowCap(fakeCtx, home, { url: 'https://kovo.other.example' }, 10).kind, 'none')
+    assert.equal(
+      scanCreditBelowCap(fakeCtx, home, { url: 'https://kovo.other.example' }, 10).kind,
+      'none',
+    )
     assert.equal(scanCreditBelowCap(fakeCtx, home, local, 4).kind, 'none')
   })
 })
