@@ -68,7 +68,9 @@ type Unsat = NonNullable<RoundExecutionResult['obligationUnsat']>
 
 /** The persona pairing the plan's route row declares (`null`: unrouted, the script binds every control). */
 const pairingOf = (plan: AutoArmerPlan): PersonaPairing | null =>
-  plan.kind === 'resolved' ? (resolveOracleRoute(plan.route.canonical)?.spec.personas ?? null) : null
+  plan.kind === 'resolved'
+    ? (resolveOracleRoute(plan.route.canonical)?.spec.personas ?? null)
+    : null
 
 /** A route row pairing same-tenant principals: its principal boundary is a role boundary. */
 const roleBoundary = (plan: AutoArmerPlan): boolean => {

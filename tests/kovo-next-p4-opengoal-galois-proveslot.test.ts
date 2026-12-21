@@ -111,7 +111,10 @@ test('goal states: confirmed is qed, a stage reject is refuted, a missing contro
   )
   if (rbac.kind !== 'open_goals') assert.fail(rbac.kind)
   assert.equal(rbac.goals[0].tactic, 'NeedRoleDominanceWitness')
-  const tenancy = goalStateOf(rejected(missingControl('principal')), plan('cross_tenant_read', p.anonControl))
+  const tenancy = goalStateOf(
+    rejected(missingControl('principal')),
+    plan('cross_tenant_read', p.anonControl),
+  )
   if (tenancy.kind !== 'open_goals') assert.fail(tenancy.kind)
   assert.equal(tenancy.goals[0].tactic, 'NeedThirdTenantControl')
 })
