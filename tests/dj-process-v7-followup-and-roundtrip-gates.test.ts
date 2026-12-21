@@ -32,7 +32,13 @@ const dirs: string[] = []
 after(() => dirs.forEach(d => rmSync(d, { recursive: true, force: true })))
 
 describe(VETO, () => {
-  const followUp = doc(JAM, '', '## Follow-up: close the loopback TP gap', '', 'Green the loopback TP.')
+  const followUp = doc(
+    JAM,
+    '',
+    '## Follow-up: close the loopback TP gap',
+    '',
+    'Green the loopback TP.',
+  )
 
   it('fails a follow-up heading brief citing a loopback TP without a veto chain', () => {
     const [f, ...rest] = ids(followUp, VETO)
@@ -49,15 +55,28 @@ describe(VETO, () => {
   })
 
   it('passes a terminal veto chain section citing a src/server file:line', () => {
-    const chain = doc(followUp, '## Terminal veto chain', '', '1. `src/server/verify/example.ts:42` rejects')
+    const chain = doc(
+      followUp,
+      '## Terminal veto chain',
+      '',
+      '1. `src/server/verify/example.ts:42` rejects',
+    )
     assert.deepEqual(ids(chain, VETO), [])
     const line = doc(followUp, 'Terminal veto chain: src/server/verify/example.ts:42')
     assert.deepEqual(ids(line, VETO), [])
   })
 
   it('still fails a veto chain citing no file:line or only a fenced one', () => {
-    assert.equal(ids(doc(followUp, '## Terminal veto chain', '', 'the kernel vetoes it'), VETO).length, 1)
-    const fenced = doc(followUp, '```', 'Terminal veto chain: src/server/verify/example.ts:42', '```')
+    assert.equal(
+      ids(doc(followUp, '## Terminal veto chain', '', 'the kernel vetoes it'), VETO).length,
+      1,
+    )
+    const fenced = doc(
+      followUp,
+      '```',
+      'Terminal veto chain: src/server/verify/example.ts:42',
+      '```',
+    )
     assert.equal(ids(fenced, VETO).length, 1)
   })
 
@@ -83,9 +102,17 @@ describe(ROUNDTRIP, () => {
   })
 
   it('passes a round-trip test heading or line naming a tests/ path', () => {
-    const section = doc(leased, '## Write→read round-trip test', '', '- `tests/run-session-store.test.ts`')
+    const section = doc(
+      leased,
+      '## Write→read round-trip test',
+      '',
+      '- `tests/run-session-store.test.ts`',
+    )
     assert.deepEqual(ids(section, ROUNDTRIP), [])
-    assert.deepEqual(ids(doc(leased, 'Round-trip test: tests/run-session-store.test.ts'), ROUNDTRIP), [])
+    assert.deepEqual(
+      ids(doc(leased, 'Round-trip test: tests/run-session-store.test.ts'), ROUNDTRIP),
+      [],
+    )
   })
 
   it('still fails a round-trip label naming no tests/ path', () => {
@@ -97,7 +124,13 @@ describe(ROUNDTRIP, () => {
   })
 
   it('ignores tests/** and the kernel manifest, and bypasses non-jam briefs', () => {
-    const other = doc(JAM, '', '## Lease', '- `tests/session-sidecar.test.ts`', '- `scripts/kernel-manifest.json`')
+    const other = doc(
+      JAM,
+      '',
+      '## Lease',
+      '- `tests/session-sidecar.test.ts`',
+      '- `scripts/kernel-manifest.json`',
+    )
     assert.deepEqual(ids(other, ROUNDTRIP), [])
     assert.deepEqual(ids(leased.replace(JAM, '# Stream 2'), ROUNDTRIP), [])
   })
@@ -110,11 +143,22 @@ describe('check-worker-brief CLI (real process)', () => {
     const file = join(dir, 'brief.md')
     writeFileSync(
       file,
-      doc(JAM, '', '## Follow-up', '', 'loopback TP', '', '## Lease', '- `scripts/lib/example-sidecar.mts`'),
+      doc(
+        JAM,
+        '',
+        '## Follow-up',
+        '',
+        'loopback TP',
+        '',
+        '## Lease',
+        '- `scripts/lib/example-sidecar.mts`',
+      ),
     )
     const r = spawnSync(process.execPath, [SCRIPT, file, '--json'], { encoding: 'utf8' })
     assert.equal(r.status, 1, r.stderr)
-    const found = new Set((JSON.parse(r.stdout) as { findings: Array<{ id: string }> }).findings.map(f => f.id))
+    const found = new Set(
+      (JSON.parse(r.stdout) as { findings: Array<{ id: string }> }).findings.map(f => f.id),
+    )
     assert.ok(found.has(VETO) && found.has(ROUNDTRIP), r.stdout)
   })
 })

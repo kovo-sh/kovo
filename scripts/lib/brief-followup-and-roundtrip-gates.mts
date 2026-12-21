@@ -35,7 +35,10 @@ const TEST_PATH = /tests\/[\w./-]+\.(?:test|spec)\.m?[jt]s/
 const ROUNDTRIP_OPT_OUT = /--skip-roundtrip\s+[A-Za-z]{3,}/i
 
 const isHeading = (l: BriefLine): boolean => !l.fenced && /^#{1,6}\s/.test(l.text)
-const cites = (re: RegExp) => (text: string): boolean => re.test(text)
+const cites =
+  (re: RegExp) =>
+  (text: string): boolean =>
+    re.test(text)
 
 const optedOut = (lines: readonly BriefLine[], marker: RegExp): boolean =>
   lines.some(l => !l.fenced && marker.test(l.text))
@@ -45,7 +48,11 @@ function vetoTraceFinding(lines: readonly BriefLine[], stream: string): DesignJa
     FOLLOWUP_STREAM.test(stream) || lines.some(l => isHeading(l) && FOLLOWUP_HEADING.test(l.text))
   const loopback = lines.find(l => !l.fenced && LOOPBACK.test(l.text))
   if (!followUp || loopback === undefined) return []
-  if (labelledEvidence(lines, VETO_LABEL, cites(SRC_SERVER_REF)) || optedOut(lines, PARTIAL_OPT_OUT)) return []
+  if (
+    labelledEvidence(lines, VETO_LABEL, cites(SRC_SERVER_REF)) ||
+    optedOut(lines, PARTIAL_OPT_OUT)
+  )
+    return []
   return [
     {
       ...finding(
@@ -72,7 +79,10 @@ function roundtripFinding(lines: readonly BriefLine[], brief: string): DesignJam
     ),
   ]
   if (persisted.length === 0) return []
-  if (labelledEvidence(lines, ROUNDTRIP_LABEL, cites(TEST_PATH)) || optedOut(lines, ROUNDTRIP_OPT_OUT))
+  if (
+    labelledEvidence(lines, ROUNDTRIP_LABEL, cites(TEST_PATH)) ||
+    optedOut(lines, ROUNDTRIP_OPT_OUT)
+  )
     return []
   return [
     {
@@ -91,7 +101,10 @@ function roundtripFinding(lines: readonly BriefLine[], brief: string): DesignJam
 }
 
 /** `DJ_FOLLOWUP_VETO_TRACE_MISSING` + `DJ_SERIALIZATION_ROUNDTRIP_MISSING` findings (empty for non-jam briefs). */
-export function followupAndRoundtripFindings(brief: string, stream: string): DesignJamGateFinding[] {
+export function followupAndRoundtripFindings(
+  brief: string,
+  stream: string,
+): DesignJamGateFinding[] {
   if (designJamAuthority(brief) === null) return []
   const lines = scanLines(brief)
   return [...vetoTraceFinding(lines, stream), ...roundtripFinding(lines, brief)]
