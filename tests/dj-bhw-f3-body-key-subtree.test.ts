@@ -250,6 +250,7 @@ describe('parity corpus pin', () => {
   for (const id of [
     'r305-dj-bhw-f3-body-key-subtree-fp',
     'r305-dj-bhw-f3-body-key-calibration-unspelled-5465a0fd78dc-fp',
+    'r305-dj-bhw-f3-body-key-calibration-near-spelling-fp',
   ])
     test(`${id} replays its body-key subtree pins`, () => {
       const url = new URL(`./parity/corpus/${id}.json`, import.meta.url)
