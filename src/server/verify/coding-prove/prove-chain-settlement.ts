@@ -467,7 +467,12 @@ function settleDeclaredChain(
     targetOrigin: core.targetOrigin,
     hopIdOf,
     spanOf: runLogSpanOf(runLog),
-    observerRefusal: persona => planeObserverRefusalOf(core, persona),
+    observerRefusal: persona =>
+      planeObserverRefusalOf(
+        core,
+        persona,
+        hops.map(ex => ex.actorPersona),
+      ),
   })
   if (planes.kind === 'refused') return refused(planes.code, planes.detail)
   const receipt = compositeReceiptOf(state, callerClass, chain, hops, edges, cryptoEdges, pivot, planes.planes)

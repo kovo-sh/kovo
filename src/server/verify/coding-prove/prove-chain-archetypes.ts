@@ -143,11 +143,17 @@ export function chainActorAdmissionOf(
 }
 
 /**
- * Why `persona` may not be the observer of a cross-plane chain value (`null`: a declared anonymous / low persona, the
- * attacker side). A privileged or undeclared observer refuses: a value only an admin's mailbox or browser saw, or one
- * a persona without a declared tier saw, was never in an attacker's reach.
+ * Why `persona` may not be the observer of a cross-plane chain value (`null`: a declared anonymous / low persona that
+ * itself acted a chain hop, i.e. the attacker side). Any other observer refuses: a value only a victim's or an admin's
+ * mailbox or browser saw, or one a persona without a declared tier saw, was never in the attacker's reach.
  */
-export function planeObserverRefusalOf(core: ProveHostCore, persona: string): string | null {
+export function planeObserverRefusalOf(
+  core: ProveHostCore,
+  persona: string,
+  hopActors: readonly string[],
+): string | null {
+  if (!hopActors.some(a => canonicalPersonaId(a) === canonicalPersonaId(persona)))
+    return `plane observer ${persona} acted no chain hop`
   const privilege = declaredPersonaPrivilege(personaInfoOf(core, persona))
   switch (privilege) {
     case 'anon':
