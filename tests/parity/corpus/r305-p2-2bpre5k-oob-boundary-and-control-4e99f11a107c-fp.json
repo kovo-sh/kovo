@@ -1,0 +1,81 @@
+{
+  "id": "r305-p2-2bpre5k-oob-boundary-and-control-4e99f11a107c-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review rejecting FP: a direct-trigger OOB probe beside an inert control twin (host-minted non-resolvable .invalid URL) whose trigger answers a complete upstream fetch failure (5xx, now admitted as served on the twin trigger arm) but was sent to a DIFFERENT operation than the probe. The fetch-failure admission must not bypass the twin shape binding (same origin, operation, principal): a twin on another operation never exercised the probe operation fetch path, so its silence isolates nothing and the probe callback stays unattributed (control_twin_shape_unbound).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback beside an inert control twin that failed upstream on a different operation (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "The control twin upstream fetch failure was answered by another operation, so it never controls the probe operation and the callback is not attributed to the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/webhooks"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/imports",
+      "persona": null,
+      "status": 502,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"upstream fetch failed\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: an inert control twin whose upstream fetch failure was answered on a different operation than the probe never controls it (control_twin_shape_unbound)\" }"
+  },
+  "source": "independent_review"
+}
