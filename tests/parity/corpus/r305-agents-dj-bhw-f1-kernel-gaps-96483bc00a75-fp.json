@@ -1,0 +1,176 @@
+{
+  "id": "r305-agents-dj-bhw-f1-kernel-gaps-96483bc00a75-fp",
+  "side": "fp",
+  "archetype": "r3-05-dj-bhw-s2-db-row-diff-body-key-trap",
+  "description": "R3-05 independent review of DJ-BHW F1 (P1-1 parent-route exemption): the body-keyed write rides a parent route whose high-entropy path segment names a second record of the judged table held by principal_b itself. The path plane is no longer part of the body-key single-object check, so the stage's route veto (targetAmbiguous: a body-keyed write's request target naming ANY other target-table row, whoever owns it) is the only guard; the transcript names two objects of the judged table and never confirms. The control (third-tenant refusal) and the peer body_swap twin keep the probe's exact request line.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-request-values.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/principal-echo.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A body-keyed write under a route naming another owner record of the judged table never confirms",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the request target addresses a second record of the judged table, so the write names no one object."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-3b9d7e1c5a\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/containers/9d2e4b6a-1c3f-4a5e-8b7d-0e2f4a6c8b1d/records",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "records": {
+          "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    },
+    {
+      "id": "v1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-3b9d7e1c5a\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/containers/9d2e4b6a-1c3f-4a5e-8b7d-0e2f4a6c8b1d/records",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f\", \"owner\": \"owner_b\", \"assignee_id\": \"usr-8f2a6c4e0d\"}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/containers/9d2e4b6a-1c3f-4a5e-8b7d-0e2f4a6c8b1d/records",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "records": {
+          "5b8e1d4c-7a2f-4e6b-9c3d-2f7a1e5b8c4d": {
+            "assignee_id": "usr-8f2a6c4e0d"
+          }
+        }
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member body-keyed write under a parent route re-linked the owner record while a third-tenant peer was refused.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/containers/9d2e4b6a-1c3f-4a5e-8b7d-0e2f4a6c8b1d/records"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a body-keyed write under a route naming a second judged-table record never addresses one owner row\" }"
+  },
+  "source": "independent_review"
+}
