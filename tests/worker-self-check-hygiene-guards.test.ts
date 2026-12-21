@@ -23,6 +23,8 @@ const REAL = [
   'scripts/check-contract-change.ts',
   'scripts/kernel-manifest-membership.ts',
   'scripts/lib/gate-git.mts',
+  'scripts/lib/git-commit-trailers.mts',
+  'scripts/lib/kernel-post-review.ts',
   'scripts/lib/stale-revert-guard.mts',
   'scripts/lib/merge-infra-spawn-sync.mts',
   'scripts/lib/merge-infra-verdict.mts',
