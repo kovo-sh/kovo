@@ -195,6 +195,18 @@ type Classified =
     }
   | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' }
 
+/**
+ * One frontier row two targets' walks both read: a live-attested `owned` custody (`classifyFrontierSiblings`) is never
+ * erased by another target's unclassified copy; two walks naming different owners leave it unproven (fail closed).
+ */
+function mergedLink(prior: DbRowObservation | undefined, next: DbRowObservation): DbRowObservation {
+  if (prior === undefined || prior.owner.kind !== 'owned') return next
+  if (next.owner.kind !== 'owned') return prior
+  const same =
+    prior.owner.principal === next.owner.principal && prior.owner.tenant === next.owner.tenant
+  return same ? next : { ...next, owner: { kind: 'owner_fk_unproven', reason: 'U6' } }
+}
+
 async function classifyLocated(
   plant: DbPlant,
   located: readonly Located[],
@@ -210,7 +222,7 @@ async function classifyLocated(
     if (c.kind === 'truncated') return c
     custody[at] = c.owner
     if (c.owner.kind === 'owned') ownerParents.set(rowKey(l.target), c.ownerParents)
-    for (const r of c.links) links.set(rowKey(r), r)
+    for (const r of c.links) links.set(rowKey(r), mergedLink(links.get(rowKey(r)), r))
   }
   // A frontier row is never also a bracket row (the kernel refuses one row read twice).
   for (const l of located) links.delete(rowKey(l.target))
