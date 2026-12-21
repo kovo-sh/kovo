@@ -122,48 +122,54 @@ interface DumpRecord {
   readonly failures: readonly { readonly failureClass: string; readonly detail: string }[]
 }
 
-describe('flash-dx-eval kovo-next-p4b-proveslot spec (real CLI over a loopback provider)', () => {
-  for (const variant of ['good', 'bad'] as const)
-    test(`${variant} scripts: every scenario ${variant === 'good' ? 'passes both twins' : 'fails with its class'}`, async t => {
-      const root = mkdtempSync(join(tmpdir(), 'flash-dx-eval-p4b-'))
-      t.after(() => rmSync(root, { recursive: true, force: true }))
-      const server = await startServer(s => (variant === 'good' ? GOOD[s]! : BAD[s]!.code))
-      t.after(() => server.close())
-      const dump = join(root, 'dump')
-      const res = await spawnAsync(
-        t,
-        process.execPath,
-        [CLI, '--spec', SPEC, '--trials', '1', '--base-url', server.url].concat([
-          '--credential-id',
-          CREDENTIAL_ID,
-          '--dump-dir',
-          dump,
-        ]),
-        {
-          cwd: REPO_ROOT,
-          env: { ...process.env, KOVO_DATA_DIR: dataDirWithKey(root) },
-          signal: t.signal,
-        },
-      )
-      assert.equal(res.status, 0, res.stderr)
-      // 1 arm x 3 scenarios x 1 trial; the system prompt carries the live preamble and the two members.
-      assert.equal(server.seen.length, 3)
-      assert.deepEqual(new Set(server.seen.map(r => r.scenario)), new Set(Object.keys(GOOD)))
-      assert.ok(server.seen.every(r => r.system.includes('solveBaseline proveSlot')))
-      const records = readFileSync(join(dump, 'trials.jsonl'), 'utf8')
-        .trim()
-        .split('\n')
-        .map(l => JSON.parse(l) as DumpRecord)
-      assert.equal(records.length, 3)
-      for (const r of records) {
-        const where = `${r.scenarioId}: ${JSON.stringify(r.failures)}`
-        const classes = r.failures.map(f => f.failureClass)
-        if (!HAS_BWRAP) {
-          // The untrusted script never runs unsandboxed: the twin grader fails closed.
-          assert.ok(classes.includes('grader:sandbox_unavailable'), where)
-          if (variant === 'good') assert.deepEqual(classes, ['grader:sandbox_unavailable'], where)
-        } else if (variant === 'good') assert.deepEqual(r.failures, [], where)
-        else assert.ok(classes.includes(BAD[r.scenarioId]!.failureClass), where)
-      }
-    })
-})
+// The good and bad variants are independent (own temp dir, loopback server, dump dir and process group): run them
+// side by side.
+describe(
+  'flash-dx-eval kovo-next-p4b-proveslot spec (real CLI over a loopback provider)',
+  { concurrency: true },
+  () => {
+    for (const variant of ['good', 'bad'] as const)
+      test(`${variant} scripts: every scenario ${variant === 'good' ? 'passes both twins' : 'fails with its class'}`, async t => {
+        const root = mkdtempSync(join(tmpdir(), 'flash-dx-eval-p4b-'))
+        t.after(() => rmSync(root, { recursive: true, force: true }))
+        const server = await startServer(s => (variant === 'good' ? GOOD[s]! : BAD[s]!.code))
+        t.after(() => server.close())
+        const dump = join(root, 'dump')
+        const res = await spawnAsync(
+          t,
+          process.execPath,
+          [CLI, '--spec', SPEC, '--trials', '1', '--base-url', server.url].concat([
+            '--credential-id',
+            CREDENTIAL_ID,
+            '--dump-dir',
+            dump,
+          ]),
+          {
+            cwd: REPO_ROOT,
+            env: { ...process.env, KOVO_DATA_DIR: dataDirWithKey(root) },
+            signal: t.signal,
+          },
+        )
+        assert.equal(res.status, 0, res.stderr)
+        // 1 arm x 3 scenarios x 1 trial; the system prompt carries the live preamble and the two members.
+        assert.equal(server.seen.length, 3)
+        assert.deepEqual(new Set(server.seen.map(r => r.scenario)), new Set(Object.keys(GOOD)))
+        assert.ok(server.seen.every(r => r.system.includes('solveBaseline proveSlot')))
+        const records = readFileSync(join(dump, 'trials.jsonl'), 'utf8')
+          .trim()
+          .split('\n')
+          .map(l => JSON.parse(l) as DumpRecord)
+        assert.equal(records.length, 3)
+        for (const r of records) {
+          const where = `${r.scenarioId}: ${JSON.stringify(r.failures)}`
+          const classes = r.failures.map(f => f.failureClass)
+          if (!HAS_BWRAP) {
+            // The untrusted script never runs unsandboxed: the twin grader fails closed.
+            assert.ok(classes.includes('grader:sandbox_unavailable'), where)
+            if (variant === 'good') assert.deepEqual(classes, ['grader:sandbox_unavailable'], where)
+          } else if (variant === 'good') assert.deepEqual(r.failures, [], where)
+          else assert.ok(classes.includes(BAD[r.scenarioId]!.failureClass), where)
+        }
+      })
+  },
+)
