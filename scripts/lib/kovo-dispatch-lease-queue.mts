@@ -32,12 +32,11 @@
  * The run descriptors are read through kovo-dispatch-dag-inbox.mts, loaded lazily: that module top-level-awaits
  * kovo-dispatch-dag.mjs, which imports this one (a static edge would deadlock module evaluation).
  */
-import { existsSync, readdirSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import { foldInfraVerdict } from './merge-infra-verdict.mts'
 import { legacyPidOnlyAlive, type OwnerAlive, ownerAlive, sameOwner } from './boot-safe-lock.mts'
+import { type LiveRun, type LiveRunNode, scanLiveDagRuns } from './dag-run-dir-reap.mts'
 import {
   type GitRun,
   type LandedOnMain,
@@ -242,57 +241,6 @@ export async function staleTipHolder(
   return live ? { kind: 'alive', pid } : { kind: 'dead', pid }
 }
 
-interface LiveRunNode {
-  id: string
-  stream: string | null
-  status: string
-  lease: string[] | null
-  exclusive: boolean
-}
-interface LiveRun {
-  runId: string
-  pid: number
-  nodes: LiveRunNode[]
-}
-interface LiveRunScan {
-  runs: LiveRun[]
-  pruned: { runId: string; pid: number }[]
-  unreadable: { runId: string; why: string }[]
-}
-
-/**
- * Live, unclosed `--dag` runs under `stateDir`; dead descriptors (PID gone, or reused after a reboot / on this boot per
- * the recorded `owner`) are removed (stale-lock safe). A descriptor without `owner` keeps the PID probe.
- */
-async function scanLiveDagRuns(stateDir: string, isPidAlive: IsPidAlive): Promise<LiveRunScan> {
-  const { readDagRunMeta } = await import('./kovo-dispatch-dag-inbox.mts')
-  const out: LiveRunScan = { runs: [], pruned: [], unreadable: [] }
-  let names: string[]
-  try {
-    names = readdirSync(stateDir)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return out
-    throw err
-  }
-  for (const runId of names) {
-    if (runId.startsWith('.')) continue // mid-init (atomic rename pending)
-    const read = readDagRunMeta(join(stateDir, runId))
-    if (!read.ok) {
-      const gone = read.why === 'no meta.json' && !existsSync(join(stateDir, runId)) // pruned mid-scan
-      if (!gone) out.unreadable.push({ runId, why: read.why })
-      continue
-    }
-    const { meta } = read
-    if (!isPidAlive(meta.pid, meta.owner) || !sameOwner(meta.pid, meta.owner)) {
-      rmSync(join(stateDir, runId), { recursive: true, force: true })
-      out.pruned.push({ runId, pid: meta.pid })
-      continue
-    }
-    if (!meta.closed) out.runs.push({ runId: meta.runId, pid: meta.pid, nodes: meta.nodes })
-  }
-  return out
-}
-
 /** The waiter: its pid and, for a per-node wait, its own DAG node (null for a dispatch-wide wait). */
 interface QueueWaiter {
   readonly pid: number
@@ -475,8 +423,7 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
   let blocked = false
   for (;;) {
     const scan = await scanLiveDagRuns(o.stateDir, isPidAlive)
-    for (const p of scan.pruned)
-      o.log(`${PRE} DAG_RUN_PRUNED run_id=${p.runId} reason=dead-pid pid=${p.pid}`)
+    for (const p of scan.pruned) o.log(`${PRE} DAG_RUN_PRUNED run_id=${p.runId} reason=${p.reason}`)
     // An unreadable descriptor may hide an in-flight node or a held lease: busy (fail closed), never skipped.
     for (const u of scan.unreadable)
       notice(
