@@ -47,10 +47,7 @@ interface MockDaemon {
   readonly client: Promise<{ socket: Socket; subscribe: { cgroupIds: string[] } }>
 }
 
-async function mockDaemon(
-  t: TestContext,
-  ack?: (want: string[]) => string[],
-): Promise<MockDaemon> {
+async function mockDaemon(t: TestContext, ack?: (want: string[]) => string[]): Promise<MockDaemon> {
   const socketPath = join(scratch(t), 'sensor.sock')
   let deliver: (value: Awaited<MockDaemon['client']>) => void = () => undefined
   const client = new Promise<Awaited<MockDaemon['client']>>(resolve => (deliver = resolve))
