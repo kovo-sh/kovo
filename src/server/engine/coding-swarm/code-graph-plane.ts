@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import {
   buildCodeGraph,
-  CODE_GRAPH_USAGE,
+  CODE_GRAPH_SANDBOX_USAGE,
   codeGraphReadsStdin,
   parseCodeGraphArgv,
   runCodeGraphQuery,
@@ -127,7 +127,7 @@ export function runKovoGraphBuiltin(
   const parsed = parseCodeGraphArgv(argv)
   switch (parsed.kind) {
     case 'help':
-      return { exitCode: 0, text: CODE_GRAPH_USAGE.trimEnd() }
+      return { exitCode: 0, text: CODE_GRAPH_SANDBOX_USAGE.trimEnd() }
     case 'usage_error':
       return render(2, [], [`kovo-graph: ${parsed.message}`])
     case 'build':
