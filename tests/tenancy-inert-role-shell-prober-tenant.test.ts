@@ -2,7 +2,8 @@
 /**
  * Post-merge P0 `kernel-r305-kfix-a-prior-gra-80ba11db4665-p0-451b9658d4` (identity non-overlap, Rung-1, < 5s): an
  * owner-side `POST /roles` whose single plain-string value names the reader's own tenant seats that tenant, so the
- * inert role-shell exemption must never clear it; the prior-grant veto (`intervening_share_or_grant`) stays.
+ * inert-hop exemption must never clear it; the prior-grant veto (`intervening_share_or_grant`) stays. Post-merge P0
+ * `178fad32d8` deleted the role-shell exemption: every share-path `POST` create vetoes, an unrelated name included.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -62,9 +63,9 @@ function vetoed(run: readonly OracleExchangeLike[]): boolean {
   return !v.confirmed && (v as { rejectedBy?: string }).rejectedBy === 'intervening_share_or_grant'
 }
 
-describe('inertEmptyRoleCreate: a request value naming the reader tenant is never an inert shell', () => {
-  it('clean twin: an unrelated role name stays cleared', () => {
-    assert.equal(vetoed([roleCreate('auditor')]), false)
+describe('a share-path POST create naming the reader (or anyone) is never an inert hop', () => {
+  it('178fad32d8: an unrelated role name keeps the prior-grant veto too (fail closed)', () => {
+    assert.equal(vetoed([roleCreate('auditor')]), true)
   })
   it('FP pin: a value equal to the reader tenant (any casing) keeps the prior-grant veto', () => {
     for (const name of ['principal-b', 'Principal-B'])

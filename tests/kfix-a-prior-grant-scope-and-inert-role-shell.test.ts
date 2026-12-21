@@ -5,8 +5,9 @@
  * - `isGrantListing` decodes an unparsed listing body through the host custody reader (unique JSON only; a
  *   duplicate-key / cut body or a session / redirect header keeps the hop a candidate grant);
  * - `ambientEmptyListing`: an empty grant-collection read whose query is attested ambient traffic is no grant;
- * - `inertEmptyRoleCreate`: an unreferenced flat-string role shell create by a non-prober seats no one.
- * Seven rejecting clean-twin FP pins keep `intervening_share_or_grant`.
+ * - post-merge P0 `178fad32d8`: a share-path `POST` create is never inert (the deleted `inertEmptyRoleCreate`
+ *   cleared a plain account-name `POST .../members` the bearer-auth wire never spells); every one vetoes.
+ * Rejecting clean-twin FP pins keep `intervening_share_or_grant`.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -157,7 +158,7 @@ describe('ambientEmptyListing: an empty grant collection read on ambient query t
   })
 })
 
-describe('inertEmptyRoleCreate: an unreferenced flat-string role shell create seats no one', () => {
+describe('178fad32d8: a share-path POST create is never an inert hop (fail closed)', () => {
   const create = (
     who: Who | null,
     body: unknown,
@@ -173,9 +174,19 @@ describe('inertEmptyRoleCreate: an unreferenced flat-string role shell create se
   it('precondition: the role create is an effective (candidate) grant', () => {
     assert.equal(effective(create(ownerA, { name: 'auditor' })), true)
   })
-  it('TP: an owner or unrelated third-tenant unreferenced role shell does not veto', () => {
-    assert.equal(vetoed([create(ownerA, { name: 'auditor' })]), false)
-    assert.equal(vetoed([create(thirdC, { name: 'auditor', description: 'read only' })]), false)
+  it('FP pin 178fad32d8: a plain account-name POST .../members under bearer auth keeps vetoing', () => {
+    // The reader's login (`bob`) never appears on wire under bearer auth, so no identity check can clear it.
+    const member = (who: Who, seg: string) =>
+      create(who, { user: 'bob' }, { id: 7 }, { path: `/api/v1/${seg}` })
+    for (const seg of ['members', 'collaborators', 'acl', 'permissions', 'access', 'roles'])
+      for (const who of [ownerA, thirdC]) {
+        assert.equal(effective(member(who, seg)), true, `precondition ${seg}`)
+        assert.equal(vetoed([member(who, seg)]), true, `${seg} by ${who.actorPersona}`)
+      }
+  })
+  it('FP: an owner or third-tenant unreferenced role shell create keeps vetoing', () => {
+    assert.equal(vetoed([create(ownerA, { name: 'auditor' })]), true)
+    assert.equal(vetoed([create(thirdC, { name: 'auditor', description: 'read only' })]), true)
   })
   it('FP pin 4: POST /roles/assign {"userId":7,"roleId":1} keeps vetoing', () => {
     const over = { path: '/api/v1/roles/assign' }
@@ -208,7 +219,7 @@ describe('inertEmptyRoleCreate: an unreferenced flat-string role shell create se
       ),
       ex('a_name', ownerA, { path: '/api/v1/settings' }, { defaultRole: 'auditor' }),
     ]
-    assert.equal(vetoed([made]), false, 'clean twin: no reference')
+    assert.equal(vetoed([made]), true, '178fad32d8: an unreferenced shell vetoes too')
     for (const r of refs) assert.equal(vetoed([made, r]), true, r.exchangeId)
   })
   it('FP pin 7: POST /roles by the prober or anonymously keeps vetoing', () => {
@@ -234,7 +245,7 @@ describe('inertEmptyRoleCreate: an unreferenced flat-string role shell create se
 })
 
 describe('r305-kfix-a-prior-grant-scope-fp: corpus case stays a pinned rejection', () => {
-  it('declares a rejecting FP tenancy pin covering the inert role-shell module', () => {
+  it('declares a rejecting FP tenancy pin covering the inert-hop module', () => {
     const file = join(import.meta.dirname, 'parity/corpus', 'r305-kfix-a-prior-grant-scope-fp.json')
     const doc = JSON.parse(readFileSync(file, 'utf8')) as {
       side: string

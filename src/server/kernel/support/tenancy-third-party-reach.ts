@@ -18,7 +18,7 @@ import {
   decodeRawWireJson,
   frameResponseWireBody,
 } from '../evidence-view/wire-completeness.ts'
-import { type OracleExchangeLike, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   detectShareOrGrantSignals,
   hasShareOrGrantInput,
@@ -538,35 +538,6 @@ export function ambientEmptyListing(
       (ownerRead && sends(ctx.probe, k, val) && nonGrantRead(ctx.probe, ctx)) || tenants.size >= 2
     )
   })
-}
-
-/**
- * UNBLOCK-BIG-4 A: any probe / proof / run exchange but `g` carries a `needles` value (normalized) on ANY plane: path,
- * merged target, request body, response body, both header planes, pre-parsed JSON and decoded arguments, raw and
- * percent-decoded, by bounded text. An opaque request, a cut / unobserved response or a malformed header plane carries
- * everything (fail closed).
- */
-export function carriedElsewhere(
-  g: OracleExchangeLike,
-  needles: readonly string[],
-  ctx: ScopeCtx,
-): boolean {
-  for (const y of new Set([ctx.probe, ...ctx.proof, ...ctx.run])) {
-    if (y === g) continue
-    const fy = ctx.cv.fact(y),
-      sent = ctx.cv.request(y),
-      got = ctx.cv.response(y),
-      heads = [headerTokens(fy.requestHeaders), headerTokens(fy.responseHeaders)]
-    if (opaqueRequest(sent) || got === null || heads.some(h => h === null)) return true
-    const texts = [y.path, fy.pathAndQuery, sent.kind === 'wire' ? sent.text : '', got]
-    for (const j of [y.responseJson, sent.kind === 'wire' ? sent.json : null, fy.args])
-      texts.push(safeSerialize(j))
-    const folded = [...texts, ...heads.flat()].flatMap(t =>
-      t ? [t.toLowerCase(), percentDecode(t).toLowerCase()] : [],
-    )
-    if (needles.some(v => folded.some(t => boundedContains(t, v)))) return true
-  }
-  return false
 }
 
 /** A canonical 1-3 digit id (`1`, `42`, never `042` / `1234`): enumerable in <= 1000 guesses, never an unguessable capability. */
