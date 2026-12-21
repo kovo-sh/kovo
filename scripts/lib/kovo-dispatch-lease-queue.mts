@@ -32,7 +32,7 @@
  * The run descriptors are read through kovo-dispatch-dag-inbox.mts, loaded lazily: that module top-level-awaits
  * kovo-dispatch-dag.mjs, which imports this one (a static edge would deadlock module evaluation).
  */
-import { readdirSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
@@ -278,7 +278,8 @@ async function scanLiveDagRuns(stateDir: string, isPidAlive: IsPidAlive): Promis
     if (runId.startsWith('.')) continue // mid-init (atomic rename pending)
     const read = readDagRunMeta(join(stateDir, runId))
     if (!read.ok) {
-      out.unreadable.push({ runId, why: read.why })
+      const gone = read.why === 'no meta.json' && !existsSync(join(stateDir, runId)) // pruned mid-scan
+      if (!gone) out.unreadable.push({ runId, why: read.why })
       continue
     }
     const { meta } = read
@@ -476,12 +477,13 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
     const scan = await scanLiveDagRuns(o.stateDir, isPidAlive)
     for (const p of scan.pruned)
       o.log(`${PRE} DAG_RUN_PRUNED run_id=${p.runId} reason=dead-pid pid=${p.pid}`)
+    // An unreadable descriptor may hide an in-flight node or a held lease: busy (fail closed), never skipped.
     for (const u of scan.unreadable)
       notice(
         `u:${u.runId}`,
-        `${PRE} QUEUE_SCAN_SKIP${label} run_id=${u.runId} reason=${JSON.stringify(u.why)}`,
+        `${PRE} QUEUE_SCAN_UNREADABLE_BUSY${label} run_id=${u.runId} reason=${JSON.stringify(u.why)}`,
       )
-    const pending: string[] = []
+    const pending: string[] = scan.unreadable.map(u => `unreadable-run:${u.runId}`)
     const deadlocked: string[] = []
     let landingRecords: readonly LandingRecord[] = []
     if (o.afterBranches.length) {

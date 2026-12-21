@@ -34,6 +34,7 @@
  *     only by a PASS landing (--clear-red-lock); a lock another writer owns (manual / CI) is never overwritten.
  */
 import { readFileSync } from 'node:fs'
+import { readGateLog } from './merge-batch-gate-log.mts'
 import {
   type GitRun,
   probeBaseFiles,
@@ -621,15 +622,12 @@ export function createMainRedClassifier(opts: {
     readonly baseSha: string
     readonly logPath: string
   }): Promise<MainRedVerdict> {
-    let log = ''
-    try {
-      log = req.logPath ? readFileSync(req.logPath, 'utf8') : ''
-    } catch (err) {
-      opts.say(
-        `merge-batch: gate log unreadable for MAIN_RED check (${(err as Error).message}); normal blame`,
-      )
-      return none
+    const read = readGateLog(req.logPath)
+    if (read.kind === 'unknown') {
+      opts.say(`merge-batch: ${MAIN_RED_UNKNOWN}: ${read.why}`)
+      return { ...none, inconclusive: true, note: `${MAIN_RED_UNKNOWN}: ${read.why}` }
     }
+    const log = read.text
     const files = failingTestFilesFromGateLog(log)
     const t = files.length ? await classifyTests(req, log, files) : null
     const phases = failedGatePhases(log)
