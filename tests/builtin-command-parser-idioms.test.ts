@@ -166,6 +166,7 @@ describe('kovo-run --prove argv (shared builtin table, no --compact dual path)',
       return { exitCode: 1, text: reply }
     },
     kovoBoard: () => assert.fail('no board call'),
+    kovoGraph: () => assert.fail('no graph call'),
     shell: async () => assert.fail('a direct kovo-run call never reaches the shell'),
     counter: () => {},
   })

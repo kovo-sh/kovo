@@ -155,6 +155,7 @@ async function dispatchBash(args: Record<string, unknown>): Promise<ArgVerdict> 
   const out = await dispatchCodingSwarmToolCall(call('bash', args), {
     kovoRun: async () => ok,
     kovoBoard: () => ok,
+    kovoGraph: () => ok,
     shell: async () => ok,
     counter: n => void counters.push(n),
   })

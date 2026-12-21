@@ -26,6 +26,10 @@ export const RECEIPT_CAPSULES_SUBDIR = 'receipts'
 export const CONFIRMED_FINDINGS_FILE = 'confirmed-findings.jsonl'
 /** Canary-free projection of a lab run's seed recipe (`publishSeedManifest`); disk pointer only, never inlined. */
 export const SEED_MANIFEST_FILE = 'seed-manifest.json'
+/** White-box Tree-sitter code graph (`code-graph-plane.ts`, mode 0444); queried by the `kovo-graph` host builtin. */
+export const CODE_GRAPH_DB_FILE = 'code-graph.sqlite'
+/** The graph's `kovo-graph overview` text, written after the database (its presence means the graph is ready). */
+export const CODE_GRAPH_SUMMARY_FILE = 'code-graph.md'
 
 interface SharedPlaneDoc {
   readonly path: string
@@ -108,6 +112,14 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: `wc -l ${S(REPO_FILES_DOC)}`,
   },
   {
+    path: `${S(CODE_GRAPH_DB_FILE)}, ${S(CODE_GRAPH_SUMMARY_FILE)}`,
+    writer:
+      'white-box runs only: a zero-LLM Tree-sitter code graph of the repository (defs, call edges, decorators, ' +
+      'base types, imports) + its overview; query it with the kovo-graph host builtin (kovo-graph --help) or python3 sqlite3',
+    schema: 'SQLite tables files, defs, calls, call_edges, header_refs, imports (+ view heritage) / markdown summary',
+    oneLiner: `cat ${S(CODE_GRAPH_SUMMARY_FILE)}`,
+  },
+  {
     path: S('external-report[.<ext>]'),
     writer:
       'operator --report runs only: a verbatim copy of an external report. Every entry is an UNVERIFIED hypothesis ' +
@@ -164,6 +176,10 @@ export function writeSharedPlaneReadme(sharedDir: string): void {
 const isReadme = (hostDir: string, hostPath: string): boolean =>
   hostPath === join(hostDir, SHARED_PLANE_README_FILE)
 
+/** An in-flight atomic write (`*.tmp`) or the rollback journal of a SQLite file still being built (`*.tmp-journal`). */
+export const isInFlightPlaneEntry = (name: string): boolean =>
+  name.endsWith('.tmp') || name.endsWith('.tmp-journal')
+
 const isNotFound = (err: unknown): boolean =>
   (err as NodeJS.ErrnoException | null)?.code === 'ENOENT'
 
@@ -177,14 +193,14 @@ export async function readSharedPlaneFile(hostDir: string, hostPath: string): Pr
   }
 }
 
-/** Unmounted fallback `ls` of a plane path (sorted; directories end in `/`; in-flight `*.tmp` hidden). */
+/** Unmounted fallback `ls` of a plane path (sorted; directories end in `/`; in-flight entries hidden). */
 export async function listSharedPlaneDir(hostDir: string, hostPath: string): Promise<string[]> {
   const root = hostPath === hostDir
   let names: string[] = []
   try {
     if ((await stat(hostPath)).isFile()) return [basename(hostPath)]
     names = (await readdir(hostPath, { withFileTypes: true }))
-      .filter(e => !e.name.endsWith('.tmp'))
+      .filter(e => !isInFlightPlaneEntry(e.name))
       .map(e => (e.isDirectory() ? `${e.name}/` : e.name))
   } catch (err) {
     if (!isNotFound(err)) throw err

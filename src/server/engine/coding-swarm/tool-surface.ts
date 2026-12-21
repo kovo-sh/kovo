@@ -108,6 +108,8 @@ export interface CodingSwarmToolHandlers {
     origin: KovoRunOrigin,
   ): Promise<CodingSwarmToolOutput>
   kovoBoard(argv: string[], stdin: string | undefined): CodingSwarmToolOutput
+  /** `kovo-graph` read-only query over the run plane's code graph (`code-graph-plane.ts`); `stdin` feeds `symbols -`. */
+  kovoGraph(argv: string[], stdin: string | undefined): CodingSwarmToolOutput
   /** Every command that is not one plain builtin call (`argv` is the parsed `command`). */
   shell(
     command: string,
@@ -140,6 +142,8 @@ const BASH_TOOL: SwarmLlmToolDef = {
       renderKovoRunDiscoveryLine(),
       KOVO_LOGIN_AS_FORM,
       `  ${KOVO_BOARD_USAGE}`,
+      '  kovo-graph overview|symbols|callers|callees|decorated|sql ...   read-only code graph of /repos (white-box;',
+      '    rg -n ... | kovo-graph symbols - maps hits to enclosing defs; kovo-graph --help)',
       'Every kovo-run writes its full output to last-run.out. One plain builtin call runs host-side directly; a',
       'compound command (|, ;, &&, ||, >, loops) runs in the workspace sandbox bash, where kovo-run / kovo-board',
       'are relay shims served by the same host builtins (bash semantics: no pipefail).',
@@ -426,6 +430,9 @@ export function dispatchCodingSwarmBuiltin(
     }
     case 'kovo-board':
       return h.kovoBoard(argv, stdin)
+    case 'kovo-graph':
+      h.counter('tool.kovo_graph')
+      return h.kovoGraph(argv, stdin)
     default:
       return assertNever(head, 'coding swarm host builtin')
   }

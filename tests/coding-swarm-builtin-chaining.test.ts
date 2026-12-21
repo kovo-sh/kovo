@@ -109,6 +109,7 @@ describe('relay dispatch and scheduling', () => {
     const h: CodingSwarmToolHandlers = {
       kovoRun: async argv => ({ exitCode: 0, text: `kovo-run ${argv.join(' ')}` }),
       kovoBoard: argv => ({ exitCode: 0, text: `kovo-board ${argv.join(' ')}` }),
+      kovoGraph: argv => ({ exitCode: 0, text: `kovo-graph ${argv.join(' ')}` }),
       shell: async (command, argv, stdin, hostBuiltins) => {
         shells.push([command, argv, stdin, hostBuiltins])
         return { exitCode: 0, text: 'shell ran' } satisfies CodingSwarmToolOutput
@@ -169,6 +170,7 @@ describe('a relayed inline kovo.prove gets the prove shell deadline (pmr-0a18f7a
     const h: CodingSwarmToolHandlers = {
       kovoRun: async () => ({ exitCode: 0, text: '' }),
       kovoBoard: () => ({ exitCode: 0, text: '' }),
+      kovoGraph: () => ({ exitCode: 0, text: '' }),
       shell: async (_command, _argv, _stdin, _hostBuiltins, timeout) => {
         seen = timeout
         return { exitCode: 0, text: '' }

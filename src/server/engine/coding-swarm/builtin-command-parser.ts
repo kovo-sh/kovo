@@ -1,5 +1,5 @@
 /**
- * Coding swarm `bash` command parser for host builtins (`kovo-run`, `kovo-board`).
+ * Coding swarm `bash` command parser for host builtins (`kovo-run`, `kovo-board`, `kovo-graph`).
  *
  * Host builtins are served host-side (broker / confirmation kernel / board). This parser is pure and fail-closed:
  *
@@ -23,7 +23,7 @@
  * them).
  */
 
-const HOST_BUILTIN_NAMES = ['kovo-run', 'kovo-board'] as const
+const HOST_BUILTIN_NAMES = ['kovo-run', 'kovo-board', 'kovo-graph'] as const
 
 /** The closed set of host builtins the coding swarm host serves (never the sandbox shell). */
 export type CodingSwarmHostBuiltin = (typeof HOST_BUILTIN_NAMES)[number]

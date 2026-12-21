@@ -47,6 +47,7 @@ import {
   renderCheckpointLedger,
 } from './worker-checkpoint-state.ts'
 import type { MinimalWorkerOptions } from './worker-loop.ts'
+import { codeGraphOpeningLine } from './code-graph-plane.ts'
 
 /** Upper bound on one `renderNewestWithinBytes` omission marker line, excluding its hint. */
 const OMISSION_MARKER_RESERVE_BYTES = 64
@@ -316,7 +317,10 @@ export class WorkerSession {
       area,
       workerId,
       checkpointHeader: checkpointHeader ?? '',
-      sharedPlaneFacts: renderSharedPlaneFacts(plane),
+      // The plane facts line, plus the one-line `kovo-graph` pointer once the run's code graph is ready.
+      sharedPlaneFacts: [renderSharedPlaneFacts(plane), codeGraphOpeningLine(plane)]
+        .filter(Boolean)
+        .join('\n'),
       surface: observedSurfaceNote(published),
       kind: sessionKindOf(o.role),
       brief: o.role.brief,

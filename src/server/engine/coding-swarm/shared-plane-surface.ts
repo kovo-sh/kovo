@@ -45,7 +45,10 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { HOST_MARKER_RE } from '../../verify/coding-prove/support/host-persona-directory.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
+import { readCodeGraphSummary } from './code-graph-plane.ts'
 import {
+  CODE_GRAPH_SUMMARY_FILE,
+  isInFlightPlaneEntry,
   SEED_MANIFEST_FILE,
   SHARED_FACTS_FILE,
   SHARED_PLANE_README_FILE,
@@ -259,8 +262,8 @@ export interface RootOrientationCard {
  * The Root's Turn-0 orientation card (c90 M3): pure structural facts the Root slices areas from, rendered ONCE at boot
  * into its brief (so every checkpoint reset re-delivers it verbatim): the host floor result, the observed surface by
  * canonical API namespace and (white-box) the plane docs' structural counts (`files`, `declared_routes`), the head of
- * the `$0` repo topology digest. The namespace and digest sections share
- * `maxBytes` via `proportionalByteShares`; dropped lines are counted and point at the full doc. `seed-manifest.json`
+ * the `$0` repo topology digest and (once built) the plane's `code-graph.md` summary. The namespace, digest and
+ * code-graph sections share `maxBytes` via `proportionalByteShares`; dropped lines are counted and point at the full doc. `seed-manifest.json`
  * never renders.
  */
 export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrientationCard {
@@ -281,9 +284,12 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     Buffer.byteLength([title, floor, counts].filter(Boolean).join('\n'), 'utf8') + 1
   const reserve = (sectionTitle: string, doc: string): number =>
     Buffer.byteLength(`${sectionTitle}\n${doc}`, 'utf8') + CARD_OMISSION_RESERVE_BYTES
+  // The plane's code-graph summary once its build finished (white-box; absent while pending or after a failed build).
+  const graphLines = (readCodeGraphSummary(i.planeHostDir) ?? '').split('\n').filter(l => l.trim() !== '')
   const sections = [
     { title: prefixTitle, lines: prefixes, doc: OBSERVED_SURFACE_FILE },
     { title: treeTitle, lines: treeLines, doc: REPO_TREE_DOC },
+    { title: `Code graph (${CODE_GRAPH_SUMMARY_FILE}; query: kovo-graph):`, lines: graphLines, doc: CODE_GRAPH_SUMMARY_FILE },
   ]
   const shares = proportionalByteShares(
     Math.max(0, i.maxBytes - fixedBytes),
@@ -303,9 +309,9 @@ export function buildRootOrientationCard(i: RootOrientationCardInput): RootOrien
     omittedLines += r.omitted
     return `${s.title}\n${r.text}`
   })
-  const [prefixSection = '', treeSection = ''] = rendered
+  const [prefixSection = '', treeSection = '', graphSection = ''] = rendered
   const topology = [counts, treeSection].filter(Boolean).join('\n')
-  const text = [title, floor, prefixSection, topology].filter(Boolean).join('\n')
+  const text = [title, floor, prefixSection, topology, graphSection].filter(Boolean).join('\n')
   return {
     text,
     bytes: Buffer.byteLength(text, 'utf8'),
@@ -384,7 +390,7 @@ export function renderSharedPlaneFacts(plane: RunSharedPlane): string {
     entries = readdirSync(plane.hostDir, { withFileTypes: true })
       // The seed manifest is documented by the static README only: listing it here would make the session opening
       // (the turn-0 prefix) differ between seeded and unseeded runs.
-      .filter(e => !e.name.endsWith('.tmp') && e.name !== SEED_MANIFEST_FILE)
+      .filter(e => !isInFlightPlaneEntry(e.name) && e.name !== SEED_MANIFEST_FILE)
       .map(e => (e.isDirectory() ? `${e.name}/` : e.name))
       .sort()
   }

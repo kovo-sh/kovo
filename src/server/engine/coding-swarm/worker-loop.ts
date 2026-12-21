@@ -77,6 +77,7 @@ import { SourceLeadEmitter } from './source-leads.ts'
 import { isContextLengthRejection } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
+import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { emptyShellHealthTally, type ShellHealthTally, WorkerShellHealth } from './shell-health.ts'
 import { WorkerUsageTally } from './worker-usage-telemetry.ts'
 import { turnUsageMetadata } from '../live-transcript-writer.ts'
@@ -221,6 +222,8 @@ class MinimalCodingWorker {
     kovoRun: async (argv, stdin, origin) =>
       this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin), n => this.counter(n)),
     kovoBoard: (argv, stdin) => this.refuseAfterStop('kovo-board') ?? this.kovoBoard(argv, stdin),
+    kovoGraph: (argv, stdin) =>
+      this.refuseAfterStop('kovo-graph') ?? runKovoGraphBuiltin(this.scratch.shared, argv, stdin),
     shell: async (...call) => this.refuseAfterStop('bash') ?? this.shell(...call),
     counter: name => this.counter(name),
   }
