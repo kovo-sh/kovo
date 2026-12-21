@@ -533,7 +533,11 @@ describe('S4 leaf canary: a plain explore write (no explore canary) takes the fr
     })
     await withLoopbackApp('vulnerable', async (origin, db) => {
       assert.equal(await sendReplay(origin, row!, FRESH), 200)
-      assert.equal(db.get('items/5')!.body, `{"note":"${FRESH}"}`, 'the fresh canary lands in bob`s row')
+      assert.equal(
+        db.get('items/5')!.body,
+        `{"note":"${FRESH}"}`,
+        'the fresh canary lands in bob`s row',
+      )
       assert.equal(db.get('items/2')!.body, '', 'alice`s own row is never re-sent')
     })
   })
@@ -542,7 +546,10 @@ describe('S4 leaf canary: a plain explore write (no explore canary) takes the fr
     const [row] = planI({ wire: [NOTE] }).rows
     await withLoopbackApp('clean_twin', async (origin, db) => {
       assert.equal(await sendReplay(origin, row!, FRESH), 404)
-      assert.ok([...db.values()].every(r => !r.body.includes(FRESH)), 'no row carries the canary')
+      assert.ok(
+        [...db.values()].every(r => !r.body.includes(FRESH)),
+        'no row carries the canary',
+      )
     })
   })
 
@@ -553,7 +560,9 @@ describe('S4 leaf canary: a plain explore write (no explore canary) takes the fr
   })
 
   it('key leaves are never the slot: the own pk leaf is kept, the first non-key leaf takes the canary', () => {
-    const out = planI({ wire: [write('PUT', '/api/items/2', '{"id":"2","note":"hello","tag":"x"}')] })
+    const out = planI({
+      wire: [write('PUT', '/api/items/2', '{"id":"2","note":"hello","tag":"x"}')],
+    })
     assert.deepEqual(out.rows[0]!.replay.body, {
       kind: 'canary_swap',
       contentType: 'application/json',
@@ -577,7 +586,9 @@ describe('S4 leaf canary: a plain explore write (no explore canary) takes the fr
   })
 
   it('clean twin: an explore canary carried twice is no slot (never re-sent beside a leaf slot)', () => {
-    const out = planI({ wire: [write('PUT', '/api/items/2', `{"a":"${CANARY}","b":"${CANARY}","c":"x"}`)] })
+    const out = planI({
+      wire: [write('PUT', '/api/items/2', `{"a":"${CANARY}","b":"${CANARY}","c":"x"}`)],
+    })
     assert.deepEqual(out.rows, [])
     assert.deepEqual(out.refused, ['no_mutation_canary_slot'])
   })
