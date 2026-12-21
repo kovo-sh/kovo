@@ -19,7 +19,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import type { PersonaPlantedRow } from '../src/domain/persona.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createDbPlant, type DbPlant, type DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  createDbPlant,
+  type DbPlant,
+  type DbPlantExecutor,
+} from '../src/server/runtime/lab/db-plant.ts'
 import {
   locateDbCanaries,
   type CanaryLocation,
@@ -219,7 +223,10 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
       },
     }
     const personaMap = new Map([
-      ['bob', { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] }],
+      [
+        'bob',
+        { id: 'bob', authenticated: true, tenant: 'tenant_b', seedRows: [planted('1', bobC)] },
+      ],
       [
         'carol',
         { id: 'carol', authenticated: true, tenant: 'tenant_c', seedRows: [planted('3', carolC)] },
@@ -249,7 +256,10 @@ describe('G7: locatedTargetsOf gated when_disclosed_by a replayed probe', () => 
 
   it('a probe that disclosed one canary locates EVERY round canary once (the scope never shrinks)', async () => {
     const h = harness()
-    const probe = { responseBody: `{"title":"${bobC.slice('kovo_tc_'.length)}"}`, responseHeaders: {} }
+    const probe = {
+      responseBody: `{"title":"${bobC.slice('kovo_tc_'.length)}"}`,
+      responseHeaders: {},
+    }
     const got = await locatedTargetsOf(h.core, h.state, new AbortController().signal, {
       kind: 'when_disclosed_by',
       probe,
