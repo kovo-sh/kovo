@@ -7,8 +7,10 @@
  *   - a shared non-partitioning role group (one `groups` row held by personas of >= 2 tenants, no persona's root)
  *     beside each persona's mutually exclusive tenant group is ignored: every persona anchors its exclusive group and
  *     adopts the rows planted under it; genuinely shared principals (no exclusive group, two exclusive groups, or a
- *     role row that is another tenant's root) stay fail closed `identity_shared`.
- * Synthetic names only (`users`, `groups`, `user_groups`, `items`).
+ *     role row that is another tenant's root) stay fail closed `identity_shared`;
+ *   - a persona holding ONLY the shared role row never promotes it to a tenant root, so it never vetoes the
+ *     multi-row tenants' exclusive-group anchors (their 0- and 2-exclusive-group twins stay `identity_shared`).
+ * Synthetic names only (`users`, `groups`, `user_groups`, `items`, `orgs`).
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -239,6 +241,56 @@ describe('shared non-partitioning role group beside exclusive tenant groups', ()
         name,
       )
     }
+  })
+})
+
+/** Carla holds ONLY the shared role group 10; alice and bob each hold their exclusive group beside it. */
+const LONE_ROLE_HOLDER = [
+  [1, 1],
+  [1, 10],
+  [2, 2],
+  [2, 10],
+  [3, 10],
+  [4, 4],
+] as const
+
+describe('a single-row holder of a shared role group never promotes it to a tenant root', () => {
+  test('multi-row tenants anchor their exclusive group, never the shared role group', async () => {
+    assert.deepEqual(await walked(groupsDb(LONE_ROLE_HOLDER)), [
+      [{ table: 'groups', pk: '1' }],
+      [{ table: 'groups', pk: '2' }],
+      [],
+      [{ table: 'groups', pk: '4' }],
+    ])
+  })
+
+  test('beside a deployment-wide org parent the multi-row tenants still anchor their exclusive group', async () => {
+    assert.deepEqual(await walked(orgGroupsDb(LONE_ROLE_HOLDER)), [
+      [{ table: 'groups', pk: '1' }],
+      [{ table: 'groups', pk: '2' }],
+      [],
+      [{ table: 'groups', pk: '4' }],
+    ])
+  })
+
+  test('clean twin: no exclusive group beside the lone role holder stays fail closed', async () => {
+    const out = await walked(
+      groupsDb([
+        [1, 10],
+        [1, 11],
+        [2, 10],
+        [2, 11],
+        [3, 10],
+        [4, 4],
+      ]),
+    )
+    assert.deepEqual(out.slice(0, 2), [SHARED, SHARED])
+  })
+
+  test('clean twin: two exclusive groups beside the lone role holder stay fail closed', async () => {
+    const out = await walked(groupsDb([...LONE_ROLE_HOLDER, [1, 3]]))
+    assert.deepEqual(out[0], SHARED)
+    assert.deepEqual(out[1], [{ table: 'groups', pk: '2' }])
   })
 })
 

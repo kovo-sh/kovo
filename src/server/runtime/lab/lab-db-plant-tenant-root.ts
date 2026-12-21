@@ -11,7 +11,9 @@
  *     share, or a split tenant, disproves the whole table: nothing is ever planted under it);
  *   - a hop-1 root row is promoted for each of its holders; a multi-hop root row only for a persona with a same-tenant
  *     agreement witness: >= 2 personas of its declared tenant holding that same row (a tenant's lone persona, or a
- *     tenant-less one, stays at hop 1);
+ *     tenant-less one, stays at hop 1); a row multi-row holders of >= 2 tenant keys also hold is a shared role row,
+ *     never promoted (so it never vetoes their role-group anchors), while one other tenant's multi-row holder of a
+ *     root row leaves it promoted (that holder spans tenants, `shared`);
  *   - a persona holding >= 2 rows of a proven root table `T` is refused `shared` (its identity spans tenants), unless
  *     those rows nest under its own single root: `T` declares an FK to the PK of a proven root table `R` the persona
  *     holds exactly one promoted row `r` of, every one of its `T` rows names that same `r`, and none of them is held
@@ -235,11 +237,16 @@ function classify(
   const intersected = new Set<string>()
   for (const table of tables) {
     const single: { at: number; tenant: string; pk: string; depth: number }[] = []
+    /** The tenant keys of the multi-row holders of each row of `table`. */
+    const multiTenants = new Map<string, Set<string>>()
     for (const [at, { persona }] of resolved.entries()) {
       const r = reached[at]!.get(table)
       const [pk, ...more] = r?.rows.keys() ?? []
       if (r !== undefined && pk !== undefined && more.length === 0)
         single.push({ at, tenant: tenantKey(persona), pk, depth: r.depth })
+      if (more.length > 0)
+        for (const held of r?.rows.keys() ?? [])
+          multiTenants.set(held, (multiTenants.get(held) ?? new Set()).add(tenantKey(persona)))
     }
     if (new Set(single.map(s => s.tenant)).size < 2) continue
     const exclusive = single.every(p =>
@@ -248,6 +255,8 @@ function classify(
     if (!exclusive) continue
     proven.push(table)
     for (const { at, pk, depth } of single) {
+      // A row multi-row holders of >= 2 tenant keys also hold is a shared role row, never a single-tenant root.
+      if ((multiTenants.get(pk)?.size ?? 0) >= 2) continue
       const witnesses = single.filter(q => q.pk === pk && resolved[q.at]!.persona.tenant !== null)
       if (depth === 1 || (resolved[at]!.persona.tenant !== null && witnesses.length >= 2))
         roots[at]!.push({ table, pk })
