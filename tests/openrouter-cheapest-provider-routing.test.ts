@@ -41,15 +41,16 @@ describe('OpenRouter cheapest-provider routing compat', () => {
     }
   })
 
-  test('explicit routing override is used verbatim', () => {
-    const explicit = { order: ['provider-a'], allow_fallbacks: false }
-    const compat = buildModelCompat({
+  test('routing has one source: stray settings fields never override the default (no hollow option)', () => {
+    // ProviderConfig carries no routing field; a stray key on settings must not reach the wire.
+    const settings = {
       endpoint: OPENROUTER,
-      protocol: 'responses',
+      protocol: 'responses' as const,
       model: DEFAULT_PROVIDER.model,
-      openRouterRouting: explicit,
-    })
-    assert.equal(compat.openRouterRouting, explicit)
+      openRouterRouting: { order: ['provider-a'], allow_fallbacks: false },
+    }
+    const compat = buildModelCompat(settings)
+    assert.deepEqual(compat.openRouterRouting, CHEAPEST)
     assert.equal(compat.sessionAffinityFormat, 'openrouter')
   })
 

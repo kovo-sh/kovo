@@ -76,18 +76,12 @@ const DEFAULT_OPENROUTER_ROUTING: Readonly<OpenRouterRouting> = Object.freeze({
  *  - `implicit_prefix`: automatic prefix caching keyed by `prompt_cache_key` + session-affinity headers.
  */
 export function buildModelCompat(
-  settings: Pick<ProviderConfig, 'endpoint'> &
-    Partial<Pick<ProviderConfig, 'protocol' | 'model'>> & {
-      /** Explicit OpenRouter routing; used verbatim instead of `DEFAULT_OPENROUTER_ROUTING`. */
-      readonly openRouterRouting?: OpenRouterRouting
-    },
+  settings: Pick<ProviderConfig, 'endpoint'> & Partial<Pick<ProviderConfig, 'protocol' | 'model'>>,
 ): ModelCompat {
   const strategy = resolveCacheStrategy(settings)
   const openRouter = isOpenRouterEndpoint(settings.endpoint)
   const sessionAffinityFormat = openRouter ? ('openrouter' as const) : ('openai' as const)
-  const routing = openRouter
-    ? { openRouterRouting: settings.openRouterRouting ?? { ...DEFAULT_OPENROUTER_ROUTING } }
-    : {}
+  const routing = openRouter ? { openRouterRouting: { ...DEFAULT_OPENROUTER_ROUTING } } : {}
   if (strategy === 'disabled') {
     return {
       promptCacheKeyMode: 'disabled',
