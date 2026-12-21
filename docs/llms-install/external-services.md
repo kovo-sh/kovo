@@ -44,7 +44,15 @@ services:
   emulate:
     build: ./emulate
     command:
-      ['start', '--host', '0.0.0.0', '--seed', '/cfg/emulate.config.json', '--service', 'github,stripe']
+      [
+        'start',
+        '--host',
+        '0.0.0.0',
+        '--seed',
+        '/cfg/emulate.config.json',
+        '--service',
+        'github,stripe',
+      ]
     volumes:
       - ./emulate.config.json:/cfg/emulate.config.json:ro
     read_only: true
@@ -110,7 +118,9 @@ per service (two personas), give Stripe objects explicit ids, and set OAuth `red
     "strict_scopes": true,
     "api_keys": ["sk_test_emulated"],
     "products": [{ "id": "prod_lab", "name": "Lab Widget" }],
-    "prices": [{ "id": "price_lab", "product_name": "Lab Widget", "currency": "usd", "unit_amount": 1500 }]
+    "prices": [
+      { "id": "price_lab", "product_name": "Lab Widget", "currency": "usd", "unit_amount": 1500 }
+    ]
   }
 }
 ```
