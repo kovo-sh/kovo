@@ -45,7 +45,10 @@ export interface IndexedSnapshot {
   readonly links: ReadonlyMap<string, IndexedRow>
 }
 export interface DbRowOwnershipInput {
-  readonly slots: readonly { readonly fact: HostDbRowSnapshotFact; readonly phase: DbSnapshotPhase }[]
+  readonly slots: readonly {
+    readonly fact: HostDbRowSnapshotFact
+    readonly phase: DbSnapshotPhase
+  }[]
   readonly signingKey: string | null
 }
 export type DbRowOwnershipVerdict =
@@ -97,7 +100,10 @@ function indexRows(rows: readonly DbRowObservation[], into: Map<string, IndexedR
 }
 
 /** One signed, complete, digest-bound read indexed by row key and column (`Code`: the first integrity miss). */
-function indexSnapshot(s: HostDbRowSnapshotFact, signingKey: string | null): IndexedSnapshot | Code {
+function indexSnapshot(
+  s: HostDbRowSnapshotFact,
+  signingKey: string | null,
+): IndexedSnapshot | Code {
   const capture = s.capture
   if (capture.kind !== 'complete') return 'db_row_diff_snapshot_truncated'
   if (!verifyHostDbRowSnapshotFact(s, signingKey)) return 'db_row_diff_snapshot_unsigned'
@@ -154,7 +160,8 @@ export function verifyDbRowOwnership(input: DbRowOwnershipInput): DbRowOwnership
     ({ fact, phase }) => fact.phase === phase && fact.snapshotId === `${fact.epochId}:${phase}`,
   )
   if (stamped !== 0 && !phaseBound) return rejected('db_row_diff_snapshot_phase_mismatch')
-  if (!rest.every(s => sameRowKeys(first.rows, s.rows))) return rejected('db_row_diff_scope_mismatch')
+  if (!rest.every(s => sameRowKeys(first.rows, s.rows)))
+    return rejected('db_row_diff_scope_mismatch')
   const digests = new Set(facts.map(f => f.ownershipDigest))
   const digest = [...digests][0]
   if (digests.size !== 1 || digest === '') return rejected('db_row_diff_ownership_digest_mismatch')
@@ -164,7 +171,8 @@ export function verifyDbRowOwnership(input: DbRowOwnershipInput): DbRowOwnership
   for (const s of rest) {
     if (!sameRowKeys(first.links, s.links)) return rejected('db_row_diff_grant_frontier_moved')
     for (const [key, r] of first.links)
-      if (!frontierRowStable(r, s.links.get(key)!)) return rejected('db_row_diff_grant_frontier_moved')
+      if (!frontierRowStable(r, s.links.get(key)!))
+        return rejected('db_row_diff_grant_frontier_moved')
   }
   const all = reads.flatMap(s => [...s.rows.values(), ...s.links.values()])
   if (all.some(r => r.row.owner.kind === 'owner_identity_unresolved'))
@@ -178,7 +186,11 @@ export function victimOwner(rows: readonly DbRowObservation[], actor: Owner): Ow
   if (a?.kind !== 'owned') return 'db_row_diff_row_owner_unattested'
   const owner = { principal: norm(a.principal), tenant: norm(a.tenant) }
   for (const b of rest)
-    if (b.kind !== 'owned' || norm(b.principal) !== owner.principal || norm(b.tenant) !== owner.tenant)
+    if (
+      b.kind !== 'owned' ||
+      norm(b.principal) !== owner.principal ||
+      norm(b.tenant) !== owner.tenant
+    )
       return 'db_row_diff_row_owner_unattested'
   if (owner.principal === actor.principal || owner.tenant === actor.tenant)
     return 'db_row_diff_row_owned_by_actor'
@@ -186,11 +198,15 @@ export function victimOwner(rows: readonly DbRowObservation[], actor: Owner): Ow
 }
 
 /** The frontier rows reachable from `pre`: carrying a reached row's key, or keyed by a value a reached row carries. */
-function reachableFrontier(s: IndexedSnapshot, pre: readonly IndexedRow[], pk: string): IndexedRow[] {
+function reachableFrontier(
+  s: IndexedSnapshot,
+  pre: readonly IndexedRow[],
+  pk: string,
+): IndexedRow[] {
   const tokens = new Set([pk])
   const reached = [...pre]
   const pending = new Set(s.links.values())
-  for (let grew = true; grew; ) {
+  for (let grew = true; grew;) {
     grew = false
     for (const r of pending) {
       const inbound = textOf(r).some(v => [...tokens].some(t => carriesToken(v, t)))

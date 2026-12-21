@@ -22,7 +22,11 @@
  * attestation or its planted-row custody of that row.
  */
 import { uniformSpanBits } from '../support/uniform-span-bits.ts'
-import { foldSealedOutcome, type CustodyArm, type FactEvidenceProjection } from '../support/typed-outcome.ts'
+import {
+  foldSealedOutcome,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
 import { isValidBaselineObjectId } from '../support/value-provenance.ts'
 import { isCleanClientRejection } from './adapters/authz-causal-bridge-helpers.ts'
 import { addressSurfaceOf, candidateDischarges } from './db-row-diff-controls.ts'
@@ -36,7 +40,11 @@ import {
   type Owner,
   type Party,
 } from './db-row-diff-parties.ts'
-import { keyNamesRow, probeAddressSlot, type ProbeAddressSlot } from './db-row-diff-request-values.ts'
+import {
+  keyNamesRow,
+  probeAddressSlot,
+  type ProbeAddressSlot,
+} from './db-row-diff-request-values.ts'
 import {
   armPlace,
   before,
@@ -102,21 +110,30 @@ function canaryOn(arm: CustodyArm, canary: string) {
  * A small integer key's ONE request-target slot: exactly one decoded path / query slot spelled the key, a terminal
  * path segment or a query value, and no other whole-token occurrence anywhere in the request (`null`: unbound).
  */
-function smallIntSlot(p: FactEvidenceProjection, probe: CustodyArm, pk: string): ProbeAddressSlot | null {
+function smallIntSlot(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  pk: string,
+): ProbeAddressSlot | null {
   const surface = addressSurfaceOf(p, probe)
   if (surface === null) return null
   const hits = surface.slots.filter(s => s.exact === pk)
   const occurrences = [...surface.rawPlanes, ...surface.incidental].filter(v => carriesToken(v, pk))
   const [hit] = hits
   if (hits.length !== 1 || occurrences.length !== 1) return null
-  const leaf = hit!.carrier.plane === 'query' || (hit!.carrier.plane === 'path' && hit!.carrier.terminal)
+  const leaf =
+    hit!.carrier.plane === 'query' || (hit!.carrier.plane === 'path' && hit!.carrier.terminal)
   return leaf ? { kind: 'target' } : null
 }
 
 /** `sPre ≺ every control ≺ probe ≺ sPost`, the probe and every control on the round's own counter. */
 function ordered(input: DbRowReadStageInput): boolean {
   const ids = new Set(input.round.map(a => a.fact.exchangeId))
-  const [pre, post, probe] = [snapPlace(input.bracket.sPre), snapPlace(input.bracket.sPost), armPlace(input.probe)]
+  const [pre, post, probe] = [
+    snapPlace(input.bracket.sPre),
+    snapPlace(input.bracket.sPost),
+    armPlace(input.probe),
+  ]
   return (
     [input.probe, ...input.controls].every(a => ids.has(a.fact.exchangeId)) &&
     input.controls.every(c => before(pre, armPlace(c)) && before(armPlace(c), probe)) &&
@@ -136,12 +153,18 @@ function wireVeto(
 ): DbRowDiffRejectCode | null {
   const { p, probe, bracket } = input
   const exact = (x: CustodyArm): boolean =>
-    sameOperation(x, probe) && x.fact.method === probe.fact.method && x.fact.pathAndQuery === probe.fact.pathAndQuery
+    sameOperation(x, probe) &&
+    x.fact.method === probe.fact.method &&
+    x.fact.pathAndQuery === probe.fact.pathAndQuery
   const denied = (x: CustodyArm): boolean => {
     const o = foldSealedOutcome(p.view, x.ref)
-    return o.kind === 'denied' && (o.outcome.kind === 'unauthenticated' || o.outcome.kind === 'forbidden')
+    return (
+      o.kind === 'denied' &&
+      (o.outcome.kind === 'unauthenticated' || o.outcome.kind === 'forbidden')
+    )
   }
-  if (!input.controls.some(c => c.fact.isAnonymous && exact(c) && denied(c))) return 'db_row_diff_anon_not_denied'
+  if (!input.controls.some(c => c.fact.isAnonymous && exact(c) && denied(c)))
+    return 'db_row_diff_anon_not_denied'
   const roundIds = new Set(input.round.map(a => a.fact.exchangeId))
   const atProbe = armPlace(probe)
   for (const x of input.run) {
@@ -178,15 +201,23 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
   if (v.kind === 'rejected') return reject(v.reasonCode)
   const [pre, post] = v.reads as [IndexedSnapshot, IndexedSnapshot]
   if (!ordered(input)) return reject('db_row_diff_order_violation')
-  if (!quiescedOver(b.originQuiesce, b.sPre, b.sPost, null)) return reject('db_row_diff_origin_not_quiesced')
+  if (!quiescedOver(b.originQuiesce, b.sPre, b.sPost, null))
+    return reject('db_row_diff_origin_not_quiesced')
   if (!isDecodedRead(p, probe)) return reject('db_row_diff_read_not_revealed')
-  if (foldSealedOutcome(p.view, probe.ref).kind !== 'ok') return reject('db_row_diff_probe_not_served')
+  if (foldSealedOutcome(p.view, probe.ref).kind !== 'ok')
+    return reject('db_row_diff_probe_not_served')
   const { canonicalActor, tenant } = probe.fact
-  if (canonicalActor === null || tenant === null) return reject('db_row_diff_probe_actor_unattested')
+  if (canonicalActor === null || tenant === null)
+    return reject('db_row_diff_probe_actor_unattested')
   const actor: Owner = { principal: norm(canonicalActor), tenant: norm(tenant) }
   const bits = canaryBits(b.canary)
   const [rPre, rPost] = [pre, post].map(s => (bits === null ? null : locateByCanary(s, b.canary)))
-  if (rPre == null || rPost == null || rPre.row.table !== rPost.row.table || rPre.row.pk !== rPost.row.pk)
+  if (
+    rPre == null ||
+    rPost == null ||
+    rPre.row.table !== rPost.row.table ||
+    rPre.row.pk !== rPost.row.pk
+  )
     return reject('db_row_diff_canary_unlocated')
   if (input.victimTenancy !== 'cross_tenant') return reject('db_row_diff_row_owned_by_actor')
   const owner = victimOwner([rPre.row, rPost.row], actor)
@@ -203,7 +234,12 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
     targetPk: pk,
     first: b.sPre,
     last: b.sPost,
-    places: { s0: snapPlace(b.sPre), s1: armPlace(probe), s2: snapPlace(b.sPost), s3: snapPlace(b.sPost) },
+    places: {
+      s0: snapPlace(b.sPre),
+      s1: armPlace(probe),
+      s2: snapPlace(b.sPost),
+      s3: snapPlace(b.sPost),
+    },
   }
   const probed = new Set([probe.fact.exchangeId])
   const [ownerIds, actorIds] = parties.map(x => partyIdentitiesOf(frame, x, parties, probed))
@@ -217,7 +253,11 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
     const values = probeRequestValues(probe)
     slot = values === null ? null : probeAddressSlot(values, pk)
     if (slot === null)
-      return reject(values !== null && keyNamesRow(values, pk) ? 'db_row_diff_target_ambiguous' : 'db_row_diff_target_unobserved')
+      return reject(
+        values !== null && keyNamesRow(values, pk)
+          ? 'db_row_diff_target_ambiguous'
+          : 'db_row_diff_target_unobserved',
+      )
   } else {
     slot = smallIntSlot(p, probe, pk)
     if (slot === null) return reject('db_row_diff_small_int_slot_unbound')
@@ -233,7 +273,9 @@ export function evaluateDbRowReadStage(input: DbRowReadStageInput): DbRowDiffSta
   const vetoes = candidates.map(
     c =>
       runQuietVeto(frame, c.d, c.ids, c.parties, roundIds) ??
-      (quiescedOver(b.originQuiesce, b.sPre, b.sPost, c.d) ? null : 'db_row_diff_origin_not_quiesced'),
+      (quiescedOver(b.originQuiesce, b.sPre, b.sPost, c.d)
+        ? null
+        : 'db_row_diff_origin_not_quiesced'),
   )
   if (!vetoes.includes(null)) return reject(vetoes.find(x => x !== null)!)
   const credit = { kind: 'read_disclosure', table, pk, entropyBits: bits! } as const

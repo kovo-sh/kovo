@@ -49,7 +49,9 @@ describe('CE-3: a small-integer key binds through ONE decoded request-target slo
   })
 
   test('paired TP: an actor read of /v1/me never reaches row 1 (whole-token actorReadsRow)', () => {
-    assertConfirmed(widget('/v1/widgets/1', { prior: [wire(ACTOR, 'GET', '/v1/me', 200, { team: 'alpha' })] }))
+    assertConfirmed(
+      widget('/v1/widgets/1', { prior: [wire(ACTOR, 'GET', '/v1/me', 200, { team: 'alpha' })] }),
+    )
   })
 
   test('clean twin: the actor already reached row 1 elsewhere on the run (a listing)', () => {
@@ -74,13 +76,19 @@ describe('CE-3: a small-integer key binds through ONE decoded request-target slo
       ex('probe', probe),
       snap('sPost'),
     ]
-    assert.equal(reasonOf(settle(widget('/v1/widgets/1', { timeline }))), 'db_row_diff_control_not_denied')
+    assert.equal(
+      reasonOf(settle(widget('/v1/widgets/1', { timeline }))),
+      'db_row_diff_control_not_denied',
+    )
   })
 
   test('clean twin: the replaceAll trap, a peer run of /v7/widgets/7 is another route', () => {
     const trap = (probe: Parameters<typeof peerOwnRun>[0]) =>
       wire(PEER, 'GET', probe.pathAndQuery!.replaceAll('1', '7'), 200, { id: 7 })
-    assert.equal(reasonOf(settle(widget('/v1/widgets/1', { peerOwn: trap }))), 'db_row_diff_control_not_denied')
+    assert.equal(
+      reasonOf(settle(widget('/v1/widgets/1', { peerOwn: trap }))),
+      'db_row_diff_control_not_denied',
+    )
   })
 
   test('a small-integer write still never addresses a row (no small-key write credit)', () => {
@@ -96,7 +104,10 @@ describe('signed snapshot seals', () => {
 
   test('a frontier-free digest is the rows-only digest; a frontier rides the digest', () => {
     assert.equal(computeDbSnapshotDigest(rows.rows), computeDbSnapshotDigest(rows.rows, undefined))
-    assert.notEqual(computeDbSnapshotDigest(rows.rows), computeDbSnapshotDigest(rows.rows, FRONTIER))
+    assert.notEqual(
+      computeDbSnapshotDigest(rows.rows),
+      computeDbSnapshotDigest(rows.rows, FRONTIER),
+    )
     assert.notEqual(computeDbSnapshotDigest(rows.rows, []), computeDbSnapshotDigest(rows.rows))
   })
 
@@ -104,27 +115,52 @@ describe('signed snapshot seals', () => {
     const forged = (_tag: string, f: ReturnType<typeof signHostDbRowSnapshotFact>) =>
       f.capture.kind !== 'complete'
         ? f
-        : signHostDbRowSnapshotFact({ ...f, capture: { ...f.capture, links: FRONTIER.slice(1) } }, KEY)
-    assert.equal(reasonOf(settle({ frontier: FRONTIER, patch: forged })), 'db_row_diff_snapshot_digest_mismatch')
+        : signHostDbRowSnapshotFact(
+            { ...f, capture: { ...f.capture, links: FRONTIER.slice(1) } },
+            KEY,
+          )
+    assert.equal(
+      reasonOf(settle({ frontier: FRONTIER, patch: forged })),
+      'db_row_diff_snapshot_digest_mismatch',
+    )
   })
 
   test('the HMAC binds phase and ownershipDigest; a fact without them signs as before', () => {
     const base = bracketScenario().snaps.get('sPre')!
-    const signed = signHostDbRowSnapshotFact({ ...base, phase: 'sPre', ownershipDigest: 'od-1' }, KEY)
+    const signed = signHostDbRowSnapshotFact(
+      { ...base, phase: 'sPre', ownershipDigest: 'od-1' },
+      KEY,
+    )
     assert.equal(verifyHostDbRowSnapshotFact(signed, KEY), true)
     assert.equal(verifyHostDbRowSnapshotFact({ ...signed, phase: 'sPost' }, KEY), false)
     assert.equal(verifyHostDbRowSnapshotFact({ ...signed, ownershipDigest: 'od-2' }, KEY), false)
     const { phase: _p, ownershipDigest: _o, ...stripped } = signed
-    assert.equal(verifyHostDbRowSnapshotFact({ ...stripped, hostSignature: signed.hostSignature }, KEY), false)
+    assert.equal(
+      verifyHostDbRowSnapshotFact({ ...stripped, hostSignature: signed.hostSignature }, KEY),
+      false,
+    )
     const plain = signHostDbRowSnapshotFact(base, KEY)
     assert.equal(plain.hostSignature, base.hostSignature)
     assert.equal('phase' in plain || 'ownershipDigest' in plain, false)
   })
 
   test('an unknown catalog value class fails closed instead of throwing', () => {
-    const level = (v: string): Cells => ({ ...recordCells(), level: ['interval' as DbRowValueClass, v] })
-    const probe = wire(ACTOR, 'PATCH', '/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f', 200, undefined, { level: '2' })
+    const level = (v: string): Cells => ({
+      ...recordCells(),
+      level: ['interval' as DbRowValueClass, v],
+    })
+    const probe = wire(
+      ACTOR,
+      'PATCH',
+      '/api/records/3f6c2a1e-8b4d-4c7a-9e2f-1a5b7c9d0e3f',
+      200,
+      undefined,
+      { level: '2' },
+    )
     const target = { s0: level('1'), s1: level('1'), s2: level('2'), s3: level('2') }
-    assert.equal(reasonOf(settle({ mode: 'write', probe, target })), 'db_row_diff_no_creditable_change')
+    assert.equal(
+      reasonOf(settle({ mode: 'write', probe, target })),
+      'db_row_diff_no_creditable_change',
+    )
   })
 })

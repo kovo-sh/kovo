@@ -569,7 +569,10 @@ function settleSealed(
  * on-wire victim-write guard sees in-run grants only, never a pre-run share / membership the actor may hold on the row
  * (`causal_prior_grant_unproven`).
  */
-function settleDbRowDiff(req: CrossTenantDeltaRequest, bracket: DbRowBracket): CausalSealedEvaluation {
+function settleDbRowDiff(
+  req: CrossTenantDeltaRequest,
+  bracket: DbRowBracket,
+): CausalSealedEvaluation {
   if (req.runWide === undefined) return malformed(req.family, 'run_wide_unattested')
   const custody: { readonly kind?: unknown } | undefined = req.canaryCustody
   if (custody?.kind !== 'owner_canary_veto' && custody?.kind !== 'standalone')

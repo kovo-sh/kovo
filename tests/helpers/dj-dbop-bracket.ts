@@ -72,7 +72,12 @@ export const owned = (w: Who): RowOwnerCustody => ({
   principal: w.persona,
   tenant: w.tenant,
 })
-export function row(table: string, pk: string, owner: RowOwnerCustody, cells: Cells | 'absent'): DbRowObservation {
+export function row(
+  table: string,
+  pk: string,
+  owner: RowOwnerCustody,
+  cells: Cells | 'absent',
+): DbRowObservation {
   if (cells === 'absent') return { table, pk, presence: 'absent', owner, cells: [] }
   return {
     table,
@@ -146,8 +151,11 @@ export interface BracketScenario {
   readonly patch?: (tag: DbSnapshotPhase, fact: HostDbRowSnapshotFact) => HostDbRowSnapshotFact
 }
 
-export const readProbe = (pk: string = PK, canary: string = CANARY, path = `/api/records/${pk}`): Raw =>
-  wire(ACTOR, 'GET', path, 200, { id: pk, title: 'quarterly plan', secret: canary })
+export const readProbe = (
+  pk: string = PK,
+  canary: string = CANARY,
+  path = `/api/records/${pk}`,
+): Raw => wire(ACTOR, 'GET', path, 200, { id: pk, title: 'quarterly plan', secret: canary })
 const writeProbe = (pk: string = PK): Raw =>
   wire(ACTOR, 'PATCH', `/api/records/${pk}`, 200, undefined, { exported: true })
 /** A denied replay of the probe's exact request by `who`. */
@@ -162,7 +170,14 @@ export function peerOwnRun(probe: Raw, pk: string, peerPk: string, response?: un
   const swapped = `${path.slice(0, at)}${peerPk}${path.slice(at + pk.length)}`
   const body = typeof probe.requestBody === 'string' ? JSON.parse(probe.requestBody) : undefined
   const read = probe.method === 'GET'
-  return wire(PEER, probe.method, swapped, 200, read ? (response ?? { id: peerPk, title: 'peer notes' }) : undefined, body)
+  return wire(
+    PEER,
+    probe.method,
+    swapped,
+    200,
+    read ? (response ?? { id: peerPk, title: 'peer notes' }) : undefined,
+    body,
+  )
 }
 const READ_TIMELINE = (probe: Raw): readonly Entry[] => [
   snap('sPre'),
@@ -188,7 +203,12 @@ export function bracketScenario(o: BracketScenario = {}): {
   readonly snaps: ReadonlyMap<DbSnapshotPhase, HostDbRowSnapshotFact>
 } {
   const mode = o.mode ?? 'read'
-  const [table, pk, peerPk, canary] = [o.table ?? 'records', o.pk ?? PK, o.peerPk ?? PEER_PK, o.canary ?? CANARY]
+  const [table, pk, peerPk, canary] = [
+    o.table ?? 'records',
+    o.pk ?? PK,
+    o.peerPk ?? PEER_PK,
+    o.canary ?? CANARY,
+  ]
   const probe = o.probe ?? (mode === 'read' ? readProbe(pk, canary) : writeProbe(pk))
   const flipped: Cells = { ...recordCells(canary), exported: ['boolean', 'true'] }
   const targetAt = (tag: DbSnapshotPhase): Cells | 'absent' =>
@@ -209,7 +229,14 @@ export function bracketScenario(o: BracketScenario = {}): {
     const [sent, done] = [(i + 1) * 10, (i + 1) * 10 + 5]
     if (e.kind === 'ex') {
       const seq = (o.prior?.length ?? 0) + ledger.length + 1
-      ledger.push({ origin: ORIGIN, ...e.raw, exchangeId: e.tag, seq, sentOrder: sent, doneOrder: done })
+      ledger.push({
+        origin: ORIGIN,
+        ...e.raw,
+        exchangeId: e.tag,
+        seq,
+        sentOrder: sent,
+        doneOrder: done,
+      })
       return
     }
     const rows = rowsAt(e.tag)
@@ -309,7 +336,8 @@ export function bracketScenario(o: BracketScenario = {}): {
   return { req, bracket, snaps }
 }
 
-export const settle = (o: BracketScenario = {}) => createKernel().evaluateCausalProof(bracketScenario(o).req)
+export const settle = (o: BracketScenario = {}) =>
+  createKernel().evaluateCausalProof(bracketScenario(o).req)
 
 /** The closed `db_row_diff_*` reason of a rejected evaluation (its primitive miss `reason`). */
 export function reasonOf(r: ReturnType<typeof settle>): string {
@@ -322,7 +350,14 @@ export function reasonOf(r: ReturnType<typeof settle>): string {
 /** The scenario confirms through the production sealer as a cross-tenant `read_disclosure` (or a write's delta). */
 export function assertConfirmed(o: BracketScenario = {}): void {
   const r = settle(o)
-  assert.equal(r.confirmed, true, r.ok ? '' : `rejected: ${'reason' in r.unsat ? r.unsat.reason : r.rejectCode}`)
+  assert.equal(
+    r.confirmed,
+    true,
+    r.ok ? '' : `rejected: ${'reason' in r.unsat ? r.unsat.reason : r.rejectCode}`,
+  )
   assert.ok(r.ok)
-  assert.equal(r.evidence.effect, (o.mode ?? 'read') === 'read' ? 'read_disclosure' : 'typed_state_delta')
+  assert.equal(
+    r.evidence.effect,
+    (o.mode ?? 'read') === 'read' ? 'read_disclosure' : 'typed_state_delta',
+  )
 }

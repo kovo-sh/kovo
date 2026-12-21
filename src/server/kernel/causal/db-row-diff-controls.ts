@@ -25,7 +25,10 @@
  */
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../host-db-snapshot-log.ts'
 import { sameKeyCarrier } from '../support/key-address-planes.ts'
-import { extractRequestAddressSurface, type RequestAddressSurface } from '../support/object-address.ts'
+import {
+  extractRequestAddressSurface,
+  type RequestAddressSurface,
+} from '../support/object-address.ts'
 import { foldRequestHeaders } from '../support/object-address-planes.ts'
 import { nonCredHeadersMatch } from '../support/request-credentials.ts'
 import {
@@ -176,7 +179,11 @@ export function addressSurfaceOf(
  * `text` with every occurrence of `from` swapped for `to` (`carriesToken`'s grammar: a high-entropy id literally, any
  * other key only as one whole letter / digit run), and how many it swapped.
  */
-function swapToken(text: string, from: string, to: string): { readonly out: string; readonly n: number } {
+function swapToken(
+  text: string,
+  from: string,
+  to: string,
+): { readonly out: string; readonly n: number } {
   // A plain boolean (the guard's `token is string` would narrow `from` away in the bounded branch).
   const whole: boolean = !isValidBaselineObjectId(`${from}`)
   const edge = (i: number): boolean => i < 0 || i >= text.length || foldedId(text[i]!) === ''
@@ -229,6 +236,7 @@ function targetSlotSwap(
   const [probeBody, ownBody] = [bodyText(p, probe, 'request'), bodyText(p, own, 'request')]
   if (probeBody === null || ownBody === null) return false
   return (
+    sameOperation(own, probe) &&
     swapToken(probe.fact.pathAndQuery, targetPk, pk).out === own.fact.pathAndQuery &&
     swapToken(probeBody, targetPk, pk).out === ownBody
   )
@@ -253,7 +261,9 @@ function requestParity(
     case 'target':
       return targetSlotSwap(p, probe, own, targetPk, pk)
     case 'body_key': {
-      if (probe.fact.pathAndQuery !== own.fact.pathAndQuery) return false
+      const sameTarget =
+        sameOperation(own, probe) && probe.fact.pathAndQuery === own.fact.pathAndQuery
+      if (!sameTarget) return false
       const [ownBody, probeBody] = [bodyText(p, own, 'request'), bodyText(p, probe, 'request')]
       if (ownBody === null || probeBody === null) return false
       const swap = swapToken(probeBody, targetPk, pk)
