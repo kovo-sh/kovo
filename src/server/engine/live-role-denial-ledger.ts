@@ -131,7 +131,9 @@ interface LedgerRecord {
 }
 const B = LIVE_ROLE_DENIAL_LEDGER_BUDGETS
 /** Member classes a 200 page GET denial / an operation denial rests on (exhaustive: a new class must pick a side). */
-const DENIAL_CLASS: Readonly<Record<MemberClass, { readonly page: boolean; readonly operation: boolean }>> = {
+const DENIAL_CLASS: Readonly<
+  Record<MemberClass, { readonly page: boolean; readonly operation: boolean }>
+> = {
   forbidden: { page: true, operation: true },
   unauth: { page: true, operation: false },
   redirect_away: { page: true, operation: false },

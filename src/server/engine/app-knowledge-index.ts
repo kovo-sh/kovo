@@ -115,7 +115,8 @@ function surfaceTrpcProcedures(routes: readonly GridRoute[]): BriefingTrpcProced
     const raw = trpcProceduresOfRoute(r.pathTemplate)
     if (raw === undefined) continue
     const method = r.method.toUpperCase()
-    const kind = r.isMutation || isCrudMutationMethod(method) || method === 'MUTATION' ? 'mutation' : 'query'
+    const kind =
+      r.isMutation || isCrudMutationMethod(method) || method === 'MUTATION' ? 'mutation' : 'query'
     for (const procedure of (raw ?? '').split(',').map(p => p.trim())) {
       const key = `${r.origin}|${kind}|${procedure}`
       // A catch-all mount (`/api/trpc/{trpc}`, `[trpc]`, `:path`, `$trpc`) is a handler, never a procedure.

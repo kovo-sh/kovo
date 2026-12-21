@@ -35,7 +35,8 @@ const PERSONA_OWNED_HEADERS: Readonly<Record<string, true>> = {
   cookie: true,
 }
 /** True for a lower-cased persona-owned credential header name (the broker injects it on a persona hop). */
-export const isPersonaOwnedHeader = (lowerName: string): boolean => Object.hasOwn(PERSONA_OWNED_HEADERS, lowerName)
+export const isPersonaOwnedHeader = (lowerName: string): boolean =>
+  Object.hasOwn(PERSONA_OWNED_HEADERS, lowerName)
 
 /** Replace EXACT named-secret values (>= 6 chars) with their placeholders; no heuristic key/shape erasure. */
 export function stripNamedSecrets(text: string, secrets: readonly NamedSecret[]): string {
@@ -132,8 +133,7 @@ export function captureV9ExchangeCustody(input: {
     )
     const observed = Object.fromEntries(
       Object.entries(brokerReqHeaders).filter(
-        ([k, v]) =>
-          k in sent || isPersonaOwnedHeader(k) || !REDACTION_SENTINEL_RE.test(v),
+        ([k, v]) => k in sent || isPersonaOwnedHeader(k) || !REDACTION_SENTINEL_RE.test(v),
       ),
     )
     traceReqHeaders = { ...observed, ...sent }

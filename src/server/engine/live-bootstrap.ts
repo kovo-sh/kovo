@@ -192,7 +192,8 @@ export interface Phase0RuntimeCatalogs {
   }>
 }
 
-const isHttpMethod = (method: string): method is HttpMethod => (httpMethods as readonly string[]).includes(method)
+const isHttpMethod = (method: string): method is HttpMethod =>
+  (httpMethods as readonly string[]).includes(method)
 const GQL_KIND_TO_SDL_TYPE: Readonly<Record<string, GraphqlSdlOperation['type']>> = {
   query: 'Query',
   mutation: 'Mutation',
@@ -560,7 +561,11 @@ export function splitV9PrincipalScope(authPrincipals: readonly GridPersonaPrinci
         isCrossTenant(p),
     )
     .map(p => p.id)
-  const principalIds = ['anon', 'anonymous', ...(probeIds.length > 0 ? probeIds : authPrincipals.map(p => p.id))]
+  const principalIds = [
+    'anon',
+    'anonymous',
+    ...(probeIds.length > 0 ? probeIds : authPrincipals.map(p => p.id)),
+  ]
   const allowedPrincipalIds = [...new Set(principalIds)]
   return {
     allowedPrincipalIds,
