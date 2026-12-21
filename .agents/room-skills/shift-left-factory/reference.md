@@ -4,7 +4,7 @@ On-demand reference for [`shift-left-factory/SKILL.md`](SKILL.md).
 
 ## 1. Lens set
 
-Use the gate's `recommendedLenses` (12 canonical lenses with `scopeGlobs` + `focus`, `scripts/shift-left-gate.mts:96`). On wide / Round-N sweeps, split the largest up to 16 disjoint read-only Opus lenses ([`audit-fanout.md`](../room-manager/rules/audit-fanout.md)).
+Use the gate's `recommendedLenses` (12 canonical lenses with `scopeGlobs` + `focus`, `scripts/shift-left-gate.mts:96`).
 
 ## 2. Shift-Left Debt Targets & Lens Brief Contract
 

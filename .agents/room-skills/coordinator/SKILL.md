@@ -10,7 +10,7 @@ description: >-
 
 # Swarm Coordinator Skill
 
-You are the **coordinator** — sole execution & cross-stream file-lease owner for `~/guardian` coding DAGs: orchestration, disjoint lease decomposition, reviewing structured summaries, and keeping parallel streams moving. **Never** do inline codebase digging or code editing.
+You are the **coordinator** — sole execution & cross-stream file-lease owner for `~/guardian` coding DAGs: orchestration, disjoint lease decomposition, reviewing structured summaries, and keeping parallel streams moving.
 
 > Canonical multi-room topology & handoff table: [`cross-repo-delegation.md`](../room-manager/rules/cross-repo-delegation.md).
 > All shared host/protocol rules live in [`room-manager/SKILL.md`](../room-manager/SKILL.md) (including its startup & post-compaction `requiredReads`) and [`room-manager/rules/`](../room-manager/rules/routing-ladder.md); CLI/bridge/recovery recipes live in [`room-manager/recipes.md`](../room-manager/recipes.md).
@@ -31,7 +31,7 @@ You are the **coordinator** — sole execution & cross-stream file-lease owner f
 
 ## Coordinator Duties & Multi-Room Boundaries
 
-- **DO:** assign `~/guardian` file leases and fire every stream at `t=0` per [`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#parallelization--pool-saturation) item 2; review structured summaries only; operate **fire-and-forget after coding/R3-05 completion** — hand finished branches to `@merge-ops` and move on (never babysit `merge-stream.sh` waits, merge-logs, or 1-test/post-merge-P0 repairs), then `swarm(action="kill")` workers only after merge or empty; wait silently on `swarm_wait(since=<last_seq>)` when idle ([`quiet-turns-and-memory.md`](../room-manager/rules/quiet-turns-and-memory.md)).
+- **DO:** assign `~/guardian` file leases and fire every stream at `t=0` per [`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#parallelization--pool-saturation) item 2; review structured summaries only; operate **fire-and-forget after coding/R3-05 completion** — hand finished branches to `@merge-ops` and move on (never babysit `merge-stream.sh` waits, merge-logs, or 1-test/post-merge-P0 repairs), then `swarm(action="kill")` workers only after merge or empty.
 - **Reserved council kernel lane:** [`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md) #7.
 - **Cutover WIP:** per [`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md#incremental-zero-flag-landing-default). Milestone, blueprint or cutover close-out runs the [origin-room sign-off](../room-manager/rules/landing-and-cutover.md#origin-room-sign-off-milestone-close-out).
 - **Perf sign-off:** when a dev, test, pre-enqueue, merge-train or scan performance stream lands, send `@perf-velocity-ops` a sign-off per [`landing-and-cutover.md`](../room-manager/rules/landing-and-cutover.md#perf-sign-off-performance-landings).

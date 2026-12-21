@@ -62,7 +62,7 @@ Publish them on the merge-train dashboard artifact (live, refreshed from the que
    outcome, not just a live claim. Past 60 min with no running stream, Merge Ops dispatches the fix itself or posts a
    decision card. The pause file `<state>/post-merge-p0-defer.json` belongs to `@coordinator`; Merge Ops never
    hand-edits it (a hand-written pause makes the dispatcher and queue supersede the fix stream it names). To stop a fix
-   loop, dispatch a wider fix or post a decision card. Route per routing ladder (Codex `sol` local for mechanical
+   loop, dispatch a wider fix or post a decision card. Route per routing ladder (Codex `sol` (local or a `codexAttested` node) for mechanical
    non-kernel; Opus for kernel / repeats). **Counts before blame:** call a worker host or test unhealthy only with
    per-host failure counts per gate run over a stated window (e.g. `node scripts/lib/gate-worker-health.mts --status`;
    sharded gates count under `sharded`). Two incidents alone are not evidence.
