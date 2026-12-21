@@ -23,7 +23,12 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { type BootIdentity, bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import {
+  type BootIdentity,
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+} from './boot-safe-lock.mts'
 
 const errno = (err: unknown) => (err as NodeJS.ErrnoException).code
 

@@ -36,8 +36,7 @@ interface Holder {
 }
 
 /** The claim text of `pid` with its boot-safe owner identity. */
-const claimText = (pid: number): string =>
-  `${JSON.stringify({ pid, owner: bootIdentity(pid) })}\n`
+const claimText = (pid: number): string => `${JSON.stringify({ pid, owner: bootIdentity(pid) })}\n`
 
 /** A claim's holder (pid NaN when missing or unparsable); a bare `<pid>` claim carries no owner identity. */
 function parseHolder(text: string | null): Holder {

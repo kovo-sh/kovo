@@ -60,7 +60,9 @@ function isBareKillProbe(n: ts.CallExpression): boolean {
   const target = unwrapExpression(callee.expression)
   if (!ts.isIdentifier(target) || target.text !== 'process') return false
   const sig = n.arguments[1]
-  return n.arguments.length === 2 && sig !== undefined && ts.isNumericLiteral(sig) && sig.text === '0'
+  return (
+    n.arguments.length === 2 && sig !== undefined && ts.isNumericLiteral(sig) && sig.text === '0'
+  )
 }
 
 const isPidProperty = (p: ts.ObjectLiteralElementLike): boolean =>
@@ -130,7 +132,9 @@ function violations(ctx: RepoInvariantContext): string[] {
         : []
     if (MIGRATION_PENDING.has(rel)) {
       if (hits.length === 0)
-        out.push(`${rel}: holds no bare pid probe any more: drop it from MIGRATION_PENDING (shrink-only)`)
+        out.push(
+          `${rel}: holds no bare pid probe any more: drop it from MIGRATION_PENDING (shrink-only)`,
+        )
       continue
     }
     for (const hit of hits)
