@@ -258,4 +258,3 @@ export function snapshotFsSentinelTree(
     refusedNonRegularEntries: st.refusedNonRegular,
   }
 }
-
