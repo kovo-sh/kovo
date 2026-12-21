@@ -25,7 +25,9 @@
 #      --allow-override: a valid .kovo/gate-override.json receipt passes) when $KOVO_WORKER_BRIEF names
 #      the dispatched brief (kovo-dispatch worker-exec exports it; a cutover-shaped $KOVO_WORKER_STREAM requires one);
 #   7. the pre-enqueue static ratchets (scripts/lib/pre-enqueue-static-ratchets.mts: worker-gate.sh's own registry,
-#      diff-scoped by --base, minus its pre-enqueue skips), launched after oxfmt beside steps 2-5, reported last.
+#      diff-scoped by --base, minus its pre-enqueue skips), launched after oxfmt beside steps 2-5, reported last;
+#   8. worktree-root hygiene: fails naming every untracked, non-ignored file the run itself created at the worktree
+#      root (a test shim treating argv words as file names in its cwd), compared against a snapshot taken at start.
 #
 # It deliberately does NOT run the unsharded `worker-gate.sh --preflight`: the sharded pre-enqueue check runs the
 # full repo guards + impacted suites right after the worker exits. Exit 0 = no step failed (final line `OK`, or
@@ -50,7 +52,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -71,6 +73,11 @@ mapfile -t CHANGED < <({
   git diff --name-only --diff-filter=d HEAD
   git ls-files --others --exclude-standard
 } | sort -u)
+
+# Untracked, non-ignored worktree-root files present before the run (NUL-safe), for the step-8 hygiene check.
+declare -A ROOT_UNTRACKED_BEFORE=()
+while IFS= read -r -d '' f; do [[ "$f" == */* ]] || ROOT_UNTRACKED_BEFORE["$f"]=1
+done < <(git ls-files -z --others --exclude-standard)
 
 fail=0
 t0="$(date +%s)"
@@ -225,6 +232,20 @@ if ((ratchet_rc == 75)); then
   INCONCLUSIVE_STEPS+=("$STEP")
 elif ((ratchet_rc != 0)); then
   echo "worker-self-check: FAILED: static ratchets (exit $ratchet_rc)"; failed_step "$RATCHET_LOG"
+fi
+
+step "worktree-root hygiene (no files created by the run)"
+CREATED_AT_ROOT=()
+while IFS= read -r -d '' f; do
+  [[ "$f" == */* || -n "${ROOT_UNTRACKED_BEFORE["$f"]+x}" ]] || CREATED_AT_ROOT+=("$f")
+done < <(git ls-files -z --others --exclude-standard)
+if ((${#CREATED_AT_ROOT[@]})); then
+  echo "worker-self-check: FAILED: the run created ${#CREATED_AT_ROOT[@]} untracked file(s) at the worktree root" \
+    "(a test or shim wrote into its cwd; write under a temp dir instead):"
+  printf '   - %q\n' "${CREATED_AT_ROOT[@]}"
+  failed_step
+else
+  echo "no new untracked files at the worktree root"
 fi
 
 ((fail == 0)) || failure_summary

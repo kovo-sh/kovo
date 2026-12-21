@@ -23,6 +23,7 @@ import {
 import { mintFormattedCanary } from '../src/server/runtime/lab/db-plant-insert.ts'
 import { formattedCanaryFormatOf } from '../src/server/kernel/support/formatted-canary-custody.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 const signal = new AbortController().signal
 const dir = mkdtempSync(join(tmpdir(), 'kovo-db-plant-typed-'))
@@ -31,9 +32,7 @@ after(() => rmSync(dir, { recursive: true, force: true }))
 const sqliteExecutor: DbPlantExecutor = {
   async run(argv) {
     assertSandboxRuleArgv(argv, 'lab')
-    const sql = argv.at(-1)!
-    const db = new DatabaseSync(argv.at(-2)!)
-    try {
+    return runFakeSqlite3Cli(argv, dir, (db, sql) => {
       if (!sql.startsWith('SELECT')) {
         db.exec(sql)
         return ''
@@ -43,9 +42,7 @@ const sqliteExecutor: DbPlantExecutor = {
         .all()
         .map(row => String(Object.values(row)[0]))
         .join('\n')
-    } finally {
-      db.close()
-    }
+    })
   },
 }
 

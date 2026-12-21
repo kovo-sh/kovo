@@ -195,3 +195,31 @@ test('real process: the stale-revert CLI is INCONCLUSIVE (exit 75) when the guar
   assert.equal(r.status, 75, r.stdout + r.stderr)
   assert.match(r.stdout, /^stale-revert: INCONCLUSIVE /m)
 })
+
+test('real process: a file the run creates at the worktree root fails the root-hygiene step by name', t => {
+  const { dir, commit } = checkout(t)
+  commit({ 'src/a.ts': 'export const a = 1\n' }, 'feat: a')
+  // An untracked root file present BEFORE the run is the worker's own, never reported.
+  writeFileSync(join(dir, 'notes.txt'), 'mine\n')
+  // A step (here the tsc stub) that treats argv words as file names in its cwd, like a leaky engine shim.
+  writeFileSync(
+    join(dir, 'node_modules/typescript/bin/tsc'),
+    'require("node:fs").writeFileSync("-c", "")\nrequire("node:fs").writeFileSync("import os, stat\\nx", "")\n',
+  )
+  const r = selfCheck(dir)
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.equal(failedSteps(r.stdout), 'worktree-root hygiene (no files created by the run)')
+  assert.match(r.stdout, /created 2 untracked file\(s\) at the worktree root/)
+  assert.match(r.stdout, /^ {3}- -c$/m)
+  assert.match(r.stdout, /^ {3}- \$'import os, stat\\nx'$/m)
+  assert.doesNotMatch(r.stdout, /notes\.txt/)
+})
+
+test('real process: a run that writes nothing at the root passes the root-hygiene step', t => {
+  const { dir, commit } = checkout(t)
+  commit({ 'src/a.ts': 'export const a = 1\n' }, 'feat: a')
+  writeFileSync(join(dir, 'notes.txt'), 'mine\n')
+  const r = selfCheck(dir)
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(r.stdout, /^no new untracked files at the worktree root$/m)
+})

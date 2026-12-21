@@ -31,6 +31,7 @@ import {
 } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -70,13 +71,10 @@ describe('per-database database_unverified scoping', () => {
   const exec: DbPlantExecutor = {
     async run(argv) {
       assertSandboxRuleArgv(argv, 'lab')
-      const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
-      try {
-        const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
+      return runFakeSqlite3Cli(argv, root, (db, sql) => {
+        const row = db.prepare(sql).get() as Record<string, unknown> | undefined
         return row === undefined ? '' : String(Object.values(row)[0] ?? '')
-      } finally {
-        db.close()
-      }
+      })
     },
   }
   const conn = (file: string, container: string): DbConnection => ({
