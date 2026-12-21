@@ -112,8 +112,9 @@ describe('BH27 redirect-hop exchange conflation', () => {
       !app.hits.includes('GET /dashboard'),
       'the prove host must not follow the redirect behind the recorded exchange',
     )
-    // The hosted broker port keeps following redirects (each hop recorded separately in the fact log).
-    const followed = await rt.broker.send('anonymous', { method: 'POST', url: '/api/admin/x' })
+    // The hosted broker port keeps following redirects (each hop recorded separately in the fact log). A shared explore
+    // send is recon (a high-risk admin write is refused there), so the redirect-follow check uses a read.
+    const followed = await rt.broker.send('anonymous', { method: 'GET', url: '/api/admin/x' })
     assert.equal(followed.status, 200)
     assert.ok(app.hits.includes('GET /dashboard'))
   })
