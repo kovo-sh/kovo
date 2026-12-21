@@ -109,8 +109,6 @@ export interface CodingProvePersonaInfo {
    * A bound grant seed hands its row to the kernel (`HostCanaryMintRecord.plantedRow`).
    */
   readonly seedRows?: readonly PersonaPlantedRow[]
-  /** Vault-attested non-secret DB identity values (login email, credential `sub`, declared principal); absent => none. */
-  readonly dbIdentities?: readonly string[]
   /**
    * The operator-declared persona `roleLabel`, already sanitized by the host (`personaLabelOf`: persona secrets,
    * credential shapes and host canary markers redacted); absent / `null` => no label. Informational only.

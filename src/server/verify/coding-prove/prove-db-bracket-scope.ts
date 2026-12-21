@@ -39,11 +39,7 @@ import type {
 import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
-import {
-  priorRunPersonasOf,
-  type CodingProvePersonaInfo,
-  type ProveHostCore,
-} from './prove-host-core.ts'
+import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import { roundHostOrder } from './prove-host-order.ts'
@@ -101,17 +97,8 @@ export const plantedPersonasOf = (core: ProveHostCore) =>
   )
 
 /**
- * A persona's DB identity values: its handle plus its vault-attested `dbIdentities` (login email, credential `sub`,
- * declared principal; never a secret), trimmed, non-empty and de-duplicated in order.
- */
-export function extractPersonaDbIdentities(p: CodingProvePersonaInfo): readonly string[] {
-  const values = [p.id, ...(p.dbIdentities ?? [])].map(v => v.trim())
-  return [...new Set(values.filter(v => v.length > 0))]
-}
-
-/**
- * Every authenticated round persona as a lab persona. Its identities are `extractPersonaDbIdentities` plus the exact
- * values the host attested for it on the run fact log's prober identity port (vault login identifier, credential `sub`;
+ * Every authenticated round persona as a lab persona. Its identities are its handle plus the exact values the host
+ * attested for it on the run fact log's prober identity port (vault login identifier, credential `sub`;
  * `fact-log-prober-identity.ts`), so a DB that keys principals by email or subject resolves the party live instead of
  * leaving it `unresolvedParties` (no attested value: the handle alone, fail closed downstream).
  */
@@ -130,7 +117,7 @@ export function roundLabPersonasOf(core: ProveHostCore): LabPlantPersona[] {
           {
             handle: p.id,
             tenant: p.tenant,
-            identities: [...new Set([...extractPersonaDbIdentities(p), ...attested(p.id)])],
+            identities: [...new Set([p.id, ...attested(p.id)])],
           },
         ]
       : [],
