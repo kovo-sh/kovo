@@ -81,6 +81,7 @@ import {
   LAB_BOOT,
   labData,
   labOutcome,
+  liveLabBoot,
   pollTask,
   progressText,
   rebootLab,
@@ -459,15 +460,16 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
               : failed(project.reason, [remediation('Retry registering the app', STEP_COMMAND_RESUME)])
           break
         }
-        const source = await labSource(ctx, deps, runtime, state.app.path)
+        const repo = state.app.path
+        const live = liveLabBoot(home, repo, ctx.now())
+        const source = live?.source ?? (await labSource(ctx, deps, runtime, repo))
         if (source.kind === 'blocked') {
           outcome = failed(redactText(source.reason), [remediation('Retry the lab boot', LAB_BOOT)])
           break
         }
-        const repo = state.app.path
         const projectId = labProjectId(state, repo)
         const task = { kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE, projectId }
-        const poll = await pollTask(local, home, { ...task, service: null, port: null }, deps, deadline)
+        const poll = await pollTask(local, home, live?.task ?? { ...task, service: null, port: null }, deps, deadline)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason }
         outcome = labOutcome(result, { ...labData(result), source })
@@ -692,7 +694,9 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       throw new CliError('--port must be a TCP port between 1 and 65535.', { exitCode: 8 })
 
     const deadline = ctx.now() + JOB_WAIT_MS
-    const source = await labSource(ctx, deps, deps.runtime(ctx, false), repo)
+    // A poll of a boot under way keeps its source: the repo is copied (into the WSL distro) only when a boot starts.
+    const live = liveLabBoot(home, repo, ctx.now())
+    const source = live?.source ?? (await labSource(ctx, deps, deps.runtime(ctx, false), repo))
     if (source.kind === 'blocked')
       return emit('error', redactText(source.reason), {}, normalizeRemediation(source.remediation))
     const composeFile = flags['compose-file'] ?? LAB_COMPOSE_FILE
@@ -700,7 +704,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     if (!flags.json && (overrides.interactive ?? Boolean(process.stdin.isTTY && process.stderr.isTTY)))
       await deps.askLabVendors(repo)
     const projectId = labProjectId(state, repo)
-    const task = {
+    const task = live?.task ?? {
       kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile,
       service: flags.service ?? null, port, projectId,
     }

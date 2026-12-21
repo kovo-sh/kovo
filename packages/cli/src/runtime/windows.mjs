@@ -1,5 +1,5 @@
 // Windows sandbox runtime: reuse a working Docker Desktop, else a hidden Kovo-owned WSL2 distro `kovo`
-// (Alpine + Docker) whose engine never listens on TCP; compose runs INSIDE the distro via `wsl -d kovo --`.
+// (Alpine + Docker) whose engine never listens on TCP; compose runs INSIDE the distro via `wsl -d kovo --exec`.
 // Every process / network / file effect goes through the injected `ctx`, so tests drive it with fakes.
 import { createHash } from 'node:crypto'
 import { basename, dirname, join } from 'node:path'
@@ -99,8 +99,12 @@ export function toWslPath(winPath) {
   return m ? `/mnt/${m[1].toLowerCase()}/${m[2].replaceAll('\\', '/')}` : winPath
 }
 
-/** Full argv running `docker <args>` inside the `kovo` distro (Windows drive paths, e.g. a temp file, mapped to /mnt). */
-const wslDockerArgv = args => ['wsl', '-d', DISTRO, '--', 'docker', ...args.map(toWslPath)]
+/**
+ * Full argv running `docker <args>` inside the `kovo` distro (Windows drive paths, e.g. a temp file, mapped to /mnt).
+ * `--exec` runs docker directly: `--` would hand the joined command line to the distro's login shell, which re-parses
+ * every argument (inline build scripts break, and `$(...)` in a lab-file value would run).
+ */
+const wslDockerArgv = args => ['wsl', '-d', DISTRO, '--exec', 'docker', ...args.map(toWslPath)]
 const wslRuntime = () => ({ kind: 'ready', engine: 'wsl-kovo', composeArgv: wslComposeArgv, dockerArgv: wslDockerArgv })
 
 /** Full argv running `docker compose <args>` inside the `kovo` distro (Windows drive paths mapped to /mnt). */
@@ -112,6 +116,8 @@ const desktopComposeArgv = args => desktopDockerArgv(['compose', ...args])
 
 /** wsl.exe prints UTF-16LE; decoded as UTF-8 that leaves NULs between characters. */
 const wslText = s => String(s).replaceAll('\0', '').replace(/^\uFEFF/, '')
+/** Why a `wsl` call failed: its stderr, else its stdout, else its exit code (never an empty reason). */
+const wslFailure = r => wslText(r.stderr).trim() || wslText(r.stdout).trim() || `wsl exited with code ${r.code}`
 
 async function run(ctx, cmd, args, opts) {
   try {
@@ -169,7 +175,7 @@ function engineLogTail(log) {
  */
 async function ensureDistroDockerd(ctx) {
   const launcher = await ctx.fs.readFile(join(ASSETS, 'kovo-dockerd-up.sh'), 'utf8')
-  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--', 'sh', '-c', DOCKERD_UP_INSTALL], { input: launcher })
+  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-c', DOCKERD_UP_INSTALL], { input: launcher })
   const marker = dockerdFailedMarker(ctx)
   if (r.code === 0) {
     await ctx.fs.rm(marker, { recursive: true, force: true })
@@ -195,7 +201,7 @@ async function ensureDistroDockerd(ctx) {
  */
 async function ensureDistroBuildx(ctx) {
   const script = 'docker buildx version >/dev/null 2>&1 || apk add --no-cache docker-cli-buildx'
-  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--', 'sh', '-c', script])
+  const r = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-c', script])
   if (r.code !== 0) ctx.log(`windows: adding docker buildx failed (code ${r.code}): ${wslText(r.stderr).trim()}`)
 }
 
@@ -357,7 +363,7 @@ async function createDistro(ctx) {
   const imp = await run(ctx, 'wsl', ['--import', DISTRO, distroDir(ctx), rootfs.path, '--version', '2'])
   if (imp.code !== 0) return blocked(`wsl --import failed (code ${imp.code}): ${wslText(imp.stderr || imp.stdout).trim()}`)
   const script = await ctx.fs.readFile(join(ASSETS, 'provision.sh'), 'utf8')
-  const prov = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--', 'sh', '-s'], { input: script })
+  const prov = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'sh', '-s'], { input: script })
   if (prov.code !== 0 || !prov.stdout.includes('KOVO_PROVISIONED')) {
     return blocked(`Provisioning the kovo distro failed (code ${prov.code}): ${wslText(prov.stderr).trim().slice(-400)}`, [
       { title: 'Remove the half-built distro, then retry setup', command: 'kovo uninstall' },
@@ -435,8 +441,11 @@ export async function importRepo(ctx, winPath) {
   const distroPath = `/var/lib/kovo/apps/${slug}-${id}`
   const engine = await ensureDistroDockerd(ctx)
   if (engine.kind !== 'up') return engine
-  const prep = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--', 'sh', '-c', `rm -rf '${distroPath}' && mkdir -p '${distroPath}'`])
-  if (prep.code !== 0) return blocked(`Could not prepare ${distroPath} in the distro: ${wslText(prep.stderr).trim()}`)
+  // Each step runs its program directly (`--exec`): the path is an argv entry, never part of a shell script.
+  for (const step of [['rm', '-rf', distroPath], ['mkdir', '-p', distroPath]]) {
+    const prep = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', ...step])
+    if (prep.code !== 0) return blocked(`Could not prepare ${distroPath} in the distro (${step[0]}): ${wslFailure(prep)}`)
+  }
   // No cmd.exe pipe: cmd re-quotes the path (tar then cannot chdir to `"C:\..."`). Windows' tar.exe writes an archive
   // under ~/.kovo with Node quoting each argv entry, and busybox tar unpacks it via `--exec` (no Linux shell).
   const archive = join(kovoDir(ctx), 'run', `repo-import-${id}.tar`)
@@ -446,7 +455,7 @@ export async function importRepo(ctx, winPath) {
     if (pack.code !== 0) return blocked(`Packing the repo failed (code ${pack.code}): ${pack.stderr.trim().slice(-400)}`)
     const unpack = await run(ctx, 'wsl', ['-d', DISTRO, '-u', 'root', '--exec', 'tar', '-xf', toWslPath(archive), '-C', distroPath])
     if (unpack.code !== 0) {
-      return blocked(`Copying the repo into the distro failed (code ${unpack.code}): ${wslText(unpack.stderr).trim().slice(-400)}`)
+      return blocked(`Copying the repo into the distro failed (code ${unpack.code}): ${wslFailure(unpack).slice(-400)}`)
     }
   } finally {
     await ctx.fs.rm(archive, { recursive: true, force: true })
