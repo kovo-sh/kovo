@@ -1,7 +1,10 @@
 /**
- * Pure-text GraphQL SDL root-operation reader: `type Query { users: [User] }` / `extend type Mutation { ... }` -> one
- * logical operation per root field. Grammar-level only (GraphQL SDL syntax), zero parser / AST imports; the same shape
- * live introspection produces (`engine/live-bootstrap.ts`), so disk SDL and introspected schemas share one type.
+ * The one GraphQL SDL root-operation reader: `type Query { users: [User] }` / `extend type Mutation { ... }` /
+ * `type Subscription { ... }` -> one logical operation per root field, in document order. Grammar-level only (GraphQL
+ * SDL lexical syntax: block strings, strings, `#` comments, balanced braces/parens), zero parser / AST imports and no
+ * document size cap; the same shape live introspection produces (`engine/live-bootstrap.ts`), so disk SDL and
+ * introspected schemas share one type. Phase-0 static routes (`providers/phase0/static-routes.ts`) and the session
+ * static surface both read through this function.
  */
 
 export interface GraphqlSdlOperation {
@@ -11,109 +14,139 @@ export interface GraphqlSdlOperation {
   readonly line: number
 }
 
-/** Precomputed line starts for fast repeated `index -> line` lookups on one file (1-based lines). */
-function lineIndexer(text: string): (index: number) => number {
-  const starts = [0]
-  for (let i = 0; i < text.length; i += 1) if (text.charCodeAt(i) === 10) starts.push(i + 1)
-  return (index: number): number => {
-    let lo = 0,
-      hi = starts.length - 1
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1
-      if (starts[mid]! <= index) lo = mid
-      else hi = mid - 1
-    }
-    return lo + 1
-  }
-}
+const ROOT_TYPES: ReadonlySet<string> = new Set(['Query', 'Mutation', 'Subscription'])
 
-/** Interior of the balanced `{ ... }` block opened at `open` (string-literal aware); `''` when unbalanced. */
-function braceBody(text: string, open: number, maxChars: number): string {
-  let depth = 0,
-    quote: string | undefined
-  for (let i = open; i < text.length && i - open <= maxChars; i += 1) {
+const isNameStart = (ch: string): boolean =>
+  (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_'
+const isNameChar = (ch: string): boolean => isNameStart(ch) || (ch >= '0' && ch <= '9')
+
+/**
+ * Lexically neutralize `text`: block strings, strings and `#` comments become spaces (newlines kept), so every later
+ * scan sees only SDL punctuation and names while character offsets and line numbers stay byte-for-byte aligned.
+ */
+function blankNonCode(text: string): string {
+  const out: string[] = []
+  const blank = (from: number, to: number): void => {
+    for (let k = from; k < to; k += 1) out.push(text[k] === '\n' ? '\n' : ' ')
+  }
+  let i = 0
+  while (i < text.length) {
     const ch = text[i]!
-    if (quote) {
-      if (ch === '\\') i += 1
-      else if (ch === quote) quote = undefined
-      continue
-    }
-    if (ch === '"' || ch === "'" || ch === '`') {
-      quote = ch
-      continue
-    }
-    if (ch === '(' || ch === '{' || ch === '[') depth += 1
-    else if (ch === ')' || ch === '}' || ch === ']') {
-      depth -= 1
-      if (depth === 0) return text.slice(open + 1, i)
+    if (ch === '#') {
+      const end = text.indexOf('\n', i)
+      const stop = end < 0 ? text.length : end
+      blank(i, stop)
+      i = stop
+    } else if (text.startsWith('"""', i)) {
+      let j = i + 3
+      while (j < text.length && !text.startsWith('"""', j)) j += text.startsWith('\\"""', j) ? 4 : 1
+      const stop = Math.min(text.length, j + 3)
+      blank(i, stop)
+      i = stop
+    } else if (ch === '"') {
+      let j = i + 1
+      while (j < text.length && text[j] !== '"' && text[j] !== '\n') j += text[j] === '\\' ? 2 : 1
+      const stop = Math.min(text.length, j + 1)
+      blank(i, stop)
+      i = stop
+    } else {
+      out.push(ch)
+      i += 1
     }
   }
-  return ''
+  return out.join('')
 }
 
-/** First identifier token (`[A-Za-z_$][\w$]*`) in `text`, or `undefined`. */
-function firstIdentifier(text: string): string | undefined {
-  let cur = ''
-  for (const ch of text) {
-    const word =
-      (ch >= 'a' && ch <= 'z') ||
-      (ch >= 'A' && ch <= 'Z') ||
-      ch === '_' ||
-      ch === '$' ||
-      (cur.length > 0 && ch >= '0' && ch <= '9')
-    if (word) cur += ch
-    else if (cur) return cur
-  }
-  return cur || undefined
-}
+/** SDL definition keywords: a bodiless `extend type Query @dir` ends at the next definition, never borrowing its body. */
+const DEFINITION_KEYWORDS: ReadonlySet<string> = new Set([
+  'type',
+  'interface',
+  'input',
+  'enum',
+  'union',
+  'scalar',
+  'schema',
+  'directive',
+  'extend',
+])
 
-/** Whether the trimmed body line `t` declares the root field `name` (`name(` / `name:` / `name (` / `name :`). */
-function declaresField(t: string, name: string): boolean {
-  if (!t.startsWith(name)) return false
-  const rest = t.slice(name.length)
-  if (rest[0] === '(' || rest[0] === ':') return true
-  const tail = rest.trimStart()
-  return tail.startsWith(':') || tail.startsWith('(')
-}
+/** Field-grammar position inside a type body at depth 0: `name (args)? : Type @directive(args)*`. */
+type FieldState = 'head' | 'named' | 'args_done' | 'type' | 'after_type' | 'directive'
 
 /** `type Query { users: [User] }` / `extend type Mutation { ... }` -> one logical operation per root field. */
 export function parseGraphqlSdlOperations(text: string, file: string): GraphqlSdlOperation[] {
-  const out: GraphqlSdlOperation[] = [],
-    at = lineIndexer(text)
-  for (const type of ['Query', 'Mutation', 'Subscription'] as const) {
-    let from = 0
-    for (;;) {
-      const idx = text.indexOf(`type ${type}`, from)
-      if (idx < 0) break
-      from = idx + 5
-      const after = text[idx + 5 + type.length]
-      if (
-        after !== undefined &&
-        after !== ' ' &&
-        after !== '{' &&
-        after !== '\n' &&
-        after !== '\r' &&
-        after !== '@'
-      )
+  const code = blankNonCode(text)
+  const out: GraphqlSdlOperation[] = []
+  let line = 1
+  let pendingRoot: GraphqlSdlOperation['type'] | undefined
+  let prevWord = ''
+  let i = 0
+  const readName = (): string => {
+    let j = i + 1
+    while (j < code.length && isNameChar(code[j]!)) j += 1
+    const word = code.slice(i, j)
+    i = j
+    return word
+  }
+  while (i < code.length) {
+    const ch = code[i]!
+    if (ch === '\n') line += 1
+    if (isNameStart(ch)) {
+      const word = readName()
+      if (prevWord === 'type' && ROOT_TYPES.has(word)) pendingRoot = word as GraphqlSdlOperation['type']
+      else if (DEFINITION_KEYWORDS.has(word)) pendingRoot = undefined
+      prevWord = word
+      continue
+    }
+    i += 1
+    if (ch !== '{') continue
+    const root = pendingRoot
+    pendingRoot = undefined
+    prevWord = ''
+    let depth = 0
+    let state: FieldState = 'head'
+    let candidate = { name: '', line: 0 }
+    const emit = (): void => {
+      if (root) out.push({ type: root, field: candidate.name, file, line: candidate.line })
+    }
+    while (i < code.length) {
+      const c = code[i]!
+      if (c === '\n') line += 1
+      if (depth > 0) {
+        if (c === '(' || c === '{' || c === '[') depth += 1
+        else if (c === ')' || c === '}' || c === ']') {
+          depth -= 1
+          if (depth === 0 && state === 'type') state = 'after_type'
+        }
+        i += 1
         continue
-      const open = text.indexOf('{', idx)
-      if (open < 0) break
-      const body = braceBody(text, open, 40_000)
-      let depth = 0,
-        offset = open + 1
-      for (const rawLine of body.split('\n')) {
-        const t = rawLine.trim()
-        if (depth === 0 && t && !t.startsWith('#') && !t.startsWith('"')) {
-          const name = firstIdentifier(t)
-          if (name && declaresField(t, name))
-            out.push({ type, field: name, file, line: at(offset) })
-        }
-        for (const ch of rawLine) {
-          if (ch === '(') depth += 1
-          else if (ch === ')') depth -= 1
-        }
-        offset += rawLine.length + 1
       }
+      if (c === '}') {
+        i += 1
+        break
+      }
+      if (isNameStart(c)) {
+        const nameLine = line
+        const word = readName()
+        if (state === 'type' || state === 'directive') state = 'after_type'
+        else {
+          candidate = { name: word, line: nameLine }
+          state = 'named'
+        }
+        continue
+      }
+      if (c === '(' || c === '{' || c === '[') {
+        if (c === '(' && state === 'named') {
+          emit()
+          state = 'args_done'
+        }
+        depth += 1
+      } else if (c === ':') {
+        if (state === 'named') emit()
+        if (state === 'named' || state === 'args_done') state = 'type'
+      } else if (c === '@') state = 'directive'
+      else if (c === ',') state = 'head'
+      i += 1
     }
   }
   return out
