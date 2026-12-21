@@ -287,7 +287,7 @@ describe('G8: locateDbCanaries resolves the owner plane only for a multi-hit tok
     )
     assert.deepEqual(locs, [
       { kind: 'row', table: 'notes', pk: '1' },
-      { kind: 'refused', reason: 'row_ambiguous' },
+      { kind: 'refused', reason: 'row_ambiguous', cause: 'unowned_copy' },
     ])
     assert.ok((s.calls.get('lookupKeys') ?? 0) >= 1, JSON.stringify([...s.calls]))
     assert.equal(s.calls.get('introspect') ?? 0, 0, JSON.stringify([...s.calls]))

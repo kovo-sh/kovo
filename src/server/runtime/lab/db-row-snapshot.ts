@@ -25,18 +25,24 @@ import type {
   RowOwnerCustody,
 } from '../../host-db-snapshot-log.ts'
 import { createHash } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlant, DbRowRef, DbSchemaGraph } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import type { LabPlantPersona } from './lab-db-plant-startup.ts'
+import { classifyRowWithFrontier } from './lab-db-row-frontier.ts'
 import {
-  classifyRowWithFrontier,
+  anchoredCustodyOf,
   fkEdgesOf,
   observeRow,
-  ownership,
   requestVerdict,
   resolveLiveRowOwnership,
+  standingOf,
+  type AmbiguousCause,
   type Hit,
+  type HitStanding,
+  type LiveOwnershipProof,
   type LiveOwnershipResolution,
+  type RequestPick,
 } from './lab-db-row-ownership.ts'
 import { rowKey } from './lab-db-seed-adoption-fk-walk.ts'
 import { lookupMultiColumnKeyRows, markerColumns } from './lab-db-seed-adoption-keyed.ts'
@@ -67,14 +73,15 @@ export type DbRowRead =
 
 /**
  * One capture: the catalog digest, table scope and live ownership digest it was read under (`''`: no plane resolved),
- * its read, and each `owned` row's direct owner FK parents (`rowKey` -> parents: the host's row-bound custody premise).
+ * its read, and each `owned` row's live ownership proof (`rowKey` -> `LiveOwnershipProof`: the walked lineage the host's
+ * row-bound custody premise is minted from).
  */
 export interface DbSnapshotReadOutcome {
   readonly catalogDigest: string
   readonly tables: readonly string[]
   readonly ownershipDigest: string
   readonly capture: DbRowRead
-  readonly ownerParents: ReadonlyMap<string, readonly DbRowRef[]>
+  readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
   /** Handles of the round personas the live plane resolved no identity row for (an actor among them never arms). */
   readonly unresolvedParties: readonly string[]
 }
@@ -82,7 +89,9 @@ export interface DbSnapshotReadOutcome {
 /** Where one host canary sits: the ONE keyed row holding it, or why no single row can be named. */
 export type CanaryLocation =
   | { readonly kind: 'row'; readonly table: string; readonly pk: string }
-  | { readonly kind: 'refused'; readonly reason: 'row_absent' | 'row_ambiguous' | 'row_unkeyed' }
+  | { readonly kind: 'refused'; readonly reason: 'row_absent' | 'row_unkeyed' }
+  /** Several rows / cells / databases hold it: `cause` types why (still refused, never narrowed by the cause). */
+  | { readonly kind: 'refused'; readonly reason: 'row_ambiguous'; readonly cause: AmbiguousCause }
   /** No verified database could answer: `detail` names why (the failed candidates, discovery or read error). */
   | { readonly kind: 'refused'; readonly reason: 'database_unverified'; readonly detail: string }
 
@@ -184,13 +193,13 @@ async function readTargets(
   return { kind: 'located', rows: located }
 }
 
-/** Each present located row's live custody, the union of their grant frontiers, and each owned row's parents. */
+/** Each present located row's live custody, the union of their grant frontiers, and each owned row's proof. */
 type Classified =
   | {
       readonly kind: 'classified'
       readonly custody: readonly (RowOwnerCustody | null)[]
       readonly links: readonly DbRowObservation[]
-      readonly ownerParents: ReadonlyMap<string, readonly DbRowRef[]>
+      readonly ownerProofs: ReadonlyMap<string, LiveOwnershipProof>
     }
   | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' }
 
@@ -214,20 +223,20 @@ async function classifyLocated(
 ): Promise<Classified> {
   const custody: (RowOwnerCustody | null)[] = located.map(() => null)
   const links = new Map<string, DbRowObservation>()
-  const ownerParents = new Map<string, readonly DbRowRef[]>()
+  const ownerProofs = new Map<string, LiveOwnershipProof>()
   for (const [at, l] of located.entries()) {
     if (l.values === null) continue
     const c = await classifyRowWithFrontier(plant, l.target, resolution, signal)
     if (c.kind === 'truncated') return c
-    custody[at] = c.owner
-    if (c.owner.kind === 'owned') ownerParents.set(rowKey(l.target), c.ownerParents)
+    custody[at] = c.custody.owner
+    if (c.custody.kind === 'owned') ownerProofs.set(rowKey(l.target), c.custody.proof)
     for (const r of c.links) links.set(rowKey(r), mergedLink(links.get(rowKey(r)), r))
   }
   // A frontier row is never also a bracket row (the kernel refuses one row read twice).
   for (const l of located) links.delete(rowKey(l.target))
   if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
   const sorted = [...links.values()].sort((a, b) => byText(a.table, b.table) || byText(a.pk, b.pk))
-  return { kind: 'classified', custody, links: sorted, ownerParents }
+  return { kind: 'classified', custody, links: sorted, ownerProofs }
 }
 
 /** The sorted, catalog-typed row observations of the located targets. */
@@ -265,19 +274,19 @@ export async function captureDbRowSnapshot(
 ): Promise<DbSnapshotReadOutcome> {
   const keyed = distinctTargets(targets)
   const tables = [...new Set(keyed.map(t => t.table))].sort(byText)
-  const none = new Map<string, readonly DbRowRef[]>()
+  const none = new Map<string, LiveOwnershipProof>()
   const outcome = (
     catalogDigest: string,
     capture: DbRowRead,
     ownershipDigest = '',
-    ownerParents: ReadonlyMap<string, readonly DbRowRef[]> = none,
+    ownerProofs: ReadonlyMap<string, LiveOwnershipProof> = none,
     unresolvedParties: readonly string[] = [],
   ): DbSnapshotReadOutcome => ({
     catalogDigest,
     tables,
     ownershipDigest,
     capture,
-    ownerParents,
+    ownerProofs,
     unresolvedParties,
   })
   if (keyed.length > DB_ROW_SNAPSHOT_MAX_ROWS)
@@ -301,7 +310,7 @@ export async function captureDbRowSnapshot(
       return outcome(catalogDigest, { kind: 'truncated', cause: c.cause }, digest)
     const rows = observationsOf(graph, located, c.custody)
     const complete = { kind: 'complete', rows, links: c.links } as const
-    return outcome(catalogDigest, complete, digest, c.ownerParents, resolution.unresolvedParties)
+    return outcome(catalogDigest, complete, digest, c.ownerProofs, resolution.unresolvedParties)
   } catch (err) {
     if (signal.aborted)
       return outcome(catalogDigest, { kind: 'truncated', cause: 'read_aborted' }, digest)
@@ -364,13 +373,15 @@ export function canaryTokenOf(plaintext: string): string | null {
   return at < 0 && isHexDraw(tail) ? tail : null
 }
 
-/** One located row's verdict for the canary's owner: `owned` live, or not (a copy / foreign row never narrows). */
-type CanaryHitVerdict = { readonly owned: boolean; readonly cellsHolding: number }
+/** One located row's verdict for the canary's owner: its live standing (only `owned` narrows) and its holding cells. */
+type CanaryHitVerdict = { readonly standing: HitStanding; readonly cellsHolding: number }
 
 /** One single-key row a batched containment scan matched: its FK edges, marker cells and the tokens they hold. */
 interface ScannedRow {
   readonly ref: DbRowRef
   readonly edges: Hit<CanaryHitVerdict>['edges']
+  /** Its read cells (marker and declared FK columns): the live custody walk's start. */
+  readonly cells: ReadonlyMap<string, string | null>
   readonly markers: readonly (string | null)[]
   /**
    * The scanned tokens its marker cells hold (`null`: the engine matched the row yet no token reads back in its cells,
@@ -381,7 +392,7 @@ interface ScannedRow {
 
 /**
  * One database's batched scan over every round token (`resolution`: resolved only when some token has >= 2 located rows
- * here, the one case `requestVerdict` reads `owned`; a token's single row is its own verdict without the owner plane).
+ * here, the one case `requestVerdict` reads a standing; a token's single row is its own verdict without the owner plane).
  */
 interface PlantScan {
   readonly rows: readonly ScannedRow[]
@@ -452,6 +463,7 @@ async function scanPlant(
     return {
       ref: s.ref,
       edges: fkEdgesOf(graph, s.t, cells),
+      cells,
       markers,
       holds: held.length === 0 ? null : new Set(held),
     }
@@ -468,32 +480,63 @@ async function scanPlant(
   return { rows, unkeyed, resolution }
 }
 
-/** One database's located rows holding the token scanned at `at`, each judged for `canary`'s owner on the live plane. */
-function hitsIn(
+/**
+ * One database's located rows holding the token scanned at `at`. When the token has >= 2 located rows here, each row is
+ * judged for `canary`'s owner by the ONE live custody walk (`anchoredCustodyOf`: hop 1, then every multi-hop walk, a
+ * table declaring no FK in or out a `no_owner_fk` copy); a lone row is its own verdict and is not walked.
+ */
+async function hitsIn(
+  plant: DbPlant,
   scan: PlantScan,
   canary: DbCanary,
   token: string,
   at: number,
-): { readonly hits: Hit<CanaryHitVerdict>[]; readonly unkeyed: readonly string[] } {
+  signal: AbortSignal,
+): Promise<{ readonly hits: Hit<CanaryHitVerdict>[]; readonly unkeyed: readonly string[] }> {
   const unkeyed = scan.unkeyed[at] ?? []
-  // No owner plane (no token located >= 2 rows here): every hit stays `owned: false`, so a lone hit is its own verdict
-  // and any multi-row set still refuses `row_ambiguous` (fail closed).
+  const rows = scan.rows.filter(r => r.holds === null || r.holds.has(token))
   const resolution = scan.resolution
-  const owner = resolution?.personas.find(p => p.handle === canary.owner)
-  const anchors = owner === undefined ? undefined : resolution?.anchorsOf.get(owner.handle)
-  const hits = scan.rows.flatMap((r): Hit<CanaryHitVerdict>[] => {
-    if (r.holds !== null && !r.holds.has(token)) return []
+  const contested = rows.length + unkeyed.length >= 2
+  const anchors = resolution?.anchorsOf.get(canary.owner)
+  const hits: Hit<CanaryHitVerdict>[] = []
+  for (const r of rows) {
     const cellsHolding = r.markers.filter(v => (v ?? '').includes(token)).length
-    const owned = anchors !== undefined && ownership(r.ref, r.edges, anchors).kind === 'owned'
-    return [{ ref: r.ref, edges: r.edges, verdict: { owned, cellsHolding } }]
-  })
+    // No owner plane (`scanPlant` resolves it whenever a token is contested here) leaves a row `unowned`: fail closed.
+    const standing: HitStanding =
+      !contested || resolution === null
+        ? 'unowned'
+        : await anchoredCustodyOf(plant, resolution.graph, r.ref, anchors, r.cells, signal).then(
+            c => (c.kind === 'owned' ? 'owned' : standingOf(c.owner)),
+          )
+    hits.push({ ref: r.ref, edges: r.edges, verdict: { standing, cellsHolding } })
+  }
   return { hits, unkeyed }
+}
+
+/** A request pick as a canary location: a hit names its row only when it holds the canary in exactly one cell. */
+function locationOf(pick: RequestPick<CanaryHitVerdict>): CanaryLocation {
+  switch (pick.kind) {
+    case 'hit':
+      return pick.hit.verdict.cellsHolding === 1
+        ? { kind: 'row', table: pick.hit.ref.table, pk: pick.hit.ref.pk }
+        : { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_cells' }
+    case 'absent':
+      return { kind: 'refused', reason: 'row_absent' }
+    case 'unkeyed':
+      return { kind: 'refused', reason: 'row_unkeyed' }
+    case 'ambiguous':
+      return { kind: 'refused', reason: 'row_ambiguous', cause: pick.cause }
+    default:
+      return assertNever(pick, 'RequestPick')
+  }
 }
 
 /**
  * Locate each canary's ONE row across every reachable database (module doc): the row holding the canary's kernel token
  * in exactly one cell, DB-wide unique, or the FK-dominant root of an all-owned set (`requestVerdict`: a foreign copy
- * refuses `row_ambiguous`). Rows in several databases are ambiguous. Every database is scanned once for ALL tokens
+ * refuses `row_ambiguous` with its typed `AmbiguousCause`; a `no_owner_fk` copy beside an owned row stays refused as
+ * `owned_plus_no_fk_copy`, CE-12). Rows in several databases are ambiguous (`multiple_databases`).
+ * Every database is scanned once for ALL tokens
  * (`scanPlant`, in parallel), so every token is still searched across every text / JSON column of every table of every
  * reachable database. `knownGraphs` (aligned with `plants`) are catalogs the caller already introspected on those plants.
  * Throws on a read failure (the port refuses).
@@ -525,11 +568,12 @@ export async function locateDbCanaries(
       continue
     }
     const at = indexOf.get(token)!
-    const holding = scans
-      .map(scan => hitsIn(scan, canary, token, at))
-      .filter(d => d.hits.length + d.unkeyed.length > 0)
+    const found = await Promise.all(
+      scans.map((scan, p) => hitsIn(plants[p]!, scan, canary, token, at, signal)),
+    )
+    const holding = found.filter(d => d.hits.length + d.unkeyed.length > 0)
     if (holding.length > 1) {
-      out.push({ kind: 'refused', reason: 'row_ambiguous' })
+      out.push({ kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_databases' })
       continue
     }
     const [db] = holding
@@ -537,23 +581,10 @@ export async function locateDbCanaries(
       out.push({ kind: 'refused', reason: 'row_absent' })
       continue
     }
-    const pick = await requestVerdict(
-      db.hits,
-      db.unkeyed,
-      v => v.owned,
-      async () => null,
-    )
-    out.push(
-      pick.kind === 'hit'
-        ? pick.hit.verdict.cellsHolding === 1
-          ? { kind: 'row', table: pick.hit.ref.table, pk: pick.hit.ref.pk }
-          : { kind: 'refused', reason: 'row_ambiguous' }
-        : pick.kind === 'absent'
-          ? { kind: 'refused', reason: 'row_absent' }
-          : pick.kind === 'unkeyed'
-            ? { kind: 'refused', reason: 'row_unkeyed' }
-            : { kind: 'refused', reason: 'row_ambiguous' },
-    )
+    const pick = await requestVerdict(db.hits, db.unkeyed, v => v.standing, {
+      kind: 'fk_dominance_only',
+    })
+    out.push(locationOf(pick))
   }
   return out
 }

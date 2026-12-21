@@ -156,8 +156,10 @@ describe('G7: locateDbCanaries scans each database once for every token', () => 
       siblingDb(`INSERT INTO settings (id, label) VALUES (2, 'copy ${inSibling} here');`),
     )
     const locs = await locate([app, sibling], canaries)
-    assert.deepEqual(locs[2], { kind: 'refused', reason: 'row_ambiguous' })
-    assert.deepEqual(locs[5], { kind: 'refused', reason: 'row_ambiguous' })
+    // The 0-FK feed copy stays refused (typed `owned_plus_no_fk_copy`), as does a copy in another database.
+    const ambiguous = (cause: string) => ({ kind: 'refused', reason: 'row_ambiguous', cause })
+    assert.deepEqual(locs[2], ambiguous('owned_plus_no_fk_copy'))
+    assert.deepEqual(locs[5], ambiguous('multiple_databases'))
     for (const i of [0, 1, 3, 4, 6, 7])
       assert.deepEqual(locs[i], { kind: 'row', table: 'notes', pk: String(i + 1) }, `canary ${i}`)
     assert.equal(app.calls.get('lookupContainingKeys'), 1)
@@ -171,7 +173,9 @@ describe('G7: locateDbCanaries scans each database once for every token', () => 
         CREATE TABLE notes (id INTEGER PRIMARY KEY, owner_id INTEGER REFERENCES users(id), title TEXT, body TEXT);
         INSERT INTO notes (id, owner_id, title, body) VALUES (1, 102, '${c}', 'see ${c}');`),
     )
-    assert.deepEqual(await locate([app], [c]), [{ kind: 'refused', reason: 'row_ambiguous' }])
+    assert.deepEqual(await locate([app], [c]), [
+      { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_cells' },
+    ])
   })
 })
 

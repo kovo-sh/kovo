@@ -12,9 +12,10 @@
  *     alike), its party identity rows read whole, and a SHA-256 `ownershipDigest` over the sorted identity outcomes,
  *     the identity rows' non-temporal cells and the unresolved-party set (the bracket's TOCTOU pin: any ownership or
  *     membership move between two reads changes it);
- *   - `classifyRowWithFrontier`: one keyed row's live owner custody plus its grant frontier (`links`): every row whose
- *     declared FK points at the row or at one of its FK ancestors, the ancestors themselves and the party identity rows,
- *     bounded by `DB_ROW_SNAPSHOT_MAX_ROWS` (a breach is `truncated`, fail closed).
+ *   - `anchoredCustodyOf` / `liveCustodyOf`: one present row's live custody (hop 1, then every walk) with its typed
+ *     `LiveOwnershipProof` lineage (`identity_row | direct_owner_fk | multihop_fk_walk`); the grant frontier read around
+ *     it lives in `lab-db-row-frontier.ts`;
+ *   - `requestVerdict` refusals carry a typed `AmbiguousCause` (`standingOf`: one exhaustive `RowOwnerCustody` switch).
  * Never reads a table or column name: only the catalog's declared keys, FKs and value classes.
  */
 import { createHash } from 'node:crypto'
@@ -275,7 +276,8 @@ export function walkStartsOf(
 
 /** One row's combined walk verdict (`combineWalks`). */
 export type WalkedCustody =
-  | { readonly kind: 'owned' }
+  /** `lineage`: the marker row's own walked chain (empty: only shared principal parents were walked). */
+  | { readonly kind: 'owned'; readonly lineage: readonly DbRowRef[] }
   | { readonly kind: 'owner_fk_foreign' }
   | {
       readonly kind: 'owner_fk_unproven'
@@ -292,9 +294,12 @@ export function combineWalks(
   walked: readonly OwnershipWalkOutcome[],
 ): WalkedCustody {
   if (walked.some(w => w.kind === 'owner_fk_foreign')) return { kind: 'owner_fk_foreign' }
+  let lineage: readonly DbRowRef[] = []
   for (const [at, w] of walked.entries())
     switch (w.kind) {
       case 'owned':
+        if (starts[at]!.kind === 'marker_row') lineage = w.lineage
+        continue
       case 'owner_fk_foreign':
         continue
       case 'owner_fk_unproven': {
@@ -304,7 +309,7 @@ export function combineWalks(
       default:
         return assertNever(w, 'OwnershipWalkOutcome')
     }
-  return { kind: 'owned' }
+  return { kind: 'owned', lineage }
 }
 
 /**
@@ -333,42 +338,108 @@ export interface Hit<V> {
   readonly verdict: V
 }
 
+/**
+ * A located row's standing for one owner, read from its live custody by ONE exhaustive switch (`standingOf`): `owned`,
+ * a `no_owner_fk` copy (its table declares no FK into or out of it), or `unowned` (foreign, unproven, unresolved).
+ */
+export type HitStanding = 'owned' | 'no_owner_fk' | 'unowned'
+
+export function standingOf(owner: RowOwnerCustody): HitStanding {
+  switch (owner.kind) {
+    case 'owned':
+      return 'owned'
+    case 'no_owner_fk':
+      return 'no_owner_fk'
+    case 'owner_fk_foreign':
+    case 'owner_fk_unproven':
+    case 'owner_identity_unresolved':
+      return 'unowned'
+    default:
+      return assertNever(owner, 'RowOwnerCustody')
+  }
+}
+
+/**
+ * Why a marker / canary names no ONE row (`row_ambiguous`; telemetry and steering only, every cause refuses alike):
+ *   - `owned_plus_no_fk_copy`: owned row(s) plus copies in tables declaring no FK (an ORM change-history / audit copy is
+ *     indistinguishable from a public feed or share row: still refused; seed such a table's row directly before the round);
+ *   - `multiple_owned_rows`: every row owned, none FK-dominating the rest (and no owner readback narrowed them);
+ *   - `unowned_copy`: some located row is not the owner's (foreign, unproven, identity-unresolved);
+ *   - `unkeyed_companion`: a composite-key / key-less row holds it beside another row;
+ *   - `multiple_cells`: the one picked row holds it in several cells;
+ *   - `multiple_databases`: rows in several reachable databases hold it.
+ */
+export type AmbiguousCause =
+  | 'owned_plus_no_fk_copy'
+  | 'multiple_owned_rows'
+  | 'unowned_copy'
+  | 'unkeyed_companion'
+  | 'multiple_cells'
+  | 'multiple_databases'
+
+/** The causes one request's located rows in one database settle to (`requestVerdict`). */
+export type RequestAmbiguity = Extract<
+  AmbiguousCause,
+  'owned_plus_no_fk_copy' | 'multiple_owned_rows' | 'unowned_copy' | 'unkeyed_companion'
+>
+
 /** What one request's located rows settle to (`requestVerdict`). */
 export type RequestPick<V> =
   | { readonly kind: 'absent' }
   | { readonly kind: 'unkeyed'; readonly table: string }
   /** `table`: the one table of every located row (`null`: rows of several tables). */
-  | { readonly kind: 'ambiguous'; readonly table: string | null }
+  | { readonly kind: 'ambiguous'; readonly table: string | null; readonly cause: RequestAmbiguity }
   | { readonly kind: 'hit'; readonly hit: Hit<V> }
+
+/**
+ * How an all-owned multi-row set may narrow past FK dominance: never (`fk_dominance_only`), or through the owner's
+ * host-`2xx` readback naming exactly one hit (`owner_readback`, seed adoption's declared route).
+ */
+export type OwnerNarrowing<V> =
+  | { readonly kind: 'fk_dominance_only' }
+  | {
+      readonly kind: 'owner_readback'
+      readonly readback: (owned: readonly Hit<V>[]) => Promise<Hit<V> | null>
+    }
 
 /**
  * A request's verdict over its located hits and the tables of its unkeyed rows: none is absent, one keyed hit is its own
  * verdict, one unkeyed row alone is `unkeyed`, several narrow only when EVERY located row is a keyed `owned` row and one
  * hit FK-dominates the rest (the ONE hit every other hit reaches through declared FK edges among the hits' own cells,
- * `fkDominantRoot`: a foreign copy is never owned, so it never narrows), else through `wire` (the owner's host-`2xx`
- * readback naming exactly one hit); any other multi-row set is `ambiguous`.
+ * `fkDominantRoot`: a foreign or `no_owner_fk` copy is never owned, so it never narrows), else through `narrowing`; any
+ * other multi-row set is `ambiguous` with its typed cause.
  */
 export async function requestVerdict<V>(
   hits: readonly Hit<V>[],
   unkeyed: readonly string[],
-  owned: (verdict: V) => boolean,
-  wire: (owned: readonly Hit<V>[]) => Promise<Hit<V> | null>,
+  standing: (verdict: V) => HitStanding,
+  narrowing: OwnerNarrowing<V>,
 ): Promise<RequestPick<V>> {
   const tables = new Set([...hits.map(h => h.ref.table), ...unkeyed])
   const [table] = tables
   if (table === undefined) return { kind: 'absent' }
   if (hits.length + unkeyed.length === 1)
     return hits[0] === undefined ? { kind: 'unkeyed', table } : { kind: 'hit', hit: hits[0] }
-  const ambiguous = { kind: 'ambiguous', table: tables.size === 1 ? table : null } as const
-  if (unkeyed.length > 0 || !hits.every(h => owned(h.verdict))) return ambiguous
+  const ambiguous = (cause: RequestAmbiguity) =>
+    ({ kind: 'ambiguous', table: tables.size === 1 ? table : null, cause }) as const
+  if (unkeyed.length > 0) return ambiguous('unkeyed_companion')
+  const standings = hits.map(h => standing(h.verdict))
+  if (standings.some(s => s !== 'owned'))
+    return ambiguous(
+      standings.includes('owned') && !standings.includes('unowned')
+        ? 'owned_plus_no_fk_copy'
+        : 'unowned_copy',
+    )
   const byKey = new Map(hits.map(h => [rowKey(h.ref), h] as const))
   const parentsOf = (h: Hit<V>): Hit<V>[] =>
     h.edges.flatMap(e => {
       const parent = byKey.get(rowKey({ table: e.parentTable, pk: e.parentPk }))
       return parent === undefined || parent === h ? [] : [parent]
     })
-  const root = fkDominantRoot(hits, parentsOf) ?? (await wire(hits))
-  return root === null ? ambiguous : { kind: 'hit', hit: root }
+  const root =
+    fkDominantRoot(hits, parentsOf) ??
+    (narrowing.kind === 'owner_readback' ? await narrowing.readback(hits) : null)
+  return root === null ? ambiguous('multiple_owned_rows') : { kind: 'hit', hit: root }
 }
 
 /** Every catalog column of `table`, sorted (a whole-row read), or `null` past the per-row cell ceiling. */
@@ -412,21 +483,8 @@ export interface LiveOwnershipResolution {
   readonly personas: readonly LabPlantPersona[]
 }
 
-/** The ceiling breach of a frontier read (`DB_ROW_SNAPSHOT_MAX_ROWS` / `_CELLS_PER_ROW`): the caller fails closed. */
-export class FrontierCeilingError extends Error {
-  readonly ceiling: 'row_ceiling' | 'cell_ceiling'
-  constructor(ceiling: 'row_ceiling' | 'cell_ceiling') {
-    super(`db row frontier ${ceiling}`)
-    this.ceiling = ceiling
-  }
-}
-
-/** A row key of a table with no single-column primary key: its whole cell tuple (column-sorted), never a guess. */
-const tupleKey = (columns: readonly string[], values: readonly (string | null)[]): string =>
-  JSON.stringify(columns.map((c, i) => [c, values[i] ?? null]))
-
 /** One batched whole-row select per request; a refusal or count mismatch is a host breach (thrown). */
-async function selectWhole(
+export async function selectWhole(
   plant: DbPlant,
   reqs: readonly DbRowSelect[],
   signal: AbortSignal,
@@ -531,247 +589,146 @@ export interface OwnedRowTarget {
   readonly owner: { readonly principal: string; readonly tenant: string } | null
 }
 
-/** A row's live custody and grant frontier, or a ceiling breach (fail closed). */
-export type FrontierClassification =
-  | {
-      readonly kind: 'classified'
-      readonly owner: RowOwnerCustody
-      /** The direct owner FK parents hop 1 proved (empty: none, or the row is not `owned`). */
-      readonly ownerParents: readonly DbRowRef[]
-      readonly links: readonly DbRowObservation[]
-    }
-  | { readonly kind: 'truncated'; readonly cause: 'row_ceiling' | 'cell_ceiling' }
-
 /** The catalog declares no FK out of `table` and none into it: no owner FK can exist (a shared / public row). */
 function hasNoOwnerFk(graph: DbSchemaGraph, table: string, t: DbTableSchema): boolean {
   if (t.foreignKeys.length > 0 || t.compositeForeignKeys > 0) return false
   return ![...graph.tables.values()].some(o => o.foreignKeys.some(f => f.refTable === table))
 }
 
-/** The live owner custody of one present row from its own cells (hop 1, then every walk). */
-async function custodyOf(
+/**
+ * How a live `owned` custody was proved (the host's row-bound lineage premise, never a model claim):
+ *   - `identity_row`: the row IS one of the owner's anchors (identity row, 1:1 facet or tenant root). It carries no
+ *     fresh-tenant attestation, so the host mints no row-bound custody premise from it (`hostPlantedRowCustodyOf`);
+ *   - `direct_owner_fk`: hop 1 proved declared owner FK edges straight to owner anchors (`parents`), each non-owner
+ *     principal parent's own walk owned too (rule 3);
+ *   - `multihop_fk_walk`: no direct owner FK, so the row's own walk proved it; `lineage` is the walked chain, first hop
+ *     first, ending at the proving owner anchor (`child -> container -> tenant`). Every row of the closure, every
+ *     intermediate container included, was checked for a foreign anchor (a shared intermediate is never owned).
+ */
+export type LiveOwnershipProof =
+  | { readonly kind: 'identity_row' }
+  | { readonly kind: 'direct_owner_fk'; readonly parents: readonly DbRowRef[] }
+  | { readonly kind: 'multihop_fk_walk'; readonly lineage: readonly DbRowRef[] }
+
+/** Every ancestor row a proof vetted (`identity_row`: none), the rows a consumer checks against foreign custody. */
+export function proofRowsOf(proof: LiveOwnershipProof): readonly DbRowRef[] {
+  switch (proof.kind) {
+    case 'identity_row':
+      return []
+    case 'direct_owner_fk':
+      return proof.parents
+    case 'multihop_fk_walk':
+      return proof.lineage
+    default:
+      return assertNever(proof, 'LiveOwnershipProof')
+  }
+}
+
+/**
+ * The direct owner FK parents a proof attests for the host's row-bound custody premise (`hostPlantedRowCustodyOf`):
+ * `direct_owner_fk`'s parents; none for an `identity_row` (no fresh-tenant attestation) nor, until the kernel reads walked
+ * lineage, a `multihop_fk_walk` (its `lineage` rides `proofRowsOf` for the foreign-parent check and telemetry).
+ */
+export function ownerFkParentsOf(proof: LiveOwnershipProof): readonly DbRowRef[] {
+  return proof.kind === 'direct_owner_fk' ? proof.parents : []
+}
+
+/** One row's live custody for an owner: `owned` with its proof, or the typed non-owned custody. */
+export type AnchoredCustody =
+  | { readonly kind: 'owned'; readonly proof: LiveOwnershipProof }
+  | { readonly kind: 'unowned'; readonly owner: Exclude<RowOwnerCustody, { kind: 'owned' }> }
+
+const U6_UNOWNED: AnchoredCustody = {
+  kind: 'unowned',
+  owner: { kind: 'owner_fk_unproven', reason: 'U6' },
+}
+
+/**
+ * The live custody of the present row `ref` with `cells` for the owner whose live `anchors` are given (`undefined`: no
+ * such resolved persona, `U6`): `no_owner_fk` when the catalog declares no FK into or out of its table, else hop 1, then
+ * every walk (`walkOwnership`). Throws on a read failure.
+ */
+export async function anchoredCustodyOf(
   plant: DbPlant,
-  res: LiveOwnershipResolution,
-  target: OwnedRowTarget,
+  graph: DbSchemaGraph,
+  ref: DbRowRef,
+  anchors: OwnerAnchors | undefined,
   cells: ReadonlyMap<string, string | null>,
   signal: AbortSignal,
-): Promise<{ readonly owner: RowOwnerCustody; readonly ownerParents: readonly DbRowRef[] }> {
-  const graph = res.graph
-  const t = graph.tables.get(target.table)!
-  const none = { ownerParents: [] as DbRowRef[] }
-  if (hasNoOwnerFk(graph, target.table, t)) return { owner: { kind: 'no_owner_fk' }, ...none }
-  const claimed = target.owner
-  const persona =
-    claimed === null ? undefined : res.personas.find(p => norm(p.handle) === claimed.principal)
-  const anchors = persona === undefined ? undefined : res.anchorsOf.get(persona.handle)
-  if (claimed === null || anchors === undefined)
-    return { owner: { kind: 'owner_fk_unproven', reason: 'U6' }, ...none }
-  const ref = { table: target.table, pk: target.pk }
+): Promise<AnchoredCustody> {
+  const t = graph.tables.get(ref.table)
+  if (t === undefined) throw new Error(`row ownership: ${ref.table} left the catalog`)
+  if (hasNoOwnerFk(graph, ref.table, t)) return { kind: 'unowned', owner: { kind: 'no_owner_fk' } }
+  if (anchors === undefined) return U6_UNOWNED
   const owned = ownership(ref, fkEdgesOf(graph, t, cells), anchors)
-  const ownedBy = { kind: 'owned', principal: claimed.principal, tenant: claimed.tenant } as const
+  const parentsOf = (edges: readonly PlantedFkEdge[]) =>
+    edges.map(e => ({ table: e.parentTable, pk: e.parentPk }))
   switch (owned.kind) {
-    case 'owned': {
-      const ownerParents = owned.edges.map(e => ({ table: e.parentTable, pk: e.parentPk }))
-      return { owner: ownedBy, ownerParents }
-    }
+    case 'owned':
+      // Only the owner's own anchor row is `owned` with no owning edge (`ownership`).
+      return owned.edges.length === 0
+        ? { kind: 'owned', proof: { kind: 'identity_row' } }
+        : { kind: 'owned', proof: { kind: 'direct_owner_fk', parents: parentsOf(owned.edges) } }
     case 'refused':
-      return {
-        owner:
-          owned.reason === 'owner_identity_unresolved'
-            ? { kind: 'owner_identity_unresolved' }
-            : owned.reason === 'owner_fk_unproven'
-              ? { kind: 'owner_fk_unproven', reason: owned.unprovenReason }
-              : { kind: 'owner_fk_foreign' },
-        ...none,
+      switch (owned.reason) {
+        case 'owner_identity_unresolved':
+          return { kind: 'unowned', owner: { kind: 'owner_identity_unresolved' } }
+        case 'owner_fk_unproven':
+          return {
+            kind: 'unowned',
+            owner: { kind: 'owner_fk_unproven', reason: owned.unprovenReason },
+          }
+        default:
+          return { kind: 'unowned', owner: { kind: 'owner_fk_foreign' } }
       }
     case 'walk': {
       const starts = walkStartsOf(owned, cells)
       const inputs = starts.map(start => ({ row: ref, start, anchors: owned.anchors }))
       const verdict = combineWalks(starts, await walkOwnership(plant, graph, inputs, signal))
-      if (verdict.kind === 'owner_fk_foreign') return { owner: verdict, ...none }
-      if (verdict.kind === 'owner_fk_unproven')
-        return { owner: { kind: verdict.kind, reason: verdict.unprovenReason }, ...none }
-      const ownerParents = owned.edges.map(e => ({ table: e.parentTable, pk: e.parentPk }))
-      return { owner: ownedBy, ownerParents }
+      switch (verdict.kind) {
+        case 'owner_fk_foreign':
+          return { kind: 'unowned', owner: verdict }
+        case 'owner_fk_unproven':
+          return { kind: 'unowned', owner: { kind: verdict.kind, reason: verdict.unprovenReason } }
+        case 'owned':
+          return owned.edges.length > 0
+            ? { kind: 'owned', proof: { kind: 'direct_owner_fk', parents: parentsOf(owned.edges) } }
+            : { kind: 'owned', proof: { kind: 'multihop_fk_walk', lineage: verdict.lineage } }
+        default:
+          return assertNever(verdict, 'WalkedCustody')
+      }
     }
     default:
       return assertNever(owned, 'Ownership')
   }
 }
 
-interface FrontierRow {
-  readonly key: string
-  readonly row: DbRowObservation
-}
-
-/**
- * The grant frontier of the row `ref` with `cells` (module doc): its FK-ancestor closure (each read whole, cycle-safe)
- * and every row whose declared FK points at the row or one of those ancestors (one inbound hop). Frontier rows carry no
- * custody of their own (`owner_fk_unproven` `U6`): the kernel reads their cells, never a host verdict on them.
- */
-async function frontierOf(
-  plant: DbPlant,
-  graph: DbSchemaGraph,
-  ref: DbRowRef,
-  columns: readonly string[],
-  values: readonly (string | null)[],
-  signal: AbortSignal,
-): Promise<FrontierRow[]> {
-  const unclassified: RowOwnerCustody = { kind: 'owner_fk_unproven', reason: 'U6' }
-  const out = new Map<string, FrontierRow>()
-  const visited = new Set([rowKey(ref)])
-  const spaceLeft = () => {
-    if (out.size > DB_ROW_SNAPSHOT_MAX_ROWS) throw new FrontierCeilingError('row_ceiling')
-  }
-  const whole = (table: string): readonly [string, ...string[]] => {
-    const cols = wholeRowColumns(graph.tables.get(table)!)
-    if (cols === null) throw new FrontierCeilingError('cell_ceiling')
-    return cols
-  }
-  const parentsOf = (table: string, cols: readonly string[], vals: readonly (string | null)[]) =>
-    fkEdgesOf(graph, graph.tables.get(table)!, new Map(cols.map((c, i) => [c, vals[i] ?? null])))
-  // Ancestors: one batched read per depth.
-  const chain: DbRowRef[] = [ref]
-  let level = parentsOf(ref.table, columns, values).map(e => ({
-    table: e.parentTable,
-    pk: e.parentPk,
-  }))
-  while (level.length > 0) {
-    const fresh = [...new Map(level.map(r => [rowKey(r), r] as const)).values()].filter(
-      r => !visited.has(rowKey(r)),
-    )
-    for (const r of fresh) visited.add(rowKey(r))
-    const reqs = fresh.map(r => ({
-      table: r.table,
-      keyColumn: singlePkOf(graph, r.table)!,
-      key: r.pk,
-      columns: whole(r.table),
-    }))
-    const rows = await selectWhole(plant, reqs, signal)
-    level = []
-    for (const [i, r] of fresh.entries()) {
-      const found = rows[i]!
-      if (found.length !== 1) continue
-      const schema = graph.tables.get(r.table)!
-      out.set(rowKey(r), {
-        key: rowKey(r),
-        row: observeRow(schema, r, reqs[i]!.columns, found[0]!, unclassified),
-      })
-      spaceLeft()
-      chain.push(r)
-      level.push(
-        ...parentsOf(r.table, reqs[i]!.columns, found[0]!).map(e => ({
-          table: e.parentTable,
-          pk: e.parentPk,
-        })),
-      )
+/** A target row's live custody, its `owned` custody naming the target's claimed owner (`LiveCustody`). */
+export type LiveCustody =
+  | {
+      readonly kind: 'owned'
+      readonly owner: Extract<RowOwnerCustody, { kind: 'owned' }>
+      readonly proof: LiveOwnershipProof
     }
-  }
-  // Inbound: every row referencing the row or an ancestor through a declared FK to its own key.
-  const inbound: { readonly via: string; readonly req: DbRowSelect }[] = []
-  for (const r of chain) {
-    const pk = singlePkOf(graph, r.table)
-    for (const [via, j] of graph.tables)
-      for (const fk of j.foreignKeys.filter(f => f.refTable === r.table && f.refColumn === pk))
-        inbound.push({
-          via,
-          req: { table: via, keyColumn: fk.column, key: r.pk, columns: whole(via) },
-        })
-  }
-  const found = await selectWhole(
-    plant,
-    inbound.map(i => i.req),
-    signal,
-  )
-  for (const [i, { via, req }] of inbound.entries()) {
-    const schema = graph.tables.get(via)!
-    const jPk = singlePkOf(graph, via)
-    for (const vals of found[i]!) {
-      const pk =
-        jPk === null ? tupleKey(req.columns, vals) : (vals[req.columns.indexOf(jPk)] ?? null)
-      if (pk === null) continue
-      const key = rowKey({ table: via, pk })
-      if (visited.has(key) || out.has(key)) continue
-      out.set(key, {
-        key,
-        row: observeRow(schema, { table: via, pk }, req.columns, vals, unclassified),
-      })
-      spaceLeft()
-    }
-  }
-  return [...out.values()]
-}
+  | { readonly kind: 'unowned'; readonly owner: Exclude<RowOwnerCustody, { kind: 'owned' }> }
 
-/** Present same-table frontier siblings re-classified by the ONE live `custodyOf` walk against `target.owner`. */
-export async function classifyFrontierSiblings(
+/** The live owner custody of one present target row from its own cells (`anchoredCustodyOf` for its claimed owner). */
+export async function liveCustodyOf(
   plant: DbPlant,
-  resolution: LiveOwnershipResolution,
+  res: LiveOwnershipResolution,
   target: OwnedRowTarget,
-  frontier: readonly FrontierRow[],
+  cells: ReadonlyMap<string, string | null>,
   signal: AbortSignal,
-): Promise<readonly FrontierRow[]> {
-  const out: FrontierRow[] = []
-  for (const f of frontier) {
-    if (f.row.table !== target.table || f.row.presence !== 'present') {
-      out.push(f)
-      continue
-    }
-    const cells = new Map(
-      f.row.cells.map(c => [c.column, c.value.kind === 'text' ? c.value.spelling : null]),
-    )
-    const { owner } = await custodyOf(plant, resolution, { ...target, pk: f.row.pk }, cells, signal)
-    out.push({ key: f.key, row: { ...f.row, owner } })
-  }
-  return out
-}
-
-/**
- * One keyed row's live custody and grant frontier (module doc). The row is read whole by its single-column primary
- * key; a row the read does not find exactly once is `owner_fk_unproven` with no frontier. Throws on a read failure.
- */
-export async function classifyRowWithFrontier(
-  plant: DbPlant,
-  target: OwnedRowTarget,
-  resolution: LiveOwnershipResolution,
-  signal: AbortSignal,
-): Promise<FrontierClassification> {
-  const graph = resolution.graph
-  const t = graph.tables.get(target.table)
-  const keyColumn = singlePkOf(graph, target.table)
-  if (t === undefined || keyColumn === null)
-    throw new Error(`row ownership: ${target.table} has no single-column primary key`)
-  const columns = wholeRowColumns(t)
-  if (columns === null) return { kind: 'truncated', cause: 'cell_ceiling' }
-  const [rows] = await selectWhole(
-    plant,
-    [{ table: target.table, keyColumn, key: target.pk, columns }],
-    signal,
-  )
-  if (rows!.length !== 1)
-    return {
-      kind: 'classified',
-      owner: { kind: 'owner_fk_unproven', reason: 'U6' },
-      ownerParents: [],
-      links: [],
-    }
-  const values = rows![0]!
-  const cells = new Map(columns.map((c, i) => [c, values[i] ?? null] as const))
-  try {
-    const custody = await custodyOf(plant, resolution, target, cells, signal)
-    const ref = { table: target.table, pk: target.pk }
-    const read = await frontierOf(plant, graph, ref, columns, values, signal)
-    const frontier =
-      custody.owner.kind === 'owned' && target.owner !== null
-        ? await classifyFrontierSiblings(plant, resolution, target, read, signal)
-        : read
-    const links = new Map(frontier.map(f => [f.key, f.row] as const))
-    // A party identity row keeps its party custody even when it is also an FK ancestor of the row.
-    for (const r of resolution.partyIdentityRows)
-      if (rowKey(r) !== rowKey(ref)) links.set(rowKey(r), r)
-    if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
-    return { kind: 'classified', ...custody, links: [...links.values()] }
-  } catch (err) {
-    if (err instanceof FrontierCeilingError) return { kind: 'truncated', cause: err.ceiling }
-    throw err
-  }
+): Promise<LiveCustody> {
+  const claimed = target.owner
+  const persona =
+    claimed === null ? undefined : res.personas.find(p => norm(p.handle) === claimed.principal)
+  const anchors = persona === undefined ? undefined : res.anchorsOf.get(persona.handle)
+  const ref = { table: target.table, pk: target.pk }
+  const c = await anchoredCustodyOf(plant, res.graph, ref, anchors, cells, signal)
+  if (c.kind === 'unowned') return c
+  if (claimed === null)
+    return { kind: 'unowned', owner: { kind: 'owner_fk_unproven', reason: 'U6' } }
+  const owner = { kind: 'owned', principal: claimed.principal, tenant: claimed.tenant } as const
+  return { kind: 'owned', owner, proof: c.proof }
 }

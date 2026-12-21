@@ -26,6 +26,10 @@
  *   - while an outsider persona is unresolved (`OutsiderGuard` `unresolved`), a reached non-owner row of a principal
  *     table ends its branch as `owner_fk_unproven` (`U4`: it may be that outsider's identity / tenant-root row), and only
  *     a reached owner tenant root (never the owner's identity row alone) makes the row `owned` (else `U5`).
+ * An `owned` outcome carries its walked `lineage`: the BFS chain of entered rows from the walk's first hop to the owner
+ * anchor that proved it (the owner tenant root under an unresolved guard; a pure-link-proved row ends its own chain), so
+ * a `>= 2`-hop owner (`child -> container -> tenant`) keeps every intermediate ancestor the walk vetted (each reached row
+ * of the closure is checked for a foreign anchor, so a shared intermediate container is never `owned`).
  * An `owner_fk_unproven` outcome also names the tables that stopped the proof (`blockedTables`, telemetry only): `U4`
  * the reached non-owner principal rows' tables, `U5` / `U6` every table the walk reached.
  * The walk costs one batched engine read for the membership rows plus one per ancestor depth, shared by every request.
@@ -94,7 +98,11 @@ export interface OwnershipWalkInput {
 export type WalkUnprovenReason = 'U4' | 'U5' | 'U6'
 
 export type OwnershipWalkOutcome =
-  | { readonly kind: 'owned' }
+  | {
+      readonly kind: 'owned'
+      /** The walked chain, first hop first, ending at the proving owner anchor (module doc; never the walked row). */
+      readonly lineage: readonly DbRowRef[]
+    }
   | { readonly kind: 'owner_fk_foreign' }
   | {
       readonly kind: 'owner_fk_unproven'
@@ -155,7 +163,10 @@ async function runSelects(
 type Select = { readonly req: DbRowSelect; readonly sink: (rows: Rows) => void }
 
 interface WalkState {
-  readonly visited: Set<string>
+  /** Every entered row by key, with the row it was entered from (`null`: a first hop of the walk). */
+  readonly visited: Map<string, { readonly ref: DbRowRef; readonly from: string | null }>
+  /** Owner anchors in BFS order (`root`: an owner tenant root, or a row a pure link proved). */
+  readonly anchors: { readonly key: string; readonly root: boolean }[]
   /** Tables of every reached row (the marker row excluded) and of every non-owner principal row that blocked. */
   readonly reached: Set<string>
   readonly blocked: Set<string>
@@ -165,7 +176,6 @@ interface WalkState {
   unproven: boolean
 }
 
-const OWNED: OwnershipWalkOutcome = { kind: 'owned' }
 const unproven = (
   unprovenReason: WalkUnprovenReason,
   tables: ReadonlySet<string>,
@@ -254,6 +264,7 @@ function continuations(
   settle: (run: () => void) => void,
 ): Select[] {
   const t = graph.tables.get(ref.table)!
+  const key = rowKey(ref)
   const out: Select[] = []
   const up = outbound(graph, t)
   const [first, ...rest] = [...new Set(up.map(f => f.column))]
@@ -299,9 +310,32 @@ function continuations(
     if (!proved) return
     s.own = true
     s.ownRoot = true
+    s.anchors.push({ key, root: true })
     for (const next of siblings) enter(next)
   })
   return out
+}
+
+/** The entered chain ending at `key`, first hop first (cycle-safe: each row is entered once, from an earlier row). */
+function lineageTo(s: WalkState, key: string): DbRowRef[] {
+  const chain: DbRowRef[] = []
+  for (let at: string | null = key; at !== null;) {
+    const v = s.visited.get(at)
+    if (v === undefined) break
+    chain.push(v.ref)
+    at = v.from
+  }
+  return chain.reverse()
+}
+
+/** The owned outcome through the first anchor `pick` admits (BFS order: the shortest walked chain). */
+function ownedBy(
+  s: WalkState,
+  pick: (a: WalkState['anchors'][number]) => boolean,
+): OwnershipWalkOutcome {
+  const anchor = s.anchors.find(pick)
+  if (anchor === undefined) throw new Error('seed adoption: owned walk recorded no anchor')
+  return { kind: 'owned', lineage: lineageTo(s, anchor.key) }
 }
 
 /** One walk's verdict: a foreign anchor, then an unproven principal row, refuses; else the guard's owner anchor owns. */
@@ -310,9 +344,9 @@ function verdict(s: WalkState, guard: OutsiderGuard): OwnershipWalkOutcome {
   if (s.unproven) return unproven('U4', s.blocked)
   switch (guard.kind) {
     case 'all_resolved':
-      return s.own ? OWNED : unproven('U6', s.reached)
+      return s.own ? ownedBy(s, () => true) : unproven('U6', s.reached)
     case 'unresolved':
-      return s.ownRoot ? OWNED : unproven('U5', s.reached)
+      return s.ownRoot ? ownedBy(s, a => a.root) : unproven('U5', s.reached)
     default:
       return assertNever(guard, 'OutsiderGuard')
   }
@@ -326,7 +360,8 @@ export async function walkOwnership(
   signal: AbortSignal,
 ): Promise<OwnershipWalkOutcome[]> {
   const state = inputs.map((i): WalkState => ({
-    visited: new Set([rowKey(i.row)]),
+    visited: new Map([[rowKey(i.row), { ref: i.row, from: null }]]),
+    anchors: [],
     reached: new Set<string>(),
     blocked: new Set<string>(),
     own: false,
@@ -335,14 +370,16 @@ export async function walkOwnership(
     unproven: false,
   }))
   const links = [...graph.tables].filter(([, t]) => isPureLink(graph, t))
-  let frontier: { readonly at: number; readonly ref: DbRowRef }[] = []
+  /** `from`: the key of the row it was reached from (`null`: a first hop). */
+  type Step = { readonly at: number; readonly ref: DbRowRef; readonly from: string | null }
+  let frontier: Step[] = []
   const membership: Select[] = []
   for (const [at, { row, start }] of inputs.entries()) {
     const t = graph.tables.get(row.table)
     if (t === undefined) throw new Error(`seed adoption: ${row.table} left the catalog`)
     switch (start.kind) {
       case 'principal_parent':
-        frontier.push({ at, ref: start.parent })
+        frontier.push({ at, ref: start.parent, from: null })
         continue
       case 'marker_row':
         break
@@ -350,13 +387,13 @@ export async function walkOwnership(
         return assertNever(start, 'WalkStart')
     }
     for (const ref of parentsOf(outbound(graph, t), c => start.cells.get(c) ?? null))
-      frontier.push({ at, ref })
+      frontier.push({ at, ref, from: null })
     membership.push(
       ...inbound(
         graph,
         row,
         () => true,
-        ref => frontier.push({ at, ref }),
+        ref => frontier.push({ at, ref, from: null }),
       ),
     )
   }
@@ -366,11 +403,11 @@ export async function walkOwnership(
     frontier = []
     const batch: Select[] = []
     const settles: (() => void)[] = []
-    for (const { at, ref } of level) {
+    for (const { at, ref, from } of level) {
       const s = state[at]!
       const key = rowKey(ref)
       if (s.foreign || s.visited.has(key)) continue
-      s.visited.add(key)
+      s.visited.set(key, { ref, from })
       s.reached.add(ref.table)
       const anchors = inputs[at]!.anchors
       const { own, ownRoots, foreign, outsiders } = anchors
@@ -378,6 +415,7 @@ export async function walkOwnership(
       else if (own.has(key)) {
         s.own = true
         s.ownRoot ||= ownRoots.has(key)
+        s.anchors.push({ key, root: ownRoots.has(key) })
       } else if (outsiders.kind === 'unresolved' && outsiders.principalTables.has(ref.table)) {
         s.unproven = true
         s.blocked.add(ref.table)
@@ -389,7 +427,7 @@ export async function walkOwnership(
             ref,
             s,
             anchors,
-            next => frontier.push({ at, ref: next }),
+            next => frontier.push({ at, ref: next, from: key }),
             run => settles.push(run),
           ),
         )

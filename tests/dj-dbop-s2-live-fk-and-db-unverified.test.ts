@@ -31,8 +31,8 @@ import type { LabPlantPersona } from '../src/server/runtime/lab/lab-db-plant-sta
 import {
   classifyFrontierSiblings,
   classifyRowWithFrontier,
-  resolveLiveRowOwnership,
-} from '../src/server/runtime/lab/lab-db-row-ownership.ts'
+} from '../src/server/runtime/lab/lab-db-row-frontier.ts'
+import { resolveLiveRowOwnership } from '../src/server/runtime/lab/lab-db-row-ownership.ts'
 import { canaryTokenOf } from '../src/server/runtime/lab/db-row-snapshot.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
@@ -155,8 +155,11 @@ describe('classifyRowWithFrontier', () => {
     )
     assert.equal(c.kind, 'classified')
     if (c.kind !== 'classified') return
-    assert.equal(c.owner.kind, 'owned')
-    assert.ok(c.ownerParents.some(p => p.table === 'users' && p.pk === '102'))
+    assert.equal(c.custody.kind, 'owned')
+    if (c.custody.kind !== 'owned') return
+    assert.equal(c.custody.proof.kind, 'direct_owner_fk')
+    const parents = c.custody.proof.kind === 'direct_owner_fk' ? c.custody.proof.parents : []
+    assert.ok(parents.some(p => p.table === 'users' && p.pk === '102'))
     assert.ok(
       c.links.some(l => l.table === 'projects' && l.pk === '7'),
       'the FK ancestor rides the frontier',
@@ -188,14 +191,14 @@ describe('classifyRowWithFrontier', () => {
       res,
       signal(),
     )
-    assert.deepEqual(w.kind === 'classified' ? w.owner : w, { kind: 'no_owner_fk' })
+    assert.deepEqual(w.kind === 'classified' ? w.custody.owner : w, { kind: 'no_owner_fk' })
     const gone = await classifyRowWithFrontier(
       plant,
       { table: 'notes', pk: '999', owner: BOB },
       res,
       signal(),
     )
-    assert.deepEqual(gone.kind === 'classified' ? gone.owner : gone, {
+    assert.deepEqual(gone.kind === 'classified' ? gone.custody.owner : gone, {
       kind: 'owner_fk_unproven',
       reason: 'U6',
     })
@@ -290,7 +293,7 @@ describe('bound lab DB snapshot port', () => {
       conn(seedDb(`INSERT INTO activity_feed (actor_id, body) VALUES (102, '${M.bob}');`)),
     ])
     assert.deepEqual(await dup.locate([{ owner: 'bob', plaintext: M.bob }], ctx, signal()), [
-      { kind: 'refused', reason: 'row_ambiguous' },
+      { kind: 'refused', reason: 'row_ambiguous', cause: 'multiple_owned_rows' },
     ])
   })
 

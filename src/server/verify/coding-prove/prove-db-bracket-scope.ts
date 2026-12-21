@@ -68,7 +68,7 @@ export function sealedCapture(read: DbRowRead): DbSnapshotCapture {
 }
 
 /** One signed read's live plane as a bracket keeps it beside the fact (`DbSnapshotReadOutcome` members). */
-export type ReadPlane = Pick<DbSnapshotReadOutcome, 'ownerParents' | 'unresolvedParties'>
+export type ReadPlane = Pick<DbSnapshotReadOutcome, 'ownerProofs' | 'unresolvedParties'>
 
 /** The probe's actor has no live identity row (by persona id or canonical alias): its link to the row is unseen. */
 export const actorUnresolved = (plane: ReadPlane, actor: string): boolean =>
@@ -266,6 +266,9 @@ export async function locatedTargetsOf(
       core.onCounter?.(
         `coding_prove.db_canary_locate.${at?.kind === 'refused' ? at.reason : 'missing'}`,
       )
+      // The typed ambiguity cause (`owned_plus_no_fk_copy`: seed that table's row directly before the round).
+      if (at?.kind === 'refused' && at.reason === 'row_ambiguous')
+        core.onCounter?.(`coding_prove.db_canary_locate.row_ambiguous.${at.cause}`)
       // The unverified cause (failed candidates, discovery or read error) rides the round's host notes.
       if (at?.kind === 'refused' && at.reason === 'database_unverified')
         recordProveNote(state.notes, 'db_canary_locate.database_unverified', at.detail)
