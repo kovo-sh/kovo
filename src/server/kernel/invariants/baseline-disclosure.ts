@@ -366,17 +366,22 @@ function collectRequestTokensBySource(entry: HostTranscriptEntry): {
   // c60-16563c58c0: the JSON decode folds a repeated object key last-wins, dropping the shadowed values the wire
   // carried (a first-wins server may read them). Such a body also contributes every decoded scalar literal of its raw
   // text (keys included: union = fail closed); an undecodable literal or one past the leaf ceiling fails closed.
-  const dupKeyLiterals =
-    req.bodyFormat === 'json' && bodyText !== null && repeatsJsonKey(bodyText)
-      ? jsonScalarLiterals(bodyText)
-      : []
+  const folded = req.bodyFormat === 'json' && bodyText !== null && repeatsJsonKey(bodyText)
+  const dupKeyLiterals = folded ? jsonScalarLiterals(bodyText) : []
   const dupKeyTruncated = dupKeyLiterals === null || dupKeyLiterals.length > MAX_WIRE_LEAVES
   if (!dupKeyTruncated) for (const t of dupKeyLiterals) add(queryAndBodyTokens, t)
+  // c60-24685bae2a: the decoder marks that lossy fold `truncated`; the literals above recover every copy, so only a
+  // ceiling cut of the same header + body leaves (re-walked from the parsed document) still fails closed.
+  const parsed = folded ? asJson(bodyText) : undefined
+  const reqCut = !folded
+    ? req.truncated
+    : parsed === undefined ||
+      extractWireLeafSet({ json: parsed, headers: entry.step.requestHeaders ?? null }).truncated
   return {
     pathTokens,
     queryAndBodyTokens,
     headerTokens,
-    truncated: req.truncated || queryTruncated || bodyText === null || dupKeyTruncated,
+    truncated: reqCut || queryTruncated || bodyText === null || dupKeyTruncated,
   }
 }
 

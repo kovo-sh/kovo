@@ -179,12 +179,15 @@ export const stringLeaf = (
 
 type Decoder = (body: string, sink: Sink, boundary: string | null) => boolean
 
+/** A JSON document that repeats a key inside one object is lossy (last-wins fold, as in {@link decodeNdjson}): the
+ * shadowed value is never a leaf, so the set is `truncated` (no consumer may read that value as absent). */
 const decodeJson: Decoder = (body, sink) => {
   const t = body.trim()
   if (!t || !looksJson(t)) return false
   const p = parseJson(t)
   if (!p.ok) return false
   walkInto(sink, p.value, 'json:', 'json')
+  if (repeatsJsonKey(t)) sink.truncated = true
   return true
 }
 
