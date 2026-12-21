@@ -516,7 +516,8 @@ export const labBootFixes = result =>
         remediation(`Test ${c.service} on port ${c.port}`, `${LAB_BOOT} --service ${c.service} --port ${c.port}`),
       )
     : result.kind === 'vendor_choice'
-      ? result.questions.flatMap(q => q.options.map(o => remediation(`If the user picks: ${o.text}`, o.command)))
+      ? // Each option's own command waits in data.vendorQuestions: the fix after the user's choice is a new boot.
+        [remediation('Run the command of the option the user picks (data.vendorQuestions), then boot again', LAB_BOOT)]
       : result.kind === 'failed' && result.fixBy === 'compose_file'
         ? [remediation('Retry after updating the lab configuration', LAB_BOOT)]
         : result.kind === 'failed' && result.fixBy === 'sandbox_memory'

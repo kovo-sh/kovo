@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { repeatedFacts } from './helpers/envelope-repeats.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string): Promise<any> =>
@@ -203,9 +204,15 @@ function io(cwd: string) {
   return { overrides, out: () => ({ stdout, stderr }) }
 }
 
+/** Each fact once: no `--json` envelope repeats a sentence in a second field. */
+function onceEach(out: { stdout: string }) {
+  assert.deepEqual(repeatedFacts(JSON.parse(out.stdout)), [], out.stdout)
+}
+
 async function cli(cwd: string, argv: string[]) {
   const sink = io(cwd)
   const code = await runCli(argv, sink.overrides)
+  if (argv.includes('--json')) onceEach(sink.out())
   return { code, ...sink.out() }
 }
 
@@ -218,6 +225,7 @@ async function add(cwd: string, flags: Record<string, unknown>, secretIo: Record
     [],
     secretIo,
   )
+  onceEach(sink.out())
   return { code, ...sink.out() }
 }
 
@@ -583,7 +591,9 @@ test('scan with a thin persona set still runs and names the missing pair', async
   const env = JSON.parse(r.stdout)
   assert.equal(env.data.personas.coverage.kind, 'thin')
   assert.deepEqual(env.data.personas.coverage.missing, ['cross_tenant'])
-  assert.match(env.data.message, /Add a test account in another tenant/)
+  // The note is said once, in data.personas.coverage.hint; the message points there.
+  assert.match(env.data.personas.coverage.hint, /Add a test account in another tenant/)
+  assert.match(env.data.message, /Coverage is thin: read data\.personas\.coverage\.hint\./)
 })
 
 test('scan --persona refuses an unknown persona or a signed-out tier before creating anything', async t => {

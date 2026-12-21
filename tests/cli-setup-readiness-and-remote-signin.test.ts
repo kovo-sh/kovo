@@ -183,6 +183,7 @@ test('--app-url registers a project, and a different --app-url after setup is re
   const done = await h.cli([
     'setup',
     '--json',
+    '--full',
     '--skip-model-key',
     '--app-url',
     'http://127.0.0.1:4000',

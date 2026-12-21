@@ -20,18 +20,32 @@ test('setup ends in the chat: no browser opens, and the dashboard waits for kovo
   assert.equal(result.envelope?.remediation[0]?.command, 'kovo persona list --json')
 })
 
-test('a person at a terminal reads a plain ready line pointing at their agent and kovo login', async t => {
+test('a person setting up alone in a terminal reads what to run next there, and kovo login', async t => {
   const { cli } = harness(t)
   const result = await cli(['setup', '--skip-model-key', '--app-current'])
   assert.equal(result.code, 0, result.stderr)
   assert.match(
     result.stdout,
-    /^Kovo is ready\. Go back to your coding agent: it sets up the test accounts/,
+    /^Kovo is ready\. Next, from the app's folder, add the test accounts \(`kovo persona add --help`\) and run the first scan \(`kovo scan`\)\./,
   )
+  assert.doesNotMatch(result.stdout, /coding agent/)
   assert.match(result.stdout, /To open the dashboard, run `kovo login`/)
   assert.doesNotMatch(result.stdout, /kovo persona list --json|kovo login --json/)
   assert.match(result.stderr, /\[kovo\] Finishing setup/)
   assert.doesNotMatch(result.stderr, /Preparing the dashboard/)
+})
+
+test('a person whose coding agent drives setup finishes in the terminal and is sent back to the agent', async t => {
+  const { cli } = harness(t)
+  const asked = await cli(['setup', '--json', '--skip-model-key'])
+  assert.equal(asked.data.next.step, 'app', JSON.stringify(asked.data))
+  const result = await cli(['setup', '--app-current'])
+  assert.equal(result.code, 0, result.stderr)
+  assert.match(
+    result.stdout,
+    /^Kovo is ready\. Go back to your coding agent: it sets up the test accounts and runs the first scan\./,
+  )
+  assert.match(result.stdout, /To open the dashboard, run `kovo login`/)
 })
 
 test('a rejected piped key offers the still-waiting browser sign-in link in data.signInUrl', async t => {

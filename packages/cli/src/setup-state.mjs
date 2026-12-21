@@ -429,6 +429,7 @@ export function statusData(state) {
   const step = nextStep(state)
   const done = SETUP_STEPS.filter(s => state.steps[s].status === 'done')
   const skipped = SETUP_STEPS.filter(s => state.steps[s].status === 'skipped')
+  const pending = SETUP_STEPS.filter(s => !isPassed(state.steps[s]))
   const steps = SETUP_STEPS.map(s => ({ step: s, ...state.steps[s] }))
   const base = {
     startedAt: state.startedAt,
@@ -438,6 +439,7 @@ export function statusData(state) {
     signInFailure: state.signInFailure ?? null,
     done,
     skipped,
+    pending,
     steps,
   }
   if (step === null) return { ...base, complete: true, next: { kind: 'complete' } }

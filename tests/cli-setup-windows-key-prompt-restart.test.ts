@@ -97,7 +97,7 @@ test('agent-driven, restart pending: a refused typed key stops at once in plain 
   assert.equal(existsSync(signin.pendingKeyFile(h.home)), false)
 
   // The refusal is recorded: status reports it, beside the browser sign-in that still waits.
-  const status = await h.cli(['status', '--json'])
+  const status = await h.cli(['status', '--json', '--full'])
   assert.equal(status.data.signInFailure.stage, 'key_check')
   assert.match(status.data.signInFailure.reason, /OpenRouter rejected that key/)
   assert.match(status.data.message, /OpenRouter rejected that key/)

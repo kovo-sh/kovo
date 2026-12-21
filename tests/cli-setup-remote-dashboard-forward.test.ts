@@ -11,7 +11,7 @@ type ReadyModule = {
   readyReport: (
     ctx: { env: Record<string, string> },
     ready: { dashboardUrl: string },
-    surface: 'agent' | 'terminal' | 'resume_window',
+    reader: 'agent' | 'person_with_agent' | 'person',
     user?: string,
   ) => Report
   remoteDashboardSteps: (
@@ -118,11 +118,26 @@ test('a local agent session gets no link: the first scan leads and kovo login --
   )
 })
 
-test('a person (terminal or the Windows resume window) is sent back to their agent, with kovo login for the dashboard', () => {
-  for (const surface of ['terminal', 'resume_window'] as const) {
-    const report = readyReport({ env: {} }, { dashboardUrl: 'http://127.0.0.1:8000' }, surface)
-    assert.match(report.message, /^Kovo is ready\. Go back to your coding agent/)
+test('a person whose agent drives setup is sent back to the agent, with kovo login for the dashboard', () => {
+  const report = readyReport({ env: {} }, { dashboardUrl: 'http://127.0.0.1:8000' }, 'person_with_agent')
+  assert.match(report.message, /^Kovo is ready\. Go back to your coding agent/)
+  assert.match(report.message, /run `kovo login`/)
+  assert.deepEqual(report.fixes, [])
+})
+
+test('a person setting up alone never reads "go back to your coding agent": the terminal names the next commands', () => {
+  for (const env of [{}, { SSH_CONNECTION: '1.2.3.4 5 10.0.0.5 22' }]) {
+    const report = readyReport({ env }, { dashboardUrl: 'http://127.0.0.1:8000' }, 'person', 'ryan')
+    assert.doesNotMatch(report.message, /coding agent|this chat/)
+    assert.match(report.message, /`kovo persona add --help`.*`kovo scan`/)
     assert.match(report.message, /run `kovo login`/)
     assert.deepEqual(report.fixes, [])
   }
+  const remote = readyReport(
+    { env: { SSH_CONNECTION: '1.2.3.4 5 10.0.0.5 22' } },
+    { dashboardUrl: 'http://127.0.0.1:8000' },
+    'person',
+    'ryan',
+  )
+  assert.ok(remote.message.includes('`ssh -N -L 8000:127.0.0.1:8000 ryan@10.0.0.5` on your own computer'))
 })

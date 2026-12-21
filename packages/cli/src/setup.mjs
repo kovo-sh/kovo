@@ -6,7 +6,7 @@ import { JOB_STARTING } from './background-job.mjs'
 import { gitTopLevel, listCandidates, resolveChoice } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labDown, labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
-import { labCommand, labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
 import { askLabVendors, scopeVendorQuestions } from './lab-vendors.mjs'
 import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
 import {
@@ -40,7 +40,7 @@ import {
 } from './setup-state.mjs'
 import { askApp, assertSameApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { acquireSetupLock, activeSetupRun } from './setup-lock.mjs'
-import { readyReport } from './setup-ready.mjs'
+import { readyReader, readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -297,10 +297,10 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
         const report = withCreditWarning(recordEmit, home, () => ctx.now())
         code = await runSetup(ctx, flags, deps, home, surface.kind, show, report)
       } while (window && stop?.data?.next?.kind === 'running')
-      if (window && stop) await notifyStopped(ctx, deps, stop)
+      if (window && stop) await notifyStopped(ctx, deps, stop, home)
       return code
     } catch (error) {
-      if (window) await notifyStopped(ctx, deps, { status: 'error', message: String(error?.message ?? error), data: {} })
+      if (window) await notifyStopped(ctx, deps, { status: 'error', message: String(error?.message ?? error), data: {} }, home)
       throw error
     } finally {
       typed = null
@@ -523,7 +523,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (revivedOnly) state = advance(home, 'ready', completed(state.steps.ready.details), ctx.now())
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.
   const { dashboardUrl } = state.steps.ready.details
-  const report = readyReport(ctx, { dashboardUrl }, surface)
+  const report = readyReport(ctx, { dashboardUrl }, readyReader(surface, state))
   return emit('ok', report.message, { ...statusData(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
@@ -720,7 +720,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     if (poll.kind === 'running') {
       return emit(
         'ok',
-        `Lab boot in progress: ${progressText(poll.progress)}. Run \`${labCommand(lab, LAB_BOOT)}\` again in about 30 seconds.`,
+        `Lab boot in progress: ${progressText(poll.progress)}. Check again in about 30 seconds.`,
         { job: runningJobData(poll), source },
         [remediation('Check the lab boot again', LAB_BOOT)],
       )

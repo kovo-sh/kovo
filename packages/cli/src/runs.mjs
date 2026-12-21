@@ -621,7 +621,8 @@ function personaNote(personas) {
  *   coverage: import('./persona-scan.mjs').PersonaCoverage }} p
  */
 function personaHint(p) {
-  if (p.approved.length) return p.coverage.hint ? ` ${p.coverage.hint}` : ''
+  // The coverage note is said once, in data.personas.coverage.hint.
+  if (p.approved.length) return p.coverage.hint ? ` Coverage is ${p.coverage.kind}: read data.personas.coverage.hint.` : ''
   if (!p.available.length) return ''
   return ` This project has test accounts (${p.available.map(x => x.handle).join(', ')}) that this scan did not use; `
     + 'pass --persona <handle> (at least two, in different tenants) to test signed in.'

@@ -5,6 +5,8 @@
 import { userInfo } from 'node:os'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { remediation } from './setup-recovery.mjs'
+import { agentDriven } from './setup-state.mjs'
+import { CliError } from './util.mjs'
 
 export const LOGIN = 'kovo login --json'
 /** Setup ends in the chat: the agent sets up the test accounts and runs the first scan, starting here. */
@@ -55,43 +57,66 @@ export function remoteDashboardSteps(env, dashboardUrl, user = userInfo().userna
 }
 
 /**
+ * Who reads the ready message: the agent (`kovo setup --json`), a person whose coding agent drives setup (it goes on
+ * in the chat), or a person setting up alone in the terminal (or the Windows resume window).
+ * @typedef {'agent' | 'person_with_agent' | 'person'} ReadyReader
+ */
+
+/**
+ * The same check the key prompt uses (`agentDriven`): "go back to your coding agent" only when an agent drives setup.
+ * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface
+ * @param {import('./setup-state.mjs').SetupState} state @returns {ReadyReader}
+ */
+export function readyReader(surface, state) {
+  if (surface === 'agent') return 'agent'
+  return agentDriven(state) ? 'person_with_agent' : 'person'
+}
+
+/** What a person setting up without an agent does next, in their terminal. */
+export const PERSON_NEXT =
+  'Next, from the app\'s folder, add the test accounts (`kovo persona add --help`) and run the first scan (`kovo scan`).'
+
+/**
  * @param {{ env: Record<string, string | undefined> }} ctx
  * @param {{ dashboardUrl: string }} ready the recorded `ready` step details
- * @param {import('./setup-windows.mjs').SetupSurface['kind']} surface who reads the message: an agent, or a person
- *   (their terminal, or the "Kovo setup" window after a Windows restart)
+ * @param {ReadyReader} reader who reads the message
  * @param {string} [user] the login user (defaults to the OS user)
  * @returns {{ message: string, data: { remote: boolean, signInUrl: null, signInExpiresAt: null,
  *   forwardCommand: string | null }, fixes: { text: string, command: string | null }[] }}
  */
-export function readyReport(ctx, ready, surface, user) {
+export function readyReport(ctx, ready, reader, user) {
   const firstScan = [remediation('Next: set up the test accounts, then run the first scan', FIRST_SCAN)]
-  if (isRemoteSession(ctx.env)) {
-    const steps = remoteDashboardSteps(ctx.env, ready.dashboardUrl, user)
-    return {
-      message:
-        'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
-        `(start with \`${FIRST_SCAN}\`). This is a remote (SSH) session, so no browser opened: the dashboard stays ` +
-        'on this server. Only if the user asks for the dashboard, give them the port-forward command in ' +
-        `data.forwardCommand to run on their own computer, then a fresh \`${LOGIN}\` link.`,
-      data: { remote: true, signInUrl: null, signInExpiresAt: null, forwardCommand: steps.command },
-      fixes: firstScan,
-    }
-  }
-  const data = { remote: false, signInUrl: null, signInExpiresAt: null, forwardCommand: null }
-  if (surface !== 'agent')
-    return {
-      message:
-        'Kovo is ready. Go back to your coding agent: it sets up the test accounts and runs the first scan. ' +
-        'To open the dashboard, run `kovo login` and open its one-time sign-in link.',
-      data,
-      fixes: [],
-    }
-  return {
-    message:
-      'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
-      `(start with \`${FIRST_SCAN}\`). No browser opened: the dashboard (${ready.dashboardUrl}) is optional. Only if ` +
-      `the user asks for it, run \`${LOGIN}\` and give them its one-time sign-in link.`,
-    data,
-    fixes: firstScan,
+  const remote = isRemoteSession(ctx.env)
+  const forwardCommand = remote ? remoteDashboardSteps(ctx.env, ready.dashboardUrl, user).command : null
+  const data = { remote, signInUrl: null, signInExpiresAt: null, forwardCommand }
+  // Over SSH the dashboard runs on this server: the forward command (in data) comes before a sign-in link.
+  const dashboard = remote
+    ? `To open the dashboard, first run \`${forwardCommand}\` on your own computer, then run \`kovo login\` here and open ` +
+      'its one-time sign-in link.'
+    : 'To open the dashboard, run `kovo login` and open its one-time sign-in link.'
+  switch (reader) {
+    case 'agent':
+      return {
+        message: remote
+          ? 'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
+            `(start with \`${FIRST_SCAN}\`). This is a remote (SSH) session, so no browser opened: the dashboard stays ` +
+            'on this server. Only if the user asks for the dashboard, give them the port-forward command in ' +
+            `data.forwardCommand to run on their own computer, then a fresh \`${LOGIN}\` link.`
+          : 'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
+            `(start with \`${FIRST_SCAN}\`). No browser opened: the dashboard (${ready.dashboardUrl}) is optional. ` +
+            `Only if the user asks for it, run \`${LOGIN}\` and give them its one-time sign-in link.`,
+        data,
+        fixes: firstScan,
+      }
+    case 'person_with_agent':
+      return {
+        message: `Kovo is ready. Go back to your coding agent: it sets up the test accounts and runs the first scan. ${dashboard}`,
+        data,
+        fixes: [],
+      }
+    case 'person':
+      return { message: `Kovo is ready. ${PERSON_NEXT} ${dashboard}`, data, fixes: [] }
+    default:
+      throw new CliError(`Unexpected ready reader: ${String(reader)}`)
   }
 }

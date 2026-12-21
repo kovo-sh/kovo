@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { parseAgentEnvelope } from '../../src/shared/agent-contract/envelope.ts'
+import { repeatedFacts } from './envelope-repeats.ts'
 
 const cliModule = '../../packages/cli/src/cli.mjs'
 const { runCli } = await import(cliModule)
@@ -185,6 +186,8 @@ export function harness(t: TestContext, platform = 'linux') {
     if (envelope) {
       assert.equal(stdout.trim().split('\n').length, 1)
       assert.equal(code, envelope.exitCode)
+      // Each fact once: only `--full` returns the step records that restate the message.
+      if (!args.includes('--full')) assert.deepEqual(repeatedFacts(envelope), [], stdout)
     }
     // The one-time link is printed only as the undelivered dashboard's relayable sign-in link, never on stderr.
     const offered = (envelope?.data as Record<string, unknown> | undefined)?.signInUrl === pairing
