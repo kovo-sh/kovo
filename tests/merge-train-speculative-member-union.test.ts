@@ -37,7 +37,7 @@ const PIN = 'agents/r305-close-pin'
 const SCRIPTS = 'agents/train-scripts'
 const pinRoute = dataFileRoute('tests/parity/corpus/synthetic-member-union-pin.json')
 /** The pin route's always-on parity set (empty when the path is not a kernel-metadata route: the first test fails). */
-const pinTests = pinRoute?.mode === 'kernel-metadata' ? pinRoute.tests : []
+const pinTests: readonly string[] = pinRoute?.mode === 'kernel-metadata' ? pinRoute.tests : []
 const SCRIPTS_TESTS = [
   'tests/merge-train-plans-append.test.ts',
   'tests/merge-train-raw-git-widen.test.ts',
