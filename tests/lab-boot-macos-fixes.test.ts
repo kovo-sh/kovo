@@ -205,7 +205,9 @@ test('several candidate ports: the one answering HTTP is the entry; a database p
   assert.equal(ready.kind, 'ready')
   assert.equal(ready.origin, f.origin('web', 3000))
   const overridden: Record<string, any> = JSON.parse(w.override()).services
-  const aliased = Object.keys(overridden).filter(name => overridden[name].networks?.default?.aliases)
+  const aliased = Object.keys(overridden).filter(
+    name => overridden[name].networks?.default?.aliases,
+  )
   assert.deepEqual(aliased.sort(), ['db', 'web'])
   assert.equal(lab.readLabRecord(f.home, f.project).restore.service, 'web')
 

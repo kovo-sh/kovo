@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { listenDisposable } from './helpers/disposable.ts'
 import { BUILD_GATE_IP, blockedLine, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -31,23 +32,28 @@ const MAPS = { name: 'Maps', host: 'maps.example.com', mode: 'test' }
 /** Start the real gate on loopback ports; every log line is kept. */
 async function realGate(t, config) {
   const lines = []
-  const started = await gate.startGate({ port: 0, relays: [], ...config }, line => lines.push(JSON.parse(line)))
+  const started = await gate.startGate({ port: 0, relays: [], ...config }, line =>
+    lines.push(JSON.parse(line)),
+  )
   t.after(() => started.close())
   return { started, lines, port: started.proxy.address().port }
 }
 
 /** An upstream on 127.0.0.1 that answers `hello <path>`. */
 async function upstream(t) {
-  const server = http.createServer((req, res) => res.end(`hello ${req.url}`))
-  await new Promise(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => server.close())
-  return server.address().port
+  const listener = await listenDisposable(t, (req, res) => res.end(`hello ${req.url}`), { host: '127.0.0.1' })
+  return listener.port
 }
 
 /** One absolute-form request through the proxy. */
 function viaProxy(proxyPort, url) {
   return new Promise((done, fail) => {
-    const req = http.request({ host: '127.0.0.1', port: proxyPort, path: url, headers: { host: new URL(url).host } })
+    const req = http.request({
+      host: '127.0.0.1',
+      port: proxyPort,
+      path: url,
+      headers: { host: new URL(url).host },
+    })
     req.on('response', res => {
       let body = ''
       res.on('data', c => (body += c))
@@ -61,7 +67,9 @@ function viaProxy(proxyPort, url) {
 /** A CONNECT through the proxy: the status line it answers. */
 function connectVia(proxyPort, authority) {
   return new Promise((done, fail) => {
-    const socket = net.connect(proxyPort, '127.0.0.1', () => socket.write(`CONNECT ${authority} HTTP/1.1\r\nhost: ${authority}\r\n\r\n`))
+    const socket = net.connect(proxyPort, '127.0.0.1', () =>
+      socket.write(`CONNECT ${authority} HTTP/1.1\r\nhost: ${authority}\r\n\r\n`),
+    )
     let seen = ''
     socket.on('data', chunk => {
       seen += chunk
@@ -76,11 +84,17 @@ function connectVia(proxyPort, authority) {
 test('the gate forwards an allowed host and refuses, with 403, every other one, recording each refusal by host name', async t => {
   const up = await upstream(t)
   const g = await realGate(t, { phase: 'runtime', allow: ['127.0.0.1'] })
-  assert.deepEqual(await viaProxy(g.port, `http://127.0.0.1:${up}/v1/ok`), { status: 200, body: 'hello /v1/ok' })
+  assert.deepEqual(await viaProxy(g.port, `http://127.0.0.1:${up}/v1/ok`), {
+    status: 200,
+    body: 'hello /v1/ok',
+  })
 
   const refused = await viaProxy(g.port, 'http://API.Vendor.example./v1/charges')
   assert.equal(refused.status, 403)
-  assert.match(refused.body, /^Kovo blocked api\.vendor\.example: it is not a lab service or a host listed in \.kovo\/lab\.json/)
+  assert.match(
+    refused.body,
+    /^Kovo blocked api\.vendor\.example: it is not a lab service or a host listed in \.kovo\/lab\.json/,
+  )
   assert.equal(await connectVia(g.port, 'api.vendor.example:443'), 'HTTP/1.1 403 Forbidden')
   assert.equal(await connectVia(g.port, `127.0.0.1:${up}`), 'HTTP/1.1 200 Connection Established')
   assert.deepEqual(
@@ -94,19 +108,20 @@ test('the gate forwards an allowed host and refuses, with 403, every other one, 
 
 test('the gate relays a published port to its lab service', async t => {
   const up = await upstream(t)
-  const relayPort = await new Promise(done => {
-    const probe = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = probe.address()
-      probe.close(() => done(port))
-    })
+  const g = await realGate(t, {
+    phase: 'runtime',
+    allow: [],
+    relays: [{ listen: 0, host: '127.0.0.1', port: up }],
   })
-  await realGate(t, { phase: 'runtime', allow: [], relays: [{ listen: relayPort, host: '127.0.0.1', port: up }] })
+  const relayPort = g.started.relays[0].address().port
   const answer = await new Promise((done, fail) =>
-    http.get({ host: '127.0.0.1', port: relayPort, path: '/through-relay' }, res => {
-      let body = ''
-      res.on('data', c => (body += c))
-      res.on('end', () => done(body))
-    }).on('error', fail),
+    http
+      .get({ host: '127.0.0.1', port: relayPort, path: '/through-relay' }, res => {
+        let body = ''
+        res.on('data', c => (body += c))
+        res.on('end', () => done(body))
+      })
+      .on('error', fail),
   )
   assert.equal(answer, 'hello /through-relay')
 })
@@ -130,12 +145,23 @@ function fixture(t, { manifest = { externalServices: [MAPS] }, services } = {}) 
       web: {
         build: { context: repo },
         networks: { default: null },
-        ports: [{ mode: 'ingress', host_ip: '127.0.0.1', target: 3000, published: '3000', protocol: 'tcp' }],
+        ports: [
+          {
+            mode: 'ingress',
+            host_ip: '127.0.0.1',
+            target: 3000,
+            published: '3000',
+            protocol: 'tcp',
+          },
+        ],
       },
       cache: { image: 'redis:7', networks: { default: null } },
       db: { image: 'postgres:16', networks: { default: null, internal: null } },
     },
-    networks: { default: { name: `${project}_default` }, internal: { name: `${project}_internal` } },
+    networks: {
+      default: { name: `${project}_default` },
+      internal: { name: `${project}_internal` },
+    },
   }
   return { repo, home: join(user, '.kovo-home'), project, model }
 }
@@ -154,7 +180,8 @@ function baseEngine(f, { build = ok() } = {}) {
       if (rest[0] === 'config') return ok(JSON.stringify(f.model))
       if (rest[0] === 'build') return build
       if (rest[0] === 'up') return ok()
-      if (rest[0] === 'ps') return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
+      if (rest[0] === 'ps')
+        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       if (rest[0] === 'logs') return ok('web log\n')
       return assert.fail(`unexpected compose ${rest.join(' ')}`)
     },
@@ -163,8 +190,10 @@ function baseEngine(f, { build = ok() } = {}) {
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
       if (cmd.startsWith('ps -aq --filter')) return ok('')
-      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
-      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`) return ok('{"kovo_default":{}}\n')
+      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
+        return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`)
+        return ok('{"kovo_default":{}}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       if (['network', 'cp', 'exec', 'volume', 'info'].includes(args[0])) return ok()
@@ -176,7 +205,12 @@ function baseEngine(f, { build = ok() } = {}) {
 
 function boot(f, engine) {
   return lab.labBoot(
-    { cwd: f.repo, now: () => 0, sleep: async () => {}, runner: async () => assert.fail('a plain folder never runs git') },
+    {
+      cwd: f.repo,
+      now: () => 0,
+      sleep: async () => {},
+      runner: async () => assert.fail('a plain folder never runs git'),
+    },
     {
       repo: f.repo,
       labRoot: f.repo,
@@ -185,7 +219,11 @@ function boot(f, engine) {
       port: 3000,
       engine,
       rpc: async name =>
-        name === 'createProject' ? { id: PROJECT_ID } : name === 'workspaceData' ? { projects: [] } : assert.fail(name),
+        name === 'createProject'
+          ? { id: PROJECT_ID }
+          : name === 'workspaceData'
+            ? { projects: [] }
+            : assert.fail(name),
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},
@@ -207,22 +245,38 @@ test('boot: internal lab networks, proxy env on every app service, and a runtime
   assert.deepEqual(result.blockedHosts, [])
 
   const override = parseOverride(overrides.at(-1))
-  assert.deepEqual(override.networks, { default: { internal: true }, internal: { internal: true }, 'kovo-egress-out': {} })
+  assert.deepEqual(override.networks, {
+    default: { internal: true },
+    internal: { internal: true },
+    'kovo-egress-out': {},
+  })
   for (const name of ['web', 'cache', 'db']) {
     const env = override.services[name].environment
     assert.equal(env.HTTPS_PROXY, 'http://kovo-egress:3128', name)
     assert.equal(env.http_proxy, 'http://kovo-egress:3128', name)
     assert.equal(env.NODE_USE_ENV_PROXY, '1', name)
-    for (const internal of ['localhost', '127.0.0.1', 'db', 'cache', 'web', 'mock-idp', 'mock-smtp'])
+    for (const internal of [
+      'localhost',
+      '127.0.0.1',
+      'db',
+      'cache',
+      'web',
+      'mock-idp',
+      'mock-smtp',
+    ])
       assert.ok(env.NO_PROXY.split(',').includes(internal), `${name} NO_PROXY has ${internal}`)
-    assert.deepEqual(override.services[name].depends_on, { 'kovo-egress': { condition: 'service_healthy' } })
+    assert.deepEqual(override.services[name].depends_on, {
+      'kovo-egress': { condition: 'service_healthy' },
+    })
   }
   // The published port moves to the gate (a service only on internal networks gets no port mapping).
   assert.equal(override.services.web.ports, 'RESET')
   assert.deepEqual(override.services.web.networks.default.aliases, [lab.labAlias(f.project, 'web')])
   const gateSvc = override.services['kovo-egress']
   assert.match(gateSvc.image, /^node:22-bookworm-slim@sha256:[0-9a-f]{64}$/)
-  assert.deepEqual(gateSvc.ports, [{ target: 20000, host_ip: '127.0.0.1', protocol: 'tcp', published: '3000' }])
+  assert.deepEqual(gateSvc.ports, [
+    { target: 20000, host_ip: '127.0.0.1', protocol: 'tcp', published: '3000' },
+  ])
   assert.deepEqual(Object.keys(gateSvc.networks).sort(), ['default', 'internal', 'kovo-egress-out'])
   assert.equal(gateSvc.read_only, true)
   assert.deepEqual(gateSvc.cap_drop, ['ALL'])
@@ -244,8 +298,11 @@ test('boot: builds go through the build gate (registries and listed hosts only),
   const gateCalls = []
   const wrapped = withEgressFakes(engine, {
     calls: gateCalls,
-    buildLog: blockedLine('build', 'cdn.tracker.example') + blockedLine('build', 'cdn.tracker.example'),
-    runtimeLog: `kovo-egress-1  | ${blockedLine('runtime', 'api.stripe.com')}`.repeat(6) + blockedLine('runtime', 'a.example'),
+    buildLog:
+      blockedLine('build', 'cdn.tracker.example') + blockedLine('build', 'cdn.tracker.example'),
+    runtimeLog:
+      `kovo-egress-1  | ${blockedLine('runtime', 'api.stripe.com')}`.repeat(6) +
+      blockedLine('runtime', 'a.example'),
   })
   const result = await boot(f, wrapped)
   assert.equal(result.kind, 'ready', JSON.stringify(result))
@@ -257,10 +314,19 @@ test('boot: builds go through the build gate (registries and listed hosts only),
 
   const run = gateCalls.find(c => c[0] === 'run')
   assert.ok(run, 'the build gate ran')
-  assert.deepEqual(run.slice(run.indexOf('--network'), run.indexOf('--network') + 2), ['--network', 'bridge'])
+  assert.deepEqual(run.slice(run.indexOf('--network'), run.indexOf('--network') + 2), [
+    '--network',
+    'bridge',
+  ])
   const config = runConfig(run)
   assert.equal(config.phase, 'build')
-  for (const allowed of ['registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org', 'deb.debian.org', 'maps.example.com'])
+  for (const allowed of [
+    'registry.npmjs.org',
+    'pypi.org',
+    'files.pythonhosted.org',
+    'deb.debian.org',
+    'maps.example.com',
+  ])
     assert.ok(config.allow.includes(allowed), `build allows ${allowed}`)
   for (const refused of ['api.stripe.com', 'db', 'cache'])
     assert.ok(!config.allow.includes(refused), `build refuses ${refused}`)
@@ -271,18 +337,32 @@ test('boot: builds go through the build gate (registries and listed hosts only),
     assert.ok(build.includes(`${v}=${proxy}`), `build arg ${v}`)
   assert.equal(build.at(-1), 'web')
   assert.ok(
-    gateCalls.findIndex(c => c.join(' ') === 'rm -f egressbuild0001') > gateCalls.findIndex(c => c[0] === 'run'),
+    gateCalls.findIndex(c => c.join(' ') === 'rm -f egressbuild0001') >
+      gateCalls.findIndex(c => c[0] === 'run'),
     'the build gate is removed after the builds',
   )
 
   const data = jobs.labData({ ...result, hostPorts: { kind: 'ports', ports: [] } })
-  assert.deepEqual(data.blockedHosts, result.blockedHosts, 'the ready envelope carries blockedHosts')
+  assert.deepEqual(
+    data.blockedHosts,
+    result.blockedHosts,
+    'the ready envelope carries blockedHosts',
+  )
 })
 
 test('boot: a failed build still reports what the build gate blocked in the lab_boot_failed data', async t => {
   const f = fixture(t)
-  const { engine } = baseEngine(f, { build: { code: 1, stdout: '', stderr: 'npm ERR! 403 Forbidden - GET http://cdn.tracker.example/x\n' } })
-  const result = await boot(f, withEgressFakes(engine, { buildLog: blockedLine('build', 'cdn.tracker.example') }))
+  const { engine } = baseEngine(f, {
+    build: {
+      code: 1,
+      stdout: '',
+      stderr: 'npm ERR! 403 Forbidden - GET http://cdn.tracker.example/x\n',
+    },
+  })
+  const result = await boot(
+    f,
+    withEgressFakes(engine, { buildLog: blockedLine('build', 'cdn.tracker.example') }),
+  )
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'build')
   assert.deepEqual(result.blockedHosts, [{ host: 'cdn.tracker.example', phase: 'build', count: 1 }])
@@ -292,7 +372,10 @@ test('boot: a failed build still reports what the build gate blocked in the lab_
 test('boot: a lab network that kept a route out (created before the gate) fails closed with a reboot fix', async t => {
   const f = fixture(t)
   const { engine } = baseEngine(f)
-  const result = await boot(f, withEgressFakes(engine, { internal: name => !name.endsWith('_default') }))
+  const result = await boot(
+    f,
+    withEgressFakes(engine, { internal: name => !name.endsWith('_default') }),
+  )
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'start')
   assert.equal(result.fixBy, 'kovo')
@@ -301,7 +384,11 @@ test('boot: a lab network that kept a route out (created before the gate) fails 
 })
 
 test('boot: an invalid .kovo/lab.json is refused before anything is built or started', async t => {
-  const f = fixture(t, { manifest: { externalServices: [{ name: 'Stripe', host: 'https://api.stripe.com/v1', mode: 'test' }] } })
+  const f = fixture(t, {
+    manifest: {
+      externalServices: [{ name: 'Stripe', host: 'https://api.stripe.com/v1', mode: 'test' }],
+    },
+  })
   const { engine, calls } = baseEngine(f)
   const result = await boot(f, withEgressFakes(engine))
   assert.equal(result.kind, 'failed')
@@ -312,7 +399,12 @@ test('boot: an invalid .kovo/lab.json is refused before anything is built or sta
 })
 
 test('boot: a lab file may not take the egress gate service name', async t => {
-  const f = fixture(t, { services: { 'kovo-egress': { image: 'x', networks: { default: null }, expose: ['3000'] }, web: { image: 'y', networks: { default: null }, expose: ['3000'] } } })
+  const f = fixture(t, {
+    services: {
+      'kovo-egress': { image: 'x', networks: { default: null }, expose: ['3000'] },
+      web: { image: 'y', networks: { default: null }, expose: ['3000'] },
+    },
+  })
   const { engine } = baseEngine(f)
   const result = await boot(f, withEgressFakes(engine))
   assert.equal(result.kind, 'failed')
@@ -321,7 +413,10 @@ test('boot: a lab file may not take the egress gate service name', async t => {
 })
 
 test('egressOverride escapes dollar signs so compose keeps Kovo-written values literal', () => {
-  const model = { services: { 'web$x': { networks: { default: null } } }, networks: { default: { name: 'p_default' } } }
+  const model = {
+    services: { web$x: { networks: { default: null } } },
+    networks: { default: { name: 'p_default' } },
+  }
   const text = egress.egressOverride('{"services":{}}', model, [])
   const parsed = parseOverride(text)
   assert.match(parsed.services['kovo-egress'].environment.KOVO_EGRESS_GATE, /web\$\$x/)

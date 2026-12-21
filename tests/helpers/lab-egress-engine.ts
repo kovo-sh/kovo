@@ -37,9 +37,17 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         calls.push(args)
         return res
       }
-      if (args[0] === 'rm' && args[1] === '-f' && (args[2] === BUILD_GATE_ID || args[2]?.endsWith('-kovo-egress-build')))
+      if (
+        args[0] === 'rm' &&
+        args[1] === '-f' &&
+        (args[2] === BUILD_GATE_ID || args[2]?.endsWith('-kovo-egress-build'))
+      )
         return mine(ok())
-      if (args[0] === 'run' && args.includes('--name') && args[args.indexOf('--name') + 1].endsWith('-kovo-egress-build'))
+      if (
+        args[0] === 'run' &&
+        args.includes('--name') &&
+        args[args.indexOf('--name') + 1].endsWith('-kovo-egress-build')
+      )
         return mine(ok(`${BUILD_GATE_ID}\n`))
       if (cmd === `logs ${BUILD_GATE_ID}`) return mine(ok(listening + (options.buildLog ?? '')))
       if (cmd === `inspect --format {{.State.Running}} ${BUILD_GATE_ID}`) return mine(ok('true\n'))
@@ -47,7 +55,14 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(ok(JSON.stringify({ bridge: { IPAddress: BUILD_GATE_IP } })))
       if (args[0] === 'network' && args[1] === 'inspect' && args[3] === '{{.Name}} {{.Internal}}') {
         const internal = options.internal ?? (() => true)
-        return mine(ok(args.slice(4).map(n => `${n} ${internal(n)}\n`).join('')))
+        return mine(
+          ok(
+            args
+              .slice(4)
+              .map(n => `${n} ${internal(n)}\n`)
+              .join(''),
+          ),
+        )
       }
       return engine.docker(args, opts)
     },
