@@ -173,7 +173,10 @@ describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace pa
     const repo = writeCodeGraphCorpus()
     dirs.push(repo)
     const { counters, surface, sandbox } = liveSeam(repo, true)
-    await assert.rejects(sandbox.openWorkspace('root', new AbortController().signal), /seed refused/)
+    await assert.rejects(
+      sandbox.openWorkspace('root', new AbortController().signal),
+      /seed refused/,
+    )
     await surface.drainCodeGraph()
     await sandbox.dispose()
     assert.equal(counters['workspace.shared_plane_prepared'], undefined)
