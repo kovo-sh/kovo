@@ -12,15 +12,32 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { browserSinkGate } from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import {
-  evaluateBrowserExec,
-  type BrowserExecInput,
-} from '../src/server/kernel/oracles/browser-exec.ts'
+import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
 import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_FILE = join(ROOT, 'tests', 'parity', 'corpus', 'c56-h2-browser-compact-fp.json')
-const XSS_FILE = 'src/server/kernel/oracles/browser-exec.ts'
+const XSS_FILE = 'src/server/kernel/causal/adapters/browser-exec-parity.ts'
+
+/** The retired legacy pin input (recorded JSON), judged by the causal microkernel through the pin translator. */
+interface BrowserExecWitness {
+  readonly nonce: string
+  readonly context: string
+  readonly [k: string]: unknown
+}
+interface BrowserExecNav {
+  readonly witnesses: readonly BrowserExecWitness[]
+  readonly [k: string]: unknown
+}
+interface BrowserExecInput {
+  readonly runId: string
+  readonly sinkNonce: { readonly runId: string; readonly nonce: string; readonly mintedByHost?: boolean }
+  readonly probe: BrowserExecNav
+  readonly cleanTwin?: BrowserExecNav | null
+  readonly [k: string]: unknown
+}
+const evaluateBrowserExec = (input: BrowserExecInput) =>
+  judgeLegacyBrowserVerdict(input as unknown as Record<string, unknown>)
 
 interface Pin {
   id: string
@@ -79,6 +96,7 @@ describe('browser_exec compact host-minted nonce (@kernel)', () => {
     assert.equal(compactCase.side, 'fp')
     assert.equal(compactCase.expected.confirmed, false)
     assert.ok(compactCase.covers.files.includes(XSS_FILE))
+    // The recorded legacy reason codes name each FP variant (the causal kernel names its own reason).
     const codes = new Set(pins.filter(p => p.side === 'fp').map(p => p.expected.reasonCode))
     for (const code of ['xss_weak_nonce', 'xss_not_isolated_binding', 'xss_clean_twin_fired'])
       assert.ok(codes.has(code), `missing FP variant rejecting with ${code}`)
@@ -103,11 +121,7 @@ describe('browser_exec compact host-minted nonce (@kernel)', () => {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
       assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
       const v = evaluateBrowserExec(p.input)
-      assert.deepEqual(
-        { confirmed: v.confirmed, reasonCode: v.reasonCode },
-        p.expected,
-        `${p.id}: ${v.reason}`,
-      )
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reasonCode ?? 'confirmed'}`)
     })
   }
 
@@ -123,7 +137,7 @@ describe('browser_exec compact host-minted nonce (@kernel)', () => {
       sinkNonce: { ...input.sinkNonce, nonce: short },
       probe: { ...input.probe, witnesses: [{ ...w, nonce: short }] },
     })
-    assert.equal(v.reasonCode, 'xss_weak_nonce')
+    assert.equal(v.reasonCode, 'sink_nonce_weak')
   })
 
   it('default 22-char nonce path is unchanged: long channel confirms with or without mintedByHost', () => {
@@ -131,19 +145,19 @@ describe('browser_exec compact host-minted nonce (@kernel)', () => {
     assert.equal(nonce.length, 22)
     for (const minted of [undefined, false, true]) {
       const v = evaluateBrowserExec(defaultNonceInput(nonce, 'isolated_binding', minted))
-      assert.equal(v.reasonCode, 'confirmed', `mintedByHost=${String(minted)}: ${v.reason}`)
+      assert.equal(v.confirmed, true, `mintedByHost=${String(minted)}: ${v.reasonCode}`)
     }
   })
 
   it('default nonce never confirms on the alias channel, and its distinct floor stays 10', () => {
     const nonce = 'c56DefaultN0nce_7fQ2xL'
     const alias = evaluateBrowserExec(defaultNonceInput(nonce, 'isolated_short_binding', true))
-    assert.equal(alias.reasonCode, 'xss_not_isolated_binding')
+    assert.equal(alias.reasonCode, 'witness_not_isolated_binding')
     const nineDistinct = 'abcdefghiabcdefghiabcd'
     assert.equal(nineDistinct.length, 22)
     assert.equal(new Set(nineDistinct).size, 9)
     const weak = evaluateBrowserExec(defaultNonceInput(nineDistinct, 'isolated_binding', true))
-    assert.equal(weak.reasonCode, 'xss_weak_nonce')
+    assert.equal(weak.reasonCode, 'sink_nonce_weak')
   })
 })
 

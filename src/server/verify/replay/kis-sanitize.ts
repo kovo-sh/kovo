@@ -164,13 +164,13 @@ function sanitizeCredentialFingerprint(v: string): string {
  * query never changes; `about:srcdoc` passes through.
  */
 function sanitizeSinkCustody(c: BrowserSinkCustody, str: (v: string) => string): BrowserSinkCustody {
-  const nav = (n: BrowserNavigation): BrowserNavigation => ({
-    ...n,
-    executingContexts: {
-      ...n.executingContexts,
-      tuples: n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) })),
-    },
-  })
+  // Recorded custody is untyped JSON: a malformed (absent / non-array) context set stays malformed for the kernel.
+  const nav = (n: BrowserNavigation): BrowserNavigation => {
+    const ctx: unknown = n.executingContexts
+    if (typeof ctx !== 'object' || ctx === null || !Array.isArray(n.executingContexts.tuples)) return n
+    const tuples = n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) }))
+    return { ...n, executingContexts: { ...n.executingContexts, tuples } }
+  }
   return { ...c, probe: nav(c.probe), twin: nav(c.twin) }
 }
 

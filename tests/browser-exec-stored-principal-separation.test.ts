@@ -1,16 +1,24 @@
 /**
- * `browser_exec` stored-class principal separation (<5s, pure kernel): a stored client-side script execution confirms
- * only when a writer persona plants it and a DISTINCT viewer persona renders it in another context, with the clean
- * twin rendered by that same viewer. Self-render, a missing persona, a clean twin under another persona, and a
- * render reusing the writer's context all reject; reflected / DOM classes stay persona-agnostic.
+ * `browser_exec` stored-class principal separation (<5s, pure causal kernel): a stored client-side script execution
+ * confirms only when a writer persona plants it and a DISTINCT viewer persona renders it in another context, with the
+ * clean twin rendered by that same viewer. Self-render, a missing persona, a clean twin under another persona, and a
+ * render reusing the writer's context all reject; reflected / DOM classes stay persona-agnostic. Each legacy-shaped
+ * round is judged by the causal microkernel through the corpus pin translator (`judgeLegacyBrowserVerdict`: the sealed
+ * request the host producer would arm over a labelled synthetic ledger).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  evaluateBrowserExec,
-  type BrowserExecInput,
-  type BrowserNavigation,
-} from '../src/server/kernel/oracles/browser-exec.ts'
+import { judgeLegacyBrowserVerdict } from './helpers/browser-exec-legacy-pin.ts'
+
+interface BrowserNavigation {
+  readonly navigationId: string
+  readonly persona?: string | null
+  readonly browserContextId?: string
+  readonly carriesNonce?: boolean
+  readonly [k: string]: unknown
+}
+type BrowserExecInput = Record<string, unknown>
+const evaluateBrowserExec = (input: BrowserExecInput) => judgeLegacyBrowserVerdict(input)
 
 const ORIGIN = 'https://app.example.test'
 const RUN = 'run_stored_principal_sep'
@@ -86,11 +94,10 @@ const writeAs = (persona: string | null, browserContextId = 'ctx:writer') => ({
 describe('browser_exec stored principal separation', () => {
   it('confirms principal_a write + principal_b render with a silent principal_b clean twin', () => {
     const v = evaluateBrowserExec(stored())
-    assert.equal(v.confirmed, true, v.reason)
-    assert.equal(v.reasonCode, 'confirmed')
+    assert.equal(v.confirmed, true, v.reasonCode)
   })
 
-  it('rejects a self-render (principal_a writes and views) as xss_stored_self_render', () => {
+  it('rejects a self-render (principal_a writes and views) as frame_is_writer_self_render', () => {
     const v = evaluateBrowserExec(
       stored({
         probe: probe({ persona: 'principal_a' }),
@@ -98,19 +105,21 @@ describe('browser_exec stored principal separation', () => {
       }),
     )
     assert.equal(v.confirmed, false)
-    assert.equal(v.reasonCode, 'xss_stored_self_render')
+    assert.equal(v.reasonCode, 'frame_is_writer_self_render')
   })
 
   it('rejects a missing writer or viewer persona', () => {
-    for (const input of [
-      stored({ write: writeAs(null) }),
-      stored({ write: writeAs('') }),
-      stored({ probe: probe({ persona: null }) }),
-      stored({ probe: probe({ persona: '' }) }),
-    ]) {
+    for (const [input, code] of [
+      // A persona-less write declares no writer privilege either: never an authorized stored write.
+      [stored({ write: writeAs(null) }), 'xss_stored_writer_undeclared'],
+      [stored({ write: writeAs('') }), 'xss_stored_writer_undeclared'],
+      // A persona-less viewer is never the principal its attested clean twin rendered as.
+      [stored({ probe: probe({ persona: null }) }), 'clean_twin_not_viewer'],
+      [stored({ probe: probe({ persona: '' }) }), 'clean_twin_not_viewer'],
+    ] as const) {
       const v = evaluateBrowserExec(input)
       assert.equal(v.confirmed, false)
-      assert.equal(v.reasonCode, 'xss_stored_persona_missing')
+      assert.equal(v.reasonCode, code)
     }
   })
 
@@ -120,14 +129,14 @@ describe('browser_exec stored principal separation', () => {
         stored({ cleanTwin: nav({ navigationId: 'nav_twin', persona }) }),
       )
       assert.equal(v.confirmed, false)
-      assert.equal(v.reasonCode, 'xss_clean_twin_persona_mismatch')
+      assert.equal(v.reasonCode, 'clean_twin_not_viewer')
     }
   })
 
-  it('rejects distinct personas rendering in the writer context as xss_stored_same_context', () => {
+  it("rejects distinct personas rendering in the writer's context (one principal) as a self-render", () => {
     const v = evaluateBrowserExec(stored({ probe: probe({ browserContextId: 'ctx:writer' }) }))
     assert.equal(v.confirmed, false)
-    assert.equal(v.reasonCode, 'xss_stored_same_context')
+    assert.equal(v.reasonCode, 'frame_is_writer_self_render')
   })
 
   it('keeps reflected / DOM classes persona-agnostic (same persona, persona-less write ignored)', () => {
@@ -140,7 +149,7 @@ describe('browser_exec stored principal separation', () => {
           write: null,
         }),
       )
-      assert.equal(v.confirmed, true, `${vulnClass}: ${v.reason}`)
+      assert.equal(v.confirmed, true, `${vulnClass}: ${v.reasonCode}`)
     }
   })
 })
