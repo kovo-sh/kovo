@@ -56,8 +56,9 @@ import {
   takeQuietWindowRace,
 } from './prove-quiet-window.ts'
 import {
-  tapSettlementTenancy,
-  type TappedTenancyEvaluation,
+  dbRowQuiesceRacesOf,
+  openSettlementTap,
+  tapSettlement,
 } from './prove-settlement-tenancy-tap.ts'
 import { autoRefusedThenDoneOfRound } from './prove-auto-refused-then-done.ts'
 import { settleRoundIsolation } from './prove-round-quiesce.ts'
@@ -201,8 +202,8 @@ async function runIsolatedRound(
   roundOut.scrub = t => scrubMintedSecretsFromBody(t, state)
   // SC-1: a quiesce-window round takes its target-origin lease on its first hop there, before it reaches the wire.
   armQuietWindowAtRoundOpen(core, state, input.oracle)
-  // SC-4: the settlement kernel records its tenancy evaluations (verdicts untouched) for the race dry check.
-  const tenancyEvaluations: TappedTenancyEvaluation[] = []
+  // SC-4: the settlement kernel records its tenancy / causal evaluations (verdicts untouched) for the race dry check.
+  const settlementTap = openSettlementTap()
   let scriptRan = false
   try {
     const scriptFailure = await runner.scriptPhase(core, round, input, state, vmContext, scope, {
@@ -222,7 +223,7 @@ async function runIsolatedRound(
     const holds = roundSettlementHoldsOf(core, state.session)
     const clock = armSettlementClock({ timeoutMs, holds, cancel, onCounter: core.onCounter })
     const settled = await runHostSettlementPhase(clock, () =>
-      tapSettlementTenancy(tenancyEvaluations, async () =>
+      tapSettlement(settlementTap, async () =>
         settleChainReceipt(
           core,
           state,
@@ -263,8 +264,11 @@ async function runIsolatedRound(
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)
     roundOut.quietWindowRace = takeQuietWindowRace(core, state.session)
-      ? dryQuiesceEligibilityOf(core.kernel, tenancyEvaluations)
+      ? dryQuiesceEligibilityOf(core.kernel, settlementTap.tenancy)
       : 'none'
+    // DBOP M2: a DB-bracket settlement the kernel rejected on a seq-span race (the replay's observable input).
+    if (dbRowQuiesceRacesOf(settlementTap).length > 0)
+      core.onCounter?.('coding_prove.db_row_read.quiesce_race_settled')
     core.wire.endSession(state.session)
     roundOut.lines = state.console.snapshot()
     roundOut.mintKinds = [...new Set([...state.mints.values()].map(m => m.kind))]
