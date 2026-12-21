@@ -225,7 +225,7 @@ export interface ClaimExchanges<E extends BoundaryActor> {
   readonly controlExchanges?: readonly E[]
   readonly anonExchanges?: readonly E[]
   readonly transcript?: readonly E[]
-  readonly priorRunGrants: readonly E[]
+  readonly priorRunGrants?: readonly E[] // absent on legacy inputs: read as `[]`
   readonly tenantHierarchy?: TenantHierarchyAttestation
 }
 
@@ -265,7 +265,7 @@ export function proberSealReject<E extends BoundaryActor>(
   >
   readonly detail: string
 } | null {
-  const pool = [...claimExchanges(input), ...input.priorRunGrants]
+  const pool = [...claimExchanges(input), ...(input.priorRunGrants ?? [])]
   if (proberScopeReject(input.probeExchange, pool))
     return { code: 'prober_platform_scope', detail: PLATFORM_SCOPE_DETAIL }
   return anc.ancestor ? { code: 'prober_tenant_ancestor', detail: ancestorDetail(anc) } : null
