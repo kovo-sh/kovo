@@ -1,0 +1,145 @@
+/**
+ * QA P1 class flush (`infra-e67052aa92`): a clean-twin fuzzer lane that ran but exercised nothing is VACUOUS (exit 2),
+ * never `OK` (exit 0). Before the fix `settleFuzzerRun` (then inline in `main`) only failed a vacuous relational model
+ * check and a zero-applied fuzz, so three lanes passed vacuously:
+ *
+ * 1. the DB-Ownership & Frame-Stability sub-cube with 0 realized cells (or an axis value no seed realized);
+ * 2. the Auth-Lifecycle invariants with 0 checked invariants (or one invariant, e.g. `403_revocation`, no seed realized);
+ * 3. a full run whose twin-cell scenario seeds got 0 applied mutants while corpus seeds alone carried `appliedCount`.
+ *
+ * Each case below drives the real exit logic with the minimal report that reproduces the blind spot; the full in-process
+ * `main` run in `tests/kernel-clean-twin-fuzzer.test.ts` proves this tree stays OK and non-vacuous on every gated lane.
+ * Skipped DB-frame / lifecycle baselines (silently dropped before) are reported.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+
+import { type FuzzerRun, settleFuzzerRun } from '../scripts/kernel-clean-twin-fuzzer.mts'
+import type { FuzzReport } from '../scripts/lib/clean-twin-mutator.mts'
+import type {
+  DbFrameReport,
+  LifecycleReport,
+  ModelReport,
+} from '../scripts/lib/clean-twin-model-checker.mts'
+
+const SCENARIO = 'tests/parity/tp-scenarios/app-a.json#intra_tenant_rbac.0'
+const CORPUS = 'tests/parity/corpus/app-b.json'
+
+const fuzz = (applied: FuzzReport['applied']): FuzzReport => ({
+  fixtures: 2,
+  skippedBaselines: [],
+  appliedCount: applied.length,
+  applied,
+  skipped: [],
+  counterexamples: [],
+})
+const model: ModelReport = {
+  seeds: 1,
+  cells: 1024,
+  skippedBaselines: [],
+  realized: 4,
+  unrealized: 0,
+  checked: 4,
+  evaluations: 4,
+  unrealizedValues: [],
+  counterexamples: [],
+}
+const dbFrame: DbFrameReport = {
+  seeds: 2,
+  cells: 48,
+  skippedBaselines: [],
+  realized: 70,
+  unrealized: 24,
+  evaluations: 72,
+  unrealizedValues: [],
+  knownLive: [],
+  staleKnownLive: [],
+  counterexamples: [],
+}
+const lifecycle: LifecycleReport = {
+  seeds: 3,
+  checked: 3,
+  unrealized: 0,
+  skippedBaselines: [],
+  unrealizedInvariants: [],
+  counterexamples: [],
+}
+const clean: FuzzerRun = {
+  report: fuzz([
+    { fixture: SCENARIO, mutator: 'swap403To401', rejectedBy: 'x' },
+    { fixture: CORPUS, mutator: 'swap403To401', rejectedBy: 'x' },
+  ]),
+  model,
+  dbFrame,
+  lifecycle,
+  scenarioSeeds: [SCENARIO],
+  elapsedMs: 1,
+  json: false,
+}
+
+function settle(run: FuzzerRun): { status: number; stdout: string; stderr: string } {
+  let stdout = ''
+  let stderr = ''
+  const status = settleFuzzerRun(run, {
+    stdout: c => (stdout += c),
+    stderr: c => (stderr += c),
+  })
+  return { status, stdout, stderr }
+}
+
+describe('clean-twin fuzzer vacuity gates (QA P1 infra-e67052aa92)', () => {
+  test('a fully exercised run is OK', () => {
+    const r = settle(clean)
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /OK fixtures=2 applied=2 .* db_frame_realized=70 .* lifecycle_checked=3/)
+  })
+
+  test('proof 1: a DB-frame sub-cube that realized nothing is VACUOUS, not OK', () => {
+    const none = settle({ ...clean, dbFrame: { ...dbFrame, realized: 0, unrealized: 96 } })
+    assert.equal(none.status, 2, none.stdout)
+    assert.match(none.stderr, /VACUOUS db-frame check: 2 seed\(s\), 0 realized/)
+    const axis = settle({ ...clean, dbFrame: { ...dbFrame, unrealizedValues: ['owner=other'] } })
+    assert.equal(axis.status, 2, axis.stdout)
+    assert.match(axis.stderr, /VACUOUS db-frame check: .*\[owner=other\]/)
+  })
+
+  test('proof 2: a lifecycle lane with 0 checked or one unrealized invariant is VACUOUS, not OK', () => {
+    const none = settle({
+      ...clean,
+      lifecycle: { ...lifecycle, checked: 0, unrealized: 9, unrealizedInvariants: ['false_arm_400'] },
+    })
+    assert.equal(none.status, 2, none.stdout)
+    assert.match(none.stderr, /VACUOUS lifecycle check: 3 seed\(s\), 0 checked/)
+    const one = settle({
+      ...clean,
+      lifecycle: { ...lifecycle, unrealizedInvariants: ['403_revocation'] },
+    })
+    assert.equal(one.status, 2, one.stdout)
+    assert.match(one.stderr, /VACUOUS lifecycle check: .*\[403_revocation\]/)
+  })
+
+  test('proof 3: corpus seeds never stand in for a twin-cell scenario lane that fuzzed nothing', () => {
+    const corpusOnly = fuzz([{ fixture: CORPUS, mutator: 'swap403To401', rejectedBy: 'x' }])
+    const r = settle({ ...clean, report: corpusOnly })
+    assert.equal(r.status, 2, r.stdout)
+    assert.match(r.stderr, /VACUOUS scenario lane: 1 confirmed twin-cell seed\(s\), 0 applied mutants/)
+    const noSeeds = settle({ ...clean, report: corpusOnly, scenarioSeeds: [] })
+    assert.equal(noSeeds.status, 2, noSeeds.stdout)
+    // `--fast` (scenarioSeeds: null) never runs the twin-cell lane, so corpus seeds alone are its full fuzz.
+    assert.equal(settle({ ...clean, report: corpusOnly, scenarioSeeds: null }).status, 0)
+  })
+
+  test('skipped DB-frame and lifecycle baselines are reported, never dropped', () => {
+    const r = settle({
+      ...clean,
+      dbFrame: {
+        ...dbFrame,
+        skippedBaselines: [{ seed: 'db-seed', evaluator: 'snapshot', rejectedBy: 'r1' }],
+      },
+      lifecycle: { ...lifecycle, skippedBaselines: [{ seed: 'lc-seed', rejectedBy: 'r2' }] },
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /db-frame seed db-seed does not confirm on snapshot \(r1\)/)
+    assert.match(r.stderr, /lifecycle seed lc-seed does not confirm \(r2\)/)
+  })
+})
