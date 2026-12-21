@@ -162,9 +162,9 @@ offers (`strict_scopes: true` where it exists).
 | stripe | customers.del | works |  |  |
 | stripe | seeded recurring price keeps recurring | differs | seed asked for recurring.interval=month, got type=one_time recurring=undefined | no |
 | stripe | prices.create recurring | differs | created price type=recurring recurring=undefined | no |
-| stripe | expand[] on retrieve (prices.retrieve expand product) | differs | expand: ['product'] ignored: product is "prod_ee8HIPej6mDtg7Rs" (the SDK sends expand[0]=product) | yes |
-| stripe | expand[] on create (POST body expand) | differs | expand in the POST body ignored: customer is "cus_CLr6rB3c48NUT9uc" | yes |
-| stripe | expand data.* on list | differs | expand: ['data.product'] ignored on list: product is "prod_ee8HIPej6mDtg7Rs" | yes |
+| stripe | expand[] on retrieve (prices.retrieve expand product) | differs | expand: ['product'] ignored: product is "prod_VWE60Y3GDBIOPuOe" (the SDK sends expand[0]=product) | yes |
+| stripe | expand[] on create (POST body expand) | differs | expand in the POST body ignored: customer is "cus_-dYTYyVF7rvT1g0N" | yes |
+| stripe | expand data.* on list | differs | expand: ['data.product'] ignored on list: product is "prod_VWE60Y3GDBIOPuOe" | yes |
 | stripe | paymentIntents.create + confirm | works |  |  |
 | stripe | checkout.sessions.create (subscription mode) | differs | checkout.sessions.create breaks the stripe OpenAPI shape: .automatic_tax missing; .custom_fields missing; .custom_text missing; .expires_at missing; .payment_method_types missing; .shipping_options missing | yes |
 | stripe | subscriptions.create | missing | no POST /v1/subscriptions | no |

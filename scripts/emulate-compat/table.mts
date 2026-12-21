@@ -50,12 +50,14 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 function nonEmptyString(value: unknown, where: string): string {
-  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${where} must be a non-empty string`)
+  if (typeof value !== 'string' || value.trim() === '')
+    throw new Error(`${where} must be a non-empty string`)
   return value
 }
 
 function parseFixable(value: unknown, where: string): Fixable {
-  if (typeof value !== 'string' || !FIXABLE.has(value)) throw new Error(`${where} must be yes, no or unknown`)
+  if (typeof value !== 'string' || !FIXABLE.has(value))
+    throw new Error(`${where} must be yes, no or unknown`)
   return value as Fixable
 }
 
@@ -64,7 +66,8 @@ export function parseResult(value: unknown, where: string): ProbeResult {
   if (!isObject(value)) throw new Error(`${where} must be an object`)
   const keys = Object.keys(value).sort().join(',')
   const expectKeys = (want: string): void => {
-    if (keys !== want) throw new Error(`${where} (${String(value.kind)}) has fields {${keys}}, expected {${want}}`)
+    if (keys !== want)
+      throw new Error(`${where} (${String(value.kind)}) has fields {${keys}}, expected {${want}}`)
   }
   switch (value.kind) {
     case 'works':
@@ -72,15 +75,29 @@ export function parseResult(value: unknown, where: string): ProbeResult {
       return { kind: 'works' }
     case 'differs':
       expectKeys('detail,fixable,kind')
-      return { kind: 'differs', detail: nonEmptyString(value.detail, `${where}.detail`), fixable: parseFixable(value.fixable, `${where}.fixable`) }
+      return {
+        kind: 'differs',
+        detail: nonEmptyString(value.detail, `${where}.detail`),
+        fixable: parseFixable(value.fixable, `${where}.fixable`),
+      }
     case 'missing':
       expectKeys('fixable,kind,route')
-      return { kind: 'missing', route: nonEmptyString(value.route, `${where}.route`), fixable: parseFixable(value.fixable, `${where}.fixable`) }
+      return {
+        kind: 'missing',
+        route: nonEmptyString(value.route, `${where}.route`),
+        fixable: parseFixable(value.fixable, `${where}.fixable`),
+      }
     case 'unsafe':
       expectKeys('detail,fixable,kind')
-      return { kind: 'unsafe', detail: nonEmptyString(value.detail, `${where}.detail`), fixable: parseFixable(value.fixable, `${where}.fixable`) }
+      return {
+        kind: 'unsafe',
+        detail: nonEmptyString(value.detail, `${where}.detail`),
+        fixable: parseFixable(value.fixable, `${where}.fixable`),
+      }
     default:
-      throw new Error(`${where}.kind must be one of ${RESULT_KINDS.join(', ')}, got ${JSON.stringify(value.kind)}`)
+      throw new Error(
+        `${where}.kind must be one of ${RESULT_KINDS.join(', ')}, got ${JSON.stringify(value.kind)}`,
+      )
   }
 }
 
@@ -90,8 +107,10 @@ export function parseRun(value: unknown): ProbeRun {
   const emulate = nonEmptyString(value.emulate, 'emulate')
   if (!isObject(value.clients)) throw new Error('clients must be an object')
   const clients: Record<string, string> = {}
-  for (const [name, version] of Object.entries(value.clients)) clients[name] = nonEmptyString(version, `clients.${name}`)
-  if (!Array.isArray(value.records) || value.records.length === 0) throw new Error('records must be a non-empty array')
+  for (const [name, version] of Object.entries(value.clients))
+    clients[name] = nonEmptyString(version, `clients.${name}`)
+  if (!Array.isArray(value.records) || value.records.length === 0)
+    throw new Error('records must be a non-empty array')
   const seen = new Set<string>()
   const records = value.records.map((raw: unknown, i: number): ProbeRecord => {
     const where = `records[${i}]`
@@ -137,8 +156,6 @@ export function cell(text: string): string {
   return text.replace(/\s+/g, ' ').replaceAll('|', '\\|').trim()
 }
 
-const by = <T>(key: (v: T) => string) => (a: T, b: T) => key(a).localeCompare(key(b))
-
 /** Render `docs/emulate-compat.md` from a probe run. Deterministic for a given run. */
 export function renderMarkdown(run: ProbeRun): string {
   const counts = countsByService(run)
@@ -171,16 +188,26 @@ export function renderMarkdown(run: ProbeRun): string {
     for (const kind of RESULT_KINDS) total[kind] += c[kind]
     lines.push(`| ${cell(service)} | ${c.works} | ${c.differs} | ${c.missing} | ${c.unsafe} |`)
   }
-  lines.push(`| **total** | ${total.works} | ${total.differs} | ${total.missing} | ${total.unsafe} |`, '')
-  lines.push('## Results', '', '| Service | Call | Result | Detail | Fixable by translation? |', '| --- | --- | --- | --- | --- |')
+  lines.push(
+    `| **total** | ${total.works} | ${total.differs} | ${total.missing} | ${total.unsafe} |`,
+    '',
+  )
+  lines.push(
+    '## Results',
+    '',
+    '| Service | Call | Result | Detail | Fixable by translation? |',
+    '| --- | --- | --- | --- | --- |',
+  )
   for (const service of services) {
     for (const record of run.records.filter(r => r.service === service)) {
       const { detail, fixable } = describeResult(record.result)
-      lines.push(`| ${cell(service)} | ${cell(record.call)} | ${record.result.kind} | ${cell(detail)} | ${fixable} |`)
+      lines.push(
+        `| ${cell(service)} | ${cell(record.call)} | ${record.result.kind} | ${cell(detail)} | ${fixable} |`,
+      )
     }
   }
   lines.push('', '## Client libraries', '', '| Package | Version |', '| --- | --- |')
-  for (const [name, version] of Object.entries(run.clients).sort(by(([n]) => n)))
+  for (const [name, version] of Object.entries(run.clients).sort(([a], [b]) => a.localeCompare(b)))
     lines.push(`| \`${cell(name)}\` | ${cell(version)} |`)
   lines.push('')
   return lines.join('\n')

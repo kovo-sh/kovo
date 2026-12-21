@@ -40,13 +40,23 @@ export const unsafe = (detail, fixable) => ({ kind: 'unsafe', detail, fixable })
  */
 export const wire = []
 // `localhost` only ever carries the in-container forward to Emulate (see `forwardToEmulate`).
-const fromEmulate = host => String(host).startsWith(EMULATE_HOST) || String(host).startsWith('localhost')
+const fromEmulate = host =>
+  String(host).startsWith(EMULATE_HOST) || String(host).startsWith('localhost')
 dc.subscribe('undici:request:headers', ({ request, response }) => {
   if (fromEmulate(new URL(request.origin).hostname))
-    wire.push({ method: request.method, url: `${request.origin}${request.path}`, status: response.statusCode })
+    wire.push({
+      method: request.method,
+      url: `${request.origin}${request.path}`,
+      status: response.statusCode,
+    })
 })
 dc.subscribe('http.client.response.finish', ({ request, response }) => {
-  if (fromEmulate(request.host)) wire.push({ method: request.method, url: `http://${request.host}${request.path}`, status: response.statusCode })
+  if (fromEmulate(request.host))
+    wire.push({
+      method: request.method,
+      url: `http://${request.host}${request.path}`,
+      status: response.statusCode,
+    })
 })
 
 /** Wire responses since `mark` with an error status. @param {number} mark */
@@ -97,8 +107,11 @@ export function describe(err) {
   const name = err?.name ?? 'Error'
   let message = String(err?.message ?? err).split('\n')[0]
   // Schema-validating SDKs (zod) carry the failing response paths in `cause.issues`.
-  const issues = (Array.isArray(err?.cause?.issues) ? err.cause.issues : []).filter(i => i.path?.length > 0)
-  if (issues.length > 0) message += ` at ${issues.map(i => `${i.path?.join('.')} (${i.message})`).join('; ')}`
+  const issues = (Array.isArray(err?.cause?.issues) ? err.cause.issues : []).filter(
+    i => i.path?.length > 0,
+  )
+  if (issues.length > 0)
+    message += ` at ${issues.map(i => `${i.path?.join('.')} (${i.message})`).join('; ')}`
   return `${status === null ? '' : `HTTP ${status} `}${name}: ${message}`.trim()
 }
 
@@ -121,7 +134,10 @@ export async function expectOk(route, fn, check, opts = {}) {
   const failed = wireErrors(mark)
   if (failed.some(w => NOT_THERE.has(w.status))) return missing(route, opts.missingFixable ?? 'no')
   if (failed.length > 0)
-    return differs(`${route}: SDK resolved, but Emulate answered ${failed.map(w => `${w.status} ${w.method} ${new URL(w.url).pathname}`).join(', ')}`, opts.fixable ?? 'unknown')
+    return differs(
+      `${route}: SDK resolved, but Emulate answered ${failed.map(w => `${w.status} ${w.method} ${new URL(w.url).pathname}`).join(', ')}`,
+      opts.fixable ?? 'unknown',
+    )
   return check(value)
 }
 
@@ -132,16 +148,24 @@ export async function expectOk(route, fn, check, opts = {}) {
  * @param {{ refusedValue?: (value: any) => boolean, statuses?: number[] }} [opts] `refusedValue`: a success-shaped value
  *   that is still a refusal (Slack's `{ ok: false }`); `statuses`: the vendor's refusal statuses (default 401, 403)
  */
-export async function expectRefused(what, fn, { refusedValue = () => false, statuses = [401, 403] } = {}) {
+export async function expectRefused(
+  what,
+  fn,
+  { refusedValue = () => false, statuses = [401, 403] } = {},
+) {
   const mark = wire.length
   try {
     const value = await fn()
-    if (refusedValue(value) || wireErrors(mark).some(w => statuses.includes(w.status))) return works()
+    if (refusedValue(value) || wireErrors(mark).some(w => statuses.includes(w.status)))
+      return works()
     return unsafe(`${what} accepted a credential the vendor never issued`, 'yes')
   } catch (err) {
     const status = statusOf(err) ?? wireErrors(mark).at(-1)?.status ?? null
     if (status !== null && statuses.includes(status)) return works()
-    return differs(`${what} failed with ${describe(err)}, not the vendor's ${statuses.join('/')}`, 'yes')
+    return differs(
+      `${what} failed with ${describe(err)}, not the vendor's ${statuses.join('/')}`,
+      'yes',
+    )
   }
 }
 
@@ -177,7 +201,8 @@ const decodeEntities = s =>
 export async function pickFirstUser(authorizeUrl) {
   const page = await fetch(authorizeUrl, { redirect: 'manual' })
   const html = await page.text()
-  if (page.status >= 300 && page.status < 400) return new URL(page.headers.get('location') ?? '', authorizeUrl)
+  if (page.status >= 300 && page.status < 400)
+    return new URL(page.headers.get('location') ?? '', authorizeUrl)
   const form = html.match(/<form\b[^>]*>[\s\S]*?<\/form>/i)?.[0]
   if (!form) throw new Error(`authorize page ${page.status} has no form`)
   const action = decodeEntities(form.match(/action="([^"]*)"/i)?.[1] ?? '')
@@ -185,7 +210,8 @@ export async function pickFirstUser(authorizeUrl) {
   for (const input of form.matchAll(/<(?:input|button)\b[^>]*>/gi)) {
     const name = input[0].match(/name="([^"]*)"/i)?.[1]
     const value = input[0].match(/value="([^"]*)"/i)?.[1]
-    if (name !== undefined && value !== undefined) fields.append(decodeEntities(name), decodeEntities(value))
+    if (name !== undefined && value !== undefined)
+      fields.append(decodeEntities(name), decodeEntities(value))
   }
   const submit = await fetch(new URL(action, authorizeUrl), {
     method: 'POST',
@@ -223,7 +249,8 @@ const deref = (doc, schema) => {
   return s
 }
 
-const typeOf = v => (v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v)
+const typeOf = v =>
+  v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v
 const typeMatches = (want, v) => {
   const got = typeOf(v)
   return want === got || (want === 'number' && got === 'integer')
@@ -246,15 +273,21 @@ export function shapeProblems(doc, schema, value, path = '', depth = 0) {
     return best
   }
   if (s.allOf) return s.allOf.flatMap(b => shapeProblems(doc, b, value, path, depth))
-  if (value === null) return s.nullable === true || s.type === 'null' ? [] : [`${path || '.'} is null`]
-  if (s.enum && !s.enum.includes(value)) return [`${path || '.'}=${JSON.stringify(value)} not in enum`]
-  if (s.type && !(Array.isArray(s.type) ? s.type.some(t => typeMatches(t, value)) : typeMatches(s.type, value)))
+  if (value === null)
+    return s.nullable === true || s.type === 'null' ? [] : [`${path || '.'} is null`]
+  if (s.enum && !s.enum.includes(value))
+    return [`${path || '.'}=${JSON.stringify(value)} not in enum`]
+  if (
+    s.type &&
+    !(Array.isArray(s.type) ? s.type.some(t => typeMatches(t, value)) : typeMatches(s.type, value))
+  )
     return [`${path || '.'} is ${typeOf(value)}, spec says ${s.type}`]
   if (typeOf(value) !== 'object' || depth > 1) return []
   const problems = []
   for (const key of s.required ?? []) if (!(key in value)) problems.push(`${path}.${key} missing`)
   for (const [key, sub] of Object.entries(s.properties ?? {}))
-    if (key in value) problems.push(...shapeProblems(doc, sub, value[key], `${path}.${key}`, depth + 1))
+    if (key in value)
+      problems.push(...shapeProblems(doc, sub, value[key], `${path}.${key}`, depth + 1))
   return problems
 }
 

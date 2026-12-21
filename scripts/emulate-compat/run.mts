@@ -31,11 +31,14 @@ const EXIT = { ok: 0, error: 1, envMissing: 4, usage: 8 } as const
 
 /** Flags every container in the run gets: unprivileged, no capabilities, immutable root filesystem. */
 const HARDENING = [
-  '--user', 'node',
+  '--user',
+  'node',
   '--cap-drop=ALL',
-  '--security-opt', 'no-new-privileges',
+  '--security-opt',
+  'no-new-privileges',
   '--read-only',
-  '--tmpfs', '/tmp',
+  '--tmpfs',
+  '/tmp',
 ]
 
 type Args = { mode: 'run' } | { mode: 'render'; results: string; out: string }
@@ -60,7 +63,9 @@ class UsageError extends Error {
 function writeTable(run: ProbeRun, out: string): void {
   writeFileSync(out, renderMarkdown(run))
   for (const [service, c] of countsByService(run))
-    console.log(`${service.padEnd(12)} works ${c.works}  differs ${c.differs}  missing ${c.missing}  unsafe ${c.unsafe}`)
+    console.log(
+      `${service.padEnd(12)} works ${c.works}  differs ${c.differs}  missing ${c.missing}  unsafe ${c.unsafe}`,
+    )
   console.log(`wrote ${relative(process.cwd(), out) || out}`)
 }
 
@@ -70,9 +75,15 @@ function render(args: Extract<Args, { mode: 'render' }>): number {
 }
 
 function docker(args: string[], opts: { quiet?: boolean } = {}): string {
-  const r = spawnSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', opts.quiet ? 'pipe' : 'inherit'] })
+  const r = spawnSync('docker', args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', opts.quiet ? 'pipe' : 'inherit'],
+  })
   if (r.error) throw r.error
-  if (r.status !== 0) throw new Error(`docker ${args[0]} exited ${r.status}${opts.quiet ? `: ${r.stderr.trim()}` : ''}`)
+  if (r.status !== 0)
+    throw new Error(
+      `docker ${args[0]} exited ${r.status}${opts.quiet ? `: ${r.stderr.trim()}` : ''}`,
+    )
   return r.stdout.trim()
 }
 
@@ -80,7 +91,9 @@ function docker(args: string[], opts: { quiet?: boolean } = {}): string {
 function contextTag(): string {
   const hash = createHash('sha256')
   const walk = (dir: string): void => {
-    for (const ent of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const ent of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
       const abs = join(dir, ent.name)
       if (ent.isDirectory()) walk(abs)
       else hash.update(relative(PROBE_DIR, abs)).update('\0').update(readFileSync(abs)).update('\0')
@@ -106,9 +119,13 @@ function runProbe(args: string[]): Promise<string> {
 }
 
 async function fullRun(): Promise<number> {
-  const version = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], { encoding: 'utf8' })
+  const version = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {
+    encoding: 'utf8',
+  })
   if (version.error || version.status !== 0) {
-    console.error('Docker is not available: the probe needs a Docker engine to build and run its containers.')
+    console.error(
+      'Docker is not available: the probe needs a Docker engine to build and run its containers.',
+    )
     return EXIT.envMissing
   }
   const image = `${IMAGE_REPO}:${contextTag()}`
@@ -120,7 +137,8 @@ async function fullRun(): Promise<number> {
   const emulate = `kovo-emucompat-emulate-${id}`
   const probe = `kovo-emucompat-probe-${id}`
   const cleanup = (): void => {
-    for (const name of [probe, emulate]) spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' })
+    for (const name of [probe, emulate])
+      spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' })
     spawnSync('docker', ['network', 'rm', network], { stdio: 'ignore' })
   }
   const onSignal = (signal: NodeJS.Signals): void => {
@@ -132,14 +150,43 @@ async function fullRun(): Promise<number> {
   try {
     docker(['network', 'create', '--internal', network], { quiet: true })
     docker(
-      ['run', '-d', '--name', emulate, '--network', network, '--network-alias', 'emulate', ...HARDENING, image,
-        'node', 'node_modules/emulate/dist/index.js', 'start', '--host', '0.0.0.0', '--seed', '/opt/probe/seed.json'],
+      [
+        'run',
+        '-d',
+        '--name',
+        emulate,
+        '--network',
+        network,
+        '--network-alias',
+        'emulate',
+        ...HARDENING,
+        image,
+        'node',
+        'node_modules/emulate/dist/index.js',
+        'start',
+        '--host',
+        '0.0.0.0',
+        '--seed',
+        '/opt/probe/seed.json',
+      ],
       { quiet: true },
     )
     console.error(`[emulate-compat] probing (network ${network})`)
     let stdout: string
     try {
-      stdout = await runProbe(['run', '--name', probe, '--network', network, '--network-alias', 'probe', ...HARDENING, image, 'node', 'main.js'])
+      stdout = await runProbe([
+        'run',
+        '--name',
+        probe,
+        '--network',
+        network,
+        '--network-alias',
+        'probe',
+        ...HARDENING,
+        image,
+        'node',
+        'main.js',
+      ])
     } catch (err) {
       const logs = spawnSync('docker', ['logs', '--tail', '40', emulate], { encoding: 'utf8' })
       console.error(`[emulate-compat] Emulate log tail:\n${logs.stdout}${logs.stderr}`)

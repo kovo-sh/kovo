@@ -18,7 +18,12 @@ const receiver = createServer((req, res) => {
   const chunks = []
   req.on('data', c => chunks.push(c))
   req.on('end', () => {
-    deliveries.push({ path: req.url, method: req.method, headers: req.headers, body: Buffer.concat(chunks).toString() })
+    deliveries.push({
+      path: req.url,
+      method: req.method,
+      headers: req.headers,
+      body: Buffer.concat(chunks).toString(),
+    })
     res.writeHead(200, { 'content-type': 'application/json' }).end('{}')
   })
 })
@@ -48,7 +53,8 @@ async function waitReady(port) {
       await fetch(`${emulateUrl(port)}/`, { signal: AbortSignal.timeout(2_000) })
       return
     } catch (err) {
-      if (Date.now() > deadline) throw new Error(`Emulate port ${port} not ready: ${err?.cause?.code ?? err}`)
+      if (Date.now() > deadline)
+        throw new Error(`Emulate port ${port} not ready: ${err?.cause?.code ?? err}`)
       await sleep(READY_POLL_MS)
     }
   }
@@ -64,14 +70,21 @@ for (const file of modules) {
   const mod = await import(join(HERE, 'services', file))
   console.error(`[probe] ${mod.service}`)
   try {
-    records.push(...(await mod.run({ seed: seed[mod.service], tokens: seed.tokens, waitForDelivery })))
+    records.push(
+      ...(await mod.run({ seed: seed[mod.service], tokens: seed.tokens, waitForDelivery })),
+    )
   } catch (err) {
     // A probe module's own setup failed: record it as a visible result row, never drop the service.
-    records.push({ service: mod.service, call: 'probe module setup', result: differs(`setup threw ${describe(err)}`, 'unknown') })
+    records.push({
+      service: mod.service,
+      call: 'probe module setup',
+      result: differs(`setup threw ${describe(err)}`, 'unknown'),
+    })
   }
 }
 const covered = new Set(records.map(r => r.service))
-for (const s of services) if (!covered.has(s)) throw new Error(`no probe module for Emulate service ${s}`)
+for (const s of services)
+  if (!covered.has(s)) throw new Error(`no probe module for Emulate service ${s}`)
 
 process.stdout.write(
   `${JSON.stringify({ emulate: pkg.dependencies.emulate, clients: pkg.dependencies, records })}\n`,
