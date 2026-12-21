@@ -604,7 +604,7 @@ function temporalRevocation(revoker = 'admin') {
     revoke: id(2),
     effectWitness: { kind: 'served_then_denied', servedBefore: id(1), deniedAfter: id(3) },
     postRevokeReplay: d.probe,
-    loginRepeat: id(4),
+    revocationScope: { kind: 'credential_revoke', revocation: 'token_revoke', loginRepeat: id(4) },
     control: d.control,
     effect: d.effect,
     premises: [],

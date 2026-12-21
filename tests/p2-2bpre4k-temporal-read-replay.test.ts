@@ -5,8 +5,11 @@
  * wire-denied. Every clean twin below drops exactly one host fact and must never confirm: a `403` effect, a refused
  * fresh login, an anonymous `2xx` (public read), an enforced revocation, a diverged / empty document, an own read
  * first served after the revoke, a self-service or sibling-session revoker, and an un-revoked read-replay spec.
+ * 2B-Pre-4k2: every pin of the `r305-p2-2bpre4k2-temporal-sealer-fp` corpus case (a closed `revocationScope`, a cited
+ * read replay) settles through the sealer under the production KIS tap and replays offline to the same verdict.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import type {
   HostWireAuthCustody,
@@ -15,6 +18,7 @@ import type {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import {
   adaptTemporalRevocation,
+  type RevocationScope,
   type TemporalRevocationEvidence,
 } from '../src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'
 import type { CausalAdapterEvaluation } from '../src/server/kernel/causal/adapters/non-authz-causal-adapter.ts'
@@ -25,6 +29,12 @@ import {
   type DimensionBoundedEffect,
 } from '../src/server/kernel/causal/evaluator.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
+import { createKernel, type TemporalRevocationCausalRequest } from '../src/server/kernel/index.ts'
+import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/server/store.ts'
+import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
+import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/prove-causal-authz-settlement.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
@@ -125,6 +135,8 @@ interface Opts {
   /** G0's pre-revoke own read (default: a served `GET` of the note). */
   readonly own?: Raw
   readonly otherWrites?: readonly string[]
+  /** The revocation scope over the sealed arms (default: another persona's `token_revoke` with re-login `ex-5`). */
+  readonly scope?: (arms: readonly CustodyArm[]) => RevocationScope<CustodyArm>
 }
 
 /**
@@ -164,7 +176,11 @@ function readReplay(o: Opts = {}) {
       ? { kind: 'revocation_pending' }
       : { kind: 'served_then_denied', servedBefore: s.arms[0]!, deniedAfter: s.arms[3]! },
     postRevokeReplay: s.arms[6]!,
-    loginRepeat: s.arms[4]!,
+    revocationScope: o.scope?.(s.arms) ?? {
+      kind: 'credential_revoke',
+      revocation: 'token_revoke',
+      loginRepeat: s.arms[4]!,
+    },
     control: { kind: 'anon_denied', ctrl: s.arms[5]! },
     effect,
     premises: [],
@@ -315,5 +331,142 @@ describe('P2-2B-Pre-4k read_replay_post_revoke: revoked G0 own-data read replay'
     const { s, e, effect } = readReplay()
     const r = adaptTemporalRevocation({ ...e, effect: { ...effect, replay: s.arms[1]! } }, s.p)
     rejected(r, 'causal_spec_malformed', 'effect_omits_probe')
+  })
+})
+
+// ---- 2B-Pre-4k2: the sealed request's revocation scope and read replay, round-tripped through the KIS capsule ----
+
+const SEALER_CASE = 'r305-p2-2bpre4k2-temporal-sealer-fp'
+interface SealerPin {
+  readonly id: string
+  readonly side: 'tp' | 'fp'
+  readonly request: TemporalRevocationCausalRequest
+  readonly expected: {
+    readonly confirmed: boolean
+    readonly rejectCode?: CausalRejectCode
+    readonly reason?: string
+  }
+}
+const sealerCorpus = JSON.parse(
+  readFileSync(new URL(`./parity/corpus/${SEALER_CASE}.json`, import.meta.url), 'utf8'),
+) as { readonly id: string; readonly side: string; readonly causalSealerPins: readonly SealerPin[] }
+
+/** The rejecting obligation's code (an obligation UNSAT) or the primitive / adapter reason. */
+const missOf = (u: object): string =>
+  'cause' in u
+    ? String((u as { readonly code?: unknown }).code)
+    : String((u as { readonly reason?: unknown }).reason)
+
+/** Settles one request live through the production KIS tap; returns the verdict and the persisted capsule (if any). */
+function settleWithKis(request: TemporalRevocationCausalRequest) {
+  const rows: Array<KernelInputSnapshotRow & Pick<KernelInputSnapshotInsert, 'exchanges'>> = []
+  const store = {
+    insertKernelInputSnapshot(r: KernelInputSnapshotInsert): KernelInputSnapshotRow {
+      const row = { ...r, id: `kis-${rows.length + 1}`, createdAt: '2026-12-21T00:00:00.000Z' }
+      rows.push({ ...row, attemptIndex: rows.length } as (typeof rows)[number])
+      return rows.at(-1)!
+    },
+  }
+  const taps = liveKernelKisTaps(() => ({ store, runId: 'run-temporal' }), new Map())
+  const core = {
+    kernel: createKernel(),
+    kernelSnapshots: { kind: 'bound', ...taps },
+    onCounter: () => undefined,
+  } as unknown as Parameters<typeof evaluateCausalProofWithKis>[0]
+  const live = evaluateCausalProofWithKis(core, request)
+  assert.equal(rows.length, 1, 'every settlement persists one capsule')
+  return { live, row: rows[0]! }
+}
+
+describe('P2-2B-Pre-4k2: revocation scope + read replay through the sealer and the KIS capsule', () => {
+  test('the corpus is a rejecting FP case pinning every required scope twin', () => {
+    assert.equal(sealerCorpus.id, SEALER_CASE)
+    assert.equal(sealerCorpus.side, 'fp')
+    const reasons = sealerCorpus.causalSealerPins.map(p => p.expected.reason ?? p.side)
+    for (const r of [
+      'revocation_effect_authz_only',
+      'arm_uncited',
+      'pre_grant_control_after_grant',
+      'fresh_login_still_granted',
+    ])
+      assert.ok(reasons.includes(r), r)
+    const scopes = sealerCorpus.causalSealerPins.filter(p => p.side === 'tp')
+    assert.ok(scopes.some(p => p.request.revocationScope.kind === 'grant_or_share_revoke'))
+    assert.ok(scopes.some(p => p.request.effect.kind === 'read_replay_post_revoke'))
+  })
+
+  for (const pin of sealerCorpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}: live settle == offline KIS replay`, () => {
+      const { live, row } = settleWithKis(pin.request)
+      assert.equal(live.ok, pin.expected.confirmed, JSON.stringify(live))
+      if (!live.ok) {
+        assert.equal(live.rejectCode, pin.expected.rejectCode)
+        assert.equal(missOf(live.unsat), pin.expected.reason)
+      }
+      if (pin.expected.reason === 'arm_uncited') {
+        // A scope missing its kind's witnesses is refused whole at rest (never replayed as another scope).
+        assert.throws(() => inlineInsertedSnapshotJson(row), /invalid_capsule/)
+        return
+      }
+      const snapshot = parseKernelInputSnapshot(inlineInsertedSnapshotJson(row))
+      assert.ok(snapshot, 'the capsule parses (revocation scope + read replay survive losslessly)')
+      assert.deepEqual(
+        (snapshot.causal as { readonly revocationScope?: unknown }).revocationScope,
+        pin.request.revocationScope,
+      )
+      const replayed = evaluateSnapshot(snapshot)
+      assert.ok(replayed)
+      assert.equal(replayed.confirmed, live.ok)
+      assert.equal(replayed.reasonCode, live.ok ? null : live.rejectCode)
+    })
+
+  test('a capsule naming an unknown revocation scope or effect shape is refused whole', () => {
+    const tp = sealerCorpus.causalSealerPins[0]!
+    const json = inlineInsertedSnapshotJson(settleWithKis(tp.request).row)
+    assert.ok(parseKernelInputSnapshot(json))
+    for (const patch of [
+      {
+        revocationScope: {
+          kind: 'credential_revoke',
+          revocation: 'grant_revoke',
+          loginRepeat: null,
+        },
+      },
+      { revocationScope: { kind: 'grant_or_share_revoke', revocation: 'share_revoke' } },
+      {
+        effect: { kind: 'read_replay_post_revoke', ownBefore: 'ex-3', replay: 9, otherWrites: [] },
+      },
+    ]) {
+      const copy = JSON.parse(json) as { causal: Record<string, unknown> }
+      Object.assign(copy.causal, patch)
+      assert.equal(parseKernelInputSnapshot(JSON.stringify(copy)), null, JSON.stringify(patch))
+    }
+  })
+
+  test('adapter: a token_revoke read replay without a re-login still confirms; a refused one rejects', () => {
+    const none = readReplay({
+      scope: () => ({ kind: 'credential_revoke', revocation: 'logout', loginRepeat: null }),
+    })
+    assert.equal(adaptTemporalRevocation(none.e, none.s.p).ok, true)
+    const { s, e } = readReplay({ loginStatus: 401 })
+    rejected(adaptTemporalRevocation(e, s.p), 'causal_boundary_uncontrolled', 'fresh_login_denied')
+  })
+
+  test('adapter: a grant-scoped read replay is never credited as a revoked credential', () => {
+    // The ledger has no pre-grant refusal / grant: the scope's witnesses must come from the wire, never the label.
+    const { s, e } = readReplay({
+      deniedStatus: 403,
+      scope: a => ({
+        kind: 'grant_or_share_revoke',
+        revocation: 'share_revoke',
+        preGrantControl: a[0]!,
+        grantEvent: a[1]!,
+      }),
+    })
+    rejected(
+      adaptTemporalRevocation(e, s.p),
+      'causal_boundary_uncontrolled',
+      'pre_grant_control_not_refused',
+    )
   })
 })

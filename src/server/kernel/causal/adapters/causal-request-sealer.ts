@@ -37,6 +37,8 @@ import {
   adaptJwtOauthBypass,
   adaptMixedOpRace,
   adaptTemporalRevocation,
+  mapRevocationScope,
+  type RevocationScope,
   type WireJwtCarrier,
   type WireJwtForgery,
 } from './auth-lifecycle-causal-adapter.ts'
@@ -228,9 +230,16 @@ export interface TemporalRevocationCausalRequest extends LedgerCited {
       }
     | { readonly kind: 'revocation_pending' }
   readonly postRevokeReplay: ArmId
-  readonly loginRepeat: ArmId
+  readonly revocationScope: RevocationScope<ArmId>
   readonly control: CitedNegControl<'authn'>
-  readonly effect: CitedEffect
+  readonly effect: CitedEffect | CitedReadReplay
+}
+/** 2B-Pre-4k: revoked grant G0's `replay` (the probe) of its own whole pre-revoke read `ownBefore`, cited. */
+interface CitedReadReplay {
+  readonly kind: 'read_replay_post_revoke'
+  readonly ownBefore: ArmId
+  readonly replay: ArmId
+  readonly otherWrites: readonly string[]
 }
 export interface JwtOauthBypassCausalRequest extends LedgerCited {
   readonly family: 'jwt_oauth_bypass'
@@ -510,9 +519,16 @@ function settleSealed(
         revoke: cite.arm(req.revoke),
         effectWitness,
         postRevokeReplay: cite.arm(req.postRevokeReplay),
-        loginRepeat: cite.arm(req.loginRepeat),
+        revocationScope: mapRevocationScope(req.revocationScope, cite.arm),
         control: { kind: req.control.kind, ctrl: cite.arm(req.control.ctrl) },
-        effect: effect(req.effect, cite),
+        effect:
+          req.effect.kind === 'read_replay_post_revoke'
+            ? {
+                ...req.effect,
+                ownBefore: cite.arm(req.effect.ownBefore),
+                replay: cite.arm(req.effect.replay),
+              }
+            : effect(req.effect, cite),
         premises: handoffs,
       }
       return tag(adaptTemporalRevocation(e, p))

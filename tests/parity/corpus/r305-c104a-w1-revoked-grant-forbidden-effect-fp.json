@@ -498,7 +498,11 @@
           "deniedAfter": "ex-3"
         },
         "postRevokeReplay": "ex-7",
-        "loginRepeat": "ex-4",
+        "revocationScope": {
+          "kind": "credential_revoke",
+          "revocation": "token_revoke",
+          "loginRepeat": "ex-4"
+        },
         "control": {
           "kind": "anon_denied",
           "ctrl": "ex-5"
@@ -937,7 +941,11 @@
           "deniedAfter": "ex-3"
         },
         "postRevokeReplay": "ex-7",
-        "loginRepeat": "ex-4",
+        "revocationScope": {
+          "kind": "credential_revoke",
+          "revocation": "token_revoke",
+          "loginRepeat": "ex-4"
+        },
         "control": {
           "kind": "anon_denied",
           "ctrl": "ex-5"

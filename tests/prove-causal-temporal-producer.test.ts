@@ -166,8 +166,12 @@ function round(t: Twin = {}) {
     revoke: at(3),
     servedBefore: at(2),
     deniedAfter: at(4),
-    loginRepeat: at(5),
     anonControl: at(6),
+    revocationScope: {
+      kind: 'credential_revoke',
+      revocation: 'token_revoke',
+      loginRepeat: at(5).exchangeId,
+    },
     postRevokeReplay: at(8),
   }
   return {
