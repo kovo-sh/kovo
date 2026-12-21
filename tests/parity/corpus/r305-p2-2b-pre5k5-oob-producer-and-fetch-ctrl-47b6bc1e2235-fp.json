@@ -1,0 +1,82 @@
+{
+  "id": "r305-p2-2b-pre5k5-oob-producer-and-fetch-ctrl-47b6bc1e2235-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "P2-2B-Pre-5k5 rejecting FP: a direct-trigger OOB probe beside a control twin whose target answered a sealed 2xx with a blank relay payload (the empty-ok inert fetch-failure admission) while its carrier names a routable look-alike host that merely prefixes the inert label (no exact host-minted RFC 6761 '.invalid/' authority), so the blank 2xx is never a served inert control; only a twin naming the exact inert host on its last (trigger) arm in a complete envelope is admitted.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "OOB callback beside a blank-2xx control twin whose carrier names a routable look-alike of the inert host (uncontrolled)",
+    "vulnClass": "ssrf",
+    "impact": "A blank 2xx credits nothing unless the control carrier names the exact non-resolvable inert host, so the probe callback is not attributed to the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/webhooks"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"fetched\":\"\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid.collector.kovo.test/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a blank 2xx relay on a control naming a routable look-alike of the inert host is never a served control (control_twin_unserved)\" }"
+  },
+  "source": "independent_review"
+}
