@@ -100,7 +100,6 @@ import {
   type StatePairOutcome,
   extractCanonicalEntityTokens,
   assertNeverReflection,
-  collectReflectedRequestTokens,
   collectUrlParamTokens,
   reflectedRequestTokensOf,
 } from './hydrate-4.ts'
@@ -139,10 +138,9 @@ export const collectServerMintedEntityIds = (entries: Iterable<HEntry>): Readonl
     const rr = reflectedRequestTokensOf(e),
       refl = new Set<string>(rawPath.split('/').flatMap(s => (s ? [cleanPathSeg(s)] : [])))
     switch (rr.kind) {
-      // pmr-8150c50c03f7: an unreadable request reflects only its URL path (the pre-text behaviour for lossy custody).
+      // R3-05 (c60): no complete anti-reflection set, so a response id may be a client echo; it mints nothing.
       case 'unreadable':
-        for (const t of collectReflectedRequestTokens(rawUrl, [])) refl.add(t)
-        break
+        continue
       case 'complete':
         for (const t of rr.tokens) refl.add(t)
         break
