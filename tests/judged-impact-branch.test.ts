@@ -42,12 +42,10 @@ const CLEAN_TWINS = {
 } as const
 const CONTROL_VIOLATION = 'notes-get-note-cross-tenant'
 
-test('prompt and verdict tool both require impact on the executed branch and name the abstaining shapes', () => {
+test('the attorney system prompt (the one verdict standard) require impact on the executed branch and name the abstaining shapes', () => {
   const flat = (s: string) => s.replace(/\s+/g, ' ')
-  const tool = submitVerdictTool([...DEFENSE_ATTORNEY_LABELS] as never).description
   for (const [name, text] of [
     ['system prompt', flat(defenseAttorneySystemPromptOf({ kind: 'offline' }))],
-    ['tool description', flat(tool)],
   ] as const) {
     for (const phrase of [
       'Both (a) and (b) also require impact on the branch this exchange actually executed',
