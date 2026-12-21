@@ -86,12 +86,12 @@ function boundedCsrfHtmlScanWindow(body: string): string {
 }
 
 /** `<meta name>` wire names that carry the request anti-forgery token (exact, case-insensitive). */
-const ANTI_FORGERY_META_NAMES: ReadonlySet<string> = new Set([
-  'csrf-token',
-  'xsrf-token',
-  '_csrf',
-  'csrf_token',
-])
+const ANTI_FORGERY_META_NAMES: Readonly<Record<string, true>> = {
+  'csrf-token': true,
+  'xsrf-token': true,
+  _csrf: true,
+  csrf_token: true,
+}
 
 /** The character-reference-decoded, trimmed value of attribute `name` on `token` (`null` when absent). */
 function attributeOf(token: HtmlToken, name: string): string | null {
@@ -109,7 +109,7 @@ function firstCsrfMeta(
 ): Pick<CsrfBodyToken, 'value' | 'detectedName'> | null {
   for (const tag of renderedTags(tokens, 'meta')) {
     const name = attributeOf(tag, 'name')
-    if (!name || !ANTI_FORGERY_META_NAMES.has(name.toLowerCase())) continue
+    if (!name || !Object.hasOwn(ANTI_FORGERY_META_NAMES, name.toLowerCase())) continue
     const content = attributeOf(tag, 'content')
     if (content) return { value: content, detectedName: name }
   }

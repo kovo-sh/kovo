@@ -16,19 +16,21 @@ export {
  * Normalization-layer sentinels for "no tenant" (not tenant names, not tenant preferences): the ONE host table read by
  * the principal topology, the host persona directory, and the cross-tenant owner predicates.
  */
-const NON_TENANT_SENTINELS: ReadonlySet<string> = new Set([
-  '',
-  'public',
-  'unresolved',
-  'unknown',
-  'none',
-  'null',
-  'undefined',
-  'anon',
-  'anonymous',
-])
+const NON_TENANT_SENTINELS: Readonly<Record<string, true>> = {
+  '': true,
+  public: true,
+  unresolved: true,
+  unknown: true,
+  none: true,
+  null: true,
+  undefined: true,
+  anon: true,
+  anonymous: true,
+}
 
 /** `true` for a non-blank tenant label that is not a "no tenant" sentinel (trimmed + lower-cased). */
 export function isRealTenant(tenant: string | null | undefined): boolean {
-  return typeof tenant === 'string' && !NON_TENANT_SENTINELS.has(tenant.trim().toLowerCase())
+  return (
+    typeof tenant === 'string' && !Object.hasOwn(NON_TENANT_SENTINELS, tenant.trim().toLowerCase())
+  )
 }

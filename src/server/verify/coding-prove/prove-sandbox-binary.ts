@@ -498,20 +498,20 @@ function hostKeyOf(token: unknown): webcrypto.CryptoKey {
 }
 
 /** Documented WebCrypto algorithms the realm may name (upper-cased); any other name rejects fail-closed. */
-const SUBTLE_ALGORITHMS: ReadonlySet<string> = new Set([
-  'HMAC',
-  'SHA-256',
-  'SHA-384',
-  'SHA-512',
-  'AES-GCM',
-  'AES-CBC',
-  'PBKDF2',
-  'HKDF',
-  'RSASSA-PKCS1-V1_5',
-  'RSA-PSS',
-  'ECDSA',
-  'ED25519',
-])
+const SUBTLE_ALGORITHMS: Readonly<Record<string, true>> = {
+  HMAC: true,
+  'SHA-256': true,
+  'SHA-384': true,
+  'SHA-512': true,
+  'AES-GCM': true,
+  'AES-CBC': true,
+  PBKDF2: true,
+  HKDF: true,
+  'RSASSA-PKCS1-V1_5': true,
+  'RSA-PSS': true,
+  ECDSA: true,
+  ED25519: true,
+}
 function allowedAlgorithmName(v: unknown, what: string): void {
   const name =
     typeof v === 'string'
@@ -519,7 +519,7 @@ function allowedAlgorithmName(v: unknown, what: string): void {
       : v !== null && typeof v === 'object'
         ? (v as { name?: unknown }).name
         : v
-  if (typeof name !== 'string' || !SUBTLE_ALGORITHMS.has(name.toUpperCase()))
+  if (typeof name !== 'string' || !Object.hasOwn(SUBTLE_ALGORITHMS, name.toUpperCase()))
     throw new TypeError(`crypto.subtle: ${what} ${JSON.stringify(String(name))} is not supported`)
 }
 /** Host algorithm dictionary: name + `hash` allowlisted; `iterations` a number <= ceiling (WebCrypto ToNumber-coerces). */

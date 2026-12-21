@@ -213,7 +213,10 @@ export function snapshotTerminalMetrics(
   }
 }
 
-const TERMINAL_EVENTS: ReadonlySet<string> = new Set(['v9.option7.completed', 'v9.option7.failed'])
+const TERMINAL_EVENTS: Readonly<Record<string, true>> = {
+  'v9.option7.completed': true,
+  'v9.option7.failed': true,
+}
 
 /** Typed classification: budget errors by class, then the host's attested termination metric. */
 function classifyStop(
@@ -453,7 +456,7 @@ export async function runCell(opts: RunCellOptions): Promise<RunCellResult> {
   const base = cell.seam
   // Tap the terminal event for the bridge's measured counters; every other storage member delegates to the run store.
   const event: V9Option7StorageSeam['event'] = (runId, kind, message, detail) => {
-    if (TERMINAL_EVENTS.has(kind)) {
+    if (Object.hasOwn(TERMINAL_EVENTS, kind)) {
       engineCounters = numericRecord(detail?.['engineCounters'])
       terminal = terminalReport(kind, detail, base.transcript)
     }

@@ -8,7 +8,19 @@ import { parseGraphqlExecutableDocument } from '../graphql/lexer.ts'
 
 // kovo-cap: physical:GRAPHQL_BODY_PARSE_DOS_GUARD — caller-controlled GraphQL body length tokenized per request.
 export const MAX_GRAPHQL_READONLY_BODY_CHARS = 64 * 1024
-export const graphqlEnvelopeKeys = new Set(['query', 'operationName', 'variables', 'extensions'])
+
+/** GraphQL-over-HTTP request envelope members (`query` / `operationName` / `variables` / `extensions`). */
+export function isGraphqlEnvelopeKey(key: string): boolean {
+  switch (key) {
+    case 'query':
+    case 'operationName':
+    case 'variables':
+    case 'extensions':
+      return true
+    default:
+      return false
+  }
+}
 
 /** Endpoint comparison key: canonical pathname, query dropped, lower-cased, trailing slashes trimmed. */
 const graphqlPathnameKey = (canonical: string): string =>

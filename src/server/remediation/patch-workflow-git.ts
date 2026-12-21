@@ -62,18 +62,19 @@ const PATCH_REPO_DIR_POLICY: ScopedRepoReadPolicy = {
     isSensitiveRepoEntry(rel, rel.split('/').pop() ?? rel, true),
 }
 
-export const SKIP_SCAN_DIRS = new Set([
-  'node_modules',
-  '.git',
-  'dist',
-  'build',
-  '.next',
-  '.venv',
-  'venv',
-  '__pycache__',
-  'target',
-  'vendor',
-])
+const SKIP_SCAN_DIR_TABLE: Readonly<Record<string, true>> = {
+  node_modules: true,
+  '.git': true,
+  dist: true,
+  build: true,
+  '.next': true,
+  '.venv': true,
+  venv: true,
+  __pycache__: true,
+  target: true,
+  vendor: true,
+}
+export const SKIP_SCAN_DIRS: ReadonlySet<string> = new Set(Object.keys(SKIP_SCAN_DIR_TABLE))
 
 export function isSymlink(path: string): boolean {
   try {

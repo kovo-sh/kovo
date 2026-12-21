@@ -68,12 +68,13 @@ export type ProveBrowserPort = ScopedBrowserRuntime
 /** Settlement slots of an armed navigation (the `browser_exec` probe and its clean twin). */
 export const PROVE_BROWSER_ROLES = ['probe', 'control'] as const
 export type ProveBrowserRole = (typeof PROVE_BROWSER_ROLES)[number]
-const VISIT_OPTION_KEYS: ReadonlySet<string> = new Set([
-  'attest',
-  'attestationNonce',
-  'role',
-  'timeoutMs',
-])
+/** Exhaustive over {@link ProveBrowserVisitOptions}: a new option without a row is a `tsc` error. */
+const VISIT_OPTION_KEYS: Readonly<Record<keyof ProveBrowserVisitOptions, true>> = {
+  attest: true,
+  attestationNonce: true,
+  role: true,
+  timeoutMs: true,
+}
 
 export interface ProveBrowserVisitOptions {
   readonly attest?: boolean
@@ -315,7 +316,7 @@ function visitOptionsOf(
   if (opts === null || typeof opts !== 'object' || Array.isArray(opts))
     misuse('options must be a plain object', usage)
   const o = opts as Record<string, unknown>
-  const unknownKeys = Object.keys(o).filter(k => !VISIT_OPTION_KEYS.has(k))
+  const unknownKeys = Object.keys(o).filter(k => !Object.hasOwn(VISIT_OPTION_KEYS, k))
   if (unknownKeys.length > 0) misuse(`unknown option(s): ${unknownKeys.join(', ')}`, usage)
   const t = o.timeoutMs
   if (t !== undefined && (typeof t !== 'number' || !(t > 0))) misuse('timeoutMs must be > 0', usage)

@@ -9,7 +9,7 @@ import {
   APPROVAL_JUDGE_HEADER_VALUE_MAX_CHARS,
   APPROVAL_JUDGE_PATH_PREVIEW_MAX_CHARS,
 } from '../../run-safety-budgets.ts'
-import { detectMethodOverride, METHOD_OVERRIDE_HEADERS } from '../../core/scope/policy.ts'
+import { detectMethodOverride, isMethodOverrideHeader } from '../../core/scope/policy.ts'
 import type { EnvironmentMode, ScopeHook } from '../../core/scope/policy.ts'
 import type {
   ApprovalLeaseAuthorizer,
@@ -429,7 +429,7 @@ Return STRICT JSON ONLY (no markdown prose):
 
 /** Header names whose values the host itself parses structurally (body framing + method override). */
 function isStructuralJudgeHeader(lowerName: string): boolean {
-  return lowerName === 'content-type' || lowerName === 'content-encoding' || METHOD_OVERRIDE_HEADERS.has(lowerName)
+  return lowerName === 'content-type' || lowerName === 'content-encoding' || isMethodOverrideHeader(lowerName)
 }
 
 /**

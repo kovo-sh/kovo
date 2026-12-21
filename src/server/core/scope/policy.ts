@@ -7,7 +7,7 @@ import { detectMethodOverride, isReadOnlyHttpMethod } from './policy-method-over
 import {
   MAX_GRAPHQL_READONLY_BODY_CHARS,
   apqPersistedQuery,
-  graphqlEnvelopeKeys,
+  isGraphqlEnvelopeKey,
   isDocumentBoundApqExtension,
   isStrictReadOnlyGraphqlDocument,
   matchesConfirmedGraphqlEndpoint,
@@ -65,7 +65,7 @@ export type {
 } from './policy-origins.ts'
 export {
   isReadOnlyHttpMethod,
-  METHOD_OVERRIDE_HEADERS,
+  isMethodOverrideHeader,
   MAX_OVERRIDE_BODY_SCAN_CHARS,
   detectMethodOverride,
 } from './policy-method-override.ts'
@@ -77,7 +77,6 @@ export type {
   ApqTier1Negotiation,
 } from './policy-graphql.ts'
 export {
-  HOST_INJECTED_TENANT_HEADERS,
   evaluateReadOnlyPrivilegedGuard,
   isAuthTokenExchangeRequest,
   isRouteDenylisted,
@@ -160,7 +159,7 @@ function isReadOnlyGraphqlRequestShape(
     if (!envelope) return false
     if (!Object.prototype.hasOwnProperty.call(envelope, 'query')) return false
     const keys = Object.keys(envelope)
-    if (!keys.every(key => graphqlEnvelopeKeys.has(key))) return false
+    if (!keys.every(isGraphqlEnvelopeKey)) return false
     const document = envelope.query
     if (typeof document !== 'string' || !document.trim()) return false
     if (envelope.operationName !== undefined && envelope.operationName !== null && typeof envelope.operationName !== 'string') return false
@@ -199,7 +198,7 @@ export function classifyApqTier1Negotiation(input: {
     const ext = params.get('extensions')
     envelope = ext === null ? undefined : { ...Object.fromEntries(params), extensions: parseStrictJsonObject(ext) }
   }
-  if (!envelope || Object.keys(envelope).some(k => !graphqlEnvelopeKeys.has(k))) return { kind: 'not_apq' }
+  if (!envelope || Object.keys(envelope).some(k => !isGraphqlEnvelopeKey(k))) return { kind: 'not_apq' }
   if (typeof envelope.query === 'string' && envelope.query.trim()) return { kind: 'not_apq' }
   const pq = apqPersistedQuery(envelope.extensions)
   if (!pq) return { kind: 'not_apq' }

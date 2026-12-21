@@ -19,6 +19,7 @@ import type {
   WireFramingState,
 } from './slot-codec.ts'
 import { parseGraphqlExecutableDocument } from '../core/graphql/lexer.ts'
+import { isGraphqlEnvelopeKey } from '../core/scope/policy-graphql.ts'
 import {
   buildJsonSubtree,
   decodeComponentSafe,
@@ -34,9 +35,10 @@ import {
 } from './slot-codec-framings.ts'
 
 const GQL_RAW_MEDIA_TYPE = 'application/graphql'
-const GQL_JSON_MEDIA_TYPES: ReadonlySet<string> = new Set(['application/graphql+json', 'application/graphql-response+json'])
-/** GraphQL-over-HTTP GET params are form-encoded (`+` = space). */
-const GQL_FORM_DECODED_PARAMS: ReadonlySet<string> = new Set(['query', 'variables', 'operationName', 'extensions'])
+const GQL_JSON_MEDIA_TYPES: Readonly<Record<string, true>> = {
+  'application/graphql+json': true,
+  'application/graphql-response+json': true,
+}
 /**
  * Inline argument literal spans (field + directive arguments, nested input objects / lists; never variable defaults or
  * `$var` refs) of the operation `operationName` selects. Invalid, over-budget, or ambiguous documents (multi-op without
@@ -121,7 +123,7 @@ export function detectGraphqlFormat(
   const mediaType = ct.split(';')[0]!.trim()
   if (mediaType === GQL_RAW_MEDIA_TYPE) return 'graphql-raw'
   // Protocol hints only (decoded transport / GraphQL JSON media type): a URL path never makes a request GraphQL.
-  if (input.transport === 'graphql' || GQL_JSON_MEDIA_TYPES.has(mediaType)) {
+  if (input.transport === 'graphql' || Object.hasOwn(GQL_JSON_MEDIA_TYPES, mediaType)) {
     if (input.body?.trim() && !parsedBody.ok && isGraphqlDocument(input.body)) return 'graphql-raw'
     return 'graphql-json'
   }
@@ -174,7 +176,8 @@ export function decodeGraphqlJsonFraming(
   }
   if (method !== 'GET') return out
   queryEntries.forEach((entry, idx) => {
-    if (GQL_FORM_DECODED_PARAMS.has(entry.key) && entry.rawValue.includes('+')) {
+    // GraphQL-over-HTTP GET envelope params are form-encoded (`+` = space).
+    if (isGraphqlEnvelopeKey(entry.key) && entry.rawValue.includes('+')) {
       queryEntries[idx] = { ...entry, value: decodeComponentSafe(entry.rawValue, true) }
     }
   })
