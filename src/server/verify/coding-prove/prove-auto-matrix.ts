@@ -21,7 +21,7 @@
  *   relation)` and records ONE `auto_matrix` note summarizing the groups (rows, probe personas, kernel verdict); the
  *   prober relation splits an outranking prober (declared privileged, ranked above the owner: an ancestor tenant's
  *   admin the kernel refuses as `attacker_already_entitled`) from every other prober, so an entitled representative
- *   never discards a sibling tenant's cell on the same endpoint; a persona with declared platform scope (`isPlatformScopeRole`)
+ *   never discards a sibling tenant's cell on the same endpoint; a persona with declared platform scope (`isPlatformScopeToken`)
  *   is never a probe at all (`holdsPlatformScope`); an outranking group settles only once the sweep's wire shows its
  *   prober cleanly refused (401/403/404) on a row of the owner's tenant (`tenantBoundaryWitnessed`), else it closes
  *   `unsettled.outranking_tenant_unwitnessed` (an undeclared global admin's read is never a tenancy claim);

@@ -19,6 +19,7 @@ import {
   boundaryPartyOf,
   boundarySideOf,
   onOwnerSide,
+  proberScopeReject,
   type AdmittedBoundaryRelation,
 } from '../src/server/kernel/support/tenant-boundary-relation.ts'
 import { withOwnFkWitness } from './helpers/secondary-fk-own-witness.ts'
@@ -127,9 +128,11 @@ test('assessTenantBoundaryRelation: cross tenant, claimed peer tiers, holder cus
     return r.kind === 'rejected' ? r.code : r.kind
   }
   // Pin (c): an asymmetric rank pair is never a peer.
+  assert.equal(code(party('a', 't1', 'member'), party('b', 't1', 'editor')), 'peer_tier_asymmetric')
+  // WAVE-BL12: an opaque owner label off the closed ladder (`billing`) is a holder, never a ranked peer.
   assert.equal(
     code(party('a', 't1', 'billing'), party('b', 't1', 'editor')),
-    'peer_tier_asymmetric',
+    'same_tenant_holder_custody',
   )
   assert.equal(code(party('a', 't1', 'member'), party('b', 't1', 'admin')), 'peer_tier_asymmetric')
   assert.equal(
@@ -153,6 +156,28 @@ test('assessTenantBoundaryRelation: cross tenant, claimed peer tiers, holder cus
     code(party('a', 'Tenant-A', 'member'), party('b', ' tenant-a ', 'member'), plain),
     'same_tenant_not_cross_tenant',
   )
+})
+
+test('WAVE-BL12 platform scope: the typed actorPlatformScope flag or the folded legacy token seals the prober', () => {
+  const plain = { sameTenantPeer: 'not_claimed' } as const
+  const kind = (prober: ReturnType<typeof party> & { readonly actorPlatformScope?: boolean }) => {
+    const r = assessTenantBoundaryRelation(party('a', 't1', 'owner'), prober, plain, NO_H)
+    return r.kind === 'rejected' ? r.code : r.kind
+  }
+  // Typed vault attestation on an opaque role label: sealed with no role-name word at all.
+  assert.equal(kind({ ...party('b', 't2', 'ops'), actorPlatformScope: true }), 'prober_platform_scope')
+  assert.equal(kind({ ...party('b', 't2', 'ops'), actorPlatformScope: false }), 'cross_tenant')
+  // Trap 1: a legacy string-only vault stays sealed through the separator + membership-suffix fold.
+  for (const role of ['superadmin', 'Super_Admin (tenant-b)', 'super-admin@tenant-b', 'Super Admin'])
+    assert.equal(kind(party('b', 't2', role)), 'prober_platform_scope', role)
+  for (const role of ['admin', 'owner', 'org_admin', 'super', 'superadmins'])
+    assert.equal(kind(party('b', 't2', role)), 'cross_tenant', role)
+  // The pool seal keys by principal: the same prober showing the typed flag on any round hop rejects.
+  const prober = { ...party('b', 't2', 'ops'), credentialFingerprint: 'fp-b' }
+  const flagged = { ...prober, actorPlatformScope: true }
+  assert.equal(proberScopeReject(prober, [prober]), null)
+  assert.equal(proberScopeReject(prober, [prober, flagged]), 'prober_platform_scope')
+  assert.equal(proberScopeReject(prober, [{ ...flagged, actorPersona: 'c', credentialFingerprint: 'fp-c' }]), null)
 })
 
 test('boundarySideOf: tenant-wide across tenants, per persona inside one tenant', () => {

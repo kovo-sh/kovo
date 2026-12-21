@@ -36,7 +36,7 @@ import {
   updateProjectPersona,
 } from '../src/server/boundary/custody/vault.ts'
 import { declaredGridRoleOf } from '../src/server/core/auth/declared-grid-role.ts'
-import { isPlatformScopeRole } from '../src/server/core/auth/declared-role-rank.ts'
+import { isPlatformScopeToken } from '../src/server/core/auth/declared-role-rank.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
 import { personasFromGridPrincipals } from '../src/server/engine/principal-topology.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
@@ -273,7 +273,7 @@ const PLATFORM_TWINS: readonly Pick<Declared, 'privilege' | 'roleLabel'>[] = [
 describe('DJ-GFT F1 clean_twin_negative_control: host-attested platformScope rejects', () => {
   for (const twin of PLATFORM_TWINS) {
     it(`platformScope + ${twin.roleLabel} (${twin.privilege}) rejects prober_platform_scope`, async t => {
-      assert.equal(isPlatformScopeRole(twin.roleLabel), false, 'only the typed flag attests it')
+      assert.equal(isPlatformScopeToken(twin.roleLabel), false, 'only the typed flag attests it')
       const prober: Declared = {
         handle: 'ops_a',
         tenantRef: 'tenant-a',

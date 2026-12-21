@@ -2,7 +2,7 @@
  * The declared grid role of an operator-configured persona (`layer: core`, pure). Kept beside, not inside, the
  * kernel-reachable `declared-role-rank.ts`: host persona projection only, never read by the confirmation kernel.
  */
-import { isPlatformScopeRole } from './declared-role-rank.ts'
+import { isPlatformScopeToken } from './declared-role-rank.ts'
 
 /**
  * The ONE grid role of an operator-configured persona, shared by the live seam (`projectV9Principals`) and the retest
@@ -18,6 +18,6 @@ export function declaredGridRoleOf(
   },
   elevated: boolean,
 ): string {
-  if (p.platformScope === true || isPlatformScopeRole(p.roleLabel)) return 'superadmin'
+  if (p.platformScope === true || isPlatformScopeToken(p.roleLabel)) return 'superadmin'
   return p.privilege || p.roleLabel?.trim() || (elevated ? 'owner' : 'member')
 }

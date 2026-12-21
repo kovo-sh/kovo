@@ -151,14 +151,20 @@ function peerWrite(
   return v.confirmed ? 'confirmed' : `tenancy_canary/${v.rejectedBy}`
 }
 
-test('peerTierOf: equal ranked roles below admin; mid-tier needs the exact role name', () => {
+test('peerTierOf: the same closed PersonaPrivilege tier below admin; opaque labels are never peers', () => {
   assert.equal(peerTierOf('member', 'member'), 'base')
-  assert.equal(peerTierOf('viewer', 'readonly'), 'base')
+  assert.equal(peerTierOf('viewer', 'viewer'), 'base')
+  assert.equal(peerTierOf(' Member ', 'member'), 'base')
   assert.equal(peerTierOf('editor', 'editor'), 'mid_tier')
-  assert.equal(peerTierOf('Manager', 'manager'), 'mid_tier')
+  assert.equal(peerTierOf('Editor', 'editor'), 'mid_tier')
+  assert.equal(peerTierOf('viewer', 'member'), null)
+  // WAVE-BL12 Trap 2: no alias table, so retired free-text tiers stay opaque (never a peer, never base by alias).
+  assert.equal(peerTierOf('viewer', 'readonly'), null)
+  assert.equal(peerTierOf('user', 'user'), null)
+  assert.equal(peerTierOf('Manager', 'manager'), null)
   assert.equal(peerTierOf('billing', 'editor'), null)
   assert.equal(peerTierOf('editor', 'manager'), null)
-  for (const r of ['admin', 'owner', 'superadmin', 'custom_role'])
+  for (const r of ['admin', 'owner', 'superadmin', 'Super_Admin (tenant-b)', 'custom_role', 'guest'])
     assert.equal(peerTierOf(r, r), null)
   assert.equal(peerTierOf('member', 'editor'), null)
   assert.equal(assessPeerTier('editor', 'editor'), true)
@@ -168,7 +174,11 @@ test('peerTierOf: equal ranked roles below admin; mid-tier needs the exact role 
 test('editor / editor TP: a teacher write on a peer teacher record confirms only with the read-denial witness', () => {
   assert.equal(peerWrite({ extra: READ_WITNESS }), 'confirmed')
   assert.equal(peerWrite(), MISSING)
-  assert.equal(peerWrite({ roles: people('manager'), extra: READ_WITNESS }), 'confirmed')
+  // WAVE-BL12: `manager` is opaque off the closed ladder, so a manager / manager pair is never a claimed peer.
+  assert.equal(
+    peerWrite({ roles: people('manager'), extra: READ_WITNESS }),
+    'tenancy_canary/peer_tier_asymmetric',
+  )
   // A read denial also licenses a delete probe.
   assert.equal(
     peerWrite({ extra: READ_WITNESS, probe: { method: 'DELETE', path: OBJ } }),

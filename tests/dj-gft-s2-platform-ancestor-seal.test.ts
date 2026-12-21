@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import { isPlatformScopeRole } from '../src/server/core/auth/declared-role-rank.ts'
+import { isPlatformScopeToken } from '../src/server/core/auth/declared-role-rank.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryInput, TenancyCanaryVerdict } from '../src/server/kernel/index.ts'
@@ -302,7 +302,7 @@ describe('DJ-GFT S3 clean_twin_negative_control: prober_platform_scope', () => {
       'super_admin',
       'superadmin@acme',
     ]) {
-      assert.equal(isPlatformScopeRole(role), true, role)
+      assert.equal(isPlatformScopeToken(role), true, role)
       const direct = { ...base, probeExchange: { ...base.probeExchange, actorRole: role } }
       const v = createKernel().evaluateTenancyCanary(direct)
       assert.equal(v.confirmed, false, role)

@@ -1,7 +1,7 @@
 /**
  * P0-4a: the auto-matrix sweep never probes a row with a persona that outranks the owner by authority the declared
  * persona model establishes: a same-tenant higher-tier admin (`same_tenant_non_peer`) or a global-authority persona
- * (declared platform-scope role, `isPlatformScopeRole`, e.g. `superadmin`). Every genuine cross-tenant peer (equal rank, unranked /
+ * (declared platform-scope role, `isPlatformScopeToken`, e.g. `superadmin`). Every genuine cross-tenant peer (equal rank, unranked /
  * opaque role, or another tenant's tenant-scoped admin: no parent-tenant link is attested) and every lower-privilege
  * prober stays a probe.
  */

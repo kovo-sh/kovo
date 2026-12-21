@@ -8,7 +8,7 @@ import type { DynamicPremiseContext } from '../support/rbac-wire-principal.ts'
 import { isHttpAuthDenied, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { rankRole } from '../../core/auth/declared-role-rank.ts'
+import { isPlatformScopeToken } from '../../core/auth/declared-role-rank.ts'
 import { findInterveningMutationId, HOST_MARKER_RE } from '../support/rbac-probe-marker.ts'
 import type { CapabilityLattice } from '../support/capability-lattice.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
@@ -243,8 +243,9 @@ function validatePremise(
   if (rank !== 'below') return no('actor_role_not_below_required', `actor not below ${reqRole}`)
   if (premise.kind === 'whitebox_guard') {
     // C20-M1: sibling = lattice write on non-self subject; C21: `route` only for tenant_resource_admin, under an
-    // admin-tier guard bound to the probe's resource router. WRU-K4c: the guard tier is a reading of the declared guard
-    // role (`core/auth/persona-rank.ts`, like `containsToken` over its source), never the actor's order (wire-proved above).
+    // admin-tier guard bound to the probe's resource router. WAVE-BL12: the guard tier is a reading of the declared guard
+    // role (the closed `PersonaPrivilege` `admin` / `owner` tiers or the platform-scope token, like `containsToken` over
+    // its source), never the actor's order (wire-proved above).
     const tra = premise.effectKind === 'tenant_resource_admin'
     const sib =
       (premise.scope === 'sibling' || (tra && premise.scope === 'route')) &&
@@ -252,7 +253,7 @@ function validatePremise(
       !pf.isReadOperation &&
       isNonSelfLatticeSubject(pf, premise.targetSubject, premise.actorSubject) &&
       (!tra ||
-        (rankRole(reqRole) >= rankRole('admin') &&
+        ((reqRole === 'admin' || reqRole === 'owner' || isPlatformScopeToken(reqRole)) &&
           sameResourceRouter(premise.routeTemplate, pf, premise.targetSubject, premise.scope)))
     if (
       !premise.file.trim() ||
