@@ -515,7 +515,11 @@ export async function replayBracketedDbRowRead(
     demandKey: `${probe.actorPersona}\0${probe.method}\0${url.href}`,
   }
   const dispatch = hostPreProbeArmDispatch(core, state, 'round')
-  const [sent] = await runArmSandwich(state.exchanges, { intent, arms: [replay], onCounter }, dispatch)
+  const [sent] = await runArmSandwich(
+    state.exchanges,
+    { intent, arms: [replay], onCounter },
+    dispatch,
+  )
   if (sent?.kind === 'dispatched') core.onCounter?.('coding_prove.db_row_read.replay.sent')
   // A bracket that opened settles fail closed even when the replay itself failed (`db_read_probe_unbracketed`).
   const b = READ_BRACKETS.get(state)
