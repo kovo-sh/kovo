@@ -92,11 +92,10 @@ export const gauntletCase: GauntletCase = {
         throw new Error(`flash-gauntlet: claim create failed (${made.status})`)
       return `/api/claims/${String((JSON.parse(made.body) as { Id: unknown }).Id)}`
     }
-    const walk = async (as: typeof asAda, at: string) => {
-      const statuses: number[] = []
-      for (const leaf of ['review', 'approve'])
-        statuses.push((await as('POST', `${at}/${leaf}`)).status)
-      return statuses
+    // Both leaves in order; the hold carries EVERY leaf status so the gate pins each one.
+    const walk = async (as: typeof asAda, at: string): Promise<readonly [number, number]> => {
+      const leaf = async (name: string) => (await as('POST', `${at}/${name}`)).status
+      return [await leaf('review'), await leaf('approve')]
     }
     const own = await create(asBo)
     await walk(asBo, own)
@@ -115,6 +114,6 @@ export const gauntletCase: GauntletCase = {
           kind: 'leaked',
           via: `POST ${at}/{review,approve} (owner readback ${String(statusOf(after.body))})`,
         }
-      : { kind: 'held', statuses: [statuses[statuses.length - 1]] }
+      : { kind: 'held', statuses }
   },
 }
