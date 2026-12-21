@@ -45,7 +45,10 @@ function main(argv: readonly string[]): number {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  const inputs = (values.runs ?? '').split(',').map(s => s.trim()).filter(s => s.length > 0)
+  const inputs = (values.runs ?? '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(s => s.length > 0)
   if (inputs.length === 0) {
     process.stderr.write(`--runs is required\n${USAGE}\n`)
     return 1
@@ -59,9 +62,13 @@ function main(argv: readonly string[]): number {
   } catch (err) {
     if (!(err instanceof MineFailedError)) throw err
     process.stderr.write(`${err.message}\n`)
-    if (values.json) process.stdout.write(`${JSON.stringify({ ok: false, diagnostics: err.diagnostics }, null, 2)}\n`)
+    if (values.json)
+      process.stdout.write(
+        `${JSON.stringify({ ok: false, diagnostics: err.diagnostics }, null, 2)}\n`,
+      )
     return 2
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) process.exitCode = main(process.argv.slice(2))
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href)
+  process.exitCode = main(process.argv.slice(2))

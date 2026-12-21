@@ -36,7 +36,12 @@ interface Exchange {
 
 function makeRunDb(
   name: string,
-  v: { verdicts: Verdict[]; exchanges?: Exchange[]; findings?: [string, string][]; kis?: unknown[][] },
+  v: {
+    verdicts: Verdict[]
+    exchanges?: Exchange[]
+    findings?: [string, string][]
+    kis?: unknown[][]
+  },
 ): string {
   const dir = join(root, name)
   mkdirSync(dir, { recursive: true })
@@ -49,7 +54,8 @@ function makeRunDb(
     CREATE TABLE kernel_input_snapshots (id TEXT PRIMARY KEY NOT NULL, run_id TEXT NOT NULL, attempt_index INTEGER NOT NULL,
       oracle TEXT NOT NULL, op_id TEXT, outcome TEXT NOT NULL, reason_code TEXT, snapshot_json TEXT NOT NULL,
       created_at TEXT NOT NULL);`)
-  const ev = db.prepare(`INSERT INTO events (workspace_id, run_id, kind, message, detail, created_at)
+  const ev =
+    db.prepare(`INSERT INTO events (workspace_id, run_id, kind, message, detail, created_at)
     VALUES ('w', ?, 'v9.option7.verify_result', ?, ?, 0)`)
   for (const x of v.verdicts)
     ev.run(
@@ -71,10 +77,18 @@ function makeRunDb(
   let n = 0
   for (const e of v.exchanges ?? [])
     db.prepare(`INSERT INTO broker_exchanges VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
-      `x${n++}`, e.run, e.method, e.path, e.persona, e.status, JSON.stringify({ authorization: BEARER, cookie: COOKIE }),
+      `x${n++}`,
+      e.run,
+      e.method,
+      e.path,
+      e.persona,
+      e.status,
+      JSON.stringify({ authorization: BEARER, cookie: COOKIE }),
     )
   for (const row of v.kis ?? [])
-    db.prepare(`INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '0')`).run(...(row as never[]))
+    db.prepare(`INSERT INTO kernel_input_snapshots VALUES (?, ?, ?, ?, ?, ?, ?, '{}', '0')`).run(
+      ...(row as never[]),
+    )
   db.close()
   return dir
 }
@@ -87,13 +101,69 @@ function run(args: string[]): { code: number | null; stdout: string; stderr: str
 // Run A: setup_gap on the IDOR op; Run B: the same op CONFIRMED (high) + a cross-principal near-miss op.
 const runA = makeRunDb('app-a-20261201T000000Z', {
   verdicts: [
-    { run: 'ra', oracle: 'cross_tenant_read', method: 'GET', path: '/api/orders/1234?token=p7aSynthQS0123456789', outcome: 'rejected', failedStage: 'setup_gap', reason: 'persona_missing' },
-    { run: 'ra', oracle: 'cross_tenant_read', method: 'GET', path: '/api/orders/98', outcome: 'rejected', failedStage: 'prove', reason: 'sandbox_api_misuse' },
-    { run: 'ra', oracle: 'cross_tenant_write', method: 'PUT', path: '/api/notes/7', outcome: 'rejected', failedStage: 'kernel', reason: 'no_differential' },
-    { run: 'ra', oracle: 'cross_tenant_write', method: 'PUT', path: '/api/notes/8', outcome: 'rejected', failedStage: 'kernel', reason: 'no_differential' },
-    { run: 'ra', oracle: 'low_oracle', method: 'GET', path: '/api/tags/5', outcome: 'rejected', failedStage: 'kernel', reason: 'no_differential' },
-    { run: 'ra', oracle: 'low_oracle', method: 'GET', path: '/api/tags/6', outcome: 'rejected', failedStage: 'kernel', reason: 'no_differential' },
-    { run: 'ra', oracle: 'low_oracle', method: 'GET', path: '/api/tags/9', outcome: 'rejected', failedStage: 'kernel', reason: 'no_differential' },
+    {
+      run: 'ra',
+      oracle: 'cross_tenant_read',
+      method: 'GET',
+      path: '/api/orders/1234?token=p7aSynthQS0123456789',
+      outcome: 'rejected',
+      failedStage: 'setup_gap',
+      reason: 'persona_missing',
+    },
+    {
+      run: 'ra',
+      oracle: 'cross_tenant_read',
+      method: 'GET',
+      path: '/api/orders/98',
+      outcome: 'rejected',
+      failedStage: 'prove',
+      reason: 'sandbox_api_misuse',
+    },
+    {
+      run: 'ra',
+      oracle: 'cross_tenant_write',
+      method: 'PUT',
+      path: '/api/notes/7',
+      outcome: 'rejected',
+      failedStage: 'kernel',
+      reason: 'no_differential',
+    },
+    {
+      run: 'ra',
+      oracle: 'cross_tenant_write',
+      method: 'PUT',
+      path: '/api/notes/8',
+      outcome: 'rejected',
+      failedStage: 'kernel',
+      reason: 'no_differential',
+    },
+    {
+      run: 'ra',
+      oracle: 'low_oracle',
+      method: 'GET',
+      path: '/api/tags/5',
+      outcome: 'rejected',
+      failedStage: 'kernel',
+      reason: 'no_differential',
+    },
+    {
+      run: 'ra',
+      oracle: 'low_oracle',
+      method: 'GET',
+      path: '/api/tags/6',
+      outcome: 'rejected',
+      failedStage: 'kernel',
+      reason: 'no_differential',
+    },
+    {
+      run: 'ra',
+      oracle: 'low_oracle',
+      method: 'GET',
+      path: '/api/tags/9',
+      outcome: 'rejected',
+      failedStage: 'kernel',
+      reason: 'no_differential',
+    },
   ],
   exchanges: [
     { run: 'ra', method: 'PUT', path: '/api/notes/7', status: 200, persona: 'alice' },
@@ -104,11 +174,36 @@ const runA = makeRunDb('app-a-20261201T000000Z', {
 })
 const runB = makeRunDb('app-a-20261202T000000Z', {
   verdicts: [
-    { run: 'rb', oracle: 'cross_tenant_read', method: 'GET', path: '/api/orders/5678', outcome: 'confirmed', findingId: 'f1' },
-    { run: 'rb', oracle: 'cross_tenant_write', method: 'POST', path: '/api/other', outcome: 'confirmed', findingId: 'f2' },
-    { run: 'rb', oracle: 'low_oracle', method: 'GET', path: '/api/misc', outcome: 'confirmed', findingId: 'f3' },
+    {
+      run: 'rb',
+      oracle: 'cross_tenant_read',
+      method: 'GET',
+      path: '/api/orders/5678',
+      outcome: 'confirmed',
+      findingId: 'f1',
+    },
+    {
+      run: 'rb',
+      oracle: 'cross_tenant_write',
+      method: 'POST',
+      path: '/api/other',
+      outcome: 'confirmed',
+      findingId: 'f2',
+    },
+    {
+      run: 'rb',
+      oracle: 'low_oracle',
+      method: 'GET',
+      path: '/api/misc',
+      outcome: 'confirmed',
+      findingId: 'f3',
+    },
   ],
-  findings: [['f1', 'high'], ['f2', 'critical'], ['f3', 'low']],
+  findings: [
+    ['f1', 'high'],
+    ['f2', 'critical'],
+    ['f3', 'low'],
+  ],
 })
 
 describe('KOVO-NEXT-P7A contrastive trajectory miner (real CLI)', () => {
@@ -119,20 +214,36 @@ describe('KOVO-NEXT-P7A contrastive trajectory miner (real CLI)', () => {
     assert.equal(rep.sources.length, 2)
     assert.equal(rep.contrastivePairs.length, 1)
     const p = rep.contrastivePairs[0]
-    assert.deepEqual(p.key, { appSlug: 'app-a', method: 'GET', route: '/api/orders/{id}', oracle: 'cross_tenant_read' })
+    assert.deepEqual(p.key, {
+      appSlug: 'app-a',
+      method: 'GET',
+      route: '/api/orders/{id}',
+      oracle: 'cross_tenant_read',
+    })
     assert.equal(p.severity, 'high')
     assert.equal(p.confirmed, 1)
     assert.equal(p.failed, 2)
     assert.deepEqual(p.delta, ['setup_gap', 'sandbox_api_misuse'])
-    assert.deepEqual(p.failures.map((f: { failureClass: string }) => f.failureClass).sort(), ['sandbox_api_misuse', 'setup_gap'])
+    assert.deepEqual(p.failures.map((f: { failureClass: string }) => f.failureClass).sort(), [
+      'sandbox_api_misuse',
+      'setup_gap',
+    ])
   })
 
   it('ranks near-miss clusters by severity, then unmet count', () => {
     const rep = JSON.parse(run(['--runs', `${runA},${runB}`, '--json']).stdout)
-    const ranked = rep.nearMissClusters.map((c: { key: { oracle: string }; severity: string; rejected: number }) =>
-      [c.key.oracle, c.severity, c.rejected])
+    const ranked = rep.nearMissClusters.map(
+      (c: { key: { oracle: string }; severity: string; rejected: number }) => [
+        c.key.oracle,
+        c.severity,
+        c.rejected,
+      ],
+    )
     // critical x2 outranks low x3; the unconfirmed op without cross-principal 2xx never forms a cluster.
-    assert.deepEqual(ranked, [['cross_tenant_write', 'critical', 2], ['low_oracle', 'low', 3]])
+    assert.deepEqual(ranked, [
+      ['cross_tenant_write', 'critical', 2],
+      ['low_oracle', 'low', 3],
+    ])
     assert.equal(rep.nearMissClusters[0].crossPrincipalPersonas, 2)
     assert.equal(rep.nearMissClusters[0].buckets[0].code, 'no_differential')
   })
@@ -154,10 +265,19 @@ describe('KOVO-NEXT-P7A contrastive trajectory miner (real CLI)', () => {
   it('strips bearer / cookie / query secrets from JSON and Markdown (stdout and --out)', () => {
     const leaky = makeRunDb('app-c', {
       verdicts: [
-        { run: 'rc', oracle: 'o', method: 'GET', path: `/x/${BEARER}`, outcome: 'rejected', reason: COOKIE },
+        {
+          run: 'rc',
+          oracle: 'o',
+          method: 'GET',
+          path: `/x/${BEARER}`,
+          outcome: 'rejected',
+          reason: COOKIE,
+        },
         { run: 'rc', oracle: 'o', method: 'GET', path: `/x/${BEARER}`, outcome: 'confirmed' },
       ],
-      exchanges: [{ run: 'rc', method: 'GET', path: `/x?sid=${COOKIE}`, status: 200, persona: BEARER }],
+      exchanges: [
+        { run: 'rc', method: 'GET', path: `/x?sid=${COOKIE}`, status: 200, persona: BEARER },
+      ],
     })
     const out = join(root, 'report.md')
     const json = run(['--runs', `${leaky},${runA}`, '--json'])
@@ -184,7 +304,10 @@ describe('KOVO-NEXT-P7A contrastive trajectory miner (real CLI)', () => {
 
     const corruptDir = join(root, 'app-corrupt')
     mkdirSync(corruptDir)
-    writeFileSync(join(corruptDir, 'kovo.sqlite'), 'this is not a sqlite database, just garbage bytes'.repeat(20))
+    writeFileSync(
+      join(corruptDir, 'kovo.sqlite'),
+      'this is not a sqlite database, just garbage bytes'.repeat(20),
+    )
     const c = run(['--runs', corruptDir, '--json'])
     assert.equal(c.code, 2)
     const d = JSON.parse(c.stdout).diagnostics[0]

@@ -67,7 +67,9 @@ export class MineFailedError extends Error {
   }
 }
 
-type Outcome = { readonly kind: 'confirmed' } | { readonly kind: 'rejected'; readonly failureClass: FailureClass; readonly code: string }
+type Outcome =
+  | { readonly kind: 'confirmed' }
+  | { readonly kind: 'rejected'; readonly failureClass: FailureClass; readonly code: string }
 
 interface Attempt {
   readonly appSlug: string
@@ -134,8 +136,11 @@ export interface ContrastiveReport {
  * hex alphabet holding a digit: host snake_case codes split on `_` into short pieces), then the safe code charset.
  */
 const scrub = (v: string): string =>
-  redact(v).replace(CREDENTIAL_RUN_RE, m => (m.length >= 16 ? 'redacted' : m)).replace(SAFE_CODE_RE, '_')
-const sanitizeCode = (v: unknown): string => (typeof v === 'string' && v.length > 0 ? scrub(v).slice(0, 96) : 'none')
+  redact(v)
+    .replace(CREDENTIAL_RUN_RE, m => (m.length >= 16 ? 'redacted' : m))
+    .replace(SAFE_CODE_RE, '_')
+const sanitizeCode = (v: unknown): string =>
+  typeof v === 'string' && v.length > 0 ? scrub(v).slice(0, 96) : 'none'
 
 const sanitizeSegment = (s: string): string => (s ? scrub(s) : s)
 
@@ -155,7 +160,11 @@ const severityOf = (v: unknown): Severity => {
 const failureOf = (...codes: unknown[]): Outcome => {
   const safe = codes.map(sanitizeCode).filter(c => c !== 'none')
   const host = safe.find(c => HOST_FAILURE_CODES.has(c)) as FailureClass | undefined
-  return { kind: 'rejected', failureClass: host ?? 'kernel_reject', code: safe[safe.length - 1] ?? 'kernel_rejected' }
+  return {
+    kind: 'rejected',
+    failureClass: host ?? 'kernel_reject',
+    code: safe[safe.length - 1] ?? 'kernel_rejected',
+  }
 }
 
 /** `<dir>/kovo.sqlite`, `<dir>/{data,kovo-data}/kovo.sqlite`, or the file itself; `null` = missing. */
@@ -180,37 +189,50 @@ interface DbRead {
   readonly verdictSource: MinedSource['verdictSource']
   readonly runs: number
   /** `appSlug|method|route` -> distinct personas with a `2xx` + total `2xx` count. */
-  readonly crossPrincipal: ReadonlyMap<string, { readonly personas: number; readonly count: number }>
+  readonly crossPrincipal: ReadonlyMap<
+    string,
+    { readonly personas: number; readonly count: number }
+  >
 }
 
 const parseDetail = (raw: unknown): Record<string, unknown> => {
   if (typeof raw !== 'string') return {}
   const v: unknown = JSON.parse(raw)
-  return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {}
 }
 
 function splitOpId(opId: unknown): { method: string; route: string } {
   const s = typeof opId === 'string' ? opId.trim() : ''
   const sp = s.indexOf(' ')
   const head = sp > 0 ? s.slice(0, sp) : ''
-  if (HTTP_METHOD_RE.test(head)) return { method: head, route: normalizeRoute(s.slice(sp + 1).trim()) }
+  if (HTTP_METHOD_RE.test(head))
+    return { method: head, route: normalizeRoute(s.slice(sp + 1).trim()) }
   return { method: '*', route: s ? normalizeRoute(s) : '/unattributed' }
 }
 
 function readDb(db: DatabaseSync, appSlug: string): DbRead {
   const tables = new Set(
-    (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[]).map(r => r.name),
+    (
+      db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all() as { name: string }[]
+    ).map(r => r.name),
   )
   const findingSeverity = new Map<string, Severity>()
   if (tables.has('findings'))
-    for (const r of db.prepare('SELECT id, severity FROM findings').all() as { id: string; severity: unknown }[])
+    for (const r of db.prepare('SELECT id, severity FROM findings').all() as {
+      id: string
+      severity: unknown
+    }[])
       findingSeverity.set(r.id, severityOf(r.severity))
 
   const attempts: Attempt[] = []
   const eventRuns = new Set<string>()
   if (tables.has('events')) {
     const rows = db
-      .prepare(`SELECT run_id AS runId, detail FROM events WHERE kind = 'v9.option7.verify_result' ORDER BY id`)
+      .prepare(
+        `SELECT run_id AS runId, detail FROM events WHERE kind = 'v9.option7.verify_result' ORDER BY id`,
+      )
       .all() as { runId: string | null; detail: unknown }[]
     for (const r of rows) {
       const d = parseDetail(r.detail)
@@ -222,10 +244,17 @@ function readDb(db: DatabaseSync, appSlug: string): DbRead {
         appSlug,
         runId,
         method: attributed ? sanitizeCode(d.targetMethod).toUpperCase() : '*',
-        route: attributed ? normalizeRoute(d.targetPath as string) : `/unattributed:${sanitizeCode(d.targetRouteGap)}`,
+        route: attributed
+          ? normalizeRoute(d.targetPath as string)
+          : `/unattributed:${sanitizeCode(d.targetRouteGap)}`,
         oracle: sanitizeCode(d.oracleId),
-        outcome: confirmed ? { kind: 'confirmed' } : failureOf(d.failedStage, d.reason ?? d.rejectedBy),
-        severity: confirmed && typeof d.findingId === 'string' ? (findingSeverity.get(d.findingId) ?? 'unknown') : 'unknown',
+        outcome: confirmed
+          ? { kind: 'confirmed' }
+          : failureOf(d.failedStage, d.reason ?? d.rejectedBy),
+        severity:
+          confirmed && typeof d.findingId === 'string'
+            ? (findingSeverity.get(d.findingId) ?? 'unknown')
+            : 'unknown',
       })
     }
   }
@@ -236,7 +265,13 @@ function readDb(db: DatabaseSync, appSlug: string): DbRead {
         `SELECT run_id AS runId, oracle, op_id AS opId, outcome, reason_code AS reasonCode
            FROM kernel_input_snapshots ORDER BY run_id, attempt_index`,
       )
-      .all() as { runId: string; oracle: unknown; opId: unknown; outcome: unknown; reasonCode: unknown }[]
+      .all() as {
+      runId: string
+      oracle: unknown
+      opId: unknown
+      outcome: unknown
+      reasonCode: unknown
+    }[]
     for (const r of rows) {
       const runId = sanitizeCode(r.runId)
       if (eventRuns.has(runId)) continue
@@ -272,18 +307,31 @@ function readDb(db: DatabaseSync, appSlug: string): DbRead {
       crossPrincipal.set(k, { personas: set.size, count: (prev?.count ?? 0) + 1 })
     }
   }
-  const verdictSource = eventRuns.size > 0 && kisRuns.size > 0 ? 'mixed' : eventRuns.size > 0 ? 'verify_result' : 'kernel_input_snapshots'
+  const verdictSource =
+    eventRuns.size > 0 && kisRuns.size > 0
+      ? 'mixed'
+      : eventRuns.size > 0
+        ? 'verify_result'
+        : 'kernel_input_snapshots'
   return { attempts, verdictSource, runs: eventRuns.size + kisRuns.size, crossPrincipal }
 }
 
 const keyOf = (a: OpKey): string => `${a.appSlug}|${a.method}|${a.route}|${a.oracle}`
 
 function bucketsOf(rejected: readonly Attempt[]): FailureBucket[] {
-  const m = new Map<string, { failureClass: FailureClass; code: string; count: number; runs: Set<string> }>()
+  const m = new Map<
+    string,
+    { failureClass: FailureClass; code: string; count: number; runs: Set<string> }
+  >()
   for (const a of rejected) {
     if (a.outcome.kind !== 'rejected') continue
     const k = `${a.outcome.failureClass}|${a.outcome.code}`
-    const b = m.get(k) ?? { failureClass: a.outcome.failureClass, code: a.outcome.code, count: 0, runs: new Set() }
+    const b = m.get(k) ?? {
+      failureClass: a.outcome.failureClass,
+      code: a.outcome.code,
+      count: 0,
+      runs: new Set(),
+    }
     b.count += 1
     b.runs.add(a.runId)
     m.set(k, b)
@@ -293,9 +341,12 @@ function bucketsOf(rejected: readonly Attempt[]): FailureBucket[] {
     .sort((x, y) => y.count - x.count || x.code.localeCompare(y.code))
 }
 
-const bySeverityThen = (count: (x: { severity: Severity }) => number) =>
+const bySeverityThen =
+  (count: (x: { severity: Severity }) => number) =>
   (x: { severity: Severity; key: OpKey }, y: { severity: Severity; key: OpKey }): number =>
-    severityRank(y.severity) - severityRank(x.severity) || count(y) - count(x) || keyOf(x.key).localeCompare(keyOf(y.key))
+    severityRank(y.severity) - severityRank(x.severity) ||
+    count(y) - count(x) ||
+    keyOf(x.key).localeCompare(keyOf(y.key))
 
 /** Pure ranking over already-read attempts. */
 function mineAttempts(
@@ -314,7 +365,12 @@ function mineAttempts(
   const nearMiss: NearMissCluster[] = []
   for (const group of groups.values()) {
     const first = group[0]!
-    const key: OpKey = { appSlug: first.appSlug, method: first.method, route: first.route, oracle: first.oracle }
+    const key: OpKey = {
+      appSlug: first.appSlug,
+      method: first.method,
+      route: first.route,
+      oracle: first.oracle,
+    }
     const severity = oracleSeverity.get(first.oracle) ?? 'unknown'
     const ok = group.filter(a => a.outcome.kind === 'confirmed')
     const bad = group.filter(a => a.outcome.kind === 'rejected')
@@ -382,20 +438,36 @@ export function mineContrastiveTrajectories(inputs: readonly string[]): Contrast
     attempts.push(...read.attempts)
     for (const [k, v] of read.crossPrincipal) {
       const prev = crossPrincipal.get(k)
-      crossPrincipal.set(k, { personas: Math.max(prev?.personas ?? 0, v.personas), count: (prev?.count ?? 0) + v.count })
+      crossPrincipal.set(k, {
+        personas: Math.max(prev?.personas ?? 0, v.personas),
+        count: (prev?.count ?? 0) + v.count,
+      })
     }
-    sources.push({ source: sanitizeCode(source), appSlug, runs: read.runs, attempts: read.attempts.length, verdictSource: read.verdictSource })
+    sources.push({
+      source: sanitizeCode(source),
+      appSlug,
+      runs: read.runs,
+      attempts: read.attempts.length,
+      verdictSource: read.verdictSource,
+    })
   }
   if (inputs.length === 0) diagnostics.push({ kind: 'missing', source: 'none' })
   if (diagnostics.length > 0) throw new MineFailedError(diagnostics)
-  return { schema: 'kovo.contrastive-trajectories/v1', sources, attempts: attempts.length, ...mineAttempts(attempts, crossPrincipal) }
+  return {
+    schema: 'kovo.contrastive-trajectories/v1',
+    sources,
+    attempts: attempts.length,
+    ...mineAttempts(attempts, crossPrincipal),
+  }
 }
 
 const opLabel = (k: OpKey): string => `${k.appSlug} ${k.method} ${k.route} [${k.oracle}]`
-const bucketLabel = (b: FailureBucket): string => `${b.failureClass}/${b.code} x${b.count} (${b.runs} run(s))`
+const bucketLabel = (b: FailureBucket): string =>
+  `${b.failureClass}/${b.code} x${b.count} (${b.runs} run(s))`
 
 /** Redacted JSON rendering (the last step before any byte leaves the process). */
-export const renderReportJson = (r: ContrastiveReport): string => redact(`${JSON.stringify(r, null, 2)}\n`)
+export const renderReportJson = (r: ContrastiveReport): string =>
+  redact(`${JSON.stringify(r, null, 2)}\n`)
 
 /** Redacted concise Markdown rendering. */
 export function renderReportMarkdown(r: ContrastiveReport): string {
