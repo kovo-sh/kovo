@@ -85,7 +85,9 @@ const NO_PROXY_VARS = Object.freeze(['NO_PROXY', 'no_proxy'])
 const RESET = '\u0000kovo-reset'
 /** The gate's health check: its proxy port accepts a connection. */
 const GATE_HEALTH =
-  "require('node:net').connect(" + GATE_PORT + ",'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
+  "process.getBuiltinModule('node:net').connect(" +
+  GATE_PORT +
+  ",'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))"
 
 const list = v => (Array.isArray(v) ? v : [])
 const services = model => (model?.services && typeof model.services === 'object' ? model.services : {})
