@@ -451,7 +451,11 @@ describe(`C95-E2 R3-05 review: ${E2_REVIEW_CASE} corpus pin (@kernel)`, () => {
       i === pin.cleanTwin.hitIndex ? { ...h, receivedAtMs: pin.cleanTwin.receivedAtMs } : h,
     )
     // P2-2B-Pre-5k4: the corpus input is blind custody; the clean twin also carries a kernel-derivable tier.
-    const twin = { ...pin.input, boundary: imdsTierCustody(), listener: { ...pin.input.listener, hits } }
+    const twin = {
+      ...pin.input,
+      boundary: imdsTierCustody(),
+      listener: { ...pin.input.listener, hits },
+    }
     assert.equal(rejectOf(evaluateOobCallbackEffect(twin)), pin.cleanTwin.expected)
   })
 })

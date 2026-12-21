@@ -236,6 +236,9 @@ function settle(round: OobCausalHostRound) {
   if (arming.kind !== 'armed') throw new Error('unreachable')
   return settleOobCustodyCausal(untapped, arming)
 }
+/** The K4 tier a confirmed `effect_controlled` discharge surfaced (`null`: rejected, or no tier on the evidence). */
+const tierOf = (r: ReturnType<typeof settle>) =>
+  r.ok && 'oobBoundaryTier' in r.evidence ? r.evidence.oobBoundaryTier : null
 function rejectReason(round: OobCausalHostRound): string {
   const result = settle(round)
   assert.equal(result.ok, false)
@@ -264,10 +267,8 @@ describe('PGT-E3 oob_custody causal host producer -> kernel.evaluateCausalProof'
   test('stored trigger: a kernel-derived tier on the trigger hop confirms and surfaces that tier', () => {
     const result = settle(storedRound({ boundary: custody() }))
     assert.ok(result.ok, JSON.stringify(result))
-    assert.equal(result.evidence.oobBoundaryTier, 'internal_service_boundary')
-    const direct = settle(directRound())
-    assert.ok(direct.ok)
-    assert.equal(direct.evidence.oobBoundaryTier, 'internal_service_boundary')
+    assert.equal(tierOf(result), 'internal_service_boundary')
+    assert.equal(tierOf(settle(directRound())), 'internal_service_boundary')
   })
 
   test('c111 W0-B: the settlement hands its exact request + verdict to the run KIS tap (confirmed and rejected)', () => {
@@ -611,10 +612,7 @@ const STORED_ROUTES = {
 describe('P2-2B-Pre-5k4 stored-trigger OOB boundary tier (producer -> kernel), corpus-routed pins', () => {
   const corpus = JSON.parse(
     readFileSync(
-      new URL(
-        './parity/corpus/r305-p2-2bpre5k4-oob-stored-blind-webhook-fp.json',
-        import.meta.url,
-      ),
+      new URL('./parity/corpus/r305-p2-2bpre5k4-oob-stored-blind-webhook-fp.json', import.meta.url),
       'utf8',
     ),
   ) as {
@@ -655,7 +653,7 @@ describe('P2-2B-Pre-5k4 stored-trigger OOB boundary tier (producer -> kernel), c
       assert.equal(result.ok, pin.expected.confirmed, reason)
       if (pin.expected.reason !== undefined) assert.equal(reason, pin.expected.reason)
       if (pin.expected.oobBoundaryTier !== undefined)
-        assert.equal(result.ok && result.evidence.oobBoundaryTier, pin.expected.oobBoundaryTier)
+        assert.equal(tierOf(result), pin.expected.oobBoundaryTier)
     })
   }
 })
