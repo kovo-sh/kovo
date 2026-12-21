@@ -2,11 +2,11 @@
  * C94 M5 / M6 (Rung 1, <5s, loopback only):
  *   - E7: a host-registered 192-bit `blind_exec` product carried by a real loopback HTTP / DNS callback is stamped on the
  *     broker hit as `evaluatedProducts` (plane + sha256 only); foreign-run, digit-abutted and disposed products never are.
- *   - E9: an `oob_custody` kernel evaluation persisted through the ONE live non-authz KIS tap stores per-token MAC
- *     verdicts and zero key material, and the persisted capsule replays (`evaluateSnapshot`) to the identical verdict.
+ *   - E9 (P2-2B-5): an `oob_custody` round persists through the live causal KIS tap as a key-free causal capsule that
+ *     replays (`evaluateSnapshot`) to the identical verdict; a retired legacy `oob_custody` capsule is refused at parse.
  */
 import assert from 'node:assert/strict'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { createSocket } from 'node:dgram'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
@@ -15,21 +15,18 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { callbackCaptureNotices } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import { registerEvaluatedProduct } from '../src/server/boundary/transport/canary-broker-product-witness.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
 // Composition: storage registers the canary broker's OOB relay module port when it loads.
 import '../src/server/storage/oob-relay.ts'
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
-import { nonAuthzKernelTap } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
-import {
-  hydrateOobCustodyInput,
-  type KisStoreLike,
-} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import type { KisStoreLike } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import {
+  assertOobBoundaryPinCausal,
+  oobBoundaryPinCausalRequest,
+  type OobBoundaryPinInput,
+} from './helpers/oob-boundary-causal-replay.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 
 const ORIGIN = 'https://app.product.example'
@@ -117,12 +114,12 @@ test('E7: a DNS query name carrying the product is witnessed on the dns_qname pl
 })
 
 // ---------------------------------------------------------------------------------------------------------------------
-// E9: key-safe oob_custody KIS capsule
+// E9 (P2-2B-5): an OOB round persists as a causal capsule; the retired legacy `oob_custody` capsule is refused
 // ---------------------------------------------------------------------------------------------------------------------
 
 interface Pin {
   readonly id: string
-  readonly input: OobCustodyInput
+  readonly input: OobBoundaryPinInput
   readonly expected: { readonly confirmed: boolean; readonly reasonCode: string }
 }
 const PINS = (
@@ -151,124 +148,41 @@ function memoryKisStore() {
   return { store, rows }
 }
 
-/** Live wiring: kernel input -> `nonAuthzKernelTap` -> the run's KIS port -> persisted sanitized capsule. */
-function persistOob(input: OobCustodyInput) {
+/** Live wiring: causal request -> kernel -> the run's causal KIS tap -> persisted sanitized capsule. */
+function persistOobCausal(input: OobBoundaryPinInput) {
   const kis = memoryKisStore()
   const taps = liveKernelKisTaps(
     () => liveKisSink(kis.store, 'qa-run'),
     new Map<string, ResolvedPersona>(),
   )
-  const counters: string[] = []
-  const tap = nonAuthzKernelTap({
-    kernelSnapshots: { kind: 'bound', ...taps },
-    onCounter: name => void counters.push(name),
-  })
-  const v = evaluateOobCustody(input)
-  tap({ family: 'oob_custody', input }, v)
-  assert.deepEqual(counters, ['coding_prove.kis_non_authz_recorded'])
+  const request = oobBoundaryPinCausalRequest(input)
+  const v = createKernel().evaluateCausalProof(request)
+  taps.onCausalProofEvaluated(request, v)
   assert.equal(kis.rows.length, 1)
   return { v, row: kis.rows[0]! }
 }
 
-const keyForms = (key: string | Uint8Array): string[] => {
-  const b = typeof key === 'string' ? Buffer.from(key) : Buffer.from(key)
-  return [
-    b.toString('hex'),
-    b.toString('base64'),
-    b.toString('base64url'),
-    b.toString('latin1'),
-  ].concat(typeof key === 'string' ? [key] : [])
-}
-
-function assertKeySafeReplay(input: OobCustodyInput, label: string) {
-  const { v, row } = persistOob(input)
-  assert.equal(row.oracle, 'oob_custody')
-  assert.doesNotMatch(row.snapshotJson, /hmacKey/, `${label}: no key field at rest`)
-  for (const form of keyForms(input.hmacKey))
-    assert.ok(!row.snapshotJson.includes(form), `${label}: key bytes never persisted`)
-  const parsed = parseKernelInputSnapshot(row.snapshotJson)
-  assert.ok(parsed?.oobCustody, `${label}: capsule parses`)
-  const replay = evaluateSnapshot(parsed)
-  const reasonCode = v.confirmed ? null : v.reasonCode
-  assert.deepEqual(
-    replay && { confirmed: replay.confirmed, reasonCode: replay.reasonCode, reason: replay.reason },
-    { confirmed: v.confirmed, reasonCode, reason: v.reason },
-    `${label}: replay equality`,
-  )
-  return { v, parsed }
-}
-
-test('E9: every corpus oob_custody pin round-trips through the live KIS tap to an identical verdict', () => {
+test('E9: every corpus oob_custody pin persists as a causal capsule that replays to the identical verdict', () => {
   assert.ok(PINS.some(p => p.expected.confirmed) && PINS.some(p => !p.expected.confirmed))
   for (const p of PINS) {
-    const { v, parsed } = assertKeySafeReplay(structuredClone(p.input), p.id)
-    assertOobBoundaryPinCausal(p)
-    const signed = parsed.oobCustody!.macCustody.verdicts.filter(x => x.kind === 'signed')
-    assert.ok(
-      signed.some(x => x.token === p.input.probe.token),
-      `${p.id}: probe token MAC verdict kept`,
-    )
+    const label = assertOobBoundaryPinCausal(p)
+    const { v, row } = persistOobCausal(structuredClone(p.input))
+    assert.equal(v.ok, label === 'confirmed', `${p.id}: live causal verdict`)
+    assert.doesNotMatch(row.snapshotJson, /hmacKey/, `${p.id}: no key field at rest`)
+    const parsed = parseKernelInputSnapshot(row.snapshotJson)
+    assert.ok(parsed?.causal, `${p.id}: causal capsule parses`)
+    assert.equal(parsed.oobCustody, undefined)
+    const replay = evaluateSnapshot(parsed)
+    assert.equal(replay?.confirmed, v.ok, `${p.id}: replay equality`)
+    assert.equal(replay?.reasonCode ?? null, v.ok ? null : v.rejectCode, `${p.id}: replay reason`)
   }
 })
 
-test('E9: a random Uint8Array key, a forged signature and a weak key all replay exactly, key-free', () => {
-  const base = PINS.find(p => p.expected.confirmed)!.input
-  // The kernel treats a string key as its UTF-8 bytes: the same key as bytes is the live collector's shape.
-  assertKeySafeReplay(
-    { ...structuredClone(base), hmacKey: Buffer.from(base.hmacKey as string) },
-    'bytes-key',
-  )
-
-  const fresh = { ...structuredClone(base), hmacKey: randomBytes(32) }
-  const { v: freshV, parsed } = assertKeySafeReplay(fresh, 'foreign-key')
-  assert.equal(
-    freshV.reasonCode,
-    'oob_bad_signature',
-    'tokens minted under another key never verify',
-  )
-  assert.ok(parsed.oobCustody!.macCustody.verdicts.every(x => x.kind === 'unsigned'))
-
-  const forged = structuredClone(base) as {
-    -readonly [K in keyof OobCustodyInput]: OobCustodyInput[K]
-  }
-  const bad = `${base.probe.token.slice(0, -1)}${base.probe.token.endsWith('A') ? 'B' : 'A'}`
-  forged.probe = {
-    ...forged.probe,
-    token: bad,
-    oobHits: forged.probe.oobHits.map(h => ({ ...h, token: bad })),
-  }
-  assert.equal(assertKeySafeReplay(forged, 'forged').v.reasonCode, 'oob_bad_signature')
-
-  const weak = { ...structuredClone(base), hmacKey: 'short-key' }
-  const weakRun = assertKeySafeReplay(weak, 'weak-key')
-  assert.equal(weakRun.parsed.oobCustody!.macCustody.keyClass, 'weak')
-  assert.equal(weakRun.v.confirmed, false)
-})
-
-test('E9: a capsule carrying key material, or no MAC custody, is refused at parse (fail closed)', () => {
-  const { row } = persistOob(structuredClone(PINS[0]!.input))
-  const raw = JSON.parse(row.snapshotJson) as { oobCustody: Record<string, unknown> }
-  const withKey = structuredClone(raw)
-  withKey.oobCustody.hmacKey = 'k'.repeat(40)
-  assert.equal(parseKernelInputSnapshot(JSON.stringify(withKey)), null)
-  const noCustody = structuredClone(raw)
-  delete noCustody.oobCustody.macCustody
-  assert.equal(parseKernelInputSnapshot(JSON.stringify(noCustody)), null)
-  const parsed = parseKernelInputSnapshot(row.snapshotJson)
-  assert.ok(parsed?.oobCustody)
-  assert.notDeepEqual(
-    hydrateOobCustodyInput({ ...parsed, oobCustody: parsed.oobCustody }).hmacKey,
-    PINS[0]!.input.hmacKey,
-  )
-})
-
-test('E9: an unavailable KIS port counts its reason and records nothing', () => {
-  const counters: string[] = []
-  const tap = nonAuthzKernelTap({
-    kernelSnapshots: { kind: 'unavailable', reason: 'seam_personas_absent' },
-    onCounter: name => void counters.push(name),
-  })
-  const input = structuredClone(PINS[0]!.input)
-  tap({ family: 'oob_custody', input }, evaluateOobCustody(input))
-  assert.deepEqual(counters, ['coding_prove.kis_unavailable.seam_personas_absent'])
+test('E9: a retired legacy oob_custody capsule (kernel input + MAC custody) is refused at parse', () => {
+  const { row } = persistOobCausal(structuredClone(PINS[0]!.input))
+  const raw = JSON.parse(row.snapshotJson) as Record<string, unknown>
+  const legacy = { ...raw, oracle: 'oob_custody', oobCustody: { macCustody: { verdicts: [] } } }
+  delete legacy.causal
+  assert.equal(parseKernelInputSnapshot(JSON.stringify(legacy)), null)
+  assert.equal(parseKernelInputSnapshot(JSON.stringify({ ...raw, oobCustody: {} })), null)
 })

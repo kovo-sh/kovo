@@ -23,6 +23,7 @@ import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { judgeLegacyBrowserPin } from './helpers/browser-exec-legacy-pin.ts'
 import { jwtCausalRequestOf, jwtCausalVerdict } from './helpers/jwt-causal-pin.ts'
+import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 
 const RUN_ID = 'run-c13-10class-twins'
 const OOB_KEY = 'c13-loopback-twin-oob-custody-hmac-key-0001'
@@ -310,7 +311,7 @@ after(() => new Promise<void>(resolve => server.close(() => resolve())))
 const FAMILIES = ['v', 'c'] as const
 const expectTwin = (
   fam: (typeof FAMILIES)[number],
-  o: NonAuthzCustodyOutcome | undefined,
+  o: { readonly family: string; readonly confirmed: boolean; readonly reasonCode: string } | undefined,
   label: string,
 ) => {
   assert.ok(o, `${label}/${fam}: the live seam must relay a kernel custody outcome`)
@@ -347,10 +348,8 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
 
   it('ssrf: HMAC-bound HTTP callback + inert-carrier twin -> oob_custody', async () => {
     for (const fam of FAMILIES) {
-      // minWatchMs mirrors the host collector contract: the inert control must be
-      // observed at least as long as the probe callback took to arrive (slow CI).
       const planes = new Map<string, { req: string; res: string }>()
-      const arm = async (role: 'live' | 'inert', id: string, minWatchMs = 0) => {
+      const arm = async (role: 'live' | 'inert', id: string) => {
         const issued = Date.now() - 1
         const token = `kovo-oob1.${issued}.${createHmac('sha256', OOB_KEY)
           .update(['kovo-oob1', RUN_ID, id, ORIGIN, String(issued)].join('\0'))
@@ -363,7 +362,7 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
           res: sent.body,
         })
         const endedAtMs = Date.now()
-        await sleep(Math.max(20, startedAtMs + minWatchMs + 1 - Date.now()))
+        await sleep(Math.max(20, startedAtMs + 1 - Date.now()))
         const oobHits = (hits.get(token) ?? []).map(receivedAtMs => ({
           token,
           tokenRunId: RUN_ID,
@@ -386,12 +385,11 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
           carrierWriterPrivilege: null,
         }
       }
+      // The causal kernel credits a control-first twin only (TWIN_FIRST): the inert control runs before the probe and
+      // its watch stays open through the probe's own watch close.
+      const sentControl = await arm('inert', `ex-ssrf-inert-${fam}`)
       const probe = await arm('live', `ex-ssrf-probe-${fam}`)
-      const probeLatencyMs = Math.max(
-        0,
-        ...probe.oobHits.map(h => h.receivedAtMs - probe.startedAtMs),
-      )
-      const inertControl = await arm('inert', `ex-ssrf-inert-${fam}`, probeLatencyMs)
+      const inertControl = { ...sentControl, observedUntilMs: probe.observedUntilMs }
       // Tier A boundary: a broker `readback_served` receipt per probe callback (attested secret digest).
       const secret = readbackSecret(probe.token)
       const [p, c] = [planes.get(probe.exchangeId)!, planes.get(inertControl.exchangeId)!]
@@ -415,12 +413,8 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
         controlRequestText: c.req,
         controlResponseBody: c.res,
       }
-      const req = {
-        family: 'oob_custody',
-        input: { vulnClass: 'ssrf', runId: RUN_ID, hmacKey: OOB_KEY, probe, inertControl },
-      } as const
-      const o = dispatchNonAuthzCustody({ ...req, input: { ...req.input, boundary } })
-      expectTwin(fam, o, 'ssrf')
+      const input = { vulnClass: 'ssrf', runId: RUN_ID, hmacKey: OOB_KEY, probe, inertControl, boundary }
+      expectTwin(fam, { family: 'oob_custody', ...causalOobVerdict(input) }, 'ssrf')
     }
   })
 

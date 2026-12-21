@@ -154,7 +154,6 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
           kind: 'bound',
           onRbacKernel: () => undefined,
           onTenancyCanaryEvaluated: () => undefined,
-          onNonAuthzEvaluated: () => undefined,
           onHeaderContractEvaluated: () => undefined,
           onCausalProofEvaluated: () => undefined,
           onScenarioOracleEvaluated: () => undefined,

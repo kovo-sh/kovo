@@ -44,6 +44,7 @@ import {
   oobProbeReadbackOf,
   type OobTriggerLineage,
   oobTriggerLineageFact,
+  probeLatencyMs,
   requestPlanes,
 } from './support/oob-trigger-lineage.ts'
 import {
@@ -72,6 +73,7 @@ import {
   type OobTargetScope,
 } from './oob-round-drain.ts'
 import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
+import type { OobCustodyInput } from './support/oob-round-input.ts'
 import { causalOobReason, settleRoundOobCausal } from './prove-causal-oob-producer.ts'
 import { wireAuthCustodyPlane } from './prove-prior-run-custody.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
@@ -566,14 +568,19 @@ function lineageCounter(lineage: OobTriggerLineage): string {
 
 /**
  * The control-watch time (ms > 0) an assembled OOB round still needs before it can settle: an asymmetric stored
- * trigger's control silence (`control_silence_pending`); else null (the round settles now). A control sent after the
- * probe never earns time: the causal kernel credits a control-first twin only (`TWIN_FIRST`).
+ * trigger's control silence (`control_silence_pending`), or the causal leaf's latency coverage (the broker watch must
+ * outlive the probe's first callback by that callback's own latency, else `oob_control_window_too_short`); else null.
  */
-function pendingControlWatchMs(settled: { readonly lineage: OobTriggerLineage }): number | null {
-  const l = settled.lineage
-  return l.kind === 'control_silence_pending' && Number.isFinite(l.waitMs) && l.waitMs > 0
-    ? Math.ceil(l.waitMs)
-    : null
+function pendingControlWatchMs(settled: {
+  readonly input: OobCustodyInput
+  readonly lineage: OobTriggerLineage
+}): number | null {
+  const { probe } = settled.input
+  const ms =
+    settled.lineage.kind === 'control_silence_pending'
+      ? settled.lineage.waitMs
+      : probe.startedAtMs + 2 * probeLatencyMs(probe) - probe.observedUntilMs
+  return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms) : null
 }
 
 /**
@@ -721,8 +728,7 @@ export async function attestRoundOobCustody(args: {
       (kernelCode === 'oob_control_missing'
         ? inertMintDiagnostic(args.mints, settled.inertControl)
         : kernelCode === 'control_twin_unordered'
-          ? 'The causal kernel credits only a control-first twin: send the inert control BEFORE the probe ' +
-            '(kovo.diff control arm first) so its watch covers the probe callback latency.'
+          ? 'Send the inert control BEFORE the probe: the kernel credits only a control-first twin.'
           : reasonCode === OOB_CALLBACK_UNATTRIBUTED
             ? 'The broker saw a callback, so outbound reachability is real: send the request that carried the ' +
               'live canary as the kovo.diff probe arm (or kovo.bind({ probe: res })) and re-run.'

@@ -310,8 +310,11 @@ export async function settleRoundOobCausal(
   }
   const control = carrierOf(settled.input.inertControl?.exchangeId, true)
   const l = settled.lineage
-  const watchUntilMs = Date.now()
   const tokens = [probe.token, ...(control ? [control.token] : [])]
+  const callbacks = await port.drainOobEvents(tokens, opts.reread)
+  // The watch closes on the broker's own receipt clock, after the drain (`unarmed: watch_untimed` without custody).
+  const collector = port.collector(() => facts)
+  const watchUntilMs = collector.custodyOf(probe.token)?.observedUntilMs ?? Number.NaN
   const arming = buildOobCustodyCausalRequest({
     ...{ runId: round.runId, facts, probe, watchUntilMs, hostOrder: round.hostOrder },
     wireAuthCustody: round.wireAuthCustody,
@@ -324,8 +327,8 @@ export async function settleRoundOobCausal(
             controlTrigger: l.controlTrigger.exchangeId,
           }
         : { kind: 'direct_trigger' },
-    callbacks: await port.drainOobEvents(tokens, opts.reread),
-    addressClass: attestOobAddressClass(port.collector(() => facts).addressClass()),
+    callbacks,
+    addressClass: attestOobAddressClass(collector.addressClass()),
     targetScope: port.targetScope,
     boundary: oobBoundaryEvidenceOf(round, probe, control),
   })
