@@ -1,0 +1,82 @@
+{
+  "id": "r305-p2-2b-pre5k6-oob-readback-and-peer-parity-d4c41d98aafd-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "P2-2B-Pre-5k6 rejecting FP: a direct-trigger OOB probe whose readback receipt rides the probe's own host-minted callback token, beside a control-first inert twin that failed its fetch (sealed 5xx). The probe response relays only the probe's own request-plane callback URL token in a readback-shaped body (no broker secret the requests never carried), so the Tier A non-echo seal over every sealed request plane treats it as an echo, never a fetch; a readback receipt on the probe token must also be the probe's earliest admitted external HTTP(S) callback.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Tier A readback on the probe callback token whose relayed value is the probe's own request-plane token (echo, not a fetch)",
+    "vulnClass": "ssrf",
+    "impact": "An echoed request token is no response-body readback, so no full-read fetch crossed a boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the collector URL and relayed its readback body.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/preview"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview",
+      "persona": null,
+      "status": 502,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"upstream_unreachable\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/preview",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"preview\":\"{\\\"kovo_readback\\\":\\\"collector.kovo.invalid/r/probe.json\\\"}\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/r/probe.json"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 502), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a probe-token readback relaying only the probe request-plane token is an echo, never a fetch (oob_readback_echo_not_isolated)\" }"
+  },
+  "source": "independent_review"
+}
