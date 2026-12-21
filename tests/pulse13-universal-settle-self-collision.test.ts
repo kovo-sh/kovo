@@ -57,10 +57,10 @@ const tenancyRead = (exchangeIds: readonly string[]) =>
     exchangeIds,
   })
 
-const candidate = (
-  oracle: string,
-  settle: UniversalCandidate['settle'],
-): UniversalCandidate => ({ oracle, settle })
+const candidate = (oracle: string, settle: UniversalCandidate['settle']): UniversalCandidate => ({
+  oracle,
+  settle,
+})
 
 describe('1. same-kernel self-collision settles as ONE confirmation', () => {
   it('cross_tenant_read + intra_tenant_rbac through tenancy_canary confirm cross_tenant_read', async () => {
@@ -88,7 +88,11 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       oracle: 'cross_tenant_read',
       candidates: ['cross_tenant_read', 'intra_tenant_rbac'],
     })
-    assert.deepEqual(out.receipt?.['exchangeIds'], ['e1', 'e2'], 'the first (menu-order) receipt stands')
+    assert.deepEqual(
+      out.receipt?.['exchangeIds'],
+      ['e1', 'e2'],
+      'the first (menu-order) receipt stands',
+    )
     assert.deepEqual(priors, [[], ['tenancy_canary:read']])
     assert.ok(counters.includes('coding_prove.universal.same_kernel_deduped'))
     assert.ok(counters.includes('coding_prove.universal.settled.cross_tenant_read'))
