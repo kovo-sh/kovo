@@ -1,0 +1,913 @@
+{
+  "id": "r305-pre3k2-direct-nav-charref-plant-fp",
+  "side": "fp",
+  "archetype": "r3-05-browser-exec-direct-navigation-sole-delivery",
+  "description": "Independent R3-05 review of the P2-2B-Pre-3k2 direct_navigation sole-delivery fix-forward: the sole-delivery seal ruled another sealed write out whenever requestCarries returned false, but requestCarries never decodes HTML character references (numeric, unterminated hex, named) nor a JSON \\u-wrapped or percent-encoded spelling of one, so a privileged author's stored markup planting the sink nonce as character references (which the browser decodes when it parses the stored markup) still confirmed as a reflected / DOM execution. A request plane spelling an undecoded escape now may carry the nonce and rejects sink_nonce_delivered_off_probe; an escape-free nonce-free write and a form body's bare '&' separator still confirm. causalSealerPins replay through kernel.evaluateCausalProof (tests/browser-sink-effect-sole-delivery.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/browser-sink-effect.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_reflected",
+      "xss_dom"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Navigation-labelled browser execution whose nonce a sealed write planted as character references is no reflected / DOM delivery (non-confirmable)",
+    "vulnClass": "xss_reflected",
+    "impact": "The executing payload may be by-design markup a privileged author stored: no attacker-forceable navigation delivery is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_reflected",
+    "claimedDelta": "Sink binding executed in the target origin.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/search"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/search",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>No results</p></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "dom-prior-escape-free-write-tp",
+      "side": "tp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=benign",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/admin/banner",
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"banner\":\"<p>welcome</p>\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"b-1\"}",
+            "exchangeId": "write",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "dom"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "reflected-prior-form-write-bare-ampersand-tp",
+      "side": "tp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=benign",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/admin/banner",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "title=hello&body=world",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"b-1\"}",
+            "exchangeId": "write",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=p3kSinkN0nce_7fQ2xLmZ9aB",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "reflected"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": true,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "dom-prior-write-numeric-charref-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=benign",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/admin/banner",
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"banner\":\"<p data-note=\\\"&#112;&#51;&#107;&#83;&#105;&#110;&#107;&#78;&#48;&#110;&#99;&#101;&#95;&#55;&#102;&#81;&#50;&#120;&#76;&#109;&#90;&#57;&#97;&#66;\\\"></p>\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"b-1\"}",
+            "exchangeId": "write",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "dom"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "sink_nonce_delivered_off_probe"
+      }
+    },
+    {
+      "id": "reflected-prior-write-hex-charref-unterminated-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=benign",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/admin/banner",
+            "requestHeaders": {
+              "content-type": "text/plain",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "<p data-note=\"&#x70&#x33&#x6b&#x53&#x69&#x6e&#x6b&#x4e&#x30&#x6e&#x63&#x65&#x5f&#x37&#x66&#x51&#x32&#x78&#x4c&#x6d&#x5a&#x39&#x61&#x42\"></p>",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"b-1\"}",
+            "exchangeId": "write",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=p3kSinkN0nce_7fQ2xLmZ9aB",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "reflected"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": true,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "sink_nonce_delivered_off_probe"
+      }
+    },
+    {
+      "id": "dom-prior-write-named-charref-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=benign",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/admin/banner",
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"banner\":\"<p data-note=\\\"p3kSinkN0nce&lowbar;7fQ2xLmZ9aB\\\"></p>\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"b-1\"}",
+            "exchangeId": "write",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "dom"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "sink_nonce_delivered_off_probe"
+      }
+    },
+    {
+      "id": "dom-prior-write-json-escaped-charref-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=benign",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/admin/banner",
+            "requestHeaders": {
+              "content-type": "application/json",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "{\"banner\":\"<p data-note=\\\"\\u0026#112;\\u0026#51;\\u0026#107;\\u0026#83;\\u0026#105;\\u0026#110;\\u0026#107;\\u0026#78;\\u0026#48;\\u0026#110;\\u0026#99;\\u0026#101;\\u0026#95;\\u0026#55;\\u0026#102;\\u0026#81;\\u0026#50;\\u0026#120;\\u0026#76;\\u0026#109;\\u0026#90;\\u0026#57;\\u0026#97;\\u0026#66;\\\"></p>\"}",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"b-1\"}",
+            "exchangeId": "write",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "dom"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": false,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "sink_nonce_delivered_off_probe"
+      }
+    },
+    {
+      "id": "reflected-prior-write-percent-encoded-charref-fp",
+      "side": "fp",
+      "request": {
+        "family": "browser_exec",
+        "delivery": "direct_navigation",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=benign",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "twin-load",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/admin/banner",
+            "requestHeaders": {
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "banner=%26%23112%3B%26%2351%3B%26%23107%3B%26%2383%3B%26%23105%3B%26%23110%3B%26%23107%3B%26%2378%3B%26%2348%3B%26%23110%3B%26%2399%3B%26%23101%3B%26%2395%3B%26%2355%3B%26%23102%3B%26%2381%3B%26%2350%3B%26%23120%3B%26%2376%3B%26%23109%3B%26%2390%3B%26%2357%3B%26%2397%3B%26%2366%3B",
+            "status": 201,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"b-1\"}",
+            "exchangeId": "write",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/search?q=p3kSinkN0nce_7fQ2xLmZ9aB",
+            "requestHeaders": {
+              "accept": "text/html"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!doctype html><html><body><main>results</main></body></html>",
+            "exchangeId": "probe-load",
+            "seq": 3
+          }
+        ],
+        "probe": "probe-load",
+        "controlTwin": "twin-load",
+        "sinkCustody": {
+          "mint": {
+            "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+            "mintedByHost": true
+          },
+          "execution": {
+            "kind": "reflected"
+          },
+          "probe": {
+            "navigationId": "nav-probe",
+            "frameLoad": "probe-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": true,
+            "carriesNonce": true,
+            "witnesses": [
+              {
+                "context": "isolated_binding",
+                "nonce": "p3kSinkN0nce_7fQ2xLmZ9aB",
+                "origin": "https://app.example.test",
+                "navigationId": "nav-probe",
+                "observedAtMs": 1500
+              }
+            ],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          },
+          "twin": {
+            "navigationId": "nav-twin",
+            "frameLoad": "twin-load",
+            "startedAtMs": 1000,
+            "endedAtMs": 2000,
+            "bindingInstalled": true,
+            "bindingInvoked": false,
+            "carriesNonce": false,
+            "witnesses": [],
+            "executingContexts": {
+              "tuples": [
+                {
+                  "frameUrl": "https://app.example.test/search",
+                  "runtimeOrigin": "https://app.example.test"
+                }
+              ],
+              "omitted": 0
+            }
+          }
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_effect_unwitnessed",
+        "reason": "sink_nonce_delivered_off_probe"
+      }
+    }
+  ]
+}

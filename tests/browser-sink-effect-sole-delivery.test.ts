@@ -172,3 +172,106 @@ describe(`R3-05: ${CASE} corpus sealer pins`, () => {
   })
   for (const pin of corpus.causalSealerPins) test(`corpus ${pin.side} ${pin.id}`, () => check(pin))
 })
+
+/**
+ * Independent review: a planting write that spells the nonce only through an escape the kernel never decodes (an HTML
+ * character reference the browser decodes when it parses the stored markup, raw, JSON-`\u`-wrapped or percent-encoded)
+ * may carry it; the clean twins (a nonce-free write with escape-free planes, a form body's bare `&` separator) confirm.
+ */
+const CHARREF_CASE = 'r305-pre3k2-direct-nav-charref-plant-fp'
+const numericRefs = [...SINK_NONCE].map(ch => `&#${ch.charCodeAt(0)};`).join('')
+const hexRefs = [...SINK_NONCE].map(ch => `&#x${ch.charCodeAt(0).toString(16)}`).join('')
+const writeOf = (contentType: string, requestBody: string): Raw => ({
+  ...plantingWrite,
+  requestHeaders: { 'content-type': contentType, cookie: 'sid=admin' },
+  requestBody,
+})
+const priorWrite = (execution: Execution, write: Raw): CausalProofRequest =>
+  direct(execution, [twinRow, ['write', write], probeRow(execution)])
+const CHARREF_PINS: readonly Pin[] = [
+  {
+    id: 'dom-prior-escape-free-write-tp',
+    side: 'tp',
+    request: priorWrite('dom', writeOf('application/json', '{"banner":"<p>welcome</p>"}')),
+    expected: { confirmed: true },
+  },
+  {
+    id: 'reflected-prior-form-write-bare-ampersand-tp',
+    side: 'tp',
+    request: priorWrite(
+      'reflected',
+      writeOf('application/x-www-form-urlencoded', 'title=hello&body=world'),
+    ),
+    expected: { confirmed: true },
+  },
+  {
+    id: 'dom-prior-write-numeric-charref-fp',
+    side: 'fp',
+    request: priorWrite(
+      'dom',
+      writeOf('application/json', JSON.stringify({ banner: `<p data-note="${numericRefs}"></p>` })),
+    ),
+    expected: OFF_PROBE,
+  },
+  {
+    id: 'reflected-prior-write-hex-charref-unterminated-fp',
+    side: 'fp',
+    request: priorWrite('reflected', writeOf('text/plain', `<p data-note="${hexRefs}"></p>`)),
+    expected: OFF_PROBE,
+  },
+  {
+    id: 'dom-prior-write-named-charref-fp',
+    side: 'fp',
+    request: priorWrite(
+      'dom',
+      writeOf(
+        'application/json',
+        JSON.stringify({ banner: `<p data-note="${SINK_NONCE.replace('_', '&lowbar;')}"></p>` }),
+      ),
+    ),
+    expected: OFF_PROBE,
+  },
+  {
+    id: 'dom-prior-write-json-escaped-charref-fp',
+    side: 'fp',
+    request: priorWrite(
+      'dom',
+      writeOf(
+        'application/json',
+        `{"banner":"<p data-note=\\"${numericRefs.replaceAll('&', '\\u0026')}\\"></p>"}`,
+      ),
+    ),
+    expected: OFF_PROBE,
+  },
+  {
+    id: 'reflected-prior-write-percent-encoded-charref-fp',
+    side: 'fp',
+    request: priorWrite(
+      'reflected',
+      writeOf('application/x-www-form-urlencoded', `banner=${encodeURIComponent(numericRefs)}`),
+    ),
+    expected: OFF_PROBE,
+  },
+]
+
+describe('browser_sink direct_navigation: an undecoded escape in another request may carry the nonce', () => {
+  for (const pin of CHARREF_PINS) test(`${pin.side} ${pin.id}`, () => check(pin))
+})
+
+describe(`R3-05: ${CHARREF_CASE} corpus sealer pins`, () => {
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${CHARREF_CASE}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly causalSealerPins: readonly Pin[]
+  }
+  test('the corpus case is a rejecting FP pin persisting exactly these requests', () => {
+    assert.equal(corpus.id, CHARREF_CASE)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.deepEqual(corpus.causalSealerPins, JSON.parse(JSON.stringify(CHARREF_PINS)))
+  })
+  for (const pin of corpus.causalSealerPins) test(`corpus ${pin.side} ${pin.id}`, () => check(pin))
+})

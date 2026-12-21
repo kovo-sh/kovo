@@ -27,6 +27,7 @@ import { all, evaluateObligationTree, need } from '../../primitives/obligation-c
 import type { ObligationUnsat } from '../../primitives/obligation-types.ts'
 import type { CustodyArm, FactEvidenceProjection } from '../../support/typed-outcome.ts'
 import { browserSinkGate, type BrowserSinkCustody } from '../adapters/browser-exec-parity.ts'
+import { decodeComponentOrNull } from '../../wire-leaves.ts'
 import { requestCarries, served } from './read-disclosure-effect.ts'
 import {
   definePureEffectModule,
@@ -103,11 +104,39 @@ function forceableCarries(p: FactEvidenceProjection, arm: CustodyArm, token: str
   return !('kind' in body) && p.view.read(body).includes(token)
 }
 
+const asciiAlnum = (c: number): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+
+/** HTML character-reference syntax (`&#…`, `&name;`) the browser decodes when it parses stored markup. */
+function spellsCharRef(t: string): boolean {
+  for (let i = t.indexOf('&'); i !== -1; i = t.indexOf('&', i + 1)) {
+    if (t[i + 1] === '#') return true
+    let j = i + 1
+    while (j < t.length && asciiAlnum(t.charCodeAt(j))) j++
+    if (j > i + 1 && t[j] === ';') return true
+  }
+  return false
+}
+
+/** A request plane (raw or percent-decoded) spells an escape the kernel never decodes: it may carry any needle. */
+function requestEscapeOpaque(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const planes = [arm.fact.pathAndQuery, ...Object.values(arm.fact.requestHeaders)]
+  const body = p.view.rawBodyText(arm.ref, 'request')
+  if (!('kind' in body)) planes.push(p.view.read(body))
+  return planes.some(raw =>
+    [raw, raw.includes('%') ? decodeComponentOrNull(raw) : raw].some(
+      t => t === null || t.includes('\\u') || spellsCharRef(t),
+    ),
+  )
+}
+
 /**
  * Direct navigation: the probe load must be the sink nonce's sole sealed delivery. Any other projected exchange (an
  * unprojectable one included) that carries, may carry or cannot be read for the nonce is an alternate planting path (a
  * stored write the `reflected` / `dom` label would launder past the privileged-writer veto), unless the host seals it
  * strictly after the probe load as a decoded read (the probe page's own subresource echoing its URL never plants).
+ * A request spelling an undecoded escape (an HTML character reference the browser decodes on render, a JSON `\u`) may
+ * carry it: only a `false` over escape-free planes rules a write out.
  */
 function nonceDeliveredOffProbe(
   p: FactEvidenceProjection,
@@ -118,7 +147,7 @@ function nonceDeliveredOffProbe(
     if (fact.exchangeId === probe.fact.exchangeId) return false
     const arm = p.arm(fact)
     if (arm === null) return true
-    if (requestCarries(p, arm, nonce) === false) return false
+    if (requestCarries(p, arm, nonce) === false && !requestEscapeOpaque(p, arm)) return false
     const op = p.view.decodedOperation(arm.ref)
     const laterRead = op.ok && op.value.isReadOperation
     return !(laterRead && p.view.order(probe.ref, arm.ref) === 'before')
