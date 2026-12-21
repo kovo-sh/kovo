@@ -71,6 +71,6 @@ test('GraphQL persisted-query opId embeds only a well-formed sha256 verbatim', (
   const good = 'a'.repeat(64)
   assert.equal(decodeProtocolRequest(gql(good)).opId, `gql:persisted:${good}`)
   const forged = decodeProtocolRequest(gql(`${good}|gql:mutation:deleteItem`)).opId
-  assert.equal(forged, `gql:persisted:raw:${encodeURIComponent(`${good}|gql:mutation:deleteitem`)}`)
+  assert.equal(forged, `gql:persisted:raw:${encodeURIComponent(`${good}|gql:mutation:deleteItem`)}`)
   assert.ok(!forged.includes('|'))
 })
