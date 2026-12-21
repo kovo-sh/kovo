@@ -12,17 +12,24 @@
  * first `2xx`. {@link replayReadAsOwner} is the run's ONE owner-replay send seam: the `collection_read_gate` owner
  * replay goes through it too, and its once-per-run key is the EXACT wire request (origin, owner, pathAndQuery), so no
  * owner read is ever sent twice in a run and no distinct read is ever reported as already replayed.
+ * Object-ACL Separation (`galois-rbac-calibration.ts`): only a template calibrated for ROLE dominance (object-unscoped,
+ * or refused uniformly across >= 2 distinct attested owners) is ever a candidate, so a per-object ownership `403` never
+ * becomes a role-dominance witness; each refused template's calibration is counted.
  * The candidate set is bounded by the ledger's registered transcript ceiling
  * (`LIVE_ROLE_DENIAL_LEDGER_BUDGETS.maxTranscriptExchanges`); each send runs under the seam's registered budget.
  */
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
-import { canonicalLeadOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import { norm, pathSegs } from '../inline/live-dynamic-role-premises-helpers.ts'
 import type { ProveRoleWitnessPort } from './prove-host-ports.ts'
 import type { RbacMemberAlivePort } from './prove-rbac-cutover-wiring.ts'
 import { sendWithinBudget, type AliveProbeRequest } from './prove-rbac-witness-plumbing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import {
+  calibrateRoleDominance,
+  calibrationTag,
+  readTemplateOf,
+} from './galois-rbac-calibration.ts'
 
 /** The resolver's "no dominance pair for the probe persona" checks (a ledger pair is what each one lacks). */
 export function isDominancePairMiss(r: DynamicPremiseUnresolvedReason | null): boolean {
@@ -98,9 +105,7 @@ interface ReadObservation {
   readonly status: number
 }
 
-const pathOnly = (pathAndQuery: string): string => pathAndQuery.split(/[?#]/, 1)[0] ?? ''
-const templateOf = (pathAndQuery: string): string =>
-  canonicalLeadOperationKey('GET', pathOnly(pathAndQuery))
+const templateOf = readTemplateOf
 const isSafeRead = (method: string): boolean => {
   const m = method.trim().toUpperCase()
   return m === 'GET' || m === 'HEAD'
@@ -133,8 +138,15 @@ function dominanceCandidatesOf(
   reads: readonly ReadObservation[],
   probe: Pick<RecordedProveExchange, 'path' | 'actorPersona'>,
   outranksProbe: (persona: string) => boolean,
+  onCounter: (name: string) => void,
 ): readonly string[] {
   const member = norm(probe.actorPersona)
+  const calibration = calibrateRoleDominance({
+    reads: reads.map(r => ({ ...r, persona: norm(r.persona) })),
+    probePersona: member,
+  })
+  for (const c of calibration.values())
+    onCounter(`coding_prove.rbac.galois_calibration.${calibrationTag(c)}`)
   const probeTemplate = templateOf(probe.path)
   const served = new Set(
     reads
@@ -156,7 +168,8 @@ function dominanceCandidatesOf(
       r.status !== 403 ||
       !isSafeRead(r.method) ||
       t === probeTemplate ||
-      served.has(t)
+      served.has(t) ||
+      calibration.get(t)?.kind !== 'calibrated'
     )
       continue
     const kept = byTemplate.get(t)
@@ -180,6 +193,8 @@ export async function brokerDominancePair(input: {
   /** The first configured same-tenant persona that outranks the probe persona, else `null`. */
   readonly peer: string | null
   readonly outranksProbe: (persona: string) => boolean
+  /** Host counter sink (each refused template's Galois calibration is counted). */
+  readonly onCounter: (name: string) => void
 }): Promise<DominancePairOutcome> {
   const { port, probe, peer } = input
   if (port.kind !== 'bound') return { kind: 'skipped', reason: 'seam_unavailable' }
@@ -188,6 +203,7 @@ export async function brokerDominancePair(input: {
     observedReads(input.roleWitnesses, probe, input.exchanges),
     probe,
     input.outranksProbe,
+    input.onCounter,
   )
   let sent = 0
   for (const pathAndQuery of candidates) {
