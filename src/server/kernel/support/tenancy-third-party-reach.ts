@@ -18,8 +18,12 @@ import {
   decodeRawWireJson,
   frameResponseWireBody,
 } from '../evidence-view/wire-completeness.ts'
-import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
-import { detectShareOrGrantSignals, isTransportHeaderKey } from '../fact-graph/predicates.ts'
+import { type OracleExchangeLike, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import {
+  detectShareOrGrantSignals,
+  hasShareOrGrantInput,
+  isTransportHeaderKey,
+} from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { wireHeaderValues } from '../wire-leaves.ts'
 import { boundedContains, unrelatedThirdPersonas } from './tenancy-grant-provenance.ts'
@@ -41,9 +45,11 @@ import {
   sideOf,
 } from './tenancy-grant-scope-helpers.ts'
 import {
+  ACTION_SEG_RE,
   ambiguousTarget,
   CAPABILITY_FLOOR_CHARS,
   isMethodOverridden,
+  isOpenGrantSegment,
   OPEN_GRANT_SEG_RE,
   safeReadGrantVerb,
 } from './tenancy-visibility-helpers.ts'
@@ -51,6 +57,9 @@ import { isAnonExchange, normStr, PUBLIC_TENANTS } from './tenant-identity.ts'
 import { freshSeat, proberIdSighting } from './tenancy-grant-seat-bounce.ts'
 import { capabilityTokens, isWireCapabilityToken } from './wire-capability-tokens.ts'
 
+/** Every raw path segment is canonical (letters, digits, `_`, `-`: no percent-encoding, matrix or dot segment). */
+export const canonSegments = (raw: readonly string[]): boolean =>
+  raw.every(s => CANON_SEG_RE.test(s))
 /** Route token delimiters (`?` / `#` too, so the fact-graph path scan below never stops before the last token). */
 const ROUTE_TOKEN_SPLIT_RE = /[/_.:?#-]+/ // @syntactic-regex: route token delimiters
 /**
@@ -62,7 +71,7 @@ export const isGrantRouteWord = (f: FactExchange, raw: string): boolean =>
   OPEN_GRANT_SEG_RE.test(raw) || sharePathSegment(f, raw.split(ROUTE_TOKEN_SPLIT_RE).join('/'))
 
 /** Any `/`-separated segment of `segments` is a whole share-path vocabulary segment (`path_share_grant`). */
-function sharePathSegment(f: FactExchange, segments: string): boolean {
+export function sharePathSegment(f: FactExchange, segments: string): boolean {
   return detectShareOrGrantSignals({
     ...f,
     transport: 'rest',
@@ -200,7 +209,7 @@ function thirdTenantOf(x: OracleExchangeLike, ctx: ScopeCtx): string | null {
 }
 
 /** The complete, uniquely-keyed raw-wire JSON response of `x` (`null`: cut, lossy, bodiless, duplicate keys, not JSON). */
-function completeUniqueJson(
+export function completeUniqueJson(
   x: OracleExchangeLike,
   f: FactExchange,
   cv: ScopeCustody,
@@ -225,7 +234,7 @@ function completeUniqueJson(
 }
 
 /** A `2xx` integer status whose response sets no session, credential or redirect (`Location` / `Refresh`). */
-function inertSuccess(f: FactExchange): boolean {
+export function inertSuccess(f: FactExchange): boolean {
   const s = f.status,
     res = wireHeaderValues(f.responseHeaders)
   return (
@@ -245,11 +254,12 @@ function inertSuccess(f: FactExchange): boolean {
  * Any identity value `x` carries (path, response JSON, non-transport headers on both planes) the proof or the prober
  * carried, or any proof / prober identity value inside `x`: short decimals included, a cut or malformed side links.
  */
-function identityOverlap(
+export function identityOverlap(
   x: OracleExchangeLike,
   f: FactExchange,
   json: string,
   ctx: ScopeCtx,
+  skip: ReadonlySet<string>,
 ): boolean {
   const own = proberOwnOf(ctx.probe)
   const mine = [ctx.probe, ...ctx.proof, ...ctx.run].filter(
@@ -267,8 +277,10 @@ function identityOverlap(
     texts: texts.map(t => t.toLowerCase()),
   }
   return (
-    [...carried].some(v => sides.some(s => linked(s, v))) ||
-    sides.some(s => [...s.leaves.vals].some(v => identityToken(v) && linked(xSide, v)))
+    [...carried].some(v => !skip.has(v) && sides.some(s => linked(s, v))) ||
+    sides.some(s =>
+      [...s.leaves.vals].some(v => !skip.has(v) && identityToken(v) && linked(xSide, v)),
+    )
   )
 }
 
@@ -347,7 +359,7 @@ function unrelatedThirdTenants(
  * static prefix every request on the mount carries, never an identity run tying a third tenant to the prober. A mount
  * only the prober side sends (its own tenant slug) is never shared with the victim, so it stays a tie (fail closed).
  */
-function sharedVictimMount(g: OracleExchangeLike, ctx: ScopeCtx): Set<string> {
+export function sharedVictimMount(g: OracleExchangeLike, ctx: ScopeCtx): Set<string> {
   const owner = normStr(ctx.owner),
     gs = segsOf(g.path)
   let n = 0
@@ -387,8 +399,7 @@ export function thirdPartyReachOf(
     return reaches('query_or_body')
   if (ctx.cv.request(g).kind !== 'none') return reaches('query_or_body')
   const raw = g.path.split('/').filter(Boolean)
-  if (ambiguousTarget(g.path) || !raw.every(s => CANON_SEG_RE.test(s)))
-    return reaches('non_canonical_target')
+  if (ambiguousTarget(g.path) || !canonSegments(raw)) return reaches('non_canonical_target')
   if ([g.path, f.pathAndQuery, f.opId].some(p => safeReadGrantVerb(f, p)))
     return reaches('grant_verb_route')
   if (![g.path, f.pathAndQuery].every(p => grantObjectReadShape(f, p, ctx.probe.path)))
@@ -397,10 +408,164 @@ export function thirdPartyReachOf(
   if (!inertSuccess(f)) return reaches('status_or_headers')
   const json = completeUniqueJson(g, f, ctx.cv)
   if (json === null) return reaches('incomplete_wire')
-  if (identityOverlap(g, f, json, ctx)) return reaches('identity_overlap')
+  if (identityOverlap(g, f, json, ctx, new Set())) return reaches('identity_overlap')
   return unrelatedThirdTenants(g, ctx, new Set()).has(tenant)
     ? { kind: 'unreaching_safe_read' }
     : reaches('related_tenant')
+}
+
+/**
+ * UNBLOCK-BIG-4 A: an attributed non-prober actor the inert ambient-listing / role-shell exemptions may clear: a named
+ * persona of the owner's tenant (never the prober's tenant), or a named third tenant the full-run relatedness leaves
+ * unrelated to the prober. Anonymous, public-tenant, prober-tenant, prober-persona and declared share / grant hops never do.
+ */
+export function inertActor(g: OracleExchangeLike, ctx: ScopeCtx): boolean {
+  const t = normStr(g.actorTenant)
+  if (
+    g.isShareOrGrantMutation === true ||
+    !namedProber(ctx) ||
+    isAnonExchange(g) ||
+    proberOwnOf(ctx.probe)(g) ||
+    normStr(g.actorPersona).length === 0 ||
+    t.length === 0 ||
+    t === ctx.proberTenant ||
+    PUBLIC_TENANTS.has(t)
+  )
+    return false
+  if (t === normStr(ctx.owner)) return true
+  // The victim-shared mount (`/api/v1`) is no tie (as `nestedReadLinked`); every other identity run relates.
+  return (
+    thirdTenantOf(g, ctx) === t && unrelatedThirdTenants(g, ctx, sharedVictimMount(g, ctx)).has(t)
+  )
+}
+
+const asciiLetters = (s: string): boolean =>
+  s.length > 0 && [...s].every(c => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+/** A `/v<digits>` API version segment (`v1`, `v12`). */
+const versionSeg = (s: string): boolean => s.length > 1 && s[0] === 'v' && allDigits(s.slice(1))
+/** A route segment carrying a grant word, open grant token or action verb (the `isGrantListing` route vocabulary). */
+const grantSeg = (f: FactExchange, s: string): boolean =>
+  isGrantRouteWord(f, s) || isOpenGrantSegment(s) || ACTION_SEG_RE.test(s)
+
+/** A plain REST safe read whose route, operation and query carry no grant word, grant verb or share input. */
+function nonGrantRead(y: OracleExchangeLike, ctx: ScopeCtx): boolean {
+  const fy = ctx.cv.fact(y),
+    m = fy.method.toUpperCase(),
+    pathPart = fy.pathAndQuery.split('?', 1)[0] ?? ''
+  return (
+    y.isShareOrGrantMutation !== true &&
+    fy.transport === 'rest' &&
+    (m === 'GET' || m === 'HEAD') &&
+    !isMethodOverridden(fy) &&
+    !isGrantRouteWord(fy, pathPart) &&
+    !isGrantRouteWord(fy, fy.opId) &&
+    !safeReadGrantVerb(fy, pathPart)
+  )
+}
+
+/**
+ * UNBLOCK-BIG-4 A: run-wide / pre-anchor grant hop `g` (fact `f`) is an inert read of an EMPTY grant collection whose only
+ * query is ambient traffic (`GET /api/v1/accounts/share?locale=en -> {"items": []}`). ALL must hold: an `inertActor`; a
+ * plain REST `GET` / `HEAD` (no verb override) with no body; a canonical path (one `?` at most, the fact's path) with no id /
+ * digit segment but `/v<n>`, a letters-only last segment and no grant segment before it; a complete uniquely-keyed JSON
+ * response holding exactly one array, empty, and no nested object; an inert integer `2xx`; no identity overlap with the
+ * proof / prober and no handed-over value; and EVERY query pair (unique keys, no grant word, no share input) attested
+ * ambient: sent by a non-grant read of a named non-prober owner persona AND by the probe, or by non-grant reads of >= 2
+ * distinct named non-prober tenants. An empty listing redeems and seats no one; anything else keeps the veto path.
+ */
+export function ambientEmptyListing(
+  g: OracleExchangeLike,
+  f: FactExchange,
+  ctx: ScopeCtx,
+): boolean {
+  const method = f.method.toUpperCase(),
+    [path = '', , ...extra] = g.path.split('?'),
+    [factPath = '', , ...factExtra] = f.pathAndQuery.split('?')
+  const raw = path.split('/').filter(Boolean),
+    segs = segsOf(path),
+    last = segs.length - 1,
+    query = ctx.cv.query(g)
+  if (
+    !inertActor(g, ctx) ||
+    f.transport !== 'rest' ||
+    (method !== 'GET' && method !== 'HEAD') ||
+    isMethodOverridden(f) ||
+    extra.length > 0 ||
+    factExtra.length > 0 ||
+    path !== factPath ||
+    ambiguousTarget(g.path) ||
+    !canonSegments(raw) ||
+    !asciiLetters(segs[last] ?? '') ||
+    !segs.every((s, i) => versionSeg(s) || (!idValue(s) && (i === last || !grantSeg(f, s)))) ||
+    ctx.cv.request(g).kind !== 'none' ||
+    query === null ||
+    new Set(query.map(([k]) => k)).size !== query.length ||
+    query.some(([k]) => k.length === 0 || grantSeg(f, k)) ||
+    hasShareOrGrantInput({ pathAndQuery: f.pathAndQuery }) ||
+    !inertSuccess(f)
+  )
+    return false
+  const json = completeUniqueJson(g, f, ctx.cv),
+    wj = json === null ? null : parseWireJsonText(json)
+  if (json === null || wj?.kind !== 'unique') return false
+  const v = wj.value,
+    vals = Array.isArray(v) ? [v] : v !== null && typeof v === 'object' ? Object.values(v) : []
+  const arrays = vals.filter(Array.isArray)
+  if (arrays.length !== 1 || arrays[0]!.length !== 0) return false
+  if (vals.some(x => x !== null && typeof x === 'object' && !Array.isArray(x))) return false
+  const mount = sharedVictimMount(g, ctx)
+  if (identityOverlap(g, f, json, ctx, mount) || handsOverValue(g, f, ctx)) return false
+  const own = proberOwnOf(ctx.probe),
+    owner = normStr(ctx.owner)
+  const pool = [...new Set([...ctx.proof, ...ctx.run])].filter(y => y !== g && y !== ctx.probe)
+  const sends = (y: OracleExchangeLike, k: string, val: string): boolean =>
+    ctx.cv.query(y)?.some(([a, b]) => a === k && b === val) === true
+  return query.every(([k, val]) => {
+    const readers = pool.filter(
+      y =>
+        sends(y, k, val) &&
+        nonGrantRead(y, ctx) &&
+        !own(y) &&
+        !isAnonExchange(y) &&
+        normStr(y.actorPersona).length > 0 &&
+        normStr(y.actorTenant) !== ctx.proberTenant,
+    )
+    const tenants = new Set(
+      readers.map(y => normStr(y.actorTenant)).filter(t => t.length > 0 && !PUBLIC_TENANTS.has(t)),
+    )
+    const ownerRead = owner.length > 0 && readers.some(y => normStr(y.actorTenant) === owner)
+    return (
+      (ownerRead && sends(ctx.probe, k, val) && nonGrantRead(ctx.probe, ctx)) || tenants.size >= 2
+    )
+  })
+}
+
+/**
+ * UNBLOCK-BIG-4 A: any probe / proof / run exchange but `g` carries a `needles` value (normalized) on ANY plane: path,
+ * merged target, request body, response body, both header planes, pre-parsed JSON and decoded arguments, raw and
+ * percent-decoded, by bounded text. An opaque request, a cut / unobserved response or a malformed header plane carries
+ * everything (fail closed).
+ */
+export function carriedElsewhere(
+  g: OracleExchangeLike,
+  needles: readonly string[],
+  ctx: ScopeCtx,
+): boolean {
+  for (const y of new Set([ctx.probe, ...ctx.proof, ...ctx.run])) {
+    if (y === g) continue
+    const fy = ctx.cv.fact(y),
+      sent = ctx.cv.request(y),
+      got = ctx.cv.response(y),
+      heads = [headerTokens(fy.requestHeaders), headerTokens(fy.responseHeaders)]
+    if (opaqueRequest(sent) || got === null || heads.some(h => h === null)) return true
+    const texts = [y.path, fy.pathAndQuery, sent.kind === 'wire' ? sent.text : '', got]
+    for (const j of [y.responseJson, fy.requestJson, fy.args]) texts.push(safeSerialize(j))
+    const folded = [...texts, ...heads.flat()].flatMap(t =>
+      t ? [t.toLowerCase(), percentDecode(t).toLowerCase()] : [],
+    )
+    if (needles.some(v => folded.some(t => boundedContains(t, v)))) return true
+  }
+  return false
 }
 
 /** A canonical 1-3 digit id (`1`, `42`, never `042` / `1234`): enumerable in <= 1000 guesses, never an unguessable capability. */
@@ -435,10 +600,7 @@ export function inertGrantObjectRead(
     ctx.cv.query(g)?.length === 0 &&
     ctx.cv.request(g).kind === 'none' &&
     !ambiguousTarget(g.path) &&
-    g.path
-      .split('/')
-      .filter(Boolean)
-      .every(s => CANON_SEG_RE.test(s)) &&
+    canonSegments(g.path.split('/').filter(Boolean)) &&
     ![g.path, f.pathAndQuery, f.opId].some(p => safeReadGrantVerb(f, p)) &&
     [g.path, f.pathAndQuery].every(p => grantObjectReadShape(f, p, ctx.probe.path)) &&
     segs.every(s => !allDigits(s) || shortItemId(s)) &&

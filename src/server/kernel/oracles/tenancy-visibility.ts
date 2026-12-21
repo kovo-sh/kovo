@@ -25,7 +25,8 @@ import {
   normStr,
   PUBLIC_TENANTS,
 } from '../support/tenant-identity.ts'
-import { MAX_WIRE_BODY_CHARS } from '../wire-leaves.ts'
+import { MAX_WIRE_BODY_CHARS, wireHeaderValues } from '../wire-leaves.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isEnumShaped, nk, pk, stripWhere } from './tenancy-server-defaults.ts'
 import { isGrantRouteWord } from '../support/tenancy-third-party-reach.ts'
 import {
@@ -381,7 +382,7 @@ function isRecordFilterQuery(query: string | undefined, rows: readonly unknown[]
  * beyond a record filter every listed record echoes ({@link isRecordFilterQuery}). */
 function isGrantListing(f: FactExchange, pathPart: string): boolean {
   const segs = pathPart.split('/').filter(Boolean),
-    j = f.responseJson,
+    j = f.responseJson === undefined ? wireListingJson(f) : f.responseJson,
     last = segs.length - 1,
     req = sealedRequestOf(f) // an unreadable body may carry a redemption (never a listing)
   const recs = (a: unknown): a is unknown[] => Array.isArray(a) && a.every(isObj)
@@ -402,6 +403,20 @@ function isGrantListing(f: FactExchange, pathPart: string): boolean {
     ) &&
     !Object.keys(f.responseHeaders ?? {}).some(h => h.toLowerCase() === 'set-cookie')
   )
+}
+/**
+ * UNBLOCK-BIG-4 A: the listing body when the fact carries no pre-parsed JSON (an over-ceiling body the builder never
+ * parsed): the host custody reader's exact wire text, decoded only as ONE uniquely-keyed document of an integer `2xx`
+ * response setting no session, credential or redirect header (`undefined`: cut, lossy, duplicate-key or not JSON).
+ */
+function wireListingJson(f: FactExchange): unknown {
+  const { values: h, malformed } = wireHeaderValues(f.responseHeaders)
+  if (!isHttp2xx(f.status) || malformed || h.has('set-cookie') || h.has('location'))
+    return undefined
+  if (h.has('refresh') || h.has('authorization')) return undefined
+  const b = sealFactCustodyView([f])?.responsePayload(f)
+  const wj = b?.kind === 'wire' ? parseWireJsonText(b.text) : null
+  return wj?.kind === 'unique' ? wj.value : undefined
 }
 const grantRouteSeg = (f: FactExchange, s: string): boolean =>
   isGrantRouteWord(f, s) || ACTION_SEG_RE.test(s) || PUBLISH_SEG_RE.test(s)
