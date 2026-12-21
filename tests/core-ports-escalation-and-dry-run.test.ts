@@ -46,6 +46,7 @@ describe('ProofConfirmEscalation.receiptsDir', () => {
     const port = escalationPort()
     const kernel = port.observeKernel({
       prove: async (): Promise<RuntimeProveResult> => REJECTED_PROVE,
+      runExploreScript: async () => assert.fail('explore unused'),
       runProofScript: async (i: ProofScriptInput): Promise<ProofScriptOutcome> => ({
         confirmed: true,
         oracle: i.oracle,
@@ -64,6 +65,7 @@ describe('ProofConfirmEscalation.receiptsDir', () => {
     const port = escalationPort()
     const kernel = port.observeKernel({
       prove: async (): Promise<RuntimeProveResult> => REJECTED_PROVE,
+      runExploreScript: async () => assert.fail('explore unused'),
       runProofScript: async (i: ProofScriptInput): Promise<ProofScriptOutcome> => ({
         confirmed: false,
         oracle: i.oracle,
