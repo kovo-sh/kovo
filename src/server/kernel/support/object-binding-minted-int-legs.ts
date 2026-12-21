@@ -359,11 +359,11 @@ const decodedOrNull = (s: string): string | null => {
 
 /**
  * KFIX-B: the resolved `Location` of a strict non-canonical denial redirect of a read whose path slot `slot` holds
- * `key`, else `null`. ALL of: a `3xx`; exactly one `Location`, no `Refresh`, no `Set-Cookie`; the `Location` resolves on
- * the request's own bare http(s) origin; and either a login / SSO sink (the one typed-outcome auth-redirect classifier)
- * or a strict path-prefix bounce that drops the key's slot (`/t/42/x -> /t/`) whose path, query and fragment never
- * show the key (raw or percent-decoded). A canonical / alternate address of the object (`/t/42 -> /t/42/`,
- * `/s/t/42`) never qualifies. Pure: the caller still proves the body and every follow-up lack the key.
+ * `key`, else `null`. ALL of: a `3xx`; exactly one `Location`, no `Refresh`, no `Set-Cookie`; the `Location`, resolved
+ * against the request target, lands on the request's own bare http(s) origin; and either a login / SSO sink (the one
+ * typed-outcome auth-redirect classifier) or a strict path-prefix bounce that drops the key's slot (`/t/42/x -> /t/`)
+ * whose path, query and fragment never show the key (raw or percent-decoded). A canonical / alternate address of the
+ * object (`/t/42 -> /t/42/`, `/s/t/42`, a same-path `?view=ro` / `#ro`) never qualifies. Pure: the caller still proves the body and every follow-up lack the key.
  */
 export function strictDenialRedirect(
   w: RedirectWire,
@@ -377,16 +377,20 @@ export function strictDenialRedirect(
     { envelope: false },
   )
   if (o.kind !== 'redirect') return null
-  let origin: URL, loc: URL
+  // RFC 3986 §5.2: a relative reference (`?q`, `#f`, `.`, `x`) resolves against the request target, never the bare
+  // origin, so a same-path re-address spelled relatively stays the object's own address (never a root bounce).
+  let origin: URL, request: URL, loc: URL
   try {
     origin = new URL(w.origin)
-    loc = new URL(location, origin)
+    request = new URL(w.target, origin)
+    loc = new URL(location, request)
   } catch (err) {
     if (err instanceof TypeError) return null
     throw err
   }
   if (origin.protocol !== 'http:' && origin.protocol !== 'https:') return null
-  if (loc.origin !== origin.origin || origin.pathname !== '/') return null
+  if (request.origin !== origin.origin || loc.origin !== origin.origin || origin.pathname !== '/')
+    return null
   if (o.redirect === 'auth_sink') return loc
   const from = requestPathSegments(w.target)
   const to = requestPathSegments(loc.pathname)
