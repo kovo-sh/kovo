@@ -8,6 +8,7 @@
  *        installs / aborts; a refused root navigation carries `hostInterventionsBeforeNav > 0`.
  *  2B-2  per-document raw user activation: an input verb stamps `user_activated` (before it runs); a fresh committed
  *        root document starts `unactivated`; a same-document navigation keeps the stamp.
+ *        Input on a popup of the lease stamps the root document too (a popup can drive `opener.location`).
  *  2B-3  root-frame identity: only the bound root page's main frame is a top-level navigation; a `window.open()`
  *        popup's main frame and a child `<iframe>` never are (and never record a root navigation attempt).
  *  2B-4  `onDenied` receives the FULL `DeniedRequest` (URL with userinfo, frame fact, reason), never an origin string.
@@ -188,7 +189,7 @@ async function tap(site: WireTapSite, r: FakeReq): Promise<string[]> {
 }
 
 /** Guards over a recording ledger (the live page builds the same per-page shape). */
-function guardsOver(ledger: WireTapNavLedger, root: boolean): LivePageGuards {
+function guardsOver(ledger: WireTapNavLedger): LivePageGuards {
   return {
     scrub: text => text,
     screenValue: () => undefined,
@@ -196,7 +197,7 @@ function guardsOver(ledger: WireTapNavLedger, root: boolean): LivePageGuards {
     requestCustody: { kind: 'uncustodied', reason: 'test_guards' },
     screenUrl: raw => new URL(raw),
     screenFiles: () => [],
-    activate: root ? () => ledger.stampUserActivation() : () => undefined,
+    activate: () => ledger.stampUserActivation(),
     intervene: kind => ledger.recordIntervention(kind),
     latch: new LiveFailureLatch(),
   }
@@ -218,7 +219,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     await tap(site, { url: `${APP}/slow`, resourceType: 'fetch' })
     await tap(site, { url: `${APP}/huge.js`, resourceType: 'script' })
     // A script `page.route` install and the abort its handler issues.
-    const g = guardsOver(ledger, true)
+    const g = guardsOver(ledger)
     g.intervene('script_route_installed')
     const aborted: string[] = []
     await runScriptRoute(
@@ -302,7 +303,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
       },
     }
     const page = { locator: () => fakeLocator } as never
-    await livePageLocators(page, guardsOver(ledger, true), playwrightClick).locator('#go').click()
+    await livePageLocators(page, guardsOver(ledger), playwrightClick).locator('#go').click()
     assert.deepEqual(order, ['click'])
     assert.equal(attempts[0]!.activation, 'user_activated', 'stamped before the verb ran')
     assert.equal(attempts[0]!.documentSeq, 0)
@@ -315,13 +316,11 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     ledger.noteRootFrameNavigated()
     deny(ROOT_FRAME)
     assert.deepEqual([attempts[2]!.documentSeq, attempts[2]!.activation], [1, 'unactivated'])
-    // A popup's input never activates the root document.
+    // A popup's input activates the root document too (the popup can drive its opener).
     const popupFake = { locator: () => ({ click: async () => undefined }) } as never
-    await livePageLocators(popupFake, guardsOver(ledger, false), playwrightClick)
-      .locator('#p')
-      .click()
+    await livePageLocators(popupFake, guardsOver(ledger), playwrightClick).locator('#p').click()
     deny(ROOT_FRAME)
-    assert.equal(attempts[3]!.activation, 'unactivated')
+    assert.equal(attempts[3]!.activation, 'user_activated')
   })
 
   test('2B-3: popups and iframes are never root navigations (mainFrame identity)', async () => {
