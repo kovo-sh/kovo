@@ -560,16 +560,21 @@ test('diagnoseBuildBlocks: the faked-vendor hint still shows when a framework te
   // A runtime-phase block is not a build host.
   assert.deepEqual(
     egress.diagnoseBuildBlocks(
-      { blockedHosts: [{ host: 'api.stripe.com', phase: 'runtime', via: 'dns', count: 1 }], warnings: [] },
+      {
+        blockedHosts: [{ host: 'api.stripe.com', phase: 'runtime', via: 'dns', count: 1 }],
+        warnings: [],
+      },
       'web',
       [STRIPE_FAKED],
     ),
     { kind: 'none' },
   )
   // A registry host Kovo misses stays Kovo's problem, and the faked vendor host is still named.
-  const registry = egress.diagnoseBuildBlocks(report(['api.stripe.com', 'mirror.ubuntu.com']), 'web', [
-    STRIPE_FAKED,
-  ])
+  const registry = egress.diagnoseBuildBlocks(
+    report(['api.stripe.com', 'mirror.ubuntu.com']),
+    'web',
+    [STRIPE_FAKED],
+  )
   assert.equal(registry.kind, 'registry_blocked')
   assert.deepEqual(registry.hosts, ['mirror.ubuntu.com'])
   assert.match(registry.hint, /The gate also blocked api\.stripe\.com: the build calls Stripe/)
@@ -854,7 +859,7 @@ test('lab down removes the lab builder and its cache volume with the lab', async
   assert.ok(calls.includes(`ps -aq --filter label=sh.kovo.lab-build=${f.project}`))
 })
 
-test('lab down removes the volume a recreated database container mounts, the lab\'s labelled volumes and its CA, nothing else', async t => {
+test("lab down removes the volume a recreated database container mounts, the lab's labelled volumes and its CA, nothing else", async t => {
   const f = fixture(t)
   const caDir = join(f.home, 'labs', `${f.project}.ca`)
   const otherCa = join(f.home, 'labs', 'kovo-lab-other-00000000.ca')
@@ -874,8 +879,14 @@ test('lab down removes the volume a recreated database container mounts, the lab
       if (cmd === 'inspect --format {{json .Mounts}} db1 web1')
         return ok(
           // The recreated db mounts its first container's anonymous volume by name; web borrows an external volume.
-          `${JSON.stringify([{ Type: 'volume', Name: 'a1b2anon' }, { Type: 'volume', Name: `${f.project}_pgdata` }])}\n` +
-            `${JSON.stringify([{ Type: 'volume', Name: 'shared-uploads' }, { Type: 'bind', Source: '/src' }])}\n`,
+          `${JSON.stringify([
+            { Type: 'volume', Name: 'a1b2anon' },
+            { Type: 'volume', Name: `${f.project}_pgdata` },
+          ])}\n` +
+            `${JSON.stringify([
+              { Type: 'volume', Name: 'shared-uploads' },
+              { Type: 'bind', Source: '/src' },
+            ])}\n`,
         )
       if (cmd === `volume ls -q --filter ${filter}`) return ok(`${f.project}_pgdata\n`)
       if (cmd === 'volume ls -q --filter dangling=true --filter label=com.docker.volume.anonymous')
@@ -891,13 +902,13 @@ test('lab down removes the volume a recreated database container mounts, the lab
   assert.deepEqual(
     calls.filter(c => c.startsWith('volume rm -f ') && !c.includes('buildx_buildkit')),
     [`volume rm -f a1b2anon ${f.project}_pgdata`],
-    'an external or another lab\'s volume is kept',
+    "an external or another lab's volume is kept",
   )
   assert.equal(existsSync(caDir), false, 'the lab CA and its private key are deleted')
   assert.equal(existsSync(otherCa), true, "another lab's CA stays")
 })
 
-test('lab down fails closed when it cannot read the lab containers\' mounts', async t => {
+test("lab down fails closed when it cannot read the lab containers' mounts", async t => {
   const f = fixture(t)
   const calls = []
   const engine = {
@@ -914,7 +925,10 @@ test('lab down fails closed when it cannot read the lab containers\' mounts', as
   }
   const result = await lab.labDown(engine, f.home, f.project)
   assert.equal(result.kind, 'failed')
-  assert.match(result.reason, /could not read the lab's container mounts: Error: no such object: db1/i)
+  assert.match(
+    result.reason,
+    /could not read the lab's container mounts: Error: no such object: db1/i,
+  )
   assert.ok(!calls.includes('rm -f -v db1'), 'nothing is removed before the volumes are known')
 })
 

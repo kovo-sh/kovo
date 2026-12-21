@@ -469,13 +469,14 @@ test('subnet plan: fails closed when Kovo cannot read the engine host routes', a
   assert.match(result.reason, /could not read the engine host's routes: Unable to find image/)
 })
 
-test('subnet plan: never picks WSL\'s DNS-tunnel /24 (10.255.255.0/24), which no route table lists', async t => {
+test("subnet plan: never picks WSL's DNS-tunnel /24 (10.255.255.0/24), which no route table lists", async t => {
   // Find a lab network key whose deterministic pick would start at 10.255.255.0/24, then show it moves off it.
   const target = (255 << 8) | 255
   let key = null
   for (let i = 0; key === null; i++) {
     const name = `net${i}`
-    if (createHash('sha256').update(`${PROJECT}\0lab:${name}`).digest().readUInt16BE(0) === target) key = name
+    if (createHash('sha256').update(`${PROJECT}\0lab:${name}`).digest().readUInt16BE(0) === target)
+      key = name
   }
   const result = await labDns.planLabSubnets(planEngine().engine, {
     home: home(t),
@@ -523,7 +524,10 @@ test('subnet plan: a Windows-side route moves the pick, and an unreadable host r
     routes: labDns.windowsRoutes(windows),
   }))
   assert.equal(routed.kind, 'planned')
-  assert.ok(!routed.subnets.lab.default.subnet.startsWith(`${a}.${b}.`), routed.subnets.lab.default.subnet)
+  assert.ok(
+    !routed.subnets.lab.default.subnet.startsWith(`${a}.${b}.`),
+    routed.subnets.lab.default.subnet,
+  )
 
   const kovoHome = home(t)
   const failed = await plan(planEngine().engine, kovoHome, () => ({
@@ -531,6 +535,13 @@ test('subnet plan: a Windows-side route moves the pick, and an unreadable host r
     reason: "Kovo could not read this machine's routes (route print -4): spawn route.exe ENOENT",
   }))
   assert.equal(failed.kind, 'failed')
-  assert.match(failed.reason, /route print -4\): spawn route\.exe ENOENT\. Then retry `kovo lab boot --json`\./)
-  assert.equal(existsSync(join(kovoHome, 'labs', `${PROJECT}.net.json`)), false, 'nothing is recorded')
+  assert.match(
+    failed.reason,
+    /route print -4\): spawn route\.exe ENOENT\. Then retry `kovo lab boot --json`\./,
+  )
+  assert.equal(
+    existsSync(join(kovoHome, 'labs', `${PROJECT}.net.json`)),
+    false,
+    'nothing is recorded',
+  )
 })
