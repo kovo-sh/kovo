@@ -264,7 +264,9 @@ test('the HTTPS front refuses a host no running service fakes, and a port that i
   const plan = ca.planTransparentMode(home, 'kovo-lab-shop', [STRIPE_ROUTE], Date.now())
   const { cert, key } = plan.leaves[0]
   // Never listened: the front refuses before it would hand this proxy a connection.
-  const proxies = new Map([['github', createProxy({ service: 'github', upstreamPort: 1, fixes: [], log: () => {} })]])
+  const proxies = new Map([
+    ['github', createProxy({ service: 'github', upstreamPort: 1, fixes: [], log: () => {} })],
+  ])
   const owners = await front.serviceHosts(['github'])
   const start = config =>
     front.startHttpsFront({
