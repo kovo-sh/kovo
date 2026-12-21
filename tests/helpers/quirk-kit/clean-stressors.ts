@@ -28,6 +28,7 @@ import { nestedArmSeq } from '../query-diff-send-order.ts'
 import { hostVerifiedPremiseForTest } from '../host-verified-premise.ts'
 // WRU-K4c: the kernel keeps no role ladder; the owner > member order rides a pre-probe wire separating pair.
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from '../rbac-wire-role-order.ts'
+import { withHostCanaries } from '../query-diff-canaries.ts'
 
 /** Normalized kernel outcome: `reasonCode` is the oracle's own rejection / confirmation code. */
 export interface KernelOutcome {
@@ -544,12 +545,13 @@ const qx = (id: string, query: string, body: unknown): QD.QueryDiffExchange => {
 const qd = (q: Q, body: (a: ArmKey) => unknown): QD.QueryDiffInput => {
   const x = (a: ArmKey) => qx(a, q[a], body(a))
   const pair = (t: ArmKey, f: ArmKey) => ({ trueStep: x(t), falseStep: x(f) })
-  return {
+  // Arms model host-minted operands (the host's round canaries): a stressor must reject before freshness.
+  return withHostCanaries({
     vulnClass: 'sqli_boolean',
     baseline: x('b'),
     pair1: pair('t1', 'f1'),
     pair2: pair('t2', 'f2'),
-  }
+  })
 }
 const enc = (key: string, vals: readonly string[]): Q =>
   Object.fromEntries(ARMS.map((a, i) => [a, `${key}=${encodeURIComponent(vals[i]!)}`])) as Q

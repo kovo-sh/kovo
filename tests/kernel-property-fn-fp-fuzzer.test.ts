@@ -39,6 +39,7 @@ import {
 } from './helpers/quirk-kit/ratchet-and-shrink.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
+import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const { alpha, append, dup, entropic, fan, hdrs, hex, JH, merge, MIXED, nest, NOISY, set } = K
 const { sha256, spec, T0, toLogin, wrap, wx } = K
@@ -130,7 +131,8 @@ const queryDiff = spec<QdIn>('query_differential', {
       return { ...base, pathAndQuery, responseBody: qdBody(items, n) }
     }
     const pair = (n: number) => ({ trueStep: qx(n, [item]), falseStep: qx(n + 1, []) })
-    return { vulnClass: 'sqli_boolean', baseline: qx(1, [item]), pair1: pair(2), pair2: pair(4) }
+    // The fresh arm markers model host-minted operands, so the round carries the host's canaries.
+    return withHostCanaries({ vulnClass: 'sqli_boolean', baseline: qx(1, [item]), pair1: pair(2), pair2: pair(4) })
   },
   run: p => QD.evaluateQueryDifferentialOracle(p),
   // Non-vulnerable endpoints: the injected suffix is ignored (all arms = baseline) or never matches.
@@ -146,10 +148,15 @@ const queryDiff = spec<QdIn>('query_differential', {
   tp_mixed_case_header_names: set(() => qd('responseHeaders', () => MIXED)),
   tp_nested_json_envelope: set(() => qd('responseBody', () => wrap)),
   tp_shared_benign_query_param: set(() => qd('pathAndQuery', () => append('&locale=en'))),
+  // QA-C60-D6BF58B14D: a per-arm cache buster echoing the arm's host-minted operand words (fresh per arm).
   tp_per_arm_cache_buster: set(() =>
     qd('pathAndQuery', i =>
-      append(`&_=${i === 0 ? 0 : i % 2 ? `${i}.${i + 1}` : `${i}.${i - 1}`}`),
+      append(`&_=${i === 0 ? 0 : i % 2 ? `${i + 1}.${i + 2}` : `${i + 1}.${i}`}`),
     ),
+  ),
+  // QA-C60-D6BF58B14D: model-chosen order-swapped words in a second arg (an order-sensitive search splits them).
+  fp_model_order_swapped_param: set(() =>
+    qd('pathAndQuery', i => append(`&_=${i % 2 ? `${i + 10}.${i + 11}` : `${i + 10}.${i + 9}`}`), [1, 2, 3, 4]),
   ),
 })
 // ---- oob_custody: HMAC-custodied collector callback, inert twin, Tier-A readback boundary -------

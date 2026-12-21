@@ -26,6 +26,7 @@ import {
   type QueryDiffInput,
 } from '../src/server/kernel/oracles/query-differential.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
+import { qdiffPinInput, withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PIN = 'r305-c60-query-differential-straddle-fp'
@@ -82,7 +83,7 @@ function arm(
 function cleanInput(
   overrides: Partial<Record<'b' | 't1' | 'f1' | 't2' | 'f2', Partial<QueryDiffExchange>>> = {},
 ): QueryDiffInput {
-  return {
+  return withHostCanaries({
     vulnClass: 'sqli_boolean',
     baseline: arm('b', 1, 'drill', HIT, overrides.b),
     pair1: {
@@ -93,7 +94,7 @@ function cleanInput(
       trueStep: arm('t2', 5, "drill' AND '5126'='5126' AND '5826'='5826'--", HIT, overrides.t2),
       falseStep: arm('f2', 4, "drill' AND '5126'='5826' AND '5826'='5126'--", MISS, overrides.f2),
     },
-  }
+  })
 }
 
 test('outcome-oracle seal: raw wire text wins over the pre-parsed record on both planes', () => {
@@ -271,7 +272,7 @@ function assertCorpusPins(id: string): void {
   assert.equal(doc.expected.confirmed, false)
   assert.ok(doc.qdiffPins.some(p => p.side === 'fp') && doc.qdiffPins.some(p => p.side === 'tp'))
   for (const p of doc.qdiffPins) {
-    const v = evaluateQueryDifferentialOracle(p.input)
+    const v = evaluateQueryDifferentialOracle(qdiffPinInput(p))
     assert.equal(v.confirmed, p.expected.confirmed, p.id)
     assert.equal(v.reasonCode, p.expected.reasonCode, p.id)
   }

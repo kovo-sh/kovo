@@ -18,6 +18,7 @@ import {
   buildBooleanPairChallengeBase,
   hasEqualLengthAndCharMultiset,
 } from '../src/server/proof-kernel/boolean-differential.ts'
+import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE = 'r305-qdiff-review-operator-pattern-filter-fp'
@@ -84,7 +85,8 @@ describe('host booleanPair arm pattern symmetry (@kernel)', () => {
       const filter = FILTERS[style]
       for (let i = 0; i < 25; i += 1) {
         const [p1, p2] = [0, 1].map(() => buildBooleanPairChallengeBase('7', { style }))
-        const v = evaluateQueryDifferentialOracle({
+        // Real host mints: the arms carry the host's round canaries, so the reject is never freshness alone.
+        const v = evaluateQueryDifferentialOracle(withHostCanaries({
           vulnClass: 'sqli_boolean',
           baseline: cleanArm(filter, 'b1', 1, '7'),
           pair1: {
@@ -95,7 +97,7 @@ describe('host booleanPair arm pattern symmetry (@kernel)', () => {
             trueStep: cleanArm(filter, 't2', 5, p2!.trueValue),
             falseStep: cleanArm(filter, 'f2', 4, p2!.falseValue),
           },
-        })
+        }))
         assert.equal(v.confirmed, false, `${style}: ${p1!.trueValue} / ${p1!.falseValue}`)
       }
     }

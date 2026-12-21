@@ -22,6 +22,7 @@ import { booleanCarrierRejection } from '../src/server/kernel/support/boolean-pa
 import { defaultHostMintedOracle } from '../src/server/proof-receipt.ts'
 import { booleanPairCarrierRejection } from '../src/server/verify/coding-prove/boolean-carrier-guard.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
+import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -113,7 +114,8 @@ describe('evaluateQueryDifferentialOracle carrier-prefix bypass (@kernel)', () =
   })
   const input = (prefix: string) => {
     const [a, b] = [pair(1), pair(2)]
-    return {
+    // Real host mints, so the arms carry the host's round canaries: every reject below is the DSL guard, not freshness.
+    return withHostCanaries({
       vulnClass: 'sqli_boolean' as const,
       baseline: qx('base', `${prefix}1`, HIT),
       pair1: {
@@ -124,7 +126,7 @@ describe('evaluateQueryDifferentialOracle carrier-prefix bypass (@kernel)', () =
         trueStep: qx('t2', prefix + b.trueValue, HIT),
         falseStep: qx('f2', prefix + b.falseValue, MISS),
       },
-    }
+    })
   }
 
   it('rejects a scalar base embedded at the tail of a query-DSL carrier', () => {
@@ -239,7 +241,7 @@ describe('SQL truth/null literal bases (intentional query-DSL slot, @kernel)', (
     })
     for (const base of ['TRUE', 'null']) {
       const [a, b] = [pair(1), pair(2)]
-      const v = evaluateQueryDifferentialOracle({
+      const v = evaluateQueryDifferentialOracle(withHostCanaries({
         vulnClass: 'sqli_boolean' as const,
         baseline: qx('base', base, 1),
         pair1: {
@@ -250,7 +252,7 @@ describe('SQL truth/null literal bases (intentional query-DSL slot, @kernel)', (
           trueStep: qx('t2', base + b.trueSuffix, 1),
           falseStep: qx('f2', base + b.falseSuffix, 0),
         },
-      })
+      }))
       assert.equal(v.confirmed, false, base)
       assert.equal(v.reasonCode, 'intentional_query_dsl_slot', base)
     }

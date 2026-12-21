@@ -51,6 +51,7 @@ const record = (a: string, e: string, u: string): BooleanOperandsMintRecord => (
   aValue: '123',
   bEqualValue: '123',
   bUnequalValue: '456',
+  entropyBits: 39,
 })
 const rec1 = record('a', 'b', 'c')
 const rec2 = record('d', 'e', 'f')

@@ -28,6 +28,7 @@ describe('proof-script handle guidance', () => {
       aValue: '123',
       bEqualValue: '123',
       bUnequalValue: '456',
+      entropyBits: 39,
     }
     const result = resolveQueryDifferentialArms([], [rec], [], 'http://127.0.0.1')
     assert.equal(result.ok, false)

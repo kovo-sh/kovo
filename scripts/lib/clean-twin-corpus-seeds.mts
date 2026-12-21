@@ -37,6 +37,7 @@ import {
   owned,
   row,
 } from '../../tests/helpers/dj-dbop-bracket.ts'
+import { withHostCanaries } from '../../tests/helpers/query-diff-canaries.ts'
 import {
   baselineCellOf,
   type LifecycleSeed,
@@ -257,7 +258,8 @@ const ORACLE_EVALUATORS: Readonly<Record<string, ModelEvaluator>> = {
     name: 'evaluateQueryDifferentialOracle',
     evaluate: s =>
       guarded(() => {
-        const v = evaluateQueryDifferentialOracle((s as { input: QueryDiffInput }).input)
+        // QA-C60-D6BF58B14D: a recorded confirming twin models host-minted operands (its host's round canaries).
+        const v = evaluateQueryDifferentialOracle(withHostCanaries((s as { input: QueryDiffInput }).input))
         return { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
       }),
   },

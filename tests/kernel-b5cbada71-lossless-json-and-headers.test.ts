@@ -44,6 +44,7 @@ import {
   type ImpactStep,
 } from '../src/server/oracle-invariants.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
+import { qdiffPinInput, withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -140,7 +141,8 @@ describe('n3 query-differential: a duplicate-key response arm is contradicted, n
       responseBody,
     }
   }
-  const input = (trueBody: string): QueryDiffInput => ({
+  const input = (trueBody: string): QueryDiffInput =>
+    withHostCanaries({
     vulnClass: 'sqli_boolean',
     baseline: arm('b', 1, 'drill', HIT),
     pair1: {
@@ -151,7 +153,7 @@ describe('n3 query-differential: a duplicate-key response arm is contradicted, n
       trueStep: arm('t2', 5, "drill' AND '5126'='5126' AND '5826'='5826'--", trueBody),
       falseStep: arm('f2', 4, "drill' AND '5126'='5826' AND '5826'='5126'--", MISS),
     },
-  })
+    })
 
   test('TP twin: single-reading responses confirm', () => {
     assert.equal(evaluateQueryDifferentialOracle(input(HIT)).reasonCode, 'confirmed')
@@ -185,7 +187,7 @@ describe('n3 corpus pin r305-b5cbada71-dup-key-response-fold-fp: qdiffPins keep 
   })
   for (const p of doc.qdiffPins)
     test(p.id, () => {
-      const v = evaluateQueryDifferentialOracle(p.input)
+      const v = evaluateQueryDifferentialOracle(qdiffPinInput(p))
       assert.deepEqual([v.confirmed, v.reasonCode], [p.expected.confirmed, p.expected.reasonCode])
     })
 })

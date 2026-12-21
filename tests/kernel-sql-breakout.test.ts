@@ -30,6 +30,7 @@ import {
   type ReceiptTranscriptEntry,
 } from '../src/server/proof-receipt.ts'
 import { deriveBooleanRemediationCode } from '../src/server/retry-governor.ts'
+import { withHostCanaries } from './helpers/query-diff-canaries.ts'
 
 type BodyKind = 'rows' | 'empty' | 'error' | 'alternate' | 'echo'
 
@@ -281,7 +282,7 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
         status: 200,
         responseJson: payloadFor(bodyKind, value),
       })
-      const qVerdict = evaluateQueryDifferentialOracle({
+      const qVerdict = evaluateQueryDifferentialOracle(withHostCanaries({
         vulnClass: 'sqli_boolean',
         baseline: qEx('b0', 0, pairs[0]!.baseValue, 'rows'),
         pair1: {
@@ -292,7 +293,7 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
           trueStep: qEx('t2', 4, pairs[1]!.trueValue, 'rows'),
           falseStep: qEx('f2', 3, pairs[1]!.falseValue, 'empty'),
         },
-      })
+      }))
       assert.equal(
         qVerdict.confirmed,
         true,
@@ -428,7 +429,7 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
           status,
           responseJson: payloadFor(bodyKind, value),
         })
-        const qVerdict = evaluateQueryDifferentialOracle({
+        const qVerdict = evaluateQueryDifferentialOracle(withHostCanaries({
           vulnClass: 'sqli_error',
           baseline: ex('b0', 0, pairA.baseValue, 200, 'rows'),
           pair1: {
@@ -439,7 +440,7 @@ describe('host-minted SQL delimiter/cast breakout pairs (C53-W1-K4B)', () => {
             trueStep: ex('t2', 4, pairB.trueValue, pin.trueStatus, pin.trueBody),
             falseStep: ex('f2', 3, pairB.falseValue, pin.falseStatus, pin.falseBody),
           },
-        })
+        }))
         assert.equal(qVerdict.confirmed, false, `${pin.id}: sqli_error stays fail-closed`)
         assert.equal(qVerdict.reasonCode, pin.expected.queryDiffReasonCode, pin.id)
       }

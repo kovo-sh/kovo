@@ -224,6 +224,7 @@ describe('VS-FIX-4 query-differential baseline scoping and named missing arms', 
     aValue: '123',
     bEqualValue: '123',
     bUnequalValue: '456',
+    entropyBits: 39,
   }
   const get = (id: string, seq: number, url: string, handles: string[], over = {}) =>
     ex({ exchangeId: id, seq, path: '/search', rawRequestUrl: url, usedHandles: handles, ...over })

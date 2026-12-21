@@ -15,10 +15,20 @@ import type { QueryDiffExchange, QueryDiffInput } from '../../src/server/kernel/
 /** Entropy a fixture attests for its minted words (a host `booleanOperands` alnum draw attests ~70 bits). */
 export const FIXTURE_CANARY_BITS = 64
 
+/** A pre-parsed request record as text (`''` when absent or unserializable: those arms reject before freshness). */
+const jsonText = (v: unknown): string => {
+  try {
+    return v === undefined ? '' : (JSON.stringify(v) ?? '')
+  } catch {
+    return ''
+  }
+}
+
 const requestTokens = (e: QueryDiffExchange): string[] => {
   const q = e.pathAndQuery.indexOf('?')
   const values = [...new URLSearchParams(q >= 0 ? e.pathAndQuery.slice(q + 1) : '').values()]
-  return unicodeTokens([...values, e.requestBody ?? ''].join(' '))
+  const body = e.requestBody ?? jsonText(e.requestJson)
+  return unicodeTokens([...values, body].join(' '))
 }
 
 /** The host canary of one round: positionally differing words of its arms (`model_supplied` when none / unaligned). */
@@ -53,3 +63,7 @@ export const MODEL_SUPPLIED_CANARIES: RoundCanaries = Object.freeze({
   round_1: { kind: 'model_supplied' },
   round_2: { kind: 'model_supplied' },
 })
+
+/** A corpus `qdiffPins` input: a positive (`tp`) twin models host-minted operands, so it carries the host canaries. */
+export const qdiffPinInput = (p: { readonly side?: string; readonly input: QueryDiffInput }): QueryDiffInput =>
+  p.side === 'tp' ? withHostCanaries(p.input) : p.input
