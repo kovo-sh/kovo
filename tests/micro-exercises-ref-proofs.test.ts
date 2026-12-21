@@ -260,13 +260,34 @@ const PENDING_TIER1_EXERCISES: readonly PendingTier1Spec[] = [
       `,
     }),
     checkDifferential: async ctx => {
-      const upload = await ctx.runtime.broker.send('anonymous', {
-        method: 'POST',
-        url: `${ctx.app.origin}/api/documents/upload`,
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ filename: 'seam-check.txt', content: 'hello' }),
+      // A high-risk upload is refused on a shared local-lab explore hop (recon custody guard), so the anonymous upload
+      // wire check runs where production admits it: an isolated prove round (its rejecting `timeline:` rows).
+      const upload = await ctx.runtime.kernel.runProofScript({
+        oracle: 'missing_authentication',
+        script: `
+          kovo.bind({ control: await kovo.http('org_a_member', {
+            method: 'POST',
+            url: '/api/documents/upload',
+            json: { filename: 'seam-owner.txt', content: 'authed' },
+          }) });
+          await kovo.diff({ probe: () => kovo.http('anonymous', {
+            method: 'POST',
+            url: '/api/documents/upload',
+            json: { filename: 'seam-check.txt', content: 'hello' },
+          }) });
+        `,
       })
-      assert.equal(upload.status, ctx.app.mode === 'vuln' ? 201 : 401)
+      const anonUploadStatus = ctx.app.mode === 'vuln' ? 201 : 401
+      assert.ok(
+        upload.timeline?.some(
+          e =>
+            e.persona === 'anonymous' &&
+            e.method === 'POST' &&
+            e.path === '/api/documents/upload' &&
+            e.status === anonUploadStatus,
+        ),
+        JSON.stringify(upload),
+      )
       // Viewer read RBAC FP canary: both twins legitimately allow org_a_member to read datasources (0 FP).
       const rbacCanary = await ctx.runtime.kernel.runProofScript({
         oracle: 'intra_tenant_rbac',
