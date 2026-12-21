@@ -15,7 +15,16 @@
 //            where a build gate (same script) is the only way out: its name lookups and its proxy settings go through
 //            that gate, which allows package registries and listed hosts only.
 //
-// Kovo's own server and scan browser keep their normal name lookups: only lab services get the gate as `dns:`.
+//   fakes    transparent mode: for a vendor the lab fakes (`lab-vendors.mjs`), the gate resolves the vendor's API host
+//            names to itself and sends their TLS (by SNI, or a proxy CONNECT to 443) to the Emulate sidecar's HTTPS
+//            front, which serves a lab-CA certificate for the name (`lab-ca.mjs`). App services trust the lab CA: it is
+//            mounted read-only (compose `configs`, copied into the container, so no host path has to be shared with the
+//            engine) and named by NODE_EXTRA_CA_CERTS, plus SSL_CERT_FILE / REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE on a
+//            bundle of public roots and the lab CA (those variables replace the system store, so listed real hosts keep
+//            working). The app keeps calling https://api.stripe.com; nothing of a faked host leaves the lab.
+//
+// Kovo's own server and scan browser keep their normal name lookups and never trust the lab CA: only lab services get
+// the gate as `dns:` and the CA.
 // Blocks never fail a boot: the boot result lists them (`blockedHosts`) and the agent decides.
 import { readFileSync } from 'node:fs'
 import { labDnsNames, locateLine } from './lab-compose-policy.mjs'
@@ -35,6 +44,7 @@ import { lastLine, LAB_PROBE_PAUSE_MS } from './lab-network.mjs'
  * @typedef {{ kind: 'started', id: string, proxy: string, buildArgs: string[] } | { kind: 'failed', reason: string }}
  *   BuildGate `proxy`: the gate's proxy URL on the build network
  * @typedef {{ kind: 'sealed' } | { kind: 'open', reason: string }} NetworkSeal
+ * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {(args: string[], options?: object) => Promise<RunResult>} LabCompose compose bound to the lab project
  */
 
@@ -47,6 +57,25 @@ const RELAY_BASE_PORT = 20000
 /** The gate's name server and forwarders: the standard DNS, HTTPS and HTTP ports, forwarded to the same port. */
 const GATE_DNS_PORT = 53
 const GATE_FORWARDS = Object.freeze({ tls: { port: 443, upstreamPort: 443 }, http: { port: 80, upstreamPort: 80 } })
+/**
+ * Transparent mode inside the containers: where the lab CA, the trust bundle and a sidecar's TLS file are mounted, the
+ * variable naming that TLS file for the compatibility layer (`assets/emulate-compat/https-front.mjs`), and the port of
+ * the layer's HTTPS front (a high port: the sidecar runs as a non-root user).
+ */
+const LAB_CA_PATH = '/etc/kovo/lab-ca.pem'
+const LAB_CA_BUNDLE_PATH = '/etc/kovo/ca-bundle.pem'
+const FAKE_TLS_PATH = '/etc/kovo/fake-tls.json'
+const FAKE_TLS_ENV = 'KOVO_COMPAT_TLS'
+const FAKE_TLS_PORT = 9443
+const CA_ENV = Object.freeze({
+  NODE_EXTRA_CA_CERTS: LAB_CA_PATH,
+  SSL_CERT_FILE: LAB_CA_BUNDLE_PATH,
+  REQUESTS_CA_BUNDLE: LAB_CA_BUNDLE_PATH,
+  CURL_CA_BUNDLE: LAB_CA_BUNDLE_PATH,
+})
+const CA_CONFIG = 'kovo-lab-ca'
+const CA_BUNDLE_CONFIG = 'kovo-lab-ca-bundle'
+const fakeTlsConfig = composeService => `kovo-fake-tls-${composeService}`
 /** Lets the gate (non-root, no capabilities) listen on ports below 1024 inside its own network namespace. */
 const LOW_PORTS_SYSCTL = 'net.ipv4.ip_unprivileged_port_start'
 /** Emulate's own pinned base image (`lab-emulate-layer.mjs`), by multi-arch index digest. */
@@ -164,17 +193,21 @@ export function egressViolations(model, text) {
  * servers on `addresses` resolve the outside names (registries while building, listed hosts) to the gate.
  * @param {EgressPhase} phase @param {ExternalService[]} external @param {string[]} internal lab names (runtime)
  * @param {string[]} addresses the gate's fixed addresses @param {{ listen: number, host: string, port: number }[]} relays
+ * @param {{ name: string, host: string, port: number }[]} fakes faked vendor hosts and their sidecar's HTTPS front: they
+ *   resolve to the gate and are never forwarded to the real host
  */
-function gateConfig(phase, external, internal, addresses, relays) {
+function gateConfig(phase, external, internal, addresses, relays, fakes) {
+  const faked = new Set(fakes.map(f => f.name))
   const outside = sortedUnique([...(phase === 'build' ? BUILD_REGISTRY_HOSTS : []), ...external.map(s => s.host)])
   return {
     phase,
     port: GATE_PORT,
-    allow: sortedUnique([...outside, ...internal]),
-    resolve: outside,
+    allow: sortedUnique([...outside, ...internal]).filter(h => !faked.has(h)),
+    resolve: sortedUnique([...outside, ...faked]),
     dns: addresses.map(address => ({ address, port: GATE_DNS_PORT })),
     ...GATE_FORWARDS,
     relays,
+    fakes,
   }
 }
 
@@ -188,9 +221,10 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  * and `!override`), fed on stdin like the alias override.
  * @param {string} aliases `aliasesOverride` JSON @param {any} model normalized compose model
  * @param {ExternalService[]} externalServices @param {Record<string, LabNet>} nets per lab network key
- *   (`planLabSubnets`) @returns {string}
+ *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
+ *   (`planTransparentMode`) @returns {string}
  */
-export function egressOverride(aliases, model, externalServices, nets) {
+export function egressOverride(aliases, model, externalServices, nets, transparent) {
   const parsed = JSON.parse(aliases)
   /** @type {Record<string, any>} */
   const out = parsed.services ?? {}
@@ -202,7 +236,16 @@ export function egressOverride(aliases, model, externalServices, nets) {
     ...Object.fromEntries(NO_PROXY_VARS.map(v => [v, noProxy])),
     // Node's built-in http, https and fetch honour the proxy variables only with this set (Node 22.21+, 24.5+).
     NODE_USE_ENV_PROXY: '1',
+    ...(transparent.kind === 'on' ? CA_ENV : {}),
   }
+  const trustMounts =
+    transparent.kind === 'on'
+      ? [
+          { source: CA_CONFIG, target: LAB_CA_PATH },
+          { source: CA_BUNDLE_CONFIG, target: LAB_CA_BUNDLE_PATH },
+        ]
+      : []
+  const leaves = transparent.kind === 'on' ? transparent.leaves : []
   const labNetworks = Object.keys(model?.networks ?? {}).sort()
   const missing = labNetworks.filter(key => !Object.hasOwn(nets, key))
   if (missing.length > 0) throw new Error(`no fixed subnet planned for lab network(s) ${missing.join(', ')}`)
@@ -216,6 +259,11 @@ export function egressOverride(aliases, model, externalServices, nets) {
     const svc = services(model)[name] ?? {}
     const own = (out[name] ??= {})
     own.environment = environment
+    if (trustMounts.length > 0) own.configs = trustMounts
+    if (leaves.some(l => l.composeService === name)) {
+      own.environment = { ...environment, [FAKE_TLS_ENV]: FAKE_TLS_PATH }
+      own.configs = [...trustMounts, { source: fakeTlsConfig(name), target: FAKE_TLS_PATH }]
+    }
     own.depends_on = { [EGRESS_SERVICE]: { condition: 'service_healthy' } }
     // A service sharing another's network namespace (`network_mode: service:x`) takes that service's name server.
     const joined = Object.keys(svc.networks ?? {}).filter(key => Object.hasOwn(nets, key)).sort()
@@ -236,7 +284,12 @@ export function egressOverride(aliases, model, externalServices, nets) {
     }
   }
   const addresses = labNetworks.map(key => nets[key].gate)
-  const config = gateConfig('runtime', externalServices, internal, addresses, relays)
+  const fakes = (transparent.kind === 'on' ? transparent.routes : []).map(r => ({
+    name: r.host,
+    host: r.composeService,
+    port: FAKE_TLS_PORT,
+  }))
+  const config = gateConfig('runtime', externalServices, internal, addresses, relays, fakes)
   out[EGRESS_SERVICE] = {
     image: GATE_IMAGE,
     user: 'node',
@@ -258,7 +311,24 @@ export function egressOverride(aliases, model, externalServices, nets) {
     ...Object.fromEntries(labNetworks.map(key => [key, { internal: true, ipam: ipam(nets[key]) }])),
     [EGRESS_OUT_NETWORK]: {},
   }
-  const text = JSON.stringify({ ...parsed, services: out, networks }).replaceAll(JSON.stringify(RESET), '!reset []')
+  // Compose copies `content` configs into each container (no bind mount, so this works with a VM engine too).
+  const configs =
+    transparent.kind === 'on'
+      ? {
+          configs: {
+            [CA_CONFIG]: { content: literal(transparent.caPem) },
+            [CA_BUNDLE_CONFIG]: { content: literal(transparent.bundlePem) },
+            ...Object.fromEntries(
+              leaves.map(l => {
+                const tls = { port: FAKE_TLS_PORT, hosts: l.hosts, cert: l.cert, key: l.key }
+                return [fakeTlsConfig(l.composeService), { content: literal(JSON.stringify(tls)) }]
+              }),
+            ),
+          },
+        }
+      : {}
+  const doc = { ...parsed, services: out, networks, ...configs }
+  const text = JSON.stringify(doc).replaceAll(JSON.stringify(RESET), '!reset []')
   // Each `dns` placeholder becomes `!override [...]`: the gate replaces any `dns` the lab file set.
   let yaml = text
   for (const servers of dnsLists) yaml = yaml.replaceAll(JSON.stringify(dnsOverride(servers)), `!override ${servers}`)
@@ -301,7 +371,8 @@ export const BUILD_LABEL = 'sh.kovo.lab-build'
  */
 export async function startBuildGate(ctx, engine, { project, externalServices, network, net, deadline }) {
   const name = buildGateName(project)
-  const config = gateConfig('build', externalServices, [], [net.gate], [])
+  // Builds never reach the fakes: Emulate is not running while images build, so a faked host is blocked and reported.
+  const config = gateConfig('build', externalServices, [], [net.gate], [], [])
   await engine.docker(['rm', '-f', name])
   const started = await engine.docker([
     'run', '-d', '--name', name, '--label', `${BUILD_LABEL}=${project}`, '--network', network, '--ip', net.gate,

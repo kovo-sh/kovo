@@ -47,6 +47,7 @@ import {
   runtimeEgressReport,
 } from './lab-egress.mjs'
 import { removeLabBuilder, startLabBuild, stopLabBuild } from './lab-build.mjs'
+import { planTransparentMode } from './lab-ca.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { checkEmulateLab, probeEmulateCredentials } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
@@ -72,7 +73,7 @@ import {
   withoutOverriddenVendorKeys,
 } from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
-import { checkVendorFakes, settleLabVendors } from './lab-vendors.mjs'
+import { checkVendorFakes, fakeVendorRoutes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
 
@@ -525,7 +526,9 @@ async function bootLab(ctx, input, secrets, egress) {
   }
 
   stage('starting the lab')
-  const override = egressOverride(aliasesOverride(targets), model, externalServices, plan.subnets.lab)
+  // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
+  const transparent = planTransparentMode(input.home, project, await fakeVendorRoutes(vendors.vendors, emulate.probes), ctx.now())
+  const override = egressOverride(aliasesOverride(targets), model, externalServices, plan.subnets.lab, transparent)
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   egress.runtime = { lab, override }
