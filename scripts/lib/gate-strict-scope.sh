@@ -29,7 +29,8 @@
 #
 # Standalone entry (`bash scripts/lib/gate-strict-scope.sh`, cwd = the checkout root): the same strict_scope_job (seed,
 # both checks, then the host seed refresh on PASS) for pre-enqueue and scripts/worker-self-check.sh
-# (pre-enqueue-strict-scope.mts launches it). Exit 0 = PASS, 1 = FAIL; any other exit (a kill) names no verdict.
+# (pre-enqueue-strict-scope.mts launches it). Exit 0 = PASS, 1 = FAIL, 75 = a check
+# exited without a verdict (strict_scope_fold_rc); any other exit (a kill) names no verdict either.
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   set -uo pipefail
@@ -126,11 +127,23 @@ strict_scope_job() {
     return 1
   fi
   strict_scope_seed
-  local rc=0
+  STRICT_SCOPE_JOB_RC=0
   # Flagless: both zero-error lanes (tsconfig.strict.json + tsconfig.scripts.json) in this ONE node process.
-  node scripts/check-strict-scope.ts || rc=1
-  node scripts/check-no-new-mjs.mts || rc=1
-  return "$rc"
+  node scripts/check-strict-scope.ts || strict_scope_fold_rc "$?"
+  node scripts/check-no-new-mjs.mts || strict_scope_fold_rc "$?"
+  return "$STRICT_SCOPE_JOB_RC"
+}
+
+# Fold one check's non-zero exit into STRICT_SCOPE_JOB_RC, worst first: 1 (FAIL on the tree) > 75 (INFRA) > 0.
+# Only exit 1 is a verdict (STATIC_CHECK_EXITS); any other exit (2 = base-ref / baseline IO / crash, 128+N = a
+# signal kill) names none, so the phase relays INFRA_FAULT_EXIT (75): inconclusive for pre-enqueue and INFRA for
+# worker-gate.sh phase_verdict, never a FAIL blamed on the branch.
+strict_scope_fold_rc() {
+  if (( $1 == 1 )); then STRICT_SCOPE_JOB_RC=1
+  elif (( STRICT_SCOPE_JOB_RC == 0 )); then
+    echo "strict-scope: INFRA_FAULT a check exited $1 (no verdict; only exit 1 is a FAIL)" >&2
+    STRICT_SCOPE_JOB_RC=75
+  fi
 }
 
 strict_scope_launch() {
@@ -170,7 +183,7 @@ strict_scope_report() {
 
 if (( ${STRICT_SCOPE_STANDALONE:-0} == 1 )); then
   STRICT_SCOPE_WHY=""
-  strict_scope_job || exit 1
+  strict_scope_job || exit "$?"
   strict_scope_promote
   exit 0
 fi

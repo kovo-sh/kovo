@@ -105,7 +105,16 @@ export function main(argv: readonly string[]): number {
       )
     }
   }
-  return reports.every(r => r.ok) ? 0 : 1
+  return strictScopeExit(reports)
+}
+
+/**
+ * 0 PASS; 1 a lane failed ON THE TREE (diagnostics or a leak); 2 no verdict: a lane's tsc never finished (spawn
+ * error, signal kill such as OOM) and no other lane failed on the tree.
+ */
+function strictScopeExit(reports: readonly LaneReport[]): number {
+  if (reports.every(r => r.ok)) return 0
+  return reports.some(r => !r.ok && r.status !== null) ? 1 : 2
 }
 
 if (import.meta.main) {

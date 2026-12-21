@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runPreEnqueueCheck } from '../scripts/lib/pre-enqueue-check.mts'
+import { settleStrictScope, strictScopeArgv } from '../scripts/lib/pre-enqueue-strict-scope.mts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SELF_CHECK_CLI = join(REPO, 'scripts/lib/pre-enqueue-static-ratchets.mts')
@@ -134,4 +135,76 @@ test('the worker self-check CLI fails an untracked new scripts/*.mjs before it i
   const fail = selfCheck()
   assert.equal(fail.status, 1, fail.stdout + fail.stderr)
   assert.match(fail.stdout, NEW_MJS_ROW)
+})
+
+// Infra exits: only a check's exit 1 is a verdict (STATIC_CHECK_EXITS). Exit 2 (base-ref / baseline IO fault, checker
+// crash) or a signal kill (OOM) relays INFRA (75) and settles inconclusive, never a FAIL refusing a clean member; a
+// real exit 1 still settles a FAIL even beside a faulted check. The REAL standalone entry runs over stub checks.
+type Exit = number | 'SIGKILL'
+const stub = (exit: Exit) =>
+  exit === 'SIGKILL' ? "process.kill(process.pid, 'SIGKILL')\n" : `process.exit(${exit})\n`
+
+function runPhase(t: TestContext, strict: Exit, mjs: Exit) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-gate-strict-scope-infra-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const wt = join(dir, 'wt')
+  mkdirSync(join(wt, 'scripts/lib'), { recursive: true })
+  copyFileSync(
+    join(REPO, 'scripts/lib/gate-strict-scope.sh'),
+    join(wt, 'scripts/lib/gate-strict-scope.sh'),
+  )
+  writeFileSync(join(wt, 'tsconfig.strict.json'), '{}\n')
+  writeFileSync(join(wt, 'tsconfig.scripts.json'), '{}\n')
+  writeFileSync(join(wt, 'scripts/check-strict-scope.ts'), stub(strict))
+  writeFileSync(join(wt, 'scripts/check-no-new-mjs.mts'), stub(mjs))
+  const [cmd, ...args] = strictScopeArgv()
+  const r = spawnSync(cmd!, args, {
+    cwd: wt,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      KOVO_STRICT_CACHE_FILE: join(dir, 'cache/strict.tsbuildinfo'),
+      KOVO_STRICT_SCRIPTS_CACHE_FILE: join(dir, 'cache/strict-scripts.tsbuildinfo'),
+    },
+  })
+  const out = join(dir, 'out')
+  mkdirSync(out)
+  writeFileSync(join(out, 'rc'), `${r.status}\n`)
+  writeFileSync(join(out, 'out.log'), r.stdout)
+  writeFileSync(join(out, 'err.log'), r.stderr)
+  return { status: r.status, stderr: r.stderr, verdict: settleStrictScope(out) }
+}
+
+for (const [strict, mjs] of [
+  [0, 2],
+  [2, 0],
+  ['SIGKILL', 0],
+  [0, 'SIGKILL'],
+] as const) {
+  test(`a non-verdict check exit (${strict}/${mjs}) settles the phase inconclusive, not a FAIL`, t => {
+    const r = runPhase(t, strict, mjs)
+    assert.equal(r.status, 75, r.stderr)
+    assert.match(r.stderr, /strict-scope: INFRA_FAULT a check exited/)
+    assert.equal(r.verdict.kind, 'inconclusive', JSON.stringify(r.verdict))
+  })
+}
+
+test('a real exit 1 still settles a FAIL, even beside a faulted check', t => {
+  for (const [strict, mjs] of [
+    [1, 0],
+    [0, 1],
+    [2, 1],
+    [1, 'SIGKILL'],
+  ] as const) {
+    const r = runPhase(t, strict, mjs)
+    assert.equal(r.status, 1, `${strict}/${mjs}: ${r.stderr}`)
+    assert.equal(r.verdict.kind, 'conclusive', JSON.stringify(r.verdict))
+    assert.ok(r.verdict.kind === 'conclusive' && r.verdict.value.length === 1)
+  }
+})
+
+test('clean checks pass the phase', t => {
+  const r = runPhase(t, 0, 0)
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(r.verdict, { kind: 'conclusive', value: [] })
 })
