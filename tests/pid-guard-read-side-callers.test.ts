@@ -12,7 +12,9 @@ import { liveDagLeases } from '../scripts/action-pack-to-dag.mts'
 import { bootIdentity } from '../scripts/lib/boot-safe-lock.mts'
 import { dagRunsDir } from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
 
-const pulseUrl = pathToFileURL(join(import.meta.dirname, '..', 'scripts', 'lib', 'pulse-cluster.mjs')).href
+const pulseUrl = pathToFileURL(
+  join(import.meta.dirname, '..', 'scripts', 'lib', 'pulse-cluster.mjs'),
+).href
 const { computeLeaseLiveness } = await import(pulseUrl)
 
 const onLinux = { skip: process.platform !== 'linux' && 'needs /proc start times' }
