@@ -521,6 +521,8 @@ export function writePersonaSessionFile(
     adapterUsed: session.adapterUsed,
     scrubTokens: mergedScrub,
     ...(bundle ? { bundle } : {}),
+    // Login-capture custody: `readVerifiedSessionFile` -> `resolveRunPersonas` -> run custody facts read it back.
+    ...(session.custodyManifest ? { custodyManifest: session.custodyManifest } : {}),
     updatedAt: Date.now(),
   }
 
