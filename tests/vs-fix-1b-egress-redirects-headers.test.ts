@@ -65,7 +65,10 @@ before(async () => {
   port = (server.address() as AddressInfo).port
   origin = `http://127.0.0.1:${port}`
 })
-after(() => server.close())
+after(() => {
+  server.closeAllConnections()
+  server.close()
+})
 
 const loopbackResolve = async (): Promise<string[]> => ['127.0.0.1']
 
@@ -349,7 +352,12 @@ test('H2 session-refresh retry reuses the admitted request: consuming admission 
     reauth: async () => {
       reauthCalls += 1
       token = `h2_fresh_token_${reauthCalls}_abcdef`
-      persona.session = { headerType: 'bearer', value: token, adapterUsed: 'json', updatedAt: Date.now() }
+      persona.session = {
+        headerType: 'bearer',
+        value: token,
+        adapterUsed: 'json',
+        updatedAt: Date.now(),
+      }
       return { kind: 'refreshed' } as const
     },
   })
@@ -357,7 +365,11 @@ test('H2 session-refresh retry reuses the admitted request: consuming admission 
   const grant: Grant = {
     ...grantFor(true, 1),
     tier: 2,
-    ...{ origin: h2Origin, canRead: o => o === h2Origin, personas: new Map([[persona.handle, persona]]) },
+    ...{
+      origin: h2Origin,
+      canRead: o => o === h2Origin,
+      personas: new Map([[persona.handle, persona]]),
+    },
   }
   const res = await broker.executeHttp2Exchange(
     { origin: h2Origin, method: 'GET', pathAndQuery: '/h2-data', persona: persona.handle },
@@ -367,6 +379,14 @@ test('H2 session-refresh retry reuses the admitted request: consuming admission 
   assert.equal(res.status, 200)
   assert.equal(reauthCalls, 1)
   assert.equal(wireHits, 2, 'the retry still reaches the wire with refreshed credentials')
-  assert.equal(admits.filter(Boolean).length, 1, 'consuming admission (budget/approval) is charged exactly once')
-  assert.equal(admits.length, 2, 'one static pre-flight + one consuming admit; the retry re-admits nothing')
+  assert.equal(
+    admits.filter(Boolean).length,
+    1,
+    'consuming admission (budget/approval) is charged exactly once',
+  )
+  assert.equal(
+    admits.length,
+    2,
+    'one static pre-flight + one consuming admit; the retry re-admits nothing',
+  )
 })

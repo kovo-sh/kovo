@@ -239,7 +239,9 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
           s.initialOrigin,
           s.personaHandle,
           prepared.resolvedPersonaHeaders,
-          internalOptions.kind === 'reauth_retry' ? internalOptions.refreshedPersonaHeaders : undefined,
+          internalOptions.kind === 'reauth_retry'
+            ? internalOptions.refreshedPersonaHeaders
+            : undefined,
           s.extraSecrets,
         )
         s.personaHeaders = s.effectivePersona.personaHeaders
