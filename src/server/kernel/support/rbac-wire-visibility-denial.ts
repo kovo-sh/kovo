@@ -8,13 +8,14 @@
  *    sibling record of the same handler inside its own denial sandwich (specificity control) and is refused `GET P/R`
  *    again after the probe; the exact same unfiltered collection `GET P` lists `R` to the owner but not to the member
  *    (the member's row set a strict subset: filtered, never page-capped); and the probe, adding only `R` over that
- *    request plane, serves ONE row whose lossless canonical JSON equals the owner's full `GET P/R` record.
+ *    request plane, serves ONE row whose lossless canonical JSON equals the owner's full `GET P/R` record (DJ-SDR S1:
+ *    or equals it outside the caller-rendering leaf `D_cal` of `rbac-wire-visibility-calibration.ts`).
  * 2. HTML form-action page gate ({@link htmlFormAddressesProbe}): the owner page renders exactly one `<form>` whose
  *    resolved `(method, action)` is the probe's own request, on the page's narrow router and entity, the probe body
  *    carries every fixed-value control of that form, no member page renders such a form, and every other outranking
  *    principal's render of the page shares its structure (principal-invariant).
- * Also owns the dynamic premises' shared credential-key, leaf-value and foreign-minted-material helpers (moved
- * verbatim from `causal/rbac-dynamic-premise-eval.ts`).
+ * Also owns the dynamic premises' shared credential-key and foreign-minted-material helpers (moved verbatim from
+ * `causal/rbac-dynamic-premise-eval.ts`); the lossless wire helpers live in `rbac-wire-visibility-calibration.ts`.
  */
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import {
@@ -25,11 +26,10 @@ import {
   htmlWireValues,
   type HtmlToken,
 } from '../../core/http/html-wire-codec.ts'
-import { hasPublicAccessVeto, isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
+import { hasPublicAccessVeto, isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactCustodyView } from '../evidence-view/custody-view.ts'
-import { boundedCanonicalJson } from './bounded-json-walk.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import {
   credId,
@@ -40,22 +40,37 @@ import {
   sameCred,
   type TxEntry,
 } from './rbac-wire-read-premise.ts'
-import { requestTokens } from './rbac-wire-readback.ts'
+import {
+  canonical,
+  deriveVisibilityCalibration,
+  exactRead,
+  hasRedirHdr,
+  isOk2xx,
+  isRecord,
+  leafValues,
+  lifecycleClosed,
+  losslessJson,
+  queryPairs,
+  requestTokens,
+  rowsWithIdWithPath,
+  sameOrigin,
+  segsOf,
+  servedOk,
+} from './rbac-wire-visibility-calibration.ts'
 import { selfIdNorm, type DynamicPremiseContext } from './rbac-wire-principal.ts'
 import {
   collectCollectionItemPrimaryIds,
   type DynamicCheckResult,
+  pruneCalibrated,
   readOwnPrimaryId,
   samePathAndQuery,
 } from './rbac-wire-premise-kit.ts'
 import { credentialHeaderEntries, nonCredHeadersMatch } from './request-credentials.ts'
 import { basePath, mayShareAddress, queryValues } from './resource-identity.ts'
-import { responseLeaves } from './response-leaves.ts'
 import { decodeResponse } from './response-skeleton.ts'
 import { sameQueryReading } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from './tenant-identity.ts'
 import { foldStatus } from './typed-outcome.ts'
-import { decodeWireText, wireTextIdentity } from './wire-text-identity.ts'
 
 export interface VisibilityItemCollectionPremise {
   readonly kind: 'visibility_item_collection_parity'
@@ -88,16 +103,6 @@ export interface VisibilityItemCollectionPremise {
 type Ctx = DynamicPremiseContext & { readonly v: FactCustodyView }
 const OK: DynamicCheckResult = Object.freeze({ ok: true })
 const fail = (code: string, reason: string): DynamicCheckResult => ({ ok: false, code, reason })
-const isOk2xx = (f: FactExchange): boolean =>
-  isHttp2xx(f.status) && f.semanticOutcome === 'ok' && !f.hasTypedDenialError
-const hasRedirHdr = (f: FactExchange): boolean =>
-  ['location', 'x-nextjs-redirect', 'x-action-redirect'].some(h =>
-    Boolean((f.responseHeaders[h] ?? '').trim()),
-  )
-const servedOk = (f: FactExchange): boolean =>
-  isOk2xx(f) && isSubstantiveSuccess(f) && !hasRedirHdr(f) && !f.isMasked
-const sameOrigin = (a: FactExchange, b: FactExchange): boolean =>
-  bindEvidence([{ dimension: 'origin', claim: b.origin, citation: a.origin }]).bound
 const headerOf = (f: FactExchange, name: string): string => {
   for (const [k, val] of Object.entries(f.requestHeaders))
     if (k.trim().toLowerCase() === name) return val.trim().toLowerCase()
@@ -112,13 +117,6 @@ export function txCredKey(ctx: DynamicPremiseContext): (f: FactExchange) => stri
     if (f) txCred.set(f.exchangeId, credId(ex, f))
   }
   return f => txCred.get(f.exchangeId) ?? principalCredKey(f)
-}
-/** Folded response leaf values (`null` past the registered walk budget: unproven, callers fail closed). */
-export function leafValues(f: FactExchange, v: FactCustodyView): ReadonlySet<string> | null {
-  const body = v.responseText(f)
-  if (body === null) return null
-  const l = responseLeaves({ body, json: f.responseJson }, 'folded')
-  return l.kind === 'truncated' ? null : new Set(l.kind === 'undecodable' ? [] : l.leaves.values())
 }
 /**
  * R3-05 review (C10V16-P0-2A, zero wordlist): the paired-400 request carries material minted to another principal that
@@ -164,117 +162,17 @@ export function carriesForeignMintedMaterial(mem: FactExchange, ctx: Ctx, memKey
   return [...mat].some(t => seen.has(`\u0000${t}`) && !seen.has(t))
 }
 
-/** Decoded, lower-cased non-empty REST path segments; `null` on a dot / matrix / backslash segment or a bad escape. */
-function segsOf(pathAndQuery: string): string[] | null {
-  const out: string[] = []
-  for (const seg of basePath(pathAndQuery).split('/')) {
-    if (!seg) continue
-    let d: string
-    try {
-      d = decodeURIComponent(seg)
-    } catch {
-      return null
-    }
-    if (d === '.' || d === '..' || d.includes('/') || d.includes('\\') || d.includes(';'))
-      return null
-    out.push(normStr(d))
-  }
-  return out
-}
 const sameSegs = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((s, i) => s === b[i])
-/** Decoded query pairs; `null` when a key repeats, the query does not decode, or it carries a second delimiter. */
-function queryPairs(pq: string): Map<string, string> | null {
-  const vals = queryValues(pq)
-  if (!vals) return null
-  const out = new Map<string, string>()
-  for (const [k, vs] of vals) {
-    if (vs.length !== 1) return null
-    out.set(k, vs[0]!)
-  }
-  return out
-}
 /** A REST `GET` read on `f`'s exact item address `P/R` or any other path spelling of it (veto polarity). */
 function mayAddressItem(f: FactExchange, item: FactExchange, itemSegs: readonly string[]): boolean {
   if (f.transport !== 'rest' || !sameOrigin(f, item)) return false
   const s = segsOf(f.pathAndQuery)
   return s === null || sameSegs(s, itemSegs)
 }
-/** `a` repeats `w`'s exact request: same operation, origin, path, query, non-credential header plane and empty body. */
-function exactRead(a: FactExchange, w: FactExchange): boolean {
-  const qa = queryPairs(a.pathAndQuery),
-    qw = queryPairs(w.pathAndQuery)
-  return (
-    a.transport === 'rest' &&
-    a.isReadOperation &&
-    a.method.toUpperCase() === w.method.toUpperCase() &&
-    sameOrigin(a, w) &&
-    bindEvidence([operationRequirement(a, w)]).bound &&
-    basePath(a.pathAndQuery) === basePath(w.pathAndQuery) &&
-    qa !== null &&
-    qw !== null &&
-    qa.size === qw.size &&
-    [...qa].every(([k, val]) => qw.get(k) === val) &&
-    nonCredHeadersMatch(a, w)
-  )
-}
-/** Whole lossless sealed JSON of a response (`undefined`: unsealed, cut, repeated key, folded number, or not JSON). */
-function losslessJson(f: FactExchange, v: FactCustodyView): unknown {
-  const text = v.responseText(f)
-  if (text === null) return undefined
-  const json = decodeWireText(text)
-  return json !== undefined && wireTextIdentity(text, json).kind === 'bound' ? json : undefined
-}
-const isRecord = (n: unknown): n is Record<string, unknown> =>
-  !!n && typeof n === 'object' && !Array.isArray(n)
-/** Every collection row (`[{id}]`, `[{node:{id}}]`, depth <= 3) whose own primary id is `id`. */
-function rowsWithId(node: unknown, id: string, out: Record<string, unknown>[] = [], d = 0) {
-  if (d > 3 || !node || typeof node !== 'object') return out
-  if (Array.isArray(node)) {
-    for (const el of node) {
-      if (!isRecord(el)) continue
-      const own = readOwnPrimaryId(el)
-      if (own === id) out.push(el)
-      else if (own === null && isRecord(el.node) && readOwnPrimaryId(el.node) === id)
-        out.push(el.node)
-    }
-    return out
-  }
-  for (const val of Object.values(node)) rowsWithId(val, id, out, d + 1)
-  return out
-}
-const canonical = (n: unknown): string | null => {
-  const c = boundedCanonicalJson(n)
-  return c.kind === 'ok' ? c.value : null
-}
 const isDenied404or403 = (f: FactExchange): boolean => {
   const s = foldStatus(f.status)
   return (s.kind === 'not_found' && !s.gone) || s.kind === 'forbidden'
-}
-
-/**
- * CE-4 record-lifecycle closure: no possibly-committed mutation in the run names `R` (request token, path segment or
- * object id) except ONE establishing create strictly before `ownerItem` that does not itself address `R` (a server
- * mint). An undecodable mutation request may name `R` (fail closed). A soft delete / sync tombstone never confirms.
- */
-function lifecycleClosed(
-  rid: string,
-  ownerItem: FactExchange,
-  exchanges: readonly FactExchange[],
-  view: FactCustodyView,
-  interveningMutations: readonly { readonly exchangeId: string }[],
-): boolean {
-  const byId = new Map(exchanges.map(f => [f.exchangeId, f]))
-  let creates = 0
-  for (const m of interveningMutations) {
-    const mf = byId.get(m.exchangeId)
-    if (!mf) return false
-    const toks = requestTokens(mf)
-    if (toks === null || toks.has(rid)) return false
-    if (!mf.objectIds.some(o => normStr(o) === rid)) continue
-    if (!view.before(mf, ownerItem) || ++creates > 1) return false
-  }
-  return true
 }
 
 /**
@@ -345,8 +243,8 @@ const ownerSide = (e: TxEntry, ctx: Ctx): boolean =>
 /**
  * Validate a `visibility_item_collection_parity` premise (module doc 1) against the kernel transcript; `pairedRole404` is
  * {@link isPairedRole404} over the evaluator's context. Every check reads sealed wire facts; a cut, unsealed or lossy
- * body fails closed. Calibration is never licensed: the record parity is
- * exact canonical JSON equality.
+ * body fails closed. The record parity is exact canonical JSON equality, or (DJ-SDR S1) equality outside the leaf
+ * `D_cal` of {@link deriveVisibilityCalibration} (no calibration pair: `visibility_read_record_mismatch`).
  */
 export function validateVisibilityItemCollectionParity(
   p: VisibilityItemCollectionPremise,
@@ -497,10 +395,23 @@ export function validateVisibilityItemCollectionParity(
   // Lossless full-record parity: the probe's one R row IS the owner's whole item record.
   const ownItem = losslessJson(own.fact, v),
     probeJson = losslessJson(pf, v)
-  const rows = probeJson === undefined ? [] : rowsWithId(probeJson, rid)
+  const rows = rowsWithIdWithPath(probeJson, rid)
   const want = isRecord(ownItem) && readOwnPrimaryId(ownItem) === rid ? canonical(ownItem) : null
-  if (want === null || rows.length !== 1 || !isOk2xx(pf) || canonical(rows[0]) !== want)
-    return fail('visibility_read_record_mismatch', 'probe row must equal the owner R record')
+  const mismatch = fail('visibility_read_record_mismatch', 'probe row must equal the owner R record')
+  if (want === null || rows.length !== 1 || !isOk2xx(pf)) return mismatch
+  // DJ-SDR S1: else equal outside the single-source leaf `D_cal` of the probe principal's own record.
+  if (canonical(rows[0]!.row) !== want) {
+    const priv = ctx.privControlKey ? ctx.graph.exchangesById.get(ctx.privControlKey) : undefined
+    if (!priv) return mismatch
+    const cal = deriveVisibilityCalibration(p, ctx, { own, mem, spec, re, ownAfter, ownCol, priv })
+    if (cal.kind === 'uncalibrated')
+      return cal.reason === 'visibility_calibration_absent'
+        ? mismatch
+        : fail(cal.reason, 'probe row caller calibration unproven')
+    const got = canonical(pruneCalibrated(rows[0]!.row, cal.rowCalibration))
+    if (got === null || got !== canonical(pruneCalibrated(ownItem, cal.rowCalibration)))
+      return mismatch
+  }
   // Anonymous veto: a public sighting of R or of the collection operation is no role boundary.
   const anonCarries = ctx.graph.exchanges.some(f => {
     if (!f.isAnonymous || !isHttp2xx(f.status) || !sameOrigin(f, pf)) return false

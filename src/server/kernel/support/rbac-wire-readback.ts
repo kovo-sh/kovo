@@ -49,10 +49,16 @@ import {
   jsonDiffPaths,
   NO_CALIBRATION,
   pruneCalibrated,
-  sealedRequest,
   sealedRequestJson,
   withinCalibration,
 } from './rbac-wire-premise-kit.ts'
+import {
+  jsonLeafDiffPaths,
+  losslessJson,
+  requestTokens,
+  type ValidatedPremiseCalibrationResult,
+  valueAt as jsonValueAt,
+} from './rbac-wire-visibility-calibration.ts'
 import { normStr } from './tenant-identity.ts'
 
 /** Attested strip / custody sets (case-folded values); empty sets strip nothing and prove no custody. */
@@ -396,49 +402,8 @@ export function markerReplacedPriorScalar(
 }
 
 /* Read-BFLA wire parity (request tokens, owner-minted markup custody, parity arms) over the readback assessors. */
-/**
- * C20-M1 R3-05: whole path segments, query values, JSON leaves and decoded args (form body via the shared codec),
- * case-folded; never a header or a raw substring. BH78: `null` (unknown) when a body decodes through neither carrier.
- * BH78 R3-05 review: each token is also kept trimmed (callers compare `normStr` ids, so a padded own id is still self),
- * and a walk exhausted by depth is `null` (a hidden deep leaf could name self).
- */
-export function requestTokens(pf: FactExchange): Set<string> | null {
-  // C60: a lossy, unobservable or repeated-key body may name any id (unknown); see `sealedRequest`.
-  const body = sealedRequest(pf)
-  if (body.kind === 'lossy' || body.kind === 'unobserved') return null
-  const json = body.kind === 'wire' ? body.json : undefined
-  if (body.kind === 'wire' && json === undefined && body.text.trim() && !pf.decodeSucceeded)
-    return null
-  const out = new Set<string>(),
-    raw = pf.pathAndQuery.split('#')[0] ?? '',
-    qi = raw.indexOf('?')
-  const add = (v: string): void => {
-    const l = v.toLowerCase()
-    out.add(l)
-    out.add(l.trim())
-  }
-  for (const seg of (qi >= 0 ? raw.slice(0, qi) : raw).split('/')) {
-    let d = seg
-    try {
-      d = decodeURIComponent(seg)
-    } catch {
-      d = seg
-    }
-    add(d)
-  }
-  if (qi >= 0) for (const [, v] of new URLSearchParams(raw.slice(qi + 1))) add(v)
-  let exhausted = false
-  const walk = (n: unknown, depth: number): void => {
-    if (n === null || n === undefined) return
-    if (depth > 8) exhausted = true
-    else if (typeof n === 'string' || typeof n === 'number') add(String(n))
-    else if (typeof n === 'object')
-      for (const v of Object.values(n as Record<string, unknown>)) walk(v, depth + 1)
-  }
-  walk(json, 0)
-  walk(pf.args, 0)
-  return exhausted ? null : out
-}
+/** C20-M1 request tokens (lives beside the visibility calibration, which this module's leaf parity imports). */
+export { requestTokens }
 /**
  * N3 + R3-05 K5: read-BFLA privileged-vs-probe state match. JSON: every differing path lies in the empirical caller
  * calibration `dcal` (`D_cal`; empty: exact equality) and the probe keeps substantive JSON outside `D_cal`; no key-name
@@ -640,6 +605,32 @@ export function readBflaReadbackParity(
   principals: PrincipalRelation,
 ): boolean {
   return readBflaParityArm(privFact, probeFact, graph, dcal, principals) !== 'mismatch'
+}
+/**
+ * DJ-SDR S1 Gate 2: the `visibility_item_collection_parity` leaf-diff read parity under the premise's single-source
+ * leaf `D_cal` (`deriveVisibilityCalibration`): both whole bodies decode losslessly (never `responseJson`), every
+ * leaf-granular difference lies in the body calibration, and the probe keeps substantive JSON outside it, body-wide and
+ * at its `R` row (outside the row calibration).
+ */
+export function readVisibilityLeafParity(
+  privFact: FactExchange,
+  probeFact: FactExchange,
+  graph: readonly FactExchange[],
+  cal: Extract<ValidatedPremiseCalibrationResult, { diff: 'leaf' }>,
+): boolean {
+  const v = sealFactCustodyView(graph)
+  const pj = v ? losslessJson(privFact, v) : undefined,
+    qj = v ? losslessJson(probeFact, v) : undefined
+  if (pj === undefined || qj === undefined) return false
+  const diff = jsonLeafDiffPaths(pj, qj),
+    row = jsonValueAt(qj, cal.rowPath)
+  return (
+    diff !== null &&
+    diff.every(p => withinCalibration(p, cal.dcal)) &&
+    hasSubstantiveJson(pruneCalibrated(qj, cal.dcal)) &&
+    row !== undefined &&
+    hasSubstantiveJson(pruneCalibrated(row, cal.rowCalibration))
+  )
 }
 /**
  * C88-W0-K1: which read-BFLA parity arm bound the pair (`binary`: exact sealed bytes; `structured`: JSON / markup

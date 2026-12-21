@@ -67,19 +67,22 @@ import {
   carriesForeignMintedMaterial,
   htmlFormAddressesProbe,
   isPairedRole404,
-  leafValues,
   pageAddressesProbe,
   txCredKey,
   validateVisibilityItemCollectionParity,
   type VisibilityItemCollectionPremise,
 } from '../support/rbac-wire-visibility-denial.ts'
+import {
+  deriveVisibilityCalibration,
+  leafValues,
+  type ValidatedPremiseCalibrationResult,
+} from '../support/rbac-wire-visibility-calibration.ts'
 import type {
   DynamicPremiseContext,
   IntraTenantRbacExchange as Ex,
 } from '../support/rbac-wire-principal.ts'
 import { canonicalBodyText, oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import {
-  type CallerCalibration,
   collectCollectionItemPrimaryIds,
   collectSubjectIds,
   type DynamicCheckResult,
@@ -1488,22 +1491,43 @@ export function proberIdentityValues(
 
 /**
  * R3-05 P0 1accfb5fee7e: the caller calibration `D_cal` the generic read-BFLA confirm may excuse. Only a validated
- * `same_handler_read_framing` premise licenses one, and only its own: `D_cal` of its owner read vs the probe, outside
- * which it proved an owner-first canary. No other premise binds a canary outside `D_cal`, and a sibling rendered with
- * the same caller redaction (privileged-only links / fields) would excuse exactly the privileged-only subtree, so
- * every other premise is uncalibrated (exact JSON equality). Call only after the premise validated.
- * WRU-K4b: moved from the deleted `oracles/intra-tenant-rbac-helpers.ts`; the premise narrows through
- * `isDynamicRolePremise` (same `kind` discriminant) instead of the oracle's `IntraTenantRolePremise` union.
+ * `same_handler_read_framing` premise licenses a container-diff one, and only its own: `D_cal` of its owner read vs the
+ * probe, outside which it proved an owner-first canary. DJ-SDR S1: a validated `visibility_item_collection_parity`
+ * premise licenses exactly the leaf-diff `D_cal` its own record parity used (`deriveVisibilityCalibration`, the single
+ * source Gate 1 consumed, over the same attested, sealed context). Every other premise (`whitebox_guard`,
+ * `schema_role_annotation`, ...) is uncalibrated (exact JSON equality). Call only after the premise validated.
  */
 export function validatedPremiseCalibration(
   premise: { readonly kind: string } | null | undefined,
-  transcript: readonly Ex[],
-  graph: EvidenceFactGraph,
+  raw: DynamicPremiseContext,
   probeFact: FactExchange,
-): CallerCalibration {
-  if (!premise || !isDynamicRolePremise(premise) || premise.kind !== 'same_handler_read_framing')
-    return NO_CALIBRATION
-  const own = transcript.filter(e => e.exchangeId === premise.ownerReadId)
-  const fact = own.length === 1 ? graph.exchangesById.get(oracleFactId(own[0]!)) : undefined
-  return fact ? sharedCallerCalibration(fact, probeFact, graph.exchanges) : NO_CALIBRATION
+  privFact: FactExchange,
+): ValidatedPremiseCalibrationResult {
+  const none: ValidatedPremiseCalibrationResult = { diff: 'container', dcal: NO_CALIBRATION }
+  if (!premise || !isDynamicRolePremise(premise)) return none
+  if (premise.kind === 'same_handler_read_framing') {
+    const own = raw.transcript.filter(e => e.exchangeId === premise.ownerReadId)
+    const fact = own.length === 1 ? raw.graph.exchangesById.get(oracleFactId(own[0]!)) : undefined
+    const dcal = fact ? sharedCallerCalibration(fact, probeFact, raw.graph.exchanges) : NO_CALIBRATION
+    return { diff: 'container', dcal }
+  }
+  if (premise.kind !== 'visibility_item_collection_parity') return none
+  const ctx = sealCtx(withAttestedCarriers(raw, premise.attestedAuthHeaders))
+  if (!ctx) return none
+  const tx = indexTx(ctx.graph, ctx.transcript),
+    at = (id: string) => getTx(tx, id, ctx.probe.exchangeId)
+  const [own, mem, spec, re, ownAfter, ownCol] = [
+    premise.ownerItemId,
+    premise.memberDeniedItemId,
+    premise.specificityControlId,
+    premise.reDeniedItemId,
+    premise.ownerAfterItemId,
+    premise.ownerCollectionId,
+  ].map(at)
+  const priv = ctx.graph.exchangesById.get(privFact.exchangeId)
+  if (!own || !mem || !spec || !re || !ownAfter || !ownCol || !priv) return none
+  const cal = deriveVisibilityCalibration(premise, ctx, { own, mem, spec, re, ownAfter, ownCol, priv })
+  return cal.kind === 'calibrated'
+    ? { diff: 'leaf', dcal: cal.bodyCalibration, rowPath: cal.rowPath, rowCalibration: cal.rowCalibration }
+    : none
 }
