@@ -185,9 +185,12 @@ export function evaluateObservationalQuotientEffect(
   if (all.some(x => x.request.kind === 'truncated')) return unwitnessed('request_truncated')
   const reqs = all.map(x => x.request as Decoded)
   const base = reqs[0]!
-  if (reqs.some(r => r.method !== base.method || r.route !== base.route))
-    return spec('route_mismatch')
-  if (reqs.some(r => r.operation !== base.operation)) return spec('operation_unbound')
+  // Same-request invariance as one canonical key per arm (as `algebraic_eval`'s same-slot key): every arm must equal
+  // the baseline's exactly, never a selection of one exchange among candidates.
+  const routeKey = (r: Decoded): string => canon([r.method, r.route])
+  const opKey = (r: Decoded): string => canon([routeKey(r), r.operation])
+  if (reqs.some(r => routeKey(r) !== routeKey(base))) return spec('route_mismatch')
+  if (reqs.some(r => opKey(r) !== opKey(base))) return spec('operation_unbound')
   const restOf = (r: Decoded): string =>
     canon(
       r.leaves
