@@ -2,8 +2,8 @@
  * DJ-DB-OWNERSHIP-PLANE G1: the four kernel-lane recall seals of the DB ownership plane, end to end through the
  * production sealer (`settleDbRowDiff` → `evaluateDbRowReadStage` / `evaluateDbRowDiffStage`) over host-signed brackets.
  * Each family pins a confirming vulnerable shape beside rejecting clean twins with their exact `db_row_diff_*` reason:
- *  1. canary entropy: the host's 16-byte draw (32 hex = 127 honest bits, 22 base64url = 131) locates the row; 31 hex,
- *     21 base64url, a UUID v4 or case-varied hex never does (`uniformCanaryBits`);
+ *  1. canary entropy: the host's 16-byte draw (32 lowercase hex = 127 honest bits) locates the row; 31 hex, a wider
+ *     alphabet (base64url, a long snake_case identifier), a UUID v4 or case-varied hex never does (`uniformCanaryBits`);
  *  2. the mandatory second round: a prior round's byte-exact run of this very probe by the actor is the judged claim
  *     re-run, never an echo; a listing, a request carrying the canary, a third party or a near-replay still is;
  *  3. the owner's one fresh canary-carrying create of the row is no grant; a create plus a share, two creates, a create
@@ -14,7 +14,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { uniformCanaryBits } from '../src/server/kernel/causal/db-row-ownership.ts'
+import { canaryTokensOf, uniformCanaryBits } from '../src/server/kernel/causal/db-row-ownership.ts'
 import {
   ACTOR,
   assertConfirmed,
@@ -41,8 +41,10 @@ import {
 
 /** A 16-byte host draw as 32 lowercase hex chars (127 honest bits). */
 const HEX32 = 'c41e9a07b3d2f58e6a1c09b47d3e2f81'
-/** The same draw's 22-char base64url layout (131 honest bits). */
+/** A 22-char base64url string: no host canary layout (the host lays every draw out in lowercase hex), never credited. */
 const B64_22 = 'Zq3xT9bLw2Vn8RkYp4HcJd'
+/** pmr-479f70b19eec: a 24-char snake_case identifier over 12 distinct letters (near-zero entropy, 143 bits at 6/char). */
+const IDENT = 'quarterly_revenue_report'
 /** The probe's own mutation canary (32 hex, never in any read before the probe). */
 const MUT = '7e2d9c41a0b65f38e1c4d7a92b08f6e3'
 
@@ -50,10 +52,10 @@ describe('G1 fix 1: the canary entropy judge (uniformCanaryBits)', () => {
   test('honest bits of the host draw layouts, and the misses below the 127-bit bar', () => {
     assert.equal(uniformCanaryBits(HEX32), 127)
     assert.equal(uniformCanaryBits(CANARY), 135)
-    assert.equal(uniformCanaryBits(B64_22), 131)
     for (const weak of [
       HEX32.slice(0, 31),
-      B64_22.slice(0, 21),
+      B64_22,
+      IDENT,
       '6e1f9a2b-4c7d-4e8f-a1b2-c3d4e5f60718',
       HEX32.toUpperCase(),
       'ab'.repeat(20),
@@ -62,7 +64,7 @@ describe('G1 fix 1: the canary entropy judge (uniformCanaryBits)', () => {
       assert.equal(uniformCanaryBits(weak), null, weak)
   })
 
-  test('paired TP: a 32-hex production draw (`kovo_tc_<32hex>` cell) and a 22-char base64url draw locate', () => {
+  test('paired TP: a 32-hex production draw, bare or in a `kovo_tc_<32hex>` cell, locates', () => {
     const marker = `kovo_tc_${HEX32}`
     const cells = recordCells(marker)
     assertConfirmed({
@@ -70,13 +72,14 @@ describe('G1 fix 1: the canary entropy judge (uniformCanaryBits)', () => {
       probe: readProbe(PK, marker),
       target: { sPre: cells, sPost: cells },
     })
-    assertConfirmed({ canary: B64_22 })
+    assertConfirmed({ canary: HEX32 })
   })
 
-  test('clean twins: 31 hex (123 bits), 21 base64url (125), a UUID v4 (121) or case-varied hex never locate', () => {
+  test('clean twins: 31 hex (123 bits), base64url, an identifier, a UUID v4 (121) or case-varied hex never locate', () => {
     for (const canary of [
       HEX32.slice(0, 31),
-      B64_22.slice(0, 21),
+      B64_22,
+      IDENT,
       '6e1f9a2b-4c7d-4e8f-a1b2-c3d4e5f60718',
       HEX32.toUpperCase(),
     ])
@@ -320,5 +323,60 @@ describe('G1 fix 4: a small-integer write credits only its own mutation canary o
     const peerOwn = (p: Raw) =>
       wire(PEER, p.method, p.pathAndQuery!.replaceAll('1', '7'), 200, undefined, { title: MUT })
     assert.equal(reasonOf(settle(smallWrite({ peerOwn }))), 'db_row_diff_control_not_denied')
+  })
+})
+
+describe('pmr-479f70b19eec: a long identifier or word is never a host canary draw', () => {
+  test('the judge credits no run over a wider alphabet; only the lowercase-hex draw is a token', () => {
+    for (const v of [
+      IDENT,
+      `${IDENT}_${IDENT}`,
+      'customer_billing_address_line',
+      'QuarterlyRevenueReportDraft',
+    ])
+      assert.equal(uniformCanaryBits(v), null, v)
+    assert.deepEqual(canaryTokensOf(`/api/${IDENT}/items`), [])
+    assert.deepEqual(canaryTokensOf(JSON.stringify({ [IDENT]: B64_22 })), [])
+    assert.deepEqual(canaryTokensOf(`kovo_tc_${HEX32}`), [HEX32])
+  })
+
+  const plantedRow: Cells = { ...recordCells(), title: ['text', IDENT] }
+  const readWith =
+    (pre: readonly Raw[]): BracketScenario['timeline'] =>
+    p => [
+      ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
+      snap('sPre'),
+      ex('anon', deniedReplay(null, p, 401)),
+      ex('outsider', deniedReplay(PEER, p, 403)),
+      ex('probe', p),
+      snap('sPost'),
+    ]
+
+  test('clean twin: an in-round owner write repeating an identifier of the row is no fresh create', () => {
+    const write = wire(OWNER, 'POST', '/api/records', 201, { id: PK }, { title: IDENT })
+    const target = { sPre: plantedRow, sPost: plantedRow }
+    assert.equal(
+      reasonOf(settle({ target, timeline: readWith([write]) })),
+      'db_row_diff_victim_wire_write',
+    )
+  })
+
+  test('clean twin: a prior round’s owner write carrying only an identifier still vetoes', () => {
+    const plain = wire(OWNER, 'POST', `/api/${IDENT}`, 201, undefined, { [IDENT]: B64_22 })
+    assert.equal(reasonOf(settle({ prior: [plain] })), 'db_row_diff_victim_wire_write')
+  })
+
+  test('clean twin: a small-integer write of an actor-chosen identifier is unattributed', () => {
+    const cells: Cells = { ...recordCells(), title: ['text', IDENT] }
+    const probe = wire(ACTOR, 'PATCH', '/v1/widgets/1', 200, undefined, { title: IDENT })
+    const scenario: BracketScenario = {
+      mode: 'write',
+      table: 'widgets',
+      pk: '1',
+      peerPk: '7',
+      probe,
+      target: { s2: cells, s3: cells },
+    }
+    assert.equal(reasonOf(settle(scenario)), 'db_row_diff_unattributed_change')
   })
 })
