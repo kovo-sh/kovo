@@ -394,7 +394,10 @@ test('seed: one member lowering a count never erases another member moving a hit
   // The merged tree's scan: f1 = 5 - 2 + 1 = 4, f2 = 1, subdir 5 (no looser than base's 7).
   const merged = parseBlHeuristicBaseline(blOf({ 'app/f1.ts': 4, 'app/f2.ts': 1 }), 'merged')
   const seeded = parseBlHeuristicBaseline(seed, 'seed')
-  assert.ok(seeded.files.regexHits['app/f1.ts']! >= 4, `seed f1 ${seeded.files.regexHits['app/f1.ts']} < merged 4`)
+  assert.ok(
+    seeded.files.regexHits['app/f1.ts']! >= 4,
+    `seed f1 ${seeded.files.regexHits['app/f1.ts']} < merged 4`,
+  )
   assert.ok(seeded.subdirs.app!.regexHits <= 7, 'seed never looser than base at the gate (subdir)')
   // The reset: the regen writes the merged scan; the fence judges it against the seed; the row check is the scan.
   const file = blTmpFile(t, formatBlHeuristicBaseline(merged))
