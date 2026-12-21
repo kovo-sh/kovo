@@ -14,17 +14,14 @@
  *  - the ported compute-expr guards: added code syntax, operands outside the expression, bare operands in other
  *    requests, stale cross-talk, a render request carrying the expression, an answer in the baseline, and the
  *    privileged-only witness (a declared lower-tier verbatim replay that is auth-denied: authoring is the feature);
- *  - sinks: the challenge's own response (`http_response`) or a sealed physical sensor envelope (`physical_sensor`),
- *    scanned whole through `span.endOrder` with a `monotonicNs` latency watch; a truncated envelope, an unread record or
- *    an `orderEpochId` mismatch fails closed.
+ *  - sink: the challenge's own response (`http_response`) only. A delayed sink (a sealed physical-sensor envelope) can
+ *    never witness this effect: each twin carries the challenge's operands, so its answer digest is the challenge's,
+ *    and a twin sent and completed before the challenge that yields after the challenge send (delay past the
+ *    twin-to-send gap) is indistinguishable from a challenge hit on the shared clock. Twin non-yield must hold over the
+ *    whole watch, which a delayed sink cannot attest; any other sink kind fails closed (`sink_unsupported`).
  * Every failure is a typed miss in the evaluator's `CausalRejectCode` shape.
  */
-import { createHash } from 'node:crypto'
-import type {
-  LabPhysicalSensorKind,
-  OrderEpochId,
-  SensorFactEnvelope,
-} from '../../../core/ports/kernel-host-ports.ts'
+import type { OrderEpochId } from '../../../core/ports/kernel-host-ports.ts'
 import { custodyWitness } from '../../support/custody-token.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
@@ -92,15 +89,8 @@ export type LowerReplay =
 export type EvalActorBoundary =
   | { readonly actor: 'anon' | 'low' | 'undeclared' }
   | { readonly actor: 'privileged'; readonly lowerReplay: LowerReplay }
-export type AnswerSink =
-  | { readonly kind: 'http_response' }
-  | {
-      readonly kind: 'physical_sensor'
-      readonly sensor: LabPhysicalSensorKind
-      readonly epoch: OrderEpochId
-      readonly envelope: SensorFactEnvelope
-      readonly span: { readonly endOrder: number }
-    }
+/** The challenge's own response; a delayed sink cannot separate a twin's answer from the challenge's (module doc). */
+export type AnswerSink = { readonly kind: 'http_response' }
 export interface AlgebraicEvalEffectInput {
   /** The decoded leaf path every control, challenge and twin fills. */
   readonly slot: string
@@ -284,6 +274,9 @@ export function evaluateAlgebraicEvalEffect(
   probeId: string,
   i: AlgebraicEvalEffectInput,
 ): AlgebraicEvalEffectResult {
+  // Fail closed on any recorded sink but the challenge's own response (a delayed sink: see the module doc).
+  const sinkKind: unknown = (i.sink as { readonly kind: unknown }).kind
+  if (sinkKind !== 'http_response') return spec(`sink_unsupported:${String(sinkKind)}`)
   if (i.challenges.length < 2) return unwitnessed('single_challenge_only')
   const js: Judged[] = []
   for (const ch of i.challenges) {
@@ -387,8 +380,7 @@ export function evaluateAlgebraicEvalEffect(
       if (x !== y && text(obsArm(x.ch.delivery)).includes(y.answer))
         if (!nsBefore(obsArm(y.ch.delivery), obsArm(x.ch.delivery)))
           return unwitnessed('stale_answer_cross_talk')
-  const sinkFail =
-    i.sink.kind === 'http_response' ? httpSink(js) : sensorSink(i.sink, js, ctl.delivery)
+  const sinkFail = httpSink(js)
   if (sinkFail) return sinkFail
   if (replay && privilegedOnlyWitness(replay.arm, js, i.slot))
     return uncontrolled('privileged_actor_arithmetic_only')
@@ -399,59 +391,6 @@ function httpSink(js: readonly Judged[]): Fail | null {
   const solved = (j: Judged): boolean =>
     shows(text(obsArm(j.ch.delivery)), j.answer, j.numeric ? isDigit : isLowerHex)
   return js.every(solved) ? null : unwitnessed('challenge_unsolved')
-}
-
-/** The whole envelope through `span.endOrder`: sealed, read, one epoch, monotonic; answers only after their probe. */
-function sensorSink(
-  s: Extract<AnswerSink, { kind: 'physical_sensor' }>,
-  js: readonly Judged[],
-  control: EvalDelivery,
-): Fail | null {
-  const env = s.envelope
-  const arms = [
-    ...armsOf(control),
-    ...js.flatMap(j => [j.ch.delivery, j.sep, j.bad].flatMap(armsOf)),
-  ]
-  if (
-    env.orderEpochId !== s.epoch ||
-    env.records.some(r => r.orderEpochId !== s.epoch) ||
-    arms.some(a => a.span.orderEpochId !== s.epoch)
-  )
-    return unwitnessed('sensor_epoch_mismatch')
-  if (env.status !== 'complete') return unwitnessed('sensor_envelope_truncated')
-  const recNs = env.records.map(r => nsOf(r.monotonicNs))
-  for (let k = 0; k < env.records.length; k++) {
-    const [prev, cur] = [recNs[k - 1] ?? -1n, recNs[k]]
-    const prevOrder = env.records[k - 1]?.hostOrder ?? Number.NEGATIVE_INFINITY
-    if (
-      cur === null ||
-      cur === undefined ||
-      cur <= prev ||
-      !(env.records[k]!.hostOrder > prevOrder)
-    )
-      return unwitnessed('sensor_order_not_monotonic')
-  }
-  const endIdx = env.records.findIndex(r => r.hostOrder === s.span.endOrder)
-  if (endIdx < 0) return unwitnessed('sensor_watch_unsealed')
-  const scan = env.records.slice(0, endIdx + 1)
-  if (scan.some(r => r.content.kind === 'unread')) return unwitnessed('sensor_record_unread')
-  const watchEnd = recNs[endIdx]!
-  for (const j of js) {
-    const digest = createHash('sha256').update(j.answer, 'utf8').digest('hex')
-    const probe = obsArm(j.ch.delivery)
-    const sent = ns(probe.span.startNs)
-    const hits = scan.filter(r => r.watchedSecretDigests.includes(digest))
-    if (hits.some(r => ns(r.monotonicNs) <= sent)) return unwitnessed('sensor_pre_probe_hit')
-    const onSensor = hits.filter(r => r.kind === s.sensor).map(r => ns(r.monotonicNs))
-    if (onSensor.length === 0) return unwitnessed('challenge_unsolved')
-    const first = onSensor.reduce((m, v) => (v < m ? v : m))
-    const latency = first - sent
-    const start = ns(armsOf(j.ch.delivery)[0]!.span.startNs)
-    const twinsAndControl = [control, j.sep, j.bad].flatMap(armsOf)
-    if (twinsAndControl.some(a => start - ns(a.span.endNs) < latency) || watchEnd < first + latency)
-      return uncontrolled('sensor_latency_watch_short')
-  }
-  return null
 }
 
 /** A declared lower-tier replay re-sending a challenge request verbatim, later, auth-denied and never evaluated. */
