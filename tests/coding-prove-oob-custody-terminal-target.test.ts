@@ -216,6 +216,7 @@ async function proveOob(
   const factLog = createProveHostFactLog()
   const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId, probeClockOffsetMs))
   const host = createCodingProveHost({
+    runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
     runId,
     targetOrigin,
     personas: attestedPersonas([...PERSONAS]),
@@ -437,6 +438,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
     const factLog = createProveHostFactLog()
     const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
     const host = createCodingProveHost({
+      runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
       runId,
       targetOrigin,
       personas: attestedPersonas([...PERSONAS]),

@@ -169,6 +169,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
     assert.equal(recording.send.byteBodies, true, 'byte-body capability survives the wrap')
     const { kernel, calls } = spyKernel()
     const host = createCodingProveHost({
+      runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
       runId: 'evidence-binding',
       targetOrigin: ORIGIN,
       personas: attestedPersonas([...PERSONAS]),

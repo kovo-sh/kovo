@@ -341,7 +341,8 @@ export function createSeamKernelPort(
   )
   const verdicts = { seam: st.seam, kis: kis.linkage, bump: (n: string) => st.bump(n) }
   // The run's upstream cancellation (the engine config's horizon signal): it aborts every running proof round.
-  const runSignal = horizonEngineBounds(resolveRunTimeHorizon(st.seam), st.seam).signal ?? null
+  const runBounds = horizonEngineBounds(resolveRunTimeHorizon(st.seam), st.seam)
+  const runSignal = runBounds.signal ?? null
   // In-flight real proofs (run-scoped, emptied as each settles); `drainProofs` refuses new ones and awaits these.
   const inFlight = new Set<Promise<ProofScriptOutcome>>()
   let draining = false
@@ -349,6 +350,11 @@ export function createSeamKernelPort(
     runId: st.runId,
     targetOrigin: allowedOrigins[0]!,
     allowedOrigins,
+    // A live read: a stall-credited horizon's deadline moves (`horizonEngineBounds`).
+    runHorizon:
+      runBounds.deadlineMs === undefined
+        ? { kind: 'unbounded', reason: 'seam_declares_no_deadline' }
+        : { kind: 'bounded', deadlineMs: () => runBounds.deadlineMs ?? Number.NEGATIVE_INFINITY },
     send: recording.send,
     personas,
     evidence: recording.evidence,

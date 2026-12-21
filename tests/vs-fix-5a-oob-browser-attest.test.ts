@@ -238,6 +238,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
       const factLog = createProveHostFactLog()
       const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, runId))
       const host = createCodingProveHost({
+        runHorizon: { kind: 'unbounded', reason: 'test_round_timeout_only' },
         runId,
         targetOrigin,
         personas: attestedPersonas([...PERSONAS]),
