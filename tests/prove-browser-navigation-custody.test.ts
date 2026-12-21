@@ -91,10 +91,15 @@ const bindingCalls = (html: string): string[] =>
 
 /** Loopback browser driver: follows `navigate` actions, renders the last page, counts C-8 binding calls there. */
 /** The brokered top-level document GET the WireTap records (`documentLoad` is walked from the requested URL). */
-const documentExchange = (origin: string, pathAndQuery: string, status: number) => {
+const documentExchange = (
+  origin: string,
+  pathAndQuery: string,
+  status: number,
+  location: string | null = null,
+) => {
   const e = {
     ...{ method: 'GET', origin, finalOrigin: origin, redirectOrigins: [], pathAndQuery, status },
-    ...{ reqHeaders: {}, respHeaders: {} },
+    ...{ reqHeaders: {}, respHeaders: location === null ? {} : { location } },
   } as unknown as BrokerExchangeResult
   bindDocumentNavigation(e, { kind: 'top_level_document', method: 'GET' })
   return e
@@ -105,14 +110,25 @@ function driver(): BrowserHandle {
     if (!grant.canRead(req.origin)) throw new Error('driver: grant denied origin')
     let at = new URL(req.pathAndQuery, req.origin).href
     for (const a of req.actions ?? []) if (a.type === 'navigate') at = new URL(a.url, at).href
-    const page = await fetch(at, { signal })
+    const start = new URL(req.pathAndQuery, req.origin)
+    // Like the WireTap: every top-level document hop (each server 3xx `Location` followed) is a brokered exchange.
+    const exchanges =
+      at === start.href ? [] : [documentExchange(req.origin, req.pathAndQuery, 200)]
+    let page = await fetch(at, { signal, redirect: 'manual' })
+    for (;;) {
+      const hop = new URL(at)
+      const location = page.headers.get('location')
+      exchanges.push(documentExchange(req.origin, `${hop.pathname}${hop.search}`, page.status, location))
+      if (page.status < 300 || page.status >= 400 || location === null) break
+      at = new URL(location, at).href
+      page = await fetch(at, { signal, redirect: 'manual' })
+    }
+    const pageUrl = at
     const calls = req.attestationNonce ? bindingCalls(await page.text()) : []
     const ok = calls.filter(n => n === req.attestationNonce).length
-    const start = new URL(req.pathAndQuery, req.origin)
-    const exchanges = [documentExchange(req.origin, req.pathAndQuery, page.status)]
     const result: BrowserVisitResult = {
       origin: req.origin,
-      finalUrl: page.url,
+      finalUrl: pageUrl,
       title: '',
       status: page.status,
       domSnippet: '',
@@ -148,7 +164,7 @@ function driver(): BrowserHandle {
               attestedAt: ok > 0 ? Date.now() : null,
               // The host attestor's executing-context tuple per verified callback (Seam Edge E7).
               callbacks: Array.from({ length: ok }, () => ({
-                frameUrl: page.url,
+                frameUrl: pageUrl,
                 runtimeOrigin: runtimeOriginRead ? req.origin : null,
                 attestedAt: Date.now(),
                 channel: 'isolated_binding',
