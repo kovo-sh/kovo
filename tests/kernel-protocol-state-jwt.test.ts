@@ -9,7 +9,7 @@
  * -> loopback wire -> kernel against a signature-verifying clean twin that mints a genuine guest JWS.
  */
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -24,6 +24,19 @@ import {
   type ProtocolStateOracleRequest,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import { jwtTokenCustodyGap } from '../src/server/kernel/oracles/protocol-state-jwt.ts'
+import type {
+  WireAuthCustodyPlane,
+  WireBindingHmac,
+  WireCredentialAtom,
+} from '../src/server/core/ports/kernel-host-ports.ts'
+import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import {
+  buildJwtOauthBypassCausalRequest,
+  type JwtCausalArming,
+} from '../src/server/verify/coding-prove/prove-causal-jwt-producer.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 interface Pin {
   id: string
@@ -292,5 +305,215 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
     const out = await prove(FORGED_ROUND, 'vuln', 'alg_none')
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'jwt_oauth_bypass_unknown_tamper_kind')
+  })
+})
+
+// ---------------------------------------------------------------- P2-2B-Pre-2h causal host producer (-> kernel)
+
+const NOTE = '/api/notes/n-1'
+const C_ORIGIN = 'https://app.example.test'
+const MINT = '1'.repeat(64) + '0'.repeat(64) + '1'
+const MINTS: readonly HostDeltaMint[] = [
+  { kind: 'string', mintId: 'm-1', alphabet: '01', length: MINT.length, value: MINT },
+]
+const sha = (t: string) => createHash('sha256').update(t).digest('hex')
+const GENUINE = jws({ sub: 'user-7', iat: 3 }, 'HS256')
+
+interface Hop {
+  readonly creds: Record<string, string>
+  readonly method: string
+  readonly status: number
+  readonly body?: unknown
+  readonly res: unknown
+  readonly path?: string
+}
+const owner = { cookie: 'sid=owner' }
+const bearer = (t: string) => ({ authorization: `Bearer ${t}` })
+
+function recordedHops(hops: readonly Hop[]): RecordedProveExchange[] {
+  return hops.map((h, i) => {
+    const path = h.path ?? NOTE
+    const requestBody = h.body === undefined ? undefined : JSON.stringify(h.body)
+    return {
+      exchangeId: `ex-${i + 1}`,
+      seq: i + 1,
+      origin: C_ORIGIN,
+      method: h.method,
+      path,
+      pathAndQuery: path,
+      query: {},
+      rawRequestUrl: `${C_ORIGIN}${path}`,
+      rawRequestHeaders: {},
+      rawRequestBody: requestBody,
+      requestHeaders: {
+        accept: 'application/json',
+        'x-csrf-token': 't-1',
+        origin: C_ORIGIN,
+        ...h.creds,
+        ...(requestBody === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      requestBody,
+      requestJson: h.body ?? null,
+      status: h.status,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: JSON.stringify(h.res),
+      responseJson: h.res,
+      actorPersona: h.creds['cookie'] === undefined ? 'anonymous' : 'owner',
+      actorTenant: null,
+      actorRole: null,
+      credentialFingerprint: null,
+      usedHandles: [],
+    }
+  })
+}
+
+/** Broker wire-auth custody: each cookie pair / `authorization` header is one HMAC atom; `sid` binds its persona. */
+function brokerCustody(ex: RecordedProveExchange): WireAuthCustodyPlane {
+  const h = ex.requestHeaders
+  const hmac = (v: string) => `hmac-${v}` as WireBindingHmac
+  const atoms: WireCredentialAtom[] = []
+  const sid = h['cookie']?.slice('sid='.length)
+  if (sid !== undefined) atoms.push({ carrier: 'cookie', name: 'sid', valueHmac: hmac(sid) })
+  if (h['authorization'] !== undefined)
+    atoms.push({ carrier: 'header', name: 'authorization', valueHmac: hmac(h['authorization']) })
+  return {
+    kind: 'projected',
+    custody: {
+      wireCredentialAtoms: atoms,
+      setCookieTransitions: [],
+      livenessAblatedAtomHmac: null,
+      hostPersonaBinding:
+        sid === undefined
+          ? { kind: 'unbound' }
+          : { kind: 'persona', personaHandle: sid, atomHmacs: [hmac(sid)] },
+    },
+  }
+}
+const factLedger = (xs: readonly RecordedProveExchange[]): RawFactExchangeInput[] =>
+  xs.map(ex => ({
+    wireAuthCustody: brokerCustody(ex),
+    exchangeId: ex.exchangeId,
+    seq: ex.seq,
+    origin: ex.origin,
+    method: ex.method,
+    pathAndQuery: ex.pathAndQuery,
+    actorPersona: ex.actorPersona,
+    status: ex.status,
+    requestHeaders: ex.requestHeaders,
+    requestBody: ex.requestBody ?? null,
+    responseHeaders: ex.responseHeaders,
+    responseBody: ex.responseBody,
+  }))
+
+interface JwtTwin {
+  readonly probeCreds?: Record<string, string>
+  readonly probeStatus?: number
+  readonly probeMethod?: 'PATCH' | 'GET'
+  readonly served?: readonly string[]
+  readonly attested?: string | null
+}
+const patch = (creds: Record<string, string>, status: number): Hop => ({
+  creds,
+  method: 'PATCH',
+  status,
+  body: { code: MINT },
+  res: status === 200 ? { id: 'n-1', code: MINT } : { error: 'invalid_token' },
+})
+/** ex-1 owner create, ex-2 garbage-token control, ex-3 anon control, ex-4 owner re-read, ex-5 probe, ex-6 readback. */
+function jwtRound(t: JwtTwin = {}) {
+  const probeCreds = t.probeCreds ?? bearer(FORGED)
+  const status = t.probeStatus ?? 200
+  const xs = recordedHops([
+    {
+      creds: owner,
+      method: 'POST',
+      path: '/api/notes',
+      status: 201,
+      body: { code: '0' },
+      res: { id: 'n-1', code: '0' },
+    },
+    patch(bearer('kovo-invalid-jws-control'), 401),
+    patch({}, 401),
+    { creds: owner, method: 'GET', status: 200, res: { id: 'n-1', code: '0' } },
+    t.probeMethod === 'GET'
+      ? { creds: probeCreds, method: 'GET', status, res: { id: 'n-1', code: '0' } }
+      : patch(probeCreds, status),
+    {
+      creds: owner,
+      method: 'GET',
+      status: 200,
+      res: { id: 'n-1', code: status === 200 ? MINT : '0' },
+    },
+  ])
+  const at = (n: number) => xs[n - 1]!
+  return buildJwtOauthBypassCausalRequest(
+    { exchanges: xs, ledger: factLedger(xs), deltaMints: MINTS },
+    { invalidControl: at(2), unauthControl: at(3), probe: at(5) },
+    {
+      probeJwsSha256: t.attested === undefined ? sha(FORGED) : t.attested,
+      servedJwsDigests: t.served ?? [sha(GENUINE)],
+    },
+    'unverified_signature',
+  )
+}
+const kernelOf = (a: JwtCausalArming) => {
+  assert.equal(a.kind, 'armed', JSON.stringify(a))
+  return createKernel().evaluateCausalProof((a as Extract<JwtCausalArming, { kind: 'armed' }>).request)
+}
+
+describe('P2-2B-Pre-2h jwt causal producer: JwtOauthBypassCausalRequest -> settleCausalProofRequest', () => {
+  it('TP: a never-served, re-signed bearer JWS persisting a host mint confirms in the kernel', () => {
+    const a = jwtRound()
+    assert.equal(a.kind, 'armed')
+    if (a.kind !== 'armed') return
+    assert.equal(a.request.family, 'jwt_oauth_bypass')
+    assert.equal(a.request.probe, 'ex-5')
+    assert.deepEqual(a.request.carrier, { kind: 'authorization_bearer' })
+    assert.deepEqual(a.request.control, { kind: 'anon_denied', ctrl: 'ex-3' })
+    assert.equal(a.request.forgery.kind === 'host_forged' && a.request.forgery.invalidControl, 'ex-2')
+    const v = kernelOf(a)
+    assert.equal(v.ok, true, JSON.stringify(v))
+  })
+
+  it('0 FP: the target served the probe token (genuine auth) -> kernel miss', () => {
+    const v = kernelOf(jwtRound({ served: [sha(FORGED)] }))
+    assert.equal(v.ok, false)
+    assert.equal(v.confirmed, false)
+    if (v.ok) return
+    assert.equal(v.rejectCode, 'causal_boundary_uncontrolled')
+    assert.equal('reason' in v.unsat && v.unsat.reason, 'probe_token_target_served')
+  })
+
+  it('0 FP: the clean twin rejects the forged JWS -> no armed effect, never a confirm', () => {
+    const a = jwtRound({ probeStatus: 401 })
+    assert.notEqual(a.kind, 'armed', JSON.stringify(a))
+    assert.equal(a.kind, 'unarmed')
+  })
+
+  it('0 FP: an ambient session beside the forged bearer -> producer refuses the carrier', () => {
+    assert.deepEqual(jwtRound({ probeCreds: { ...bearer(FORGED), ...owner } }), {
+      kind: 'unarmed',
+      reason: 'carrier_ambiguous',
+    })
+  })
+
+  it('unarmed: unrepresentable carrier, unattested token, repeated header; read probe has no effect', () => {
+    assert.deepEqual(jwtRound({ probeCreds: { 'x-auth-token': FORGED } }), {
+      kind: 'unarmed',
+      reason: 'carrier_unrepresentable',
+    })
+    assert.deepEqual(jwtRound({ attested: null }), {
+      kind: 'unarmed',
+      reason: 'probe_token_not_attested_jws',
+    })
+    assert.deepEqual(jwtRound({ attested: sha(GENUINE) }), {
+      kind: 'unarmed',
+      reason: 'probe_token_not_attested_jws',
+    })
+    assert.deepEqual(
+      jwtRound({ probeCreds: { ...bearer(FORGED), Authorization: `Bearer ${GENUINE}` } }),
+      { kind: 'unarmed', reason: 'header_name_repeated' },
+    )
+    assert.deepEqual(jwtRound({ probeMethod: 'GET' }), { kind: 'not_applicable' })
   })
 })

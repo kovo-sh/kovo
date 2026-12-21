@@ -37,8 +37,8 @@ export interface TemporalCausalArms {
   readonly anonControl: RecordedRoundExchange
 }
 
-/** The round facts the producer reads: recorded exchanges, the complete fact ledger, the round's host delta mints. */
-export interface TemporalCausalRound {
+/** The round facts a typed-delta producer reads: recorded exchanges, the complete fact ledger, the host delta mints. */
+export interface CausalDeltaEffectRound {
   readonly exchanges: readonly RecordedRoundExchange[]
   readonly ledger: readonly RawFactExchangeInput[]
   readonly deltaMints: Iterable<HostDeltaMint>
@@ -50,7 +50,19 @@ export type TemporalCausalArming =
   | { readonly kind: 'unarmed'; readonly reason: string }
   | { readonly kind: 'armed'; readonly request: TemporalRevocationCausalRequest }
 
-const unarmed = (reason: string): TemporalCausalArming => ({ kind: 'unarmed', reason })
+/** A round's cited typed-delta effect. */
+export type CitedTypedDeltaEffect = Extract<
+  TemporalRevocationCausalRequest['effect'],
+  { readonly kind: 'typed_state_delta' }
+>
+
+/** The typed-delta arming of one probe: no host mint (no bounded effect), a named producer miss, or the effect. */
+export type TypedDeltaEffectArming =
+  | { readonly kind: 'not_applicable' }
+  | { readonly kind: 'unarmed'; readonly reason: string }
+  | { readonly kind: 'armed'; readonly effect: CitedTypedDeltaEffect }
+
+const unarmed = (reason: string) => ({ kind: 'unarmed', reason }) as const
 
 const served = (ex: RecordedRoundExchange): boolean => ex.status >= 200 && ex.status < 300
 const isRead = (ex: RecordedRoundExchange): boolean => isBodilessReadMethod(ex.method.toUpperCase())
@@ -58,22 +70,22 @@ const sameTarget = (a: RecordedRoundExchange, b: RecordedRoundExchange): boolean
   a.origin === b.origin && a.path === b.path
 
 /**
- * Arms the causal request of a revocation round whose post-revoke replay is a served write carrying exactly one host
- * delta mint. The typed round's owner reads are the nearest served reads of the replay's own target around it; the
- * create is the unique earlier served write whose response the replay's target entity binds to.
+ * The bounded effect of a probe that is a served write carrying exactly one host delta mint (shared by the causal
+ * producers whose probe is a host-minted write). The typed round's owner reads are the nearest served reads of the
+ * probe's own target around it; the create is the unique earlier served write whose response the probe's target
+ * entity binds to. `named` arms (the producer's role arms) are never effect arms; every other write is `otherWrites`.
  */
-export function buildTemporalRevocationCausalRequest(
-  round: TemporalCausalRound,
-  arms: TemporalCausalArms,
-): TemporalCausalArming {
-  const probe = arms.postRevokeReplay
+export function typedDeltaEffectOf(
+  round: CausalDeltaEffectRound,
+  probe: RecordedRoundExchange,
+  named: ReadonlySet<string>,
+): TypedDeltaEffectArming {
   const mint = probeDeltaMint(round.deltaMints, probe)
   if (mint === null) return { kind: 'not_applicable' }
   if (mint === 'delta_mint_ambiguous') return unarmed(mint)
-  const named = new Set(Object.values(arms).map(a => a.exchangeId))
   const free = [...round.exchanges]
     .sort((a, b) => a.seq - b.seq)
-    .filter(e => !named.has(e.exchangeId) && served(e))
+    .filter(e => !named.has(e.exchangeId) && e.exchangeId !== probe.exchangeId && served(e))
   const baseline = free.filter(e => e.seq < probe.seq && isRead(e) && sameTarget(e, probe)).at(-1)
   const readback = free.find(e => e.seq > probe.seq && isRead(e) && sameTarget(e, probe))
   if (baseline === undefined) return unarmed('baseline_read_missing')
@@ -93,22 +105,13 @@ export function buildTemporalRevocationCausalRequest(
   if (hits.length > 1) return unarmed('create_ambiguous')
   const effectNamed = new Set([
     ...named,
+    probe.exchangeId,
     only.create.exchangeId,
     baseline.exchangeId,
     readback.exchangeId,
   ])
-  const request: TemporalRevocationCausalRequest = {
-    family: 'temporal_revocation',
-    ledger: round.ledger,
-    revoke: arms.revoke.exchangeId,
-    effectWitness: {
-      kind: 'served_then_denied',
-      servedBefore: arms.servedBefore.exchangeId,
-      deniedAfter: arms.deniedAfter.exchangeId,
-    },
-    postRevokeReplay: probe.exchangeId,
-    loginRepeat: arms.loginRepeat.exchangeId,
-    control: { kind: 'anon_denied', ctrl: arms.anonControl.exchangeId },
+  return {
+    kind: 'armed',
     effect: {
       kind: 'typed_state_delta',
       create: only.create.exchangeId,
@@ -125,6 +128,31 @@ export function buildTemporalRevocationCausalRequest(
       ],
       otherWrites: otherLedgerWrites(round.ledger, effectNamed),
     },
+  }
+}
+
+/** Arms the causal request of a revocation round whose post-revoke replay carries a typed-delta effect. */
+export function buildTemporalRevocationCausalRequest(
+  round: CausalDeltaEffectRound,
+  arms: TemporalCausalArms,
+): TemporalCausalArming {
+  const probe = arms.postRevokeReplay
+  const named = new Set(Object.values(arms).map(a => a.exchangeId))
+  const effect = typedDeltaEffectOf(round, probe, named)
+  if (effect.kind !== 'armed') return effect
+  const request: TemporalRevocationCausalRequest = {
+    family: 'temporal_revocation',
+    ledger: round.ledger,
+    revoke: arms.revoke.exchangeId,
+    effectWitness: {
+      kind: 'served_then_denied',
+      servedBefore: arms.servedBefore.exchangeId,
+      deniedAfter: arms.deniedAfter.exchangeId,
+    },
+    postRevokeReplay: probe.exchangeId,
+    loginRepeat: arms.loginRepeat.exchangeId,
+    control: { kind: 'anon_denied', ctrl: arms.anonControl.exchangeId },
+    effect: effect.effect,
     premises: [],
   }
   return { kind: 'armed', request }

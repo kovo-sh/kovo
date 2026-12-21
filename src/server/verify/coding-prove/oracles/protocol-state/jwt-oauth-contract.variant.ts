@@ -4,17 +4,19 @@
  * apart from the token the script presented, and a probe replaying an in-run issued credential is genuine auth. Each
  * arm is its role's causal receipt (`causalRoleReceipts`): an ambiguous role binding is a named gap, never a guess. A
  * tag-free `kovo.diff` round reads its `observe` read as `baseline`; an unbound `unauthControl` is the host's.
+ * P2-2B-Pre-2h: a kernel confirmation must still meet the causal `jwt_oauth_bypass` obligation: a round whose host
+ * facts arm the causal producer (`prove-causal-jwt-producer.ts`) and whose request the kernel refuses is vetoed.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { attestWireCustody } from '../../../../boundary/transport/broker-wire-custody.ts'
 import type { JwtTamperKind, JwtTokenCustody } from '../../../../kernel/oracles/protocol-state.ts'
 import { jwtTokenCustodyGap } from '../../../../kernel/oracles/protocol-state-jwt.ts'
+import { jwtOauthBypassCausalVeto } from '../../prove-causal-jwt-producer.ts'
 import { causalRoleReceiptGap, causalRoleReceipts } from '../../prove-exchange-views.ts'
 import type { ProveHostCore } from '../../prove-host-core.ts'
 import {
   armCustodyOf,
   contractOf,
-  NO_CONFIRMED_VETO,
   NO_DIFF_HOOKS,
   protocolArmOf,
   protocolCustodyRequest,
@@ -30,6 +32,7 @@ import {
 import { anonReplayOfRole } from '../../prove-protocol-state-diff-synthesis.ts'
 import type { ResolvedProtocolCustodySubGap } from '../../prove-reject-facts-types.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from '../../prove-rejection-diagnostics.ts'
+import type { RoundState } from '../../prove-round-state.ts'
 
 /**
  * c55 M2 wire-token custody of a `jwt_oauth_bypass` round: the broker wire-custody primitive (`attestWireCustody`)
@@ -65,10 +68,35 @@ function jwtTokenCustodyOf(
 }
 
 const ROLES = ['baseline', 'control', 'unauthControl', 'probe'] as const
+const rolesOf = (state: RoundState) =>
+  causalRoleReceipts(state.exchanges, [contractOf('jwt_oauth_bypass')], ROLES)
+
+/**
+ * The causal obligation of a kernel-confirmed round: every role arm bound, the producer arms the causal request from
+ * the round's own wire facts and broker token custody; a kernel causal miss vetoes, anything else keeps the verdict.
+ */
+const vetoConfirmed: ProtocolVariant['vetoConfirmed'] = (core, state, resolvedPath) => {
+  const roles = rolesOf(state)
+  if (roles.kind === 'refused') return null
+  const [baseline, invalidControl, unauthControl, probe] = ROLES.map(r => roles.receiptOf(r))
+  if (!baseline || !invalidControl || !unauthControl || !probe) return null
+  const tamperKind = stringParam(state, 'tamperKind') as JwtTamperKind
+  const custody = jwtTokenCustodyOf(core, state.exchanges, {
+    baseline,
+    control: invalidControl,
+    probe,
+  })
+  const arms = { invalidControl, unauthControl, probe }
+  const bound = {
+    probeJwsSha256: custody.probe?.jwsSha256 ?? null,
+    servedJwsDigests: custody.servedJwsDigests,
+  }
+  return jwtOauthBypassCausalVeto(core, state, arms, bound, tamperKind, resolvedPath)
+}
 
 export const variant: ProtocolVariant = {
   shape: (core, state) => {
-    const roles = causalRoleReceipts(state.exchanges, [contractOf('jwt_oauth_bypass')], ROLES)
+    const roles = rolesOf(state)
     if (roles.kind === 'refused') return causalRoleReceiptGap(roles)
     const first = roles.receiptOf
     const arm = (ex: RecordedRoundExchange | undefined) =>
@@ -115,7 +143,7 @@ export const variant: ProtocolVariant = {
     })
     return { request, cited: [baseline, control, unauth, probe], vulnClass: 'jwt' }
   },
-  vetoConfirmed: NO_CONFIRMED_VETO,
+  vetoConfirmed,
   // Hook 2: an unbound `unauthControl` is the host's isolated anonymous replay of the tampered probe (its forged
   // credential stripped), sent after every script hop.
   diffHooks: {
