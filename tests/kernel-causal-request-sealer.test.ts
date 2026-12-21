@@ -42,6 +42,7 @@ import {
   KIS_CAUSAL_SCHEMA_VERSION,
 } from '../src/server/verify/replay/kis-causal-capsule.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
+import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'
@@ -219,6 +220,7 @@ const browserExec = (frameBy = 'owner') =>
       runtimeOrigin: ORIGIN,
       cleanTwin: { kind: 'silent', frameLoad: CLEAN_TWIN },
     },
+    sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1'),
     premises: [],
   }) satisfies CausalProofRequest
 const intraBoundary = {

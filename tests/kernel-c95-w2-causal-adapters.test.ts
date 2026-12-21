@@ -76,6 +76,7 @@ import {
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
+import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const LISTENER = 'https://listener.example.test'
@@ -326,6 +327,7 @@ describe('browser_exec: cross-principal sink witness', () => {
         runtimeOrigin: ORIGIN,
         cleanTwin: { kind: 'silent', frameLoad: s.ids[2]! },
       },
+      sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1'),
       premises: [],
     }
     return { s, spec, e }

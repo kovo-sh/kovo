@@ -38,6 +38,7 @@ import {
 import type { ProveOobCallback } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { withPeerSelfSuccess } from './helpers/peer-forgery-plane.ts'
 import { imdsTierCustody } from './helpers/oob-imds-tier-custody.ts'
+import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const RUN = 'run-c100-canary-128b'
 const HEX_DIGITS = TYPED_STATE_DELTA_ENTROPY_BAR_BITS / 4
@@ -454,6 +455,7 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
       runtimeOrigin: APP,
       cleanTwin: { kind: 'silent', frameLoad: 'ex-3' },
     },
+    sinkCustody: browserSinkCustody(APP, '/notes/n-1'),
     premises: [],
   }
   return { p, spec, e }
