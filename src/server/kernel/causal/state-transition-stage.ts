@@ -17,6 +17,7 @@ import {
 import {
   evaluateSmallDomainTransition,
   htmlFormBindingMiss,
+  type BodyKeySubtreeBinding,
   type SmallDomainOwnerRead,
   type SmallDomainTransitionReject,
   type SmallDomainTransitionResult,
@@ -40,6 +41,7 @@ import {
   type SmallDomainTransitionEffect,
 } from './evaluator-helpers.ts'
 import type { ProbeSubmission } from './small-domain-diff.ts'
+import type { SealedBodyKeyAddressControl } from './entity-slot-codec.ts'
 import {
   boundaryMiss,
   fail,
@@ -99,9 +101,13 @@ export function smallDomainStage(
   const handle = minted.ok ? String(minted.binding.handle.value) : ''
   const rest =
     binding === 'rest_resource' ? restActionReadbackUnbound(p, probe, e.ownerAfter, handle) : null
-  const action = rest?.bound === true && rest.kind !== 'exact'
+  // DJ-BHW F3: a body-keyed parent write binds the owner's child readback through its sealed key control, whose actor
+  // readback reads the same child route with only the actor's own handle substituted by principal_b's.
+  const keyed = rest !== null && !rest.bound ? e.bodyKeyControl : undefined
+  const bodyKeyAction = keyed !== undefined && bodyKeyReadbackBound(keyed, e.ownerAfter, handle)
+  const action = (rest?.bound === true && rest.kind !== 'exact') || bodyKeyAction
   if (
-    (rest !== null && !rest.bound) ||
+    (rest !== null && !rest.bound && !bodyKeyAction) ||
     (action && (e.target.kind !== 'field' || e.stability.kind !== 're_read'))
   )
     return primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', 'readback_unbound')
@@ -177,6 +183,10 @@ export function smallDomainStage(
       postReads: postOwnerReads(p, e.ownerAfter),
       intent: probeIntent(p, probe, e),
       submission,
+      // DJ-BHW F3: only a readback bound through the key control owes the probe's intent inside its key subtree.
+      ...(keyed !== undefined && bodyKeyAction
+        ? { bodyKeySubtree: bodyKeySubtree(p, keyed, e.target, handle) }
+        : {}),
     })
   if (!r.ok) return miss(r.reject)
   const acceptance = mintPrgAcceptance(p, probe, r)
@@ -198,6 +208,45 @@ export function smallDomainStage(
   const twin = witnessOrderMiss(p, probe, controlWitnessArms(e.outsider), order)
   if (twin !== null) return twin
   return entity.slotted ? { entropyBits: 0, acceptance } : miss('entity_slot_unbound')
+}
+
+/**
+ * DJ-BHW F3: the owner's readback is byte-for-byte the key control's actor readback target with its ONE path segment
+ * spelling the actor's own handle substituted by principal_b's `handle` (same route template, static segments and
+ * query); a sibling route, another segment or a handle inside a query never binds.
+ */
+function bodyKeyReadbackBound(
+  c: SealedBodyKeyAddressControl,
+  readback: CustodyArm,
+  handle: string,
+): boolean {
+  const actor = String(c.actorHandle.value)
+  const mine = c.actorReadback.fact.pathAndQuery.split('/')
+  const theirs = readback.fact.pathAndQuery.split('/')
+  const at = mine.indexOf(actor)
+  // Fails closed on a shared spelling: principal_b's readback never spells the actor's handle anywhere.
+  return (
+    handle.length > 0 &&
+    mine.filter(s => s === actor).length === 1 &&
+    !theirs.includes(actor) &&
+    theirs.length === mine.length &&
+    mine.every((s, i) => theirs[i] === (i === at ? handle : s))
+  )
+}
+
+/**
+ * DJ-BHW F3: the probe's sealed key carrier and principal_b's handle, beside the leaf the control's actor readback read
+ * at the target field (the key control witnessed it moved there across the actor's swapped-key write).
+ */
+function bodyKeySubtree(
+  p: FactEvidenceProjection,
+  c: SealedBodyKeyAddressControl,
+  target: SmallDomainTransitionEffect['target'],
+  handle: string,
+): BodyKeySubtreeBinding {
+  const field = target.kind === 'field' && sameCodecPath(c.fieldPath, target.fieldPath)
+  const read = field ? readCodecPath(codecDocumentOf(p, c.actorReadback), c.fieldPath) : null
+  return { carrier: c.carrier, handle, actorAfter: read?.ok === true ? read.leaf : null }
 }
 
 /**
