@@ -11,6 +11,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import type {
   ProtocolReadArm,
   ProtocolStateOracleRequest,
@@ -27,7 +28,7 @@ import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracl
 import type { RaceShape } from './prove-protocol-race-settlement.ts'
 import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import { protocolWireCredentialsOf } from './prove-protocol-wire-credentials.ts'
-import type { ResolvedProtocolCustodySubGap } from './prove-reject-facts-types.ts'
+import type { ProtocolSubOracle, ResolvedProtocolCustodySubGap } from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 
@@ -93,8 +94,7 @@ export const CROSS_OP_FACTOR_GUARD_GAP =
 
 // ===== Shared variant kit of `oracles/protocol-state.settle.ts` =====
 
-/** A kernel `protocol_state` sub-oracle. */
-export type ProtocolSubOracle = ProtocolStateOracleRequest['oracle']
+export type { ProtocolSubOracle } from './prove-reject-facts-types.ts'
 type JsonPath = readonly string[]
 
 /** The sub-oracle's registry mode contract (a sub-oracle without one is a registry bug, thrown). */
@@ -259,8 +259,18 @@ export interface ShapeGap {
   readonly subGap: ResolvedProtocolCustodySubGap | null
 }
 
+/**
+ * A round the causal kernel settled itself (P2-2B-2 `jwt_oauth_bypass`: `kernel.evaluateCausalProof`, KIS-tapped): the
+ * settlement relays its verdict verbatim (a miss with its typed UNSAT, a confirmation with the cited receipt).
+ */
+export interface CausalSettled {
+  readonly causal: CausalProofFacadeResult
+  readonly cited: readonly RecordedRoundExchange[]
+  readonly vulnClass: string
+}
+
 /** A variant's shaping outcome (`null` = host custody unavailable). */
-export type ShapeOutcome = ShapedRequest | ShapeGap | null
+export type ShapeOutcome = ShapedRequest | ShapeGap | CausalSettled | null
 
 /**
  * The host negative-control legs a tag-free `kovo.diff` round of the sub-oracle leaves to the host

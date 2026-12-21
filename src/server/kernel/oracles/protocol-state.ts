@@ -19,7 +19,6 @@ import {
   type MassPremiseFields,
 } from './protocol-state-mass-premise.ts'
 import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
-import { evaluateJwtOauthBypass, type JwtOauthBypassInput } from './protocol-state-jwt.ts'
 import { CSRF_REJECTS, csrfBrowserGate } from '../support/csrf-browser-delivery.ts'
 import {
   evaluateMixedOpRace,
@@ -59,15 +58,8 @@ export type * from './protocol-state-helpers.ts'
 export type { ProtocolReadArm } from './protocol-state-readback.ts'
 export type * from './protocol-state-reauth.ts'
 export { evaluateCredentialRotation } from './protocol-state-reauth.ts'
-export { evaluateJwtOauthBypass } from './protocol-state-jwt.ts'
 export { evaluateMixedOpRace, evaluateSerialTwinRace } from './protocol-state-mixed-race.ts'
 export type * from './protocol-state-mixed-race.ts'
-export type {
-  JwtOauthBypassInput,
-  JwtTamperKind,
-  JwtTokenCustody,
-  JwtWireToken,
-} from './protocol-state-jwt.ts'
 
 /** C-BIND-2: controls share the probe's route; their decoded operation is bound through `bindEvidence`. */
 const controlOp = (cs: readonly ProtocolReadArm[], p: ProtocolReadArm) =>
@@ -218,9 +210,7 @@ function sealedControlAccepted(ex: H.ProtocolExchange, av: ArmsView): boolean {
 const sealedWriteAccepted = (ex: H.ProtocolExchange, av: ArmsView): boolean =>
   writeAccepted(ex) && (!H.isOk(ex.status) || sealedAccepted(ex, av))
 
-// ===== 1. JWT / OAuth credential-verification contract violation (3-arm): `protocol-state-jwt.ts` =====
-
-// ===== 2. CSRF contract violation with principal_b-state readback custody =====
+// ===== 1. CSRF contract violation with principal_b-state readback custody =====
 
 export interface CsrfBypassInput {
   /** Host-minted canary the cross-origin probe writes, expected in the after-readback. */
@@ -330,9 +320,9 @@ export function evaluateCsrfBypass(input: CsrfBypassInput): H.ProtocolStateVerdi
   )
 }
 
-// ===== 3. Serial-twin race + M8 mixed-op race: `protocol-state-mixed-race.ts` =====
+// ===== 2. Serial-twin race + M8 mixed-op race: `protocol-state-mixed-race.ts` =====
 
-// ===== 4. Authority-twin mass assignment / prototype pollution =====
+// ===== 3. Authority-twin mass assignment / prototype pollution =====
 
 export interface AuthorityTwinMassAssignInput extends MassPremiseFields {
   readonly vulnClass: 'mass_assignment' | 'prototype_pollution'
@@ -526,7 +516,7 @@ export function evaluateAuthorityTwinMassAssign(
   )
 }
 
-// ===== 5. Step-up / re-auth factor bypass (5-arm; reject table: protocol-state-reauth.ts) =====
+// ===== 4. Step-up / re-auth factor bypass (5-arm; reject table: protocol-state-reauth.ts) =====
 
 const STEP_EFFECTS: ReadonlySet<unknown> = new Set([
   'factor_removal',
@@ -766,7 +756,6 @@ export function evaluateStepUpFactorBypass(
 // ===== Single dispatch entry point (terminal-oracle kernel root) =====
 
 export type ProtocolStateOracleRequest =
-  | { readonly oracle: 'jwt_oauth_bypass'; readonly input: JwtOauthBypassInput }
   | { readonly oracle: 'csrf_bypass'; readonly input: CsrfBypassInput }
   | { readonly oracle: 'serial_twin_race'; readonly input: SerialTwinRaceInput }
   | { readonly oracle: 'mixed_op_race'; readonly input: MixedOpRaceInput }
@@ -789,8 +778,6 @@ export function evaluateProtocolStateOracle(
   req: ProtocolStateOracleRequest,
 ): H.ProtocolStateVerdict {
   switch (req?.oracle) {
-    case 'jwt_oauth_bypass':
-      return evaluateJwtOauthBypass(req.input)
     case 'csrf_bypass':
       return evaluateCsrfBypass(req.input)
     case 'serial_twin_race':

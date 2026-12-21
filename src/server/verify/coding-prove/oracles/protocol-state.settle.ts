@@ -4,7 +4,8 @@
  * (`dispatchNonAuthzCustody`). Each sub-oracle is one `protocol-state/<sub-oracle>.variant.ts` (`ProtocolVariant`,
  * shared kit in `prove-protocol-state-contracts.ts`); this module names the sub-oracle, renders the registry-derived
  * arm choreography into every rejection hint, relays the kernel verdict and applies the variant's confirmation
- * obligation (PGT-E5 `mixed_op_race` causal veto). The host never decides a verdict and never reads the script's
+ * obligation (PGT-E5 `mixed_op_race` causal veto). A variant the causal kernel settles alone (P2-2B-2
+ * `jwt_oauth_bypass`) hands back its `evaluateCausalProof` verdict, relayed verbatim. The host never decides a verdict and never reads the script's
  * return value. Settlement params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`);
  * required roles, role synonyms, host mints and params of each sub-oracle come from `ORACLE_SPEC_REGISTRY`.
  */
@@ -12,8 +13,10 @@ import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { dispatchNonAuthzCustody } from '../../inline/non-authz-dispatch.ts'
 import type { RouteSettle } from '../oracle-module-contract.ts'
+import { causalMissRejection } from '../prove-causal-veto.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import {
+  type CausalSettled,
   contractOf,
   PROTOCOL_STATE_SUB_ORACLES as SUB_ORACLES,
   ProtocolParamError,
@@ -43,7 +46,11 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from '../prove-round-state.ts'
-import { rejectedSettlement, relayCustodyOutcome } from '../prove-terminal-evidence.ts'
+import {
+  confirmedSettlement,
+  rejectedSettlement,
+  relayCustodyOutcome,
+} from '../prove-terminal-evidence.ts'
 import { variant as authorityTwinMassAssign } from './protocol-state/authority-twin-mass-assign.variant.ts'
 import { variant as credentialRedemption } from './protocol-state/credential-redemption.variant.ts'
 import { variant as csrfBypass } from './protocol-state/csrf-contract.variant.ts'
@@ -98,6 +105,25 @@ function subOracleOf(input: Pick<ProofScriptInput, 'oracle' | 'mode'>): Protocol
   return null
 }
 
+/** A causal kernel verdict relayed verbatim: its typed miss, or a confirmation carrying the cited receipt. */
+function relayCausal(
+  oracle: ProtocolSubOracle,
+  shaped: CausalSettled,
+  pathTemplate: string | undefined,
+): RoundExecutionResult {
+  const probe = roundProbeOf(shaped.cited)
+  const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
+  const v = shaped.causal
+  if (!v.ok) return causalMissRejection(resolvedPath, v, 'protocol_state')
+  return confirmedSettlement(v.verdict.confirmed, resolvedPath, oracle, {
+    oracle,
+    mode: oracle,
+    vulnClass: shaped.vulnClass,
+    causalFamily: v.family,
+    exchangeIds: [...new Set(shaped.cited.map(e => e.exchangeId))],
+  })
+}
+
 /** `protocol_state` -> `dispatchNonAuthzCustody` -> the untouched `evaluateProtocolStateOracle` verdict, relayed. */
 export function settleProtocolState(
   core: ProveHostCore,
@@ -139,6 +165,7 @@ export function settleProtocolState(
     // The shaper's own typed refusal is the round's cause; a contract arm gap stays the fallback.
     return reject(shaped.reasonCode, hint, custody(shaped.subGap ?? armGap()))
   }
+  if ('causal' in shaped) return relayCausal(oracle, shaped, pathTemplate)
   const out = dispatchNonAuthzCustody(shaped.request)
   // The untouched kernel judges first; ONLY its exact refusal of the host-defaulted writer tier is remapped (b13104363).
   if (shaped.writerRoleGap && out.reasonCode.endsWith('elevated_writer_role_dependent_premise'))

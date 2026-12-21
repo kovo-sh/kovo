@@ -11,16 +11,18 @@
  */
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { redact } from '../../redact.ts'
-import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import { firstRoleArm } from './prove-oracle-routing.ts'
 import { roleSlotArmOf } from './prove-rejection-browser-checklist.ts'
 import { PROTOCOL_STATE_CONTRACTS as CONTRACTS } from './prove-protocol-state-contracts.ts'
-import type { ResolvedProtocolCustodySubGap, RoundRejectFacts } from './prove-reject-facts-types.ts'
+import type {
+  ProtocolSubOracle as SubOracle,
+  ResolvedProtocolCustodySubGap,
+  RoundRejectFacts,
+} from './prove-reject-facts-types.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 
-type SubOracle = ProtocolStateOracleRequest['oracle']
 type ProtocolCustodyGapFacts = Extract<RoundRejectFacts, { kind: 'protocol_custody_gap' }>
 
 /** A settlement param sub-gap (`ProtocolParamError` detail). */

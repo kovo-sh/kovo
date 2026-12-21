@@ -49,6 +49,7 @@ import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-b
 import { hasIntraRbacPin, resolveIntraRbacPin } from './helpers/parity-intra-rbac-pin.ts'
 import { hasUniversalImpactPins, universalImpactPinVerdict, type UniversalImpactPin } from './helpers/parity-universal-impact-pin.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { isJwtCausalPin, jwtCausalPinVerdict } from './helpers/jwt-causal-pin.ts'
 import { ModuleWorkerPool, workerFanout } from './helpers/module-worker-pool.ts'
 
 /**
@@ -1222,7 +1223,10 @@ test('r305 parity pin: non-401 unauth denial rejects self-sabotage and leaks; pa
     const sides = new Set(c.unauthNon401Pins.map(p => p.side))
     assert.ok(sides.has('fp') && sides.has('tp'), `${id}: needs both fp and tp pins`)
     for (const p of c.unauthNon401Pins) {
-      const v = evaluateProtocolStateOracle({ oracle: p.oracle, input: p.input } as ProtocolStateOracleRequest)
+      // P2-2B-2: `jwt_oauth_bypass` pins are causal requests judged by `kernel.evaluateCausalProof`.
+      const v = isJwtCausalPin(p)
+        ? jwtCausalPinVerdict(p)
+        : evaluateProtocolStateOracle({ oracle: p.oracle, input: p.input } as ProtocolStateOracleRequest)
       if (p.side === 'tp') {
         assert.equal(v.confirmed, true, `${p.id}: ${String(v.rejectedBy)} ${v.reason}`)
         continue

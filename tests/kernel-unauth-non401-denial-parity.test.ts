@@ -1,6 +1,9 @@
 /**
  * FIX-UNAUTH-NON401-DENIAL (R3-05) — `unauthControlDenied` (`src/server/kernel/support/unauth-denial-parity.ts`) across
  * `csrf_bypass`, `step_up_bypass` (factor removal + credential rotation) and `jwt_oauth_bypass`.
+ * P2-2B-2: `jwt_oauth_bypass` runs on the causal kernel (`tests/helpers/jwt-causal-pin.ts`): its invalid-credential
+ * control must be auth-denied on the wire, so only an auth-sink redirect is a non-401 denial there, and the forgery gate
+ * (`jwt-forgery-gate.ts`) admits it only through the same parity-proven, leak-free `unauthControlDenied`.
  *
  * A credential-stripped control answering a non-`401`/`403` denial (`500`, `404`, a `302` off the request path) now
  * confirms ONLY when the sealed wire proves request parity with the accepted reference and a leak-free response.
@@ -12,10 +15,9 @@ import { describe, it } from 'node:test'
 import {
   evaluateCredentialRotation,
   evaluateCsrfBypass,
-  evaluateJwtOauthBypass,
   evaluateStepUpFactorBypass,
-  type ProtocolStateVerdict,
 } from '../src/server/kernel/oracles/protocol-state.ts'
+import { jwtCausalRequestOf, jwtCausalVerdict, type LegacyJwtRound } from './helpers/jwt-causal-pin.ts'
 import { unauthControlDenied } from '../src/server/kernel/support/unauth-denial-parity.ts'
 
 type Arm = Record<string, unknown> & { exchangeId: string; seq: number }
@@ -194,7 +196,7 @@ function rotation(unauth: Patch = {}) {
   } as never
 }
 
-// ---- jwt_oauth_bypass: reference = the genuine baseline (no body on any GET arm) ----
+// ---- jwt_oauth_bypass: reference = the accepted forged probe; the base control is an auth-sink redirect ----
 function jwt(ctrl: Patch = {}) {
   const p = '/api/v1/account/me'
   const body = { user: { id: 'u-100', email: 'alice@example.test' }, plan: 'enterprise' }
@@ -208,10 +210,10 @@ function jwt(ctrl: Patch = {}) {
       responseBody: JSON.stringify(body),
       responseJson: structuredClone(body),
     }),
-    invalidControl: arm('jwt-ctrl', 2, 'GET', p, 500, {
+    invalidControl: arm('jwt-ctrl', 2, 'GET', p, 302, {
       credentialFingerprint: 'fp-garbage',
       requestHeaders: {},
-      ...DENIALS[500],
+      ...DENIALS[302],
       ...ctrl,
     }),
     tamperedProbe: arm('jwt-probe', 3, 'GET', p, 200, {
@@ -223,37 +225,68 @@ function jwt(ctrl: Patch = {}) {
   } as never
 }
 
+/** The verdict planes these pins read (a legacy `Verdict` or a causal jwt verdict). */
+interface Verdict {
+  readonly confirmed: boolean
+  readonly rejectedBy: string | null | undefined
+  readonly reason: string
+}
+/** P2-2B-2: `jwt_oauth_bypass` on the causal kernel; a refusal reads `<rejectCode>:<typed reason>`. */
+const jwtVerdict = (round: unknown): Verdict =>
+  jwtCausalVerdict(jwtCausalRequestOf(round as LegacyJwtRound))
+const JWT_DENIAL_CODE = 'causal_boundary_uncontrolled:invalid_control_not_auth_denied'
+
 interface Family {
   readonly name: string
-  readonly run: (patch: Patch) => ProtocolStateVerdict
+  readonly run: (patch: Patch) => Verdict
   readonly code: string
+  /** The `DENIALS` this family admits as a non-401 denial (jwt: only an auth-sink redirect is wire-denied). */
+  readonly nonAuthDenials: readonly string[]
+  /** A control request diverging from its reference (jwt: the forgery gate's same-request binding refuses first). */
+  readonly unboundCode: string
+  /**
+   * Whether an arm can leave a header / body plane unrecorded (legacy arms). The causal ledger is the broker's own
+   * record: both header planes are always recorded and an absent body is an empty one, so jwt has no such state.
+   */
+  readonly unrecordedPlanes: boolean
 }
 const FAMILIES: readonly Family[] = [
   {
     name: 'csrf_bypass',
     run: p => evaluateCsrfBypass(csrf(p)),
     code: 'csrf_bypass_unauth_control_not_denied',
+    nonAuthDenials: ['500', '404', '302'],
+    unboundCode: 'csrf_bypass_unauth_control_not_denied',
+    unrecordedPlanes: true,
   },
   {
     name: 'step_up_bypass (factor removal)',
     run: p => evaluateStepUpFactorBypass(stepUp(p)),
     code: 'step_up_bypass_unauth_control_not_denied',
+    nonAuthDenials: ['500', '404', '302'],
+    unboundCode: 'step_up_bypass_unauth_control_not_denied',
+    unrecordedPlanes: true,
   },
   {
     name: 'step_up_bypass (credential rotation)',
     run: p => evaluateCredentialRotation(rotation(p)),
     code: 'step_up_bypass_unauth_control_not_denied',
+    nonAuthDenials: ['500', '404', '302'],
+    unboundCode: 'step_up_bypass_unauth_control_not_denied',
+    unrecordedPlanes: true,
   },
   {
     name: 'jwt_oauth_bypass',
-    run: p => evaluateJwtOauthBypass(jwt(p)),
-    code: 'jwt_oauth_bypass_invalid_control_not_auth_denied',
+    run: p => jwtVerdict(jwt(p)),
+    code: JWT_DENIAL_CODE,
+    nonAuthDenials: ['302'],
+    unboundCode: 'causal_boundary_uncontrolled:invalid_control_unbound',
+    unrecordedPlanes: false,
   },
 ]
 
-const confirms = (v: ProtocolStateVerdict) =>
-  assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
-const rejects = (v: ProtocolStateVerdict, code: string) => {
+const confirms = (v: Verdict) => assert.equal(v.confirmed, true, `${v.rejectedBy}: ${v.reason}`)
+const rejects = (v: Verdict, code: string) => {
   assert.equal(v.confirmed, false, `expected ${code}, got confirmed`)
   assert.equal(v.rejectedBy, code, v.reason)
 }
@@ -265,11 +298,13 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     })
 
     it(`${f.name}: TP — identical sealed request, anonymous 500 / 404 / 302-off-path, reference 2xx`, () => {
-      for (const d of Object.values(DENIALS)) confirms(f.run(d))
+      for (const [k, d] of Object.entries(DENIALS))
+        if (f.nonAuthDenials.includes(k)) confirms(f.run(d))
+        else rejects(f.run(d), f.code) // stricter: a jwt invalid control must be auth-denied on the wire
     })
 
     it(`${f.name}: FP — self-sabotaged control request (different body) answering 500 is rejected`, () => {
-      rejects(f.run({ requestBody: '{"bio":' }), f.code)
+      rejects(f.run({ requestBody: '{"bio":' }), f.unboundCode)
     })
 
     it(`${f.name}: FP — a session Set-Cookie on the denial is rejected`, () => {
@@ -282,7 +317,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     })
 
     it(`${f.name}: FP — same-path / Location-less redirect, throttling, unrecorded or truncated planes are rejected`, () => {
-      const p = f.run({}) // sanity: the 500 twin confirms
+      const p = f.run({}) // sanity: the 500 twin (jwt: the auth-sink 302 twin) confirms
       confirms(p)
       const path = { csrf_bypass: '/api/v1/profile', jwt_oauth_bypass: '/api/v1/account/me' }[
         f.name
@@ -303,8 +338,9 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
         { responseBody: undefined },
         { responseHeaders: { 'content-length': '4096' } },
       ]
-      for (const m of masked) assert.equal(f.run(m).confirmed, false, JSON.stringify(m))
-      rejects(f.run({ requestHeaders: { 'content-type': 'text/plain' } }), f.code)
+      for (const m of f.unrecordedPlanes ? masked : masked.slice(3))
+        assert.equal(f.run(m).confirmed, false, JSON.stringify(m))
+      rejects(f.run({ requestHeaders: { 'content-type': 'text/plain' } }), f.unboundCode)
     })
   }
 
@@ -320,7 +356,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
 
   it('FP — the denial leaks reference output (jwt baseline leaf, step-up probe number)', () => {
     rejects(
-      evaluateJwtOauthBypass(jwt({ responseBody: 'trace: alice@example.test' })),
+      jwtVerdict(jwt({ responseBody: 'trace: alice@example.test' })),
       FAMILIES[3]!.code,
     )
     const sp = stepUp({
@@ -476,7 +512,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[1]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           status: 302,
           responseHeaders: { location: '/login?email=alice%40example.test' },
@@ -486,7 +522,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[3]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseHeaders: JSON_RES,
           responseBody: '{"error":"user \\u0061lice@example.test"}',
@@ -495,7 +531,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[3]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass(jwt({ responseHeaders: JSON_RES, responseBody: '{"err":1,"err":2}' })),
+      jwtVerdict(jwt({ responseHeaders: JSON_RES, responseBody: '{"err":1,"err":2}' })),
       FAMILIES[3]!.code,
     )
     rejects(
@@ -526,7 +562,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     const j = jwt() as Record<string, Arm>
     // Pre-parsed-only responseJson or requestJson without raw wire body fails closed.
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseBody: undefined,
           responseHeaders: JSON_RES,
@@ -581,7 +617,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     )
     // Double percent-encoded Location leak, HTML character-reference leak, and sentence-punctuated numeric leaf leak reject.
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           status: 302,
           responseHeaders: { location: '/login?next=%2Fme%3Femail%3Dalice%2540example.test' },
@@ -591,7 +627,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[3]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseHeaders: { 'content-type': 'text/html' },
           responseBody: '<p>Error for alice&#64;example.test</p>',
@@ -655,11 +691,11 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       Patch
     >
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...jEmpty,
         validBaseline: { ...jEmpty.validBaseline!, responseBody: '' },
       } as never),
-      FAMILIES[3]!.code,
+      'causal_effect_unwitnessed:baseline_unserved',
     )
     // 4. Non-string pre-parsed object in requestBody fails closed (bypasses requestJson:undefined shadow alone).
     rejects(evaluateCsrfBypass(csrf({ requestBody: { bio: 'ctrl' } })), FAMILIES[0]!.code)
@@ -677,7 +713,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     )
     // 6. Reference leaf leaked in non-Location response header rejects.
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseHeaders: { 'content-type': 'text/html', 'x-user-email': 'alice@example.test' },
         }),
@@ -686,7 +722,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     )
     // 7. Double JSON-escaped, double HTML-entity, and leading-zero HTML-entity leaks reject.
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseHeaders: JSON_RES,
           responseBody: '{"error":"upstream: {\\"email\\":\\"\\\\u0061lice@example.test\\"}"}',
@@ -695,7 +731,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[3]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseHeaders: { 'content-type': 'text/html' },
           responseBody: '<p>Error for alice&amp;#64;example.test</p>',
@@ -704,7 +740,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[3]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseHeaders: { 'content-type': 'text/html' },
           responseBody: '<p>Error for alice&#0000000064;example.test</p>',
@@ -714,13 +750,13 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     )
     // 8. 304 Not Modified, same-host scheme canonicalization on /auth/ path, and cross-origin non-OAuth /login reject.
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({ status: 304, responseHeaders: { location: '/login' }, responseBody: '' }),
       ),
-      FAMILIES[3]!.code,
+      'causal_effect_unwitnessed:private_leaf_unwitnessed',
     )
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           status: 302,
           responseHeaders: { location: 'https://evil.example.net/login' },
@@ -789,19 +825,19 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       },
     }
     confirms(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseBearer,
         invalidControl: ctrlSameCarrier,
       } as never),
     )
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseBearer,
         invalidControl: ctrlExtraCookie,
       } as never),
-      FAMILIES[3]!.code,
+      'causal_boundary_uncontrolled:invalid_control_not_garbage',
     )
 
     // 3. JSON-RPC 2.0 reference returning 200 with mismatched RPC id (or missing result) fails closed when requestBody is folded.
@@ -962,17 +998,17 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     const probePlain = { ...j.tamperedProbe!, requestHeaders: { accept: 'application/json' } }
     const unauthPlain = { ...j.unauthControl!, requestHeaders: { accept: 'application/json' } }
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseAuth,
         tamperedProbe: probePlain,
         unauthControl: unauthPlain,
         invalidControl: { ...j.invalidControl!, requestHeaders: { accept: 'application/json' } },
       } as never),
-      FAMILIES[3]!.code,
+      'causal_boundary_uncontrolled:invalid_control_not_garbage',
     )
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseAuth,
         tamperedProbe: probePlain,
@@ -982,10 +1018,10 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
           requestHeaders: { accept: 'application/json', authorization: '   ' },
         },
       } as never),
-      FAMILIES[3]!.code,
+      'causal_boundary_uncontrolled:invalid_control_not_garbage',
     )
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseAuth,
         tamperedProbe: probePlain,
@@ -995,7 +1031,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
           requestHeaders: { accept: 'application/json', authorization: 'Bearer genuine.jwt' },
         },
       } as never),
-      FAMILIES[3]!.code,
+      'causal_boundary_uncontrolled:invalid_control_not_garbage',
     )
 
     // 4. Raw request-target percent-encoding drift and trailing `?` drift reject.
@@ -1003,7 +1039,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     const probeQ = { ...probePlain, pathAndQuery: '/api/v1/account/me?id=abc' }
     const unauthQ = { ...unauthPlain, pathAndQuery: '/api/v1/account/me?id=abc' }
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseQ,
         tamperedProbe: probeQ,
@@ -1017,10 +1053,10 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
           responseBody: 'Bad Request',
         },
       } as never),
-      FAMILIES[3]!.code,
+      'causal_boundary_uncontrolled:invalid_control_unbound',
     )
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseAuth,
         tamperedProbe: probePlain,
@@ -1034,7 +1070,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
           responseBody: 'Bad Request',
         },
       } as never),
-      FAMILIES[3]!.code,
+      'causal_boundary_uncontrolled:invalid_control_unbound',
     )
 
     // 5. KERNEL_CRED_FLOOR response minting headers (x-token / private-token / api-key) and JS \xHH leaks reject.
@@ -1049,7 +1085,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       )
     }
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseBody: "<script>window.__ERR__='alice\\x40example.test'</script>",
         }),
@@ -1072,7 +1108,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     const probePlain = { ...j.tamperedProbe!, requestHeaders: { accept: 'application/json' } }
     const unauthPlain = { ...j.unauthControl!, requestHeaders: { accept: 'application/json' } }
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseWithBlankCookie,
         tamperedProbe: probePlain,
@@ -1089,7 +1125,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
           responseBody: 'Bad Request',
         },
       } as never),
-      FAMILIES[3]!.code,
+      'causal_effect_unwitnessed:baseline_not_host_issued',
     )
     const baseTwoCreds = {
       ...j.validBaseline!,
@@ -1100,7 +1136,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       },
     }
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseTwoCreds,
         tamperedProbe: probePlain,
@@ -1117,7 +1153,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
           responseBody: 'Bad Request',
         },
       } as never),
-      FAMILIES[3]!.code,
+      'causal_boundary_uncontrolled:invalid_control_not_garbage',
     )
 
     // 2. RFC 9110 §5.5: C1 control (0x85), non-octet Unicode (>0xff), and control-only obs-text (0xe9) reject; verbatim obs-text shared with reference confirms.
@@ -1139,7 +1175,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       requestHeaders: { accept: 'application/json', authorization: 'Bearer genuine.jwt' },
     }
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: baseAuth,
         tamperedProbe: probePlain,
@@ -1220,7 +1256,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
 
     // 5. ES6 \u{...} code-point escaped leaf leak and custom response header-name leaf leak reject.
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseBody: "<script>window.__ERR__='alice\\u{40}example.test'</script>",
         }),
@@ -1228,7 +1264,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[3]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseHeaders: { 'content-type': 'text/html', 'x-user-u-100': '1' },
         }),
@@ -1249,18 +1285,22 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       ['date', 'enterprise'],
       ['content-length', 'u-100'],
     ] as const) {
-      rejects(
-        evaluateJwtOauthBypass(jwt({ responseHeaders: { ...html, [k]: v } })),
-        FAMILIES[3]!.code,
+      // jwt: the leaf rides the auth-sink redirect; the evaluator's withheld-leaf read or the gate's leak scan refuses it.
+      const out = jwtVerdict(jwt({ responseHeaders: { ...html, location: '/login', [k]: v } }))
+      assert.equal(out.confirmed, false, `${k}: leaked reference leaf confirmed`)
+      assert.ok(
+        ['private_leaf_unwitnessed', 'invalid_control_not_auth_denied'].includes(out.reason),
+        `${k}: ${out.rejectedBy}`,
       )
     }
     // The control's own framing confirms: IMF-fixdate origin clock and body-exact Content-Length.
-    const body = '<h1>Internal Server Error</h1>'
+    const body = '<a href="/login">Sign in</a>'
     confirms(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseHeaders: {
             ...html,
+            location: '/login',
             date: 'Sun, 13 Dec 2026 17:00:00 GMT',
             'content-length': String(new TextEncoder().encode(body).length),
           },
@@ -1363,7 +1403,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       requestHeaders: { accept: 'application/json' },
     }
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: gqlBase,
         tamperedProbe: gqlProbe,
@@ -1451,7 +1491,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     // 4. JS single-quote escape (`\'`), HTML entity + double-percent, trimmed leaf, and zero-padded Content-Length leaks reject.
     const quoteBody = { user: { id: 'u-100', name: "O'Brien" } }
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: {
           ...j.validBaseline!,
@@ -1467,7 +1507,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[3]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass(
+      jwtVerdict(
         jwt({
           responseBody:
             '<a href="/login?next=&#37;2Fme&#37;3Femail&#37;3Dalice&#37;2540example.test">err</a>',
@@ -1477,7 +1517,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
     )
     const padBody = { user: { id: '000030', email: ' alice@example.test ' } }
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: {
           ...j.validBaseline!,
@@ -1494,7 +1534,7 @@ describe('FIX-UNAUTH-NON401-DENIAL: parity-proven non-401 anonymous denial', () 
       FAMILIES[3]!.code,
     )
     rejects(
-      evaluateJwtOauthBypass({
+      jwtVerdict({
         ...j,
         validBaseline: {
           ...j.validBaseline!,

@@ -1,12 +1,13 @@
 /**
- * `jwt_oauth_bypass` wire-token custody (@kernel, c55 M2; Rung-1, <5s, $0). The kernel sub-oracle lives in
- * `protocol-state-jwt.ts`; the settlement attests each arm's compact JWS (and every JWS the target served in the round)
- * through the broker wire-custody primitive. A probe token the target itself served (minted or echoed), the genuine
- * baseline / control token, or a JOSE structure that contradicts the declared tamper kind never confirms.
+ * `jwt_oauth_bypass` wire-token custody (@kernel, c55 M2; Rung-1, <5s, $0). P2-2B-2: the causal kernel is the only
+ * verdict source (`kernel.evaluateCausalProof` -> `adaptJwtOauthBypass` -> `jwt-forgery-gate.ts`); the settlement attests
+ * the probe's compact JWS (and every JWS the target served in the round) through the broker wire-custody primitive. A
+ * probe token the target itself served (minted or echoed), a non-JWS or control token, or a JOSE structure that
+ * contradicts the declared technique never confirms.
  *
- * Part 1 replays the `c55Pins` of `tests/parity/corpus/r305-protocol-state-jwt-{clean-twin,noncanonical-replay}-fp.json`
- * against the real oracle; part 2 pins the custody predicate; part 3 drives real `createSeamScanRuntime` -> `CodingProveHost` -> broker
- * -> loopback wire -> kernel against a signature-verifying clean twin that mints a genuine guest JWS.
+ * Part 1 replays the causal `c55Pins` of `tests/parity/corpus/r305-protocol-state-jwt-{clean-twin,noncanonical-replay}-fp.json`
+ * on the real kernel; part 2 pins the forgery gate; part 3 drives real `createSeamScanRuntime` -> `CodingProveHost` ->
+ * broker -> loopback wire -> kernel against a signature-verifying clean twin that mints a genuine guest JWS.
  */
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
@@ -17,13 +18,16 @@ import { after, before, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
-  evaluateJwtOauthBypass,
-  evaluateProtocolStateOracle,
-  type JwtOauthBypassInput,
-  type JwtWireToken,
-  type ProtocolStateOracleRequest,
-} from '../src/server/kernel/oracles/protocol-state.ts'
-import { jwtTokenCustodyGap } from '../src/server/kernel/oracles/protocol-state-jwt.ts'
+  forgedJws,
+  GARBAGE_TOKEN,
+  jwtCausalPinVerdict,
+  jwtCausalRequestOf,
+  jwtCausalVerdict,
+  reforged,
+  sha256,
+  type JwtCausalOptions,
+  type JwtCausalPin,
+} from './helpers/jwt-causal-pin.ts'
 import type {
   WireAuthCustodyPlane,
   WireBindingHmac,
@@ -43,15 +47,7 @@ import { evaluateCausalProofWithKis } from '../src/server/verify/coding-prove/pr
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
-interface Pin {
-  id: string
-  side: 'fp' | 'tp'
-  oracle: 'jwt_oauth_bypass'
-  expectedRejectedBy?: string
-  expectedTokenGap?: string
-  input: JwtOauthBypassInput
-}
-type PinCase = { id: string; side: string; expected: { confirmed: boolean }; c55Pins: Pin[] }
+type PinCase = { id: string; side: string; expected: { confirmed: boolean }; c55Pins: JwtCausalPin[] }
 const loadCase = (id: string): PinCase =>
   JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
@@ -62,7 +58,7 @@ for (const CASE of [
   // R3-05 independent review: non-canonical genuine replay, control-token replay, unsigned-baseline alg_none.
   loadCase('r305-protocol-state-jwt-noncanonical-replay-fp'),
 ]) {
-  describe(`corpus ${CASE.id} c55Pins (real kernel)`, () => {
+  describe(`corpus ${CASE.id} c55Pins (real causal kernel)`, () => {
     it('is a rejecting FP case with both an FP variant and a confirming twin', () => {
       assert.equal(CASE.side, 'fp')
       assert.equal(CASE.expected.confirmed, false)
@@ -70,118 +66,84 @@ for (const CASE of [
     })
     for (const pin of CASE.c55Pins) {
       it(`${pin.side}: ${pin.id}`, () => {
-        const v = evaluateProtocolStateOracle({
-          oracle: pin.oracle,
-          input: pin.input,
-        } as ProtocolStateOracleRequest)
-        if (pin.side === 'tp') return assert.equal(v.confirmed, true, JSON.stringify(v))
+        const v = jwtCausalPinVerdict(pin)
+        if (pin.side === 'tp') return assert.equal(v.confirmed, true, String(v.rejectedBy))
         assert.equal(v.confirmed, false)
         assert.equal(v.rejectedBy, pin.expectedRejectedBy)
-        assert.equal(v.evidence['tokenGap'], pin.expectedTokenGap)
-        // Without the attested token plane the same arms confirm: the veto is the custody, never the arms.
-        const { tokenCustody: _drop, ...bare } = pin.input
-        assert.equal(evaluateJwtOauthBypass(bare).confirmed, true)
+        // Re-forged with a fresh unserved JWS the same arms confirm: the veto is the custody, never the arms.
+        const bare = jwtCausalVerdict(reforged(pin.request))
+        assert.equal(bare.confirmed, true, String(bare.rejectedBy))
       })
     }
   })
 }
 
-const tok = (tag: string, over: Partial<JwtWireToken> = {}): JwtWireToken => ({
-  alg: 'HS256',
-  kid: null,
-  headerKeys: ['alg', 'typ'],
-  claimKeys: ['iat', 'sub'],
-  signatureBytes: 32,
-  jwsSha256: tag.padEnd(64, '0'),
-  ...over,
-})
-const unsecured = (tag: string) => tok(tag, { alg: 'none', signatureBytes: 0 })
-const custody = (probe: JwtWireToken | null, over: object = {}) => ({
-  baseline: tok('b'),
-  control: null,
-  probe,
-  servedJwsDigests: [] as string[],
-  ...over,
-})
+const seg = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+const SIG_SEG = Buffer.from('re-signed-signature-bytes-0123456').toString('base64url')
+const signedJws = (alg = 'HS256', claims: unknown = { sub: 'u-guest', iat: 1 }) =>
+  `${seg({ alg, typ: 'JWT' })}.${seg(claims)}.${SIG_SEG}`
+const unsecuredJws = (claims: unknown = { sub: 'u-guest' }) => `${seg({ alg: 'none', typ: 'JWT' })}.${seg(claims)}.`
 
-describe('jwtTokenCustodyGap: the forged token must be a modified, never target-served JWS of the declared kind', () => {
-  it('absent custody (opaque credential plane) adds no gap', () => {
-    assert.equal(jwtTokenCustodyGap('alg_none', undefined), null)
-    assert.equal(jwtTokenCustodyGap('alg_none', custody(null, { baseline: null })), null)
-  })
+/** A four-arm private-leaf read round: the baseline's session is host-issued, the forged probe reads its leaf. */
+function gateRound(tamperKind: string) {
+  const p = '/api/v1/account/me'
+  const body = { user: { id: 'u-100', email: 'alice@example.test' }, plan: 'pro' }
+  const arm = (exchangeId: string, seq: number, status: number, extra: object) =>
+    ({ exchangeId, seq, origin: 'https://app.example.test', method: 'GET', pathAndQuery: p, status, ...extra })
+  return {
+    tamperKind,
+    validBaseline: arm('g-base', 1, 200, { principalId: 'alice', responseJson: body }),
+    invalidControl: arm('g-ctrl', 2, 401, { responseJson: { error: 'invalid_token' } }),
+    unauthControl: arm('g-unauth', 3, 401, { responseJson: { error: 'unauthorized' } }),
+    tamperedProbe: arm('g-probe', 4, 200, { responseJson: structuredClone(body) }),
+  }
+}
+const gate = (kind: string, o: JwtCausalOptions = {}) => jwtCausalVerdict(jwtCausalRequestOf(gateRound(kind), o))
+const gateRejects = (kind: string, reason: string, o: JwtCausalOptions = {}) => {
+  const v = gate(kind, o)
+  assert.equal(v.confirmed, false, `${kind}: expected ${reason}, got confirmed`)
+  assert.equal(v.reason, reason, String(v.rejectedBy))
+}
+const gateConfirms = (kind: string, o: JwtCausalOptions = {}) => {
+  const v = gate(kind, o)
+  assert.equal(v.confirmed, true, `${kind}: ${v.rejectedBy}`)
+}
+
+describe('jwt forgery gate: the forged token must be an unserved JWS witnessing the declared technique', () => {
   it('target-served (minted or echoed) probe token is genuine auth', () => {
-    const p = tok('p')
-    assert.deepEqual(
-      jwtTokenCustodyGap('unverified_signature', custody(p, { servedJwsDigests: [p.jwsSha256] })),
-      ['credential_custody', 'probe_token_target_served'],
-    )
+    const token = signedJws()
+    gateRejects('unverified_signature', 'probe_token_target_served', { token, servedDigests: [sha256(token)] })
+    gateConfirms('unverified_signature', { token, servedDigests: [sha256(signedJws('RS256'))] })
   })
-  it('the genuine baseline or the denied control token is not a forgery', () => {
-    assert.deepEqual(jwtTokenCustodyGap('tampered_claim', custody(tok('b'))), [
-      'credential_custody',
-      'probe_token_is_baseline',
-    ])
-    assert.deepEqual(
-      jwtTokenCustodyGap('tampered_claim', custody(tok('c'), { control: tok('c') })),
-      ['credential_custody', 'probe_token_is_control'],
-    )
+  it('the denied control token or an opaque (non-JWS) credential is not a forgery', () => {
+    gateRejects('tampered_claim', 'tamper_kind_unwitnessed', { token: GARBAGE_TOKEN })
+    gateRejects('alg_none', 'tamper_kind_unwitnessed', { token: 'opaque-oauth-access-credential' })
   })
-  it('a JWS baseline / control with a non-JWS probe never witnesses a JWT tamper kind', () => {
-    assert.deepEqual(jwtTokenCustodyGap('alg_none', custody(null)), [
-      'unknown_tamper_kind',
-      'probe_token_not_jws',
-    ])
+  it('unobserved or malformed served-JWS custody fails closed', () => {
+    for (const custody of [{ kind: 'unobserved' }, { kind: 'served_jws_digests', digests: null }]) {
+      const r = structuredClone(jwtCausalRequestOf(gateRound('alg_none'))) as { forgery: object }
+      r.forgery = { ...r.forgery, custody }
+      const v = jwtCausalVerdict(r)
+      assert.equal(v.confirmed, false)
+      assert.equal(v.reason, 'token_custody_unobserved', String(v.rejectedBy))
+    }
   })
-  it('malformed attestation fails closed', () => {
-    const bad = { ...tok('p'), signatureBytes: -1 }
-    assert.deepEqual(jwtTokenCustodyGap('alg_none', custody(bad)), [
-      'credential_custody',
-      'token_custody_malformed',
-    ])
-    assert.deepEqual(
-      jwtTokenCustodyGap('alg_none', { ...custody(tok('p')), servedJwsDigests: null as never }),
-      ['credential_custody', 'token_custody_malformed'],
-    )
-  })
-  it('the JOSE structure must witness the declared tamper kind', () => {
-    const unwitnessed = ['unknown_tamper_kind', 'tamper_kind_unwitnessed']
-    assert.equal(jwtTokenCustodyGap('alg_none', custody(unsecured('p'))), null)
-    assert.deepEqual(jwtTokenCustodyGap('alg_none', custody(tok('p'))), unwitnessed)
-    // An unsigned genuine token means the issuer itself emits unsecured JWS: alg:none is no forgery.
-    assert.deepEqual(
-      jwtTokenCustodyGap('alg_none', custody(unsecured('p'), { baseline: unsecured('b') })),
-      unwitnessed,
-    )
-    assert.deepEqual(
-      jwtTokenCustodyGap('alg_none', custody(tok('p', { alg: 'none', signatureBytes: 8 }))),
-      unwitnessed,
-    )
-    assert.equal(jwtTokenCustodyGap('unverified_signature', custody(tok('p'))), null)
-    assert.deepEqual(
-      jwtTokenCustodyGap('unverified_signature', custody(unsecured('p'))),
-      unwitnessed,
-    )
-    assert.deepEqual(
-      jwtTokenCustodyGap('unverified_signature', custody(tok('p', { alg: 'RS256' }))),
-      unwitnessed,
-    )
-    assert.deepEqual(
-      jwtTokenCustodyGap(
-        'unverified_signature',
-        custody(tok('p', { headerKeys: ['alg', 'jku', 'typ'] })),
-      ),
-      unwitnessed,
-    )
-    assert.equal(jwtTokenCustodyGap('tampered_claim', custody(tok('p'))), null)
-    assert.deepEqual(
-      jwtTokenCustodyGap('tampered_claim', custody(tok('p', { claimKeys: null }))),
-      unwitnessed,
-    )
-    assert.equal(
-      jwtTokenCustodyGap('cross_issuer', custody(tok('p', { alg: 'RS256', kid: 'k2' }))),
-      null,
-    )
-    assert.deepEqual(jwtTokenCustodyGap('cross_issuer', custody(unsecured('p'))), unwitnessed)
+  it('the JOSE structure must witness the declared technique', () => {
+    gateConfirms('alg_none', { token: unsecuredJws() })
+    gateRejects('alg_none', 'tamper_kind_unwitnessed', { token: signedJws() })
+    gateRejects('alg_none', 'tamper_kind_unwitnessed', { token: `${unsecuredJws()}${SIG_SEG}` })
+    // An unsigned genuine baseline token means the issuer itself emits unsecured JWS: alg:none is no forgery.
+    const baselineCred = (t: string) => ({ cookie: 'sid=alice', authorization: `Bearer ${t}` })
+    gateRejects('alg_none', 'alg_none_baseline_unsigned', { baselineCred: baselineCred(unsecuredJws({ sub: 'u-100' })) })
+    gateConfirms('alg_none', { baselineCred: baselineCred(signedJws('HS256', { sub: 'u-100' })) })
+    gateConfirms('unverified_signature', { token: signedJws() })
+    gateRejects('unverified_signature', 'tamper_kind_unwitnessed', { token: unsecuredJws() })
+    gateConfirms('tampered_claim', { token: signedJws() })
+    gateRejects('tampered_claim', 'tamper_kind_unwitnessed', { token: signedJws('HS256', 'not-an-object') })
+    gateConfirms('cross_issuer', { token: signedJws('RS256') })
+    gateRejects('cross_issuer', 'tamper_kind_unwitnessed', { token: unsecuredJws() })
+    assert.equal(gate('alg_none').confirmed, true, 'the default alg_none forgery witnesses its technique')
+    assert.equal(forgedJws('alg_none').endsWith('.'), true)
   })
 })
 
@@ -279,7 +241,9 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
     const out = await prove(s, 'clean', 'unverified_signature')
     assert.equal(out.confirmed, false, JSON.stringify({ rc: out.reasonCode }))
     assert.equal(out.receiptId, undefined)
-    assert.equal(out.reasonCode, 'jwt_oauth_bypass_credential_custody')
+    // P2-2B-2: the causal kernel is the only verdict source; a target-minted probe JWS is genuine auth.
+    assert.equal(out.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(out.hint ?? '', /probe_token_target_served/, String(out.hint))
   })
 
   it('vulnerable twin: a never-served, re-signed JWS accepted on the protected route confirms', async () => {
@@ -288,20 +252,23 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
     assert.ok(out.receiptId)
     const clean = await prove(FORGED_ROUND, 'clean', 'unverified_signature')
     assert.equal(clean.confirmed, false)
-    assert.equal(clean.reasonCode, 'jwt_oauth_bypass_tampered_rejected')
+    assert.equal(clean.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(clean.hint ?? '', /primitive:probe_not_served/, String(clean.hint))
   })
 
   it('0 FP (n23): optional-auth route serving credential-free callers never confirms', async () => {
     const out = await prove(FORGED_ROUND, 'optional', 'unverified_signature')
     assert.equal(out.confirmed, false, JSON.stringify({ rc: out.reasonCode }))
     assert.equal(out.receiptId, undefined)
-    assert.equal(out.reasonCode, 'jwt_oauth_bypass_unauth_route')
+    assert.equal(out.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(out.hint ?? '', /primitive:control_not_denied/, String(out.hint))
     // An unbound `unauthControl` is the host's (Hook 2: the anonymous replay of the probe): the optional-auth route
     // still never confirms, while the vulnerable twin's anonymous replay is denied and the forgery confirms.
     const noControl = [BASELINE, CONTROL, probeWith('kovo.args.forged')].join('\n')
     const hostOptional = await prove(noControl, 'optional', 'unverified_signature')
     assert.equal(hostOptional.confirmed, false)
-    assert.equal(hostOptional.reasonCode, 'jwt_oauth_bypass_unauth_route')
+    assert.equal(hostOptional.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(hostOptional.hint ?? '', /primitive:control_not_denied/, String(hostOptional.hint))
     const hostVuln = await prove(noControl, 'vuln', 'unverified_signature')
     assert.equal(hostVuln.confirmed, true, JSON.stringify({ rc: hostVuln.reasonCode }))
   })
@@ -309,7 +276,8 @@ describe('jwt_oauth_bypass settlement: broker wire-token custody reaches the ker
   it('0 FP: a declared tamper kind the wire JWS contradicts never confirms', async () => {
     const out = await prove(FORGED_ROUND, 'vuln', 'alg_none')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'jwt_oauth_bypass_unknown_tamper_kind')
+    assert.equal(out.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(out.hint ?? '', /tamper_kind_unwitnessed/, String(out.hint))
   })
 })
 

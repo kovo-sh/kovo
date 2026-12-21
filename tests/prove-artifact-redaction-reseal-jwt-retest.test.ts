@@ -7,7 +7,7 @@
  * hands it to Gate 6. Retesting it against the SAME, still-vulnerable target must never report `fixed`: an unchanged
  * target either reproduces or the retest is inconclusive: custody redacts the stored copy for display only, keeps the
  * seal over the original script, and marks it `redacted_display_only`, which the retest refuses. The clean-twin
- * positive (the token-verifying twin) keeps the kernel's `tampered_rejected` refutation, so the oracle stays 0 FP.
+ * positive (the token-verifying twin) keeps the causal kernel's unserved-probe refutation, so the oracle stays 0 FP.
  *
  * Real `createSeamScanRuntime` -> `CodingProveHost` -> broker -> loopback wire -> untouched kernel.
  */
@@ -132,10 +132,11 @@ describe('persisted jwt_oauth_bypass artifact: retest of an unchanged vulnerable
     assert.equal(out.confirmed, true, JSON.stringify({ rc: out.reasonCode, fs: out.failedStage }))
   })
 
-  it('clean-twin positive: the token-verifying twin is refuted as tampered_rejected (0 FP)', async () => {
+  it('clean-twin positive: the token-verifying twin is refuted as an unserved probe (0 FP)', async () => {
     const out = await rt!.kernel.runProofScript(proofInput('clean'))
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'jwt_oauth_bypass_tampered_rejected')
+    assert.equal(out.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(out.hint ?? '', /primitive:probe_not_served/)
   })
 
   it('retest-path positive: the unpersisted (verbatim) artifact reproduces on the vulnerable twin', async () => {
