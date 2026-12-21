@@ -224,6 +224,19 @@ function carriesComponent(value: string, name: string): boolean {
   return false
 }
 
+/**
+ * Env slots whose meaning is fixed by spec: the libpq env vars (`PGDATABASE` / `PGUSER` / `PGPASSWORD`) and the
+ * official postgres image's init vars (`POSTGRES_DB` / `POSTGRES_USER` / `POSTGRES_PASSWORD`).
+ */
+const POSTGRES_ENV_SLOTS: ReadonlyMap<string, 'database' | 'credential'> = new Map([
+  ['PGDATABASE', 'database'],
+  ['POSTGRES_DB', 'database'],
+  ['PGUSER', 'credential'],
+  ['PGPASSWORD', 'credential'],
+  ['POSTGRES_USER', 'credential'],
+  ['POSTGRES_PASSWORD', 'credential'],
+])
+
 type PostgresEnvValue =
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'rewritten'; readonly value: string }
@@ -232,8 +245,7 @@ type PostgresEnvValue =
 /**
  * One env value against the live postgres database: postgres / JDBC URLs and libpq conninfo strings are rewritten
  * component-exactly (credentials untouched); a bare value equal to the live name is rewritten only when it cannot
- * also be the live user / password (the libpq env slots are exact by spec: `PGDATABASE` is the database, `PGUSER` /
- * `PGPASSWORD` are credentials), else refused;
+ * also be the live user / password (spec-exact env slots disambiguate: see {@link POSTGRES_ENV_SLOTS}), else refused;
  * any other value still carrying the live name as a URL / DSN component (an unrecognized DSN scheme) is refused.
  */
 function rewritePostgresEnvValue(
@@ -280,8 +292,14 @@ function rewritePostgresEnvValue(
       : { kind: 'refused' }
   }
   if (value === db) {
-    if (key === 'PGDATABASE') return { kind: 'rewritten', value: target }
-    if (key === 'PGUSER' || key === 'PGPASSWORD') return { kind: 'unchanged' }
+    switch (POSTGRES_ENV_SLOTS.get(key)) {
+      case 'database':
+        return { kind: 'rewritten', value: target }
+      case 'credential':
+        return { kind: 'unchanged' }
+      case undefined:
+        break
+    }
     const credential = live.auth.kind === 'password_env' ? live.auth.password : null
     return db === live.user || db === credential
       ? { kind: 'refused' }
