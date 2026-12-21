@@ -1,0 +1,130 @@
+{
+  "id": "r305-qa-p1-c60-f82cf577d9-oob-stored-readback-write-8ed7ad8837e7-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review (qa-p1-c60-f82cf577d9) rejecting FP: stored create -> trigger where an admin persona writes a by-design internal integration webhook carrying the live collector carrier and a member persona later only fires the sync hop. The internal sentinel serves a host-held companion secret (internal_hit receipt) that the trigger's sealed response echoes, so the K4 tier derives Tier A response_secret_readback on the trigger hop. A Tier A readback resting on an internal_hit is the same public-to-private crossing as the Tier B internal_service_boundary and must clear the same carrier-writer gate on the WRITE arm: an admin / owner writer is the product working (oob_internal_writer_privileged) on every entry point. Clean twins: a member / viewer-written carrier confirms response_secret_readback; an external readback_served receipt never rests on an internal hit and is unaffected.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Stored admin-written internal webhook read back through a member trigger (non-confirmable)",
+    "vulnClass": "ssrf",
+    "impact": "Only an admin-configured internal integration fetched a private URL; the member who fired the delivery wrote no carrier, so no non-privileged actor crossed the boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched the stored internal webhook URL and echoed the sentinel secret when the member ran sync.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/notes/n-1/sync"
+  },
+  "personas": [
+    {
+      "handle": "admin_ops",
+      "roleLabel": "admin",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-admin-session"
+    },
+    {
+      "handle": "member_dev",
+      "roleLabel": "member",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-c60-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "cw",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/integrations/webhooks",
+      "persona": "admin_ops",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_ctl\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": "member_dev",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"preview\":null}",
+      "requestJson": {}
+    },
+    {
+      "id": "pw",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/integrations/webhooks",
+      "persona": "admin_ops",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"wh_1\"}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes/n-1/sync",
+      "persona": "member_dev",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"preview\":\"a3f1c9e07b2d4f6a8c1e3b5d7f9a0c2e\"}",
+      "requestJson": {}
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: Tier A internal-hit readback on an admin-written stored carrier (oob_internal_writer_privileged)\" }"
+  },
+  "source": "independent_review"
+}
