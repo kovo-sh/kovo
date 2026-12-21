@@ -44,7 +44,11 @@ async function waitForDelivery(path, timeoutMs = 5_000) {
 }
 
 const seed = JSON.parse(readFileSync(join(HERE, 'seed.json'), 'utf8'))
-const services = Object.keys(seed).filter(k => k !== 'tokens')
+const seeded = Object.keys(seed).filter(k => k !== 'tokens')
+// PROBE_SERVICES (comma list) narrows the run to the services behind the Kovo compatibility layer (`--through-layer`).
+const selected = (process.env.PROBE_SERVICES ?? '').split(',').filter(Boolean)
+for (const s of selected) if (!seeded.includes(s)) throw new Error(`PROBE_SERVICES names ${s}, which the seed lacks`)
+const services = selected.length > 0 ? selected : seeded
 
 async function waitReady(port) {
   const deadline = Date.now() + READY_TIMEOUT_MS
@@ -68,6 +72,7 @@ const modules = readdirSync(join(HERE, 'services'))
   .sort()
 for (const file of modules) {
   const mod = await import(join(HERE, 'services', file))
+  if (!services.includes(mod.service)) continue
   console.error(`[probe] ${mod.service}`)
   try {
     records.push(

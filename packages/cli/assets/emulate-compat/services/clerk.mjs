@@ -1,5 +1,7 @@
 // Clerk Backend API (`@clerk/backend`) and Clerk as an OAuth/OIDC provider. Emulate 0.15.0's Clerk has no strict
 // mode: it answers a made-up secret key as a real one, so the gate here is what makes Clerk safe to emulate.
+// Emulate answers `application/json; charset=UTF-8`, which @clerk/backend reads as text (it parses JSON only on exactly
+// `application/json`), and wraps `GET /v1/users` in a `{data,total_count}` envelope where Clerk returns a bare array.
 import {
   authorizationCredential,
   credentialGate,
@@ -7,8 +9,12 @@ import {
   seedTokenKeys,
   vendorJson,
 } from '../credential-gate.mjs'
+import { isObject, mediaType, replaceJson, successJson } from '../fix-json.mjs'
 
 export const service = 'clerk'
+
+/** Statuses whose answer carries no body (a Response refuses one). */
+const NULL_BODY = new Set([101, 204, 205, 304])
 
 /**
  * @param {{ seed: Record<string, any>, tokens: unknown }} ctx the `clerk` seed entry and the seed's top-level tokens
@@ -44,5 +50,32 @@ export function fixes({ tokens }) {
           'application/json',
         ),
     }),
+    {
+      // Clerk sends exactly `application/json`; @clerk/backend compares the header byte for byte before parsing.
+      id: 'clerk-json-content-type',
+      probe: 'response Content-Type parsed as JSON by @clerk/backend',
+      appliesTo: () => true,
+      async onResponse(res) {
+        const type = res.headers.get('content-type')
+        if (NULL_BODY.has(res.status) || mediaType(type) !== 'application/json' || type === 'application/json')
+          return { kind: 'pass' }
+        const headers = new Headers(res.headers)
+        headers.set('content-type', 'application/json')
+        const response = new Response(await res.body(), { status: res.status, headers })
+        return { kind: 'replace', response, note: 'content-type-application-json' }
+      },
+    },
+    {
+      // `GET /v1/users` answers a bare array of users in Clerk (the count is `GET /v1/users/count`); Emulate's
+      // envelope makes @clerk/backend's getUserList return the envelope itself as `data`.
+      id: 'clerk-users-list-array',
+      probe: 'users.getUserList pagination (limit + offset + totalCount)',
+      appliesTo: req => req.method === 'GET' && req.url.pathname === '/v1/users',
+      async onResponse(res) {
+        const body = await successJson(res)
+        if (!isObject(body) || !Array.isArray(body.data)) return { kind: 'pass' }
+        return replaceJson(res, body.data, 'users-envelope-to-array')
+      },
+    },
   ]
 }

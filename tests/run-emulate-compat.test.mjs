@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -64,6 +65,7 @@ function setup(t) {
   const log = join(dir, 'docker.log')
   writeFileSync(log, '')
   const results = join(dir, 'results.json')
+  const layerResults = join(dir, 'results-layer.json')
   const out = join(dir, 'table.md')
   const env = probe => ({
     ...process.env,
@@ -78,7 +80,8 @@ function setup(t) {
       .split('\n')
       .filter(Boolean)
       .map(line => JSON.parse(line))
-  return { dir, bin, results, out, env, calls, args: ['--results', results, '--out', out] }
+  const args = ['--results', results, '--layer-results', layerResults, '--out', out]
+  return { dir, bin, results, layerResults, out, env, calls, args }
 }
 
 /** The container names and network the run created, read back from its own docker calls. */
@@ -118,7 +121,7 @@ test('full run parses the last stdout line of the probe, writes results + table,
   assert.equal(r.status, 0, r.stderr)
   const run = parseRun(JSON.parse(readFileSync(FIXTURE, 'utf8')))
   assert.deepEqual(JSON.parse(readFileSync(results, 'utf8')), run)
-  assert.equal(readFileSync(out, 'utf8'), renderMarkdown(run))
+  assert.equal(readFileSync(out, 'utf8'), renderMarkdown(run, null))
   const log = calls()
   assert.ok(log.some(c => c[0] === 'build'))
   for (const c of log.filter(c => c[0] === 'run')) {
@@ -173,4 +176,86 @@ test('run mode rejects duplicate or mode-mismatched flags with exit 8', () => {
     assert.equal(r.status, 8, argv.join(' '))
     assert.match(r.stderr, /^usage: /)
   }
+})
+
+/** The fixture's records for the services the layer serves, as the probe container prints them through the layer. */
+function layerDocument(dir) {
+  const plain = JSON.parse(readFileSync(FIXTURE, 'utf8'))
+  const doc = {
+    ...plain,
+    records: plain.records.map(r => ({ ...r, result: { kind: 'works' } })),
+  }
+  const path = join(dir, 'layer-doc.json')
+  writeFileSync(path, JSON.stringify(doc))
+  return path
+}
+
+test('--through-layer runs the layer from the repo (read-only) in front of Emulate and joins the plain run', t => {
+  const { dir, results, layerResults, out, env, calls, args } = setup(t)
+  writeFileSync(results, readFileSync(FIXTURE, 'utf8'))
+  const r = spawnSync(process.execPath, [RUNNER, '--through-layer', ...args], {
+    encoding: 'utf8',
+    env: { ...env('ok'), FAKE_DOCKER_DOC: layerDocument(dir) },
+  })
+  assert.equal(r.status, 0, r.stderr)
+  const plain = parseRun(JSON.parse(readFileSync(FIXTURE, 'utf8')))
+  const layer = parseRun(JSON.parse(readFileSync(layerResults, 'utf8')))
+  assert.ok(layer.records.every(rec => rec.result.kind === 'works'))
+  assert.equal(readFileSync(results, 'utf8'), readFileSync(FIXTURE, 'utf8'), 'the plain results are left as they were')
+  assert.equal(readFileSync(out, 'utf8'), renderMarkdown(plain, layer))
+  assert.match(r.stdout, /^clerk +works 3 {2}differs 0 {2}missing 0 {2}unsafe 0$/m)
+
+  const log = calls()
+  const [server, probe] = log.filter(c => c[0] === 'run')
+  const services = readdirSync(join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat', 'services'))
+    .map(f => f.replace(/\.mjs$/, ''))
+    .sort()
+    .join(',')
+  const mount = server[server.indexOf('--volume') + 1]
+  assert.equal(mount, `${join(ROOT, 'packages', 'cli', 'assets', 'emulate-compat')}:/opt/kovo-compat:ro`)
+  assert.deepEqual(server.slice(server.indexOf('/opt/kovo-compat/layer.mjs')), [
+    '/opt/kovo-compat/layer.mjs',
+    'start',
+    '--host',
+    '0.0.0.0',
+    '--seed',
+    '/opt/probe/seed.json',
+    '--service',
+    services,
+  ])
+  assert.ok(probe.includes(`PROBE_SERVICES=${services}`))
+  for (const c of [server, probe]) assert.ok(c.includes('--cap-drop=ALL') && c.includes('--read-only'))
+  assertCleanedUp(log)
+})
+
+test('--through-layer without a plain run, or with a run that does not join, fails and writes nothing', t => {
+  const missing = setup(t)
+  const r = spawnSync(process.execPath, [RUNNER, '--through-layer', ...missing.args], {
+    encoding: 'utf8',
+    env: missing.env('ok'),
+  })
+  assert.equal(r.status, 1)
+  assert.match(r.stderr, /ENOENT.*results\.json/)
+  assert.equal(missing.calls().length, 0, 'no Docker call without the plain run to join')
+  assert.equal(existsSync(missing.layerResults) || existsSync(missing.out), false)
+
+  const odd = setup(t)
+  writeFileSync(odd.results, readFileSync(FIXTURE, 'utf8'))
+  const doc = JSON.parse(readFileSync(layerDocument(odd.dir), 'utf8'))
+  doc.records.push({ service: 'clerk', call: 'a call the plain run lacks', result: { kind: 'works' } })
+  writeFileSync(join(odd.dir, 'odd.json'), JSON.stringify(doc))
+  const joined = spawnSync(process.execPath, [RUNNER, '--through-layer', ...odd.args], {
+    encoding: 'utf8',
+    env: { ...odd.env('ok'), FAKE_DOCKER_DOC: join(odd.dir, 'odd.json') },
+  })
+  assert.equal(joined.status, 1)
+  assert.match(joined.stderr, /a call the plain run lacks, which the plain run does not/)
+  assert.equal(existsSync(odd.layerResults) || existsSync(odd.out), false)
+  assertCleanedUp(odd.calls())
+})
+
+test('--through-layer is a run-mode flag: with --render it is a usage error', () => {
+  const r = spawnSync(process.execPath, [RUNNER, '--render', FIXTURE, '--through-layer'], { encoding: 'utf8' })
+  assert.equal(r.status, 8)
+  assert.match(r.stderr, /^usage: .*--through-layer/)
 })

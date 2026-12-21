@@ -970,7 +970,7 @@
       "call": "expand[] on retrieve (prices.retrieve expand product)",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['product'] ignored: product is \"prod_VWE60Y3GDBIOPuOe\" (the SDK sends expand[0]=product)",
+        "detail": "expand: ['product'] ignored: product is \"prod_yr_AEKc_D6hwf8P8\" (the SDK sends expand[0]=product)",
         "fixable": "yes"
       }
     },
@@ -979,7 +979,7 @@
       "call": "expand[] on create (POST body expand)",
       "result": {
         "kind": "differs",
-        "detail": "expand in the POST body ignored: customer is \"cus_-dYTYyVF7rvT1g0N\"",
+        "detail": "expand in the POST body ignored: customer is \"cus_tKChWAVMTY6mUzL4\"",
         "fixable": "yes"
       }
     },
@@ -988,7 +988,7 @@
       "call": "expand data.* on list",
       "result": {
         "kind": "differs",
-        "detail": "expand: ['data.product'] ignored on list: product is \"prod_VWE60Y3GDBIOPuOe\"",
+        "detail": "expand: ['data.product'] ignored on list: product is \"prod_yr_AEKc_D6hwf8P8\"",
         "fixable": "yes"
       }
     },

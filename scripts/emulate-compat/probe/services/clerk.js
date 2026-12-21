@@ -70,7 +70,11 @@ export async function run({ seed, tokens }) {
   /** Raw Backend API read, used to pick ids so each probe stays independent of the SDK's deserializer. */
   const raw = async path =>
     (await fetch(`${apiUrl}${path}`, { headers: { authorization: `Bearer ${secretKey}` } })).json()
-  const someUserId = async () => (await raw('/v1/users?limit=1')).data[0].id
+  // Clerk answers GET /v1/users with a bare array; Emulate alone wraps it in {data,total_count}.
+  const someUserId = async () => {
+    const list = await raw('/v1/users?limit=1')
+    return (Array.isArray(list) ? list : list.data)[0].id
+  }
   out.push(
     await p('users.createUser', () =>
       expectOk(

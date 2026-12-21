@@ -1,16 +1,25 @@
 // One service's proxy in the Kovo compatibility layer: listens on the seed's public port, runs the service's fixes, and
 // forwards to Emulate on its internal loopback port. The upstream address is fixed when the proxy is built
 // (127.0.0.1:<internal port>); nothing in a request (Host header, absolute-form target) can steer it anywhere else.
-// Bodies stream through untouched unless a fix asks to read one. A fix that throws answers 502 (fail closed).
+// Bodies stream through untouched unless a fix asks to read one. A fix that throws answers 502 (fail closed). Response
+// fixes chain: a fix that replaces Emulate's answer hands the replacement to the next fix, and the last one is sent.
 import http from 'node:http'
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 
 /**
- * @typedef {{ method: string, url: URL, headers: Headers, body: () => Promise<Buffer> }} FixRequest the request as
- *   the fixes see it: `url` holds only the path and query (its origin is a placeholder), `body()` buffers on first use
- * @typedef {{ status: number, headers: Headers, body: () => Promise<Buffer> }} FixResponse Emulate's answer
+ * @typedef {{
+ *   method: string,
+ *   url: URL,
+ *   headers: Headers,
+ *   body: () => Promise<Buffer>,
+ *   emulate: (path: string, init: { method: string, headers: Headers }) => Promise<Response>,
+ * }} FixRequest the request as the fixes see it: `url` holds only the path and query (its origin is a placeholder),
+ *   `body()` buffers on first use, `emulate()` sends a sub-request to this service's Emulate on loopback (a fix that
+ *   needs a linked object reads it from Emulate, never from anywhere else)
+ * @typedef {{ status: number, headers: Headers, body: () => Promise<Buffer> }} FixResponse Emulate's answer, or the
+ *   previous fix's replacement of it
  * @typedef {{ kind: 'forward' }
- *   | { kind: 'rewrite', headers: Headers, body: Buffer, note: string }
+ *   | { kind: 'rewrite', url: URL, headers: Headers, body: Buffer, note: string }
  *   | { kind: 'respond', response: Response, note: string }} RequestOutcome
  * @typedef {{ kind: 'pass' } | { kind: 'replace', response: Response, note: string }} ResponseOutcome
  * @typedef {{
@@ -158,6 +167,7 @@ export function createProxy({ service, upstreamPort, fixes, log }) {
       sendFailure(res, 'kovo_compat_bad_target', 'The Kovo compatibility layer cannot forward this request target.')
       return
     }
+    let target = url
     const method = incoming.method ?? 'GET'
     let headers = toHeaders(incoming.headers)
     const readIncoming = lazyBody(incoming)
@@ -166,11 +176,14 @@ export function createProxy({ service, upstreamPort, fixes, log }) {
     /** @type {FixRequest} */
     const req = {
       method,
-      url,
+      get url() {
+        return target
+      },
       get headers() {
         return headers
       },
       body: async () => replaced ?? (replaced = await readIncoming.read()),
+      emulate: (path, init) => subRequest(upstreamPort, path, init),
     }
     /** @type {Fix | null} */
     let current = null
@@ -184,6 +197,8 @@ export function createProxy({ service, upstreamPort, fixes, log }) {
           case 'forward':
             break
           case 'rewrite':
+            if (outcome.url.origin !== PARSE_ORIGIN) throw new Error('a rewritten target must keep only a path and query')
+            target = outcome.url
             headers = new Headers(outcome.headers)
             replaced = outcome.body
             note(fix, req, outcome.note)
@@ -198,10 +213,12 @@ export function createProxy({ service, upstreamPort, fixes, log }) {
         }
       }
       current = null
-      const upstream = await forward(upstreamPort, method, url, headers, replaced ?? incoming)
+      const upstream = await forward(upstreamPort, method, target, headers, replaced ?? incoming)
       const upstreamBody = lazyBody(upstream)
       /** @type {FixResponse} */
-      const answer = { status: upstream.statusCode ?? 502, headers: toHeaders(upstream.headers), body: upstreamBody.read }
+      let answer = { status: upstream.statusCode ?? 502, headers: toHeaders(upstream.headers), body: upstreamBody.read }
+      /** @type {Buffer | null} the body of the last replacement; null while Emulate's own answer stands */
+      let replacement = null
       for (const fix of applicable) {
         if (fix.onResponse === undefined) continue
         current = fix
@@ -209,16 +226,23 @@ export function createProxy({ service, upstreamPort, fixes, log }) {
         switch (outcome.kind) {
           case 'pass':
             break
-          case 'replace':
+          case 'replace': {
             note(fix, req, outcome.note)
-            upstream.resume()
-            await sendResponse(res, outcome.response)
-            return
+            const bytes = Buffer.from(await outcome.response.arrayBuffer())
+            replacement = bytes
+            answer = { status: outcome.response.status, headers: new Headers(outcome.response.headers), body: async () => bytes }
+            break
+          }
           default:
             assertNever(outcome)
         }
       }
       current = null
+      if (replacement !== null) {
+        if (!upstreamBody.started()) upstream.resume()
+        await sendResponse(res, new Response(replacement, { status: answer.status, headers: answer.headers }))
+        return
+      }
       if (upstreamBody.started()) {
         // A fix read the body, which consumed the stream: send the buffered bytes as they came.
         const body = await upstreamBody.read()
@@ -234,10 +258,10 @@ export function createProxy({ service, upstreamPort, fixes, log }) {
       incoming.resume()
       const why = error instanceof Error ? error.message : String(error)
       if (current !== null) {
-        log(`kovo-compat service=${service} fix=${current.id} failed ${method} ${url.pathname}`)
+        log(`kovo-compat service=${service} fix=${current.id} failed ${method} ${target.pathname}`)
         sendFailure(res, 'kovo_compat_fix_failed', `Kovo compatibility layer fix ${current.id} failed: ${why}`)
       } else {
-        log(`kovo-compat service=${service} upstream=unreachable ${method} ${url.pathname}`)
+        log(`kovo-compat service=${service} upstream=unreachable ${method} ${target.pathname}`)
         sendFailure(res, 'kovo_compat_upstream_failed', `Kovo compatibility layer could not reach Emulate's ${service}: ${why}`)
       }
     }
@@ -260,4 +284,17 @@ function forward(port, method, url, headers, body) {
     if (Buffer.isBuffer(body)) req.end(body)
     else body.pipe(req)
   })
+}
+
+/**
+ * A fix's own request to Emulate on loopback, as a Web `Response`. Only a path (`/v1/...`) is accepted, so the origin
+ * is always 127.0.0.1 and the layer's port; the response body is decoded by `fetch`.
+ * @param {number} port @param {string} path @param {{ method: string, headers: Headers }} init
+ * @returns {Promise<Response>}
+ */
+function subRequest(port, path, init) {
+  const origin = `http://127.0.0.1:${port}`
+  const url = path.startsWith('/') && !path.startsWith('//') ? new URL(path, origin) : null
+  if (url === null || url.origin !== origin) throw new Error(`a fix may only request a path on Emulate, not ${JSON.stringify(path)}`)
+  return fetch(url, { method: init.method, headers: init.headers, redirect: 'manual' })
 }
