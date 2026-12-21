@@ -315,7 +315,11 @@ export function isHighRiskCarrierKey(key: string): boolean {
     .split(/[^A-Za-z0-9]+/)
     .filter(segment => segment === segment.toLowerCase() || segment === segment.toUpperCase())
     .map(segment => segment.toLowerCase())
-    .some(segment => [...HIGH_RISK_PATH_SUBJECTS].some(subject => segment.startsWith(subject) || segment.endsWith(subject)))
+    .some(segment =>
+      [...HIGH_RISK_PATH_SUBJECTS].some(
+        subject => segment.startsWith(subject) || segment.endsWith(subject),
+      ),
+    )
 }
 
 /**

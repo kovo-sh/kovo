@@ -95,21 +95,42 @@ describe('persona tenants: structural label shapes, no tenant wordlist', () => {
     classifyPersonaMetadata(input).tenants.sort()
 
   it('one declared-privilege pair fixes the role column for the whole membership list', () => {
-    assert.deepEqual(tenantsOf({ handle: 'p', roleLabel: 'memberships=org_a:guest,org_b:viewer' }), ['org_a', 'org_b'])
-    assert.deepEqual(tenantsOf({ handle: 'p', roleLabel: 'memberships=guest:org_a,viewer:org_b' }), ['org_a', 'org_b'])
-    assert.deepEqual(tenantsOf({ handle: 'p', memberships: ['org_a:guest', 'org_b:admin'] }), ['org_a', 'org_b'])
+    assert.deepEqual(
+      tenantsOf({ handle: 'p', roleLabel: 'memberships=org_a:guest,org_b:viewer' }),
+      ['org_a', 'org_b'],
+    )
+    assert.deepEqual(
+      tenantsOf({ handle: 'p', roleLabel: 'memberships=guest:org_a,viewer:org_b' }),
+      ['org_a', 'org_b'],
+    )
+    assert.deepEqual(tenantsOf({ handle: 'p', memberships: ['org_a:guest', 'org_b:admin'] }), [
+      'org_a',
+      'org_b',
+    ])
     // No declared side anywhere: role-first, the kernel membership grammar.
-    assert.deepEqual(tenantsOf({ handle: 'p', roleLabel: 'memberships=guest:org_a,staff:org_b' }), ['org_a', 'org_b'])
+    assert.deepEqual(tenantsOf({ handle: 'p', roleLabel: 'memberships=guest:org_a,staff:org_b' }), [
+      'org_a',
+      'org_b',
+    ])
   })
 
   it('a key=value annotation is metadata whatever the key; (tenant) / [tenant] shapes stay tenant facts', () => {
-    assert.deepEqual(tenantsOf({ handle: 'p', roleLabel: 'member [slug=acme] id=7 email=a@b.example' }), [])
-    assert.deepEqual(tenantsOf({ handle: 'p', roleLabel: 'member (org-a) [org_c]' }), ['org_a', 'org_c'])
+    assert.deepEqual(
+      tenantsOf({ handle: 'p', roleLabel: 'member [slug=acme] id=7 email=a@b.example' }),
+      [],
+    )
+    assert.deepEqual(tenantsOf({ handle: 'p', roleLabel: 'member (org-a) [org_c]' }), [
+      'org_a',
+      'org_c',
+    ])
     const cls = classifyPersonaMetadata({ handle: 'p', roleLabel: 'email=a@b.example, id=x:y' })
     assert.equal(cls.multiTenant, false)
   })
 
   it('declared privilege names and "no tenant" sentinels are never tenants', () => {
-    assert.deepEqual(tenantsOf({ handle: 'p', roleLabel: 'viewer (admin) [anon]', tenants: ['public', 'org_a'] }), ['org_a'])
+    assert.deepEqual(
+      tenantsOf({ handle: 'p', roleLabel: 'viewer (admin) [anon]', tenants: ['public', 'org_a'] }),
+      ['org_a'],
+    )
   })
 })
