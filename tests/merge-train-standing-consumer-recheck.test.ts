@@ -140,6 +140,7 @@ test('SIGTERM after a landing cycle stops the daemon without waiting on the in-f
       standingFile: join(f.state, 'standing.json'),
       log,
       onRedLock: async () => false,
+      onRedFixForward: async () => ({ kind: 'none', reason: 'no_lock' }) as const,
       runCycle: runCycle as never,
     },
   )

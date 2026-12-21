@@ -3,6 +3,7 @@ import type { TicketLanding } from './merge-batch-ticket-landing.mts'
 import type { MainRedFact } from './merge-batch-main-red.mts'
 import type { OperatorHold } from './merge-train-operator.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
+import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { CoalesceOpts, CoalesceResult } from './merge-train-coalesce.mts'
 import type { DeclaredNodeTicket } from './merge-train-remerge-facts.mts'
 import type { SameShaHolder } from './merge-train-reslice.mts'
@@ -96,6 +97,30 @@ export declare function enqueueBranch(
 ): MergeTrainTicket & { readonly refused?: string; readonly sameSha?: SameShaHolder }
 /** Queued tickets plus in-flight tickets whose claimant pid is dead. */
 export declare function claimableCount(file?: string): number
+/** Is a `critical` ticket of `scope` (merge-train-critical-scope.mts) claimable now? */
+export declare function criticalClaimable(file: string | undefined, scope: CriticalScope): boolean
+/** Claim ready tickets oldest first (`criticalOnly`: only `critical` tickets of that scope; `max`: at most that many). */
+export declare function dequeueReadyBatch(opts?: {
+  readonly file?: string
+  readonly max?: number
+  readonly criticalOnly?: false | CriticalScope
+}): MergeTrainTicket[]
+/** Settle claimed tickets from merge-batch verdict rows in one locked write (shared verdict classifier). */
+export declare function applyBatchResults(
+  claimed: readonly { readonly branch: string; readonly sha: string }[],
+  results: readonly { readonly branch: string; readonly status: string }[],
+  opts: { readonly file?: string; readonly mainSha: string },
+): {
+  readonly landed: string[]
+  readonly requeued: string[]
+  readonly failed: string[]
+  readonly stale: string[]
+}
+/** Put claims back unsettled (no verdict: the claimant was stopped before one). */
+export declare function releaseClaims(
+  claimed: readonly { readonly branch: string; readonly sha: string }[],
+  opts?: { readonly file?: string },
+): boolean
 export {
   COALESCE_WINDOW_MS,
   FEEDER_LEASE_KINDS,

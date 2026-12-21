@@ -6,8 +6,9 @@
  * The consumer never discovers or enqueues branches: tickets come only from `enqueueBranch` producers.
  * It wakes on a queue-file change (fs.watch on the queue directory, because writes land via tmp + rename),
  * with an interval poll as fallback; each wake runs one rolling train (`drainRollingTrain`, which takes the
- * shared consumer flock non-blocking) when anything is claimable. `main-red.lock` -> idle after one red-revert
- * attempt per lock (`deps.onRedLock`: revert the culprit landing through the gate, then resume). The first
+ * shared consumer flock non-blocking) when anything is claimable. `main-red.lock` -> first land the oldest emergency
+ * (main-red fix-forward) ticket alone through the gate (`deps.onRedFixForward`, one per wake), else idle after one
+ * red-revert attempt per lock (`deps.onRedLock`: revert the culprit landing through the gate, then resume). The first
  * SIGINT/SIGTERM (or an `opts.abortSignal` abort) finishes the current cycle and exits 0; a second one kills the in-flight merge-batch
  * process group (SIGTERM, then SIGKILL after a grace period). The orphan repair sweep runs on its own interval
  * outside a red main, including while a merge-batch process is in flight, and right after a rolling-train cycle
@@ -22,6 +23,7 @@ import { CONSUMER_CODE_STALE_EXIT } from './merge-train-code-freshness.mts'
 import { liveSafeKillDeps, safeKill } from './merge-infra-safe-kill.mts'
 import { formatMergeLogClockLine } from './merge-log-clock.mts'
 import { childVerdict, exitStatus, type ChildExit } from './merge-infra-verdict.mts'
+import type { RedFixForwardAttempt } from './merge-train-red-fix-forward.mts'
 import {
   createPostLandingRecheck,
   registerStandingConsumer,
@@ -60,6 +62,9 @@ export interface DaemonDeps {
   /** Red-lock wake: one red-revert attempt (merge-train-red-revert.mts); true = the lock cleared, resume now.
    *  `abortSignal` is the daemon's second-signal abort: it kills the attempt's merge-batch gate group. */
   onRedLock: (abortSignal: AbortSignal) => Promise<boolean>
+  /** Red-lock wake, first: land the oldest emergency (main-red) ticket alone, waiving only the observed lock id
+   *  (merge-train-red-fix-forward.mts); `none` = no emergency ticket to land (the train idles on the lock). */
+  onRedFixForward: (abortSignal: AbortSignal) => Promise<RedFixForwardAttempt>
   /** One merge-batch consume cycle (`runConsumeCycle` in production); its `abortSignal` is the second-signal abort. */
   runCycle: (opts: CycleOpts) => Promise<ConsumeCycleResult>
 }
@@ -316,7 +321,9 @@ export async function runQueuedDaemon(opts: ConsumerOpts, deps: DaemonDeps): Pro
     while (!stopping) {
       try {
         if (existsSync(deps.redLock)) {
-          log(`idle — ${deps.redLock} present; no merges attempted`)
+          const fixForward = await deps.onRedFixForward(abort.signal)
+          if (fixForward.kind === 'attempted' && !existsSync(deps.redLock)) continue // landed: resume
+          if (fixForward.kind === 'none') log(`idle — ${deps.redLock} present; no merges attempted`)
           if (await deps.onRedLock(abort.signal)) continue
         } else if (claimableCount(file) > 0) {
           const r = await drainRollingTrain(trainOpts, drainDeps)
