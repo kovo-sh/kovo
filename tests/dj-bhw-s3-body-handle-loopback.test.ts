@@ -652,13 +652,17 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
       capture: async () => ({
         catalogDigest: '',
         tables: [],
+        ownershipDigest: '',
         capture: { kind: 'refused', reason: 'test' },
+        ownerParents: new Map(),
       }),
+      locate: async () => [],
     },
   })
   const state = {
     ...newRoundExecLedgers(),
     exchanges: [],
+    canaries: [],
     explore: false,
     settlementIntent: { kind: 'tenancy', mode: 'write' },
   } as unknown as RoundState
@@ -768,7 +772,7 @@ function seedRecordsDb(): string {
     CREATE TABLE containers (id TEXT PRIMARY KEY, owner_group_id INTEGER NOT NULL REFERENCES groups(id));
     CREATE TABLE records (id TEXT PRIMARY KEY, owner_group_id INTEGER NOT NULL REFERENCES groups(id),
       title TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'open', assignee_id UUID);
-    INSERT INTO groups (id, name) VALUES (1, 'g1'), (2, 'g2'), (3, 'g3');
+    INSERT INTO groups (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'carol');
     INSERT INTO containers (id, owner_group_id) VALUES ('${DB_ROWS.aliceContainer}', 1),
       ('${DB_ROWS.carolContainer}', 3);
     INSERT INTO records (id, owner_group_id, title) VALUES ('${DB_ROWS.victim}', 2, '${dbMarker(DB_ROWS.victim)}'),

@@ -105,7 +105,7 @@ function seedDb(): string {
       status INTEGER NOT NULL DEFAULT 100,
       note TEXT NOT NULL DEFAULT ''
     );
-    INSERT INTO groups (id, name) VALUES (1, 'g1'), (2, 'g2'), (3, 'g3');
+    INSERT INTO groups (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'carol');
     INSERT INTO records (id, owner_group_id, title) VALUES
       ('${ROWS.victim}', 2, '${marker(ROWS.victim)}'),
       ('${ROWS.alice}', 1, '${marker(ROWS.alice)}'),

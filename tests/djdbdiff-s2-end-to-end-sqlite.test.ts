@@ -84,7 +84,7 @@ after(async () => {
 })
 
 let dbSeq = 0
-function seedDb(): string {
+function seedDb(keyCollision: boolean): string {
   const file = join(dir, `lab-${++dbSeq}.sqlite`)
   const db = new DatabaseSync(file)
   db.exec(`
@@ -106,15 +106,17 @@ function seedDb(): string {
       owner_group_id INTEGER NOT NULL REFERENCES groups(id),
       title TEXT NOT NULL
     );
-    INSERT INTO groups (id, name) VALUES (1, 'g1'), (2, 'g2'), (3, 'g3');
+    INSERT INTO groups (id, name) VALUES (1, 'alice'), (2, 'bob'), (3, 'carol');
     INSERT INTO records (id, owner_group_id, title) VALUES
       ('${ROWS.victim}', 2, '${marker(ROWS.victim)}'),
       ('${ROWS.bobOther}', 2, '${marker(ROWS.bobOther)}'),
       ('${ROWS.alice}', 1, '${marker(ROWS.alice)}'),
       ('${ROWS.carol}', 3, '${marker(ROWS.carol)}');
     INSERT INTO notices (id, body) VALUES ('${ROWS.notice}', '${marker(ROWS.notice)}');
-    INSERT INTO tasks (id, owner_group_id, title) VALUES ('${ROWS.victim}', 1, '${TASK_MARKER}');
   `)
+  // G4 only: alice's task keyed by bob's record id (a row the live grant frontier reaches otherwise).
+  if (keyCollision)
+    db.exec(`INSERT INTO tasks (id, owner_group_id, title) VALUES ('${ROWS.victim}', 1, '${TASK_MARKER}')`)
   db.close()
   return file
 }
@@ -296,7 +298,7 @@ interface Scenario {
 }
 
 async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
-  const file = seedDb()
+  const file = seedDb(s.keyCollision === true)
   const seedRowsOf = (id: PersonaId): PersonaPlantedRow[] =>
     s.keyCollision === true && id === 'alice'
       ? [

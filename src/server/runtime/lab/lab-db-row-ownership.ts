@@ -722,8 +722,9 @@ export async function classifyRowWithFrontier(
     const ref = { table: target.table, pk: target.pk }
     const frontier = await frontierOf(plant, graph, ref, columns, values, signal)
     const links = new Map(frontier.map(f => [f.key, f.row] as const))
+    // A party identity row keeps its party custody even when it is also an FK ancestor of the row.
     for (const r of resolution.partyIdentityRows)
-      if (!links.has(rowKey(r)) && rowKey(r) !== rowKey(ref)) links.set(rowKey(r), r)
+      if (rowKey(r) !== rowKey(ref)) links.set(rowKey(r), r)
     if (links.size > DB_ROW_SNAPSHOT_MAX_ROWS) return { kind: 'truncated', cause: 'row_ceiling' }
     return { kind: 'classified', ...custody, links: [...links.values()] }
   } catch (err) {
