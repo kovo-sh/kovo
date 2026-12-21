@@ -317,10 +317,14 @@ const printer = ts.createPrinter({ removeComments: true })
  * The return expressions of a branch made only of returns: `return e`, `{ return e }`, or an `if/else` chain of such
  * branches (`tail` stands in for a missing final `else`). Null when any branch does anything else or returns bare.
  */
-function branchReturns(st: ts.Statement | undefined, tail: ts.Statement | undefined): ts.Expression[] | null {
+function branchReturns(
+  st: ts.Statement | undefined,
+  tail: ts.Statement | undefined,
+): ts.Expression[] | null {
   if (st === undefined) return tail === undefined ? null : branchReturns(tail, undefined)
   if (ts.isReturnStatement(st)) return st.expression ? [st.expression] : null
-  if (ts.isBlock(st)) return st.statements.length === 1 ? branchReturns(st.statements[0], undefined) : null
+  if (ts.isBlock(st))
+    return st.statements.length === 1 ? branchReturns(st.statements[0], undefined) : null
   if (ts.isIfStatement(st)) {
     const a = branchReturns(st.thenStatement, undefined)
     const b = branchReturns(st.elseStatement, tail)
@@ -360,7 +364,8 @@ function hollowBranchWrappers(rel: string, sf: ts.SourceFile): DeadWitnessFindin
     if (!HOLLOW_NAME.test(fn) || !ts.isBlock(body)) continue
     const sts = body.statements
     sts.forEach((st, i) => {
-      const tail = i === sts.length - 2 && ts.isReturnStatement(sts[i + 1]!) ? sts[i + 1] : undefined
+      const tail =
+        i === sts.length - 2 && ts.isReturnStatement(sts[i + 1]!) ? sts[i + 1] : undefined
       const exprs = ts.isIfStatement(st)
         ? branchReturns(st, tail)
         : ts.isSwitchStatement(st)

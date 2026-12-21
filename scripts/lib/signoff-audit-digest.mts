@@ -98,7 +98,13 @@ const scriptKindOf = (api: typeof ts, path: string): ts.ScriptKind =>
 function parkedTestsIn(path: string, text: string): ParkedTest[] {
   if (!PARKED_PREFILTER.some(m => text.includes(m))) return []
   const api = loadTs()
-  const sf = api.createSourceFile(path, text, api.ScriptTarget.Latest, true, scriptKindOf(api, path))
+  const sf = api.createSourceFile(
+    path,
+    text,
+    api.ScriptTarget.Latest,
+    true,
+    scriptKindOf(api, path),
+  )
   const hits: { pos: number; match: string }[] = []
   const propName = (n: ts.PropertyName): string | null =>
     api.isIdentifier(n) || api.isStringLiteral(n) ? n.text : null
