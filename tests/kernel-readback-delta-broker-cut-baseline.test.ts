@@ -81,10 +81,20 @@ test('@kernel a broker cut on either side alone (baseline or readback) never cre
     [true, false],
     [false, true],
   ] as const) {
-    const base = entry('base', 100, 'GET', baseCut ? cutDoc('r-1') : fullDoc('r-1', 'orig'), baseCut)
+    const base = entry(
+      'base',
+      100,
+      'GET',
+      baseCut ? cutDoc('r-1') : fullDoc('r-1', 'orig'),
+      baseCut,
+    )
     const rb = entry('rb', 300, 'GET', rbCut ? cutDoc('r-3') : fullDoc('r-3', 'x'), rbCut)
     const all = byId(base, mut, rb)
-    assert.equal(hasBracketingBaselineDelta(rb, mut, all), false, `baseCut=${baseCut} rbCut=${rbCut}`)
+    assert.equal(
+      hasBracketingBaselineDelta(rb, mut, all),
+      false,
+      `baseCut=${baseCut} rbCut=${rbCut}`,
+    )
     assert.equal(isBoundReadbackDelta(rb, mut, all), false, `baseCut=${baseCut} rbCut=${rbCut}`)
   }
 })

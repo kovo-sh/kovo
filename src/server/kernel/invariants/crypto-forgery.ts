@@ -461,7 +461,9 @@ function canonicalReadbackRouteKey(e: HydratableEntry): string {
 /** State-slice fingerprint for baseline bracketing (default: whole readback body; a broker-cut body is unread, null). */
 type ReadbackStateFp = (e: HydratableEntry) => string | null
 const wholeStateFp: ReadbackStateFp = e =>
-  carriesBrokerCutMark(e.step.responseHeaders) ? null : readbackStateFingerprint(e.step.json, e.step.body)
+  carriesBrokerCutMark(e.step.responseHeaders)
+    ? null
+    : readbackStateFingerprint(e.step.json, e.step.body)
 const idOf = (x: unknown): string | null =>
   typeof x === 'string' || typeof x === 'number' ? String(x).trim().toLowerCase() : null
 /** Hits of `ids` among scalar values and object keys: whole tree, iterative, uncapped, cycle-safe. */
