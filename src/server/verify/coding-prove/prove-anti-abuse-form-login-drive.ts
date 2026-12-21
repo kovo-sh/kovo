@@ -265,7 +265,8 @@ function formSlot(body: string, other: string): CredentialSlot | string {
   const rawKey = eq < 0 ? segments[at]! : segments[at]!.slice(0, eq)
   return {
     value,
-    with: v => segments.map((s, i) => (i === at ? rawKey + '=' + encodeURIComponent(v) : s)).join('&'),
+    with: v =>
+      segments.map((s, i) => (i === at ? rawKey + '=' + encodeURIComponent(v) : s)).join('&'),
   }
 }
 
@@ -287,11 +288,15 @@ function jsonSlot(body: string, other: string): CredentialSlot | string {
     return 'the guess and control objects differ in their keys'
   const differing = keys.filter(k => !Object.is(a[k], b[k]))
   const value = differing.length === 1 ? a[differing[0]!] : undefined
-  if (typeof value !== 'string') return 'the guess and control differ in other than one string field'
+  if (typeof value !== 'string')
+    return 'the guess and control differ in other than one string field'
   const literal = JSON.stringify(value)
   const at = body.indexOf(literal)
   if (at < 0 || body.indexOf(literal, at + 1) >= 0) return 'the credential value is not one literal'
-  return { value, with: v => body.slice(0, at) + JSON.stringify(v) + body.slice(at + literal.length) }
+  return {
+    value,
+    with: v => body.slice(0, at) + JSON.stringify(v) + body.slice(at + literal.length),
+  }
 }
 
 /**
