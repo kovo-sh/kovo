@@ -464,3 +464,19 @@ export type ObligationUnsat<
 export type ObligationResult<S> =
   | { readonly ok: true; readonly proofs: ProofOf<S> }
   | ObligationUnsat<CodesOf<S>, CausesOf<S>>
+
+/**
+ * P2-2A2 (`RT-P2-04`): why a closed reject refutes its claim, not merely leaves it open. Only a positive host fact
+ * refutes: `actor_holds_target` (host persona custody puts the judged target in the actor's own principal or tenant).
+ * Absence, ambiguity or truncation never refutes; it leaves an open goal.
+ */
+export type RefutationKind = 'actor_holds_target'
+/**
+ * P2-2A2: a reject code's derived goal state (tactic-engine steering, never a verdict input; the verdict stays the
+ * stage's). `open_goal`: no sealed fact contradicts the claim, so re-witnessing may still discharge it. `refuted`: a
+ * positive host fact contradicts the judged claim (`RefutationKind`; that target only, the lead may name another).
+ */
+export type OpenGoal<C extends string = string> =
+  | { readonly disposition: 'open_goal'; readonly code: C }
+  | { readonly disposition: 'refuted'; readonly code: C; readonly refutation: RefutationKind }
+export type CausalDisposition = OpenGoal['disposition']

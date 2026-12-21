@@ -77,13 +77,32 @@ export type Sender =
   | { readonly kind: 'credential_free' }
   | { readonly kind: 'stranger' }
 
-/** `row` is held by `who` (its principal OR tenant: a cross-namespace match only widens a veto, fail closed). */
-export const holds = (row: DbRowObservation, who: Owner): boolean =>
-  row.owner.kind === 'owned' &&
-  (norm(row.owner.principal) === who.principal || norm(row.owner.tenant) === who.tenant)
+/**
+ * P2-2A2 (`P0-05`): how a party is matched. `principal_or_tenant` (cross-tenant brackets): its principal OR tenant, a
+ * cross-namespace match only widening a veto (fail closed). `principal_only` (`intra_tenant_role`): its principal alone,
+ * so a same-tenant actor and owner never collapse into one party (nor a sender of their shared tenant into `tenantless`).
+ */
+export type PartyMatchScope = 'principal_or_tenant' | 'principal_only'
 
-/** Who sent `arm` among `parties` (module doc). */
-export function senderOf(arm: CustodyArm, parties: readonly Party[]): Sender {
+/** `row` is held by `who` under `scope` (`PartyMatchScope`). */
+export const holds = (
+  row: DbRowObservation,
+  who: Owner,
+  scope: PartyMatchScope = 'principal_or_tenant',
+): boolean =>
+  row.owner.kind === 'owned' &&
+  (norm(row.owner.principal) === who.principal ||
+    (scope === 'principal_or_tenant' && norm(row.owner.tenant) === who.tenant))
+
+/**
+ * Who sent `arm` among `parties` under `scope` (module doc). Under `principal_only` a sender of a party's tenant with no
+ * attested principal may be any of its co-tenant parties: `tenantless` (fail closed), never a `stranger`.
+ */
+export function senderOf(
+  arm: CustodyArm,
+  parties: readonly Party[],
+  scope: PartyMatchScope = 'principal_or_tenant',
+): Sender {
   const f = arm.fact
   if (f.isAnonymous) return { kind: 'credential_free' }
   if (f.tenant === null) return { kind: 'tenantless' }
@@ -91,8 +110,12 @@ export function senderOf(arm: CustodyArm, parties: readonly Party[]): Sender {
     f.canonicalActor === null ? null : norm(f.canonicalActor),
     norm(f.tenant),
   ]
-  const hits = parties.filter(p => p.principal === principal || p.tenant === tenant)
-  if (hits.length === 0) return { kind: 'stranger' }
+  const byTenant = (p: Party): boolean => scope === 'principal_or_tenant' && p.tenant === tenant
+  const hits = parties.filter(p => p.principal === principal || byTenant(p))
+  if (hits.length === 0)
+    return principal === null && parties.some(p => p.tenant === tenant)
+      ? { kind: 'tenantless' }
+      : { kind: 'stranger' }
   return hits.length === 1 ? { kind: 'party', party: hits[0]! } : { kind: 'tenantless' }
 }
 
