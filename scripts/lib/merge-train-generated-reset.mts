@@ -75,10 +75,13 @@ import {
 import { trainTriggerRows } from './merge-train-regen-scope.mts'
 import {
   allowedUnwiredTickets,
+  type BaseTicketedRow,
   KEEP_UNWIRED_FIELD,
   TICKETED_ADDITIONS_FIELD,
-  ticketAuthorized,
+  unauthorizedKeepUnwiredAdditions,
+  unauthorizedTicketedAdditions,
 } from './unwired-ticket-gate.mts'
+import { expandKeyAliases, loadRepoMoveLedger, type PathMoveLedger } from './path-aliases.ts'
 import {
   type CommittedCopy,
   type FencedRatchetRegen,
@@ -130,12 +133,6 @@ type Ctx = {
 }
 
 const say = (line: string) => void process.stderr.write(`${line}\n`)
-
-/** The unwired-baseline lists whose new rows need an `Allow-unwired-ticket` trailer (unwired-ticket-gate.mts). */
-const TICKET_GATED_FIELDS: ReadonlySet<string> = new Set([
-  TICKETED_ADDITIONS_FIELD,
-  KEEP_UNWIRED_FIELD,
-])
 
 /**
  * Every member's committed copy of `path` that differs from the copy at its fork point from `c.base` (the members that
@@ -251,25 +248,80 @@ function fenceReset(
   )
 }
 
+/** A ticket-gated row as the seed hands it to `admit` (any field may be missing or mistyped in a member's copy). */
+type GatedRow = { readonly key?: unknown; readonly ticket?: unknown; readonly expires?: unknown }
+
+const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+
+/**
+ * check-unwired's own shrink-only ticket gate (unwired-ticket-gate.mts, raisedUnwiredBaseline) for one seeded
+ * `ticketedAdditions` / `keepUnwired` row: newness and widening are read against base's rows through the move ledger's
+ * key aliases, so a ledger-moved row (the regen re-keys it onto the new path) is never a new admission. `null` =
+ * another field, or a row the gate admits; else the gate's refusal reasons.
+ */
+function ticketRefusal(
+  field: string,
+  row: GatedRow,
+  baseRows: (field: string) => readonly GatedRow[],
+  ledger: () => PathMoveLedger,
+  allowed: () => ReadonlySet<string>,
+): readonly string[] | null {
+  if (field !== TICKETED_ADDITIONS_FIELD && field !== KEEP_UNWIRED_FIELD) return null
+  const key = str(row.key)
+  const aliased = (k: string): string[] => [k, ...expandKeyAliases(k, ledger())]
+  const reasons =
+    field === TICKETED_ADDITIONS_FIELD
+      ? unauthorizedTicketedAdditions(
+          [{ key, ticket: str(row.ticket), expires: str(row.expires) }],
+          k => {
+            const byKey = new Map(baseRows(field).map(r => [str(r.key), r] as const))
+            const hit = aliased(k)
+              .map(a => byKey.get(a))
+              .find(r => r !== undefined)
+            return hit === undefined
+              ? undefined
+              : ({ ticket: str(hit.ticket), expires: str(hit.expires) } satisfies BaseTicketedRow)
+          },
+          allowed,
+        )
+      : unauthorizedKeepUnwiredAdditions(
+          [{ key, ticket: str(row.ticket) }],
+          k => {
+            const keys = new Set(baseRows(field).map(r => str(r.key)))
+            return aliased(k).some(a => keys.has(a))
+          },
+          allowed,
+        )
+  return reasons.length ? reasons : null
+}
+
 /**
  * A shrink-only row's reset copy: `baseText` seeded with every member's committed changes (`seedShrinkOnlyCopy`). A
- * new `ticketedAdditions` or `keepUnwired` record (both shrink-only in check-unwired) is admitted only when an
- * `Allow-unwired-ticket` trailer in base..tip names its ticket (read lazily; unwired-ticket-gate.mts). Throws on a git
- * fault or a seed its codec rejects (an infra fault).
+ * fresh `ticketedAdditions` or `keepUnwired` record (both shrink-only in check-unwired) is admitted by check-unwired's
+ * own gate (`ticketRefusal`: alias-aware over the merged tree's move ledger in `wt`, an `Allow-unwired-ticket` trailer
+ * in base..tip read lazily). Throws on a git fault, a malformed ledger or a seed its codec rejects (an infra fault).
  */
-function seededCopy(c: Ctx, path: string, baseText: string): string {
+function seededCopy(c: Ctx, wt: string, path: string, baseText: string): string {
   let tickets: ReadonlySet<string> | null = null
   const allowed = () => (tickets ??= allowedUnwiredTickets(c.repo, c.base, c.tip, c.env))
+  let ledger: PathMoveLedger | null = null
+  const moves = () => (ledger ??= loadRepoMoveLedger(wt))
+  let baseDoc: Record<string, unknown> | null = null
+  const baseRows = (field: string): readonly GatedRow[] => {
+    baseDoc ??= JSON.parse(baseText) as Record<string, unknown>
+    const rows = baseDoc[field]
+    return Array.isArray(rows)
+      ? rows.filter((r): r is GatedRow => typeof r === 'object' && r !== null)
+      : []
+  }
   const admit = (at: readonly string[], el: unknown): boolean => {
-    if (at.length !== 1 || !TICKET_GATED_FIELDS.has(at[0]!)) return true
-    const row = (typeof el === 'object' && el !== null ? el : {}) as {
-      key?: unknown
-      ticket?: unknown
-    }
-    if (ticketAuthorized(row, allowed())) return true
+    if (at.length !== 1) return true
+    const row: GatedRow = typeof el === 'object' && el !== null ? el : {}
+    const refused = ticketRefusal(at[0]!, row, baseRows, moves, allowed)
+    if (refused === null) return true
     say(
       `GENERATED_RESET_TICKET_REFUSED field=${at[0]} key=${String(row.key)} ` +
-        `ticket=${String(row.ticket)} (no Allow-unwired-ticket trailer in base..tip)`,
+        `ticket=${String(row.ticket)} (no Allow-unwired-ticket trailer in base..tip): ${oneLine(refused.join('; '))}`,
     )
     return false
   }
@@ -302,7 +354,7 @@ function resetRow(c: Ctx, wt: string, row: RegistryRow, baseText: string): RowRe
         : { kind: 'infra_fault', reason: out.detail }
     }
     case 'shrink-only-ratchet': {
-      const pre = seededCopy(c, row.path, baseText)
+      const pre = seededCopy(c, wt, row.path, baseText)
       writeFileSync(file, pre)
       const out = regen(row, wt, c.env)
       // A refusal keeps the seeded copy (never the raw base copy): the merged-tree gate reports real growth.
