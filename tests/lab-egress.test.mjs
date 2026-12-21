@@ -114,7 +114,14 @@ test('the gate parses a CONNECT target host:port itself, so a default port such 
   // A URL parser drops `:80` for http; the gate must still see a port and judge the host (403, not 400).
   assert.equal(await connectVia(g.port, 'plain.example:80'), 'HTTP/1.1 403 Forbidden')
   assert.equal(await connectVia(g.port, '[::2]:443'), 'HTTP/1.1 403 Forbidden')
-  for (const bad of ['plain.example', 'plain.example:', 'plain.example:0', 'a:80:443', 'user@h:443', 'h/x:443'])
+  for (const bad of [
+    'plain.example',
+    'plain.example:',
+    'plain.example:0',
+    'a:80:443',
+    'user@h:443',
+    'h/x:443',
+  ])
     assert.equal(await connectVia(g.port, bad), 'HTTP/1.1 400 Bad Request', bad)
   assert.deepEqual(
     g.lines.filter(l => l.kovoEgress === 'blocked').map(l => l.host),
