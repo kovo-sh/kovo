@@ -1,7 +1,8 @@
 /**
  * Emulate compatibility probe runner (manual; needs Docker and registry access to build the probe image).
  *
- *   node scripts/emulate-compat/run.mts                       build, run every probe, write results + table
+ *   node scripts/emulate-compat/run.mts [--results <results.json>] [--out <file.md>]
+ *                                                             build, run every probe, write results + table
  *   node scripts/emulate-compat/run.mts --render <results.json> [--out <file.md>]
  *                                                             regenerate the table from recorded results only
  *
@@ -41,21 +42,36 @@ const HARDENING = [
   '/tmp',
 ]
 
-type Args = { mode: 'run' } | { mode: 'render'; results: string; out: string }
+type Args =
+  | { mode: 'run'; results: string; out: string }
+  | { mode: 'render'; results: string; out: string }
 
+/** `--render <file>` selects render mode; `--results` (run mode only) and `--out` override the committed paths. */
 function parseArgs(argv: string[]): Args {
-  if (argv.length === 0) return { mode: 'run' }
-  if (argv[0] !== '--render' || argv[1] === undefined) throw new UsageError()
-  const rest = argv.slice(2)
-  if (rest.length === 0) return { mode: 'render', results: resolve(argv[1]), out: TABLE_MD }
-  if (rest[0] === '--out' && rest[1] !== undefined && rest.length === 2)
-    return { mode: 'render', results: resolve(argv[1]), out: resolve(rest[1]) }
-  throw new UsageError()
+  const flags = new Map<string, string>()
+  for (let i = 0; i < argv.length; i += 2) {
+    const [flag, value] = [argv[i], argv[i + 1]]
+    if (
+      !['--render', '--results', '--out'].includes(flag) ||
+      value === undefined ||
+      flags.has(flag)
+    )
+      throw new UsageError()
+    flags.set(flag, resolve(value))
+  }
+  const out = flags.get('--out') ?? TABLE_MD
+  const rendered = flags.get('--render')
+  if (rendered === undefined)
+    return { mode: 'run', results: flags.get('--results') ?? RESULTS_JSON, out }
+  if (flags.has('--results')) throw new UsageError()
+  return { mode: 'render', results: rendered, out }
 }
 
 class UsageError extends Error {
   constructor() {
-    super('usage: node scripts/emulate-compat/run.mts [--render <results.json> [--out <file.md>]]')
+    super(
+      'usage: node scripts/emulate-compat/run.mts [--results <results.json>] [--out <file.md>] | --render <results.json> [--out <file.md>]',
+    )
   }
 }
 
@@ -118,7 +134,7 @@ function runProbe(args: string[]): Promise<string> {
   })
 }
 
-async function fullRun(): Promise<number> {
+async function fullRun(args: Extract<Args, { mode: 'run' }>): Promise<number> {
   const version = spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], {
     encoding: 'utf8',
   })
@@ -194,9 +210,9 @@ async function fullRun(): Promise<number> {
     }
     const document = stdout.trim().split('\n').at(-1) ?? ''
     const run = parseRun(JSON.parse(document))
-    writeFileSync(RESULTS_JSON, `${JSON.stringify(run, null, 2)}\n`)
-    console.log(`wrote ${relative(process.cwd(), RESULTS_JSON)}`)
-    writeTable(run, TABLE_MD)
+    writeFileSync(args.results, `${JSON.stringify(run, null, 2)}\n`)
+    console.log(`wrote ${relative(process.cwd(), args.results) || args.results}`)
+    writeTable(run, args.out)
     return EXIT.ok
   } finally {
     cleanup()
@@ -214,7 +230,7 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.usage
   }
   try {
-    return args.mode === 'render' ? render(args) : await fullRun()
+    return args.mode === 'render' ? render(args) : await fullRun(args)
   } catch (err) {
     console.error(`[emulate-compat] ${(err as Error).message}`)
     return EXIT.error
