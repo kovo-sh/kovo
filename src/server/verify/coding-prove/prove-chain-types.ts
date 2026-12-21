@@ -115,7 +115,7 @@ export interface EscalationView {
 export type ChainActorAdmission =
   | { readonly kind: 'anon' }
   | { readonly kind: 'low' }
-  | { readonly kind: 'handshake_attested'; readonly principal: string | null }
+  | { readonly kind: 'handshake_attested' }
   | { readonly kind: 'refused'; readonly why: string }
 
 /** A bound browser pivot resolved against the run fact log: its recorded trace ids and planted nonce digest. */
