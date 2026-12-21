@@ -83,7 +83,6 @@ const SHRINK_ONLY_DEBT: Readonly<Record<string, number>> = {
  */
 const LEGACY_DEBT: Readonly<Record<string, number>> = {
   'choreography-loopback-twin': 1,
-  'dj-rcp-s4-rolling-cookie-loopback': 1,
   'tenancy-b10a-third-tenant-control-loopback-twin': 1,
 }
 const DEBT_ANNOTATION = /kovo-twin-debt:\s*([a-z-]+:[a-z][\w-]*)/

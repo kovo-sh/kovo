@@ -14,6 +14,7 @@ import { type GlobalKillSwitch } from '../../kill-switch.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   jarCookieSupersedesVault,
   parseCookieHeaderPairs,
@@ -33,12 +34,17 @@ import {
   type WireCredentialProvenance,
 } from './broker-types.ts'
 import { addVaultSecretDigests } from './broker-ephemeral-tokens.ts'
-import { type JarCaptureHost, syncObservedJarCsrf } from './broker-exchange-cookie-stage.ts'
+import {
+  type JarCaptureHost,
+  setCookieLinesOf,
+  syncObservedJarCsrf,
+} from './broker-exchange-cookie-stage.ts'
 import { BrokerWsBase } from './broker-ws.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 import type { PersonaRoundLease } from './persona-round-lease.ts'
 import type { ExchangeCtx } from './spi.ts'
 import {
+  allSetCookiesToleratedForJar,
   bumpJarOnPersonaDrift,
   computeNonCookieContextHeaderDigest,
   computeSentCookieSources,
@@ -320,8 +326,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   /**
    * DJ-RCP S2: open the hop's principal interval right before its wire dispatch (persona hops only) and settle it on
    * every wire exit (`ctx.hop.release` runs in the `wire` stage's `finally`, `BrokerDenied` / errors included). The
-   * settle bumps the persona's `principalEpoch` when the hop's response carried `Set-Cookie` (jar-less and
-   * `frozen_jar` hops too, CE-22) or no response landed (unknown server effect).
+   * settle bumps the persona's `principalEpoch` when no response landed (unknown server effect) or the landed hop may
+   * have moved the principal (`hopMovesPrincipal`). It runs before the jar capture, so it reads the pre-capture jar.
    */
   protected stampHopJarLineage(
     s: ExchangeHopState,
@@ -363,7 +369,36 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       release?.()
       const res = ctx.response
       const landed = res !== null && res !== prior && res.protocol !== 'ws' ? res.raw : null
-      hop.settle({ bumpEpoch: landed === null || landed.headers['set-cookie'] !== undefined })
+      hop.settle({
+        bumpEpoch: landed === null || hopMovesPrincipal(landed, ctx.hop.method, s.jar, s.url),
+      })
     }
   }
+}
+
+/** RFC 9110 refusals that change no server state: 400 / 422 validation, 403 forbidden, non-gone 404 (kernel parity). */
+const CLEAN_REFUSAL_STATUSES: ReadonlySet<number> = new Set([400, 403, 404, 422])
+
+/**
+ * DJ-RCP FIX2: a landed hop moves its persona's `principalEpoch` when it is a non-read that is not a clean refusal, a
+ * `3xx`, or carries any `Set-Cookie` that is not wholly an `allSetCookiesToleratedForJar` re-issue (jar-less,
+ * `frozen_jar`, cut and unparseable lines included, CE-22). The same decision keeps the jar incarnation quiet at capture.
+ */
+function hopMovesPrincipal(
+  landed: RawHttpResponse,
+  method: string | null,
+  jar: SessionJar | undefined,
+  url: URL,
+): boolean {
+  const read = method !== null && isReplaySafeReadMethod(method)
+  if (!read && !CLEAN_REFUSAL_STATUSES.has(landed.status)) return true
+  if (landed.status >= 300 && landed.status <= 399) return true
+  if (landed.headers['set-cookie'] === undefined) return false
+  return !allSetCookiesToleratedForJar({
+    status: landed.status,
+    jar,
+    setCookieLines: setCookieLinesOf(landed),
+    url: url.href,
+    responseSetCookieHeaderTruncated: landed.setCookieLineTruncated === true,
+  })
 }

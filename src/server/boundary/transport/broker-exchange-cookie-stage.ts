@@ -27,8 +27,8 @@ import {
 } from './broker-jar.ts'
 import type { BrowserRequestInitiator, RawHttpResponse } from './broker-types.ts'
 import {
+  allSetCookiesToleratedForJar,
   bumpJarIncarnation,
-  isToleratedCookieRotation,
   type JarCookieWrite,
   type PrincipalLineageRegistry,
   writeJarCookies,
@@ -76,11 +76,17 @@ const csrfMapKeyOf = (url: URL): string =>
 const echoKeyOf = (origin: string, cookieName: string): string => `${origin}\0${cookieName}`
 const runOf = (jar: SessionJar): string | null => (jar.runId === 'default' ? null : jar.runId)
 
+/** The response's raw `Set-Cookie` lines (absent = none). */
+export function setCookieLinesOf(response: Pick<RawHttpResponse, 'headers'>): readonly string[] {
+  const raw = response.headers['set-cookie']
+  return raw === undefined ? [] : Array.isArray(raw) ? raw : [raw]
+}
+
 /**
  * Settle a response's `Set-Cookie` writes and CSRF carriers into `jar` (retired / transient values land in `opts`). A
  * `frozen_jar` session (`roundReadbackJarSessionKey`) absorbs nothing: its sends keep presenting their first-use
- * snapshot however the server rotates its cookies. Every absorbed write moves the jar incarnation except a
- * `isToleratedCookieRotation` re-issue; a cut raw `Set-Cookie` line (unparsed) moves it too (DJ-RCP S2).
+ * snapshot however the server rotates its cookies. Every absorbed write moves the jar incarnation unless the whole
+ * response is an `allSetCookiesToleratedForJar` re-issue; a cut raw `Set-Cookie` line (unparsed) moves it too (DJ-RCP S2).
  */
 export function captureJarCookiesAndCsrf(
   host: JarCaptureHost,
@@ -93,6 +99,14 @@ export function captureJarCookiesAndCsrf(
 ): void {
   if (sessionScopeOf(jar.session)?.kind === 'frozen_jar') return
   if (response.setCookieLineTruncated === true) bumpJarIncarnation(host.lineage, jar.runId, jar)
+  // One decision over the PRE-capture jar, shared with the hop settle's `principalEpoch` bump (never disagree).
+  const tolerated = allSetCookiesToleratedForJar({
+    status: response.status,
+    jar,
+    setCookieLines: setCookieLinesOf(response),
+    url: url.href,
+    responseSetCookieHeaderTruncated: response.setCookieLineTruncated === true,
+  })
   const maxCookies = Math.max(1, Math.min(host.maxCookiesPerJar, 64))
   const csrfMapKey = csrfMapKeyOf(url)
   for (const item of parseSetCookieHeaderEntries(response.headers, url)) {
@@ -117,15 +131,6 @@ export function captureJarCookiesAndCsrf(
     item.entry.writeCount = (existing?.writeCount ?? 0) + 1
     item.entry.rotatedFromResponse = true
     item.entry.vaultValueAtWrite = vaultCookiesAtRequest?.get(item.entry.name)
-    const tolerated = isToleratedCookieRotation({
-      status: response.status,
-      existingEntryKey: existing !== undefined,
-      action: item.action,
-      singleEntryForName:
-        [...jar.cookies.values()].filter(c => c.name === item.entry.name).length === 1,
-      oldValue: existing?.value ?? '',
-      newValue: item.entry.value,
-    })
     const write = { kind: 'set', key: item.entry.key, entry: item.entry } as const
     writeJarCookies(host.lineage, jar, [write], tolerated ? 'tolerated_rotation' : 'bump')
     const token = doubleSubmitTokenOf(jar, url, item.entry, host.decodeToken)
