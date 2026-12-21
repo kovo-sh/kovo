@@ -75,6 +75,8 @@ export interface DbSnapshotReadOutcome {
   readonly ownershipDigest: string
   readonly capture: DbRowRead
   readonly ownerParents: ReadonlyMap<string, readonly DbRowRef[]>
+  /** Handles of the round personas the live plane resolved no identity row for (an actor among them never arms). */
+  readonly unresolvedParties: readonly string[]
 }
 
 /** Where one host canary sits: the ONE keyed row holding it, or why no single row can be named. */
@@ -258,7 +260,15 @@ export async function captureDbRowSnapshot(
     capture: DbRowRead,
     ownershipDigest = '',
     ownerParents: ReadonlyMap<string, readonly DbRowRef[]> = none,
-  ): DbSnapshotReadOutcome => ({ catalogDigest, tables, ownershipDigest, capture, ownerParents })
+    unresolvedParties: readonly string[] = [],
+  ): DbSnapshotReadOutcome => ({
+    catalogDigest,
+    tables,
+    ownershipDigest,
+    capture,
+    ownerParents,
+    unresolvedParties,
+  })
   if (keyed.length > DB_ROW_SNAPSHOT_MAX_ROWS)
     return outcome('', { kind: 'truncated', cause: 'row_ceiling' })
   let resolution: LiveOwnershipResolution
@@ -279,7 +289,8 @@ export async function captureDbRowSnapshot(
     if (c.kind === 'truncated')
       return outcome(catalogDigest, { kind: 'truncated', cause: c.cause }, digest)
     const rows = observationsOf(graph, located, c.custody)
-    return outcome(catalogDigest, { kind: 'complete', rows, links: c.links }, digest, c.ownerParents)
+    const complete = { kind: 'complete', rows, links: c.links } as const
+    return outcome(catalogDigest, complete, digest, c.ownerParents, resolution.unresolvedParties)
   } catch (err) {
     if (signal.aborted)
       return outcome(catalogDigest, { kind: 'truncated', cause: 'read_aborted' }, digest)

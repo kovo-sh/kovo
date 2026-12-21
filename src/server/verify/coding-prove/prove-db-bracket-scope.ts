@@ -32,7 +32,9 @@ import type {
   DbRowRead,
   DbRowTarget,
   DbSnapshotOwnershipContext,
+  DbSnapshotReadOutcome,
 } from '../../runtime/lab/db-row-snapshot.ts'
+import { canonicalPersonaId } from './persona-aliases.ts'
 import type { LabPlantPersona } from '../../runtime/lab/lab-db-plant-startup.ts'
 import { priorRunPersonasOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
@@ -58,6 +60,13 @@ export function sealedCapture(read: DbRowRead): DbSnapshotCapture {
   const digest = computeDbSnapshotDigest(rows, links)
   return { kind: 'complete', rows, links, rowCount: rows.length, digest }
 }
+
+/** One signed read's live plane as a bracket keeps it beside the fact (`DbSnapshotReadOutcome` members). */
+export type ReadPlane = Pick<DbSnapshotReadOutcome, 'ownerParents' | 'unresolvedParties'>
+
+/** The probe's actor has no live identity row (by persona id or canonical alias): its link to the row is unseen. */
+export const actorUnresolved = (plane: ReadPlane, actor: string): boolean =>
+  plane.unresolvedParties.includes(actor) || plane.unresolvedParties.includes(canonicalPersonaId(actor))
 
 /** The bound snapshot port of the run (`null`: no lab DB, nothing is bracketed). */
 export const boundSnapshotPort = (core: ProveHostCore) =>
@@ -140,6 +149,8 @@ function roundCanariesOf(core: ProveHostCore, state: RoundState): RoundCanary[] 
     if (c.kind !== 'victimCanary' || seeded.has(c.plaintext)) return []
     const [only, ...more] = carriersOf(state, c.plaintext)
     const owner = personas.find(p => p.id === only)
+    // CE-6: a canary several personas sent (a non-owner echo) has no one owner: never a bracket target.
+    if (more.length > 0) core.onCounter?.('coding_prove.db_canary_locate.owner_ambiguous')
     return owner === undefined || more.length > 0
       ? []
       : [{ owner, plaintext: c.plaintext, planted: null }]

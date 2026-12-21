@@ -52,10 +52,12 @@ import {
   exchangesBetween,
   hopRequestValues,
   locatedTargetsOf,
+  actorUnresolved,
   norm,
   sealedCapture,
   sealedRoundLedgerOf,
   type LocatedTarget,
+  type ReadPlane,
 } from './prove-db-bracket-scope.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, roundHostOrder } from './prove-host-order.ts'
@@ -77,7 +79,7 @@ interface ReadBracketState {
   readonly ownership: DbSnapshotOwnershipContext
   peer: { readonly arm: CausalArm; readonly dispatch: ArmDispatch<CausalArm> } | null
   readonly reads: Map<ReadPhase, { readonly fact: HostDbRowSnapshotFact; readonly read: DbRowRead }>
-  readonly ownerParents: Map<ReadPhase, ReadonlyMap<string, readonly { table: string; pk: string }[]>>
+  readonly planes: Map<ReadPhase, ReadPlane>
   settled: DbRowReadSettleOutcome | null
 }
 
@@ -203,7 +205,7 @@ async function captureRead(
     ledger.signingKey,
   )
   b.reads.set(phase, { fact, read: read.capture })
-  b.ownerParents.set(phase, read.ownerParents)
+  b.planes.set(phase, read)
   return fact
 }
 
@@ -239,7 +241,7 @@ export async function bracketDbRowReadPreWindow(
     ...scope,
     peer: null,
     reads: new Map(),
-    ownerParents: new Map(),
+    planes: new Map(),
     settled: null,
   }
   READ_BRACKETS.set(state, b)
@@ -332,7 +334,7 @@ function readPremiseOf(b: ReadBracketState): DbRowGrantPremise {
   const row = pre.read.rows.find(r => r.table === b.target.table && r.pk === b.target.pk)
   if (row?.owner.kind !== 'owned' || norm(row.owner.principal) !== owner.principal)
     return hostPlantedRowCustodyOf(null)
-  const fkParents = b.ownerParents.get('sPre')?.get(rowKey(b.target)) ?? []
+  const fkParents = b.planes.get('sPre')?.ownerParents.get(rowKey(b.target)) ?? []
   return hostPlantedRowCustodyOf({
     table: b.target.table,
     pk: b.target.pk,
@@ -378,6 +380,10 @@ async function settleOnce(input: DbReadBracketSettleInput, b: ReadBracketState):
   if (ownerPersona === undefined) return unarmed('db_bracket_owner_unresolved')
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return unarmed(`tenancy_${tenancy.reason}`)
+  // CE-2 / CE-8: an actor the live plane cannot pin to one identity row may be linked to the row unseen.
+  const plane = b.planes.get('sPre')
+  if (plane === undefined || actorUnresolved(plane, probe.actorPersona))
+    return unarmed('db_bracket_actor_identity_unresolved')
   const key = state.dbRowSnapshots.signingKey
   if (!verifyHostDbRowSnapshotFact(sPre, key) || !verifyHostDbRowSnapshotFact(sPost, key))
     return unarmed('db_bracket_incomplete')
@@ -414,7 +420,9 @@ async function settleOnce(input: DbReadBracketSettleInput, b: ReadBracketState):
   }
   const verdict = evaluateCausalProofWithKis(core, request)
   if (!verdict.ok) {
-    core.onCounter?.(`coding_prove.db_row_read.vetoed.${verdict.rejectCode}`)
+    const u = verdict.unsat
+    // The stage's own closed reject (`db_row_diff_*`) names the veto; an obligation miss names its family code.
+    core.onCounter?.(`coding_prove.db_row_read.vetoed.${'cause' in u ? verdict.rejectCode : u.reason}`)
     return { kind: 'settled', confirmed: false, result: causalMissRejection(pathTemplate, verdict) }
   }
   core.onCounter?.('coding_prove.db_row_read.confirmed')

@@ -42,6 +42,7 @@ import type { CrossTenantDeltaRequest } from '../../kernel/index.ts'
 import { comparePrivilege, normalizeRole } from '../../kernel/invariants/oracle-invariants-1.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import type { DbRowTarget } from '../../runtime/lab/db-row-snapshot.ts'
+
 import { rowKey } from '../../runtime/lab/lab-db-seed-adoption-fk-walk.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
@@ -50,6 +51,7 @@ import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import { peerControlArm } from './prove-control-first-arms.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import {
+  actorUnresolved,
   boundSnapshotPort,
   buildLiveDbBracketScope,
   exchangesBetween,
@@ -61,6 +63,7 @@ import {
   sealedCapture,
   sealedRoundLedgerOf,
   sealedRowsOf,
+  type ReadPlane,
 } from './prove-db-bracket-scope.ts'
 import { bracketDbRowReadPreWindow } from './prove-db-read-bracket.ts'
 import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
@@ -113,11 +116,8 @@ function predecessorOf(phase: DbBracketPhase): DbBracketPhase | null {
   }
 }
 
-/** Each signed read's `owned` rows' live direct owner FK parents (`rowKey` -> parents), for the custody premise. */
-const OWNER_PARENTS = new WeakMap<
-  HostDbRowSnapshotFact,
-  ReadonlyMap<string, readonly { readonly table: string; readonly pk: string }[]>
->()
+/** Each signed read's live plane: its `owned` rows' direct owner FK parents and its unresolved parties. */
+const READ_PLANES = new WeakMap<HostDbRowSnapshotFact, ReadPlane>()
 
 /**
  * The ONE planted row of another principal the hop addresses (`null`: none, several, or an ambiguous address), read
@@ -176,7 +176,7 @@ export function livePremiseOf(
   const custody = row?.owner
   if (custody?.kind !== 'owned' || norm(custody.principal) !== owner.principal)
     return hostPlantedRowCustodyOf(null)
-  const fkParents = OWNER_PARENTS.get(first)?.get(rowKey(target)) ?? []
+  const fkParents = READ_PLANES.get(first)?.ownerParents.get(rowKey(target)) ?? []
   const foreign = new Set(
     plantedPersonasOf(core)
       .filter(p => p.tenant !== owner.tenant)
@@ -338,7 +338,7 @@ export async function captureRoundDbSnapshot(
     },
     ledger.signingKey,
   )
-  OWNER_PARENTS.set(fact, read.ownerParents)
+  READ_PLANES.set(fact, read)
   ledger.snapshots.push({ phase, fact })
   return fact
 }
@@ -540,10 +540,14 @@ export async function armDbRowDiffRequest(
   if (ownerPersona === undefined) return { kind: 'unarmed', reason: 'db_bracket_owner_unresolved' }
   const tenancy = derivePersonaTenancy(core.personaMap, probe.actorPersona, ownerPersona.id)
   if (!tenancy.ok) return { kind: 'unarmed', reason: `tenancy_${tenancy.reason}` }
+  const first = opened.find(x => x.phase === 's0PreControl')?.fact
+  // CE-2 / CE-8: an actor the live plane cannot pin to one identity row may be linked to the row unseen.
+  const plane = first === undefined ? undefined : READ_PLANES.get(first)
+  if (plane === undefined || actorUnresolved(plane, probe.actorPersona))
+    return { kind: 'unarmed', reason: 'db_bracket_actor_identity_unresolved' }
   const sealed = sealedRoundLedgerOf(core, state, probe, controls, s0.startOrder)
   if (sealed.kind === 'unarmed') return sealed
   const { ledger, priorRunExchanges } = sealed
-  const first = opened.find(x => x.phase === 's0PreControl')?.fact
   const bracket: DbRowDiffBracketArgs = {
     probeId: probe.exchangeId,
     controlIds: controls.map(e => e.exchangeId),

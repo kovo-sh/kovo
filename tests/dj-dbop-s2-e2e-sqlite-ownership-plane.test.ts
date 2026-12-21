@@ -1,0 +1,476 @@
+/**
+ * DJ-DB-OWNERSHIP-PLANE S2 end-to-end (<5s, `$0`, Rung 1): a real SQLite lab database behind a real 127.0.0.1 app,
+ * driven through the real prove host (real `RequestBroker` persona injection, real `HostFactLog`, untouched
+ * `createKernel()`), with `dbSnapshots` bound by the production `bindLabDbSnapshotPort` (live FK ownership plane +
+ * canary locator over the same file; a `node:sqlite` engine executor stands in for `docker exec <db> sqlite3`).
+ * Core law: the DB proves ownership, the wire proves non-entitlement.
+ *   - TP-1: alice reads bob's HOST-PLANTED note with a small-integer key (`/api/notes/1`): `sPre`, anon + third-tenant
+ *     (carol) replays, probe, `sPost`, carol's own-row run; round 1 CONFIRMS on the kernel's read stage (bob's canary
+ *     locates the row); the mandatory round 2 is vetoed today by the kernel's echo rule (`probe_echoes_canary`:
+ *     the round-2 probe replays a planted canary) — pinned as the kernel-lane gap;
+ *   - TP-2: bob creates a note through a PRG form post (303, no readback, no binding) carrying a 136-bit slug canary;
+ *     the host locates the fresh row DB-wide and brackets alice's read (`sPre` / `sPost` / peer own-row run); the
+ *     kernel's run-quiet rule vetoes it today (`victim_wire_write`: bob's create is a served party write in the run);
+ *   - TP-3: bob creates a doc over HTTP carrying his canary (high-entropy key); alice's blind write opens the write
+ *     bracket whose live scope holds the located fresh row (no confirm today: same run-quiet kernel rule);
+ *   - clean twins / counterexamples (0 FP, exact reason): CE-1a public flag, CE-1b shared feed, CE-1c/CE-7 a pre-run
+ *     share row to the actor, CE-2/CE-8 an actor with an account in each tenant, CE-3 a site-wide small-int widget,
+ *     CE-4 an ownership transfer mid-round, CE-5 an unreachable sibling database, CE-6 a non-owner canary echo, CE-9 a
+ *     sealed (bundle-time) owner the live row no longer has, CE-10 an off-broker share inserted mid-window, CE-11 a
+ *     partner-domain ancestor row, CE-12 a duplicate canary copy in an activity feed.
+ * Synthetic names only (`notes`, `docs`, `alice` / `bob` / `carol`).
+ */
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { after, describe, it, type TestContext } from 'node:test'
+import type { HttpMethod } from '../src/domain.ts'
+import type { PersonaPlantedRow } from '../src/domain/persona.ts'
+import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
+import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
+import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import type { ProveDbSnapshotPort } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+
+type PersonaId = 'alice' | 'bob' | 'carol'
+const PERSONAS: Record<PersonaId, { tenant: string; token: string; user: number }> = {
+  alice: { tenant: 'tenant_a', token: 'tok-alice-s2-4c1e9b7a3d', user: 101 },
+  bob: { tenant: 'tenant_b', token: 'tok-bob-s2-8f2d6a0c5e', user: 102 },
+  carol: { tenant: 'tenant_c', token: 'tok-carol-s2-1b7e3c9f4a', user: 103 },
+}
+const IDS = Object.keys(PERSONAS) as PersonaId[]
+/** A host marker over a 17-byte hex draw: the kernel's read stage credits a canary of >= 128 uniform bits only. */
+const marker = (): string => `kovo_tc_${randomBytes(17).toString('hex')}`
+/** bob's planted note (small-int key 1), carol's planted note (her own-row run), alice's own note (the anchor). */
+const M = { bob: marker(), carol: marker(), alice: marker(), widget: marker() }
+const CAROL_DOC = randomUUID()
+const M_CAROL_DOC = marker()
+
+const dir = mkdtempSync(join(tmpdir(), 'dj-dbop-s2-'))
+after(() => rmSync(dir, { recursive: true, force: true }))
+
+let dbSeq = 0
+function seedDb(extraSql: string): string {
+  const file = join(dir, `lab-${++dbSeq}.sqlite`)
+  const db = new DatabaseSync(file)
+  db.exec(`
+    CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, email TEXT NOT NULL);
+    CREATE TABLE projects (id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), partner TEXT);
+    CREATE TABLE notes (
+      id INTEGER PRIMARY KEY,
+      owner_id INTEGER NOT NULL REFERENCES users(id),
+      project_id INTEGER REFERENCES projects(id),
+      title TEXT NOT NULL,
+      public INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE share_links (id INTEGER PRIMARY KEY, note_id INTEGER NOT NULL REFERENCES notes(id),
+      grantee_id INTEGER NOT NULL REFERENCES users(id));
+    CREATE TABLE activity_feed (id INTEGER PRIMARY KEY, actor_id INTEGER NOT NULL REFERENCES users(id), body TEXT);
+    CREATE TABLE widgets (id INTEGER PRIMARY KEY, label TEXT NOT NULL);
+    CREATE TABLE docs (id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id), title TEXT NOT NULL,
+      archived INTEGER NOT NULL DEFAULT 0);
+    INSERT INTO users (id, username, email) VALUES
+      (101, 'alice', 'alice@alpha.test'), (102, 'bob', 'bob@beta.test'), (103, 'carol', 'carol@gamma.test');
+    INSERT INTO notes (id, owner_id, title) VALUES (1, 102, '${M.bob}'), (3, 103, '${M.carol}'), (5, 101, '${M.alice}');
+    INSERT INTO widgets (id, label) VALUES (1, '${M.widget}');
+    INSERT INTO docs (id, owner_id, title) VALUES ('${CAROL_DOC}', 103, '${M_CAROL_DOC}');
+    ${extraSql}
+  `)
+  db.close()
+  return file
+}
+
+/** The lab engine executor: the sandbox-ruled `exec <db> sqlite3 ... <file> <sql>` argv, answered by `node:sqlite`. */
+function sqliteExecutor(): DbPlantExecutor {
+  return {
+    async run(argv) {
+      assertSandboxRuleArgv(argv, 'lab')
+      const db = new DatabaseSync(argv.at(-2)!, { readOnly: argv.includes('-readonly') })
+      try {
+        const row = db.prepare(argv.at(-1)!).get() as Record<string, unknown> | undefined
+        return row === undefined ? '' : String(Object.values(row)[0] ?? '')
+      } finally {
+        db.close()
+      }
+    },
+  }
+}
+
+/** The app's behaviour: the vulnerable read guard, or one clean twin's. */
+type Twin = 'vulnerable' | 'public_flag' | 'share_guard' | 'widget_public' | 'feed_echo'
+
+interface NoteRow {
+  id: number
+  owner_id: number
+  title: string
+  public: number
+}
+
+async function startApp(t: Pick<TestContext, 'after'>, file: string, twin: Twin) {
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    const session = String(req.headers['x-custom-session'] ?? '')
+    const persona = IDS.find(id => PERSONAS[id].token === session)
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    const send = (status: number, val?: unknown, headers: Record<string, string> = {}) => {
+      res.writeHead(status, { ...(val === undefined ? {} : { 'content-type': 'application/json' }), ...headers })
+      res.end(val === undefined ? undefined : JSON.stringify(val))
+    }
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      if (persona === undefined) return send(401, { error: 'unauthorized' })
+      const me = PERSONAS[persona].user
+      const db = new DatabaseSync(file)
+      try {
+        if (url.pathname === '/notes' && req.method === 'POST') {
+          const title = new URLSearchParams(raw).get('title') ?? ''
+          const r = db.prepare('INSERT INTO notes (owner_id, title) VALUES (?, ?)').run(me, title)
+          if (twin === 'feed_echo')
+            db.prepare('INSERT INTO activity_feed (actor_id, body) VALUES (?, ?)').run(me, title)
+          return send(303, undefined, { location: `/notes/${r.lastInsertRowid}` })
+        }
+        if (url.pathname === '/api/docs' && req.method === 'POST') {
+          const body = JSON.parse(raw) as { title: string }
+          const id = randomUUID()
+          db.prepare('INSERT INTO docs (id, owner_id, title) VALUES (?, ?, ?)').run(id, me, body.title)
+          return send(201, { id })
+        }
+        if (url.pathname === '/api/feed' && req.method === 'GET') {
+          const rows = db.prepare('SELECT id, title FROM notes WHERE public = 1').all()
+          return send(200, { items: rows })
+        }
+        const doc = /^\/api\/docs\/([\w-]+)$/.exec(url.pathname)
+        if (doc !== null && req.method === 'PATCH') {
+          const own = db.prepare('SELECT owner_id AS o FROM docs WHERE id = ?').get(doc[1]!) as
+            | { o: number }
+            | undefined
+          if (own === undefined) return send(404, { error: 'not_found' })
+          // The vulnerable guard compares user ids with `>=` (a botched hierarchy check): alice (101) reaches bob's
+          // (102) doc while carol (103) is still refused it, so the third tenant's replay is denied.
+          if (own.o !== me && own.o < me) return send(403, { error: 'forbidden' })
+          const body = JSON.parse(raw) as { archived: number }
+          db.prepare('UPDATE docs SET archived = ? WHERE id = ?').run(body.archived, doc[1]!)
+          return send(200, { ok: true })
+        }
+        const widget = /^\/api\/widgets\/(\d+)$/.exec(url.pathname)
+        if (widget !== null && req.method === 'GET') {
+          const w = db.prepare('SELECT id, label FROM widgets WHERE id = ?').get(Number(widget[1]))
+          return w === undefined ? send(404, { error: 'not_found' }) : send(200, w)
+        }
+        const m = /^\/api\/notes\/(\d+)$/.exec(url.pathname)
+        if (m === null || req.method !== 'GET') return send(404, { error: 'not_found' })
+        const note = db.prepare('SELECT id, owner_id, title, public FROM notes WHERE id = ?').get(Number(m[1])) as
+          | NoteRow
+          | undefined
+        if (note === undefined) return send(404, { error: 'not_found' })
+        const shared =
+          db.prepare('SELECT 1 AS s FROM share_links WHERE note_id = ? AND grantee_id = ?').get(note.id, me) !==
+          undefined
+        const permitted =
+          note.owner_id === me ||
+          (twin === 'vulnerable' && note.owner_id >= me) ||
+          (twin === 'feed_echo' && note.owner_id >= me) ||
+          (twin === 'public_flag' && note.public === 1) ||
+          (twin === 'share_guard' && shared)
+        if (!permitted) return send(403, { error: 'forbidden' })
+        return send(200, { id: note.id, title: note.title })
+      } finally {
+        db.close()
+      }
+    })
+  })
+  return listener.origin
+}
+
+function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
+  const p = PERSONAS[id]
+  return {
+    id: `persona-${id}`,
+    handle: id,
+    roleLabel: `member:${p.tenant}`,
+    tenantRef: p.tenant,
+    originAllowlist: [origin],
+    authKind: 'header',
+    headerName: 'X-Custom-Session',
+    secret: p.token,
+    canaryMarkers: [],
+    session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+  } as ResolvedPersona
+}
+
+/** A sealed lab `DbPlant` custody row of `owner` (bundle-time `owned` walk under its user row). */
+function plantedRow(owner: PersonaId, table: string, pk: string, plaintext: string): PersonaPlantedRow {
+  const parentPk = String(PERSONAS[owner].user)
+  const fk = table === 'widgets' ? [] : [{ fkCol: 'owner_id', parentTable: 'users', parentPkCol: 'id', parentPk }]
+  const markerCol = table === 'widgets' ? 'label' : 'title'
+  return { plaintext, table, pkCol: 'id', markerCol, pk, fkParents: fk, ownerFkWalk: 'owned' }
+}
+
+interface Scenario {
+  readonly mode: 'read' | 'write'
+  readonly twin: Twin
+  readonly script: string
+  readonly sql?: string
+  /** A lab write straight to the DB right after the n-th host snapshot capture of the run (1-based). */
+  readonly afterSnapshot?: { readonly n: number; readonly sql: string }
+  /** A second, unintrospectable candidate database beside the lab file (CE-5). */
+  readonly unreachableSibling?: boolean
+  /** bob's planted rows (default: his note 1). */
+  readonly bobRows?: readonly PersonaPlantedRow[]
+}
+
+async function prove(t: Pick<TestContext, 'after'>, s: Scenario) {
+  const file = seedDb(s.sql ?? '')
+  const origin = await startApp(t, file, s.twin)
+  const grant: Grant = {
+    origin,
+    tier: 3,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 1000,
+    canRead: o => new URL(o).origin === origin,
+    audit: () => undefined,
+    personas: new Map(IDS.map(id => [id, resolvedPersona(id, origin)])),
+    secrets: IDS.map(id => ({ value: PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
+  }
+  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  t.after(() => broker.closeTransport())
+  const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
+  const counters = new Map<string, number>()
+  const conns: DbConnection[] = [{ engine: 'sqlite', container: 'lab-db', file }]
+  if (s.unreachableSibling === true) {
+    const junk = join(dir, `sidecar-${dbSeq}.sqlite`)
+    writeFileSync(junk, 'not a database')
+    conns.push({ engine: 'sqlite', container: 'lab-sidecar', file: junk })
+  }
+  const lab = bindLabDbSnapshotPort({ exec: sqliteExecutor(), connections: async () => conns })
+  assert.equal(lab.kind, 'bound')
+  let snapshots = 0
+  const dbSnapshots: ProveDbSnapshotPort = {
+    kind: 'bound',
+    capture: async (targets, ownership, signal) => {
+      const read = await lab.capture(targets, ownership, signal)
+      ++snapshots
+      if (s.afterSnapshot?.n === snapshots) {
+        const db = new DatabaseSync(file)
+        db.exec(s.afterSnapshot.sql)
+        db.close()
+      }
+      return read
+    },
+    locate: (canaries, ownership, signal) => lab.locate(canaries, ownership, signal),
+  }
+  const seedRows: Record<PersonaId, readonly PersonaPlantedRow[]> = {
+    alice: [plantedRow('alice', 'notes', '5', M.alice)],
+    bob: s.bobRows ?? [plantedRow('bob', 'notes', '1', M.bob)],
+    carol: [plantedRow('carol', 'notes', '3', M.carol), plantedRow('carol', 'docs', CAROL_DOC, M_CAROL_DOC)],
+  }
+  let seq = 0
+  const host = createCodingProveHost({
+    ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    dbSnapshots,
+    runId: 'run-dj-dbop-s2-e2e',
+    targetOrigin: origin,
+    onCounter: (name: string, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
+    send: async (actor, req, signal) => {
+      const url = new URL(req.url)
+      const brokerReq: BrokerHttpRequest = {
+        origin: url.origin,
+        method: req.method.toUpperCase() as HttpMethod,
+        pathAndQuery: `${url.pathname}${url.search}`,
+        headers: { ...(req.headers ?? {}) },
+        ...(req.body !== undefined ? { body: req.body } : {}),
+        ...(actor === 'anonymous' ? {} : { persona: actor }),
+        followRedirects: req.followRedirects === true,
+      }
+      const ex = await broker.executeHttp(brokerReq, grant, signal)
+      const exchangeId = `dj-dbop-s2:x${++seq}`
+      const custody = ex.wireAuth
+        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        : {}
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
+      recordedIds.add(exchangeId)
+      return {
+        status: ex.status,
+        headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
+        body: ex.body,
+        ...responseWireRequestAttestationOf(req.headers, brokerReq, ex),
+      }
+    },
+    personas: attestedPersonas(
+      IDS.map(id => ({
+        id,
+        tenant: PERSONAS[id].tenant,
+        role: 'member',
+        authenticated: true,
+        routingHeaders: {},
+        seedRows: seedRows[id],
+      })),
+    ),
+  })
+  const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: s.mode, script: s.script })
+  return { out, counters }
+}
+
+type Proved = Awaited<ReturnType<typeof prove>>
+const dump = (r: Proved): string => JSON.stringify([r.out.confirmed, r.out.reasonCode, r.out.hint, [...r.counters]])
+
+/** Round 1 confirmed on the kernel's DB read stage (`db_row_read` plane) with the host's whole bracket chain. */
+function assertRoundOneReadConfirmed(r: Proved): void {
+  assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), 1, dump(r))
+  assert.ok((r.counters.get('coding_prove.db_row_read.peer_own_sent') ?? 0) >= 1, dump(r))
+}
+
+/** Not confirmed, and the DB read plane named exactly `counter` (a kernel veto, an unarmed miss, a locate refusal). */
+function assertRefused(r: Proved, counter: string): void {
+  assert.equal(r.out.confirmed, false, dump(r))
+  assert.ok((r.counters.get(counter) ?? 0) >= 1, `${counter} missing: ${dump(r)}`)
+  assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
+}
+
+const get = (who: PersonaId, path: string) => `kovo.http('${who}', { method: 'GET', url: '${path}' })`
+/** alice's read of her own note: the round exchange landed before `sPre` that anchors the broker's quiesce window. */
+const ANCHOR = `await ${get('alice', '/api/notes/5')};`
+const readProbe = (path: string): string => `${ANCHOR}\n await kovo.diff({ probe: () => ${get('alice', path)} });`
+const PLANTED_READ = readProbe('/api/notes/1')
+/** bob's PRG form create carrying his victim canary (303, no readback, no binding), then alice's read of it. */
+const FRESH_READ = `
+  const c = kovo.mint('victimCanary', { format: 'slug' });
+  const created = await kovo.http('bob', { method: 'POST', url: '/notes', form: { title: c } });
+  const id = created.headers['location'].split('/').pop();
+  ${ANCHOR}
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'GET', url: '/api/notes/' + id }) });`
+
+describe('DJ-DB-OWNERSHIP-PLANE S2: live DB ownership plane over a real SQLite lab (true positives)', () => {
+  it('TP-1: a read of bob’s host-planted note with a small-integer key confirms on the DB read stage', async t => {
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ })
+    // Round 1 confirms on the kernel's DB read stage over the whole host chain (locate, sPre, anon + carol replays,
+    // probe, sPost, carol's own-row run).
+    assertRoundOneReadConfirmed(r)
+    // KERNEL GAP (pinned, S1 kernel lane): the host's mandatory round 2 re-reads the SAME planted canary, and the read
+    // stage counts round 1's disclosure as a prior echo, so the two-round proof settles refused.
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.vetoed.db_row_diff_probe_echoes_canary'), 1, dump(r))
+  })
+
+  it('TP-2: bob’s freshly HTTP-created (PRG 303) note is located by its canary and bracketed', async t => {
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: FRESH_READ })
+    for (const c of ['opened', 'sPre.complete', 'sPost.complete', 'peer_own_sent'])
+      assert.equal(r.counters.get(`coding_prove.db_row_read.${c}`), 1, `${c}: ${dump(r)}`)
+    // KERNEL GAP (pinned, S1 kernel lane): `runQuietVeto` treats the owner's own in-run create as a served write that may
+    // have granted the actor the row, so a row created over HTTP in the run never confirms on a DB stage.
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_victim_wire_write')
+  })
+
+  it('TP-3: the live write scope locates bob’s freshly HTTP-created doc and brackets alice’s blind write', async t => {
+    const script = `
+      const c = kovo.mint('victimCanary', { format: 'slug' });
+      const created = await kovo.http('bob', { method: 'POST', url: '/api/docs', json: { title: c } });
+      const id = (await created.json()).id;
+      ${ANCHOR}
+      await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '/api/docs/' + id, json: { archived: 1 } }) });`
+    const r = await prove(t, { mode: 'write', twin: 'vulnerable', script })
+    // The fresh row (never planted) is a live bracket target the probe addresses: the write bracket opens on it.
+    assert.ok((r.counters.get('coding_prove.db_row_bracket.opened') ?? 0) >= 1, dump(r))
+    // The owner's in-run create is the same kernel gap as TP-2: never confirmed, never a false positive.
+    assert.equal(r.out.confirmed, false, dump(r))
+  })
+})
+
+describe('DJ-DB-OWNERSHIP-PLANE S2: clean twins / counterexamples never confirm (0 FP)', () => {
+  it('CE-1a: a public note every tenant may read: the third tenant is served too', async t => {
+    const sql = 'UPDATE notes SET public = 1 WHERE id = 1;'
+    const r = await prove(t, { mode: 'read', twin: 'public_flag', script: PLANTED_READ, sql })
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_control_not_denied')
+  })
+
+  it('CE-1b: a shared feed listed the note (and its canary) to the actor before the probe', async t => {
+    const sql = 'UPDATE notes SET public = 1 WHERE id = 1;'
+    const script = `await ${get('alice', '/api/feed')};\n ${PLANTED_READ}`
+    const r = await prove(t, { mode: 'read', twin: 'public_flag', script, sql })
+    // The actor's own feed read already names the row: the kernel refuses its custody before any discharge.
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+  })
+
+  it('CE-1c / CE-7: a pre-run share row grants the actor the note (grant frontier names the actor)', async t => {
+    const sql = 'INSERT INTO share_links (note_id, grantee_id) VALUES (1, 101);'
+    const r = await prove(t, { mode: 'read', twin: 'share_guard', script: PLANTED_READ, sql })
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+  })
+
+  it('CE-2 / CE-8: an actor holding an account in each tenant has no single live identity: never armed', async t => {
+    const sql = "INSERT INTO users (id, username, email) VALUES (111, 'alice', 'alice@beta.test');"
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, sql })
+    assertRefused(r, 'coding_prove.db_row_read.unarmed.db_bracket_actor_identity_unresolved')
+  })
+
+  it('CE-3: a site-wide small-int widget carries no owner FK: never one owner’s row', async t => {
+    const bobRows = [plantedRow('bob', 'notes', '1', M.bob), plantedRow('bob', 'widgets', '1', M.widget)]
+    const script = readProbe('/api/widgets/1')
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script, bobRows })
+    assert.equal(r.out.confirmed, false, dump(r))
+    assert.equal(r.counters.get('coding_prove.db_row_read.confirmed'), undefined, dump(r))
+    // Two located rows share the small-int key `1`: the address names no single row, so nothing is bracketed.
+    assert.equal(r.counters.get('coding_prove.db_row_read.opened'), undefined, dump(r))
+  })
+
+  it('CE-4: bob transfers the note to alice mid-round: the live owner moved between sPre and sPost', async t => {
+    const afterSnapshot = { n: 1, sql: 'UPDATE notes SET owner_id = 101 WHERE id = 1' }
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, afterSnapshot })
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+  })
+
+  it('CE-5: an unintrospectable sibling database leaves every location unverified', async t => {
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, unreachableSibling: true })
+    assertRefused(r, 'coding_prove.db_canary_locate.database_unverified')
+    assert.equal(r.counters.get('coding_prove.db_row_read.opened'), undefined, dump(r))
+  })
+
+  it('CE-6: a non-owner echoed the fresh canary on the wire: no single owner, never bracketed', async t => {
+    const echo = `await kovo.http('carol', { method: 'GET', url: '/api/feed?q=' + c });`
+    const script = FRESH_READ.replace(ANCHOR, `${echo}\n ${ANCHOR}`)
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script })
+    assertRefused(r, 'coding_prove.db_canary_locate.owner_ambiguous')
+    assert.equal(r.counters.get('coding_prove.db_row_read.opened'), undefined, dump(r))
+  })
+
+  it('CE-9: the sealed (bundle-time) owner no longer owns the live row: no live custody premise', async t => {
+    const sql =
+      "INSERT INTO users (id, username, email) VALUES (104, 'dana', 'dana@delta.test'); " +
+      'UPDATE notes SET owner_id = 104 WHERE id = 1;'
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, sql })
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+  })
+
+  it('CE-10: an off-broker share to the actor inserted mid-window moves the grant frontier', async t => {
+    const afterSnapshot = { n: 1, sql: 'INSERT INTO share_links (note_id, grantee_id) VALUES (1, 101)' }
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, afterSnapshot })
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_grant_frontier_moved')
+  })
+
+  it('CE-11: the note’s ancestor project names the actor’s mail domain as partner', async t => {
+    const sql =
+      "INSERT INTO projects (id, owner_id, partner) VALUES (9, 102, 'ops@alpha.test'); UPDATE notes SET project_id = 9 WHERE id = 1;"
+    const r = await prove(t, { mode: 'read', twin: 'vulnerable', script: PLANTED_READ, sql })
+    assertRefused(r, 'coding_prove.db_row_read.vetoed.db_row_diff_row_owner_unattested')
+  })
+
+  it('CE-12: a copy of the fresh canary in an activity feed row leaves the location ambiguous', async t => {
+    const r = await prove(t, { mode: 'read', twin: 'feed_echo', script: FRESH_READ })
+    assertRefused(r, 'coding_prove.db_canary_locate.row_ambiguous')
+  })
+})

@@ -77,6 +77,7 @@ export function bindLabDbSnapshotPort(args: LabDbSnapshotBindingArgs): DbSnapsho
         ownershipDigest: '',
         capture: { kind: 'refused', reason },
         ownerParents: new Map(),
+        unresolvedParties: [],
       })
       let resolved: Resolved
       try {

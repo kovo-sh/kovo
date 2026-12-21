@@ -655,6 +655,7 @@ async function bracketTarget(hop: PreProbeHop): Promise<string | null> {
         ownershipDigest: '',
         capture: { kind: 'refused', reason: 'test' },
         ownerParents: new Map(),
+        unresolvedParties: [],
       }),
       locate: async () => [],
     },
