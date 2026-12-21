@@ -237,8 +237,9 @@ const RECOVERY_LISTED = new WeakMap<ProveHostCore, Set<string>>()
  * Owner-first readback recovery of a read round with no planted row (`no_planted_readback`): every distinct served
  * safe read of the round becomes ONE row per planted tenant, owned by that tenant's first sealed planted owner
  * (`plantedRowCountOf > 0`; authenticated, never `recon_only` or platform scope) that did not read the request line
- * itself, once per run per owner tenant + endpoint (a replay round re-lists its first round's rows), listed while the sweep allowance holds (an unlisted row stays
- * open for a later round). The matrix's owner-first admission (`runPlantedReadRow`) sends no probe unless the owner's
+ * itself, once per run per owner tenant + endpoint (a replay round re-lists its first round's rows). Every eligible row
+ * is listed; only rows inside the worst-case sweep allowance enter the run-wide dedup (a row past it is the sweep's
+ * counted `allowance_exhausted` truncation and stays open for a later round). The matrix's owner-first admission (`runPlantedReadRow`) sends no probe unless the owner's
  * re-read returns its sealed marker, so a row is never a claim by itself.
  */
 export function ownerReadbackRecoveryRowsOf(
@@ -258,19 +259,23 @@ export function ownerReadbackRecoveryRowsOf(
   const dedup = state.round !== 2
   const read = new Set(state.exchanges.map(e => rowKeyOf(e)))
   const rows: PlantedRow[] = []
+  const thisRound = new Set<string>()
   let cost = 0
   for (const e of state.exchanges) {
     if (!isServedSafeRead(core, personas, e)) continue
     const endpoint = endpointKey(e)
     for (const owner of owners.values()) {
       const sweepKey = sweepKeyOf(owner.tenant, endpoint)
-      if ((dedup && listed.has(sweepKey)) || read.has(rowKeyOf({ ...e, actorPersona: owner.id })))
-        continue
+      if (dedup && (listed.has(sweepKey) || thisRound.has(sweepKey))) continue
+      if (read.has(rowKeyOf({ ...e, actorPersona: owner.id }))) continue
       const probes = sweepProbesOf(core, state, owner)
       if (probes.length === 0) continue
-      if (cost + matrixRowCost(probes.length) > AUTO_MATRIX_ROUND_MAX_REQUESTS) return rows
+      // Every eligible row is listed: the sweep's own allowance stop (`allowance_exhausted`) counts and names the rows
+      // past it (`coding_prove.auto_matrix.truncated.*`), never a silent pre-trim read as a complete clean sweep. Only
+      // rows inside the worst-case allowance enter the run-wide dedup: a row past it stays open for a later round.
       cost += matrixRowCost(probes.length)
-      if (dedup) listed.add(sweepKey)
+      thisRound.add(sweepKey)
+      if (dedup && cost <= AUTO_MATRIX_ROUND_MAX_REQUESTS) listed.add(sweepKey)
       const url = `${e.origin}${e.pathAndQuery}`
       rows.push({
         owner: owner.id,
