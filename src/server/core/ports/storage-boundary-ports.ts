@@ -47,6 +47,8 @@ export interface PersonaRow {
   tenantRef: string | null
   /** Operator-declared parent tenant (hierarchical orgs); host-configured only, never read off the wire. */
   parentTenantRef: string | null
+  /** Operator-attested platform (cross-tenant) scope; host-configured only, never read off the wire. */
+  platformScope: boolean
   privilege: PersonaPrivilege | null
   originAllowlist: string[]
   authKind: PersonaAuthKind

@@ -407,6 +407,9 @@ export type PersonaTenancyScope =
   | { readonly kind: 'label_fallback'; readonly tenant: string }
   | { readonly kind: 'unscoped' }
 
+/** Operator-declared platform (cross-tenant) scope of a persona; omitted on create = `false`, on update = unchanged. */
+export const personaPlatformScopeSchema = z.boolean().optional()
+
 export const createPersona = z
   .object({
     requestId: id,
@@ -415,6 +418,7 @@ export const createPersona = z
     roleLabel: shortText,
     tenantRef: personaTenantRefSchema,
     parentTenantRef: personaTenantRefSchema,
+    platformScope: personaPlatformScopeSchema,
     privilege: personaPrivilegeSchema,
     lifecycle: personaLifecycleSchema,
     custody: personaCustodyPolicySchema,
@@ -471,6 +475,7 @@ export const updatePersona = z
     roleLabel: shortText,
     tenantRef: personaTenantRefSchema,
     parentTenantRef: personaTenantRefSchema,
+    platformScope: personaPlatformScopeSchema,
     privilege: personaPrivilegeSchema,
     lifecycle: personaLifecycleSchema,
     custody: personaCustodyPolicySchema,
@@ -499,6 +504,11 @@ export interface PublicPersona {
   tenantRef?: string | null
   /** Operator-declared parent tenant (an ancestor office of `tenantRef`); `null` / absent = none declared. */
   parentTenantRef?: string | null
+  /**
+   * Operator-attested platform scope: this persona administers every tenant (host vault/seed config only, never the
+   * wire). `true` stamps the canonical `superadmin` grid role regardless of the app's own role vocabulary.
+   */
+  platformScope?: boolean
   privilege?: PersonaPrivilege | null
   originAllowlist: string[]
   authKind: PersonaAuthKind

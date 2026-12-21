@@ -18,6 +18,7 @@ import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { declaredGridRoleOf } from '../../core/auth/declared-role-rank.ts'
 import { classifyPersonaMetadata } from '../../persona-privilege.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../coding-prove/persona-aliases.ts'
 import type { PersistedProveArtifact } from '../coding-prove/prove-artifact.ts'
@@ -71,7 +72,7 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
       tenantRef: p.tenantRef,
     })
     const tenant = p.tenantRef?.trim() || cls.tenants[0] || null
-    const role = p.privilege || p.roleLabel?.trim() || (cls.elevated ? 'owner' : 'member')
+    const role = declaredGridRoleOf(p, cls.elevated)
     const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
     const parentTenant = declaredParentTenantOf(p.parentTenantRef)
     out.push({
