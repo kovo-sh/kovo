@@ -170,7 +170,9 @@ function yieldsHolds(core: ProveHostCore, session: string): boolean {
  * A non-burst wait (a broker throttle sleep) of one hop: an `origin_subspan` round releases its GRANTED hold on
  * `origin` before the wait, so no exclusive lock is held across it; the hop re-resolves its admission after the wait
  * (the next hop re-acquires lazily). A quiet-window round keeps its hold (its window spans the whole round, exactly as
- * `kovo.settle` keeps it), and an unarmed round holds as before. Returns whether a hold was released.
+ * `kovo.settle` keeps it), and an unarmed round holds as before. The yield retires nothing (`throttle_yield`): a sibling
+ * hop of the live round still on the wire keeps blocking foreign drains, and never taints an overlapping window
+ * `uncertainEpoch`. Returns whether a hold was released.
  */
 export function yieldRoundSubspanHold(
   core: ProveHostCore,
@@ -188,7 +190,7 @@ export function yieldRoundSubspanHold(
     const sibling = origins.get(o)
     if (sibling?.settled === null || sibling === undefined) continue
     origins.delete(o)
-    settleRoundLease(core, sibling.settled)
+    settleRoundLease(core, sibling.settled, 'throttle_yield')
   }
   core.onCounter?.('coding_prove.quiesce.lease_yielded.throttle')
   return true
@@ -207,7 +209,7 @@ export function settleRoundIsolation(core: ProveHostCore, session: string): void
   for (const [origin, held] of origins ?? []) {
     if (held.settled === null) continue
     origins?.delete(origin)
-    settleRoundLease(core, held.settled)
+    settleRoundLease(core, held.settled, 'round_end')
     core.onCounter?.('coding_prove.quiesce.lease_yielded.cleanup')
   }
 }

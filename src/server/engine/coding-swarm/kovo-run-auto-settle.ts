@@ -58,20 +58,21 @@ export class AutoSettlePromotions {
 }
 
 /**
- * The cross-principal `2xx` matches a plan leaves unpromoted (`unproved_signals`): an ambiguous reading's matches, and a
- * repeat of an already-promoted operation (its earlier verdict retires it only when it settled). A promotion that runs
- * now is settled by its own verdict; an aborted run surfaces nothing.
+ * The cross-principal `2xx` matches a plan leaves unproved (`unproved_signals`): an ambiguous reading's matches, and the
+ * one match of a promotion, a repeat of an already-promoted operation or a held fit. A settled verdict on the operation
+ * retires it (`settledOps`), so a promotion that never reaches one (host error, unsettled reject) still surfaces its
+ * signal; an aborted run surfaces nothing.
  */
 export function unpromotedMatchesOf(plan: AutoSettlePlan): readonly CrossPrincipalMatch[] {
   switch (plan.kind) {
     case 'ambiguous':
       return plan.settle.matches
+    case 'promote':
     case 'already_promoted':
     case 'held_destructive':
       return [plan.settle.match]
     case 'none':
     case 'bail_denied':
-    case 'promote':
     case 'aborted':
       return []
     default:

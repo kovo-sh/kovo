@@ -11,7 +11,10 @@ import type {
   ProveBrowserBinding,
   ProveOriginQuiescePort,
   ProveWebsocketPort,
+  QuiesceLeaseEnd,
 } from '../../verify/coding-prove/prove-host-core.ts'
+import type { V9ProveRoundBroker } from '../index.ts'
+import { assertNever } from '../../run-status.ts'
 import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.ts'
 import type { ProveRedeemedTokenPort } from '../../verify/coding-prove/prove-redeemed-token-custody.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
@@ -119,10 +122,10 @@ export function createSeamRoundCustody(
         broker.acquireQuiesceHold({ runId: st.runId, assignmentId, origin }, signal, hold),
       ),
     snapshot: leaseToken => broker.snapshotQuiesceLease(st.runId, leaseToken),
-    release: leaseToken => {
+    release: (leaseToken, end) => {
       leases.forget(leaseToken)
       try {
-        return broker.releaseQuiesceLease(st.runId, leaseToken)
+        return closeRoundLease(broker, st.runId, leaseToken, end)
       } catch (err) {
         // A torn-down run disposed its barrier (and the lease with it): reported here, counted by the prove host.
         const error = err instanceof Error ? err.message : String(err)
@@ -178,5 +181,22 @@ export function createSeamRoundCustody(
       const { distinctWorkerBuckets } = broker.quiesceTelemetry(st.runId)
       st.bump('broker.quiesce.distinct_worker_buckets', distinctWorkerBuckets)
     },
+  }
+}
+
+/** Close one round lease at the broker: round end retires its in-flight hops as uncertain; a throttle yield never. */
+function closeRoundLease(
+  broker: V9ProveRoundBroker['broker'],
+  runId: string,
+  leaseToken: string,
+  end: QuiesceLeaseEnd,
+) {
+  switch (end) {
+    case 'round_end':
+      return broker.releaseQuiesceLease(runId, leaseToken)
+    case 'throttle_yield':
+      return broker.yieldQuiesceLease(runId, leaseToken)
+    default:
+      return assertNever(end, 'QuiesceLeaseEnd')
   }
 }

@@ -442,9 +442,13 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
     assert.deepEqual(proofs, [])
   })
 
-  it('plans: dedupe key is (oracle, mode, op); only unpromoted matches surface', () => {
+  it('plans: dedupe key is (oracle, mode, op); every unsettled match surfaces', () => {
     const ledger = new AutoSettlePromotions()
-    assert.equal(ledger.plan(PROMOTE, false).kind, 'promote')
+    const first = ledger.plan(PROMOTE, false)
+    assert.equal(first.kind, 'promote')
+    // The claimed promotion still surfaces its match: only a settled verdict on the operation retires it, so a
+    // promotion that never reaches one (host error, unsettled reject) never hides its cross-principal signal.
+    assert.deepEqual(unpromotedMatchesOf(first), [match])
     assert.equal(ledger.plan({ ...PROMOTE, mode: 'delete' }, false).kind, 'promote')
     const repeat = ledger.plan(PROMOTE, false)
     assert.equal(repeat.kind, 'already_promoted')

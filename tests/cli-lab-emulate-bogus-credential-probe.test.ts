@@ -312,3 +312,50 @@ function readRecord(f: ReturnType<typeof fixture>) {
     return null
   }
 }
+
+test('a renamed or prebuilt Emulate sidecar is still gated; unrelated services are not', t => {
+  const f = fixture(t, 'github')
+  const sidecar = f.model.services.emulate
+  const unseeded = { networks: { default: null } }
+  const checkOf = (svc: Record<string, unknown>) =>
+    emulate.checkEmulateLab(
+      { ...f.model, services: { web: f.model.services.web, 'vendor-fake': svc } },
+      { root: f.repo, hostRoot: f.repo, text: '' },
+    )
+  const sidecars = {
+    'renamed, Kovo build context': sidecar,
+    'renamed, Dockerfile under .kovo/emulate': {
+      ...sidecar,
+      build: { context: join(f.repo, '.kovo'), dockerfile: 'emulate/Dockerfile' },
+    },
+    'seed-mounting prebuilt image': { ...sidecar, build: undefined, image: 'node:22' },
+    'Emulate image, unseeded': { ...unseeded, image: 'ghcr.io/acme/emulate:0.15.0' },
+    'npx Emulate CLI, unseeded': {
+      ...unseeded,
+      image: 'node:22',
+      command: ['sh', '-c', 'npx -y emulate@0.15.0 start --service github'],
+    },
+  }
+  for (const [label, svc] of Object.entries(sidecars)) {
+    const check = checkOf(svc)
+    assert.ok(
+      check.probes.some((p: any) => p.composeService === 'vendor-fake') ||
+        check.violations.some((v: any) => v.service === 'vendor-fake'),
+      label,
+    )
+  }
+  // The seeded renamed sidecar passes the gate and is probed under its own compose name.
+  assert.deepEqual(checkOf(sidecar).violations, [])
+  assert.deepEqual(
+    checkOf(sidecar).probes.map((p: any) => [p.composeService, p.service]),
+    [['vendor-fake', 'github']],
+  )
+  // An unseeded Emulate image fails the read-only seed rule.
+  assert.match(
+    checkOf(sidecars['Emulate image, unseeded']).violations.map((v: any) => v.problem).join('\n'),
+    /does not seed Emulate from \.kovo\/emulate\.config\.json mounted read-only/,
+  )
+  // A service that merely mentions `emulate` as an argument is not a sidecar.
+  const unrelated = checkOf({ ...unseeded, image: 'node:22', command: ['npm', 'run', 'emulate'] })
+  assert.deepEqual([unrelated.violations, unrelated.probes], [[], []])
+})
