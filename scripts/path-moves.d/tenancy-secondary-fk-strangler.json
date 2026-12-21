@@ -12,6 +12,7 @@
         "hasRangeHdr",
         "responseCanaryPresence",
         "rawResponseContainsCanary",
+        "probeCanaryAbsenceCode",
         "dataPayloadContainsCanary",
         "ownerAnchorCarriesCanary",
         "sequenced",

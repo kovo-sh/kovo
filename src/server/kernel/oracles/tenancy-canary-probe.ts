@@ -10,10 +10,10 @@ import {
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
   dataPayloadContainsCanary,
-  rawResponseContainsCanary,
   stripErrorSubtrees,
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
+import { probeCanaryAbsenceCode } from './tenancy-secondary-fk-primitives.ts'
 import { findObjectById } from '../support/tenancy-record-id-keys.ts'
 import { isShareOrGrantFact } from './tenancy-visibility.ts'
 import {
@@ -266,13 +266,7 @@ export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | Probed
       )
       if (!probeObj) return no('canary_absent_from_probe_data', 'baseline object absent', evRefl)
     } else if (!hasCanary) {
-      return no(
-        rawResponseContainsCanary(probe, input.victimCanary)
-          ? 'canary_only_in_error_envelope'
-          : 'canary_absent_from_probe_data',
-        'victimCanary absent',
-        evRefl,
-      )
+      return no(probeCanaryAbsenceCode(probe, input.victimCanary), 'victimCanary absent', evRefl)
     }
   } else {
     const getRej = getProbeReject(graph, input, anchor) // GET-method state change
