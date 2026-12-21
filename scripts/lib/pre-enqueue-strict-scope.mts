@@ -24,7 +24,8 @@ import type { StaticCheckSpec } from './static-check-specs.mts'
 export const STRICT_SCOPE_ENTRY = 'scripts/lib/gate-strict-scope.sh'
 /** worker-gate.sh's phase label for the strict-scope lane. */
 export const STRICT_SCOPE_SPEC: StaticCheckSpec = Object.freeze({
-  label: 'scoped strict typecheck ratchet (check-strict-scope.ts strict + scripts lanes / check-no-new-mjs.mts)',
+  label:
+    'scoped strict typecheck ratchet (check-strict-scope.ts strict + scripts lanes / check-no-new-mjs.mts)',
   script: STRICT_SCOPE_ENTRY,
   args: [],
 })
@@ -35,9 +36,8 @@ export const STRICT_SCOPE_MEMO: MemoCheck = Object.freeze({
 /** The phase runs two registry-sized checks in sequence (the derived settle deadline counts each as one unit). */
 export const STRICT_SCOPE_CHECK_UNITS = 2
 
-/** Does the gate launch strict-scope on checkout `wt` when its plan says `planRuns`? */
-export const strictScopeRuns = (wt: string, planRuns: boolean): boolean =>
-  planRuns && existsSync(join(wt, STRICT_SCOPE_ENTRY))
+/** Does checkout `wt` ship the phase? The gate launches it only then (and when its plan's `runStrictScope` holds). */
+export const strictScopeShipped = (wt: string): boolean => existsSync(join(wt, STRICT_SCOPE_ENTRY))
 
 /** The `bash <entry>` argv of the standalone phase. */
 export const strictScopeArgv = (): string[] => ['bash', STRICT_SCOPE_ENTRY]

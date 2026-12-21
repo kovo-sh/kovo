@@ -346,7 +346,7 @@ function daemonParseRequest(
 
 /**
  * Launch the static ratchets of the checkout `wt`: the `--shard k/n` runner lanes, the gate's strict-scope phase when
- * `plan.strictScope` (the gate plan's skip rule; pre-enqueue-strict-scope.mts), plus the gate-daemon parse of the
+ * `plan.strictScope()` (the gate plan's skip rule, read only when the phase is due; pre-enqueue-strict-scope.mts), plus the gate-daemon parse of the
  * changed scripts. Returns null when there is nothing to run: operator opt-out, a tree without worker-gate.sh
  * (test-only repos; the real gate cannot run there either), or every check empty / memoized on the tree.
  */
@@ -355,7 +355,7 @@ export function startPreEnqueueStaticRatchets(
   main: string,
   env: Env,
   run: Run,
-  plan: { strictScope: boolean },
+  plan: { strictScope: () => boolean },
 ): InfraVerdict<StaticRatchetRun | null> {
   if (!preEnqueueStaticRatchetsEnabled(env) || !existsSync(join(wt, GATE))) return conclusive(null)
   const registry = preEnqueueStaticSpecs(wt, main, run)
@@ -365,7 +365,9 @@ export function startPreEnqueueStaticRatchets(
   const memoKind = (s: StaticCheckSpec) => staticMemoCheck(wt, s)
   const specs = registry.value.filter(s => !memo?.hit(memoKind(s)))
   const strict =
-    strictScope.strictScopeRuns(wt, plan.strictScope) && !memo?.hit(strictScope.STRICT_SCOPE_MEMO)
+    strictScope.strictScopeShipped(wt) &&
+    !memo?.hit(strictScope.STRICT_SCOPE_MEMO) &&
+    plan.strictScope()
   if (specs.length === 0 && !strict) return conclusive(null)
   const parse = existsSync(DAEMON_CLIENT) ? daemonParseRequest(wt, main, run) : null
   if (parse?.kind === 'inconclusive') return parse
@@ -749,7 +751,7 @@ function selfCheckMain(argv: readonly string[], env: Env): number {
   }
   const runEnv = untracked.stdout.trim() ? { ...childEnv, KOVO_GATE_NO_MEMO: '1' } : childEnv
   // The worker's checkout always runs the strict-scope phase: the gate plan only ever skips it, never adds it.
-  const started = startPreEnqueueStaticRatchets(root, base, runEnv, run, { strictScope: true })
+  const started = startPreEnqueueStaticRatchets(root, base, runEnv, run, { strictScope: () => true })
   const settled =
     started.kind === 'inconclusive' ? started : (started.value?.settle() ?? conclusive(null))
   const checks = started.kind === 'conclusive' ? (started.value?.checks ?? 0) : 0

@@ -117,7 +117,8 @@ strict_scope_job() {
   if (( STRICT_SCOPE_SERIAL == 1 )) && [[ -n "$tsc_pid" ]]; then
     while kill -0 "$tsc_pid" 2>/dev/null; do sleep 0.2; done
   fi
-  echo "strict-scope: ${STRICT_SCOPE_WHY}"
+  # Standalone runs print no plan line: a failure's first output line is its checker's own headline.
+  [[ -z "$STRICT_SCOPE_WHY" ]] || echo "strict-scope: ${STRICT_SCOPE_WHY}"
   local missing
   missing="$(strict_scope_missing_inputs)"
   if [[ -n "$missing" ]]; then
@@ -168,7 +169,7 @@ strict_scope_report() {
 }
 
 if (( ${STRICT_SCOPE_STANDALONE:-0} == 1 )); then
-  STRICT_SCOPE_WHY="standalone (pre-enqueue / worker self-check)"
+  STRICT_SCOPE_WHY=""
   strict_scope_job || exit 1
   strict_scope_promote
   exit 0

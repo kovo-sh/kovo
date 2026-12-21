@@ -152,7 +152,7 @@ function checkMergedTreeTimed(
       ? conclusive(null)
       : startPreEnqueueStaticRatchets(wt, prep.main, childEnv, run, {
           // The gate's strict-scope skip rule (docs lanes returned above); no plan runs it (fail closed).
-          strictScope: lane?.runStrictScope ?? true,
+          strictScope: () => lane?.runStrictScope ?? true,
         })
   if (statics.kind === 'inconclusive') return statics
   let typecheckFailed: InfraVerdict<PreEnqueueResult> | null
