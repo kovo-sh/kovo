@@ -23,6 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { acquireRunLock, bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { createRepoContext } from '../scripts/check-repo-invariants.mts'
 import * as dagInbox from '../scripts/lib/kovo-dispatch-dag-inbox.mts'
+import { findConflictingActiveLeases } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
 import * as priority from '../scripts/lib/pool-scheduler-priority.mts'
 import { invariant as pidInvariant } from '../scripts/static-invariants/no-bare-pid-liveness.mts'
 import { inconclusive } from '../scripts/lib/merge-infra-verdict.mts'
@@ -42,6 +43,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const LINUX = existsSync('/proc/sys/kernel/random/boot_id')
 const onLinux = { skip: LINUX ? false : 'needs /proc boot_id + pid start times' }
 const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+const fast = (await import(pathToFileURL(join(ROOT, 'scripts', 'run-fast-tests.mjs')).href)) as {
+  createTestSlotPool(o: { dir: string; slots: number }): { contendedByOther(): boolean }
+}
 const reg = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'worker-registry.mjs')).href)
 
 function tmp(t: TestContext, tag: string): string {
@@ -537,6 +541,52 @@ test(
     )
   },
 )
+
+test(
+  'G9: the lease scan prunes a dag run whose dispatcher PID was reused after a reboot',
+  onLinux,
+  async t => {
+    const runs = tmp(t, 'lease-scan')
+    const peer = livePeer()
+    const id = bootIdentity(peer.pid)
+    const node = { id: 'n1', stream: 's1', status: 'active', lease: ['src/a.ts'], exclusive: true }
+    const descriptor = (runId: string, owner: object | undefined) => {
+      mkdirSync(join(runs, runId), { recursive: true })
+      const meta = { version: 1, runId, pid: peer.pid, owner, repo: '/r', closed: false }
+      const nodes = [{ ...node, stream: runId, dependsOn: [] }]
+      writeFileSync(join(runs, runId, 'meta.json'), JSON.stringify({ ...meta, appendDeadlineTs: null, nodes }))
+    }
+    descriptor('run-rebooted', { ...id, bootId: 'old-boot' })
+    descriptor('run-reused', { ...id, pidStart: '1' })
+    descriptor('run-live', id)
+    descriptor('run-legacy', undefined)
+    const req = { files: ['src/a.ts'], exclusive: false, selfPid: process.pid }
+    const blocking = await findConflictingActiveLeases(req, runs)
+    assert.deepEqual(blocking.map(c => c.runId).sort(), ['run-legacy', 'run-live'])
+    assert.deepEqual(readdirSync(runs).sort(), ['run-legacy', 'run-live'], 'dead-owner runs are pruned')
+  },
+)
+
+test('G9: a test-slot head claim held by a PID reused after a reboot defers no runner', onLinux, t => {
+  const dir = tmp(t, 'slot-head')
+  const peer = livePeer()
+  const id = bootIdentity(peer.pid)
+  const pool = fast.createTestSlotPool({ dir, slots: 1 })
+  const head = (owner: object | undefined) =>
+    writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: peer.pid, owner })}\n`)
+  head(id)
+  assert.equal(pool.contendedByOther(), true, 'a live head defers this runner')
+  head(undefined)
+  assert.equal(pool.contendedByOther(), true, 'a head without owner keeps the PID probe')
+  writeFileSync(join(dir, 'head'), `${peer.pid}\n`)
+  assert.equal(pool.contendedByOther(), true, 'a bare-pid head keeps the PID probe')
+  head({ ...id, bootId: 'old-boot' })
+  assert.equal(pool.contendedByOther(), false, 'a pre-reboot head is dead')
+  head({ ...id, pidStart: '1' })
+  assert.equal(pool.contendedByOther(), false, 'a head whose PID was reused on this boot is dead')
+  writeFileSync(join(dir, 'head'), `${JSON.stringify({ pid: deadPid(), owner: id })}\n`)
+  assert.equal(pool.contendedByOther(), false, 'a gone head is dead')
+})
 
 test(
   'G9: a critical waiter whose PID was reused after a reboot is pruned off the file board',
