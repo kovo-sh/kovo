@@ -1,4 +1,5 @@
-import { extractWireLeafSet } from '../wire-leaves.ts'
+import { extractWireLeafSet, type WireLeafInput } from '../wire-leaves.ts'
+import { asJson, repeatsJsonKey } from './json-leaves.ts'
 import { decodeRequestFields as reqFields } from '../../host-fact-log.ts'
 import { isHttp2xx as is2xx } from '../fact-graph/predicates.ts'
 import {
@@ -898,6 +899,21 @@ function pushLooseKvPairs(raw: string, sep: string, out: unknown[]): void {
     if (v) out.push(v)
   }
 }
+/**
+ * c60-24685bae2a: the wire decoder marks a JSON body that repeats a key `truncated` (a last-wins fold drops the shadowed
+ * copy). Here every parser reading plus the raw text's literals and words are read (`readings.length > 1`), so that fold
+ * alone is lossless: true only when re-walking the parsed document with the same headers hits no ceiling.
+ */
+function foldOnlyCut(
+  bodyFormat: string,
+  rp: { readonly text: string | null; readonly readings: readonly unknown[] },
+  headers: NonNullable<WireLeafInput['headers']> | null,
+): boolean {
+  if (bodyFormat !== 'json' || !rp.text || rp.readings.length < 2 || !repeatsJsonKey(rp.text))
+    return false
+  const parsed = asJson(rp.text)
+  return parsed !== undefined && !extractWireLeafSet({ json: parsed, headers }).truncated
+}
 export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
   const rp = reqPlane(e)
   if (rp.recorded && rp.text === null) return { kind: 'unreadable' }
@@ -910,7 +926,8 @@ export function reflectedRequestTokensOf(e: HEntry): ReflectedRequestTokens {
           headers: e.step.requestHeaders ?? null,
         })
       : null
-  if (wire?.truncated) return { kind: 'unreadable' }
+  if (wire?.truncated && !foldOnlyCut(wire.bodyFormat, rp, e.step.requestHeaders ?? null))
+    return { kind: 'unreadable' }
   const inputs: unknown[] = [...rp.readings]
   if (rp.text && rp.readings.length > 1) {
     inputs.push(rp.text)
