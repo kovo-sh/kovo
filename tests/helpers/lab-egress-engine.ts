@@ -69,6 +69,11 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
     compose: async (args, opts) => {
       if (args.at(-1) === 'kovo-egress' && args.includes('logs')) {
         calls.push(args)
+        // Like real compose: the gate service exists only in the `compose up` override, so its logs read only with that
+        // override on stdin.
+        const withOverride =
+          args.includes('-') && (opts?.input?.toString() ?? '').includes('"kovo-egress"')
+        if (!withOverride) return { code: 1, stdout: '', stderr: 'no such service: kovo-egress\n' }
         return ok(options.runtimeLog ?? '')
       }
       return engine.compose(args, opts)
