@@ -110,8 +110,10 @@ import { buildMergeCommand, extractMergeErrorSummary, mergeFailureDetail } from 
 import { createDagMergeTrain } from './lib/merge-train-queue.mjs'
 import { DISPATCH_STREAM_RE, STREAM_BRANCH_PREFIX } from './lib/merge-train-stream-key.mts'
 import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER } from './lib/kovo-dispatch-results.mjs'
-import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
+import { defaultGit, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
 import { readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
+import { RESULT_LOG_UNREADABLE, readWorkerResult } from './lib/worker-result-relay.mts'
+import { INFRA_FAULT_EXIT } from './lib/merge-infra-verdict.mts'
 import { attachDeliverableResume } from './lib/deliverable-retry-resume.mts'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
 import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
@@ -1558,18 +1560,16 @@ export async function runWorkerExec(argv, deps = {}) {
     audit?.close()
   }
 
-  const exitCode = res.exitCode
+  let exitCode = res.exitCode
   const lines = [session.marker()].filter(Boolean) // WORKER_SESSION: the dispatcher ledgers (sessionId, node, worktree)
   // Every mode relays its untruncated final result (the summary block is clipped): research/review `--out` files and
   // the post-merge P0 supervisor's `LEASE_WIDEN:` lines (post-merge-p0-widen.mts) both read this marker, local or remote.
-  if (exitCode === 0 && (res.text || res.logPath)) {
-    let text = res.text ?? null // codex workers return their final agent_message directly
-    try {
-      text ??= extractFinalResult(readFileSync(res.logPath, 'utf8'))
-    } catch {
-      text = null
-    }
-    if (text) lines.push(`${RESULT_MARKER}${Buffer.from(text, 'utf8').toString('base64')}`)
+  // An unreadable worker log is a host fault (INFRA_FAULT_EXIT: retried, never blamed), not a missing result.
+  const result = exitCode === 0 ? readWorkerResult(res) : { kind: 'none' }
+  if (result.kind === 'text') lines.push(`${RESULT_MARKER}${Buffer.from(result.text, 'utf8').toString('base64')}`)
+  if (result.kind === 'infra_fault') {
+    stderr.write(`[kovo-dispatch] ${RESULT_LOG_UNREADABLE} job=${o.stream} ${result.detail}\n`)
+    exitCode = INFRA_FAULT_EXIT
   }
   // handoff_override receipt (gate-override.mts): relayed before a remote node tears $WT down (job-done settles it).
   const gateOverride = o.mode === 'implement' ? gateOverrideMarkerLine(worktree) : null

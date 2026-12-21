@@ -19,10 +19,12 @@
  * `kernel-<id>` review ids) still unreviewed (`started`, `errored`, `orphaned`) whose first start is at least
  * `KERNEL_REVIEW_SLA_MIN` old; an unreadable start time is reported stale (`ageMin: null`, fail closed). Malformed
  * ledger lines are skipped and counted (`LEDGER_BAD_LINES n=…` on stderr, `ledgerBadLines` in --json): a stall still
- * exits 1; exit 2 only when the ledger has lines and none could be read (`watchdogExitCode`).
+ * exits 1; exit 2 only when the ledger has lines and none could be read (`watchdogExitCode`). A read fault on the
+ * consumer record or the ledger (EACCES, EISDIR) prints `MERGE_TRAIN_WATCHDOG_READ_FAULT` and exits 3 (no verdict).
  *
  *   node scripts/lib/merge-train-stall-watchdog.mts [--json]   # exit 0 healthy, 1 stalled, 2 usage / unreadable queue
- *                                                               # or review ledger; text mode adds R305_REVIEW_STALE lines
+ *                                                               # or review ledger, 3 consumer/ledger read fault;
+ *                                                               # text mode adds R305_REVIEW_STALE lines
  * The queue resolves like every queue reader (`KOVO_STATE_DIR` / the gate state dir, kovo-state-dir.mts).
  */
 import { dirname, resolve } from 'node:path'
@@ -190,10 +192,19 @@ function main(argv: readonly string[]): number {
     )
     return 2
   }
-  const consumer = liveStandingConsumer(standingConsumerPath(dirname(file)))
+  let consumer: ReturnType<typeof liveStandingConsumer>
+  let ledger: ReturnType<typeof readLedger>
+  try {
+    consumer = liveStandingConsumer(standingConsumerPath(dirname(file)))
+    ledger = readLedger(ledgerPath(resolveStateDir()))
+  } catch (err) {
+    // EACCES / EISDIR on the consumer record or review ledger: no verdict, never a fake stall (exit 1)
+    const e = err as NodeJS.ErrnoException
+    process.stderr.write(`${WATCHDOG_READ_FAULT} code=${e.code ?? 'unknown'}: ${e.message}\n`)
+    return WATCHDOG_READ_FAULT_EXIT
+  }
   const nowMs = Date.now()
   const v = evaluateConsumerStall(consumerStallInput(q, consumer?.pid ?? null, nowMs, claimerAlive))
-  const ledger = readLedger(ledgerPath(resolveStateDir()))
   const stale = staleKernelReviews(foldReviewStates(ledger.records).values(), nowMs)
   const badLines = ledger.malformed
   process.stdout.write(
@@ -210,6 +221,9 @@ function main(argv: readonly string[]): number {
 }
 
 export const LEDGER_BAD_LINES = 'LEDGER_BAD_LINES'
+/** A consumer-record or review-ledger read fault (EACCES, EISDIR, ...): its own line and exit, never stall's 1. */
+export const WATCHDOG_READ_FAULT = 'MERGE_TRAIN_WATCHDOG_READ_FAULT'
+export const WATCHDOG_READ_FAULT_EXIT = 3
 
 /**
  * The CLI exit: a stall always exits 1 (malformed ledger lines are skipped and counted, never masking a stall);

@@ -69,6 +69,13 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
       if (i + 1 >= argv.length) throw new UsageError(`${flag} requires a value`)
       return argv[++i]
     }
+    // A boolean flag: bare = on; `=true` / `=false` explicit; any other `=value` is refused (never read as on).
+    const bool = () => {
+      if (eq <= 0) return true
+      const v = argv[i].slice(eq + 1)
+      if (v === 'true' || v === 'false') return v === 'true'
+      throw new UsageError(`${flag} takes no value or =true/=false, got ${JSON.stringify(v)}`)
+    }
     if (flag === APPEND_FLAG) out.target = take()
     else if (flag === '--dag') out.dagFile = take()
     else if (SINGLE_APPEND_FLAGS[flag]) out.single[SINGLE_APPEND_FLAGS[flag]] = take()
@@ -82,14 +89,17 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
           .map(s => s.trim())
           .filter(Boolean),
       ]
-    } else if (flag === '--sync-kernel-review') out.single.syncKernelReview = true // reason: validateDispatchJobs
-    else if (flag === '--no-auto-chain') out.autoChain = false
-    else if (flag === ANY_ROOM_FLAG) out.anyRoom = true
-    else if (flag === '--dry-run') out.dryRun = true
-    else if (flag === ALLOW_RAW_SECURITY_TERMS_FLAG) out.allowRawSecurityTerms = true
-    else if (flag === ALLOW_PROACTIVE_CYBER_FLAG) out.allowProactiveCyber = true
+    } else if (flag === '--sync-kernel-review') {
+      if (bool()) out.single.syncKernelReview = true // reason: validateDispatchJobs
+    } else if (flag === '--no-auto-chain') out.autoChain = !bool()
+    else if (flag === ANY_ROOM_FLAG) out.anyRoom = bool()
+    else if (flag === '--dry-run') out.dryRun = bool()
+    else if (flag === ALLOW_RAW_SECURITY_TERMS_FLAG) out.allowRawSecurityTerms = bool()
+    else if (flag === ALLOW_PROACTIVE_CYBER_FLAG) out.allowProactiveCyber = bool()
     else if (flag === ALLOW_DEEP_DAG_FLAG) out.allowDeepDagReason = take()
-    else if (Object.hasOwn(optInFlags, flag)) out.optIns.push(optInFlags[flag])
+    else if (Object.hasOwn(optInFlags, flag)) {
+      if (bool()) out.optIns.push(optInFlags[flag])
+    }
     else throw new UsageError(`${APPEND_FLAG}: unsupported option ${flag}`)
   }
   if (!out.target) throw new UsageError(`${APPEND_FLAG} needs <run-id|latest>`)
