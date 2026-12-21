@@ -480,7 +480,7 @@ async function dispatchOne(
   const { lock } = gate
   const all = [...members, ...gate.extra] // every drained id rides this one worker (one Fixes-post-merge line each)
   // A stalled branch's progress is exactly what this continuation resumes: only a live pid keeps the claim then.
-  const alive: IsAlive = pid => deps.isAlive(pid, null) || (!stall && progressed)
+  const alive: IsAlive = (pid, owner) => deps.isAlive(pid, owner) || (!stall && progressed)
   let take: ReturnType<typeof takeP0Claim>
   try {
     take = takeP0Claim(paths, alive)

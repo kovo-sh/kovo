@@ -335,7 +335,7 @@ export function createTestSlotPool({
   dir,
   slots,
   pid = process.pid,
-  isAlive = p => ownerAlive(p, null),
+  isAlive = ownerAlive,
   now = () => Date.now(),
   sleep = ms => new Promise(res => setTimeout(res, ms)),
   watchDir = watchSlotDir,

@@ -4,15 +4,16 @@
  * Built on the one lock-file primitive (scripts/lib/file-lock.mts): the claim `{"pid":…,"owner":…}\n` is published
  * create-only (temp file + hard link, never observable empty), and every removal or replacement — dead-holder reclaim,
  * release, transfer — re-judges the claim on disk under the shared reclaim guard. Two reclaimers of one dead holder can
- * never both win, and nothing ever puts back a claim it took. Callers decide whether the PID is alive through
- * `isAlive` (default: boot-safe `ownerAlive(pid, null)`, the PID probe); the claim's boot-safe `owner` (scripts/lib/boot-safe-lock.mts) then
- * proves a live PID dead when it was reused after a reboot or on this boot. A bare `<pid>\n` claim (written before
- * the owner identity) is judged by `isAlive` alone.
+ * never both win, and nothing ever puts back a claim it took. Callers decide whether the holder is alive through
+ * `isAlive(pid, owner)` (default: boot-safe `ownerAlive`, scripts/lib/boot-safe-lock.mts), handed the claim's recorded
+ * owner; `sameOwner` then still proves a live PID dead when it was reused after a reboot or on this boot, whatever probe
+ * was injected. A bare `<pid>\n` claim (written before the owner identity) carries a null owner.
  */
 import { mkdirSync } from 'node:fs'
 import {
   type BootIdentity,
   bootIdentity,
+  type OwnerAlive,
   ownerAlive,
   parseBootIdentity,
   sameOwner,
@@ -23,10 +24,8 @@ export interface PidLockPaths {
   readonly stateDir: string
   readonly pidFile: string
 }
-export type IsAlive = (pid: number) => boolean
-
-/** Default `isAlive`: the PID probe of `ownerAlive`; `holderLive` adds the claim's recorded owner identity. */
-const pidLive: IsAlive = pid => ownerAlive(pid, null)
+/** A holder liveness probe handed the claim's recorded owner (production: `ownerAlive`). */
+export type IsAlive = OwnerAlive
 
 interface Holder {
   readonly pid: number
@@ -59,22 +58,25 @@ export function readPidLockHolder(pidFile: string): number {
   return parseHolder(readLockFile(pidFile)?.text ?? null).pid
 }
 
-/** The holder still names the live process that claimed it (`isAlive` probe + boot-safe owner when recorded). */
+/** The holder still names the live process that claimed it (`isAlive` of its owner + boot-safe owner when recorded). */
 const holderLive = (h: Holder, isAlive: IsAlive): boolean =>
-  Number.isInteger(h.pid) && h.pid > 0 && isAlive(h.pid) && sameOwner(h.pid, h.owner)
+  Number.isInteger(h.pid) && h.pid > 0 && isAlive(h.pid, h.owner) && sameOwner(h.pid, h.owner)
 
 /**
  * The current holder pid when it is still the live process that claimed it, else null (missing, unparsable, dead,
  * or a pid reused after a reboot / on this boot): the same liveness `acquirePidLock` reclaims by.
  */
-export function readLivePidLockHolder(pidFile: string, isAlive: IsAlive = pidLive): number | null {
+export function readLivePidLockHolder(
+  pidFile: string,
+  isAlive: IsAlive = ownerAlive,
+): number | null {
   const holder = parseHolder(readLockFile(pidFile)?.text ?? null)
   return holderLive(holder, isAlive) ? holder.pid : null
 }
 
 export function acquirePidLock(
   paths: PidLockPaths,
-  { pid = process.pid, isAlive = pidLive }: { pid?: number; isAlive?: IsAlive } = {},
+  { pid = process.pid, isAlive = ownerAlive }: { pid?: number; isAlive?: IsAlive } = {},
 ): boolean {
   mkdirSync(paths.stateDir, { recursive: true })
   const live = (h: Holder) => holderLive(h, isAlive)

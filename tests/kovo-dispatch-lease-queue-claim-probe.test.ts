@@ -73,7 +73,7 @@ describe('streamLiveWork claim probe: read-only, never takes the repair claim', 
 
 describe('staleTipHolder: the last holder is judged by its boot-safe owner identity', () => {
   const env = { ...process.env, KOVO_STATE_DIR: join(root, 'holder-state') }
-  const probe = (pid: number) => ownerAlive(pid, null)
+  const probe = ownerAlive
   const holderAt = (stream: string, text: string) => {
     const path = repairClaimPath(stream, env)
     spawnSync('mkdir', ['-p', join(path, '..')])

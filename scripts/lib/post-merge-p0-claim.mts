@@ -54,10 +54,10 @@ export type P0ClaimTake =
 
 /**
  * The claim's holder pid while it is still the live process that claimed it (the claim's boot-safe owner identity;
- * `isAlive` judges the PID half), else null: dead, reused after a reboot / on this boot, missing or unparsable.
+ * `isAlive` judges it with that recorded owner), else null: dead, reused after a reboot / on this boot, missing or unparsable.
  */
 export function liveP0ClaimHolder(paths: PidLockPaths, isAlive: OwnerAlive): number | null {
-  return readLivePidLockHolder(paths.pidFile, pid => isAlive(pid, null))
+  return readLivePidLockHolder(paths.pidFile, isAlive)
 }
 
 /** Take the claim as this process (the claimant); `isAlive` decides whether the current holder still owns it. */

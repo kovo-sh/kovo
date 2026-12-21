@@ -122,6 +122,15 @@ export function ownerAlive(pid: unknown, id: BootIdentity | null): boolean {
 }
 
 /**
+ * The PID probe of a legacy record that carries no owner identity at all (a bare `<pid>` file, a `pid-only` holder):
+ * a reused PID reads alive, so callers treat alive as "keep waiting / never take over" (fail closed). The ONE way to
+ * probe a record pid without its owner: `no-bare-pid-liveness` honours only a direct call of this export.
+ */
+export function legacyPidOnlyAlive(pid: number): boolean {
+  return ownerAlive(pid, null)
+}
+
+/**
  * The identity half of `ownerAlive` for a holder whose PID probe is injected (`acquirePidLock`'s `isAlive`): false
  * only when `id` proves the PID now names another process (another boot of this host, another start time); true when
  * it matches or cannot be judged here (no identity, another host, unreadable `/proc`).

@@ -46,7 +46,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { bootIdentity, sameOwner } from './boot-safe-lock.mts'
+import { bootIdentity, type OwnerAlive, sameOwner } from './boot-safe-lock.mts'
 import { withFileLockSync } from './file-lock.mts'
 import {
   resolveKovoStateDir,
@@ -477,15 +477,11 @@ export function abandon(stream: string, ownerPid: number, env: Env): Abandoned {
  * claim or cuts the branch, so this is the after-branch wait's only witness that the producer is alive. Throws on an
  * unreadable ledger (the caller fails closed: keep waiting).
  */
-export function liveParkOwner(
-  stream: string,
-  env: Env,
-  isPidAlive: (pid: number) => boolean,
-): number | null {
+export function liveParkOwner(stream: string, env: Env, isPidAlive: OwnerAlive): number | null {
   const cur = replayLedger(paths(env).ledger).streams.get(stream)
   if (cur === undefined) return null
   const { ownerPid, owner } = cur.kind === 'parked' ? cur.row : cur
-  return isPidAlive(ownerPid) && sameOwner(ownerPid, owner) ? ownerPid : null
+  return isPidAlive(ownerPid, owner) && sameOwner(ownerPid, owner) ? ownerPid : null
 }
 
 /** The `status` subcommand body (read-only preview): `parked` is the parked-run list the liveness watchdog reads. */
