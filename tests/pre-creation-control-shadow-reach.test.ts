@@ -74,3 +74,20 @@ test('pinned base behavior: a shallow pre-control reference still shadows the la
 test('clean twin: the 201 creation completed before the 404 control, so the control is not pre-creation', () => {
   assert.equal(isPre([read(1, nest(7, { ref: TARGET })), bulk201(2), ctl404(3)]), false)
 })
+
+test('an earlier deep-mention 201 before the control never drops the bounded-reach veto of the later flat creation', () => {
+  const job = ex('job', 1, {
+    method: 'POST',
+    status: 201,
+    pathAndQuery: '/api/v1/import-jobs',
+    actor: { handle: 'admin_a' },
+    json: { id: 'job_501', plan: nest(7, { id: TARGET }) },
+  })
+  const flat = ex('bulk', 3, {
+    method: 'POST',
+    status: 201,
+    pathAndQuery: '/api/v1/items/import',
+    json: { id: TARGET },
+  })
+  assert.equal(isPre([job, ctl404(2), flat]), true)
+})

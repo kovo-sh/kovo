@@ -153,6 +153,19 @@ export function creationExchangeIn<T extends HydratableEntry>(
   refOrigin: string | undefined,
   read: CreationRead,
 ): T | null {
+  return creationExchangeAt(id, entries, refOrigin, read, 'creation')
+}
+/**
+ * `creationExchangeIn` with an explicit creation-detection reach. Non-creation references always keep the bounded
+ * `reference` reach; `crReach: 'reference'` reproduces the pre-widening creation test exactly.
+ */
+function creationExchangeAt<T extends HydratableEntry>(
+  id: string,
+  entries: Iterable<T>,
+  refOrigin: string | undefined,
+  read: CreationRead,
+  crReach: LeafReach,
+): T | null {
   const nid = normKey(id)
   if (!nid) return null
   const pool = [...entries]
@@ -170,8 +183,8 @@ export function creationExchangeIn<T extends HydratableEntry>(
   }
   const isCr = (e: T): boolean => {
     if (stepReadsState(e.step)) return false
-    if (e.step.status === 201) return entityRefsAt(e, nid, true, 'creation')
-    if (!respRefsEntityAt(e, nid, true, 'creation')) return false
+    if (e.step.status === 201) return entityRefsAt(e, nid, true, crReach)
+    if (!respRefsEntityAt(e, nid, true, crReach)) return false
     if (!idSegsOf(e).includes(nid)) return true
     const laterW = pool.some(
       o =>
@@ -179,7 +192,7 @@ export function creationExchangeIn<T extends HydratableEntry>(
         isOk(o.step.status) &&
         !stepReadsState(o.step) &&
         before(e, o) &&
-        entityRefsAt(o, nid, true, 'creation'),
+        entityRefsAt(o, nid, true, crReach),
     )
     return e.step.method.toUpperCase() === 'PUT' && lastSeg(e) === nid && (hasCrFlag(e) || laterW)
   }
@@ -220,11 +233,16 @@ export function isPreCreationNonexistenceControl<T extends HydratableEntry>(
     sightIds = eid ? [eid] : baseIds
   // C60-S8b: a creation or sighting counts only when it provably completed before the control (host order).
   const before = hostBefore([control, ...others])
+  // Either creation reach vetoes: a whole-body creation hit can be an earlier deep mention that the first-creation scan
+  // returns ahead of the real (post-control) creation, so the widened reach alone would drop a bounded-reach veto.
+  const reaches: readonly LeafReach[] = ['creation', 'reference']
   return (
-    ids.some(id => {
-      const cr = creationExchangeIn(id, others, refOrig, 'veto_unshadowed')
-      return Boolean(cr && !before(cr, control))
-    }) ||
+    ids.some(id =>
+      reaches.some(reach => {
+        const cr = creationExchangeAt(id, others, refOrig, 'veto_unshadowed', reach)
+        return Boolean(cr && !before(cr, control))
+      }),
+    ) ||
     // c60-d2899156fe: a truncated creation response cannot hide a pre-creation 404 (fail closed on unreadable wire).
     ids.some(id => others.some(e => mayHideCreation(e, id) && !before(e, control))) ||
     (requireSighting &&
