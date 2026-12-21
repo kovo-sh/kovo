@@ -40,14 +40,20 @@ export interface SealedRequestBody {
   readonly json: unknown
 }
 const NO_REQUEST_BODY: SealedRequestBody = Object.freeze({ text: '', json: undefined })
-/** `f`'s request body through view `v` (`null` = unobservable: a body kept only pre-parsed, or an unsealed exchange). */
+/**
+ * `f`'s request body through view `v` (`null` = unobservable: a body kept only pre-parsed, an unsealed exchange, or a
+ * body repeating a JSON key, whose two readings no decoded plane carries).
+ */
 export function sealedRequestBody(v: EvidenceView, f: FactExchange): SealedRequestBody | null {
   const r = v.ref(f.exchangeId)
   if ('kind' in r) return null
   const t = v.rawBodyText(r, 'request')
   if ('kind' in t) return t.suffix === 'envelope_absent' ? NO_REQUEST_BODY : null
   const text = v.read(t)
-  return { text, json: requestWireJson(readRequestWireBody(text, undefined), MAX_WIRE_BODY_CHARS) }
+  const wire = readRequestWireBody(text, undefined)
+  if (wire.kind === 'raw_wire' && !wire.decoded.ok && wire.decoded.reason === 'json_duplicate_key')
+    return null
+  return { text, json: requestWireJson(wire, MAX_WIRE_BODY_CHARS) }
 }
 const LOSSY_REQUEST_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
 /**

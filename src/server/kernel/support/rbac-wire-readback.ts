@@ -102,6 +102,8 @@ function sealedCarrier(view: EvidenceView, f: FactExchange): ResponseCarrier | n
   if ('kind' in ref) return null
   const text = view.rawBodyText(ref, 'response'),
     json = view.responseJson(ref)
+  // A repeated JSON key (two readings) is never re-read as markup or text: the carrier is unseen.
+  if ('kind' in json && json.kind === 'contradicted') return null
   return {
     body: 'kind' in text ? null : view.read(text),
     json: 'kind' in json ? undefined : view.read(json),

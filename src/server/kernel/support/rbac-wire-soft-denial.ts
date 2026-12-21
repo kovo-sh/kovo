@@ -165,6 +165,8 @@ function viewResponse(
   const text = view.rawBodyText(ref, 'response')
   if ('kind' in text) return text.suffix === 'envelope_absent' ? null : UNSEEN
   const json = view.responseJson(ref)
+  // A repeated JSON key (two readings) never falls through to the markup reading.
+  if ('kind' in json && json.kind === 'contradicted') return UNSEEN
   return decodeResponse(view.read(text), 'kind' in json ? undefined : view.read(json))
 }
 
