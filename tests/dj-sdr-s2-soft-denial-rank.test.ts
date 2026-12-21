@@ -963,7 +963,8 @@ function proofOver(ledger: LiveRoleDenialLedger, path = '/mod/1') {
     probeReq: undefined as never,
     allExchanges: [],
     witnesses: [w],
-    roleOf: p => (p ? { role: ROLES[p] ?? null, roleRank: p === 'owner' ? 1 : 0, tenant: TENANT } : undefined),
+    roleOf: p =>
+      p ? { role: ROLES[p] ?? null, roleRank: p === 'owner' ? 1 : 0, tenant: TENANT } : undefined,
     probeRank: 0,
     tenant: TENANT,
     sameOriginExchanges: port.sameOriginExchanges,
@@ -1016,7 +1017,11 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
 
   it('G2-CE-2: a pre-round member served retry of the refusal input rejects (and the kernel input carries it)', () => {
     const served = ledgerOf([
-      hop('member', '/mod/1', '<html><body><table><tr><td>Queue</td><td>7</td></tr></table></body></html>'),
+      hop(
+        'member',
+        '/mod/1',
+        '<html><body><table><tr><td>Queue</td><td>7</td></tr></table></body></html>',
+      ),
       ...SOFT_APP,
     ])
     const { proof, orders } = soft(served)
@@ -1026,7 +1031,10 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
   })
 
   it('G2-CE-3: a truncated Phase-0 backfill frame cuts the origin: both planes fail closed', () => {
-    const frame = (persona: string, o: { readonly truncated?: boolean; readonly id?: string | null } = {}) => ({
+    const frame = (
+      persona: string,
+      o: { readonly truncated?: boolean; readonly id?: string | null } = {},
+    ) => ({
       persona,
       origin: ORIGIN,
       method: 'GET',
@@ -1046,7 +1054,11 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
         ledger: l,
         frames,
         tenantOf: k => (k === 'owner' || k === 'member' ? TENANT : null),
-        attestationOf: () => ({ credentialFingerprint: 'f'.repeat(32), authGeneration: 1, wireSeq: 1 }),
+        attestationOf: () => ({
+          credentialFingerprint: 'f'.repeat(32),
+          authGeneration: 1,
+          wireSeq: 1,
+        }),
         emit: () => undefined,
       })
     const truncated = ledgerOf(SOFT_APP, backfill([frame('owner', { truncated: true })]))
@@ -1062,7 +1074,10 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
       backfill([{ ...frame('anonymous'), rawResponseBody: refusal('r-3004') }])(l),
     )
     const t = anonSees.sameOriginExchanges(ORIGIN)
-    assert.ok(t.kind === 'complete' && t.backfilled.has('bx_anonymous'), 'recorded veto-only (backfilled)')
+    assert.ok(
+      t.kind === 'complete' && t.backfilled.has('bx_anonymous'),
+      'recorded veto-only (backfilled)',
+    )
     assert.deepEqual(soft(anonSees), {
       proof: { ok: false, code: 'soft_denial_template_seen_by_owner' },
       orders: false,
@@ -1078,7 +1093,12 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
   })
 
   it('G2-CE-3: a dropped browser visit (unattested or unsequenced) cuts its origin; an anonymous one rides', () => {
-    const visit = (credKey: string | null, fp: string | undefined, seq: number | undefined, body: string) => ({
+    const visit = (
+      credKey: string | null,
+      fp: string | undefined,
+      seq: number | undefined,
+      body: string,
+    ) => ({
       exchange: {
         exchangeId: `bv_${credKey ?? 'anon'}_${seq ?? 'x'}`,
         origin: ORIGIN,
@@ -1135,7 +1155,11 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
 
   it('production chain: resolveProbeLivePremise forwards the bound port transcript into the soft proof', () => {
     const custody = (k: string) => (k === 'member' ? ['member@example.test'] : [])
-    const ledger = ledgerOf([hop(null, '/help', refusal('r-3007')), ...SOFT_APP], undefined, custody)
+    const ledger = ledgerOf(
+      [hop(null, '/help', refusal('r-3007')), ...SOFT_APP],
+      undefined,
+      custody,
+    )
     const port = createRoleWitnessPort(ledger)
     assert.equal(port.kind, 'bound')
     if (port.kind !== 'bound') return
@@ -1166,15 +1190,15 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
     const me = '{"id":"u_member","email":"member@example.test"}'
     const alive: RecordedProveExchange = {
       ...probe,
+      rawRequestBody: undefined,
+      requestBody: undefined,
+      requestJson: undefined,
       exchangeId: 'member_alive',
       seq: 1,
       method: 'GET',
       path: '/api/me',
       pathAndQuery: '/api/me',
       rawRequestUrl: `${ORIGIN}/api/me`,
-      rawRequestBody: null,
-      requestBody: null,
-      requestJson: undefined,
       responseBody: me,
       responseJson: JSON.parse(me) as unknown,
     }
@@ -1184,14 +1208,21 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
         [alive, probe],
         { witnesses: port.witnesses({ origin: ORIGIN, tenant: TENANT }), sameOriginExchanges },
         TENANT,
-        { personaInfoOf: p => ({ tenant: TENANT, role: ROLES[p] ?? null }), factLogSeqOf: () => null },
+        {
+          personaInfoOf: p => ({ tenant: TENANT, role: ROLES[p] ?? null }),
+          factLogSeqOf: () => null,
+        },
         (p, than) => p === 'owner' && than === 'member',
       )
     const live = resolve(port.sameOriginExchanges)
     assert.equal(live.premise, null)
     assert.equal(live.unresolved, 'soft_denial_template_seen_by_owner')
     // The witness-cited slice alone (main before G2) never saw the anonymous receipt: it resolved a premise (the FP).
-    const cited = resolve(() => ({ kind: 'complete', exchanges: [], backfilled: new Set<string>() }))
+    const cited = resolve(() => ({
+      kind: 'complete',
+      exchanges: [],
+      backfilled: new Set<string>(),
+    }))
     assert.equal(cited.premise?.kind, 'dynamic_sibling_denial')
     // Clean twin: the complete transcript resolves and injects every recorded same-origin hop in host order.
     const cleanPort = createRoleWitnessPort(ledgerOf(SOFT_APP, undefined, custody))
@@ -1205,7 +1236,10 @@ describe('G2: provenSoftDenial over the complete same-origin transcript (split p
         sameOriginExchanges: cleanPort.sameOriginExchanges,
       },
       TENANT,
-      { personaInfoOf: p => ({ tenant: TENANT, role: ROLES[p] ?? null }), factLogSeqOf: () => null },
+      {
+        personaInfoOf: p => ({ tenant: TENANT, role: ROLES[p] ?? null }),
+        factLogSeqOf: () => null,
+      },
       (p, than) => p === 'owner' && than === 'member',
     )
     assert.equal(clean.unresolved, null)

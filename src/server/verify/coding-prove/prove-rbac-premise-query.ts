@@ -58,7 +58,10 @@ export function ledgerWitnessesOf(
 ): {
   readonly list: readonly LiveDynamicDenialWitness[]
   readonly dispatchOrderOf: Extract<ProveRoleWitnessPort, { kind: 'bound' }>['dispatchOrderOf']
-  readonly sameOriginExchanges: Extract<ProveRoleWitnessPort, { kind: 'bound' }>['sameOriginExchanges']
+  readonly sameOriginExchanges: Extract<
+    ProveRoleWitnessPort,
+    { kind: 'bound' }
+  >['sameOriginExchanges']
 } | null {
   switch (port.kind) {
     case 'bound':

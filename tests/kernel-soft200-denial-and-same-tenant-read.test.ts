@@ -537,10 +537,14 @@ test('@kernel G2 host spine: the injected transcript carries every veto receipt 
       afterReadExchange: roundHop(k.afterReadExchange!, 'owner', 9),
       transcript: [...transcript, roundHop(alive, 'member', 5)],
     })
-  const shifted = ledgerHops.map(e => ({ ...e, seq: e.seq + 1 }))
+  const shifted = ledgerHops.map(e => ({ ...e, seq: (e.seq ?? 0) + 1 }))
   assert.equal(verdict(shifted).confirmed, true, 'control: the same ledger span confirms')
   const vetoed = verdict([anon, ...shifted])
-  assert.equal(vetoed.confirmed, false, 'an anonymous template receipt in the kernel transcript vetoes')
+  assert.equal(
+    vetoed.confirmed,
+    false,
+    'an anonymous template receipt in the kernel transcript vetoes',
+  )
   assert.equal(vetoed.rejectedBy, 'sibling_witness_not_authz_denied')
 })
 

@@ -36,7 +36,10 @@ import {
   recordFactCredentialCustody,
 } from '../verify/fact-credential-custody.ts'
 import type { ClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
-import { createAttestedBrowserLedgerFeed, type BrowserLedgerSink } from './live-role-denial-alive.ts'
+import {
+  createAttestedBrowserLedgerFeed,
+  type BrowserLedgerSink,
+} from './live-role-denial-alive.ts'
 
 export interface BrowserVisitRecorderDeps {
   /** `scopePolicy`: the run scope object the wire tap's hops resolve this run's dispatch opener by. */

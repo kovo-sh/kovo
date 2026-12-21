@@ -161,7 +161,12 @@ function bindFrame(
  */
 function vetoOnlyOf(frame: Phase0CapturedFrame): Phase0VetoOnlyExchange | null {
   const exchangeId = frame.hostExchangeId?.trim() ?? ''
-  if (!exchangeId || frame.pathTruncated || frame.requestBodyTruncated || frame.responseBodyTruncated)
+  if (
+    !exchangeId ||
+    frame.pathTruncated ||
+    frame.requestBodyTruncated ||
+    frame.responseBodyTruncated
+  )
     return null
   return {
     exchangeId,
@@ -180,7 +185,10 @@ function vetoOnlyOf(frame: Phase0CapturedFrame): Phase0VetoOnlyExchange | null {
 }
 
 /** Per principal: its latest attested generation, admitted only when that generation names exactly one fingerprint. */
-function admitGenerations(bound: readonly Bound[], drop: (b: Bound, r: Phase0BackfillDropReason) => void) {
+function admitGenerations(
+  bound: readonly Bound[],
+  drop: (b: Bound, r: Phase0BackfillDropReason) => void,
+) {
   const latest = new Map<string, number>()
   for (const b of bound)
     latest.set(b.credKey, Math.max(latest.get(b.credKey) ?? -1, b.authGeneration))
