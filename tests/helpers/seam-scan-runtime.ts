@@ -66,7 +66,10 @@ export interface SeamScanRuntimeOptions {
   /** White-box: the repo is CoW-mounted under the run's `/repos` root; absent => black-box. */
   readonly repoDir?: string | null
   readonly fsSentinel?: SeamFsSentinelBinding
-  /** P5C: the cell's lab fork universe (`kovo.fork` / `kovo.raceFork`); absent => `unavailable`. */
+  /**
+   * P5C: a test-owned lab fork universe (`kovo.fork` / `kovo.raceFork`) layered onto the bridged seam, standing in for
+   * the live session's `LabRunner.forkPortFor`; absent => the in-process cell's own `unavailable` binding.
+   */
   readonly forkUniverse?: ProveForkUniversePort
   readonly seedTemplates?: readonly RuntimeWireTemplate[]
   readonly capabilityTier?: 0 | 1 | 2 | 3
@@ -231,7 +234,6 @@ export async function createSeamScanRuntimeOnHost(
       maxDurationMs: opts.maxDurationMs ?? 60_000,
       signal: new AbortController().signal,
       ...(opts.fsSentinel ? { fsSentinel: opts.fsSentinel } : {}),
-      ...(opts.forkUniverse ? { forkUniverse: opts.forkUniverse } : {}),
       ...(opts.seedTemplates ? { seedTemplates: opts.seedTemplates } : {}),
     })
   } catch (err) {
@@ -240,7 +242,8 @@ export async function createSeamScanRuntimeOnHost(
   }
   let bridge: ReturnType<typeof buildCodingSwarmRuntimeFromSeam>
   try {
-    bridge = buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id })
+    const seam = opts.forkUniverse ? { ...cell.seam, v9ForkUniverse: opts.forkUniverse } : cell.seam
+    bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: cell.run.id })
   } catch (err) {
     await cell.dispose().finally(closeBrowser).finally(removeStore)
     throw err
