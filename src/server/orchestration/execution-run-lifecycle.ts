@@ -144,7 +144,11 @@ function actorIsLive(actor: RunActor): boolean {
  * `actorHostsRun` for an actor already registered in `ensureRunActor`. Only a terminal actor needs the persisted run;
  * when that read faults the actor is treated as stale, exactly as a terminal actor always was before.
  */
-function existingActorHostsRun(ctx: ExecutionContext, actor: RunActor, runOrId: Run | string): boolean {
+function existingActorHostsRun(
+  ctx: ExecutionContext,
+  actor: RunActor,
+  runOrId: Run | string,
+): boolean {
   if (!actorIsLive(actor)) return false
   if (!actor.isTerminal) return true
   if (typeof runOrId !== 'string') return actorHostsRun(actor, runOrId)
@@ -152,9 +156,14 @@ function existingActorHostsRun(ctx: ExecutionContext, actor: RunActor, runOrId: 
   try {
     run = ctx.storage.run(runOrId)
   } catch (error) {
-    ctx.safeEvent(runOrId, 'run.actor_host_lookup_failed', 'Run lookup failed; actor treated as stale.', {
-      error: redact(error instanceof Error ? error.message : String(error)),
-    })
+    ctx.safeEvent(
+      runOrId,
+      'run.actor_host_lookup_failed',
+      'Run lookup failed; actor treated as stale.',
+      {
+        error: redact(error instanceof Error ? error.message : String(error)),
+      },
+    )
     return false
   }
   return actorHostsRun(actor, run)

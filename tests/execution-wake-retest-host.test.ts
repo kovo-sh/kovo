@@ -1,8 +1,9 @@
 /**
  * A completed run hosts its Zero-LLM Verify Fix retests on its settled `completed` RunActor. Queuing a second retest
  * while the first one is in flight must never reset (dispose with `canceled`) that actor: the reset aborts every task
- * the actor supervises, killing the in-flight retest. A genuinely stale terminal actor (a stopped run's `canceled`
- * actor, or a `completed` actor of a reopened run) is still reset exactly as before.
+ * the actor supervises, killing the in-flight retest.
+ * A genuinely stale terminal actor (the `completed` actor of a run stopped mid-phase or of a reopened run) is still
+ * reset exactly as before.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -41,6 +42,12 @@ function setup(t: TestContext, persisted: Pick<Run, 'status' | 'phase'>) {
   store.runnable = () => []
   store.runsWithPendingRetests = () => [store.run(runId)]
   store.workerList = () => []
+  // The in-flight retest's persisted row: running under its lease, so `authorize` keeps the job active.
+  const originalWorker = store.worker.bind(store)
+  store.worker = ((id: string) =>
+    id === 'retest-a'
+      ? ({ id, runId, phase: 'retest', status: 'running', lease: null } as ReturnType<Store['worker']>)
+      : originalWorker(id)) as Store['worker']
 
   // The first retest is in flight on the actor.
   let retestAborted = false
@@ -90,20 +97,24 @@ test('a queued retest on a completed run never resets the actor hosting an in-fl
   execution.wake()
   await new Promise(resolve => setImmediate(resolve))
 
-  assert.deepEqual(disposals, [], 'no disposal may be scheduled while a retest runs on the settled actor')
+  assert.deepEqual(
+    disposals,
+    [],
+    'no disposal may be scheduled while a retest runs on the settled actor',
+  )
   assert.equal(aborted(), false, 'the in-flight retest must keep running')
   // The next retest spawn reuses the same settled actor instead of scheduling a stale-actor disposal.
   assert.equal(execution.ensureRunActor(runId), actor)
   assert.deepEqual(disposals, [])
 })
 
-test('clean twin: a stopped run still resets its terminal actor before a retest', async t => {
-  const { execution, disposals } = setup(t, { phase: 'complete', status: 'stopped' })
+test('clean twin: a run stopped mid-verification still resets its terminal actor', async t => {
+  const { execution, disposals } = setup(t, { phase: 'verification', status: 'stopped' })
 
   execution.wake()
   await new Promise(resolve => setImmediate(resolve))
 
-  assert.ok(disposals.length > 0, 'a stopped run disposes its terminal actor')
+  assert.ok(disposals.length > 0, 'a stopped run\'s stale completed actor is disposed')
 })
 
 test('clean twin: a reopened run never reuses its completed actor', t => {
