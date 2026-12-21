@@ -196,6 +196,11 @@ function checkAddFlags(flags) {
   const loginOnly = ['email', 'login-url', 'adapter', 'verify-path']
   if (flags.kind === 'login') {
     if (!flags.email) throw usage('--kind login needs --email (the account to sign in as).', example)
+    const loginUrl = flags['login-url']
+    if (loginUrl !== undefined && !(URL.canParse(loginUrl) && ['http:', 'https:'].includes(new URL(loginUrl).protocol))) {
+      throw usage(`--login-url must be the sign-in page's absolute URL (got "${loginUrl}"). Pass it only when the sign-in `
+        + 'page is not at the app root, for example --login-url http://web:3000/account/login.', example)
+    }
     if (flags.adapter !== undefined && !LOGIN_ADAPTERS.includes(flags.adapter)) {
       throw usage(`--adapter must be ${LOGIN_ADAPTERS.join(' or ')}.`, example)
     }
@@ -312,6 +317,29 @@ export function cmdPersonaRemove(ctx, flags, positionals) {
 }
 
 /**
+ * The next step for a failed sign-in, from the server's outcome alone: only an explicit refusal of the credentials
+ * (`rejected`: HTTP 401/403 or a signed-out status) points at the secret; the rest name what else to check first.
+ * @param {string} outcome
+ */
+function signInNextStep(outcome) {
+  switch (outcome) {
+    case 'rejected':
+      return 'The app refused these credentials: if the secret is wrong or expired, remove the persona and add it '
+        + 'again with a fresh secret.'
+    case 'expired':
+      return 'No signed-in session reached the page (no session was issued, the session cookie was dropped, or the '
+        + 'app redirected back to sign-in). Check that --login-url is the absolute URL of the sign-in page and '
+        + '--verify-path is a page only signed-in users can open before changing the secret.'
+    case 'blocked':
+      return 'The app blocked the sign-in (for example a CAPTCHA, MFA or a locked account): resolve that on the '
+        + 'account, then test again.'
+    default:
+      return 'Check what Kovo observed above, the --login-url (absolute URL of the sign-in page) and --verify-path; '
+        + 'if it points at the credentials, remove the persona and add it again with a fresh secret.'
+  }
+}
+
+/**
  * `kovo persona test <handle|id> [--origin <url>] [--verify-path <path>]`: sign in as the persona on the server and
  * report the server's verdict (`ok` signed in; `inconclusive` looked like anonymous; anything else failed).
  */
@@ -340,8 +368,7 @@ export function cmdPersonaTest(ctx, flags, positionals) {
       // The sign-in itself threw on the server: report its words (no internal RPC name) as a failed check.
       if (!(error instanceof RpcServerError)) throw error
       const check = { outcome: 'failed', origin: null, path: null, httpStatus: null, hint: error.message }
-      const message = `Persona ${persona.handle} did not sign in: ${error.message} If the secret is wrong or `
-        + 'expired, remove the persona and add it again with a fresh secret.'
+      const message = `Persona ${persona.handle} did not sign in: ${error.message} ${signInNextStep('failed')}`
       return emit('error', message, { projectId: project.projectId, persona, check }, readd)
     }
     const check = {
@@ -369,9 +396,9 @@ export function cmdPersonaTest(ctx, flags, positionals) {
           + `then retry: ${again}`, command: null },
       ])
     }
-    const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.`
-      + `${check.hint ? ` ${check.hint}` : ''} If the secret is wrong or expired, remove the persona and add it again `
-      + 'with a fresh secret.'
+    const observed = check.hint ? ` Kovo observed: ${check.hint}.`.replace(/\.\.$/, '.') : ''
+    const message = `Persona ${persona.handle} did not sign in (${check.outcome}) at ${where}.${observed} `
+      + signInNextStep(check.outcome)
     return emit('error', message, data, readd)
   })
 }
