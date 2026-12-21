@@ -232,13 +232,7 @@ export async function runPlantedReadRow(
   const ownerMarkers = ownerPlantedMarkers(personas, row.owner)
   if (ownerMarkers.length === 0) return { kind: 'unadmitted' }
   const send = (persona: string, role: 'victimSetup' | 'probe') =>
-    dispatchExchange(
-      core,
-      state,
-      persona,
-      { method: row.method, url: row.url, role },
-      false,
-    )
+    dispatchExchange(core, state, persona, { method: row.method, url: row.url, role }, false)
   const owner = await send(row.owner, 'victimSetup')
   const admission = ownerReadbackAdmission(ownerMarkers, owner)
   if (admission.kind !== 'admissible') return { kind: 'unadmitted' }

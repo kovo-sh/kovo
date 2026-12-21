@@ -216,7 +216,11 @@ async function brokerPeerIsolationHops(
 ): Promise<void> {
   // The row's own custody-admitted safe read method (the probe replayed it): never a hand-typed sweep method.
   const { actorPersona: persona, method } = cell.probe
-  await dispatchExchange(core, sub, persona, { method, url: plan.parentUrl, role: 'attackerBaseline' })
+  await dispatchExchange(core, sub, persona, {
+    method,
+    url: plan.parentUrl,
+    role: 'attackerBaseline',
+  })
   await dispatchExchange(core, sub, persona, { method, url: plan.probeUrl, role: 'probe' })
   core.onCounter?.('coding_prove.auto_matrix.peer_baseline.brokered')
 }

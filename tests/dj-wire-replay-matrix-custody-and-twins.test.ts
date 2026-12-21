@@ -59,7 +59,12 @@ interface PersonaSpec {
 const PERSONAS: Record<PersonaId, PersonaSpec> = {
   alice: { tenant: 'tenant-alice', role: 'member', token: 'sess-alice-3f7a91c2' },
   bob: { tenant: 'tenant-bob', role: 'member', token: 'sess-bob-8e2d64b0' },
-  carol: { tenant: 'tenant-carol', role: 'member', token: 'sess-carol-5c19a7e3', custody: 'recon_only' },
+  carol: {
+    tenant: 'tenant-carol',
+    role: 'member',
+    token: 'sess-carol-5c19a7e3',
+    custody: 'recon_only',
+  },
   root: { tenant: 'tenant-platform', role: 'superadmin', token: 'sess-root-0b4f82d6' },
 }
 const IDS = Object.keys(PERSONAS) as PersonaId[]
@@ -216,7 +221,11 @@ describe('CE-1..CE-4 loopback: autonomous read replay custody on the real explor
   })
 
   it('CE-2 clean twin: a POST owner readback is never swept (write_replay_unbrokered), 0 probes', async t => {
-    const { app, explore, counter, proofs } = await proveHost(t, 'vulnerable', BOUND_SESSION_CUSTODY)
+    const { app, explore, counter, proofs } = await proveHost(
+      t,
+      'vulnerable',
+      BOUND_SESSION_CUSTODY,
+    )
     const out = await explore(
       `await kovo.http('alice', { url: '/api/notes/search', method: 'POST', json: { id: '7301' } })`,
     )
@@ -243,18 +252,29 @@ describe('CE-1..CE-4 loopback: autonomous read replay custody on the real explor
     const out = await explore(`await kovo.http('alice', '/api/notes/7301')`)
     assert.equal(out.autoMatrix?.[0]?.verdict.kind, 'confirmed', JSON.stringify(out.autoMatrix))
     assert.equal(probesBy(app.hits, 'carol', '/api/notes/7301'), 0, 'recon_only is never a probe')
-    assert.equal(probesBy(app.hits, 'root', '/api/notes/7301'), 0, 'platform scope is never a probe')
+    assert.equal(
+      probesBy(app.hits, 'root', '/api/notes/7301'),
+      0,
+      'platform scope is never a probe',
+    )
   })
 })
 
-const custodyInput = (over: Partial<AutoReplayCustodyInput>): AutoReplayCustodyInput => ({
-  method: 'PUT',
-  pathAndQuery: '/api/notes/7301',
-  headers: { 'content-type': 'application/json' },
-  body: '{"title":"benign canary"}',
-  sessionVeto: () => ({ kind: 'admitted' }),
-  ...over,
-})
+const custodyInput = (
+  over: Partial<AutoReplayCustodyInput['request']> & Pick<Partial<AutoReplayCustodyInput>, 'sessionVeto'>,
+): AutoReplayCustodyInput => {
+  const { sessionVeto, ...request } = over
+  return {
+    request: {
+      method: 'PUT',
+      pathAndQuery: '/api/notes/7301',
+      requestHeaders: { 'content-type': 'application/json' },
+      requestBody: '{"title":"benign canary"}',
+      ...request,
+    },
+    sessionVeto: sessionVeto ?? (() => ({ kind: 'admitted' })),
+  }
+}
 
 describe('CE-5 / CE-6 evaluateAutoReplayCustody: DELETE and session-ending hops are never autonomous', () => {
   it('CE-5 true positive: a neutral PUT is a lease-eligible nondestructive write', () => {
@@ -265,7 +285,7 @@ describe('CE-5 / CE-6 evaluateAutoReplayCustody: DELETE and session-ending hops 
   })
 
   it('CE-5 clean twin: DELETE is refused by the host lease predicate (structural_mutation)', () => {
-    const out = evaluateAutoReplayCustody(custodyInput({ method: 'DELETE', body: undefined }))
+    const out = evaluateAutoReplayCustody(custodyInput({ method: 'DELETE', requestBody: undefined }))
     assert.equal(out.kind === 'refused' && out.reason, 'lease_structural_mutation')
   })
 
@@ -278,7 +298,9 @@ describe('CE-5 / CE-6 evaluateAutoReplayCustody: DELETE and session-ending hops 
 
   it('CE-6 clean twin: a write the session custody vetoes is refused as own_session_veto', () => {
     const out = evaluateAutoReplayCustody(
-      custodyInput({ sessionVeto: () => ({ kind: 'vetoed', reason: 'shared_principal_addressed' }) }),
+      custodyInput({
+        sessionVeto: () => ({ kind: 'vetoed', reason: 'shared_principal_addressed' }),
+      }),
     )
     assert.equal(out.kind === 'refused' && out.reason, 'own_session_veto')
   })
@@ -287,7 +309,7 @@ describe('CE-5 / CE-6 evaluateAutoReplayCustody: DELETE and session-ending hops 
     const out = evaluateAutoReplayCustody(
       custodyInput({
         method: 'GET',
-        body: undefined,
+        requestBody: undefined,
         sessionVeto: () => assert.fail('a safe read never reads the session custody'),
       }),
     )
@@ -366,7 +388,10 @@ describe('CE-8 admitAutoReplayProbe: who an autonomous replay may send as', () =
   })
 
   it('CE-8 clean twin: the caller, an unattested credential and an opaque-rank cross-tenant writer are refused', () => {
-    const reasonOf = (persona: CodingProvePersonaInfo, replay: 'safe_read' | 'nondestructive_write') => {
+    const reasonOf = (
+      persona: CodingProvePersonaInfo,
+      replay: 'safe_read' | 'nondestructive_write',
+    ) => {
       const out = admitAutoReplayProbe({ persona, caller: owner, replay })
       return out.kind === 'refused' ? out.reason : 'admitted'
     }
@@ -391,7 +416,9 @@ describe('CE-8 admitAutoReplayProbe: who an autonomous replay may send as', () =
 describe('CE-9 thirdTenantPeerOf: the outsider control is never a role-gated, platform or recon seat', () => {
   it('CE-9 true positive: an equal-rank third-tenant peer is picked', () => {
     const map = new Map(
-      [info('alice', 'tenant-a', 'admin'), info('carl', 'tenant-c', 'admin')].map(p => [p.id, p] as const),
+      [info('alice', 'tenant-a', 'admin'), info('carl', 'tenant-c', 'admin')].map(
+        p => [p.id, p] as const,
+      ),
     )
     assert.equal(thirdTenantPeerOf(map, 'tenant-b', 'tenant-a', 'alice'), 'carl')
   })
@@ -461,7 +488,7 @@ describe('CE-12 custody precedence: a refusal names the earliest gate, never a l
     const out = evaluateAutoReplayCustody(
       custodyInput({
         method: 'DELETE',
-        body: undefined,
+        requestBody: undefined,
         sessionVeto: () => ({ kind: 'vetoed', reason: 'shared_principal_addressed' }),
       }),
     )

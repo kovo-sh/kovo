@@ -21,19 +21,25 @@ import { rbacPathAndQuery } from './live-dynamic-read-premises.ts'
 export type DynamicDenialWitnessKind = 'operation_denial' | 'page_denial' | 'visibility_not_found'
 
 /**
- * The ROLE plane's explicit allowlist (CE-11): a witness kind is a role denial only when named here, so a kind added to
- * the ledger later is never a role witness by default. A `visibility_not_found` (ownership or visibility 404) is never a
+ * The ROLE plane of the denial ledger, by explicit allowlist (CE-11): only an `operation_denial` / `page_denial` witness
+ * is a role denial. Exhaustive at compile time (a kind added to the ledger must be placed here) and fail closed at
+ * runtime (an unlisted kind is never a role witness). A `visibility_not_found` (ownership or visibility 404) is never a
  * role denial: it never orders personas, never surfaces as a role pair and never feeds a role-order / tenant-global
  * dominance consumer (only the visibility premise resolver reads it).
  */
-const ROLE_DENIAL_WITNESS_KINDS: ReadonlySet<DynamicDenialWitnessKind> = new Set([
-  'operation_denial',
-  'page_denial',
-] as const satisfies readonly DynamicDenialWitnessKind[])
-
-/** The ROLE plane of the denial ledger: only an allowlisted witness kind (`ROLE_DENIAL_WITNESS_KINDS`). */
-export const isRoleDenialWitness = (w: { readonly kind: DynamicDenialWitnessKind }): boolean =>
-  ROLE_DENIAL_WITNESS_KINDS.has(w.kind)
+export function isRoleDenialWitness(w: { readonly kind: DynamicDenialWitnessKind }): boolean {
+  switch (w.kind) {
+    case 'operation_denial':
+    case 'page_denial':
+      return true
+    case 'visibility_not_found':
+      return false
+    default: {
+      const unlisted: never = w.kind
+      return unlisted === undefined
+    }
+  }
+}
 
 export interface LiveDynamicDenialWitness {
   readonly kind: DynamicDenialWitnessKind

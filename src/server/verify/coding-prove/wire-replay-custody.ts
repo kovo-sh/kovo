@@ -27,6 +27,7 @@ import { assertNever } from '../../run-status.ts'
 import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import { declaredPersonaRank } from './prove-persona-privilege.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { personaCustodyOf } from './support/boot-persona-custody.ts'
 
 /** What an admitted autonomous replay may do on the wire: a pure readback, or a lease-eligible non-destructive write. */
@@ -43,10 +44,11 @@ export type AutoReplaySessionVeto =
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 export interface AutoReplayCustodyInput {
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly headers: Readonly<Record<string, string>>
-  readonly body: string | undefined
+  /** The recorded request the replay would re-send (its method, request line, headers and body). */
+  readonly request: Pick<
+    RecordedProveExchange,
+    'method' | 'pathAndQuery' | 'requestHeaders' | 'requestBody'
+  >
   /** The session custody read (asked only for a non-safe replay: a safe read never ends a session). */
   readonly sessionVeto: () => AutoReplaySessionVeto
 }
@@ -67,8 +69,11 @@ export type AutoReplayCustodyDecision =
  * admitted as `safe_read` (an owner's own-profile readback addressing its own principal stays sweepable); every other
  * method needs the session custody's admission, then the host lease predicate.
  */
-export function evaluateAutoReplayCustody(input: AutoReplayCustodyInput): AutoReplayCustodyDecision {
-  const method = canonicalMethod(input.method)
+export function evaluateAutoReplayCustody(
+  input: AutoReplayCustodyInput,
+): AutoReplayCustodyDecision {
+  const { request } = input
+  const method = canonicalMethod(request.method)
   if (isReplaySafeReadMethod(method)) return { kind: 'admitted', replay: 'safe_read' }
   const veto = input.sessionVeto()
   switch (veto.kind) {
@@ -85,9 +90,9 @@ export function evaluateAutoReplayCustody(input: AutoReplayCustodyInput): AutoRe
   const lease = evaluateLeaseEligibility({
     scope: 'host_nondestructive',
     method,
-    pathAndQuery: input.pathAndQuery,
-    headers: { ...input.headers },
-    body: input.body ?? null,
+    pathAndQuery: request.pathAndQuery,
+    headers: { ...request.requestHeaders },
+    body: request.requestBody ?? null,
   })
   if (!lease.eligible)
     return {
@@ -125,11 +130,12 @@ export type AutoReplayProbeAdmission =
 export const holdsPlatformScope = (p: CodingProvePersonaInfo): boolean =>
   p.authenticated && isPlatformScopeRole(p.role)
 
-const sameId = (a: string, b: string): boolean =>
-  a.trim().toLowerCase() === b.trim().toLowerCase()
+const sameId = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 /** The persona admission of one autonomous replay (module doc). */
-export function admitAutoReplayProbe(input: AutoReplayProbeAdmissionInput): AutoReplayProbeAdmission {
+export function admitAutoReplayProbe(
+  input: AutoReplayProbeAdmissionInput,
+): AutoReplayProbeAdmission {
   const { persona, caller, replay } = input
   const refused = (reason: AutoReplayProbeRefusal): AutoReplayProbeAdmission => ({
     kind: 'refused',

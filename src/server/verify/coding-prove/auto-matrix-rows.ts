@@ -78,7 +78,9 @@ export const sweepProbesOf = (
     .filter(p => isNamedTenant(p.tenant))
     .filter(p => personaPairTenancyOf(owner, p) !== 'same_tenant_non_peer')
     .filter(
-      p => admitAutoReplayProbe({ persona: p, caller: owner, replay: 'safe_read' }).kind === 'admitted',
+      p =>
+        admitAutoReplayProbe({ persona: p, caller: owner, replay: 'safe_read' }).kind ===
+        'admitted',
     )
     .map(p => p.id)
 
@@ -111,10 +113,7 @@ function custodyIneligibility(
   e: RecordedProveExchange,
 ): IneligibleReadback | null {
   const custody = evaluateAutoReplayCustody({
-    method: e.method,
-    pathAndQuery: e.pathAndQuery,
-    headers: e.requestHeaders,
-    body: e.requestBody,
+    request: e,
     sessionVeto: () => sessionVetoOf(core, personas, e),
   })
   switch (custody.kind) {
@@ -165,7 +164,14 @@ export function plantedRowsOf(core: ProveHostCore, state: RoundState): PlantedRo
     ineligible.delete(key)
     const probes = sweepProbesOf(core, state, owner)
     const url = `${e.origin}${e.pathAndQuery}`
-    rows.set(key, { owner: owner.id, method: e.method.toUpperCase(), url, endpoint, sweepKey, probes })
+    rows.set(key, {
+      owner: owner.id,
+      method: e.method.toUpperCase(),
+      url,
+      endpoint,
+      sweepKey,
+      probes,
+    })
   }
   return { rows: [...rows.values()], ineligible }
 }
