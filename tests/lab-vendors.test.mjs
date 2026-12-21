@@ -303,13 +303,19 @@ test('a fake Kovo picked is re-evaluated when the agent later adds a feature the
   const asked = await vendors.settleLabVendors(repo)
   assert.equal(asked.kind, 'ask')
   assert.deepEqual(asked.questions[0].lacks, ['subscriptions'])
-  assert.match(asked.questions[0].question, /^Kovo had picked "fake" for Stripe before the app's uses changed/)
+  assert.match(
+    asked.questions[0].question,
+    /^Kovo had picked "fake" for Stripe before the app's uses changed/,
+  )
 
   // Back to features the fake covers: Kovo's fake holds again without asking.
   setUses(repo, 'stripe', ['customers'])
   const settled = await vendors.settleLabVendors(repo)
   assert.equal(settled.kind, 'settled')
-  assert.deepEqual(settled.vendors.map(v => [v.use, v.decidedBy]), [['fake', 'kovo']])
+  assert.deepEqual(
+    settled.vendors.map(v => [v.use, v.decidedBy]),
+    [['fake', 'kovo']],
+  )
 })
 
 test('a user-picked fake is kept for the gaps the user accepted and asked again for a new gap, never overridden', async t => {
@@ -333,7 +339,10 @@ test('a user-picked fake is kept for the gaps the user accepted and asked again 
   const before = readManifest(repo)
   const asked = await vendors.settleLabVendors(repo)
   assert.equal(asked.kind, 'ask')
-  assert.match(asked.questions[0].question, new RegExp(`^The user picked Kovo's Stripe fake, but the app now also uses ${otherGap}\\.`))
+  assert.match(
+    asked.questions[0].question,
+    new RegExp(`^The user picked Kovo's Stripe fake, but the app now also uses ${otherGap}\\.`),
+  )
   assert.deepEqual(readManifest(repo), before, 'the user decision is left as the user made it')
 
   // A user decision for test mode or off covers any uses.
@@ -385,15 +394,27 @@ test('a faked vendor the lab runs no Emulate service for asks with the lab-file 
   assert.equal(result.kind, 'vendor_choice')
   const [q] = result.questions
   assert.equal(q.vendor, 'stripe')
-  assert.match(q.question, /^The lab runs no Emulate stripe service, so Kovo's Stripe fake is not there/)
-  assert.match(q.options[0].text, /add stripe to the `--service` list of the lab's `emulate` service/)
+  assert.match(
+    q.question,
+    /^The lab runs no Emulate stripe service, so Kovo's Stripe fake is not there/,
+  )
+  assert.match(
+    q.options[0].text,
+    /add stripe to the `--service` list of the lab's `emulate` service/,
+  )
   assert.deepEqual(
     q.options.map(o => o.command),
-    ['kovo lab vendor stripe --use fake', 'kovo lab vendor stripe --use test', 'kovo lab vendor stripe --use off'],
+    [
+      'kovo lab vendor stripe --use fake',
+      'kovo lab vendor stripe --use test',
+      'kovo lab vendor stripe --use off',
+    ],
   )
 
   const settled = await vendors.settleLabVendors(repo)
-  assert.deepEqual(await vendors.checkVendorFakes(repo, settled.vendors, ['github', 'stripe']), { kind: 'emulated' })
+  assert.deepEqual(await vendors.checkVendorFakes(repo, settled.vendors, ['github', 'stripe']), {
+    kind: 'emulated',
+  })
   // A vendor not faked needs no Emulate service.
   await vendors.chooseVendor(repo, 'stripe', 'off', () => assert.fail('no key prompt for off'))
   const off = await vendors.settleLabVendors(repo)
@@ -405,14 +426,18 @@ test('committed_vendor_key stops firing once the variable is overridden in .kovo
   const live = `sk_${'live'}_${BODY}`
   writeFileSync(join(repo, '.env'), `STRIPE_SECRET_KEY=${live}\nSTRIPE_OTHER=${live}\n`)
   const git = async () => assert.fail('a plain folder needs no git')
-  const scan = async () => (await config.committedVendorKeyWarnings(repo, git)).warnings.map(w => w.variable)
+  const scan = async () =>
+    (await config.committedVendorKeyWarnings(repo, git)).warnings.map(w => w.variable)
   assert.deepEqual(await scan(), ['STRIPE_SECRET_KEY', 'STRIPE_OTHER'])
 
   writeFileSync(join(repo, '.kovo', '.env'), 'STRIPE_SECRET_KEY=\n')
   assert.deepEqual(await scan(), ['STRIPE_OTHER'])
 
   const warnings = (await config.committedVendorKeyWarnings(repo, git)).warnings
-  assert.deepEqual(config.withoutOverriddenVendorKeys(warnings, { services: { web: {} } }), warnings)
+  assert.deepEqual(
+    config.withoutOverriddenVendorKeys(warnings, { services: { web: {} } }),
+    warnings,
+  )
   const environment = { services: { web: { environment: { STRIPE_OTHER: 'sk_test_fake' } } } }
   assert.deepEqual(config.withoutOverriddenVendorKeys(warnings, environment), [])
   const buildArgs = { services: { web: { build: { context: repo, args: { STRIPE_OTHER: 'x' } } } } }
