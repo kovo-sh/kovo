@@ -11,7 +11,8 @@
  * re-rendering its page: `non_auth_failure_in_burst`, or a short template burst: `insufficient_invalid_burst`), the host
  * drives the form login itself (`prove-anti-abuse-form-login-drive.ts`: pre-control, session readback + cookie-ablation
  * bracket, then the burst and post-control on isolated jars) and the kernel judges THAT round with its broker wire
- * custody (`projectAntiAbuseWireParityFacts`). A failed pre-flight readback stops before any guess (inconclusive).
+ * custody (`projectAntiAbuseWireParityFacts`), its post-burst session readback bracket as the kernel's `tokenReadback`.
+ * A failed pre-flight readback stops before any guess; a drive transport failure stops the round (both inconclusive).
  *
  * The kernel input is rebuilt solely from host-recorded HostFactLog facts (wire headers / bodies, host `seq`, host
  * timing window, broker-transcript witness) plus the fact log's bound auth custody; script return values and the
@@ -289,24 +290,38 @@ export async function settleAntiAbuseParity(
           'anti_abuse_preflight_readback_failed',
           `The host form-login pre-flight readback failed (${driven.reason}); no guess was sent.`,
         )
+      case 'transport_failed':
+        return reject(
+          'anti_abuse_form_login_drive_transport_failed',
+          `A host form-login drive send failed in transport (${driven.reason}); the round was never judged.`,
+        )
       default:
         return assertNever(driven, 'FormLoginDriveResult')
     }
     const rb = driven.readback
+    const post = driven.postReadback
     const driveIds = [driven.preControl.id, ...driven.burst.map(b => b.id), driven.postControl.id]
+    const bracketIds = (b: typeof rb) => [b.readback, b.negativeControl, b.livenessReplay]
     const driveViews: AntiAbuseExchange[] = []
-    for (const id of [...driveIds, rb.readback, rb.negativeControl, rb.livenessReplay]) {
+    for (const id of [...driveIds, ...bracketIds(rb), ...(post ? bracketIds(post) : [])]) {
       const view = armView(id)
       if ('confirmed' in view) return view
       driveViews.push(view)
     }
     const [preView, ...rest] = driveViews
+    const postViews = post ? rest.splice(-3) : null
     const [readbackView, negativeView, livenessView] = rest.splice(-3)
     const postView = rest.pop()!
     const driveVerdict = evaluateAntiAbuseParity({
       invalidBurst: rest,
       validControl: postView,
       authCustody: custody.facts,
+      // The post-burst session readback bracket: the kernel proves the post-control's fresh session live on it.
+      tokenReadback: postViews && {
+        readback: postViews[0]!,
+        negativeControl: postViews[1]!,
+        livenessReplay: postViews[2]!,
+      },
       preControl: preView!,
       preControlReadback: {
         readback: readbackView!,
@@ -315,14 +330,20 @@ export async function settleAntiAbuseParity(
       },
       wireParity: projectAntiAbuseWireParityFacts({
         factLog,
+        primes: driven.primes,
         preControl: driven.preControl,
         burst: driven.burst,
         postControl: driven.postControl,
         preControlReadbackArmIds: driven.bracketArmIds,
+        postControlReadbackArmIds: driven.postBracketArmIds,
         hmac: core.bindWireValue,
       }),
     })
-    return settleVerdict(driveVerdict, postView, [...driveIds, ...driven.bracketArmIds])
+    return settleVerdict(driveVerdict, postView, [
+      ...driveIds,
+      ...driven.bracketArmIds,
+      ...driven.postBracketArmIds,
+    ])
   }
   return settleVerdict(verdict, control, [...armIds])
 }

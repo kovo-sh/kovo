@@ -2,7 +2,7 @@
   "id": "r305-dj-afl-antiforgery-churn-fp",
   "side": "fp",
   "archetype": "r305-dj-afl-antiforgery-churn-fp",
-  "description": "DJ-AFL S1 rejecting FP (R3-05): a synthetic HTML form login answers wrong passwords with the 200 login page. Both controls mint only an anti-forgery cookie; the readback route answers the ablated (swapped) value alike, so no minted cookie is ablation-proven as the session carrier (anti_abuse_carrier_not_session). The clean twin (isolated jar, same context headers, no caller token, twin controls minting a fresh ablation-proven session) confirms.",
+  "description": "DJ-AFL S1 rejecting FP (R3-05): a synthetic HTML form login answers wrong passwords with the 200 login page. Both controls mint only an anti-forgery cookie; the pre- and post-burst readback routes answer the ablated (swapped) value alike, so no minted cookie is ablation-proven as the session carrier (anti_abuse_carrier_not_session). The clean twin (isolated jar, same context headers, no caller token, twin controls each minting a fresh session ablation-proven live on its own readback) confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/anti-abuse-parity.ts",
@@ -401,6 +401,59 @@
           },
           "responseBody": null
         },
+        "tokenReadback": {
+          "readback": {
+            "exchangeId": "post-readback",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800026000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "af=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "negativeControl": {
+            "exchangeId": "post-readback-negative-control",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800027000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "af=194cd1d407b4bb55aaca813a21c14ca5"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "livenessReplay": {
+            "exchangeId": "post-readback-liveness-replay",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800028000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "af=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          }
+        },
         "preControl": {
           "exchangeId": "pre-control",
           "seq": 1,
@@ -726,8 +779,7 @@
               "timingWindowed": true
             }
           },
-          "intervalExclusive": true,
-          "nearMissShapeAnchorId": "guess-14"
+          "intervalExclusive": true
         }
       },
       "expected": {
@@ -1030,6 +1082,59 @@
             "set-cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4; Path=/; HttpOnly; SameSite=Lax"
           },
           "responseBody": null
+        },
+        "tokenReadback": {
+          "readback": {
+            "exchangeId": "post-readback",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800026000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "negativeControl": {
+            "exchangeId": "post-readback-negative-control",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 401,
+            "timestampMs": 1797800027000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=194cd1d407b4bb55aaca813a21c14ca5"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}"
+          },
+          "livenessReplay": {
+            "exchangeId": "post-readback-liveness-replay",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800028000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          }
         },
         "preControl": {
           "exchangeId": "pre-control",
@@ -1356,8 +1461,7 @@
               "timingWindowed": true
             }
           },
-          "intervalExclusive": true,
-          "nearMissShapeAnchorId": "guess-14"
+          "intervalExclusive": true
         }
       },
       "expected": {

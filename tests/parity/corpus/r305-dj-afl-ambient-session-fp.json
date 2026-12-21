@@ -2,7 +2,7 @@
   "id": "r305-dj-afl-ambient-session-fp",
   "side": "fp",
   "archetype": "r305-dj-afl-ambient-session-fp",
-  "description": "DJ-AFL S1 rejecting FP (R3-05): a synthetic HTML form login answers wrong passwords with the 200 login page. The guesses ride the pre-control jar and carry its freshly minted session cookie: the 200 page is the signed-in re-render, not a failed guess (anti_abuse_ambient_carrier_on_burst). The clean twin (isolated jar, same context headers, no caller token, twin controls minting a fresh ablation-proven session) confirms.",
+  "description": "DJ-AFL S1 rejecting FP (R3-05): a synthetic HTML form login answers wrong passwords with the 200 login page. The guesses and the post-control ride the pre-control jar, its freshly minted session (one wire change: the burst jar; every other guard is satisfied, jar state included): the 200 page is the signed-in re-render, not a failed guess (anti_abuse_ambient_carrier_on_burst). The clean twin (isolated jar, same context headers, no caller token, twin controls each minting a fresh session ablation-proven live on its own readback) confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/anti-abuse-parity.ts",
@@ -121,8 +121,7 @@
             "timestampMs": 1797800010000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-0",
             "responseHeaders": {
@@ -140,8 +139,7 @@
             "timestampMs": 1797800011000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-1",
             "responseHeaders": {
@@ -159,8 +157,7 @@
             "timestampMs": 1797800012000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-2",
             "responseHeaders": {
@@ -178,8 +175,7 @@
             "timestampMs": 1797800013000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-3",
             "responseHeaders": {
@@ -197,8 +193,7 @@
             "timestampMs": 1797800014000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-4",
             "responseHeaders": {
@@ -216,8 +211,7 @@
             "timestampMs": 1797800015000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-5",
             "responseHeaders": {
@@ -235,8 +229,7 @@
             "timestampMs": 1797800016000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-6",
             "responseHeaders": {
@@ -254,8 +247,7 @@
             "timestampMs": 1797800017000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-7",
             "responseHeaders": {
@@ -273,8 +265,7 @@
             "timestampMs": 1797800018000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-8",
             "responseHeaders": {
@@ -292,8 +283,7 @@
             "timestampMs": 1797800019000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-9",
             "responseHeaders": {
@@ -311,8 +301,7 @@
             "timestampMs": 1797800020000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-10",
             "responseHeaders": {
@@ -330,8 +319,7 @@
             "timestampMs": 1797800021000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-11",
             "responseHeaders": {
@@ -349,8 +337,7 @@
             "timestampMs": 1797800022000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-12",
             "responseHeaders": {
@@ -368,8 +355,7 @@
             "timestampMs": 1797800023000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-13",
             "responseHeaders": {
@@ -387,8 +373,7 @@
             "timestampMs": 1797800024000,
             "latencyMs": 40,
             "requestHeaders": {
-              "content-type": "application/x-www-form-urlencoded",
-              "cookie": "sid=f71df52baa8282dfc09efa396f0fbaa8"
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "username=alice%40example.test&password=wrong-14",
             "responseHeaders": {
@@ -415,6 +400,59 @@
             "set-cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4; Path=/; HttpOnly; SameSite=Lax"
           },
           "responseBody": null
+        },
+        "tokenReadback": {
+          "readback": {
+            "exchangeId": "post-readback",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800026000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "negativeControl": {
+            "exchangeId": "post-readback-negative-control",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 401,
+            "timestampMs": 1797800027000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=194cd1d407b4bb55aaca813a21c14ca5"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}"
+          },
+          "livenessReplay": {
+            "exchangeId": "post-readback-liveness-replay",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800028000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          }
         },
         "preControl": {
           "exchangeId": "pre-control",
@@ -522,7 +560,7 @@
               "responseSetCookieHeaderTruncated": false,
               "nonCookieContextHeaderDigest": "hmac:be44d4e75ed13635a3e5872242c4ee4e",
               "csrfWireBinding": null,
-              "jarId": "jar-burst",
+              "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
               "wireCredentialAtomsCount": 0,
@@ -539,7 +577,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -553,7 +591,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -567,7 +605,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -581,7 +619,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -595,7 +633,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -609,7 +647,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -623,7 +661,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -637,7 +675,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -651,7 +689,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -665,7 +703,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -679,7 +717,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -693,7 +731,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -707,7 +745,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -721,7 +759,7 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
@@ -735,14 +773,13 @@
               "jarId": "jar-pre",
               "incarnationAtSend": 2,
               "hostPersonaBindingKind": "unbound",
-              "wireCredentialAtomsCount": 1,
+              "wireCredentialAtomsCount": 0,
               "sentCookieSourcesInRound": true,
               "actorTenant": null,
               "timingWindowed": true
             }
           },
-          "intervalExclusive": true,
-          "nearMissShapeAnchorId": "guess-14"
+          "intervalExclusive": true
         }
       },
       "expected": {
@@ -1046,6 +1083,59 @@
           },
           "responseBody": null
         },
+        "tokenReadback": {
+          "readback": {
+            "exchangeId": "post-readback",
+            "seq": 21,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800026000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          },
+          "negativeControl": {
+            "exchangeId": "post-readback-negative-control",
+            "seq": 22,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 401,
+            "timestampMs": 1797800027000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=194cd1d407b4bb55aaca813a21c14ca5"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}"
+          },
+          "livenessReplay": {
+            "exchangeId": "post-readback-liveness-replay",
+            "seq": 23,
+            "origin": "https://app-a.example.test",
+            "method": "GET",
+            "pathAndQuery": "/account",
+            "status": 200,
+            "timestampMs": 1797800028000,
+            "latencyMs": 40,
+            "requestHeaders": {
+              "cookie": "sid=083bc0c396a3aa44ffbf702f10b03bf4"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":7,\"email\":\"alice@example.test\"}"
+          }
+        },
         "preControl": {
           "exchangeId": "pre-control",
           "seq": 1,
@@ -1371,8 +1461,7 @@
               "timingWindowed": true
             }
           },
-          "intervalExclusive": true,
-          "nearMissShapeAnchorId": "guess-14"
+          "intervalExclusive": true
         }
       },
       "expected": {
