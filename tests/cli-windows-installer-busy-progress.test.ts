@@ -151,6 +151,6 @@ test('the elevated scripts carry the busy marker from the launcher to the WSL st
 test('the install guide tells the agent to relay the Windows-updates label once', () => {
   const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
   assert.ok(guide.includes(`"${windows.WINDOWS_BUSY}"`))
-  assert.match(guide, /Tell the user once, in plain words/)
+  assert.match(guide, /tell the user once, in plain words/i)
   assert.match(guide, /do not repeat it on every check/)
 })

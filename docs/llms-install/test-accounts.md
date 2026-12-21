@@ -1,0 +1,104 @@
+# Test accounts (personas) (Kovo install guide reference)
+
+Read this before the first scan, and before you write the lab seed when the app has sign-in. The core guide is
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 5).
+
+The most serious bugs, such as one user reading or changing another user's data, only show up when Kovo is signed
+in. Kovo calls a test account a persona. Never use the user's own real account. Run these in the app's repo: they act
+on the lab's project (or pass `--project <id>`). For a second app, also pass `--repo <path>` to `kovo lab boot` and
+`kovo lab down`: without it they act on the app chosen in setup, not the current directory.
+
+## Pick the accounts from the app's code
+
+Before asking for anything, read the app's sign-in code, its user, role and organization models, and its seed data.
+Learn whether the app has tenants (organizations, teams, workspaces) and roles (admin and member, owner and viewer):
+
+- No roles: two accounts in different tenants. In an app without tenants, two separate users, each with its own
+  `--tenant` (for example `--tenant user-a` and `--tenant user-b`).
+- Roles: three accounts: an admin and an ordinary member in tenant A, and a member in tenant B. This covers one tenant
+  reaching into another, a member doing what only an admin may, and two people in the same tenant. Give each account
+  its role with `--privilege viewer|member|editor|admin|owner`.
+- Roles but no tenants: two accounts with different roles (for example an admin and a member), both with the same
+  `--tenant` (for example `--tenant app`), each with its `--privilege`.
+
+Tell the user in one plain sentence which accounts and why, for example: "I'll test with three accounts, an admin and
+a member in one organization and a member in another, so Kovo can check that nobody reaches data or actions they
+should not." Testing every role in every tenant is a later, opt-in deep scan.
+
+## Create the accounts in the lab when you can
+
+The lab app is a throwaway copy. When the lab's seed (the `seed.sql` or `seed.sh` your lab file runs, or the Emulate
+seed) can create the accounts, create them there with made-up, lab-only passwords instead of asking the user. Like a
+fake Emulate key, a made-up lab password is not a secret: it lives in the committed seed, never in `.kovo/.env`. Pass
+it on stdin, never as a `kovo` argument:
+
+```sh
+printf '%s' '<lab password>' | kovo persona add --handle ada --tenant org-a --privilege admin --kind login \
+  --email ada@app-a.test --secret-stdin --json
+```
+
+Ask the user for accounts only when the lab cannot create them (for example sign-in through a real identity
+provider). If the app requires a verified email, mark the accounts verified in the seed: Kovo's mail fake does not
+exist at boot, so a verification email never arrives.
+
+Sign-in through a third-party provider that is not OIDC (such as GitHub OAuth or Clerk) goes through Emulate (see
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md), seeded with the same
+users. When Kovo cannot sign in such an account (`kovo persona test` is not `ok`), fall back to a cookie account:
+`kovo persona add --kind cookie`, with the signed-in session cookie given as any other secret (below).
+
+## Check what the project already has
+
+```sh
+kovo persona list --json
+```
+
+`data.personas` lists the accounts the project already has. `data.coverage` says whether they cover the pairs above:
+`covered`, or `thin` with `data.coverage.missing` (`cross_tenant`, `privilege`) and a one-line `data.coverage.hint`.
+Two accounts with different roles in one tenant are `covered` with `data.coverage.notApplicable: ["cross_tenant"]`:
+right for an app with roles but no tenants; an app with tenants still needs a member in another tenant. Each account
+must be a different user: two handles that sign in with the same email are listed in
+`data.coverage.accounts.duplicates` and count once. Kovo cannot tell cookie, token or `--storage-state` accounts
+apart, so it lists them in `data.coverage.accounts.unconfirmed`: make sure each one is a different user. A thin set
+never blocks a scan: add the missing account if you can, else tell the user in one sentence what the scan cannot
+check.
+
+## Add each missing account
+
+A real secret (password, cookie, token) is never an argument, and never ask for it in chat:
+
+- Email and password: `kovo persona add --handle alice --tenant org-a --privilege member --kind login --email
+  alice@example.com --json`
+- Cookie header, bearer token, or an API key header: `--kind cookie`, `--kind bearer`, or
+  `--kind header --header-name X-Api-Key` instead of `--kind login --email …`
+- Sign-in page: Kovo opens the app root (`data.origin`) to sign in. When the sign-in page is anywhere else, pass its
+  absolute URL on the lab origin: `data.origin` from `kovo lab boot --json` plus the page's path, e.g.
+  `--login-url "<data.origin>/account/login"`. A URL on any other origin (such as the compose service name
+  `http://web:3000`) is refused.
+- Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
+  `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
+
+Without a secret, `kovo persona add` returns `needs_human` (exit 3) with the same command ending in `--secret-prompt`
+in `remediation[].command`. Give that line to the user in full: they run it in their own terminal and type the secret
+at a hidden prompt. Never run `--secret-prompt` yourself. Use `--secret-stdin` only for a made-up lab password (above)
+or when the secret is already in a file the user named (`kovo persona add … --secret-stdin --json < <file>`).
+
+## Check that each account signs in
+
+```sh
+kovo persona test alice --json
+```
+
+`ok` means Kovo signed in. Any other result carries `message` and `remediation` for that outcome: follow them.
+`inconclusive` (exit 7) asks for a page only signed-in users can open (`--verify-path /<path>`); ask the user for one
+if the app's code does not tell you. `error` with `data.check.outcome` `refused` means Kovo would not send the secret
+to that address, so the secret is fine: do not remove the account.
+
+## Scan signed in
+
+```sh
+kovo scan --persona ada --persona alice --persona bob --json
+```
+
+`kovo scan` in the repo uses the lab's project. Its envelope lists the project's accounts in
+`data.personas.available`, the ones it signed in as in `data.personas.approved`, and their pairs in
+`data.personas.coverage` (as above). A scan without `--persona` runs signed out.

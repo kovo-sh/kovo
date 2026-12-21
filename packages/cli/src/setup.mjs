@@ -40,6 +40,7 @@ import {
 } from './setup-state.mjs'
 import { askApp, assertSameApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { acquireSetupLock, activeSetupRun } from './setup-lock.mjs'
+import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { readyCreditWarnings, readyReader, readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
@@ -523,8 +524,12 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   if (revivedOnly) state = advance(home, 'ready', completed(state.steps.ready.details), ctx.now())
   // Only the dashboard origin: a `delivered` flag an older setup recorded no longer means anything.
   const { dashboardUrl } = state.steps.ready.details
-  const report = readyReport(ctx, { dashboardUrl }, readyReader(surface, state))
-  return emit('ok', report.message, { ...statusData(state), dashboardUrl, ...report.data }, [
+  const readyFor = readyReader(surface, state)
+  const report = readyReport(ctx, { dashboardUrl }, readyFor)
+  // Only the agent asks the user about committing `.kovo/`, and only for an app in a git repo.
+  const appRepo = state.app === null || state.app.kind === 'url' ? null : state.app.path
+  const commit = readyFor === 'agent' ? commitOfferText(labCommitOffer(appRepo)) : ''
+  return emit('ok', `${report.message}${commit}`, { ...statusData(state), dashboardUrl, ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
   ], readyCreditWarnings(state))
@@ -746,7 +751,8 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
     const routes = result.vendors.flatMap(v => v.routes)
     const routed = routes.length ? ` Routed inside the lab: ${routes.join(', ')}.` : ''
-    return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${local}${vendors}${routed}`, data, [
+    const commit = commitOfferText(labCommitOffer(repo))
+    return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${local}${vendors}${routed}${commit}`, data, [
       remediation('Continue setup'),
     ])
   })

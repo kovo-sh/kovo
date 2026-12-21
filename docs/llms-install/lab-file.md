@@ -1,0 +1,135 @@
+# Writing the lab file (Kovo install guide reference)
+
+Read this before you write `<repo>/.kovo/lab.compose.yml`. The core guide is
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md (step 4). For third-party services the app
+calls (sign-in, email, payment and other vendor APIs), also read
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md.
+
+## The lab file
+
+`<repo>/.kovo/lab.compose.yml` is a Docker Compose file that starts the app and its dependencies (database, cache).
+Read the repo's README, Dockerfile and existing compose files to write it. Relative paths in it are relative to
+`<repo>/.kovo/` (so the repo root is `..`).
+
+The lab always runs inside Kovo's sandbox, never directly on the host. Do not run the app's code on the host yourself.
+
+## Seed test data with a one-shot service
+
+When the app has its own seed or migration command, run it in a service that waits for a healthy database, runs once
+and exits, and make the app wait for it to finish:
+
+```yaml
+services:
+  db:
+    image: postgres:16
+    environment: { POSTGRES_PASSWORD: lab }
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U postgres'], interval: 2s, retries: 30 }
+  seed:
+    build: ..
+    command: ['npm', 'run', 'db:seed'] # the app's own seed command
+    environment: { DATABASE_URL: 'postgres://postgres:lab@db:5432/postgres' }
+    depends_on: { db: { condition: service_healthy } }
+  web:
+    build: ..
+    environment: { DATABASE_URL: 'postgres://postgres:lab@db:5432/postgres' }
+    depends_on: { seed: { condition: service_completed_successfully } }
+```
+
+`kovo lab boot` treats a service that another service depends on with `condition: service_completed_successfully`
+as a one-shot: exiting 0 means done. A seed that exits non-zero fails the boot, and its log tail is in
+`data.services`. Make the seed safe to run again (it runs on every boot), or let it skip data that already exists.
+
+A seed that signs accounts up through the running app has no service waiting on it: make it wait for the app
+(`depends_on: { web: { condition: service_healthy } }`, or retry until the app answers) and mark it with the label
+`sh.kovo.one-shot: 'true'` (`labels: { sh.kovo.one-shot: 'true' }`). `kovo lab boot` then waits for it to exit once
+the app answers: exiting 0 means done, and any other exit fails the boot with its log tail in `data.services`.
+
+The app holds only the data your lab file seeds, so seed the test data and test accounts there (see
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md).
+
+## The lab lives in the repo
+
+Write the whole lab setup into `<repo>/.kovo/`, so the user or a teammate can boot the same lab again from a fresh
+clone:
+
+- `lab.compose.yml`: the lab file (committed).
+- Seed files the lab file runs, such as `seed.sql` or `seed.sh` for test data (committed).
+- `emulate.config.json`: the Emulate seed, if the app uses Emulate (committed). Kovo writes `emulate/` next to it.
+- `lab.json`: vendor choices and the real external services the app still needs (committed).
+- `.env.example`: the variable names from `.env` with empty values, so the next person knows what to fill in
+  (committed).
+- `.env`: secrets and test-mode keys for real services, and nothing else. **Never committed.**
+
+Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env` on the services that need
+them (relative to `.kovo/`), or `${NAME}`. Never paste a secret value into any other file. Use test-mode keys only
+(for example `sk_test_...`), never live keys, and never point the lab at an account where a test could destroy data.
+
+Variables like `${DATABASE_URL}` in the lab file come only from the repo's own `.env.example` and `.env` (in the
+repo root) and from `.kovo/.env`, in that order (later files win). Kovo never passes the host's environment to the
+lab, so a variable that is not in those files is empty. Put lab-only values that are not secrets directly in the lab
+file instead of asking the user to export them.
+
+On every `kovo lab boot`, Kovo:
+
+- writes `.kovo/.gitignore` with `.env` and `runs/` lines if they are missing (the repo's root `.gitignore` is never
+  touched);
+- never copies `.kovo/.env` into Kovo's copy of the code, and replaces its values with `[NAME from .kovo/.env]` in
+  everything it reports;
+- refuses to boot (`data.stage` `validate`, `data.fixBy` `compose_file`) when a file under `.kovo/` that git would
+  commit contains a value from `.kovo/.env`. `message` names the variable and the file: remove the value from that
+  file and reference the variable instead. If the value is not a secret (such as a fake Emulate key), delete it from
+  `.kovo/.env` and keep it in that file;
+- refuses to boot when git tracks `.kovo/.env` itself. Ask the user to run `git rm --cached .kovo/.env`.
+
+## What Kovo refuses in a lab file
+
+Kovo checks the file before it starts anything, and refuses:
+
+- `privileged`, `cap_add`, `devices`, and `network_mode`, `pid` or `ipc` set to `host`;
+- any mount of the Docker socket (`docker.sock`);
+- bind mounts, build contexts and env files outside the repo;
+- `external` volumes or networks (the lab gets its own);
+- a lab network that sets its own subnet in `ipam.config`, and a service or volume named `kovo-trust`;
+- an `emulate` service that breaks the Emulate rules in the external-services page;
+- a dotted network alias, `hostname`, `container_name` or service name, unless it ends in `.test`, `.internal` or
+  `.localhost`;
+- published ports bound to anything but `127.0.0.1` (write `"127.0.0.1:3000:3000"`, not `"3000:3000"`). Kovo
+  reaches the app over the lab network, so the app does not need a published port at all; `expose` is enough.
+  On the Linux Kovo VM, Kovo forwards each `127.0.0.1` port from this computer's `127.0.0.1`, so
+  `http://127.0.0.1:3000` opens the app as with a local engine. `data.hostPorts` lists the forwarded ports.
+  On Windows, WSL forwards the lab's published `127.0.0.1` ports to Windows, so `http://127.0.0.1:3000` opens the
+  app in a Windows browser too.
+
+## What a boot does
+
+Kovo builds and starts the lab in the sandbox and connects the Kovo server to the lab network. It gives the app's
+entry service a lab-unique name (for example `http://shop-0123abcd-web:3000` for service `web`), checks that the app
+answers HTTP from Kovo's network under that name, registers it as a Kovo project and copies the code to Kovo (files
+git tracks, plus untracked files `.gitignore` does not exclude; never `.git` or ignored build output). The first boot
+also enables local-lab targets on the Kovo server (the `KOVO_ALLOW_LOCAL_LAB=1` consent) and restarts it once; later
+boots skip that. Do not edit the lab file while a boot is still running. Only one boot of a lab runs at a time:
+`kovo setup` and `kovo lab boot` share it, so running either one again only checks on the boot that is already
+running.
+
+`kovo lab down --json` stops the lab and removes its containers, network and volumes.
+
+`kovo lab boot` and `kovo lab down` act on `--repo <path>` when given; else on the git repo holding the current
+directory when it has a `.kovo/` lab; else on the app `kovo setup` selected. `data.labRepo` names the repo used
+(`source` is `flag`, `cwd` or `setup_app`), and every `kovo lab …` `remediation[].command` already carries `--repo`
+when that repo is not the setup app, so run it as given.
+
+## When the boot fails
+
+Read `data.stage` (`validate`, `build`, `start`, `health` or `register`), `data.fixBy`, `message`, and `data.logs`.
+On `validate`, `message` names the line of the lab file to change.
+
+- `data.fixBy` `compose_file`: fix `<repo>/.kovo/lab.compose.yml` (wrong port, missing env var, missing service,
+  failed migration, an app listening on `127.0.0.1` instead of `0.0.0.0`) and run `kovo lab boot --json` again.
+- `data.fixBy` `kovo`: the problem is in Kovo itself: run the `remediation[].command`, or show the user `message`.
+  When the app does not answer, `message` says which address the lab name resolves to inside Kovo and which address
+  the app's container has. If they match, the app is not listening on that port. If they differ, it is a Kovo
+  networking problem, not your lab file.
+- `data.fixBy` `sandbox_memory`: the build or the app ran out of memory in Kovo's sandbox; the lab file is not
+  wrong. Follow the fixes in `message` in order.
+- `data.blockedHosts` and `data.blockedSummary`: hosts the lab tried to reach and was refused; see the
+  external-services page.

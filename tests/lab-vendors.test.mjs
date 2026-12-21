@@ -504,7 +504,11 @@ test('committed_vendor_key stops firing once the variable is overridden in .kovo
 })
 
 test('install guide: the agent fills vendors uses, relays vendor questions and never picks test mode', () => {
-  const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
+  const core = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8').replace(/\s+/g, ' ')
+  for (const pin of ['data.vendorQuestions', 'Never pick test mode for the user'])
+    assert.ok(core.includes(pin), pin)
+  const page = readFileSync(join(ROOT, 'docs', 'llms-install', 'external-services.md'), 'utf8')
+  const guide = page.replace(/[ \t]*\n(?!\n|#)[ \t]*/g, ' ')
   for (const pin of [
     '"vendors"',
     'data.vendorQuestions',
@@ -516,7 +520,7 @@ test('install guide: the agent fills vendors uses, relays vendor questions and n
     assert.ok(guide.includes(pin), pin)
   // The build-time vendor advice stays framework-blind: no framework-specific build commands.
   assert.doesNotMatch(
-    guide.slice(guide.indexOf('Build-time vendor calls')).split('####')[0],
+    guide.slice(guide.indexOf('## Build-time vendor calls')).split('\n## ')[0],
     /next build/,
   )
 })
