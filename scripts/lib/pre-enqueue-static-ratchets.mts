@@ -52,6 +52,7 @@ import {
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
 import { openGateMemo, staticMemoCheck } from './gate-memo.mts'
 import { selectPreEnqueueTests } from './preflight-test-select.ts'
+import type { ImportGraphSession } from './test-impact.ts'
 import {
   GATE_SPECS_TIMEOUT_MS,
   parseStaticCheckSpecs,
@@ -218,15 +219,17 @@ export function kernelLaneOf(root: string, changed: readonly string[]): string[]
 /**
  * Pre-enqueue suites of a kernel-lane branch (null when `changed` touches no kernel-lane path of `root`'s
  * manifest): the impacted kernel / path-parity suites of the graph selection ∪ the KERNEL_GUARD_SUITES in `root`.
+ * `graphs`: the plan's session (its repo-guard scan and import graphs are shared with the matched-guard floor).
  */
 export function kernelGuardTests(
   root: string,
   changed: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
+  graphs: ImportGraphSession,
 ): { tests: string[]; lane: string[] } | null {
   const lane = kernelLaneOf(root, changed)
   if (lane.length === 0) return null
-  const impacted = selectPreEnqueueTests(root, changed, env).tests
+  const impacted = selectPreEnqueueTests(root, changed, env, { graphs }).tests
   const guards = KERNEL_GUARD_SUITES.filter(t => existsSync(join(root, t)))
   const kernel = impacted.filter(t => KERNEL_IMPACTED_SUITE_RE.test(t))
   return { tests: [...new Set([...kernel, ...guards])].sort(), lane }

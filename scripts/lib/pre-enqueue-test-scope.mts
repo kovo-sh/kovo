@@ -48,8 +48,9 @@ const mechanicalPinSuites = (root: string, changed: readonly string[]): string[]
     .sort()
 
 /** `root`'s floor suites for `diff` (sorted, deduplicated), the selection label naming why ('' when none) and the
- *  matched guard count (guards `selected` already runs are never matched again). `graphs`: the plan's session (the
- *  opted-out floor runs alone, so it owns a fresh one). */
+ *  matched guard count (guards `selected` already runs are never matched again). `graphs`: the plan's session, shared
+ *  by the kernel-guard selection and the matched-guard floor so one plan scans repo guards and builds each import
+ *  graph once (the opted-out floor runs alone, so it owns a fresh one). */
 export function preEnqueueFloorSuites(
   root: string,
   diff: ForkDiff,
@@ -58,7 +59,7 @@ export function preEnqueueFloorSuites(
   graphs: ImportGraphSession = importGraphSession(),
 ): { tests: string[]; why: string; matchedGuards: number } {
   const { changed } = diff
-  const kernel = kernelGuardTests(root, changed, env)
+  const kernel = kernelGuardTests(root, changed, env, graphs)
   const contract = scriptContractSuites(root, changed)
   const pins = mechanicalPinSuites(root, changed)
   const guards = matchedGuardTests(root, diff, selected, graphs)

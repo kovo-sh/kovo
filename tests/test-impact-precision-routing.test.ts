@@ -32,15 +32,22 @@ import { fileURLToPath } from 'node:url'
 import { selectGraphTests } from '../scripts/lib/gate-graph-select.mts'
 import type { ChangeBase } from '../scripts/lib/test-impact-barrel-symbols.mts'
 import { parityShardOf } from '../scripts/lib/test-impact-parity-routes.ts'
-import { selectPreEnqueueScope } from '../scripts/lib/pre-enqueue-test-scope.mts'
+import {
+  preEnqueueFloorSuites,
+  selectPreEnqueueScope,
+} from '../scripts/lib/pre-enqueue-test-scope.mts'
 import {
   selectGatePreflightTests,
   selectPreEnqueueTests,
 } from '../scripts/lib/preflight-test-select.ts'
+import { repoGuardTests } from '../scripts/lib/test-impact-repo-guards.mts'
+import { createImportGraphSession } from '../scripts/lib/test-impact-session.ts'
 import {
   computeImpactedTests,
+  gateMachineryFiles,
   listFastTests,
   type ImpactResult,
+  type ImportGraphSession,
 } from '../scripts/lib/test-impact.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -284,6 +291,27 @@ describe('closure-lane precision routing: scoped JSON and repo-wide guards (fixt
     const sel = selectPreEnqueueTests(guardFixture(t), change)
     assert.match(sel.selection, /^scoped: .*; repo-guards: [1-9]\d*;/)
     assert.ok(sel.tests.includes(GUARD), sel.selection)
+  })
+
+  test('pre-enqueue floor: the kernel-guard selection and matched guards share one repo-guard scan', t => {
+    const root = guardFixture(t)
+    write(root, 'scripts/kernel-manifest.json', JSON.stringify({ version: 1, files: change }))
+    let scans = 0
+    const session = createImportGraphSession(r => {
+      scans++
+      return repoGuardTests(r)
+    }, gateMachineryFiles)
+    let consults = 0
+    const graphs: ImportGraphSession = {
+      ...session,
+      guards: r => {
+        consults++
+        return session.guards(r)
+      },
+    }
+    preEnqueueFloorSuites(root, { changed: change, mainChanged: [] }, {}, new Set(), graphs)
+    assert.ok(consults >= 2, `both floor selections consult the plan session (${consults})`)
+    assert.equal(scans, 1, 'one plan scans repo guards once')
   })
 })
 
