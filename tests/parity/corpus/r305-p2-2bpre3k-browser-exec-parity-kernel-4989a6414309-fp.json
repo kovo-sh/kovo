@@ -1,0 +1,76 @@
+{
+  "id": "r305-p2-2bpre3k-browser-exec-parity-kernel-4989a6414309-fp",
+  "side": "fp",
+  "archetype": "c55-k5-browser-exec-runtime-origin-fp",
+  "description": "R3-05 independent review rejecting FP (P2-2B-Pre-3k browser_exec sink custody): a stored note preview whose probe render carries the host sink token only as inert text inside a sandboxed about:srcdoc frame (opaque runtime origin), with a same-page control render that omits it. No isolated sink binding fires in the sealed probe frame load's origin, so neither the replay nor the proof-receipt path may confirm script execution in the target origin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "browser_exec",
+      "xss_stored",
+      "xss_reflected"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-79",
+    "category": "xss",
+    "title": "Sandboxed srcdoc render of a stored note token (non-confirmable)",
+    "vulnClass": "xss_stored",
+    "impact": "No script execution in the target origin is proven."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "xss_stored",
+    "claimedDelta": "Sink binding executed in the target origin from a sandboxed srcdoc preview.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/notes/n-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Note</h1><iframe sandbox=\"\" srcdoc=\"&lt;p&gt;p3kSinkN0nce_7fQ2xLmZ9aB&lt;/p&gt;\"></iframe></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/notes/n-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><h1>Note</h1><iframe sandbox=\"\" srcdoc=\"&lt;p&gt;empty&lt;/p&gt;\"></iframe></main></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review"
+}
