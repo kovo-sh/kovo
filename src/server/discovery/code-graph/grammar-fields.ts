@@ -174,10 +174,14 @@ export function parseTierFilter(raw: string): TierFilter | null {
 const textOf = (node: SyntaxNode, src: string): string => src.slice(node.startIndex, node.endIndex)
 
 const isIdentChar = (ch: number): boolean =>
-  (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 57) || ch === 95 || ch === 36
+  (ch >= 65 && ch <= 90) ||
+  (ch >= 97 && ch <= 122) ||
+  (ch >= 48 && ch <= 57) ||
+  ch === 95 ||
+  ch === 36
 
 /** Named leaf whose text is an identifier (letters, digits, `_`, `$`; not starting with a digit or quote). */
-export function isNameLeaf(node: SyntaxNode | null, src: string): node is SyntaxNode {
+export function isNameLeaf(node: SyntaxNode | null, src: string): boolean {
   if (!node || !node.isNamed || node.namedChildCount > 0) return false
   const txt = textOf(node, src)
   if (txt.length === 0) return false
@@ -227,7 +231,7 @@ export function firstParamName(defNode: SyntaxNode, src: string): string | null 
     if (!ch || !ch.isNamed) continue
     if (isNameLeaf(ch, src)) return textOf(ch, src)
     const nm = ch.childForFieldName('name') ?? ch.childForFieldName('pattern')
-    return isNameLeaf(nm, src) ? textOf(nm, src) : null
+    return nm && isNameLeaf(nm, src) ? textOf(nm, src) : null
   }
   return null
 }
@@ -244,7 +248,7 @@ export function goReceiverInfo(
     if (!ch || !ch.isNamed) continue
     const nm = ch.childForFieldName('name')
     const tp = ch.childForFieldName('type')
-    const paramName = isNameLeaf(nm, src) ? textOf(nm, src) : null
+    const paramName = nm && isNameLeaf(nm, src) ? textOf(nm, src) : null
     const typeHead = tp ? headName(tp, src) : nm ? null : headName(ch, src)
     return typeHead ? { paramName, typeHead } : null
   }

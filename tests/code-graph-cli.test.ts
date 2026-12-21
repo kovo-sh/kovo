@@ -13,7 +13,10 @@ describe('kovo-graph CLI (real process)', () => {
   let dbPath = ''
 
   const run = (args: readonly string[], input = '') => {
-    const r = spawnSync(process.execPath, [CLI, '--db', dbPath, ...args], { encoding: 'utf8', input })
+    const r = spawnSync(process.execPath, [CLI, '--db', dbPath, ...args], {
+      encoding: 'utf8',
+      input,
+    })
     return { code: r.status, out: r.stdout, err: r.stderr }
   }
   const lines = (s: string) => s.split('\n').filter(Boolean)
@@ -51,11 +54,17 @@ describe('kovo-graph CLI (real process)', () => {
     assert.deepEqual(lines(run(['symbols', 'go/server.go:8']).out), [
       'go/server.go:7: func (h *Handler) Export(w int) {  # Handler.Export',
     ])
-    assert.match(run(['symbols', 'Loggable']).out, /php\/Ctrl\.php:2: .*# Ctrl \(via heritage Loggable\)/)
+    assert.match(
+      run(['symbols', 'Loggable']).out,
+      /php\/Ctrl\.php:2: .*# Ctrl \(via heritage Loggable\)/,
+    )
   })
 
   it('symbols - maps piped rg -n lines to their enclosing defs', () => {
-    const r = run(['symbols', '-'], 'web/api.ts:16:  return svc.find(1)\napp/views.py:29:    return inner(x)\n')
+    const r = run(
+      ['symbols', '-'],
+      'web/api.ts:16:  return svc.find(1)\napp/views.py:29:    return inner(x)\n',
+    )
     assert.equal(r.code, 0, r.err)
     assert.deepEqual(lines(r.out), [
       'web/api.ts:15: export function route(svc: UserService) {  # route (from web/api.ts:16)',
@@ -66,8 +75,12 @@ describe('kovo-graph CLI (real process)', () => {
   it('file outlines defs with decorators and bases', () => {
     const r = run(['file', 'java/Svc.java'])
     assert.equal(r.code, 0, r.err)
-    assert.ok(lines(r.out).includes('java/Svc.java:3-11 Svc (class_declaration)  extends BaseSvc,Runnable'))
-    assert.ok(lines(r.out).includes('java/Svc.java:8-8 Svc.save (method_declaration)  @Transactional'))
+    assert.ok(
+      lines(r.out).includes('java/Svc.java:3-11 Svc (class_declaration)  extends BaseSvc,Runnable'),
+    )
+    assert.ok(
+      lines(r.out).includes('java/Svc.java:8-8 Svc.save (method_declaration)  @Transactional'),
+    )
   })
 
   it('callers / callees walk the closure, with --depth all and external fallback', () => {
@@ -98,9 +111,15 @@ describe('kovo-graph CLI (real process)', () => {
   it('decorated shows verbatim decorator lines and honours --without', () => {
     const both = lines(run(['decorated', 'login_required']).out)
     assert.equal(both.length, 2)
-    assert.ok(both.includes('app/views.py:19: def delete(self, request):  # AdminView.delete [@login_required @audit]'))
+    assert.ok(
+      both.includes(
+        'app/views.py:19: def delete(self, request):  # AdminView.delete [@login_required @audit]',
+      ),
+    )
     const only = run(['decorated', 'login_required', '--without', 'audit'])
-    assert.deepEqual(lines(only.out), ['app/views.py:14: def get(self, request):  # AdminView.get [@login_required]'])
+    assert.deepEqual(lines(only.out), [
+      'app/views.py:14: def get(self, request):  # AdminView.get [@login_required]',
+    ])
     assert.equal(run(['decorated', 'audit', '--without', 'login_required']).code, 1)
   })
 
@@ -116,8 +135,13 @@ describe('kovo-graph CLI (real process)', () => {
   it('--json emits one JSON object per line', () => {
     const r = run(['--json', 'symbols', 'Handler.Export'])
     assert.equal(r.code, 0, r.err)
-    const rows = lines(r.out).map(l => JSON.parse(l) as { path: string; name_line: number; qualname: string })
-    assert.deepEqual(rows.map(x => [x.path, x.name_line, x.qualname]), [['go/server.go', 7, 'Handler.Export']])
+    const rows = lines(r.out).map(
+      l => JSON.parse(l) as { path: string; name_line: number; qualname: string },
+    )
+    assert.deepEqual(
+      rows.map(x => [x.path, x.name_line, x.qualname]),
+      [['go/server.go', 7, 'Handler.Export']],
+    )
   })
 
   it('sql is read-only and prints a schema hint on error', () => {
@@ -134,9 +158,13 @@ describe('kovo-graph CLI (real process)', () => {
     assert.equal(run(['callers']).code, 2)
     assert.equal(run(['bogus']).code, 2)
     assert.equal(run(['--depth', 'zero', 'callers', 'x']).code, 2)
-    const missing = spawnSync(process.execPath, [CLI, '--db', join(root, 'none.sqlite'), 'overview'], {
-      encoding: 'utf8',
-    })
+    const missing = spawnSync(
+      process.execPath,
+      [CLI, '--db', join(root, 'none.sqlite'), 'overview'],
+      {
+        encoding: 'utf8',
+      },
+    )
     assert.equal(missing.status, 1)
     assert.match(missing.stderr, /db not found/)
   })

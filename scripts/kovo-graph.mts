@@ -39,7 +39,8 @@ function parseDepth(raw: string | undefined): WalkDepth | null {
 }
 
 async function main(argv: readonly string[]): Promise<number> {
-  let dbPath = process.env.KOVO_GRAPH_DB ?? join(process.env.KOVO_SHARED ?? '.', 'code-graph.sqlite')
+  let dbPath =
+    process.env.KOVO_GRAPH_DB ?? join(process.env.KOVO_SHARED ?? '.', 'code-graph.sqlite')
   let json = false
   let tier: TierFilter = 'name-unique'
   let depth: WalkDepth = { kind: 'command_default' }

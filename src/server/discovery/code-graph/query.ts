@@ -7,10 +7,10 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
-import { CODE_GRAPH_SCHEMA_HINT } from './schema.ts'
+import { CODE_GRAPH_SCHEMA_HINT, rowOf, rowsOf } from './schema.ts'
 import type { QueryOptions, QueryOutput, WalkDepth } from './types.ts'
 
 interface DefRow {
@@ -21,6 +21,13 @@ interface DefRow {
 }
 
 const DEF_COLS = 'd.id, d.path, d.line AS name_line, d.qualname'
+const DEF = { id: 'int', path: 'str', name_line: 'int', qualname: 'str' } as const
+
+/** A row a query's own key guarantees (meta root, a def id taken from an edge). */
+function must(row: Record<string, SQLOutputValue> | undefined, what: string) {
+  if (!row) throw new Error(`code-graph: missing ${what}`)
+  return row
+}
 
 const maxHops = (depth: WalkDepth, commandDefault: number): number => {
   switch (depth.kind) {
@@ -54,8 +61,8 @@ class QuerySession {
   constructor(db: DatabaseSync, opts: QueryOptions) {
     this.db = db
     this.opts = opts
-    const row = db.prepare("SELECT value FROM meta WHERE key = 'root'").get() as { value: string }
-    this.root = row.value
+    const row = db.prepare("SELECT value FROM meta WHERE key = 'root'").get()
+    this.root = rowOf(must(row, 'meta root'), { value: 'str' }).value
   }
 
   emit(json: object, text: string): void {
@@ -73,12 +80,11 @@ class QuerySession {
   }
 
   enclosing(path: string, line: number): DefRow[] {
-    return this.db
-      .prepare(
-        `SELECT ${DEF_COLS} FROM defs d WHERE d.path = ? AND ? BETWEEN d.start_line AND d.end_line
-         ORDER BY d.start_line DESC, d.end_line ASC LIMIT 1`,
-      )
-      .all(path, line) as unknown as DefRow[]
+    const stmt = this.db.prepare(
+      `SELECT ${DEF_COLS} FROM defs d WHERE d.path = ? AND ? BETWEEN d.start_line AND d.end_line
+       ORDER BY d.start_line DESC, d.end_line ASC LIMIT 1`,
+    )
+    return rowsOf(stmt.all(path, line), DEF)
   }
 
   /** `path:line` -> enclosing def; `dir/` or `file` path prefix; `Owner.name` / qualname; plain name. */
@@ -88,9 +94,12 @@ class QuerySession {
       return this.enclosing(loc.path, loc.line)
     }
     const q = (where: string, ...args: string[]): DefRow[] =>
-      this.db
-        .prepare(`SELECT ${DEF_COLS} FROM defs d WHERE ${where} ORDER BY d.path, d.line`)
-        .all(...args) as unknown as DefRow[]
+      rowsOf(
+        this.db
+          .prepare(`SELECT ${DEF_COLS} FROM defs d WHERE ${where} ORDER BY d.path, d.line`)
+          .all(...args),
+        DEF,
+      )
     if (target.includes('/')) {
       let clean = target.startsWith('./') ? target.slice(2) : target
       while (clean.startsWith('/')) clean = clean.slice(1)
@@ -110,7 +119,8 @@ class QuerySession {
   }
 
   defById(id: number): DefRow {
-    return this.db.prepare(`SELECT ${DEF_COLS} FROM defs d WHERE d.id = ?`).get(id) as unknown as DefRow
+    const row = this.db.prepare(`SELECT ${DEF_COLS} FROM defs d WHERE d.id = ?`).get(id)
+    return rowOf(must(row, `def ${id}`), DEF)
   }
 }
 
@@ -131,7 +141,10 @@ const symbols: Cmd = (s, [target]) => {
       for (const r of s.enclosing(loc.path, loc.line)) {
         if (seen.has(r.id)) continue
         seen.add(r.id)
-        s.emit({ ...r, from: `${loc.path}:${loc.line}` }, s.defLine(r, `${r.qualname} (from ${loc.path}:${loc.line})`))
+        s.emit(
+          { ...r, from: `${loc.path}:${loc.line}` },
+          s.defLine(r, `${r.qualname} (from ${loc.path}:${loc.line})`),
+        )
       }
     }
     if (seen.size > 0) return 0
@@ -141,12 +154,11 @@ const symbols: Cmd = (s, [target]) => {
   const rows = s.resolveTarget(target)
   for (const r of rows) s.emit(r, s.defLine(r, r.qualname))
   if (rows.length > 0) return 0
-  const hrefs = s.db
-    .prepare(
-      `SELECT ${DEF_COLS}, h.role FROM header_refs h JOIN defs d ON d.id = h.def_id WHERE h.head = ?
-       ORDER BY d.path, d.line`,
-    )
-    .all(target) as unknown as (DefRow & { role: string })[]
+  const hrefStmt = s.db.prepare(
+    `SELECT ${DEF_COLS}, h.role FROM header_refs h JOIN defs d ON d.id = h.def_id WHERE h.head = ?
+     ORDER BY d.path, d.line`,
+  )
+  const hrefs = rowsOf(hrefStmt.all(target), { ...DEF, role: 'str' })
   for (const r of hrefs) s.emit(r, s.defLine(r, `${r.qualname} (via ${r.role} ${target})`))
   if (hrefs.length > 0) return 0
   s.err.push(`kovo-graph: no symbols matching ${target}`)
@@ -155,25 +167,35 @@ const symbols: Cmd = (s, [target]) => {
 
 const file: Cmd = (s, [rel]) => {
   if (!rel) return usage(s, 'file requires <relPath>')
-  const f = s.db.prepare('SELECT id, path FROM files WHERE path = ?').get(rel) as
-    | { id: number; path: string }
-    | undefined
-  if (!f) {
+  const fRow = s.db.prepare('SELECT id, path FROM files WHERE path = ?').get(rel)
+  if (!fRow) {
     s.err.push(`kovo-graph: file not indexed: ${rel}`)
     return 1
   }
-  const defs = s.db
-    .prepare(
-      `SELECT id, qualname, kind, callable, start_line, line AS name_line, end_line FROM defs
-       WHERE file_id = ? ORDER BY start_line, id`,
-    )
-    .all(f.id) as { id: number; qualname: string; kind: string; name_line: number; end_line: number }[]
-  const hrefs = s.db.prepare('SELECT role, head FROM header_refs WHERE def_id = ? ORDER BY line, id')
+  const f = rowOf(fRow, { id: 'int', path: 'str' })
+  const defStmt = s.db.prepare(
+    `SELECT id, qualname, kind, callable, start_line, line AS name_line, end_line FROM defs
+     WHERE file_id = ? ORDER BY start_line, id`,
+  )
+  const defs = rowsOf(defStmt.all(f.id), {
+    id: 'int',
+    qualname: 'str',
+    kind: 'str',
+    callable: 'int',
+    start_line: 'int',
+    name_line: 'int',
+    end_line: 'int',
+  })
+  const hrefs = s.db.prepare(
+    'SELECT role, head FROM header_refs WHERE def_id = ? ORDER BY line, id',
+  )
   for (const d of defs) {
-    const hs = hrefs.all(d.id) as { role: string; head: string }[]
+    const hs = rowsOf(hrefs.all(d.id), { role: 'str', head: 'str' })
     const decorators = hs.filter(x => x.role === 'decoration').map(x => `@${x.head}`)
     const bases = hs.filter(x => x.role === 'heritage').map(x => x.head)
-    const tags = [...decorators, ...(bases.length > 0 ? [`extends ${bases.join(',')}`] : [])].join(' ')
+    const tags = [...decorators, ...(bases.length > 0 ? [`extends ${bases.join(',')}`] : [])].join(
+      ' ',
+    )
     s.emit(
       { ...d, path: f.path, decorators, bases },
       `${f.path}:${d.name_line}-${d.end_line} ${d.qualname} (${d.kind})${tags ? `  ${tags}` : ''}`,
@@ -184,12 +206,11 @@ const file: Cmd = (s, [rel]) => {
 
 const decorated: Cmd = (s, [name]) => {
   if (!name) return usage(s, 'decorated requires <Name>')
-  const rows = s.db
-    .prepare(
-      `SELECT DISTINCT ${DEF_COLS}, d.parent_id FROM header_refs h JOIN defs d ON d.id = h.def_id
-       WHERE h.role = 'decoration' AND h.head = ? ORDER BY d.path, d.line`,
-    )
-    .all(name) as unknown as (DefRow & { parent_id: number | null })[]
+  const stmt = s.db.prepare(
+    `SELECT DISTINCT ${DEF_COLS}, d.parent_id FROM header_refs h JOIN defs d ON d.id = h.def_id
+     WHERE h.role = 'decoration' AND h.head = ? ORDER BY d.path, d.line`,
+  )
+  const rows = rowsOf(stmt.all(name), { ...DEF, parent_id: 'int?' })
   if (rows.length === 0) {
     s.err.push(`kovo-graph: no defs decorated with ${name}`)
     return 1
@@ -198,7 +219,7 @@ const decorated: Cmd = (s, [name]) => {
     "SELECT head, line FROM header_refs WHERE def_id = ? AND role = 'decoration' ORDER BY line, id",
   )
   const decsOf = (id: number | null) =>
-    id === null ? [] : (decStmt.all(id) as { head: string; line: number }[])
+    id === null ? [] : rowsOf(decStmt.all(id), { head: 'str', line: 'int' })
   let printed = 0
   for (const r of rows) {
     const own = decsOf(r.id)
@@ -221,17 +242,15 @@ const decorated: Cmd = (s, [name]) => {
 const subclasses: Cmd = (s, [name]) => {
   if (!name) return usage(s, 'subclasses requires <BaseName>')
   const up = s.opts.up
-  const next = s.db.prepare(
-    up
-      ? 'SELECT DISTINCT super AS n FROM heritage WHERE type = ?'
-      : 'SELECT DISTINCT type AS n FROM heritage WHERE super = ?',
-  )
+  const next = up
+    ? s.db.prepare('SELECT DISTINCT super AS n FROM heritage WHERE type = ?')
+    : s.db.prepare('SELECT DISTINCT type AS n FROM heritage WHERE super = ?')
   const limit = maxHops(s.opts.depth, Number.POSITIVE_INFINITY)
   const depthOf = new Map<string, number>([[name, 0]])
   for (let frontier = [name], d = 1; frontier.length > 0 && d <= limit; d++) {
     const nextFrontier: string[] = []
     for (const t of frontier) {
-      for (const { n } of next.all(t) as { n: string }[]) {
+      for (const { n } of rowsOf(next.all(t), { n: 'str' })) {
         if (depthOf.has(n)) continue
         depthOf.set(n, d)
         nextFrontier.push(n)
@@ -249,10 +268,10 @@ const subclasses: Cmd = (s, [name]) => {
   const rows: Row[] = []
   for (const [n, depth] of depthOf) {
     if (depth === 0) continue
-    const defs = defsOf.all(n) as unknown as DefRow[]
+    const defs = rowsOf(defsOf.all(n), DEF)
     if (defs.length === 0 && up) rows.push({ name: n, depth, def: null, methods: [] })
     for (const def of defs) {
-      const methods = (methodsOf.all(def.id) as { name: string }[]).map(x => x.name)
+      const methods = rowsOf(methodsOf.all(def.id), { name: 'str' }).map(x => x.name)
       rows.push({ name: n, depth, def, methods })
     }
   }
@@ -262,7 +281,13 @@ const subclasses: Cmd = (s, [name]) => {
   }
   // Indexed defs before external names, then by path.
   const byPath = (a: Row, b: Row) =>
-    a.def && b.def ? a.def.path.localeCompare(b.def.path) : a.def ? -1 : b.def ? 1 : a.name.localeCompare(b.name)
+    a.def && b.def
+      ? a.def.path.localeCompare(b.def.path)
+      : a.def
+        ? -1
+        : b.def
+          ? 1
+          : a.name.localeCompare(b.name)
   rows.sort((a, b) =>
     up
       ? a.depth - b.depth || byPath(a, b)
@@ -283,36 +308,38 @@ function externalCallSites(s: QuerySession, target: string): DefRow[] {
   const where = target.includes('.')
     ? `(c.receiver || '.' || c.callee) = ?1 OR (c.receiver || '.' || c.callee) LIKE ('%.' || ?1)`
     : 'c.callee = ?1'
-  return s.db
-    .prepare(
-      `SELECT DISTINCT c.caller_id AS id, c.line AS name_line, f.path, d.qualname
-       FROM calls c JOIN files f ON f.id = c.file_id JOIN defs d ON d.id = c.caller_id
-       WHERE (${where}) ORDER BY f.path, c.line`,
-    )
-    .all(target) as unknown as DefRow[]
+  const stmt = s.db.prepare(
+    `SELECT DISTINCT c.caller_id AS id, c.line AS name_line, f.path, d.qualname
+     FROM calls c JOIN files f ON f.id = c.file_id JOIN defs d ON d.id = c.caller_id
+     WHERE (${where}) ORDER BY f.path, c.line`,
+  )
+  return rowsOf(stmt.all(target), DEF)
 }
 
 function reportFrontier(s: QuerySession, up: boolean, seedJson: string): void {
-  const skipped = s.db
-    .prepare(
-      up
-        ? `SELECT d.name AS callee, u.cnt AS n, count(*) AS cnt
+  const stmt = up
+    ? s.db.prepare(
+        `SELECT d.name AS callee, u.cnt AS n, count(*) AS cnt
            FROM defs d JOIN name_counts u ON u.name = d.name
              AND u.owned = CASE WHEN d.owner IS NULL THEN 0 ELSE 1 END AND u.cnt > 1
            JOIN calls c ON c.callee = d.name AND c.receiver_kind <> 'expr'
            WHERE d.id IN (SELECT value FROM json_each(?))
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
-           GROUP BY d.name, u.cnt`
-        : `SELECT c.callee, u.cnt AS n, count(*) AS cnt
+           GROUP BY d.name, u.cnt`,
+      )
+    : s.db.prepare(
+        `SELECT c.callee, u.cnt AS n, count(*) AS cnt
            FROM calls c JOIN name_counts u ON u.name = c.callee
              AND u.owned = CASE WHEN c.receiver_kind = 'none' THEN 0 ELSE 1 END AND u.cnt > 1
            WHERE c.caller_id IN (SELECT value FROM json_each(?)) AND c.receiver_kind <> 'expr'
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
            GROUP BY c.callee, u.cnt`,
-    )
-    .all(seedJson) as { callee: string; n: number; cnt: number }[]
+      )
+  const skipped = rowsOf(stmt.all(seedJson), { callee: 'str', n: 'int', cnt: 'int' })
   for (const x of skipped) {
-    s.err.push(`kovo-graph: not followed: ${x.cnt} unresolved ambiguous call(s) to '${x.callee}' (${x.n} defs)`)
+    s.err.push(
+      `kovo-graph: not followed: ${x.cnt} unresolved ambiguous call(s) to '${x.callee}' (${x.n} defs)`,
+    )
   }
 }
 
@@ -329,22 +356,32 @@ const closure =
       return 1
     }
     if (!external && seeds.length > 1) {
-      s.err.push(`kovo-graph: '${target}' matched ${seeds.length} defs — narrow with path:line or Owner.name`)
+      s.err.push(
+        `kovo-graph: '${target}' matched ${seeds.length} defs — narrow with path:line or Owner.name`,
+      )
     }
-    const step = s.db.prepare(
-      up
-        ? 'SELECT caller_id AS id, tier FROM call_edges WHERE target_id = ? AND rank <= ? AND caller_id IS NOT NULL'
-        : 'SELECT target_id AS id, tier FROM call_edges WHERE caller_id = ? AND rank <= ?',
-    )
+    const step = up
+      ? s.db.prepare(
+          `SELECT caller_id AS id, tier FROM call_edges
+           WHERE target_id = ? AND rank <= ? AND caller_id IS NOT NULL`,
+        )
+      : s.db.prepare(
+          'SELECT target_id AS id, tier FROM call_edges WHERE caller_id = ? AND rank <= ?',
+        )
     const rank = tierToRank(s.opts.tier)
     const limit = maxHops(s.opts.depth, 1)
     const reached = new Map<number, { depth: number; tier: string }>()
     const start = external ? 1 : 0
-    for (const r of seeds) reached.set(r.id, { depth: start, tier: external ? 'external-site' : 'seed' })
-    for (let frontier = [...reached.keys()], d = start + 1; frontier.length > 0 && d <= limit; d++) {
+    for (const r of seeds)
+      reached.set(r.id, { depth: start, tier: external ? 'external-site' : 'seed' })
+    for (
+      let frontier = [...reached.keys()], d = start + 1;
+      frontier.length > 0 && d <= limit;
+      d++
+    ) {
       const nextFrontier: number[] = []
       for (const id of frontier) {
-        for (const e of step.all(id, rank) as { id: number; tier: string }[]) {
+        for (const e of rowsOf(step.all(id, rank), { id: 'int', tier: 'str' })) {
           if (reached.has(e.id)) continue
           reached.set(e.id, { depth: d, tier: e.tier })
           nextFrontier.push(e.id)
@@ -355,20 +392,22 @@ const closure =
     const rows = [...reached]
       .filter(([, v]) => v.depth > 0)
       .map(([id, v]) => ({ ...s.defById(id), ...v }))
-      .sort((a, b) => a.depth - b.depth || a.path.localeCompare(b.path) || a.name_line - b.name_line)
+      .sort(
+        (a, b) => a.depth - b.depth || a.path.localeCompare(b.path) || a.name_line - b.name_line,
+      )
     for (const r of rows) s.emit(r, s.defLine(r, `d=${r.depth} tier=${r.tier} def=${r.qualname}`))
     const seedJson = JSON.stringify(seeds.map(x => x.id))
     if (!up) {
-      const ext = s.db
-        .prepare(
-          `SELECT f.path, c.line, coalesce(c.receiver || '.', '') || c.callee AS callee
+      const extStmt = s.db.prepare(
+        `SELECT f.path, c.line, coalesce(c.receiver || '.', '') || c.callee AS callee
            FROM calls c JOIN files f ON f.id = c.file_id
            WHERE c.caller_id IN (SELECT value FROM json_each(?))
              AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
            ORDER BY f.path, c.line, c.id`,
-        )
-        .all(seedJson) as { path: string; line: number; callee: string }[]
-      for (const e of ext) s.emit({ ...e, external: true }, `${e.path}:${e.line}: ${e.callee}  # external`)
+      )
+      const ext = rowsOf(extStmt.all(seedJson), { path: 'str', line: 'int', callee: 'str' })
+      for (const e of ext)
+        s.emit({ ...e, external: true }, `${e.path}:${e.line}: ${e.callee}  # external`)
     }
     reportFrontier(s, up, seedJson)
     return rows.length > 0 ? 0 : 1
@@ -382,15 +421,21 @@ const path: Cmd = (s, [fromT, toT]) => {
     s.err.push(`kovo-graph: unknown target(s): from=${from.length} to=${to.size}`)
     return 1
   }
-  const step = s.db.prepare('SELECT target_id AS id FROM call_edges WHERE caller_id = ? AND rank <= ?')
+  const step = s.db.prepare(
+    'SELECT target_id AS id FROM call_edges WHERE caller_id = ? AND rank <= ?',
+  )
   const rank = tierToRank(s.opts.tier)
   const limit = maxHops(s.opts.depth, Number.POSITIVE_INFINITY)
   const prev = new Map<number, number | null>(from.map(r => [r.id, null]))
   let hit = from.find(r => to.has(r.id))?.id ?? null
-  for (let frontier = [...prev.keys()], d = 1; hit === null && frontier.length > 0 && d <= limit; d++) {
+  for (
+    let frontier = [...prev.keys()], d = 1;
+    hit === null && frontier.length > 0 && d <= limit;
+    d++
+  ) {
     const nextFrontier: number[] = []
     for (const id of frontier) {
-      for (const e of step.all(id, rank) as { id: number }[]) {
+      for (const e of rowsOf(step.all(id, rank), { id: 'int' })) {
         if (prev.has(e.id)) continue
         prev.set(e.id, id)
         nextFrontier.push(e.id)
@@ -414,9 +459,9 @@ const path: Cmd = (s, [fromT, toT]) => {
 
 const sql: Cmd = (s, [q]) => {
   if (!q) return usage(s, 'sql requires "<SELECT...>"')
-  let rows: Record<string, unknown>[]
+  let rows: Record<string, SQLOutputValue>[]
   try {
-    rows = s.db.prepare(q).all() as Record<string, unknown>[]
+    rows = s.db.prepare(q).all()
   } catch (err) {
     s.err.push(`kovo-graph sql error: ${err instanceof Error ? err.message : String(err)}`)
     s.err.push(CODE_GRAPH_SCHEMA_HINT)
@@ -457,11 +502,17 @@ function commandFor(name: string): Cmd | null {
 }
 
 /** Run one read-only `kovo-graph` subcommand (`argv[0]`) against the graph at `dbPath`. */
-export function runCodeGraphQuery(dbPath: string, argv: readonly string[], opts: QueryOptions): QueryOutput {
+export function runCodeGraphQuery(
+  dbPath: string,
+  argv: readonly string[],
+  opts: QueryOptions,
+): QueryOutput {
   const [name = '', ...args] = argv
   const cmd = commandFor(name)
-  if (!cmd) return { code: 2, stdout: [], stderr: [`kovo-graph: unknown command '${name}' (try --help)`] }
-  if (!existsSync(dbPath)) return { code: 1, stdout: [], stderr: [`kovo-graph: db not found: ${dbPath}`] }
+  if (!cmd)
+    return { code: 2, stdout: [], stderr: [`kovo-graph: unknown command '${name}' (try --help)`] }
+  if (!existsSync(dbPath))
+    return { code: 1, stdout: [], stderr: [`kovo-graph: db not found: ${dbPath}`] }
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
     db.exec('PRAGMA query_only = 1')

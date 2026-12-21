@@ -3,65 +3,90 @@
  * leaf-directory buckets, most frequent decorators and base types, fan-in hubs, ambiguous call names — plus
  * ready-to-run example commands built from those frequencies. Pure counting over the graph; no heuristics.
  */
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { rowOf, rowsOf } from './schema.ts'
 
-interface Count {
-  readonly head: string
-  readonly c: number
+const COUNT = { head: 'str', c: 'int' } as const
+
+/** Aggregate queries always return exactly one row. */
+const aggregateRow = (row: Record<string, SQLOutputValue> | undefined) => {
+  if (!row) throw new Error('code-graph: aggregate query returned no row')
+  return row
 }
 
-const topHeads = (db: DatabaseSync, role: string, limit: number): Count[] =>
-  db
-    .prepare(
-      'SELECT head, count(*) AS c FROM header_refs WHERE role = ? GROUP BY head ORDER BY c DESC, head LIMIT ?',
-    )
-    .all(role, limit) as unknown as Count[]
+const topHeads = (db: DatabaseSync, role: string, limit: number) =>
+  rowsOf(
+    db
+      .prepare(
+        'SELECT head, count(*) AS c FROM header_refs WHERE role = ? GROUP BY head ORDER BY c DESC, head LIMIT ?',
+      )
+      .all(role, limit),
+    COUNT,
+  )
 
 const distinctHeads = (db: DatabaseSync, role: string): number =>
-  Number(
-    (db.prepare('SELECT count(DISTINCT head) AS c FROM header_refs WHERE role = ?').get(role) as Count).c,
-  )
+  rowOf(
+    aggregateRow(
+      db.prepare('SELECT count(DISTINCT head) AS c FROM header_refs WHERE role = ?').get(role),
+    ),
+    { c: 'int' },
+  ).c
 
 const moreSuffix = (total: number, shown: number): string =>
   total > shown ? ` (+${total - shown} more)` : ''
 
 export function renderOverview(db: DatabaseSync): string {
-  const totals = db
+  const totalsRow = db
     .prepare(
       'SELECT count(*) AS c, coalesce(sum(parse_errors > 0), 0) AS e, (SELECT count(*) FROM defs) AS d FROM files',
     )
-    .get() as { c: number; e: number; d: number }
-  const langs = db
-    .prepare('SELECT grammar, count(*) AS c, sum(lines) AS l FROM files GROUP BY grammar ORDER BY l DESC')
-    .all() as { grammar: string; c: number; l: number }[]
+    .get()
+  const totals = rowOf(aggregateRow(totalsRow), { c: 'int', e: 'int', d: 'int' })
+  const langs = rowsOf(
+    db
+      .prepare(
+        'SELECT grammar, count(*) AS c, sum(lines) AS l FROM files GROUP BY grammar ORDER BY l DESC',
+      )
+      .all(),
+    { grammar: 'str', c: 'int', l: 'int' },
+  )
   // Leaf directory = path up to its last `/` (works for deep package trees and flat repos alike).
-  const dirs = db
-    .prepare(
-      `SELECT CASE WHEN instr(f.path, '/') = 0 THEN '.'
+  const dirs = rowsOf(
+    db
+      .prepare(
+        `SELECT CASE WHEN instr(f.path, '/') = 0 THEN '.'
                    ELSE rtrim(rtrim(f.path, replace(f.path, '/', '')), '/') END AS dir,
               count(DISTINCT f.id) AS files, count(d.id) AS defs
        FROM files f LEFT JOIN defs d ON d.file_id = f.id
        GROUP BY dir ORDER BY defs DESC, dir LIMIT 8`,
-    )
-    .all() as { dir: string; files: number; defs: number }[]
+      )
+      .all(),
+    { dir: 'str', files: 'int', defs: 'int' },
+  )
   const decs = topHeads(db, 'decoration', 12)
   const bases = topHeads(db, 'heritage', 10)
-  const hubs = db
-    .prepare(
-      `SELECT d.qualname, count(DISTINCT e.caller_id) AS c
+  const hubs = rowsOf(
+    db
+      .prepare(
+        `SELECT d.qualname, count(DISTINCT e.caller_id) AS c
        FROM call_edges e JOIN defs d ON d.id = e.target_id
        GROUP BY d.id ORDER BY c DESC, d.qualname LIMIT 8`,
-    )
-    .all() as { qualname: string; c: number }[]
-  const ambig = db
-    .prepare(
-      `SELECT c.callee, count(*) AS calls, u.cnt AS defs
+      )
+      .all(),
+    { qualname: 'str', c: 'int' },
+  )
+  const ambig = rowsOf(
+    db
+      .prepare(
+        `SELECT c.callee, count(*) AS calls, u.cnt AS defs
        FROM calls c JOIN name_counts u ON u.name = c.callee
          AND u.owned = CASE WHEN c.receiver_kind = 'none' THEN 0 ELSE 1 END AND u.cnt > 1
        WHERE c.receiver_kind <> 'expr' AND NOT EXISTS (SELECT 1 FROM call_edges e WHERE e.call_id = c.id)
        GROUP BY c.callee, u.cnt ORDER BY calls DESC, c.callee LIMIT 5`,
-    )
-    .all() as { callee: string; calls: number; defs: number }[]
+      )
+      .all(),
+    { callee: 'str', calls: 'int', defs: 'int' },
+  )
 
   const kl = (l: number): number => Math.max(1, Math.round(l / 1000))
   const lines = [
@@ -77,7 +102,8 @@ export function renderOverview(db: DatabaseSync): string {
     const more = moreSuffix(distinctHeads(db, 'heritage'), bases.length)
     lines.push(`bases       ${bases.map(x => `${x.head} ${x.c}`).join(' · ')}${more}`)
   }
-  if (hubs.length > 0) lines.push(`fan-in      ${hubs.map(x => `${x.qualname} (${x.c})`).join(' · ')}`)
+  if (hubs.length > 0)
+    lines.push(`fan-in      ${hubs.map(x => `${x.qualname} (${x.c})`).join(' · ')}`)
   if (ambig.length > 0) {
     lines.push(`ambiguous   ${ambig.map(x => `${x.callee} ${x.calls}->${x.defs}defs`).join(' · ')}`)
   }

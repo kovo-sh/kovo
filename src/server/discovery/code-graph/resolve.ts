@@ -60,7 +60,8 @@ export class ImportPathResolver {
     if (!spec.startsWith('.')) return null
     const baseDir = posix.dirname(fromRelPath)
     let joined: string
-    if (spec.startsWith('./') || spec.startsWith('../')) joined = posix.normalize(posix.join(baseDir, spec))
+    if (spec.startsWith('./') || spec.startsWith('../'))
+      joined = posix.normalize(posix.join(baseDir, spec))
     else {
       let dots = 0
       while (dots < spec.length && spec[dots] === '.') dots++
@@ -128,7 +129,11 @@ export class CallResolver {
     addTo(this.importsByFileBound, key(fid, bound), resolvedFid)
   }
 
-  private closure(adj: Map<string, Set<string>>, cache: Map<string, ReadonlySet<string>>, start: string) {
+  private closure(
+    adj: Map<string, Set<string>>,
+    cache: Map<string, ReadonlySet<string>>,
+    start: string,
+  ) {
     const hit = cache.get(start)
     if (hit) return hit
     const seen = new Set<string>()
@@ -162,24 +167,32 @@ export class CallResolver {
     const hits: [number, EdgeTier][] = []
     for (const t of this.byFileName.get(key(c.fid, c.callee)) ?? []) {
       const p = t.pid === null ? null : this.defById.get(t.pid)
-      if (t.pid === null || (p && c.line >= p.startLine && c.line <= p.endLine)) hits.push([t.id, 'lexical'])
+      if (t.pid === null || (p && c.line >= p.startLine && c.line <= p.endLine))
+        hits.push([t.id, 'lexical'])
     }
     return hits
   }
 
-  private typed(c: IndexedCall, caller: IndexedDef | null, receiverName: string): [number, EdgeTier][] {
+  private typed(
+    c: IndexedCall,
+    caller: IndexedDef | null,
+    receiverName: string,
+  ): [number, EdgeTier][] {
     const rTypes = new Set<string>()
     if (c.receiverKind === 'name') {
       for (const b of this.bindingsByFileName.get(key(c.fid, receiverName)) ?? []) {
         if (c.line >= b.scope.startLine && c.line <= b.scope.endLine) rTypes.add(b.typeHead)
       }
     } else if (caller?.owner) {
-      for (const th of this.bindingsByOwnerName.get(key(caller.owner, receiverName)) ?? []) rTypes.add(th)
+      for (const th of this.bindingsByOwnerName.get(key(caller.owner, receiverName)) ?? [])
+        rTypes.add(th)
     }
     const hits: [number, EdgeTier][] = []
-    for (const th of rTypes) hits.push(...this.ownerHits(th, c.callee, ['typed', 'typed-super', 'typed-sub']))
+    for (const th of rTypes)
+      hits.push(...this.ownerHits(th, c.callee, ['typed', 'typed-super', 'typed-sub']))
     if (hits.length === 0 && c.receiverKind === 'name') {
-      for (const t of this.byOwnerName.get(key(receiverName, c.callee)) ?? []) hits.push([t.id, 'receiver-type'])
+      for (const t of this.byOwnerName.get(key(receiverName, c.callee)) ?? [])
+        hits.push([t.id, 'receiver-type'])
     }
     return hits
   }

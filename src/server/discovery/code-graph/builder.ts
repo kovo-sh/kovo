@@ -33,7 +33,8 @@ function runShard(shard: readonly ShardItem[]): Promise<readonly ExtractedFile[]
       rej(err)
     })
     w.once('exit', code => {
-      if (!settled) rej(new Error(`code-graph parser worker exited with code ${code} before replying`))
+      if (!settled)
+        rej(new Error(`code-graph parser worker exited with code ${code} before replying`))
     })
   })
 }
@@ -60,12 +61,12 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
     'INSERT INTO files (path, grammar, lines, sha1, parse_errors) VALUES (?, ?, ?, ?, ?)',
   )
   const insDef = db.prepare(
-    'INSERT INTO defs (file_id, parent_id, path, name, name_via, qualname, owner, is_local, kind, callable, ' +
-      'start_line, line, end_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    `INSERT INTO defs (file_id, parent_id, path, name, name_via, qualname, owner, is_local, kind, callable,
+       start_line, line, end_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
   const insCall = db.prepare(
-    'INSERT INTO calls (file_id, caller_id, line, callee, receiver, receiver_kind, receiver_name, node_type) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    `INSERT INTO calls (file_id, caller_id, line, callee, receiver, receiver_kind, receiver_name, node_type)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   )
   const insHref = db.prepare(
     'INSERT INTO header_refs (def_id, role, head, via, line) VALUES (?, ?, ?, ?, ?)',
@@ -76,7 +77,9 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
   const insImp = db.prepare(
     'INSERT INTO imports (file_id, line, bound, specifier, resolved_file_id) VALUES (?, ?, ?, ?, ?)',
   )
-  const insNc = db.prepare('INSERT INTO name_counts (name, owned, target_id, cnt) VALUES (?, ?, ?, ?)')
+  const insNc = db.prepare(
+    'INSERT INTO name_counts (name, owned, target_id, cnt) VALUES (?, ?, ?, ?)',
+  )
   const insEdge = db.prepare(
     'INSERT INTO call_edges (caller_id, call_id, target_id, tier, rank, n) VALUES (?, ?, ?, ?, ?, ?)',
   )
@@ -96,20 +99,56 @@ function insertAll(db: DatabaseSync, parsed: readonly ExtractedFile[], counts: I
     for (const d of f.defs) {
       const pid = d.parentLocalId === null ? null : ids[d.parentLocalId]!
       const id = Number(
-        insDef.run(fid, pid, f.relPath, d.name, d.nameVia, d.qualname, d.owner, d.isLocal, d.nodeType,
-          d.callable, d.startLine, d.nameLine, d.endLine).lastInsertRowid,
+        insDef.run(
+          fid,
+          pid,
+          f.relPath,
+          d.name,
+          d.nameVia,
+          d.qualname,
+          d.owner,
+          d.isLocal,
+          d.nodeType,
+          d.callable,
+          d.startLine,
+          d.nameLine,
+          d.endLine,
+        ).lastInsertRowid,
       )
       ids.push(id)
-      resolver.addDef({ id, fid, pid, name: d.name, owner: d.owner, isLocal: d.isLocal,
-        startLine: d.startLine, endLine: d.endLine })
+      resolver.addDef({
+        id,
+        fid,
+        pid,
+        name: d.name,
+        owner: d.owner,
+        isLocal: d.isLocal,
+        startLine: d.startLine,
+        endLine: d.endLine,
+      })
     }
     counts.defs += f.defs.length
     for (const c of f.calls) {
       const cid = c.callerLocalId === null ? null : ids[c.callerLocalId]!
-      const info = insCall.run(fid, cid, c.line, c.callee, c.receiver, c.receiverKind, c.receiverName,
-        c.nodeType)
-      allCalls.push({ id: Number(info.lastInsertRowid), fid, cid, line: c.line, callee: c.callee,
-        receiverKind: c.receiverKind, receiverName: c.receiverName })
+      const info = insCall.run(
+        fid,
+        cid,
+        c.line,
+        c.callee,
+        c.receiver,
+        c.receiverKind,
+        c.receiverName,
+        c.nodeType,
+      )
+      allCalls.push({
+        id: Number(info.lastInsertRowid),
+        fid,
+        cid,
+        line: c.line,
+        callee: c.callee,
+        receiverKind: c.receiverKind,
+        receiverName: c.receiverName,
+      })
     }
     counts.calls += f.calls.length
     for (const h of f.headerRefs) {

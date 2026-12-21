@@ -4,6 +4,8 @@
  * file opens `readOnly` from a read-only directory with no `-wal` / `-shm` siblings.
  */
 
+import type { SQLOutputValue } from 'node:sqlite'
+
 export const CODE_GRAPH_SCHEMA_SQL = `
 PRAGMA user_version = 1;
 PRAGMA journal_mode = OFF;
@@ -131,3 +133,42 @@ export const CODE_GRAPH_SCHEMA_HINT =
   'header_refs(id,def_id,role,head,via,line) · typed_bindings(scope_id,name,type_head,line) · ' +
   'imports(file_id,line,bound,specifier,resolved_file_id) · call_edges(caller_id,call_id,target_id,tier,rank,n) · ' +
   'name_counts(name,owned,target_id,cnt) · views heritage(type,super), supertypes(type,super)'
+
+/** Column codec for {@link rowsOf} / {@link rowOf}: integer, text, or their nullable forms. */
+export type ColumnCodec = 'int' | 'str' | 'int?' | 'str?'
+type Decoded<S extends Record<string, ColumnCodec>> = {
+  -readonly [K in keyof S]: S[K] extends 'int'
+    ? number
+    : S[K] extends 'str'
+      ? string
+      : S[K] extends 'int?'
+        ? number | null
+        : string | null
+}
+type SqlRow = Record<string, SQLOutputValue>
+
+function decodeColumn(row: SqlRow, col: string, codec: ColumnCodec): number | string | null {
+  const v = row[col]
+  if (v === null && (codec === 'int?' || codec === 'str?')) return null
+  if ((codec === 'int' || codec === 'int?') && (typeof v === 'number' || typeof v === 'bigint')) {
+    return Number(v)
+  }
+  if ((codec === 'str' || codec === 'str?') && typeof v === 'string') return v
+  throw new Error(
+    `code-graph: column '${col}' is ${v === null ? 'NULL' : typeof v}, expected ${codec}`,
+  )
+}
+
+/** Decode one SQLite row against a column shape; a missing / mistyped column fails closed. */
+export function rowOf<S extends Record<string, ColumnCodec>>(row: SqlRow, shape: S): Decoded<S> {
+  const out: Record<string, number | string | null> = {}
+  for (const [col, codec] of Object.entries(shape)) out[col] = decodeColumn(row, col, codec)
+  return out as Decoded<S>
+}
+
+export function rowsOf<S extends Record<string, ColumnCodec>>(
+  rows: readonly SqlRow[],
+  shape: S,
+): Decoded<S>[] {
+  return rows.map(r => rowOf(r, shape))
+}

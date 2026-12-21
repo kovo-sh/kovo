@@ -43,7 +43,12 @@ describe('code-graph builder (Tree-sitter -> SQLite)', () => {
     )
 
   it('builds the corpus fast (calibrated perf budget)', () => {
-    checkPerfBudget({ file: import.meta.filename, name: 'build-corpus', ms: buildMs, budgetMs: 3000 })
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'build-corpus',
+      ms: buildMs,
+      budgetMs: 3000,
+    })
   })
 
   it('extracts defs across Python, Java, PHP, TypeScript and Go', () => {
@@ -82,16 +87,28 @@ describe('code-graph builder (Tree-sitter -> SQLite)', () => {
   })
 
   it('resolves calls through lexical, self, typed, import and arg_ref tiers', () => {
-    assert.deepEqual(edge('app/views.py', 29, 'inner'), [{ tier: 'lexical', qualname: 'helper.inner' }])
-    assert.deepEqual(edge('app/views.py', 15, 'render'), [{ tier: 'self-super', qualname: 'BaseView.render' }])
+    assert.deepEqual(edge('app/views.py', 29, 'inner'), [
+      { tier: 'lexical', qualname: 'helper.inner' },
+    ])
+    assert.deepEqual(edge('app/views.py', 15, 'render'), [
+      { tier: 'self-super', qualname: 'BaseView.render' },
+    ])
     assert.deepEqual(edge('php/Ctrl.php', 6, 'load'), [{ tier: 'self', qualname: 'Ctrl.load' }])
-    assert.deepEqual(edge('go/server.go', 8, 'write'), [{ tier: 'self', qualname: 'Handler.write' }])
+    assert.deepEqual(edge('go/server.go', 8, 'write'), [
+      { tier: 'self', qualname: 'Handler.write' },
+    ])
     assert.deepEqual(edge('java/Svc.java', 8, 'store'), [{ tier: 'typed', qualname: 'Repo.store' }])
-    assert.deepEqual(edge('web/api.ts', 16, 'find'), [{ tier: 'typed', qualname: 'UserService.find' }])
-    assert.deepEqual(edge('web/api.ts', 5, 'formatUser'), [{ tier: 'import', qualname: 'formatUser' }])
+    assert.deepEqual(edge('web/api.ts', 16, 'find'), [
+      { tier: 'typed', qualname: 'UserService.find' },
+    ])
+    assert.deepEqual(edge('web/api.ts', 5, 'formatUser'), [
+      { tier: 'import', qualname: 'formatUser' },
+    ])
     const argRef = all("SELECT node_type FROM calls WHERE callee = 'Export'")
     assert.deepEqual(argRef, [{ node_type: 'arg_ref' }])
-    assert.deepEqual(edge('go/server.go', 14, 'Export'), [{ tier: 'typed', qualname: 'Handler.Export' }])
+    assert.deepEqual(edge('go/server.go', 14, 'Export'), [
+      { tier: 'typed', qualname: 'Handler.Export' },
+    ])
     // External calls on untyped expressions stay unresolved (no name-unique guess).
     assert.deepEqual(edge('go/server.go', 14, 'Handle'), [])
   })
@@ -106,7 +123,10 @@ describe('code-graph builder (Tree-sitter -> SQLite)', () => {
     try {
       const ro = new DatabaseSync(roDb, { readOnly: true })
       try {
-        assert.equal((ro.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode, 'delete')
+        assert.equal(
+          (ro.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode,
+          'delete',
+        )
         const n = ro.prepare('SELECT count(*) AS n FROM defs').get() as { n: number }
         assert.ok(n.n > 0)
       } finally {

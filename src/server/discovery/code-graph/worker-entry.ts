@@ -13,6 +13,9 @@ let result: ShardResult
 try {
   result = { kind: 'ok', files: await parseShard(shard) }
 } catch (err) {
-  result = { kind: 'error', message: err instanceof Error ? (err.stack ?? err.message) : String(err) }
+  result = {
+    kind: 'error',
+    message: err instanceof Error ? (err.stack ?? err.message) : String(err),
+  }
 }
 port.postMessage(result)

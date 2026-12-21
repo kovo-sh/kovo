@@ -55,7 +55,8 @@ function defShape(node: SyntaxNode, src: string): DefShape | null {
   const nm = node.childForFieldName('name')
   const pr = node.childForFieldName('parameters')
   const vl = node.childForFieldName('value')
-  if (nm && (bodyOf(node) || pr) && !vl) return { kind: 'named', nameNode: nm, callable: pr ? 1 : 0 }
+  if (nm && (bodyOf(node) || pr) && !vl)
+    return { kind: 'named', nameNode: nm, callable: pr ? 1 : 0 }
   const tp = node.childForFieldName('type')
   if (nm && tp && !vl && !pr && tp.namedChildCount > 0 && node.type === 'type_spec') {
     return { kind: 'type_spec', nameNode: nm, callable: 0 }
@@ -64,8 +65,10 @@ function defShape(node: SyntaxNode, src: string): DefShape | null {
     const p = node.parent
     const pVal = p.childForFieldName('value')
     const pName =
-      p.childForFieldName('name') ?? p.childForFieldName('pattern') ?? p.childForFieldName('declarator')
-    if (pVal && pVal.id === node.id && isNameLeaf(pName, src)) {
+      p.childForFieldName('name') ??
+      p.childForFieldName('pattern') ??
+      p.childForFieldName('declarator')
+    if (pVal && pName && pVal.id === node.id && isNameLeaf(pName, src)) {
       return { kind: 'binder', nameNode: pName, callable: 1 }
     }
   }
@@ -102,7 +105,12 @@ function precedingDecorations(node: SyntaxNode, parent: SyntaxNode | null, src: 
   return out
 }
 
-export function extractFile(tree: Tree, relPath: string, grammar: Grammar, src: string): ExtractedFile {
+export function extractFile(
+  tree: Tree,
+  relPath: string,
+  grammar: Grammar,
+  src: string,
+): ExtractedFile {
   const defs: DefRecord[] = []
   const calls: CallRecord[] = []
   const headerRefs: HeaderRefRecord[] = []
@@ -113,14 +121,16 @@ export function extractFile(tree: Tree, relPath: string, grammar: Grammar, src: 
 
   const currentDef = (): DefRecord | null => defStack[defStack.length - 1] ?? null
   const currentOwner = (): DefRecord | null => {
-    for (let i = defStack.length - 1; i >= 0; i--) if (defStack[i]!.callable === 0) return defStack[i]!
+    for (let i = defStack.length - 1; i >= 0; i--)
+      if (defStack[i]!.callable === 0) return defStack[i]!
     return null
   }
 
   const classifyReceiver = (rec: SyntaxNode | null, cur: DefRecord | null): Receiver => {
     if (!rec) return { receiver: null, receiverKind: 'none', receiverName: null }
     const raw = textOf(rec, src).trim()
-    if (isKeywordSelfLeaf(rec, src)) return { receiver: raw, receiverKind: 'self', receiverName: null }
+    if (isKeywordSelfLeaf(rec, src))
+      return { receiver: raw, receiverKind: 'self', receiverName: null }
     if (isNameLeaf(rec, src)) {
       if (cur?.selfParam === raw) return { receiver: raw, receiverKind: 'self', receiverName: null }
       return { receiver: raw, receiverKind: 'name', receiverName: raw }
@@ -158,20 +168,30 @@ export function extractFile(tree: Tree, relPath: string, grammar: Grammar, src: 
     walkNames(node)
   }
 
-  const recordDef = (node: SyntaxNode, parent: SyntaxNode | null, shape: DefShape, name: string): DefRecord => {
+  const recordDef = (
+    node: SyntaxNode,
+    parent: SyntaxNode | null,
+    shape: DefShape,
+    name: string,
+  ): DefRecord => {
     const parentDef = currentDef()
     const ownerDef = currentOwner()
     const goRec = shape.callable ? goReceiverInfo(node, src) : null
     const owner = goRec ? goRec.typeHead : (ownerDef?.name ?? null)
     let selfParam = goRec?.paramName ?? null
-    if (!selfParam && shape.callable && owner && grammar === 'python') selfParam = firstParamName(node, src)
+    if (!selfParam && shape.callable && owner && grammar === 'python')
+      selfParam = firstParamName(node, src)
     const localId = defs.length
     const def: DefRecord = {
       localId,
       parentLocalId: parentDef?.localId ?? null,
       name,
       nameVia: shape.kind === 'binder' ? 'binder' : 'name',
-      qualname: goRec ? `${goRec.typeHead}.${name}` : parentDef ? `${parentDef.qualname}.${name}` : name,
+      qualname: goRec
+        ? `${goRec.typeHead}.${name}`
+        : parentDef
+          ? `${parentDef.qualname}.${name}`
+          : name,
       owner,
       isLocal: defStack.some(d => d.callable === 1) ? 1 : 0,
       nodeType: node.type,
@@ -192,7 +212,12 @@ export function extractFile(tree: Tree, relPath: string, grammar: Grammar, src: 
       const f = node.fieldNameForChild(i)
       const role = f ? fieldRole(f) : null
       if (role === 'decoration') collectDecorations(ch, src, decs, f ?? ch.type)
-      else if (ch.endIndex <= nameStart && role !== 'type' && role !== 'receiver' && role !== 'name') {
+      else if (
+        ch.endIndex <= nameStart &&
+        role !== 'type' &&
+        role !== 'receiver' &&
+        role !== 'name'
+      ) {
         if (ch.namedChildCount > 0) collectDecorations(ch, src, decs, f ?? ch.type)
       } else if (
         shape.callable === 0 &&
@@ -255,7 +280,13 @@ export function extractFile(tree: Tree, relPath: string, grammar: Grammar, src: 
     const callerLocalId = cur?.localId ?? null
     if (callee) {
       const line = node.startPosition.row + 1
-      calls.push({ callerLocalId, line, callee, ...classifyReceiver(recNode, cur), nodeType: node.type })
+      calls.push({
+        callerLocalId,
+        line,
+        callee,
+        ...classifyReceiver(recNode, cur),
+        nodeType: node.type,
+      })
     }
     // Member-reference callback args (`mux.Handle("/x", h.Export)`) are recorded as `arg_ref` call sites.
     for (let i = 0; i < argsNode.childCount; i++) {
@@ -338,7 +369,9 @@ export async function parseShard(items: readonly ShardItem[]): Promise<Extracted
     for (const item of items) {
       let parser = parsers.get(item.grammar)
       if (!parser) {
-        const lang = await treeSitter.Language.load(join(WASM_DIR, `tree-sitter-${item.grammar}.wasm`))
+        const lang = await treeSitter.Language.load(
+          join(WASM_DIR, `tree-sitter-${item.grammar}.wasm`),
+        )
         parser = new treeSitter.Parser()
         parser.setLanguage(lang)
         parsers.set(item.grammar, parser)
