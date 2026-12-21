@@ -289,7 +289,8 @@ describe('b) clean twins: strict 0 confirmations, every leak group a counted rej
 })
 
 describe('c) missing_host_victim_canary on a planted run names the existing planted markers', () => {
-  const PROBE_ONLY = `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/records/5100' }) })`
+  // A served probe read is a foreign-seed / owner-first recovery row: a 404 probe leaves no planted readback.
+  const PROBE_ONLY = `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/records/9999' }) })`
 
   it('the hint carries one structured planted-owner line (owners, marker counts, planted form)', async t => {
     const { out, counter } = await prove(t, 'vulnerable', PROBE_ONLY)

@@ -24,8 +24,8 @@ import {
 } from './prove-dialects-catalog.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { rosterPersonasOf } from './support/host-persona-directory.ts'
-import { declaredPersonaRank } from './prove-persona-privilege.ts'
-import { exploreReconPersonasOf, personaCustodyOf } from './support/boot-persona-custody.ts'
+import { sandboxPersonaViewOf } from './sandbox-persona-view.ts'
+import { exploreReconPersonasOf } from './support/boot-persona-custody.ts'
 import {
   hostPersonaIncarnationAt,
   hostPersonaSessionSend,
@@ -486,6 +486,8 @@ export interface SandboxPersonaView {
   readonly custody: PersonaCustodyPolicy
   /** An explore round may send as it (`exploreReconPersonasOf`); `false` = reserved for prove rounds. */
   readonly exploreSendable: boolean
+  /** Sealed planted rows it owns (`plantedRowCountOf`: a count, never a marker / table / pk); `0` = mint fresh. */
+  readonly plantedRowCount: number
 }
 
 /**
@@ -511,16 +513,6 @@ export const exploreSendableIdsOf = (
   roster: Iterable<CodingProvePersonaInfo>,
 ): ReadonlySet<string> => new Set(exploreReconPersonasOf([...roster]).map(p => p.id))
 
-/** One persona's view: configured metadata plus its declared role rank, custody, and explore sendability. */
-export const sandboxPersonaViewOf = (
-  p: CodingProvePersonaInfo,
-  exploreSendable: boolean,
-): SandboxPersonaView => ({
-  ...{ id: p.id, tenant: p.tenant, role: p.role, authenticated: p.authenticated },
-  ...{ rank: declaredPersonaRank(p), label: p.label ?? null },
-  ...{ custody: personaCustodyOf(p), exploreSendable: !p.authenticated || exploreSendable },
-})
-
 /** The ONE persona view projection: `kovo.personas` and the run-shared plane's `personas.json` both render it. */
 export function sandboxPersonaViews(
   personas: Iterable<CodingProvePersonaInfo>,
@@ -539,7 +531,7 @@ export function sandboxPersonaViews(
   )
   const configured = nonPool
     .filter(p => roster.has(p.id) || canonicalPersonaId(p.id) === ANONYMOUS_PERSONA)
-    .map(p => sandboxPersonaViewOf(p, explore.has(p.id)))
+    .map(p => sandboxPersonaViewOf(p, explore.has(p.id), all))
   if (configured.some(p => p.id === ANONYMOUS_PERSONA)) return configured
   return [
     ...configured,
@@ -552,6 +544,7 @@ export function sandboxPersonaViews(
       label: null,
       custody: 'shared_any',
       exploreSendable: true,
+      plantedRowCount: 0,
     },
   ]
 }

@@ -17,11 +17,33 @@ export interface PersonaMetadata {
   readonly custody: PersonaCustodyPolicy
   /** An explore round may send as it; `false` = reserved for prove rounds. */
   readonly exploreSendable: boolean
+  /** Host-sealed planted rows it owns (a count only, never a marker / table / pk); `0` = mint fresh. */
+  readonly plantedRowCount: number
 }
 
 export function personaMetadataView(p: PersonaMetadata): PersonaMetadata {
-  const { id, tenant, role, authenticated, rank, label, custody, exploreSendable } = p
-  const view = { id, tenant, role, authenticated, rank, label, custody, exploreSendable }
+  const {
+    id,
+    tenant,
+    role,
+    authenticated,
+    rank,
+    label,
+    custody,
+    exploreSendable,
+    plantedRowCount,
+  } = p
+  const view = {
+    id,
+    tenant,
+    role,
+    authenticated,
+    rank,
+    label,
+    custody,
+    exploreSendable,
+    plantedRowCount,
+  }
   const fetch = (): never => {
     throw new ProveSandboxApiMisuseError(
       `kovo.personas entries are metadata only (no fetch): send as ${JSON.stringify(id)} through kovo.user(id)`,

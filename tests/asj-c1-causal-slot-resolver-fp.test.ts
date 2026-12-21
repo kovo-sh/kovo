@@ -183,6 +183,7 @@ describe('kovo.user(id)', () => {
     label: null,
     custody: 'shared_any',
     exploreSendable: true,
+    plantedRowCount: 0,
   })
   const deps: KovoUsersDeps = {
     personas: [view('alice', true, 't1'), view('bob', true, 't2'), view('anonymous', false, null)],

@@ -570,6 +570,8 @@ interface KovoPersona {
   /** Explore (\`kovo.round === 0\`) sends ONLY \`true\` personas; \`kovo.user(id)\` on \`false\` throws
    *  \`persona_reserved_for_prove\` (send as it inside \`kovo.prove(...)\`: a proof round). */
   readonly exploreSendable: boolean
+  /** Host-sealed planted rows it owns (a count only); \`0\` = mint a fresh owner canary for it. */
+  readonly plantedRowCount: number
 }
 
 interface KovoFetchPageBundlesResult {

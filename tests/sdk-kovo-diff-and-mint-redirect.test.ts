@@ -65,7 +65,7 @@ function fakePage(name: string, closed: string[]): KovoPage {
   } as unknown as KovoPage
 }
 
-const EXPLORE_VIEW = { custody: 'shared_any', exploreSendable: true } as const
+const EXPLORE_VIEW = { custody: 'shared_any', exploreSendable: true, plantedRowCount: 0 } as const
 
 describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result and per-arm pages', () => {
   it('binds each phase to its one state-changing (else only) request and returns { setup, control, probe }', async () => {

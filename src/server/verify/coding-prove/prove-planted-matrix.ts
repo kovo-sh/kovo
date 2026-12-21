@@ -96,6 +96,20 @@ export function ownerPlantedMarkers(
 }
 
 /**
+ * Non-secret planted-row visibility of `p` (`SandboxPersonaView.plantedRowCount`, the planted-anchor hint): how many
+ * owner-exclusive seed markers it holds under sealed host `db_plant_custody`. A count only: never a plaintext, table or pk.
+ */
+export function plantedRowCountOf(
+  roster: Iterable<CodingProvePersonaInfo>,
+  p: CodingProvePersonaInfo,
+): number {
+  const all = [...roster]
+  const personas = all.some(x => x.id === p.id) ? all : [...all, p]
+  return ownerPlantedMarkers(personas, p.id).filter(m => m.origin.kind === 'db_plant_custody')
+    .length
+}
+
+/**
  * Why an owner readback is no planted row: an owner marker echoed in its request, or (`unattested_read_seed`) the owner
  * read back its seed marker but no host `DbPlant` custody attests the object is owner-exclusive (C106 origin custody).
  */

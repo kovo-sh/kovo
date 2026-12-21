@@ -62,9 +62,9 @@ import {
   exploreSendableIdsOf,
   releaseRoundQuiesce,
   sandboxPersonasOf,
-  sandboxPersonaViewOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
+import { sandboxPersonaViewOf } from './sandbox-persona-view.ts'
 import {
   roundExternalSignInsOf,
   roundPersonasOf,
@@ -586,13 +586,16 @@ export function openRoundSandbox(
           info,
           exploreSendableIdsOf(core.personaMap.values()).has(info.id) ||
             roundExternalSignInsOf(core.hostPersonaSessions, state).has(info.id),
+          core.personaMap.values(),
         )
       }),
     disposable: handshake.disposable,
     disposableUser: () => {
       const info = handshake.disposableUser()
       // The pool user is sendable in the one round that draws it, explore or prove.
-      return info === undefined ? undefined : sandboxPersonaViewOf(info, true)
+      return info === undefined
+        ? undefined
+        : sandboxPersonaViewOf(info, true, core.personaMap.values())
     },
   })
   // Roster personas this round withholds (explore: reserved for prove rounds; a proof round withholds none).
