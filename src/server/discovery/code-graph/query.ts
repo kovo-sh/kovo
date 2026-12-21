@@ -6,7 +6,10 @@
  * cycles without any hop ceiling. Ambiguous (unresolved) call names are reported on stderr as a frontier.
  */
 import { existsSync } from 'node:fs'
-import { constants, DatabaseSync, type SQLOutputValue } from 'node:sqlite'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { constants, DatabaseSync } from 'node:sqlite'
+import { resolveCodeGraphSqlBudgets } from '../../core/budgets/run-safety-budgets-code-graph.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { renderOverview } from './overview.ts'
 import {
@@ -348,26 +351,51 @@ const path: Cmd = (s, [fromT, toT]) => {
   return 0
 }
 
-const sql: Cmd = (s, [q]) => {
-  if (!q) return usage(s, 'sql requires "<SELECT...>"')
-  let rows: Record<string, SQLOutputValue>[]
-  try {
-    rows = s.db.prepare(q).all()
-  } catch (err) {
-    s.err.push(`kovo-graph sql error: ${err instanceof Error ? err.message : String(err)}`)
-    s.err.push(CODE_GRAPH_SCHEMA_HINT)
-    return 1
+const SQL_CHILD = fileURLToPath(new URL('./sql-child.ts', import.meta.url))
+
+/**
+ * `sql` is a raw passthrough a sandboxed worker can steer, so it never runs on the host event loop: one child process
+ * per query, SIGKILLed past the registered time / byte ceilings (`run-safety-budgets-code-graph.ts`), fails closed.
+ */
+const sqlAt =
+  (dbPath: string): Cmd =>
+  (s, [q]) => {
+    if (!q) return usage(s, 'sql requires "<SELECT...>"')
+    const budgets = resolveCodeGraphSqlBudgets()
+    const r = spawnSync(process.execPath, [SQL_CHILD], {
+      input: JSON.stringify({ dbPath, query: q, json: s.opts.json }),
+      encoding: 'utf8',
+      timeout: budgets.timeoutMs,
+      maxBuffer: budgets.maxOutputBytes,
+      killSignal: 'SIGKILL',
+      stdio: 'pipe',
+    })
+    const code = (r.error as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ETIMEDOUT' || code === 'ENOBUFS') {
+      const ceiling =
+        code === 'ETIMEDOUT'
+          ? `time ceiling ${budgets.timeoutMs} ms`
+          : `output ceiling ${budgets.maxOutputBytes} bytes`
+      s.err.push(`kovo-graph sql aborted: query exceeded the ${ceiling}; add LIMIT or narrow the query`)
+      return 1
+    }
+    if (r.error) throw r.error
+    if (r.status !== 0) {
+      const detail = r.stderr.trimEnd() || `kovo-graph sql child exit ${r.status ?? r.signal}`
+      s.err.push(detail, CODE_GRAPH_SCHEMA_HINT)
+      return 1
+    }
+    if (r.stdout === '') return 0
+    for (const line of r.stdout.slice(0, -1).split('\n')) s.out.push(line)
+    return 0
   }
-  for (const r of rows) s.emit(r, Object.values(r).map(String).join('\t'))
-  return 0
-}
 
 const overview: Cmd = s => {
   s.out.push(renderOverview(s.db).trimEnd())
   return 0
 }
 
-function commandFor(name: string): Cmd | null {
+function commandFor(name: string, dbPath: string): Cmd | null {
   switch (name) {
     case 'overview':
       return overview
@@ -386,7 +414,7 @@ function commandFor(name: string): Cmd | null {
     case 'path':
       return path
     case 'sql':
-      return sql
+      return sqlAt(dbPath)
     default:
       return null
   }
@@ -399,7 +427,7 @@ export function runCodeGraphQuery(
   opts: QueryOptions,
 ): QueryOutput {
   const [name = '', ...args] = argv
-  const cmd = commandFor(name)
+  const cmd = commandFor(name, dbPath)
   if (!cmd)
     return { code: 2, stdout: [], stderr: [`kovo-graph: unknown command '${name}' (try --help)`] }
   if (!existsSync(dbPath))
@@ -407,8 +435,8 @@ export function runCodeGraphQuery(
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
     db.exec('PRAGMA query_only = 1')
-    // `sql` is a raw passthrough: ATTACH would read any other SQLite file the host process can open (the host builtin
-    // serves this engine to sandboxed workers), so it is denied at the SQLite authorizer, never by parsing the text.
+    // ATTACH would read any other SQLite file the host process can open (the host builtin serves this engine to
+    // sandboxed workers), so it is denied at the SQLite authorizer, never by parsing the text (`sql-child.ts` too).
     db.setAuthorizer(action =>
       action === constants.SQLITE_ATTACH ? constants.SQLITE_DENY : constants.SQLITE_OK,
     )
