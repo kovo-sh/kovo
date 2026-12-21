@@ -21,7 +21,9 @@ it('InProcessExecutionSeamOptions has no orphan targetLogs override (one live ko
  * test-owned fork universe is layered onto the bridged seam in `tests/helpers/seam-scan-runtime.ts`, never through
  * a production option. Re-adding the field makes this file a `tsc` compile error.
  */
-type NoForkUniverseOverride = 'forkUniverse' extends keyof InProcessExecutionSeamOptions ? false : true
+type NoForkUniverseOverride = 'forkUniverse' extends keyof InProcessExecutionSeamOptions
+  ? false
+  : true
 const noForkUniverseOverride: NoForkUniverseOverride = true
 
 it('InProcessExecutionSeamOptions has no hollow forkUniverse option (in-process cells bind unavailable)', () => {
