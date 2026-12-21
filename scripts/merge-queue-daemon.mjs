@@ -67,6 +67,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { writeGeneratedBrief, writeGeneratedBriefJson } from './lib/log-redact.mts'
+import { saveTrainLog as saveTrainLogFile } from './lib/merge-queue-train-log.mts'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isParkedTicket } from './lib/merge-status.mts'
@@ -720,13 +721,7 @@ function cleanupMerged(opts, branch, containRef) {
 // --------------------------------------------------------------------------------------------
 
 function saveTrainLog(output, label) {
-  const dir = paths().logs
-  mkdirSync(dir, { recursive: true })
-  const file = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${label}.log`)
-  writeFileSync(file, output)
-  const logs = readdirSync(dir).filter((f) => f.endsWith('.log')).sort()
-  for (const old of logs.slice(0, Math.max(0, logs.length - MAX_TRAIN_LOGS))) rmSync(join(dir, old), { force: true })
-  return file
+  return saveTrainLogFile(paths().logs, output, label, MAX_TRAIN_LOGS)
 }
 
 function slim(list) {
