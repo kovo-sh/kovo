@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto'
 import type { OrderEpochId, SensorFactEnvelope } from '../../../core/ports/kernel-host-ports.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce } from '../db-row-diff-types.ts'
+import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
 /** Uniform canary floor (bits): a coincidental raw-command hit occurs with probability <= 2^-127. */
@@ -152,7 +153,7 @@ const isOrder = (n: unknown): n is number => Number.isSafeInteger(n) && (n as nu
 const before = (a: { readonly endOrder: number }, b: { readonly startOrder: number }): boolean =>
   a.endOrder < b.startOrder
 const is2xx = (r: QuotientResponse): boolean =>
-  r.kind === 'whole' && r.status >= 200 && r.status < 300
+  r.kind === 'whole' && outcomeIsOk(foldStatus(r.status))
 type Decoded = Extract<QuotientRequest, { kind: 'decoded' }>
 
 /** Judges one `observational_quotient` effect (module doc); pure: the same input always yields the same result. */
