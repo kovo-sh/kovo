@@ -10,6 +10,7 @@
  * 2B-Pre-4k3: a bodiless `204` / non-login `302` revoke is a served revocation event, and G0 may revoke itself only on
  * the self-service kinds (`logout` / `token_revoke` / `password_reset`); `r305-p2-2bpre4k3-temporal-204-self-logout-fp`
  * pins every rejecting twin (login bounce, redirect back, read revoke, self-issued strict revoke) the same way.
+ * 2B-Pre-4k4: an empty-bodied `200` revoke is admitted only beside the `served_then_denied` witness.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -374,6 +375,8 @@ describe('P2-2B-Pre-4k read_replay_post_revoke: revoked G0 own-data read replay'
     ['204', 204, {}],
     ['302 home', 302, { location: '/' }],
     ['303 dashboard', 303, { location: '/dashboard' }],
+    // 2B-Pre-4k4: an empty-bodied 200 stands only on the served_then_denied 401 witness beside it.
+    ['200 empty', 200, {}],
   ]
   for (const [tag, status, headers] of accepted)
     test(`TP self-logout: POST /api/logout -> ${tag} with the 401 witness confirms`, () => {
@@ -390,7 +393,6 @@ describe('P2-2B-Pre-4k read_replay_post_revoke: revoked G0 own-data read replay'
     ['302 return-to residue', 'POST', 302, { location: '/gate?next=/api/logout' }],
     ['302 off-origin', 'POST', 302, { location: 'https://other.example.test/' }],
     ['307 re-send', 'POST', 307, { location: '/' }],
-    ['200 empty', 'POST', 200, {}],
     ['GET 204', 'GET', 204, {}],
     ['GET 302', 'GET', 302, { location: '/' }],
   ]
@@ -401,6 +403,13 @@ describe('P2-2B-Pre-4k read_replay_post_revoke: revoked G0 own-data read replay'
       const r = adaptTemporalRevocation(e, s.p)
       rejected(r, 'causal_boundary_uncontrolled', 'revocation_effect_unwitnessed')
     })
+
+  test('FP self-logout: an empty 200 logout whose effect is never witnessed stays unacknowledged', () => {
+    const revokeAs = { method: 'POST', status: 200, headers: {} }
+    const { s, e } = readReplay({ revoker: 'g0', revokeAs, scope: LOGOUT, pending: true })
+    const r = adaptTemporalRevocation(e, s.p)
+    rejected(r, 'causal_boundary_uncontrolled', 'revocation_effect_unwitnessed')
+  })
 
   test('FP self-logout: a 204 logout whose effect is a 403 shows no revoked credential', () => {
     const revokeAs = { method: 'POST', status: 204, headers: {} }

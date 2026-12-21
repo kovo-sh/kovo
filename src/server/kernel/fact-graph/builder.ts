@@ -29,6 +29,7 @@ import {
   type FactExchange,
   type FactGraphIntegrity,
   type FrozenReadonlyMap,
+  type HostOrderStamp,
   type InterveningMutationFact,
   type MintedCanaryFact,
   type PublicVetoFact,
@@ -67,6 +68,14 @@ import { classifySessionBoundary } from '../support/session-boundary.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { canonicalActorOf, sealWireAuthCustody } from '../support/evidence-binding-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+
+/** 2B-Pre-4k4 (C60): raw stamp custody; any stamp `hostOrderOf` refuses (one-sided, non-integer, `sent >= done`). */
+function hostOrderStampOf(sent: unknown, done: unknown): HostOrderStamp {
+  if (hostOrderOf(sent, done) !== null) return 'stamped'
+  return (sent === undefined || sent === null) && (done === undefined || done === null)
+    ? 'unstamped'
+    : 'malformed'
+}
 
 const HTTP_ACCEPTED = 202,
   HTTP_SWITCHING_PROTOCOLS = 101 // C91 SG-6/M1: an accepted WS upgrade is success; its reply frames are the data
@@ -504,6 +513,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
         ? raw.timestampMs
         : null,
     hostOrder: hostOrderOf(raw.sentOrder, raw.doneOrder),
+    hostOrderStamp: hostOrderStampOf(raw.sentOrder, raw.doneOrder),
     hostMs: hostMsOf(raw.startedAtMs, raw.endedAtMs),
     origin,
     method,

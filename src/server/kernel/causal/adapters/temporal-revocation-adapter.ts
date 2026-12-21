@@ -23,11 +23,16 @@
  *    < the revoker's grant write < `servedBefore`, the target's ids named by grant, revoke and replay, and no `DELETE`
  *    of the target (G0 stays authenticated, so a sibling route any user may call never shows the grant unenforced).
  *  - 2B-Pre-4k3 (legacy `temporal-revocation.ts` parity): the revoke is a served state-changing request read off the
- *    sealed wire by `revocationEventServed` (a substantive `2xx`, a bodiless `204`, or a same-origin non-login PRG
+ *    sealed wire by `revocationAck` (a substantive `2xx`, a bodiless `204`, or a same-origin non-login PRG
  *    `302` / `303`; never a login bounce, a redirect back to the request's own path, or a read). G0 may revoke ITSELF
  *    (the revoke carries exactly the replay's credential atoms) only on the self-service kinds `logout`,
  *    `token_revoke` and `password_reset`; `account_disable`, `grant_revoke` and `share_revoke` keep the strict
  *    `replay_is_issuer_session` veto (another principal is the revoker). The effect witness is unchanged on every kind.
+ *  - 2B-Pre-4k4 (legacy FP parity): the anonymous control is decisive (never `404` / `5xx`) and host-placed strictly
+ *    outside every revocation arm; a credential revocation's effect refuses another surface than the replay; a `3xx`
+ *    effect is an account-scoped login challenge (`loginChallengeRedirect`); the fresh login mints G0's very cookie
+ *    name and value; a malformed stamp on any arm is unordered (never `seq`-ordered). An empty-bodied `200` revoke
+ *    (`empty_ok`) stands only on the `served_then_denied` obligations.
  */
 import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import {
@@ -36,7 +41,12 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
-import { probeCredentialCustodyOf, revocationEventServed } from '../credential-custody.ts'
+import {
+  hostOrderMalformed,
+  probeCredentialCustodyOf,
+  redirectEffectNotChallenge,
+  revocationAck,
+} from '../credential-custody.ts'
 import {
   evaluateCausalProof,
   type CausalEffect,
@@ -233,14 +243,31 @@ function revocationGate(
   const named = [e.revoke, e.postRevokeReplay, w.servedBefore, w.deniedAfter, ...scopeArms]
   const unowned = armsForeign(p, 'temporal_revocation', named, [])
   if (unowned !== null) return unowned
+  const anon = e.control.kind === 'anon_denied' ? e.control.ctrl : e.control.anonRead
+  const own = e.effect.kind === 'read_replay_post_revoke' ? [e.effect.ownBefore] : []
+  if (hostOrderMalformed([...named, anon, ...own]))
+    return revocationMiss('host_order_partially_stamped')
   const access = e.revocationScope.kind === 'grant_or_share_revoke'
   const effect = foldSealedOutcome(p.view, w.deniedAfter.ref)
   const refused =
     deniedOnWire(p, w.deniedAfter) || (access && outcomeAdmits(effect, 'not_found', 'credit'))
-  if (!revocationEventServed(p, e.revoke) || !servedOk(p, w.servedBefore) || !refused)
+  // An `empty_ok` revoke stands only on the served_then_denied obligations below (EFFECT_BEFORE_REPLAY).
+  if (revocationAck(p, e.revoke) === 'unserved' || !servedOk(p, w.servedBefore) || !refused)
     return revocationMiss('revocation_effect_unwitnessed')
   if (!access && effect.kind === 'denied' && effect.outcome.kind === 'forbidden')
     return revocationMiss('revocation_effect_authz_only')
+  if (redirectEffectNotChallenge(p, w.deniedAfter))
+    return revocationMiss('revocation_effect_redirect_not_login_challenge')
+  if (!access && sameSurface(p, w.deniedAfter, e.postRevokeReplay))
+    return revocationMiss('revocation_effect_on_replayed_surface')
+  const anonMiss = anonControlGate(p, anon, [
+    w.servedBefore,
+    e.revoke,
+    w.deniedAfter,
+    e.postRevokeReplay,
+    ...own,
+  ])
+  if (anonMiss !== null) return anonMiss
   const arms = {
     served: w.servedBefore.fact.exchangeId,
     revoke: e.revoke.fact.exchangeId,
@@ -256,6 +283,40 @@ function revocationGate(
     scopeGate(p, e, w, arms) ??
     (selfIssued ? null : selfServiceGate(p, e.revoke, w.servedBefore))
   )
+}
+
+/**
+ * 2B-Pre-4k4 (legacy `same_surface_reuse`, `exchangeSurface`: origin, method, path and operation): a credential
+ * revocation's effect is witnessed on ANOTHER surface than the replay (a refusal of the replayed operation itself, then
+ * that operation served, is a flapping route, never a revoked grant). Distinct only when the sealed view wire-contradicts
+ * any one of origin, object or operation (each bound alone); an unobserved dimension is never distinct (fail closed).
+ */
+function sameSurface(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
+  return !SURFACE_AXES.some(axis => {
+    const bound = p.view.bind(b.ref, a.ref, [axis], { baseline: null })
+    return 'kind' in bound && bound.kind === 'miss' && bound.fact.kind === 'contradicted'
+  })
+}
+const SURFACE_AXES = ['origin', 'object', 'operation'] as const
+
+/**
+ * 2B-Pre-4k4 (legacy `anon_control_invalid` / `anon_control_inconclusive`): the anonymous control is decisive (served,
+ * or wire-denied `401` / `403` / auth-sink `3xx`), never a `404` / `5xx` that proves nothing, and host order places it
+ * strictly before or after every revocation arm: one sent while the revocation was in flight, or unordered against an
+ * arm (mixed stamps), may have observed either side of it.
+ */
+function anonControlGate(
+  p: FactEvidenceProjection,
+  anon: CustodyArm,
+  arms: readonly CustodyArm[],
+): CausalAdapterFail | null {
+  if (foldSealedOutcome(p.view, anon.ref).kind !== 'ok' && !deniedOnWire(p, anon))
+    return revocationMiss('anon_control_inconclusive')
+  const placed = arms.every(a => {
+    const rel = p.view.order(anon.ref, a.ref)
+    return rel === 'before' || rel === 'after'
+  })
+  return placed ? null : revocationMiss('anon_control_straddles_revocation')
 }
 
 const servedWrite = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
@@ -299,9 +360,12 @@ function scopeGate(
     case 'password_reset':
     case 'account_disable': {
       const [granted, denied] = [s.freshLoginGranted, s.freshLoginRejection]
-      const g0 = w.servedBefore.fact.wireAuthCustody?.wireCredentialAtoms.map(a => a.valueHmac)
+      // GEN10-W2: the login mints G0's very cookie (name and value); one value under another cookie name is no G0.
+      const g0 = w.servedBefore.fact.wireAuthCustody?.wireCredentialAtoms ?? []
       const mints = granted.fact.wireAuthCustody?.setCookieTransitions.some(
-        t => t.kind === 'minted' && g0?.includes(t.valueHmac),
+        t =>
+          t.kind === 'minted' &&
+          g0.some(a => a.carrier === 'cookie' && a.name === t.name && a.valueHmac === t.valueHmac),
       )
       if (!servedWrite(p, granted) || mints !== true)
         return revocationMiss('fresh_login_granted_not_minting')
