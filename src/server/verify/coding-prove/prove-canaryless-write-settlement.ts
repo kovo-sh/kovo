@@ -110,7 +110,10 @@ export async function settleCanarylessCausalWrite(
   const unusedDeleteMint = mode === 'delete' && mutationMints.length > 0 && !probeCarriedMint
   // DJ-DBDIFF: a probe the host bracketed with lab DB row snapshots settles on the kernel's DB row-diff plane where no
   // HTTP owner anchor (a blind write) or no owner readback exists (`not_applicable`: no bracket, the exit stands).
-  const dbRowDiff = () => settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
+  // Judged at most ONCE per round (DJ-DBOP G3b): the peer's own-row run is sent once, every later exit relays it.
+  let judged: Promise<CanarylessWriteSettlement | null> | undefined
+  const dbRowDiff = () =>
+    (judged ??= settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode))
   if ((canaryWrite || refusedSetup) && setups.length > 0) return NOT_APPLICABLE
   if (unusedDeleteMint && setups.length > 0) return (await dbRowDiff()) ?? NOT_APPLICABLE
   if (setups.length > 1) return unarmed('victim_setup_ambiguous')
@@ -129,6 +132,14 @@ export async function settleCanarylessCausalWrite(
   if (planted && bodyKeyControlUncitable(core, state, create, probe)) {
     const db = await dbRowDiff()
     if (db !== null) return db
+  }
+  // DJ-DBOP G3b: a bracketed state-changing probe is judged on the DB row-diff plane BEFORE the post-probe owner
+  // readbacks and anon replay below, which would otherwise land ahead of the peer's own-row run inside the bracket's
+  // causal horizon (`db_row_diff_window_intruded`). Only a confirm returns here; a miss or no bracket leaves the HTTP
+  // causal settlement below standing, and its DB fallbacks relay this same verdict.
+  if (isStateChangingMethod(probe.method)) {
+    const db = await dbRowDiff()
+    if (db?.kind === 'settled' && db.result.confirmed) return db
   }
   // CONTROL_FIRST (`prove-control-first-arms.ts`): a pre-probe anonymous control is the cited one, never re-sent after.
   // Gap 2A Blocker 2: this claim confirms alone, so an unsafe probe's post-probe anonymous replay (one that may itself

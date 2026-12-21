@@ -271,6 +271,15 @@ async function settleTenancyCanary(
     const causal = await dispatchCanarylessRound(core, state, input, mode, selected, pathTemplate)
     if (causal.kind === 'settled') return causal.result
   }
+  // DJ-DBOP G3b: a canary-less write / delete probe (no probe-carried mutationCanary) can only be an HTTP host gap on
+  // the legacy kernel (`missing_mutation_canary`); its bracketed DB row diff is judged FIRST, before any host post-probe
+  // arm below lands ahead of the peer's own-row run (`db_row_diff_window_intruded`). Only a confirm returns here: a
+  // miss or no bracket leaves the legacy settlement (and its refusals) standing verbatim.
+  const canarylessWrite = !mutationMint && (mode === 'write' || mode === 'delete')
+  if (canarylessWrite) {
+    const db = await settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
+    if (db?.kind === 'settled' && db.result.confirmed) return db.result
+  }
   // Same-object anon control (owner id kept verbatim; never a self-vetoing replay of an anonymous read probe).
   await armPlannedNegControls(core, state, {
     family: 'tenancy_canary',
@@ -366,8 +375,9 @@ async function settleTenancyCanary(
   // DB row diff (no bracket: `null`, the legacy rejection stands).
   if (
     (mode === 'write' || mode === 'delete') &&
+    !canarylessWrite &&
     !result.confirmed &&
-    isCommandEnvelopeWriteMiss(verdict.rejectedBy)
+    (isCommandEnvelopeWriteMiss(verdict.rejectedBy) || hostGap !== null)
   ) {
     const db = await settleBracketedDbRowDiff(core, state, probe, pathTemplate, mode)
     if (db?.kind === 'settled') return db.result

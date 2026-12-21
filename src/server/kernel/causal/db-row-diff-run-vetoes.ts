@@ -27,6 +27,7 @@
  */
 import type {
   DbCellObservation,
+  DbRowObservation,
   DbRowValueClass,
   HostDbRowSnapshotFact,
 } from '../../host-db-snapshot-log.ts'
@@ -450,6 +451,8 @@ function seenBefore(frame: DbRowFrame, roundIds: ReadonlySet<string>, x: Custody
 /** The owner's exempted creates of the judged row: their ids, and the prior rounds' canary-rotated re-sends of it. */
 interface OwnerCreates {
   readonly exempt: ReadonlySet<string>
+  /** The round's ONE exempted create (`null`: none). */
+  readonly create: CustodyArm | null
   readonly prior: readonly CustodyArm[]
 }
 
@@ -494,34 +497,70 @@ function ownerCreates(
     const carried = canaries.filter(c => content.some(v => v.value.includes(c)))
     if (carried.some(c => !seenBefore(frame, roundIds, x, c))) found.push(x)
   }
-  if (found.length !== 1) return { exempt: new Set(), prior: [] }
+  if (found.length !== 1) return { exempt: new Set(), create: null, prior: [] }
   const c0 = found[0]!
   const prior = frame.run.filter(
     x => !roundIds.has(x.fact.exchangeId) && served(x) !== null && sameProbeReplay(p, x, c0),
   )
-  return { exempt: new Set([c0, ...prior].map(x => x.fact.exchangeId)), prior }
+  return { exempt: new Set([c0, ...prior].map(x => x.fact.exchangeId)), create: c0, prior }
+}
+
+/** Every >= 127-bit lowercase-hex draw (`canaryTokensOf`) owner write `x` sent in its path, query or body. */
+function sentCanaries(x: CustodyArm): ReadonlySet<string> {
+  const w = wholeWire(x)
+  const content = (w?.request ?? []).filter(
+    v => v.plane !== 'request_header' && v.plane !== 'cookie',
+  )
+  return new Set(content.flatMap(v => canaryTokensOf(v.value)))
 }
 
 /**
  * The fresh keys a prior round's exempted owner create (`prior`) was answered with (G3a): every high-entropy response
  * leaf other than the judged row's key that the bracket's first read never shows in the judged row or on its grant
- * frontier (an incomplete or frontier-less read shows none: fail closed).
+ * frontier (an incomplete or frontier-less read shows none: fail closed). G3b: the frontier walk also pulls in that
+ * prior create's OWN row (it points at the judged row's ancestors): a frontier row is set aside for key `k` only when
+ * it IS the row `k`'s create made, i.e. ALL of: a row of the judged table keyed `k` (`foldedId`), present, owned by the
+ * judged row's own `owned` principal and tenant, and holding in a cell a >= 127-bit draw (`canaryTokensOf`) a prior
+ * create answered with `k` sent and the round's create `c0` never sent (its one rotated draw). Any other mention of `k`
+ * (the judged row, an ancestor or join / share row, a sibling, an absent or foreign-owned row, a canary-less row) still
+ * disqualifies `k`.
  */
-function priorCreateKeys(frame: DbRowFrame, prior: readonly CustodyArm[]): readonly string[] {
+function priorCreateKeys(
+  frame: DbRowFrame,
+  c0: CustodyArm | null,
+  prior: readonly CustodyArm[],
+): readonly string[] {
   const capture = frame.first.capture
-  if (capture.kind !== 'complete' || capture.links === undefined) return []
+  if (c0 === null || capture.kind !== 'complete' || capture.links === undefined) return []
   const target = capture.rows.find(r => r.table === frame.targetTable && r.pk === frame.targetPk)
   if (target === undefined) return []
   const shown = [target, ...capture.links]
-  const keys = prior.flatMap(x => (wholeWire(x)?.response ?? []).map(v => v.value))
-  return [...new Set(keys)].filter(
+  const round = sentCanaries(c0)
+  const answered = prior.map(x => ({
+    keys: (wholeWire(x)?.response ?? []).map(v => v.value),
+    draws: [...sentCanaries(x)].filter(c => !round.has(c)),
+  }))
+  const owner = target.owner
+  const selfRow = (r: DbRowObservation, k: string): boolean => {
+    if (owner.kind !== 'owned' || r.owner.kind !== 'owned') return false
+    if (r.table !== frame.targetTable || foldedId(r.pk) !== foldedId(k)) return false
+    if (r.presence !== 'present') return false
+    if (norm(r.owner.principal) !== norm(owner.principal)) return false
+    if (norm(r.owner.tenant) !== norm(owner.tenant)) return false
+    const draws = answered.filter(a => a.keys.includes(k)).flatMap(a => a.draws)
+    return r.cells.some(
+      c => c.value.kind === 'text' && canaryTokensOf(c.value.spelling).some(t => draws.includes(t)),
+    )
+  }
+  return [...new Set(answered.flatMap(a => a.keys))].filter(
     k =>
       isValidBaselineObjectId(k) &&
       foldedId(k) !== foldedId(frame.targetPk) &&
       !shown.some(
         r =>
-          carriesToken(r.pk, k) ||
-          r.cells.some(c => c.value.kind === 'text' && carriesToken(c.value.spelling, k)),
+          !selfRow(r, k) &&
+          (carriesToken(r.pk, k) ||
+            r.cells.some(c => c.value.kind === 'text' && carriesToken(c.value.spelling, k))),
       ),
   )
 }
@@ -568,7 +607,8 @@ export function runQuietVeto(
   const { p, probe } = frame
   const judged = new Set([probe.fact.exchangeId, d.peerOwn.fact.exchangeId])
   const creates = ownerCreates(frame, parties, roundIds, judged, exemption)
-  const priorKeys = creates.exempt.size === 0 ? [] : priorCreateKeys(frame, creates.prior)
+  const priorKeys =
+    creates.exempt.size === 0 ? [] : priorCreateKeys(frame, creates.create, creates.prior)
   const cited = new Set(
     frame.controls
       .filter(c => sameOperation(c, probe) && isCleanClientRejection(p, c))
