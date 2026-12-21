@@ -41,7 +41,11 @@ test('warm-container scratch reset succeeds only on an explicit bridge reply', a
   const { cli, written } = fakeCli()
   const result = requestInBandScratchReset(cli, pending)
   await new Promise(resolve => setImmediate(resolve))
-  const sent = JSON.parse(written.join('').trim()) as { id: string; op: string; resetScratch: boolean }
+  const sent = JSON.parse(written.join('').trim()) as {
+    id: string
+    op: string
+    resetScratch: boolean
+  }
   assert.equal(sent.op, 'shutdown')
   assert.equal(sent.resetScratch, true)
   pending.get(sent.id)?.resolve({})
