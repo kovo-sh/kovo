@@ -506,8 +506,9 @@ function siblingReplay(frame: DbRowFrame, x: CustodyArm): boolean {
   const capture = frame.first.capture
   if (frame.mode !== 'write' || capture.kind !== 'complete' || capture.links === undefined)
     return false
-  if (!isValidBaselineObjectId(targetPk) || a.origin !== b.origin || a.method !== b.method)
-    return false
+  // One conjunct chain: the raw origin / method equality rides beside the bound operation (`sameOperation`).
+  const sameTarget = sameOperation(x, probe) && a.origin === b.origin && a.method === b.method
+  if (!isValidBaselineObjectId(targetPk) || !sameTarget) return false
   const parts = b.pathAndQuery.split(targetPk)
   if (parts.length !== 2) return false
   const [pre, post] = parts as [string, string]
@@ -518,8 +519,7 @@ function siblingReplay(frame: DbRowFrame, x: CustodyArm): boolean {
     !a.pathAndQuery.startsWith(pre) ||
     !a.pathAndQuery.endsWith(post) ||
     !isValidBaselineObjectId(key) ||
-    foldedId(key).includes(target) ||
-    !sameOperation(x, probe)
+    foldedId(key).includes(target)
   )
     return false
   const body = bodyText(p, x, 'request')
