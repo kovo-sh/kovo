@@ -2,36 +2,6 @@
   "$comment": "Shrink-only legacy-oracle freeze (Golden Architecture Law #8), enforced by scripts/check-zero-contention-registries.ts. maxLines = exact non-blank line count when frozen. Delete an entry only once its file is deleted; lowering maxLines passes, raising it or dropping a live file fails. Build new behavior on the C95 causal replacement instead.",
   "files": [
     {
-      "file": "src/server/kernel/oracles/oob-custody.ts",
-      "maxLines": 694,
-      "replacement": "evaluateCausalProof via adaptOobCustody (src/server/kernel/causal/adapters/non-authz-causal-adapter.ts)",
-      "sunsetTicket": "C95-W2"
-    },
-    {
-      "file": "src/server/kernel/oracles/browser-exec.ts",
-      "maxLines": 551,
-      "replacement": "evaluateCausalProof via adaptBrowserExec (src/server/kernel/causal/adapters/non-authz-causal-adapter.ts)",
-      "sunsetTicket": "C95-W2"
-    },
-    {
-      "file": "src/server/kernel/oracles/blind-exec-sentinel.ts",
-      "maxLines": 468,
-      "replacement": "evaluateCausalProof via adaptBlindExec (src/server/kernel/causal/adapters/non-authz-causal-adapter.ts)",
-      "sunsetTicket": "C95-W2"
-    },
-    {
-      "file": "src/server/kernel/oracles/temporal-revocation.ts",
-      "maxLines": 796,
-      "replacement": "evaluateCausalProof via adaptTemporalRevocation (src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts)",
-      "sunsetTicket": "C95-W2"
-    },
-    {
-      "file": "src/server/kernel/oracles/protocol-state-jwt.ts",
-      "maxLines": 213,
-      "replacement": "evaluateCausalProof via adaptJwtOauthBypass (src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts)",
-      "sunsetTicket": "C95-W2"
-    },
-    {
       "file": "src/server/kernel/oracles/tenancy-canary.ts",
       "maxLines": 22,
       "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C95-S4 strangler split: a liveShimUntil c95-s4 pure re-export shim (scripts/path-moves.d/tenancy-canary-strangler.json)",
