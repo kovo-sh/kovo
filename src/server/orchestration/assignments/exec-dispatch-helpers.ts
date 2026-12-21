@@ -1,24 +1,9 @@
 /**
  * Pure helpers for the exec scheduler (split out of `exec-dispatch.ts`, which re-exports every
- * public name here): paging, provider-error classification, and turn-latency telemetry.
+ * public name here): provider-error classification, and turn-latency telemetry.
  */
 import { classifyProviderFailure } from '../../runtime/llm/provider.ts'
 import type { TurnLatencySummary } from './exec-dispatch-types.ts'
-
-/** Page a Store listing to exhaustion; the coordinator never plans from a fixed-size snapshot. */
-export function collectAllPages<T>(
-  fetchPage: (offset: number, limit: number) => readonly T[],
-  pageSize = 500,
-): T[] {
-  const size = Math.max(1, Math.floor(pageSize))
-  const out: T[] = []
-  for (let offset = 0; ;) {
-    const page = fetchPage(offset, size)
-    out.push(...page)
-    if (page.length < size) return out
-    offset += page.length
-  }
-}
 
 /** Classify an uncaught worker error into `model_failure` vs `infra_failed` via the single typed provider classifier. */
 export function classifyWorkerErrorToStepStatus(error: unknown): 'model_failure' | 'infra_failed' {

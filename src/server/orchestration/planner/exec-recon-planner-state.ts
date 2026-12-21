@@ -4,26 +4,15 @@ import { isWireTimeout } from '../../boundary/transport/origin-budget-breaker.ts
 import { phase0TransportDeadReason } from '../../discovery/providers/phase0/edge-wall.ts'
 import type { Phase0DeadHostRecord } from '../../discovery/providers/phase0/types.ts'
 import type { V9PriorQuarantine } from '../../engine/live-seam-helpers.ts'
-import {
-  RunOrchestrationStateStore,
-  type StructuredStepTarget,
-} from '../assignments/exec-dispatch.ts'
-import {
-  ExecServiceModule,
-  type ExecActiveJob,
-  type ExecCoordinatorTask,
-  type ExecCoreServices,
-} from '../exec-exchange.ts'
+import type { ExecActiveJob, ExecCoordinatorTask, ExecCoreServices } from '../exec-exchange.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { SpawnTaskOptions, SupervisedTask } from '../../run-actor.ts'
-import type { Assignment, Run } from '../../store.ts'
+import type { Assignment, Run, Store } from '../../store.ts'
 
 export type Active = ExecActiveJob
 export type CoordinatorTask = ExecCoordinatorTask
 
 export interface ExecReconPlannerHost extends ExecCoreServices {
-  /** Shared unified per-run orchestration state store (Move O5). */
-  runState?: RunOrchestrationStateStore
   active: Map<string, Active>
   coordinator: Map<string, CoordinatorTask>
   authorize: (job: Active) => boolean
@@ -53,171 +42,132 @@ export interface ExecReconPlannerHost extends ExecCoreServices {
   ) => SupervisedTask<T>
 }
 
-/** Root of the `ExecReconPlanner` class chain: per-run planner state, its disposal, and lifecycle hooks. */
-export abstract class ExecReconPlannerState extends ExecServiceModule<ExecReconPlannerHost> {
-  private readonly ownRunState?: RunOrchestrationStateStore
-  private get runState(): RunOrchestrationStateStore {
-    return this.host.runState ?? this.ownRunState ?? new RunOrchestrationStateStore()
-  }
-  protected readonly structuredStepTargets = new Map<string, StructuredStepTarget[]>()
+/** The planner's entire per-run state, keyed by run id; evicted as a unit by `clearPlannerRunState`. */
+export interface PlannerRunState {
+  /** Dedupe keys of `coverage.precondition_unmet` events already emitted per run. */
+  readonly emittedPreconditionUnmet: Map<string, Set<string>>
   /** Per-run Phase-0 `transport_dead` origins (no HTTP response on any sampled path), keyed by origin. */
-  private readonly transportDeadOriginsByRun = new Map<string, Map<string, V9PriorQuarantine>>()
-  protected get stepIdsByRun() {
-    return this.runState.mapView('stepIds')
-  }
-  private get runLifecycleUnsubs() {
-    return this.runState.mapView('runLifecycleUnsub')
-  }
-  private readonly emittedPreconditionUnmetByRun = new Map<string, Set<string>>()
+  readonly transportDead: Map<string, Map<string, V9PriorQuarantine>>
+}
 
-  protected emitPreconditionUnmet(
-    runId: string,
-    input: {
-      dedupeKey: string
-      origin: string
-      precondition: 'tier' | 'persona_count' | 'browser' | 'canary'
-      vulnClass: string
-      required: string
-      observed: string
-      method?: string
-      route?: string
-      skippedCount?: number
-      source: string
-    },
-  ): void {
-    let seen = this.emittedPreconditionUnmetByRun.get(runId)
-    if (!seen) {
-      seen = new Set<string>()
-      this.emittedPreconditionUnmetByRun.set(runId, seen)
-    }
-    if (seen.has(input.dedupeKey)) return
-    seen.add(input.dedupeKey)
-    const method = (input.method ?? 'ANY').toUpperCase()
-    const route = input.route?.trim() || '*'
-    const skippedCount = Math.max(1, Math.floor(input.skippedCount ?? 1))
-    try {
-      this.storage.event(
-        runId,
-        'coverage.precondition_unmet',
-        `Precondition unmet (${input.precondition}: need ${input.required}, got ${input.observed}) skipped ${input.vulnClass} on ${method} ${route}.`,
-        {
-          origin: input.origin,
-          precondition: input.precondition,
-          vulnClass: input.vulnClass,
-          class: input.vulnClass,
-          method,
-          route,
-          required: input.required,
-          observed: input.observed,
-          skippedCount,
-          source: input.source,
-        },
-      )
-    } catch {
-      /* observational telemetry is best-effort */
-    }
-  }
+export function createPlannerRunState(): PlannerRunState {
+  return { emittedPreconditionUnmet: new Map(), transportDead: new Map() }
+}
 
-  /**
-   * Record the Phase-0 `transport_dead` origins of `runId`: the ONE reachability fact the host acts on
-   * (`liveOrigins = approved \ transport_dead`). Origins that answered at all (401 / 403 roots, edge walls, 52x
-   * origin-down) are reachable and never recorded; out-of-scope rows are dropped.
-   */
-  protected recordPhase0TransportDead(
-    runId: string,
-    deadHosts: readonly Phase0DeadHostRecord[],
-    approvedOrigins: ReadonlySet<string>,
-  ): void {
-    const recorded =
-      this.transportDeadOriginsByRun.get(runId) ?? new Map<string, V9PriorQuarantine>()
-    for (const dead of deadHosts) {
-      const reason = phase0TransportDeadReason(dead.reason)
-      if (!reason || !approvedOrigins.has(dead.origin)) continue
-      // Only a wire timeout is tarpit evidence; a refused / DNS-failed origin fails fast on its own.
-      const errorName = reason.slice(reason.indexOf(':') + 1)
-      const cause = isWireTimeout({ name: errorName }) ? 'transport_timeout' : 'fast_fail'
-      recorded.set(dead.origin, {
-        origin: dead.origin,
-        source: 'phase0_dead_host',
-        cause,
-        detail: reason,
-      })
-    }
-    if (recorded.size > 0) this.transportDeadOriginsByRun.set(runId, recorded)
-  }
+/** Single-call eviction of all per-run planner state for `runId`. */
+export function clearPlannerRunState(state: PlannerRunState, runId: string): void {
+  state.emittedPreconditionUnmet.delete(runId)
+  state.transportDead.delete(runId)
+}
 
-  /** The run's Phase-0 `transport_dead` origins (`RunGraph.priorQuarantine`: breaker seeding + `$0` preflight). */
-  transportDeadOrigins(runId: string): V9PriorQuarantine[] {
-    return [...(this.transportDeadOriginsByRun.get(runId)?.values() ?? [])]
-  }
+export type PreconditionUnmet = {
+  dedupeKey: string
+  origin: string
+  precondition: 'tier' | 'persona_count' | 'browser' | 'canary'
+  vulnClass: string
+  required: string
+  observed: string
+  method?: string
+  route?: string
+  skippedCount?: number
+  source: string
+}
 
-  constructor(host: ExecReconPlannerHost) {
-    super(host)
-    if (!host.runState) this.ownRunState = new RunOrchestrationStateStore()
+/** Emit one deduped `coverage.precondition_unmet` event per `(runId, dedupeKey)`. */
+export function emitPreconditionUnmet(
+  storage: Store,
+  state: PlannerRunState,
+  runId: string,
+  input: PreconditionUnmet,
+): void {
+  let seen = state.emittedPreconditionUnmet.get(runId)
+  if (!seen) {
+    seen = new Set<string>()
+    state.emittedPreconditionUnmet.set(runId, seen)
   }
-
-  /**
-   * Single-call eviction of all per-run planner state for `runId` (reclaims step checkpoints
-   * and unsubscribes lifecycle hooks atomically via `RunOrchestrationStateStore`).
-   */
-  clearRunState(runId: string): void {
-    const state = this.runState.get(runId)
-    if (state?.stepIds) {
-      for (const stepId of state.stepIds) this.structuredStepTargets.delete(stepId)
-    }
-    this.emittedPreconditionUnmetByRun.delete(runId)
-    this.transportDeadOriginsByRun.delete(runId)
-    if (this.ownRunState) {
-      this.ownRunState.disposeRun(runId)
-    } else if (state) {
-      // Clear planner-owned fields while letting Execution's disposeRun own full record deletion.
-      if (state.runLifecycleUnsub) {
-        try {
-          state.runLifecycleUnsub()
-        } catch {
-          /* ignore */
-        }
-        state.runLifecycleUnsub = undefined
-      }
-      state.stepIds = undefined
-    }
+  if (seen.has(input.dedupeKey)) return
+  seen.add(input.dedupeKey)
+  const method = (input.method ?? 'ANY').toUpperCase()
+  const route = input.route?.trim() || '*'
+  const skippedCount = Math.max(1, Math.floor(input.skippedCount ?? 1))
+  try {
+    storage.event(
+      runId,
+      'coverage.precondition_unmet',
+      `Precondition unmet (${input.precondition}: need ${input.required}, got ${input.observed}) skipped ${input.vulnClass} on ${method} ${route}.`,
+      {
+        origin: input.origin,
+        precondition: input.precondition,
+        vulnClass: input.vulnClass,
+        class: input.vulnClass,
+        method,
+        route,
+        required: input.required,
+        observed: input.observed,
+        skippedCount,
+        source: input.source,
+      },
+    )
+  } catch {
+    /* observational telemetry is best-effort */
   }
+}
 
-  protected trackRunLifecycle(runId: string): void {
-    if (this.runLifecycleUnsubs.has(runId)) return
-    const onRunEventFn = (
-      this.storage as unknown as {
-        onRunEvent?: (
-          runId: string,
-          fn: (event: { kind?: string; detail?: Record<string, unknown> }) => void,
-        ) => () => void
-      }
-    ).onRunEvent
-    if (typeof onRunEventFn !== 'function') return
-    const unsub = onRunEventFn.call(this.storage, runId, event => {
-      const kind = typeof event?.kind === 'string' ? event.kind : ''
-      if (kind !== 'report.complete' && kind !== 'report.partial' && !kind.startsWith('run.'))
-        return
-      try {
-        const current = this.storage.run(runId)
-        if (
-          current.status === 'complete' ||
-          current.status === 'failed' ||
-          current.status === 'stopped'
-        ) {
-          this.clearRunState(runId)
-        }
-      } catch {
-        this.clearRunState(runId)
-      }
+/**
+ * Record the Phase-0 `transport_dead` origins of `runId`: the ONE reachability fact the host acts on
+ * (`liveOrigins = approved \ transport_dead`). Origins that answered at all (401 / 403 roots, edge walls, 52x
+ * origin-down) are reachable and never recorded; out-of-scope rows are dropped.
+ */
+export function recordPhase0TransportDead(
+  state: PlannerRunState,
+  runId: string,
+  deadHosts: readonly Phase0DeadHostRecord[],
+  approvedOrigins: ReadonlySet<string>,
+): void {
+  const recorded = state.transportDead.get(runId) ?? new Map<string, V9PriorQuarantine>()
+  for (const dead of deadHosts) {
+    const reason = phase0TransportDeadReason(dead.reason)
+    if (!reason || !approvedOrigins.has(dead.origin)) continue
+    // Only a wire timeout is tarpit evidence; a refused / DNS-failed origin fails fast on its own.
+    const errorName = reason.slice(reason.indexOf(':') + 1)
+    const cause = isWireTimeout({ name: errorName }) ? 'transport_timeout' : 'fast_fail'
+    recorded.set(dead.origin, {
+      origin: dead.origin,
+      source: 'phase0_dead_host',
+      cause,
+      detail: reason,
     })
-    this.runLifecycleUnsubs.set(runId, unsub)
   }
+  if (recorded.size > 0) state.transportDead.set(runId, recorded)
+}
 
-  protected abstract noteLifecycleWarning(
-    runId: string,
-    hook: string,
-    error: unknown,
-    extra?: Record<string, unknown>,
-  ): void
+/** The run's Phase-0 `transport_dead` origins (`RunGraph.priorQuarantine`: breaker seeding + `$0` preflight). */
+export function transportDeadOrigins(state: PlannerRunState, runId: string): V9PriorQuarantine[] {
+  return [...(state.transportDead.get(runId)?.values() ?? [])]
+}
+
+/** Emit structured warning telemetry for non-fatal planner lifecycle failures (never silent catch). */
+export function noteLifecycleWarning(
+  storage: Store,
+  runId: string,
+  hook: string,
+  error: unknown,
+  extra: Record<string, unknown> = {},
+): void {
+  // kovo-cap: render:lifecycle-warning-event-summary-line
+  const reason = (error instanceof Error ? error.message : String(error)).slice(0, 240)
+  try {
+    storage.event(
+      runId,
+      'planner.lifecycle_warning',
+      `Planner lifecycle hook "${hook}" failed: ${reason}`,
+      {
+        hook,
+        error: reason,
+        ...extra,
+      },
+    )
+  } catch {
+    /* run may already be deleted */
+  }
 }

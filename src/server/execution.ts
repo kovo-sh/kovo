@@ -415,7 +415,7 @@ export class Execution extends ExecutionWake {
       capabilityVaultFor: runId => this.capabilityVaultFor(runId),
     })
     this.reconPlanner = new ExecReconPlanner({
-      ...core, runState: this.runState, active: this.active, coordinator: this.coordinator,
+      ...core, active: this.active, coordinator: this.coordinator,
       buildGrant, projectReposMount, completeWorker,
       authorize: job => this.authorize(job),
       currentCoordinator: (runId, task) => this.currentCoordinator(runId, task),
