@@ -35,10 +35,8 @@ import {
   resolveRunPersonas,
   updateProjectPersona,
 } from '../src/server/boundary/custody/vault.ts'
-import {
-  declaredGridRoleOf,
-  isPlatformScopeRole,
-} from '../src/server/core/auth/declared-role-rank.ts'
+import { declaredGridRoleOf } from '../src/server/core/auth/declared-grid-role.ts'
+import { isPlatformScopeRole } from '../src/server/core/auth/declared-role-rank.ts'
 import { projectV9Principals } from '../src/server/engine/live-bootstrap.ts'
 import { personasFromGridPrincipals } from '../src/server/engine/principal-topology.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
@@ -194,12 +192,7 @@ function tenancyTap(): { port: ProveKernelSnapshotPort; tapped: Tapped[] } {
 }
 
 /** One proof round: `owner` seeds a canary note, `reader` lists its own notes then reads the owner's note by id. */
-async function proveRead(
-  t: T,
-  personas: CodingProvePersonaInfo[],
-  owner: string,
-  reader: string,
-) {
+async function proveRead(t: T, personas: CodingProvePersonaInfo[], owner: string, reader: string) {
   const handles = personas.map(p => p.id)
   const origin = await startNotesApp(t, handles)
   const tap = tenancyTap()
@@ -215,7 +208,11 @@ async function proveRead(
         headers: { ...(req.headers ?? {}), ...(token ? { 'x-session': token } : {}) },
         ...(req.body !== undefined ? { body: req.body } : {}),
       })
-      return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
     },
     personas,
   })
@@ -277,14 +274,20 @@ describe('DJ-GFT F1 clean_twin_negative_control: host-attested platformScope rej
   for (const twin of PLATFORM_TWINS) {
     it(`platformScope + ${twin.roleLabel} (${twin.privilege}) rejects prober_platform_scope`, async t => {
       assert.equal(isPlatformScopeRole(twin.roleLabel), false, 'only the typed flag attests it')
-      const prober: Declared = { handle: 'ops_a', tenantRef: 'tenant-a', ...twin, platformScope: true }
+      const prober: Declared = {
+        handle: 'ops_a',
+        tenantRef: 'tenant-a',
+        ...twin,
+        platformScope: true,
+      }
       await withStore(async (storage, projectId) => {
         const ids = vault(storage, projectId, [OWNER_B, prober])
         const { principals, live, retest } = projectionsOf(storage, projectId, ids)
         const grid = principals.find(p => p.id === 'ops_a')!
         assert.equal(grid.role, 'superadmin')
         assert.equal(grid.platformScope, true)
-        const roleOf = (ps: readonly CodingProvePersonaInfo[]) => ps.find(p => p.id === 'ops_a')?.role
+        const roleOf = (ps: readonly CodingProvePersonaInfo[]) =>
+          ps.find(p => p.id === 'ops_a')?.role
         assert.equal(roleOf(live), 'superadmin')
         assert.equal(roleOf(retest), 'superadmin', 'live / retest parity')
         const { out, tapped } = await proveRead(t, live, 'owner_b', 'ops_a')
@@ -320,10 +323,24 @@ describe('DJ-GFT F1 tenant-scoped TPs stay confirmed', () => {
   }
 
   it('declaredGridRoleOf preserves every tenant-scoped role without the flag', () => {
-    for (const roleLabel of ['admin', 'org_admin', 'tenant_admin', 'branch_admin', 'owner', 'staff', 'operator']) {
+    for (const roleLabel of [
+      'admin',
+      'org_admin',
+      'tenant_admin',
+      'branch_admin',
+      'owner',
+      'staff',
+      'operator',
+    ]) {
       assert.equal(declaredGridRoleOf({ roleLabel, privilege: null }, false), roleLabel)
-      assert.equal(declaredGridRoleOf({ roleLabel, privilege: null, platformScope: false }, true), roleLabel)
-      assert.equal(declaredGridRoleOf({ roleLabel, privilege: 'admin', platformScope: true }, false), 'superadmin')
+      assert.equal(
+        declaredGridRoleOf({ roleLabel, privilege: null, platformScope: false }, true),
+        roleLabel,
+      )
+      assert.equal(
+        declaredGridRoleOf({ roleLabel, privilege: 'admin', platformScope: true }, false),
+        'superadmin',
+      )
     }
     assert.equal(declaredGridRoleOf({ roleLabel: ' ', privilege: null }, true), 'owner')
     assert.equal(declaredGridRoleOf({ roleLabel: '', privilege: null }, false), 'member')
@@ -349,7 +366,13 @@ describe('DJ-GFT F1 storage + Browser Session round trip', () => {
   it('persists, updates (omitted keeps), clears, and defaults to false', async () => {
     await withStore((storage, projectId) => {
       const [id] = vault(storage, projectId, [
-        { handle: 'ops_a', tenantRef: 'tenant-a', roleLabel: 'platform_admin', privilege: 'admin', platformScope: true },
+        {
+          handle: 'ops_a',
+          tenantRef: 'tenant-a',
+          roleLabel: 'platform_admin',
+          privilege: 'admin',
+          platformScope: true,
+        },
       ])
       const [plain] = vault(storage, projectId, [OWNER_B])
       const raw = (handle: string) =>
@@ -363,9 +386,13 @@ describe('DJ-GFT F1 storage + Browser Session round trip', () => {
       const pub = new Map(listProjectPersonas(storage, projectId).map(p => [p.handle, p]))
       assert.equal(pub.get('ops_a')?.platformScope, true)
       assert.equal(pub.get('owner_b')?.platformScope, false)
-      assert.equal(resolveRunPersonas(storage, projectId, [plain!]).get('owner_b')?.platformScope, false)
+      assert.equal(
+        resolveRunPersonas(storage, projectId, [plain!]).get('owner_b')?.platformScope,
+        false,
+      )
 
-      const scopeOf = () => resolveRunPersonas(storage, projectId, [id!]).get('ops_a')?.platformScope
+      const scopeOf = () =>
+        resolveRunPersonas(storage, projectId, [id!]).get('ops_a')?.platformScope
       const update = (extra: { platformScope?: boolean }) =>
         updateProjectPersona(storage, {
           requestId: randomUUID(),
