@@ -16,6 +16,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
+import { listenDisposable } from './helpers/disposable.ts'
 import { ENGINE_ROUTES } from './helpers/lab-egress-engine.ts'
 
 const CLI = join(resolve(import.meta.dirname, '..'), 'packages', 'cli')
@@ -26,7 +27,17 @@ const labDns = await import(pathToFileURL(join(CLI, 'src', 'lab-dns.mjs')).href)
 async function realGate(t, config) {
   const lines = []
   const started = await gate.startGate(
-    { phase: 'runtime', port: 0, allow: [], resolve: [], dns: [], tls: null, http: null, relays: [], ...config },
+    {
+      phase: 'runtime',
+      port: 0,
+      allow: [],
+      resolve: [],
+      dns: [],
+      tls: null,
+      http: null,
+      relays: [],
+      ...config,
+    },
     line => lines.push(JSON.parse(line)),
   )
   t.after(() => started.close())
@@ -36,7 +47,10 @@ async function realGate(t, config) {
 /** A DNS query for `name` (type `type`, class IN) with id 0x1234 and recursion desired. */
 function dnsQuery(name, type = 1) {
   const labels = name.split('.').filter(Boolean)
-  const qname = Buffer.concat([...labels.map(l => Buffer.concat([Buffer.from([l.length]), Buffer.from(l)])), Buffer.from([0])])
+  const qname = Buffer.concat([
+    ...labels.map(l => Buffer.concat([Buffer.from([l.length]), Buffer.from(l)])),
+    Buffer.from([0]),
+  ])
   const header = Buffer.from([0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0])
   const tail = Buffer.alloc(4)
   tail.writeUInt16BE(type, 0)
@@ -53,7 +67,13 @@ function readReply(msg) {
     const rdata = msg.subarray(msg.length - 4)
     addresses.push([...rdata].join('.'))
   }
-  return { id: msg.readUInt16BE(0), qr: (msg[2] & 0x80) !== 0, rd: (msg[2] & 0x01) !== 0, rcode: msg[3] & 0x0f, addresses }
+  return {
+    id: msg.readUInt16BE(0),
+    qr: (msg[2] & 0x80) !== 0,
+    rd: (msg[2] & 0x01) !== 0,
+    rcode: msg[3] & 0x0f,
+    addresses,
+  }
 }
 
 function udpAsk(port, query) {
@@ -147,11 +167,16 @@ test('the gate answers DNS over TCP too, several length-prefixed queries on one 
     dns: [{ address: '127.0.0.1', port: 0 }],
   })
   const port = g.started.dns[0].tcp.address().port
-  const [registry, tracker] = await tcpAsk(port, [dnsQuery('registry.npmjs.org'), dnsQuery('cdn.tracker.example')])
+  const [registry, tracker] = await tcpAsk(port, [
+    dnsQuery('registry.npmjs.org'),
+    dnsQuery('cdn.tracker.example'),
+  ])
   assert.deepEqual(registry.addresses, ['127.0.0.1'])
   assert.equal(registry.rcode, 0)
   assert.equal(tracker.rcode, NXDOMAIN)
-  assert.deepEqual(g.blocked(), [{ kovoEgress: 'blocked', phase: 'build', host: 'cdn.tracker.example', via: 'dns' }])
+  assert.deepEqual(g.blocked(), [
+    { kovoEgress: 'blocked', phase: 'build', host: 'cdn.tracker.example', via: 'dns' },
+  ])
 
   // Two questions in one query: FORMERR, nothing recorded.
   const twoQuestions = dnsQuery('registry.npmjs.org')
@@ -161,33 +186,47 @@ test('the gate answers DNS over TCP too, several length-prefixed queries on one 
   assert.equal(g.blocked().length, 1)
 })
 
+/** A raw TCP listener on 127.0.0.1, torn down with every open connection after the test. */
+async function rawServer(t, onConnection) {
+  const sockets = new Set()
+  const server = net.createServer(socket => {
+    sockets.add(socket)
+    socket.on('close', () => sockets.delete(socket))
+    socket.on('error', () => {})
+    onConnection(socket)
+  })
+  server.closeAllConnections = () => sockets.forEach(socket => socket.destroy())
+  t.after(() => {
+    server.closeAllConnections()
+    return new Promise(done => server.close(done))
+  })
+  await new Promise(done => server.listen(0, '127.0.0.1', done))
+  return server.address().port
+}
+
 /** A TCP upstream on 127.0.0.1 that keeps every byte it receives and answers `upstream:` plus the byte count. */
 async function rawUpstream(t) {
   const received = []
-  const server = net.createServer(socket => {
+  const port = await rawServer(t, socket => {
     let bytes = Buffer.alloc(0)
     socket.on('data', chunk => {
       bytes = Buffer.concat([bytes, chunk])
       received.push(bytes)
       socket.end(`upstream:${bytes.length}`)
     })
-    socket.on('error', () => {})
   })
-  await new Promise(done => server.listen(0, '127.0.0.1', done))
-  t.after(() => new Promise(done => server.close(done)))
-  return { port: server.address().port, last: () => received.at(-1) }
+  return { port, last: () => received.at(-1) }
 }
 
 /** The exact ClientHello Node's TLS client sends for `servername` (captured, never answered). */
-async function captureClientHello(servername) {
-  const server = net.createServer()
-  await new Promise(done => server.listen(0, '127.0.0.1', done))
-  const hello = new Promise(done => server.once('connection', s => s.once('data', d => (s.destroy(), done(d)))))
-  const client = tls.connect({ host: '127.0.0.1', port: server.address().port, servername, rejectUnauthorized: false })
+async function captureClientHello(t, servername) {
+  let got
+  const hello = new Promise(done => (got = done))
+  const port = await rawServer(t, socket => socket.once('data', d => (socket.destroy(), got(d))))
+  const client = tls.connect({ host: '127.0.0.1', port, servername, rejectUnauthorized: false })
   client.on('error', () => {})
   const bytes = await hello
   client.destroy()
-  await new Promise(done => server.close(done))
   return bytes
 }
 
@@ -224,9 +263,12 @@ test('the gate forwards TLS by its SNI name to the real host untouched (no TLS t
   const g = await realGate(t, { allow: ['localhost'], tls: { port: 0, upstreamPort: up.port } })
   const port = g.started.tlsForward.address().port
 
-  const hello = await captureClientHello('localhost')
+  const hello = await captureClientHello(t, 'localhost')
   // Split across TCP writes: the gate waits for the whole ClientHello, then sends every byte on unchanged.
-  assert.equal(await sendRaw(port, [hello.subarray(0, 3), hello.subarray(3, 40), hello.subarray(40)]), `upstream:${hello.length}`)
+  assert.equal(
+    await sendRaw(port, [hello.subarray(0, 3), hello.subarray(3, 40), hello.subarray(40)]),
+    `upstream:${hello.length}`,
+  )
   assert.ok(up.last().equals(hello), 'the upstream got the ClientHello byte for byte')
 
   // A ClientHello spread over two TLS records still yields its SNI name.
@@ -234,33 +276,40 @@ test('the gate forwards TLS by its SNI name to the real host untouched (no TLS t
   assert.equal(await sendRaw(port, [twoRecords]), `upstream:${twoRecords.length}`)
   assert.ok(up.last().equals(twoRecords))
 
-  assert.equal(await sendRaw(port, [await captureClientHello('api.stripe.com')]), '')
+  assert.equal(await sendRaw(port, [await captureClientHello(t, 'api.stripe.com')]), '')
   // Not TLS at all: closed, nothing recorded.
   assert.equal(await sendRaw(port, [Buffer.from('GET / HTTP/1.1\r\nhost: localhost\r\n\r\n')]), '')
-  assert.deepEqual(g.blocked(), [{ kovoEgress: 'blocked', phase: 'runtime', host: 'api.stripe.com', via: 'tls' }])
+  assert.deepEqual(g.blocked(), [
+    { kovoEgress: 'blocked', phase: 'runtime', host: 'api.stripe.com', via: 'tls' },
+  ])
 })
 
 test('the gate forwards plain HTTP by its Host header and refuses an unlisted Host with 403, recorded', async t => {
-  const upstream = http.createServer((req, res) => res.end(`hello ${req.headers.host} ${req.url}`))
-  await new Promise(done => upstream.listen(0, '127.0.0.1', done))
-  t.after(() => new Promise(done => upstream.close(done)))
-  const g = await realGate(t, { allow: ['localhost'], http: { port: 0, upstreamPort: upstream.address().port } })
+  const upstream = await listenDisposable(t, (req, res) => res.end(`hello ${req.headers.host} ${req.url}`), {
+    host: '127.0.0.1',
+  })
+  const g = await realGate(t, { allow: ['localhost'], http: { port: 0, upstreamPort: upstream.port } })
   const port = g.started.httpForward.address().port
   const get = host =>
     new Promise((done, fail) =>
       http
-        .get({ host: '127.0.0.1', port, path: '/pricing?x=1', headers: { host }, agent: false }, res => {
-          let body = ''
-          res.on('data', c => (body += c))
-          res.on('end', () => done({ status: res.statusCode, body }))
-        })
+        .get(
+          { host: '127.0.0.1', port, path: '/pricing?x=1', headers: { host }, agent: false },
+          res => {
+            let body = ''
+            res.on('data', c => (body += c))
+            res.on('end', () => done({ status: res.statusCode, body }))
+          },
+        )
         .on('error', fail),
     )
   assert.deepEqual(await get('localhost'), { status: 200, body: 'hello localhost /pricing?x=1' })
   const refused = await get('api.stripe.com')
   assert.equal(refused.status, 403)
   assert.match(refused.body, /^Kovo blocked api\.stripe\.com/)
-  assert.deepEqual(g.blocked(), [{ kovoEgress: 'blocked', phase: 'runtime', host: 'api.stripe.com', via: 'http' }])
+  assert.deepEqual(g.blocked(), [
+    { kovoEgress: 'blocked', phase: 'runtime', host: 'api.stripe.com', via: 'http' },
+  ])
 })
 
 /** A fake engine for subnet planning: `networks` are `docker network inspect` rows; records every call. */
@@ -279,7 +328,9 @@ function planEngine({ networks = [], engineRoutes = ENGINE_ROUTES, routesFail = 
         if (args[0] === 'network' && args[1] === 'inspect')
           return ok(networks.map(n => `${JSON.stringify(n)}\n`).join(''))
         if (args.at(-1) === '/proc/net/route')
-          return routesFail ? { code: 125, stdout: '', stderr: 'Unable to find image\n' } : ok(engineRoutes)
+          return routesFail
+            ? { code: 125, stdout: '', stderr: 'Unable to find image\n' }
+            : ok(engineRoutes)
         return assert.fail(`unexpected docker ${cmd}`)
       },
     },
@@ -301,7 +352,12 @@ const network = (name, project, subnet) => ({
 })
 // `/proc/net/route` prints each address as a little-endian hex word: 10.107.0.0 is `00006B0A`.
 const plan = (engine, kovoHome, hostRoutes = noHostRoutes) =>
-  labDns.planLabSubnets(engine, { home: kovoHome, project: PROJECT, networks: ['internal', 'default'], hostRoutes })
+  labDns.planLabSubnets(engine, {
+    home: kovoHome,
+    project: PROJECT,
+    networks: ['internal', 'default'],
+    hostRoutes,
+  })
 
 test('subnet plan: one fixed /24 per lab network plus the build network, deterministic, recorded and reused', async t => {
   const first = await plan(planEngine().engine, home(t))
@@ -313,7 +369,12 @@ test('subnet plan: one fixed /24 per lab network plus the build network, determi
   for (const n of all) {
     const prefix = n.subnet.replace(/\.0\/24$/, '')
     assert.match(n.subnet, /^10\.\d+\.\d+\.0\/24$/)
-    assert.deepEqual(n, { subnet: n.subnet, ipRange: `${prefix}.0/25`, gateway: `${prefix}.1`, gate: `${prefix}.254` })
+    assert.deepEqual(n, {
+      subnet: n.subnet,
+      ipRange: `${prefix}.0/25`,
+      gateway: `${prefix}.1`,
+      gate: `${prefix}.254`,
+    })
   }
   // Same project, fresh home: the same picks (deterministic).
   assert.deepEqual((await plan(planEngine().engine, home(t))).subnets, first.subnets)
@@ -321,15 +382,24 @@ test('subnet plan: one fixed /24 per lab network plus the build network, determi
   const kovoHome = home(t)
   await plan(planEngine().engine, kovoHome)
   const record = JSON.parse(readFileSync(join(kovoHome, 'labs', `${PROJECT}.net.json`), 'utf8'))
-  assert.deepEqual(record, { lab: { default: lab.default.subnet, internal: lab.internal.subnet }, build: build.subnet })
+  assert.deepEqual(record, {
+    lab: { default: lab.default.subnet, internal: lab.internal.subnet },
+    build: build.subnet,
+  })
   // After boot the lab's own networks exist on those subnets (and the engine host routes them): still reused.
-  const own = [network(`${PROJECT}_default`, PROJECT, lab.default.subnet), network(`${PROJECT}_internal`, PROJECT, lab.internal.subnet)]
+  const own = [
+    network(`${PROJECT}_default`, PROJECT, lab.default.subnet),
+    network(`${PROJECT}_internal`, PROJECT, lab.internal.subnet),
+  ]
   const routeTo = subnet => {
     const [a, b, c] = subnet.split('.').map(Number)
     const le = Buffer.from([0, c, b, a]).toString('hex').toUpperCase()
     return `br-own\t${le}\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\n`
   }
-  const again = await plan(planEngine({ networks: own, engineRoutes: ENGINE_ROUTES + routeTo(lab.default.subnet) }).engine, kovoHome)
+  const again = await plan(
+    planEngine({ networks: own, engineRoutes: ENGINE_ROUTES + routeTo(lab.default.subnet) }).engine,
+    kovoHome,
+  )
   assert.deepEqual(again.subnets, first.subnets)
 })
 
@@ -339,7 +409,10 @@ test('subnet plan: a pick that overlaps another Docker network or a route of the
   const [a, b] = taken.split('.')
 
   // Another project's network sits on the default pick.
-  const other = await plan(planEngine({ networks: [network('other_default', 'other', taken)] }).engine, home(t))
+  const other = await plan(
+    planEngine({ networks: [network('other_default', 'other', taken)] }).engine,
+    home(t),
+  )
   assert.equal(other.kind, 'planned')
   assert.notEqual(other.subnets.lab.default.subnet, taken)
   assert.equal(other.subnets.lab.internal.subnet, free.lab.internal.subnet, 'untouched picks stay')
@@ -347,20 +420,32 @@ test('subnet plan: a pick that overlaps another Docker network or a route of the
   // A VPN route on this machine covers the whole /16 of the pick.
   const vpn = () =>
     'Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n' +
-    `tun0\t${Buffer.from([0, 0, Number(b), 10]).toString('hex').toUpperCase()}\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n`
+    `tun0\t${Buffer.from([0, 0, Number(b), 10])
+      .toString('hex')
+      .toUpperCase()}\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0\n`
   const routed = await plan(planEngine().engine, home(t), vpn)
-  assert.ok(!routed.subnets.lab.default.subnet.startsWith(`${a}.${b}.`), routed.subnets.lab.default.subnet)
+  assert.ok(
+    !routed.subnets.lab.default.subnet.startsWith(`${a}.${b}.`),
+    routed.subnets.lab.default.subnet,
+  )
 
   // The same route on the engine's host (read with a host-network container).
   const { engine, calls } = planEngine({ engineRoutes: vpn() })
   const engineRouted = await plan(engine, home(t))
   assert.ok(!engineRouted.subnets.lab.default.subnet.startsWith(`${a}.${b}.`))
-  assert.ok(calls.some(c => c.includes('--network') && c.includes('host') && c.at(-1) === '/proc/net/route'))
+  assert.ok(
+    calls.some(
+      c => c.includes('--network') && c.includes('host') && c.at(-1) === '/proc/net/route',
+    ),
+  )
 
   // A recorded pick that became taken is replaced, and the record follows.
   const kovoHome = home(t)
   await plan(planEngine().engine, kovoHome)
-  const moved = await plan(planEngine({ networks: [network('vpn-bridge', 'other', taken)] }).engine, kovoHome)
+  const moved = await plan(
+    planEngine({ networks: [network('vpn-bridge', 'other', taken)] }).engine,
+    kovoHome,
+  )
   assert.notEqual(moved.subnets.lab.default.subnet, taken)
   const record = JSON.parse(readFileSync(join(kovoHome, 'labs', `${PROJECT}.net.json`), 'utf8'))
   assert.equal(record.lab.default, moved.subnets.lab.default.subnet)

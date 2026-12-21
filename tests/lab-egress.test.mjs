@@ -33,8 +33,9 @@ const MAPS = { name: 'Maps', host: 'maps.example.com', mode: 'test' }
 /** Start the real gate on loopback ports; every log line is kept. */
 async function realGate(t, config) {
   const lines = []
-  const started = await gate.startGate({ port: 0, relays: [], resolve: [], dns: [], tls: null, http: null, ...config }, line =>
-    lines.push(JSON.parse(line)),
+  const started = await gate.startGate(
+    { port: 0, relays: [], resolve: [], dns: [], tls: null, http: null, ...config },
+    line => lines.push(JSON.parse(line)),
   )
   t.after(() => started.close())
   return { started, lines, port: started.proxy.address().port }
@@ -271,7 +272,11 @@ test('boot: internal lab networks on fixed subnets, proxy env and the gate as na
   assert.deepEqual(result.blockedHosts, [])
 
   const override = parseOverride(overrides.at(-1))
-  assert.deepEqual(Object.keys(override.networks).sort(), ['default', 'internal', 'kovo-egress-out'])
+  assert.deepEqual(Object.keys(override.networks).sort(), [
+    'default',
+    'internal',
+    'kovo-egress-out',
+  ])
   assert.deepEqual(override.networks['kovo-egress-out'], {})
   const nets = {}
   for (const key of ['default', 'internal']) {
@@ -502,7 +507,12 @@ test('egressOverride escapes dollar signs so compose keeps Kovo-written values l
     networks: { default: { name: 'p_default' } },
   }
   const text = egress.egressOverride('{"services":{}}', model, [], {
-    default: { subnet: '10.9.9.0/24', ipRange: '10.9.9.0/25', gateway: '10.9.9.1', gate: '10.9.9.254' },
+    default: {
+      subnet: '10.9.9.0/24',
+      ipRange: '10.9.9.0/25',
+      gateway: '10.9.9.1',
+      gate: '10.9.9.254',
+    },
   })
   const parsed = parseOverride(text)
   assert.match(parsed.services['kovo-egress'].environment.KOVO_EGRESS_GATE, /web\$\$x/)
@@ -526,14 +536,19 @@ test('boot: the builder is a pinned buildx docker-container builder on the seale
   const prefix = subnet.replace(/\.0\/24$/, '')
   assert.equal(flag(create, '--ip-range'), `${prefix}.0/25`)
   assert.equal(flag(create, '--gateway'), `${prefix}.1`)
-  assert.ok(create.includes(`com.docker.compose.project=${f.project}`), 'kovo lab down removes it with the lab')
+  assert.ok(
+    create.includes(`com.docker.compose.project=${f.project}`),
+    'kovo lab down removes it with the lab',
+  )
 
   const run = gateCalls[at(c => c[0] === 'run' && c.includes('-d'))]
   assert.equal(flag(run, '--ip'), `${prefix}.254`)
   assert.ok(run.includes('net.ipv4.ip_unprivileged_port_start=0'))
   const config = runConfig(run)
   assert.deepEqual(config.dns, [{ address: `${prefix}.254`, port: 53 }])
-  assert.ok(config.resolve.includes('registry.npmjs.org') && config.resolve.includes('maps.example.com'))
+  assert.ok(
+    config.resolve.includes('registry.npmjs.org') && config.resolve.includes('maps.example.com'),
+  )
   assert.ok(config.resolve.includes('registry-1.docker.io'), 'base images pull through the gate')
 
   const buildx = gateCalls[at(c => c[0] === 'buildx' && c[1] === 'create')]
@@ -542,9 +557,15 @@ test('boot: the builder is a pinned buildx docker-container builder on the seale
   assert.equal(flag(buildx, '--driver'), 'docker-container')
   assert.ok(opts.includes(`network=${buildNet}`))
   assert.ok(opts.includes('default-load=true'))
-  assert.ok(opts.some(o => /^image=moby\/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/.test(o)), 'BuildKit pinned by digest')
+  assert.ok(
+    opts.some(o => /^image=moby\/buildkit:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$/.test(o)),
+    'BuildKit pinned by digest',
+  )
   for (const v of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
-    assert.ok(opts.includes(`env.${v}=http://${prefix}.254:3128`), `BuildKit pulls through the gate (${v})`)
+    assert.ok(
+      opts.includes(`env.${v}=http://${prefix}.254:3128`),
+      `BuildKit pulls through the gate (${v})`,
+    )
   assert.ok(buildx.includes('--buildkitd-flags=--oci-worker-net=host'))
   assert.equal(flag(buildx, '--buildkitd-config'), '/dev/stdin')
   assert.ok(buildx.includes('--bootstrap'))
@@ -552,16 +573,25 @@ test('boot: the builder is a pinned buildx docker-container builder on the seale
 
   // Order: network, gate, builder, builds, then the builder (cache kept), the gate and the network go.
   const gateConnect = at(c => c.join(' ') === 'network connect bridge egressbuild0001')
-  assert.ok(at(c => c[1] === 'create' && c[0] === 'network') < at(c => c[0] === 'run' && c.includes('-d')))
-  assert.ok(gateConnect > at(c => c[0] === 'run' && c.includes('-d')), 'the gate gets its route out')
+  assert.ok(
+    at(c => c[1] === 'create' && c[0] === 'network') < at(c => c[0] === 'run' && c.includes('-d')),
+  )
+  assert.ok(
+    gateConnect > at(c => c[0] === 'run' && c.includes('-d')),
+    'the gate gets its route out',
+  )
   assert.ok(gateConnect < at(c => c[0] === 'buildx' && c[1] === 'create'))
-  const removedBuilder = gateCalls.findLastIndex(c => c.join(' ') === `buildx rm --keep-state ${builder}`)
+  const removedBuilder = gateCalls.findLastIndex(
+    c => c.join(' ') === `buildx rm --keep-state ${builder}`,
+  )
   const removedNet = gateCalls.findLastIndex(c => c.join(' ') === `network rm ${buildNet}`)
   assert.ok(removedBuilder > at(c => c[0] === 'buildx' && c[1] === 'create'))
   assert.ok(removedNet > removedBuilder)
   assert.ok(calls.some(c => c[0] === 'compose' && c.includes('build') && c.includes(builder)))
   // The lab networks' subnets differ from the build network's.
-  const labSubnets = Object.values(parseOverride(overrides.at(-1)).networks).map(n => n?.ipam?.config?.[0]?.subnet)
+  const labSubnets = Object.values(parseOverride(overrides.at(-1)).networks).map(
+    n => n?.ipam?.config?.[0]?.subnet,
+  )
   assert.equal(labSubnets.filter(Boolean).length, 2)
   assert.ok(!labSubnets.includes(subnet))
 })
@@ -574,13 +604,16 @@ test('boot: when buildx cannot set up the sealed builder, the boot fails with a 
     f,
     withEgressFakes(engine, {
       calls: gateCalls,
-      buildx: { code: 1, stdout: '', stderr: "ERROR: unknown flag: --buildkitd-config\n" },
+      buildx: { code: 1, stdout: '', stderr: 'ERROR: unknown flag: --buildkitd-config\n' },
     }),
   )
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'build')
   assert.equal(result.fixBy, 'kovo')
-  assert.match(result.hint, /could not set up its lab builder: ERROR: unknown flag: --buildkitd-config/)
+  assert.match(
+    result.hint,
+    /could not set up its lab builder: ERROR: unknown flag: --buildkitd-config/,
+  )
   assert.match(result.hint, /never with open network access/)
   assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('build')), 'nothing was built')
   assert.ok(!calls.some(c => c[0] === 'compose' && c.includes('up')), 'nothing was started')

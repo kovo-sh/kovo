@@ -51,7 +51,8 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return res
       }
       const networks = options.networks ?? []
-      if (cmd === 'network ls --quiet') return mine(ok(networks.map((_, i) => `net${i}\n`).join('')))
+      if (cmd === 'network ls --quiet')
+        return mine(ok(networks.map((_, i) => `net${i}\n`).join('')))
       if (args[0] === 'network' && args[1] === 'inspect' && args[3] === '{{json .}}')
         return mine(ok(networks.map(n => `${JSON.stringify(n)}\n`).join('')))
       if (args[0] === 'run' && args.includes('--rm') && args.at(-1) === '/proc/net/route')
@@ -61,11 +62,16 @@ export function withEgressFakes(engine: Engine, options: EgressFakeOptions = {})
         return mine(options.buildx ?? ok())
       }
       if (args[0] === 'buildx' && args[1] === 'rm') return mine(ok())
-      if (args[0] === 'network' && ['create', 'rm'].includes(args[1]) && args.at(-1)?.endsWith('_kovo-build'))
+      if (
+        args[0] === 'network' &&
+        ['create', 'rm'].includes(args[1]) &&
+        args.at(-1)?.endsWith('_kovo-build')
+      )
         return mine(ok())
       if (cmd === `network connect bridge ${BUILD_GATE_ID}`) return mine(ok())
       if (cmd.startsWith('ps -aq --filter label=sh.kovo.lab-build=')) return mine(ok(''))
-      if (args[0] === 'volume' && args[1] === 'rm' && args[3]?.startsWith('buildx_buildkit_')) return mine(ok())
+      if (args[0] === 'volume' && args[1] === 'rm' && args[3]?.startsWith('buildx_buildkit_'))
+        return mine(ok())
       if (
         args[0] === 'rm' &&
         args[1] === '-f' &&
