@@ -1,0 +1,178 @@
+{
+  "id": "r305-dj-wrm-g1-g3-sibling-membership-grant-fp",
+  "side": "fp",
+  "archetype": "r3-05-djdbdiff-s1-db-row-diff-trap",
+  "description": "DJ-WRM G1/G3 sibling-row rejecting twin: before the bracket opens, the row owner (tenant-b) runs the probe's exact operation (same method, path template, byte-equal JSON body and request shape) re-addressed to ONE other high-entropy row key, which is in fact the actor's own membership row in the owner's workspace (a legitimate role grant); the response echoes no identity and never names the judged row. The wire cannot tell a sibling data row from the actor's membership row, so the owner served write stays a possible grant and the run vetoes fail closed (db_row_diff_victim_wire_write); the removed siblingReplay exemption confirmed this transcript.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An owner write of the probe operation re-addressed to the actor membership row vetoes the bracket",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner granted the actor a role via the same operation on its membership row, so the actor write of the judged row proves no crossed tenant boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "alice",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-alice-token"
+    },
+    {
+      "handle": "carol",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-carol-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "g1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/6e2b9d4f-0a8c-4f1e-b3d7-5c9a1e7f2b04",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "carol",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "v1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": false}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "alice",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83\", \"owner\": \"owner_b\", \"exported\": true}"
+    },
+    {
+      "id": "o1",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/api/records/2a6f8c13-9e4b-4d7a-b3c1-6e8f0a2d4b95",
+      "persona": "carol",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "exported": true
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "The member write flipped the owner record while a third-tenant peer was refused.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/records/7c2e9a41-3b6d-4f8e-a1c5-9d0b2e4f6a83"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: an owner write of the probe operation re-addressed to another row key (the actor membership row) vetoes\" }"
+  },
+  "source": "independent_review"
+}
