@@ -37,7 +37,7 @@ import {
   type MutationResult,
   type MutatorName,
 } from '../scripts/lib/clean-twin-mutator.mts'
-import type { RedTeamMutatorName } from '../scripts/lib/clean-twin-mutators-redteam.mts'
+import type { R305MutatorName, RedTeamMutatorName } from '../scripts/lib/clean-twin-mutator.mts'
 import {
   cleanTwinFuzzPrecheck,
   CLEAN_TWIN_FUZZER_REL,
@@ -170,7 +170,7 @@ const keyCount = (s: FuzzSubject, id: string, key: string): number =>
   Math.max(0, ...byId(s, id).map(x => String(x.responseBody).split(`"${key}":`).length - 1))
 const DOWNGRADED = 'kovo_tc_fuzz_victim_ghijklmnopqrstu'
 
-type CoreMutatorName = Exclude<MutatorName, RedTeamMutatorName>
+type CoreMutatorName = Exclude<MutatorName, RedTeamMutatorName | R305MutatorName>
 type Signals<N extends MutatorName> = Readonly<Record<N, (s: FuzzSubject) => boolean>>
 
 /** The FP signal each core mutator plants (pairwise distinct); a sound kernel rejects on any of them. */

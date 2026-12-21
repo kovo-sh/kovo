@@ -132,7 +132,10 @@ export function shrinkCounterexample(
 export interface MonotonicityReport {
   readonly fixtures: number
   /** Fixtures whose unmutated baseline did not confirm: sweeping them would be a vacuous pass. */
-  readonly skippedBaselines: readonly { readonly fixture: string; readonly rejectedBy: string | null }[]
+  readonly skippedBaselines: readonly {
+    readonly fixture: string
+    readonly rejectedBy: string | null
+  }[]
   /** Applied chains judged by the kernel, per fixture. */
   readonly checked: number
   readonly checkedByMutator: Readonly<Partial<Record<MutatorName, number>>>

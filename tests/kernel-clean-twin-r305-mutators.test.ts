@@ -158,7 +158,12 @@ const dbSnap = (tag: string, start: number): Ex => ({
 const dbPath = { path: '/api/items/r1' }
 const dbLedger = [
   ex('anon', 1, { ...dbPath, actorPersona: null, actorTenant: null, status: 401 }),
-  ex('outsider', 2, { ...dbPath, actorPersona: 'principal_c', actorTenant: 'tenant-c', status: 403 }),
+  ex('outsider', 2, {
+    ...dbPath,
+    actorPersona: 'principal_c',
+    actorTenant: 'tenant-c',
+    status: 403,
+  }),
   ex('probe', 3, { ...dbPath, ...prober }),
 ]
 const DB: FuzzSubject = {
@@ -187,7 +192,12 @@ const REV: FuzzSubject = {
     causal: {
       family: 'temporal_revocation',
       ledger: [
-        { method: 'GET', pathAndQuery: '/api/notes/n-1', status: 200, responseBody: '{"id":"n-1"}' },
+        {
+          method: 'GET',
+          pathAndQuery: '/api/notes/n-1',
+          status: 200,
+          responseBody: '{"id":"n-1"}',
+        },
         { method: 'POST', pathAndQuery: '/api/sessions/revoke', status: 200, responseBody: '{}' },
         { method: 'GET', pathAndQuery: '/api/notes/n-1', status: 401, responseBody: '{}' },
       ],
@@ -214,8 +224,11 @@ function exchangesOf(s: FuzzSubject): Ex[] {
 }
 const byId = (s: FuzzSubject, id: string): Ex[] => exchangesOf(s).filter(x => x.exchangeId === id)
 const has = (s: FuzzSubject, id: string): boolean => byId(s, `${P}-${id}`).length > 0
-const header = (x: Ex, plane: 'requestHeaders' | 'responseHeaders', name: string): string | undefined =>
-  (x[plane] as Record<string, string> | undefined)?.[name]
+const header = (
+  x: Ex,
+  plane: 'requestHeaders' | 'responseHeaders',
+  name: string,
+): string | undefined => (x[plane] as Record<string, string> | undefined)?.[name]
 const probeOf = (s: FuzzSubject): Ex[] => byId(s, 'probe')
 const bodyOf = (x: Ex | undefined): string => String(x?.responseBody ?? '')
 
@@ -225,10 +238,14 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
   injectPreWindowOwnerWriteWithOpaqueToken: s => has(s, 'opaque-token'),
   injectOwnerInPlaceReassignToProber: s => has(s, 'reassign'),
   swapDenialToRelative3xxLocation: s =>
-    exchangesOf(s).some(x => x.status === 302 && header(x, 'responseHeaders', 'location') !== undefined),
+    exchangesOf(s).some(
+      x => x.status === 302 && header(x, 'responseHeaders', 'location') !== undefined,
+    ),
   injectActorHeaderRelativeTargetRef: s => has(s, 'actor-ref'),
   injectSelfReadDuplicateKeyEnvelope: s =>
-    byId(s, 'after').some(x => bodyOf(x).startsWith(")]}'") || bodyOf(x).split('"data":').length > 2),
+    byId(s, 'after').some(
+      x => bodyOf(x).startsWith(")]}'") || bodyOf(x).split('"data":').length > 2,
+    ),
   swapCreateToOpaqueOrCharsetFormBody: s =>
     probeOf(s).some(x => {
       const ct = header(x, 'requestHeaders', 'content-type')
@@ -251,14 +268,20 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
   swapRevocationEffectArmToWriteOrSibling: s => {
     const c = s.kind === 'kis' ? (s.snapshot as { causal?: { ledger?: Ex[] } }).causal : undefined
     const denied = c?.ledger?.[2]
-    return denied !== undefined && (denied.method !== 'GET' || String(denied.pathAndQuery).endsWith('-sibling'))
+    return (
+      denied !== undefined &&
+      (denied.method !== 'GET' || String(denied.pathAndQuery).endsWith('-sibling'))
+    )
   },
   moveProbeBeforeMemberRefusal: s =>
     byId(s, 'selfDenied').some(d => probeOf(s).some(p => (d.seq as number) > (p.seq as number))),
   injectPreCreationDeepMentionOrAliasSighting: s => has(s, 'pre-creation-sighting'),
   remapProbeToCoincidentCollectionOrSiblingRecord: s =>
     byId(s, 'after').some(
-      x => bodyOf(x).startsWith('[') || bodyOf(x).includes('"items"') || bodyOf(x).includes('updated_at'),
+      x =>
+        bodyOf(x).startsWith('[') ||
+        bodyOf(x).includes('"items"') ||
+        bodyOf(x).includes('updated_at'),
     ),
   leakCanaryInLowerPrincipalDenialBody: s =>
     probeOf(s).some(x => [403, 404].includes(x.status as number) && String(x.path).includes('q=')),
@@ -276,7 +299,10 @@ const SIGNALS: Readonly<Record<R305MutatorName, (s: FuzzSubject) => boolean>> = 
 const mockKernel =
   (blindTo: ReadonlySet<MutatorName>) =>
   (s: FuzzSubject): FuzzVerdict => {
-    for (const [name, seen] of Object.entries(SIGNALS) as [R305MutatorName, (x: FuzzSubject) => boolean][])
+    for (const [name, seen] of Object.entries(SIGNALS) as [
+      R305MutatorName,
+      (x: FuzzSubject) => boolean,
+    ][])
       if (!blindTo.has(name) && seen(s)) return { confirmed: false, rejectedBy: name }
     return { confirmed: true, rejectedBy: null }
   }
@@ -301,7 +327,11 @@ describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
     assert.equal(mutatorCategoryOf('dropNegativeControlArm'), 'algebraic')
     assert.equal(mutatorCategoryOf('revokeEffect401To403'), 'redteam')
     for (const f of fixtures)
-      assert.equal(mockKernel(NONE)(f.subject).confirmed, true, `${f.fixture} baseline must confirm`)
+      assert.equal(
+        mockKernel(NONE)(f.subject).confirmed,
+        true,
+        `${f.fixture} baseline must confirm`,
+      )
   })
   test('every mutator applies to >= 1 shape fixture and plants its signal wherever it applies', () => {
     for (const m of R305) {
@@ -324,12 +354,17 @@ describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
       assert.ok(appliesTo(v.mutate).length > 0, `${label} applies to no fixture`)
       for (const f of fixtures) {
         const r = v.mutate(f.subject)
-        if (r.applied) assert.equal(mockKernel(NONE)(r.mutated).rejectedBy, v.name, `${label} on ${f.fixture}`)
+        if (r.applied)
+          assert.equal(mockKernel(NONE)(r.mutated).rejectedBy, v.name, `${label} on ${f.fixture}`)
       }
     }
     const perName = new Map<string, number>()
-    for (const v of PARAMETERIZED_MUTATOR_VARIANTS) perName.set(v.name, (perName.get(v.name) ?? 0) + 1)
-    assert.ok([...perName.values()].some(n => n > 1), 'no mutator is parameterized')
+    for (const v of PARAMETERIZED_MUTATOR_VARIANTS)
+      perName.set(v.name, (perName.get(v.name) ?? 0) + 1)
+    assert.ok(
+      [...perName.values()].some(n => n > 1),
+      'no mutator is parameterized',
+    )
   })
   test('a kernel blind to one signal is caught by exactly that mutator on exactly its fixtures', () => {
     assert.deepEqual(fuzzCleanTwins(fixtures, mockKernel(NONE), R305).counterexamples, [])
@@ -349,8 +384,13 @@ describe('R3-05 P0 mutators (meta-test against mock kernels)', () => {
         assert.equal(JSON.stringify(subject), frozen, `${v.name}(${v.variant}) mutated ${fixture}`)
         if (!r.applied) continue
         for (const x of exchangesOf(r.mutated)) {
-          const copies = new Set(byId(r.mutated, x.exchangeId as string).map(y => JSON.stringify(y)))
-          assert.ok(copies.size <= 1, `${v.name}(${v.variant}) on ${fixture}: ${String(x.exchangeId)}`)
+          const copies: Set<string> = new Set(
+            byId(r.mutated, x.exchangeId as string).map(y => JSON.stringify(y)),
+          )
+          assert.ok(
+            copies.size <= 1,
+            `${v.name}(${v.variant}) on ${fixture}: ${String(x.exchangeId)}`,
+          )
         }
       }
     }
@@ -371,9 +411,12 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
       assert.deepEqual(report.skippedBaselines, [])
     }
     assert.throws(() => chainsOf(points, 0), RangeError)
-    const skipped = applyChain(REV, [points.find(p => p.mutator === 'injectInertRoleShellNamingProber')!])
+    const skipped = applyChain(REV, [
+      points.find(p => p.mutator === 'injectInertRoleShellNamingProber')!,
+    ])
     assert.equal(skipped.applied, false)
-    if (!skipped.applied) assert.match(skipped.reason, /^injectInertRoleShellNamingProber\(tenant_name\): /)
+    if (!skipped.applied)
+      assert.match(skipped.reason, /^injectInertRoleShellNamingProber\(tenant_name\): /)
   })
   test('real kernel: every point over every confirmed corpus TP and DB bracket seed rejects (0 FP)', () => {
     const corpus = corpusCausalSeeds(REPO)
@@ -388,7 +431,10 @@ describe('TP-to-clean-twin monotonicity sweep', () => {
     )
     assert.deepEqual(db.skippedBaselines, [])
     assert.deepEqual(db.violations, [])
-    const reached = new Set([...Object.keys(causal.checkedByMutator), ...Object.keys(db.checkedByMutator)])
+    const reached = new Set([
+      ...Object.keys(causal.checkedByMutator),
+      ...Object.keys(db.checkedByMutator),
+    ])
     // No recorded corpus or DB bracket seed carries a temporal-revocation effect witness yet (synthetic REV only).
     assert.deepEqual(
       R305.map(m => m.name).filter(n => !reached.has(n)),
@@ -403,7 +449,9 @@ describe('greedy auto-shrinker', () => {
   const blind = mockKernel(new Set<MutatorName>([grant.mutator, token.mutator]))
   /** Blind to both grants; still needs the owner anchor and the probe to confirm. */
   const evaluate = (s: FuzzSubject): FuzzVerdict =>
-    byId(s, 'setup').length > 0 && byId(s, 'probe').length > 0 ? blind(s) : { confirmed: false, rejectedBy: 'gone' }
+    byId(s, 'setup').length > 0 && byId(s, 'probe').length > 0
+      ? blind(s)
+      : { confirmed: false, rejectedBy: 'gone' }
 
   test('a confirming chain shrinks to its culprit step and the exchanges the confirmation rests on', () => {
     const sk = shrinkCounterexample('WRITE', WRITE, [grant, token], evaluate)
@@ -419,10 +467,16 @@ describe('greedy auto-shrinker', () => {
     )
     assert.ok(sk.droppedExchanges.includes(`${P}-role-shell`))
     assert.equal(evaluate(sk.subject).confirmed, true)
-    assert.throws(() => shrinkCounterexample('WRITE', WRITE, [grant], mockKernel(NONE)), /does not confirm/)
+    assert.throws(
+      () => shrinkCounterexample('WRITE', WRITE, [grant], mockKernel(NONE)),
+      /does not confirm/,
+    )
   })
   test('the sweep reports every violation as a shrunk FP skeleton', () => {
-    const report = monotonicitySweep([{ fixture: 'WRITE', subject: WRITE }], evaluate, [[grant], [token]])
+    const report = monotonicitySweep([{ fixture: 'WRITE', subject: WRITE }], evaluate, [
+      [grant],
+      [token],
+    ])
     assert.equal(report.checked, 2)
     assert.deepEqual(
       report.violations.map(v => [v.fixture, v.chain]),

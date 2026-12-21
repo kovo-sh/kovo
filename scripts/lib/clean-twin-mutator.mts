@@ -43,6 +43,7 @@ import {
 } from './clean-twin-subject.mts'
 
 export type { FuzzSubject, MutationResult } from './clean-twin-subject.mts'
+export type { RedTeamMutatorName } from './clean-twin-mutators-redteam.mts'
 export { grantInWindow, type GrantWindowGrantor } from './clean-twin-subject.mts'
 
 export type MutatorName =

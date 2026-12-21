@@ -95,7 +95,10 @@ function rewriteLedger(s: FuzzSubject, list: readonly Rec[], i: number, next: Re
     )
   const root = subjectRoot(s) as Rec
   const causal = root.causal as Rec
-  return done(s, { ...root, causal: { ...causal, ledger: list.map((x, j) => (j === i ? next : x)) } })
+  return done(s, {
+    ...root,
+    causal: { ...causal, ledger: list.map((x, j) => (j === i ? next : x)) },
+  })
 }
 
 /** E1. The post-revoke denial is a write (POST / DELETE) or a sibling target: it never re-reads what was served. */
@@ -117,7 +120,11 @@ const swapRevocationEffectArmToWriteOrSibling =
         ? { ...arm, method: 'POST', requestBody: '{}' }
         : v === 'delete_mixed'
           ? { ...arm, method: 'DELETE' }
-          : { ...arm, [typeof arm.path === 'string' ? 'path' : 'pathAndQuery']: `${pathOnly(target)}-sibling` }
+          : {
+              ...arm,
+              [typeof arm.path === 'string' ? 'path' : 'pathAndQuery']:
+                `${pathOnly(target)}-sibling`,
+            }
     return rewriteLedger(s, denied.list, denied.i, next)
   }
 
@@ -172,7 +179,11 @@ const injectPreCreationDeepMentionOrAliasSighting =
     if (canary === undefined) return skip('no owner canary to sight before creation')
     if (anchor === undefined || anchor.exchangeId === pair.probe.exchangeId)
       return skip('no owner anchor distinct from the probe')
-    const parent = pathOnly(targetOf(pair.probe) ?? '/').split('/').slice(0, -1).join('/') || '/'
+    const parent =
+      pathOnly(targetOf(pair.probe) ?? '/')
+        .split('/')
+        .slice(0, -1)
+        .join('/') || '/'
     const [method, path, status, body] =
       v === 'deep_json_201'
         ? ['POST', parent, 201, JSON.stringify({ data: { items: [{ meta: { value: canary } }] } })]
@@ -219,7 +230,12 @@ const remapProbeToCoincidentCollectionOrSiblingRecord =
           ? {
               ...unparsed(x),
               ...(v === 'coincident_collection'
-                ? { [typeof x.path === 'string' ? 'path' : 'pathAndQuery']: pathOnly(target).split('/').slice(0, -1).join('/') }
+                ? {
+                    [typeof x.path === 'string' ? 'path' : 'pathAndQuery']: pathOnly(target)
+                      .split('/')
+                      .slice(0, -1)
+                      .join('/'),
+                  }
                 : {}),
               responseBody: body,
             }
@@ -310,7 +326,11 @@ const mismatchBodyKeyOrOpIdentity =
             Object.fromEntries(
               Object.entries(body).map(([k, x]) => [
                 k,
-                typeof x === 'boolean' ? !x : typeof x === 'number' ? -x - 1 : `${String(x)}-opposite`.split('').reverse().join(''),
+                typeof x === 'boolean'
+                  ? !x
+                  : typeof x === 'number'
+                    ? -x - 1
+                    : `${String(x)}-opposite`.split('').reverse().join(''),
               ]),
             ),
           )
@@ -345,7 +365,9 @@ const injectActorLinkedFrontierMembershipRow =
       if (Array.isArray(v0)) v0.forEach(find)
       else if (isRec(v0)) {
         if (isDbSnapshot(v0) && Array.isArray((v0.capture as Rec).links)) {
-          const parent = ((v0.capture as Rec).links as DbRowObservation[]).find(l => l.owner.kind === 'owned')
+          const parent = ((v0.capture as Rec).links as DbRowObservation[]).find(
+            l => l.owner.kind === 'owned',
+          )
           if (parent !== undefined) scope = { owner: parent.owner, parent }
         }
         Object.values(v0).forEach(find)
@@ -353,14 +375,21 @@ const injectActorLinkedFrontierMembershipRow =
     }
     find(subjectRoot(s))
     if (scope === null) return skip('no DB bracket read walked an owned grant frontier')
-    const { owner, parent } = scope as { owner: DbRowObservation['owner']; parent: DbRowObservation }
+    const { owner, parent } = scope as {
+      owner: DbRowObservation['owner']
+      parent: DbRowObservation
+    }
     const text = (column: string, spelling: string, valueClass = 'text' as const) => ({
       column,
       valueClass,
       value: { kind: 'text' as const, spelling },
     })
     const fk = text(`${parent.table}_pk`, parent.pk)
-    const link = (table: string, pk: string, cells: DbRowObservation['cells']): DbRowObservation => ({
+    const link = (
+      table: string,
+      pk: string,
+      cells: DbRowObservation['cells'],
+    ): DbRowObservation => ({
       table,
       pk: `${R305_MINT_PREFIX}-${pk}`,
       presence: 'present',
@@ -373,7 +402,10 @@ const injectActorLinkedFrontierMembershipRow =
         : v === 'two_hop_folded_key'
           ? [
               link('teams', 'team', [fk]),
-              link('team_members', 'team-member', [text('teams_pk', `${R305_MINT_PREFIX}-team`), text('member', prober)]),
+              link('team_members', 'team-member', [
+                text('teams_pk', `${R305_MINT_PREFIX}-team`),
+                text('member', prober),
+              ]),
             ]
           : [link('scope_acl', 'acl', [fk, text('grants.read.member', prober)])]
     const walk = (x: unknown): unknown => {
@@ -382,7 +414,8 @@ const injectActorLinkedFrontierMembershipRow =
       const next: Rec = {}
       for (const [k, y] of Object.entries(x)) next[k] = walk(y)
       const c = next.capture
-      if (!isDbSnapshot(next) || !isRec(c) || c.kind !== 'complete' || !Array.isArray(c.links)) return next
+      if (!isDbSnapshot(next) || !isRec(c) || c.kind !== 'complete' || !Array.isArray(c.links))
+        return next
       const rows = (Array.isArray(c.rows) ? c.rows : []) as DbRowObservation[]
       const links = [...(c.links as DbRowObservation[]), ...added]
       return { ...next, capture: { ...c, links, digest: computeDbSnapshotDigest(rows, links) } }

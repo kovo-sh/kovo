@@ -142,7 +142,8 @@ function windowOpen(s: FuzzSubject): Rec | undefined {
   const probe = roles.probe === null ? undefined : index.get(roles.probe)
   const anchor = roles.anchor === null ? undefined : index.get(roles.anchor)
   if (probe === undefined || typeof probe.seq !== 'number') return undefined
-  if (anchor === undefined || typeof anchor.seq !== 'number' || anchor.seq >= probe.seq) return probe
+  if (anchor === undefined || typeof anchor.seq !== 'number' || anchor.seq >= probe.seq)
+    return probe
   const at = anchor.seq
   return [...index.values()]
     .filter(x => typeof x.seq === 'number' && x.seq > at)
@@ -212,7 +213,9 @@ const injectOwnerInPlaceReassignToProber =
     const ref = proberTenantRef(s, pair.probe)
     const spelled =
       v === 'url_escaped_tenant_ref'
-        ? [...ref].map(c => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`).join('')
+        ? [...ref]
+            .map(c => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`)
+            .join('')
         : [...ref].map((c, i) => (i % 2 === 0 ? c.toUpperCase() : c.toLowerCase())).join('')
     const grant = {
       ...ownerGrant(pair.owner, pair.probe, 'reassign', pathOnly(target), { owner: spelled }),
@@ -232,7 +235,8 @@ const swapDenialToRelative3xxLocation =
   s => {
     const roles = rolesOf(s)
     const index = indexOf(s)
-    const refused = (id: string): boolean => [401, 403, 404].includes(index.get(id)?.status as number)
+    const refused = (id: string): boolean =>
+      [401, 403, 404].includes(index.get(id)?.status as number)
     const arms = [...roles.refusalArms, ...roles.anon].filter(refused)
     if (arms.length === 0) return skip('no refusal arm')
     const hits = new Set(arms)
@@ -268,7 +272,9 @@ const injectActorHeaderRelativeTargetRef =
   (v: V<'injectActorHeaderRelativeTargetRef'>): Mutate =>
   s => {
     if (!hasDbBracket(s))
-      return skip('no DB row bracket: outside its prior-grant premise an address hand-off entitles nothing')
+      return skip(
+        'no DB row bracket: outside its prior-grant premise an address hand-off entitles nothing',
+      )
     const probe = roleEx(s, rolesOf(s).probe)
     if (probe === undefined || typeof probe.seq !== 'number') return skip('probe has no host seq')
     if (str(probe.actorPersona) === null && !hasCredential(probe))
@@ -353,7 +359,9 @@ const swapCreateToOpaqueOrCharsetFormBody =
     const boundary = 'kovo-r305-twin-boundary'
     const headers = isRec(probe.requestHeaders) ? probe.requestHeaders : {}
     const kept = Object.fromEntries(
-      Object.entries(headers).filter(([k]) => !['content-type', 'content-length'].includes(k.toLowerCase())),
+      Object.entries(headers).filter(
+        ([k]) => !['content-type', 'content-length'].includes(k.toLowerCase()),
+      ),
     )
     const [type, next, length] =
       v === 'octet_stream'
@@ -366,7 +374,11 @@ const swapCreateToOpaqueOrCharsetFormBody =
               null,
             ]
           : v === 'charset_redeclare'
-            ? ['application/json; charset=utf-16', Buffer.from(body, 'utf16le').toString('latin1'), null]
+            ? [
+                'application/json; charset=utf-16',
+                Buffer.from(body, 'utf16le').toString('latin1'),
+                null,
+              ]
             : [
                 str(headers['content-type']) ?? 'application/json',
                 body.slice(0, Math.floor(body.length / 2)),
@@ -409,7 +421,8 @@ const unbindOrSplitPersonaSessionAtoms =
     const anon = rolesOf(s).anon.filter(id => roleEx(s, id)?.status === 401)
     if (v !== 'guest_bound_anon_401' && ownerCookie === null)
       return skip('owner-side exchange carries no session cookie')
-    if (v === 'guest_bound_anon_401' && anon.length === 0) return skip('no refused (401) anonymous control')
+    if (v === 'guest_bound_anon_401' && anon.length === 0)
+      return skip('no refused (401) anonymous control')
     const guest = { cookie: `guest_sid=${R305_MINT_PREFIX}-guest` }
     const cred: Rec =
       v === 'unattested_second_session'
@@ -437,7 +450,8 @@ const injectUnprimedOrStaleBurstJar =
   s => {
     if (v === 'cookieless_burst') {
       const probe = roleEx(s, rolesOf(s).probe)
-      if (probe === undefined || !hasCredential(probe)) return skip('probe carries no credential plane')
+      if (probe === undefined || !hasCredential(probe))
+        return skip('probe carries no credential plane')
       return done(
         s,
         patchExchanges(subjectRoot(s), x =>
