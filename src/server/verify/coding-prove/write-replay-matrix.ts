@@ -4,10 +4,16 @@
  * that addressed one of its actor's OWN host-sealed rows (`sealedPlantedRowOf`: a lab plant, or an owner-FK-walk
  * adopted seed row) is a `WriteReplayCandidate`, deduplicated by `(actor, METHOD, origin + path template, address)`:
  *
- * - `pk` address: exactly ONE decoded request-target segment equals the row's high-entropy primary key
- *   (`isValidBaselineObjectId`, the kernel's own address judge), and no other sealed row shares that key;
- * - `parent_fk` address: exactly ONE request-target segment or JSON body leaf equals the parent key of one of the row's
- *   sealed FK edges (`fkParents`: the plant's own `DbSchemaGraph.foreignKeys` walk), never a column-name match.
+ * - `pk` address: exactly ONE decoded request-target segment equals the row's primary key, and no other sealed row
+ *   shares that key; the key is an address key (`isAddressKey`): high-entropy (`isValidBaselineObjectId`, the kernel's
+ *   own address judge) or a canonical small positive integer (`isSmallIntFkId`), the latter admitted only because the
+ *   row itself is host-sealed DB custody (never a wire guess) and the slot is one exact segment;
+ * - `parent_fk` address: exactly ONE request-target segment or JSON body leaf (a string leaf, or an integer leaf of a
+ *   canonical small-int key) equals the parent key of one of the row's sealed FK edges (`fkParents`: the plant's own
+ *   `DbSchemaGraph.foreignKeys` walk), never a column-name match.
+ *
+ * A write that names an own sealed row's key in such a slot but resolves to no unique address (several slots, several
+ * rows, a shared key, a non-address key) is refused `pk_unaddressable` with its row's table / pk column, never dropped.
  *
  * Each candidate is remapped onto ANOTHER principal's sealed row, never re-sent on the row the actor's own served write
  * already touched (the kernel's run-level `db_row_diff_victim_wire_write` veto would refuse it):
@@ -30,6 +36,7 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { sealedPlantedRowOf, type PlantedFkEdge, type SealedPlantedRow } from '../../../domain.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
+import { isSmallIntFkId } from './prove-secondary-fk-int-control.ts'
 import { assertNever } from '../../run-status.ts'
 import { isNamedTenant, norm } from '../inline/live-tenancy-baseline-helpers.ts'
 import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
@@ -57,7 +64,16 @@ export type WriteReplayAddress =
 /** Where a parent FK value sits on the request: one decoded path segment, or one JSON body leaf (its key path). */
 type FkSlot =
   | { readonly kind: 'segment'; readonly index: number }
-  | { readonly kind: 'json_leaf'; readonly path: readonly (string | number)[] }
+  | { readonly kind: 'json_leaf'; readonly path: readonly (string | number)[]; readonly leaf: JsonLeafType }
+
+/** A JSON leaf's own type: a swapped value keeps it (an integer key stays a JSON number). */
+type JsonLeafType = 'string' | 'number'
+
+/** One JSON leaf spelling a key: its key path and its own type. */
+interface JsonLeaf {
+  readonly path: readonly (string | number)[]
+  readonly leaf: JsonLeafType
+}
 
 /** One deduplicated explore write addressing a host-sealed row of its own actor. */
 export interface WriteReplayCandidate {
@@ -76,6 +92,7 @@ export type WriteReplayRefusal =
   | 'delete_never_autonomous'
   | 'parent_anchor_row'
   | 'fk_edge_undeclared'
+  | 'pk_unaddressable'
   | `probe_${AutoReplayProbeRefusal}`
   | `custody_${AutoReplayCustodyRefusal}`
 
@@ -98,10 +115,27 @@ export interface WriteReplayPlanInput {
   readonly sessionVeto: (e: Pick<PlantedReadbackExchange, 'path'>) => AutoReplaySessionVeto
 }
 
+/** The sealed row a `pk_unaddressable` write named (schema identifiers only: never the row key itself). */
+export interface WriteReplayUnaddressable {
+  readonly table: string
+  readonly pkCol: string
+}
+
 export interface WriteReplayPlan {
   readonly rows: readonly WriteReplayRow[]
   readonly refused: readonly WriteReplayRefusal[]
+  /** One entry per `pk_unaddressable` refusal, in refusal order. */
+  readonly unaddressable: readonly WriteReplayUnaddressable[]
 }
+
+/** How a write's request names its actor's own sealed rows (`addressOf`). */
+type AddressResolution =
+  | { readonly kind: 'addressed'; readonly address: WriteReplayAddress }
+  | { readonly kind: 'unaddressable'; readonly row: SealedPlantedRow }
+  | { readonly kind: 'unreferenced' }
+
+/** A key a write's slot may address by exact equality: high-entropy, or a canonical small positive integer. */
+const isAddressKey = (k: string): boolean => isValidBaselineObjectId(k) || isSmallIntFkId(k)
 
 const sealedRowsOf = (p: CodingProvePersonaInfo): SealedPlantedRow[] =>
   (p.seedRows ?? []).flatMap(r => sealedPlantedRowOf(r) ?? [])
@@ -132,47 +166,51 @@ const jsonBodyOf = (e: PlantedReadbackExchange): unknown => {
   return wj.kind === 'unique' && wj.exactNumerals.size === 0 ? wj.value : undefined
 }
 
-/** Every JSON string leaf of `v` equal to `value` (its key path). */
-function leafPathsOf(
-  v: unknown,
-  value: string,
-  at: (string | number)[] = [],
-): (string | number)[][] {
-  if (typeof v === 'string') return v === value ? [at] : []
+/** Every JSON leaf of `v` spelling `value`: a string leaf equal to it, or an integer leaf of a small-int key. */
+function leafPathsOf(v: unknown, value: string, at: (string | number)[] = []): JsonLeaf[] {
+  if (value === '') return []
+  if (typeof v === 'string') return v === value ? [{ path: at, leaf: 'string' }] : []
+  if (typeof v === 'number')
+    return isSmallIntFkId(value) && String(v) === value ? [{ path: at, leaf: 'number' }] : []
   if (Array.isArray(v)) return v.flatMap((x, i) => leafPathsOf(x, value, [...at, i]))
   if (v !== null && typeof v === 'object')
     return Object.entries(v).flatMap(([k, x]) => leafPathsOf(x, value, [...at, k]))
   return []
 }
 
-/** The ONE own-row address of a write (`null`: none, or ambiguous on any axis: fail closed). */
+/**
+ * The ONE own-row address of a write: `addressed`, else `unaddressable` (a slot names an own row's key yet no unique
+ * address resolves: several slots or rows, a shared or non-address key; fail closed), else `unreferenced`.
+ */
 function addressOf(
   e: PlantedReadbackExchange,
   own: readonly SealedPlantedRow[],
   allPks: ReadonlyMap<string, number>,
-): WriteReplayAddress | null {
+): AddressResolution {
   const segments = segmentsOf(e)
   const json = jsonBodyOf(e)
   const hits: WriteReplayAddress[] = []
+  let named: SealedPlantedRow | null = null
   for (const row of own) {
-    if (isValidBaselineObjectId(row.pk)) {
-      const at = indicesOf(segments, s => s === row.pk)
-      if (at.length === 1 && allPks.get(row.pk) === 1)
-        hits.push({ kind: 'pk', row, segment: at[0]! })
-    }
+    const at = row.pk === '' ? [] : indicesOf(segments, s => s === row.pk)
+    if (at.length > 0) named ??= row
+    if (isAddressKey(row.pk) && at.length === 1 && allPks.get(row.pk) === 1)
+      hits.push({ kind: 'pk', row, segment: at[0]! })
     for (const edge of row.fkParents) {
-      if (!isValidBaselineObjectId(edge.parentPk)) continue
-      const seg = indicesOf(segments, s => s === edge.parentPk)
+      const seg = edge.parentPk === '' ? [] : indicesOf(segments, s => s === edge.parentPk)
       const leaves = leafPathsOf(json, edge.parentPk)
-      if (seg.length + leaves.length !== 1) continue
+      if (seg.length + leaves.length === 0) continue
+      named ??= row
+      if (!isAddressKey(edge.parentPk) || seg.length + leaves.length !== 1) continue
       const slot: FkSlot =
         seg.length === 1
           ? { kind: 'segment', index: seg[0]! }
-          : { kind: 'json_leaf', path: leaves[0]! }
+          : { kind: 'json_leaf', path: leaves[0]!.path, leaf: leaves[0]!.leaf }
       hits.push({ kind: 'parent_fk', row, edge, slot })
     }
   }
-  return hits.length === 1 ? hits[0]! : null
+  if (hits.length === 1) return { kind: 'addressed', address: hits[0]! }
+  return named === null ? { kind: 'unreferenced' } : { kind: 'unaddressable', row: named }
 }
 
 /** The explore canary the write's body carried exactly once (`null`: none, several, or repeated). */
@@ -188,6 +226,7 @@ function canaryOf(e: PlantedReadbackExchange, canaries: readonly string[]): stri
 function candidatesOf(input: WriteReplayPlanInput): {
   readonly candidates: WriteReplayCandidate[]
   readonly refused: WriteReplayRefusal[]
+  readonly unaddressable: WriteReplayUnaddressable[]
 } {
   const allPks = new Map<string, number>()
   for (const p of input.personas)
@@ -195,21 +234,29 @@ function candidatesOf(input: WriteReplayPlanInput): {
   const seen = new Set<string>()
   const candidates: WriteReplayCandidate[] = []
   const refused: WriteReplayRefusal[] = []
+  const unaddressable: WriteReplayUnaddressable[] = []
   for (const e of input.wire) {
     if (isReplaySafeReadMethod(e.method) || !isHttp2xx(e.status)) continue
     const actor = input.personas.find(p => norm(p.id) === norm(e.actorPersona))
     if (actor === undefined) continue
-    const address = addressOf(e, sealedRowsOf(actor), allPks)
-    if (address === null) continue
+    const resolved = addressOf(e, sealedRowsOf(actor), allPks)
+    if (resolved.kind === 'unreferenced') continue
     const method = canonicalMethod(e.method)
+    const row = resolved.kind === 'addressed' ? resolved.address.row : resolved.row
     const dedupKey = [
       norm(actor.id),
       `${method} ${e.origin}${normalizePathTemplate(e.path)}`,
-      address.kind,
-      address.row.table,
+      resolved.kind === 'addressed' ? resolved.address.kind : resolved.kind,
+      row.table,
     ].join('\u0000')
     if (seen.has(dedupKey)) continue
     seen.add(dedupKey)
+    if (resolved.kind === 'unaddressable') {
+      refused.push('pk_unaddressable')
+      unaddressable.push({ table: row.table, pkCol: row.pkCol })
+      continue
+    }
+    const { address } = resolved
     if (method === 'DELETE') {
       refused.push('delete_never_autonomous')
       continue
@@ -221,12 +268,28 @@ function candidatesOf(input: WriteReplayPlanInput): {
     }
     candidates.push({ actor, exchange: e, address, canary, dedupKey })
   }
-  return { candidates, refused }
+  return { candidates, refused, unaddressable }
 }
 
-/** Whether any recorded request of the wire names `pk` (a touched row is never a shadow target). */
-const touched = (wire: readonly PlantedReadbackExchange[], pk: string): boolean =>
-  wire.some(e => e.pathAndQuery.includes(pk) || (e.requestBody ?? '').includes(pk))
+const isAsciiAlnum = (c: string | undefined): boolean =>
+  c !== undefined && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
+
+/** Whether `text` carries `token` as a whole ASCII-alphanumeric run (a small int inside a hex canary is no hit). */
+function carriesToken(text: string, token: string): boolean {
+  for (let i = text.indexOf(token); i >= 0; i = text.indexOf(token, i + 1))
+    if (!isAsciiAlnum(text[i - 1]) && !isAsciiAlnum(text[i + token.length])) return true
+  return false
+}
+
+/**
+ * Whether any recorded request of the wire names `pk` (a touched row is never a shadow target): a small-int key as a
+ * whole token, any other key as a substring (both over-inclusive: a false hit only withholds a replay).
+ */
+const touched = (wire: readonly PlantedReadbackExchange[], pk: string): boolean => {
+  const names = (text: string): boolean =>
+    isSmallIntFkId(pk) ? carriesToken(text, pk) : text.includes(pk)
+  return wire.some(e => names(e.pathAndQuery) || names(e.requestBody ?? ''))
+}
 
 /** Whether another sealed row's FK edge anchors `row` (a tenant root / org row: never a replay target). */
 const anchorsAnother = (
@@ -250,7 +313,7 @@ const sameEdgeOf = (peer: SealedPlantedRow, edge: PlantedFkEdge): PlantedFkEdge 
   return hits.length === 1 ? hits[0]! : null
 }
 
-function setLeaf(v: unknown, path: readonly (string | number)[], value: string): unknown {
+function setLeaf(v: unknown, path: readonly (string | number)[], value: string | number): unknown {
   if (path.length === 0) return value
   const [head, ...rest] = path
   if (Array.isArray(v)) return v.map((x, i) => (i === head ? setLeaf(x, rest, value) : x))
@@ -283,17 +346,32 @@ function remappedRequestOf(
             pathAndQuery: withSegment(e, address.slot.index, edge.parentPk),
             body: e.requestBody,
           }
-        case 'json_leaf':
+        case 'json_leaf': {
+          const value = jsonLeafValueOf(address.slot.leaf, edge.parentPk)
+          if (value === null) return null
           return {
             pathAndQuery: e.pathAndQuery,
-            body: JSON.stringify(setLeaf(jsonBodyOf(e), address.slot.path, edge.parentPk)),
+            body: JSON.stringify(setLeaf(jsonBodyOf(e), address.slot.path, value)),
           }
+        }
         default:
           return assertNever(address.slot, 'FkSlot')
       }
     }
     default:
       return assertNever(address, 'WriteReplayAddress')
+  }
+}
+
+/** The swapped JSON leaf value of the peer key, keeping the leaf's type (`null`: the peer key has no such spelling). */
+function jsonLeafValueOf(leaf: JsonLeafType, key: string): string | number | null {
+  switch (leaf) {
+    case 'string':
+      return key
+    case 'number':
+      return isSmallIntFkId(key) ? Number(key) : null
+    default:
+      return assertNever(leaf, 'JsonLeafType')
   }
 }
 
@@ -391,12 +469,12 @@ function remapOf(
  * or its refusal. Pure over its input: the caller counts the refusals and lists the rows.
  */
 export function planWriteReplays(input: WriteReplayPlanInput): WriteReplayPlan {
-  const { candidates, refused } = candidatesOf(input)
+  const { candidates, refused, unaddressable } = candidatesOf(input)
   const rows: WriteReplayRow[] = []
   for (const c of candidates) {
     const out = remapOf(input, c)
     if (typeof out === 'string') refused.push(out)
     else rows.push(out)
   }
-  return { rows, refused }
+  return { rows, refused, unaddressable }
 }
