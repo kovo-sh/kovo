@@ -6,7 +6,15 @@
  * reach them (the real ones call `startupRecover()` + `execution().start()`).
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -94,7 +102,12 @@ export function sqliteDigests(dataDir: string): Record<string, string> {
     readdirSync(dataDir)
       .filter(f => f.includes('.sqlite'))
       .sort()
-      .map(f => [f, createHash('sha256').update(readFileSync(join(dataDir, f))).digest('hex')]),
+      .map(f => [
+        f,
+        createHash('sha256')
+          .update(readFileSync(join(dataDir, f)))
+          .digest('hex'),
+      ]),
   )
 }
 

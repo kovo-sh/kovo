@@ -67,13 +67,21 @@ test('inspect serve: React UI + /api/inspect on one origin over the read-only ru
   assert.equal(await asset.text(), FIXTURE_CLIENT_JS)
   assert.equal((await fetch(`${server.url}/assets/missing.js`)).status, 404)
   const escape = await (await fetch(`${server.url}/assets/..%2F..%2Fserver%2Fserver.js`)).text()
-  assert.equal(escape.includes('inspectEntry'), false, 'an encoded traversal never reads outside build/client')
+  assert.equal(
+    escape.includes('inspectEntry'),
+    false,
+    'an encoded traversal never reads outside build/client',
+  )
 
   const state = await (await fetch(`${server.url}/_serverFn/state`)).json()
   assert.deepEqual(state, { readOnly: true, sameStore: true, dataDir: f.dataDir })
   const write = await fetch(`${server.url}/_serverFn/write`)
   assert.equal(write.status, 500)
-  assert.match((await write.json()).message, /readonly/i, 'an SSR write fails closed on the read-only Store')
+  assert.match(
+    (await write.json()).message,
+    /readonly/i,
+    'an SSR write fails closed on the read-only Store',
+  )
 
   for (const [method, path] of [
     ['POST', `/runs/${f.runId}`],

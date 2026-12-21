@@ -14,22 +14,42 @@ type InspectDevMode =
 
 const PENDING: InspectDevMode = { kind: 'off', detail: 'probing /api/inspect/capabilities' }
 let probe: Promise<InspectDevMode> | null = null
-const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** The exact `kovo inspect serve` capabilities contract, else `off` (fail closed). */
 function modeOf(body: unknown): InspectDevMode {
-  if (!isObject(body) || body.devMode !== true || body.mode !== 'inspect-serve' || body.readOnly !== true || typeof body.host !== 'string')
+  if (
+    !isObject(body) ||
+    body.devMode !== true ||
+    body.mode !== 'inspect-serve' ||
+    body.readOnly !== true ||
+    typeof body.host !== 'string'
+  )
     return { kind: 'off', detail: 'not a kovo inspect serve capabilities contract' }
   const ov = body.overlay
-  if (isObject(ov) && ov.kind === 'none') return { kind: 'on', host: body.host, overlay: { kind: 'none' } }
-  if (isObject(ov) && ov.kind === 'overlay' && typeof ov.path === 'string' && Array.isArray(ov.keys) && ov.keys.every(k => typeof k === 'string'))
-    return { kind: 'on', host: body.host, overlay: { kind: 'overlay', path: ov.path, keys: ov.keys } }
+  if (isObject(ov) && ov.kind === 'none')
+    return { kind: 'on', host: body.host, overlay: { kind: 'none' } }
+  if (
+    isObject(ov) &&
+    ov.kind === 'overlay' &&
+    typeof ov.path === 'string' &&
+    Array.isArray(ov.keys) &&
+    ov.keys.every(k => typeof k === 'string')
+  )
+    return {
+      kind: 'on',
+      host: body.host,
+      overlay: { kind: 'overlay', path: ov.path, keys: ov.keys },
+    }
   return { kind: 'off', detail: 'capabilities overlay is malformed' }
 }
 
 async function probeInspectDevMode(): Promise<InspectDevMode> {
   try {
-    const res = await fetch('/api/inspect/capabilities', { headers: { accept: 'application/json' } })
+    const res = await fetch('/api/inspect/capabilities', {
+      headers: { accept: 'application/json' },
+    })
     if (!res.ok) return { kind: 'off', detail: `/api/inspect/capabilities returned ${res.status}` }
     return modeOf(await res.json())
   } catch (error) {
@@ -55,10 +75,19 @@ function useInspectDevMode(): InspectDevMode {
 export function InspectDevBadge() {
   const mode = useInspectDevMode()
   if (mode.kind !== 'on') return null
-  const overlay = mode.overlay.kind === 'overlay' ? `overlay ${mode.overlay.path} (${mode.overlay.keys.length} keys)` : 'no overlay'
+  const overlay =
+    mode.overlay.kind === 'overlay'
+      ? `overlay ${mode.overlay.path} (${mode.overlay.keys.length} keys)`
+      : 'no overlay'
   return (
-    <Tag tone="warn" className="flex-none" title={`kovo inspect serve · read-only · ${mode.host} · ${overlay}`}>
-      <span data-testid="inspect-dev-badge">Inspect{mode.overlay.kind === 'overlay' ? ' · overlay' : ''}</span>
+    <Tag
+      tone="warn"
+      className="flex-none"
+      title={`kovo inspect serve · read-only · ${mode.host} · ${overlay}`}
+    >
+      <span data-testid="inspect-dev-badge">
+        Inspect{mode.overlay.kind === 'overlay' ? ' · overlay' : ''}
+      </span>
     </Tag>
   )
 }
@@ -72,11 +101,20 @@ async function readInspect(path: string): Promise<string> {
   }
 }
 
-const pathOf = (...segments: string[]) => `/api/inspect/${segments.map(encodeURIComponent).join('/')}`
+const pathOf = (...segments: string[]) =>
+  `/api/inspect/${segments.map(encodeURIComponent).join('/')}`
 type Query = 'turn' | 'why' | 'timeline' | 'overlay'
 
 /** Unclipped session turns, counterfactual `why`, timeline and overlay for one worker; hidden unless dev mode is on. */
-export function InspectDevPanel({ runId, sessionId, turns }: { runId: string; sessionId: string | null; turns: number }) {
+export function InspectDevPanel({
+  runId,
+  sessionId,
+  turns,
+}: {
+  runId: string
+  sessionId: string | null
+  turns: number
+}) {
   const mode = useInspectDevMode()
   const [turn, setTurn] = useState(1)
   const [out, setOut] = useState<{ q: Query; text: string } | null>(null)
@@ -86,7 +124,12 @@ export function InspectDevPanel({ runId, sessionId, turns }: { runId: string; se
     void readInspect(path).then(text => setOut({ q, text }))
   }
   const btn = (q: Query, label: string, onClick: () => void, disabled = false) => (
-    <button type="button" className={runBtn({ variant: out?.q === q ? 'default' : 'ghost', size: 'xs' })} disabled={disabled} onClick={onClick}>
+    <button
+      type="button"
+      className={runBtn({ variant: out?.q === q ? 'default' : 'ghost', size: 'xs' })}
+      disabled={disabled}
+      onClick={onClick}
+    >
       {label}
     </button>
   )
@@ -102,12 +145,23 @@ export function InspectDevPanel({ runId, sessionId, turns }: { runId: string; se
           className={cn(RW.fieldInput, 'h-6 w-16')}
           onChange={e => setTurn(Math.max(1, Math.trunc(Number(e.target.value)) || 1))}
         />
-        {btn('turn', 'Turn', () => sessionId && show('turn', pathOf('sessions', sessionId, 'turns', String(turn))), sessionId === null)}
+        {btn(
+          'turn',
+          'Turn',
+          () => sessionId && show('turn', pathOf('sessions', sessionId, 'turns', String(turn))),
+          sessionId === null,
+        )}
         {btn('why', 'Why', () => show('why', pathOf('runs', runId, 'why')))}
         {btn('timeline', 'Timeline', () => show('timeline', pathOf('runs', runId, 'timeline')))}
-        {btn('overlay', 'Overlay', () => setOut({ q: 'overlay', text: JSON.stringify(mode.overlay, null, 2) }))}
+        {btn('overlay', 'Overlay', () =>
+          setOut({ q: 'overlay', text: JSON.stringify(mode.overlay, null, 2) }),
+        )}
       </div>
-      {out && <pre className={cn(RW.pre, 'whitespace-pre-wrap break-words text-[11.5px] leading-[17px]')}>{out.text}</pre>}
+      {out && (
+        <pre className={cn(RW.pre, 'whitespace-pre-wrap break-words text-[11.5px] leading-[17px]')}>
+          {out.text}
+        </pre>
+      )}
     </Section>
   )
 }

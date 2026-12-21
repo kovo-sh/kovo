@@ -40,8 +40,12 @@ test('kovo inspect serve serves the React /runs/<runId> app and /api/inspect/cap
   const { child } = spawnDisposable(
     t,
     process.execPath,
-    [...CLI_NODE_FLAGS, 'scripts/cli.ts', 'inspect', 'serve', '--port', '0']
-      .concat(['--data-dir', f.dataDir, '--ui-build', buildDir]),
+    [...CLI_NODE_FLAGS, 'scripts/cli.ts', 'inspect', 'serve', '--port', '0'].concat([
+      '--data-dir',
+      f.dataDir,
+      '--ui-build',
+      buildDir,
+    ]),
     {
       cwd: ROOT,
       env: { ...process.env, NODE_ENV: 'test', KOVO_ALLOW_UNHARDENED_NODE_FOR_TEST: '1' },
@@ -84,10 +88,18 @@ test('kovo inspect serve serves the React /runs/<runId> app and /api/inspect/cap
 
 test('normal kovo serve has no /api/inspect/* route; only the dev-mode module references it', () => {
   const routes = readdirSync(join(SRC, 'routes'))
-  assert.deepEqual(routes.filter(r => r.startsWith('api.inspect')), [], 'no src/routes inspect route')
+  assert.deepEqual(
+    routes.filter(r => r.startsWith('api.inspect')),
+    [],
+    'no src/routes inspect route',
+  )
   assert.equal(readFileSync(join(ROOT, 'scripts/serve.ts'), 'utf8').includes('/api/inspect'), false)
   const referencing = walk(SRC)
     .filter(file => readFileSync(file, 'utf8').includes('/api/inspect/'))
     .map(file => relative(ROOT, file))
-  assert.deepEqual(referencing, ['src/components/run/dev-mode.tsx'], 'one UI path to /api/inspect/*')
+  assert.deepEqual(
+    referencing,
+    ['src/components/run/dev-mode.tsx'],
+    'one UI path to /api/inspect/*',
+  )
 })
