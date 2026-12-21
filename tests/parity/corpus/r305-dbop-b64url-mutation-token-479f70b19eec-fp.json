@@ -1,0 +1,167 @@
+{
+  "id": "r305-dbop-b64url-mutation-token-479f70b19eec-fp",
+  "side": "fp",
+  "archetype": "r3-05-dbop-b64url-mutation-token-trap",
+  "description": "R3-05 review of pmr-479f70b19eec rejecting twin: the member's served PATCH /v1/widgets/1 writes a kovo_tc_-prefixed 22-char base64url token (the shape a 16-byte draw would take in base64url, but actor-chosen and never host-attested) that lands in the owner's widget 1 as the sole moving row. The canary entropy judge credits only lowercase-hex runs of 32+ chars; no base64url run and no hex sub-run of it reaches the 127-bit bar, so the small-integer write never attributes (db_row_diff_unattributed_change).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-ownership.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An actor-chosen base64url token is no host mutation canary",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the written base64url value is no credited host draw, so the write is unattributed."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1,\"title\":\"status board\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "title": "kovo_tc_Zq3xT9bLw2Vn8RkYp4HcJd"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "kovo_tc_Zq3xT9bLw2Vn8RkYp4HcJd"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "kovo_tc_Zq3xT9bLw2Vn8RkYp4HcJd"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1,\"title\":\"kovo_tc_Zq3xT9bLw2Vn8RkYp4HcJd\"}"
+    },
+    {
+      "id": "r3",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/7",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "kovo_tc_Zq3xT9bLw2Vn8RkYp4HcJd"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member wrote a base64url token into the owner's widget 1.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/widgets/1"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a base64url token is no credited host canary draw\" }"
+  },
+  "source": "independent_review"
+}

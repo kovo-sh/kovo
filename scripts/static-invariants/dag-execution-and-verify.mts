@@ -1,8 +1,8 @@
 /**
  * Execution / exec-verify layer DAG (Council 15 Phase 2B), static half of `tests/dag-execution-and-verify.test.ts`
- * (the re-export identity and class-chain pins stay runtime tests there):
+ * (the re-export identity and flat-facade helper pins stay runtime tests there):
  *
- * - the `Execution` scheduler (`execution.ts` + its `orchestration/execution-*` class-chain layers) adds no edge the
+ * - the `Execution` scheduler (`execution.ts` + its `orchestration/execution-*` helper modules) adds no edge the
  *   layer map forbids (never the confirmation kernel or `lifecycle.ts`); residual upward edges outside the stream's
  *   lease are pinned down-only (a new one fails, an inverted one must be deleted from the pin);
  * - the inline verifier (`verify/inline/exec-verify*.ts`) never imports `orchestration`.
@@ -51,12 +51,12 @@ function forbiddenEdges(ctx: RepoInvariantContext, files: readonly string[]): st
 export const invariant: RepoInvariant = {
   id: 'dag-execution-and-verify',
   description:
-    'Execution class chain adds no upward edge; inline verifier never imports orchestration',
+    'Execution facade + helper modules add no upward edge; inline verifier never imports orchestration',
   check(ctx) {
     const out: string[] = []
     const execution = [EXECUTION, ...siblings(ctx, ORCHESTRATION, 'execution-')]
     if (execution.length < 7)
-      out.push(`expected the execution facade + >= 6 class-chain layers, got ${execution.length}`)
+      out.push(`expected the execution facade + >= 6 helper modules, got ${execution.length}`)
     const edges = forbiddenEdges(ctx, execution)
     for (const e of edges) if (!RESIDUAL_UPWARD_EDGES.includes(e)) out.push(`new upward edge ${e}`)
     for (const e of RESIDUAL_UPWARD_EDGES)

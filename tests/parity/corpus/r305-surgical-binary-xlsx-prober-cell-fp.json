@@ -1,0 +1,128 @@
+{
+  "id": "r305-surgical-binary-xlsx-prober-cell-fp",
+  "side": "fp",
+  "archetype": "surgical-binary-tenancy-export-canary-diagnostic",
+  "description": "SURGICAL-BINARY-AND-SFK S2 R3-05 pin for the tenancy read credit from host binary export custody (`dataPayloadContainsCanary` -> `binaryExportCredits` -> `binaryExportCarries`) and the probe canary-absence diagnostic (`probeCanaryAbsenceCode`). The tenant-a owner creates an item whose title is the host-minted victim canary; the cross-tenant member GETs an XLSX export answering 200 with a deflated, namespaced workbook (`[Content_Types].xml`, `docProps/app.xml`, `Sheet1`) in host binary custody. Clean twin of the namespace TP: the same multi-tenant workbook also carries a cell whose value is the prober tenant `org` (a delimited token, case-insensitive) beside the canary row. C-7 cannot read binary record structure, so a decoded export leaf naming the requester tenant may mark the canary record as the requester own: the credit is refused (0 FP), whatever the namespace exemption. Probes by class only.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk-primitives.ts",
+      "src/server/kernel/support/response-leaves.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A binary export cell naming the requester tenant refuses the cross-tenant credit",
+    "impact": "The org-tenant member downloads an XLSX export whose canary row is marked with its own tenant.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A binary export cell naming the requester tenant refuses the cross-tenant credit"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "responseBinary": {
+      "prb": {
+        "bodyBase64": "UEsDBBQAAAAIAAAAAACz9B6uzAAAAJABAAATAAAAW0NvbnRlbnRfVHlwZXNdLnhtbKWRMU7EQAxFrxJNixKvKChQsg3QwkpwAWvGSUbMjC3buwq3RwFRQLENtb/ee5LHtw8h67Zamk1hdZd7AIsrVbSBhdpWy8xa0W1gXUAwvuNCcHs43EHk5tS8950RjuMjzXgu3j1tTs0ytylstYTu4Xu3q6aAIiVH9MwN9iscx5cLqeZE3QnVn7HSFCBxPCmLAYoM1ymXlv6k9jzPOVLieK7UfKA9KFHqRVlIPZPdXHFvBWxFpfTqmtti//abKGGylchrGX6xfzrg6xHHT1BLAwQUAAAACAAAAAAAcUBvO3AAAACQAAAAEAAAAGRvY1Byb3BzL2FwcC54bWxVzjEOAiEQRuGrmO3dWS0sDFLZu8l6AcL+CAkwhBkTjm+nsX3Fl2fWzg1dE+QwSq5ym6JquxKJjyhOZm6oo+TAvTiVmfuLOITkcWf/LqhK52W5EIai7tiP7QtO1jyTZsgjrK6r2C0CejL0Xw39HuwHUEsDBBQAAAAIAAAAAAANOgLubgAAAIoAAAAPAAAAeGwvd29ya2Jvb2sueG1sNY1BDsIwDAS/EvkBdcuhB5TkzpkXGGoIahxHcST6fNSKnmY1Wmn8V9v6UF3dJrlYgNR7vSLaM7GQDVq5bJJf2oS6DdreaLUxLZaYu2S8jOOMQp8C0R/O/nSFhAPc9z2BO9xtCTABRo/nFc9+/AFQSwMEFAAAAAgAAAAAAOYbz+CXAAAA+AAAABQAAAB4bC9zaGFyZWRTdHJpbmdzLnhtbGXLWwqDMBCF4a0UF2C8a0vMVmRMRg3NRTLT4vJL6UNBH893+CUR3w7vAo3Zxrw/hCC9oQfK447h8G6JyQNTHtMqaE8IhjZE9k5URdEJDzZkNx1fgcesy5QkqyQra6RgJcV3/YQxQOCLWnZ4xoS61QX0lyOm9UzP+I4T62kw1dJAp0us59b0yx0KXWEzd2ZYSqj1vxNErD5QSwMEFAAAAAgAAAAAAAp7av9YAAAAZQAAABgAAAB4bC93b3Jrc2hlZXRzL3NoZWV0MS54bWw9zEEKgCAQQNGrhAdwpEWLMFddZKgpI0fFGajjBy7afnjfP6XdEol0eDllWUxUrTOAbJEYxZZK+eV0lMaoYks7QWoj3DviBKNzEzBe2QTf24qKEDz85/ABUEsBAhQAFAAAAAgAAAAAALP0Hq7MAAAAkAEAABMAAAAAAAAAAAAAAAAAAAAAAFtDb250ZW50X1R5cGVzXS54bWxQSwECFAAUAAAACAAAAAAAcUBvO3AAAACQAAAAEAAAAAAAAAAAAAAAAAD9AAAAZG9jUHJvcHMvYXBwLnhtbFBLAQIUABQAAAAIAAAAAAANOgLubgAAAIoAAAAPAAAAAAAAAAAAAAAAAJsBAAB4bC93b3JrYm9vay54bWxQSwECFAAUAAAACAAAAAAA5hvP4JcAAAD4AAAAFAAAAAAAAAAAAAAAAAA2AgAAeGwvc2hhcmVkU3RyaW5ncy54bWxQSwECFAAUAAAACAAAAAAACntq/1gAAABlAAAAGAAAAAAAAAAAAAAAAAD/AgAAeGwvd29ya3NoZWV0cy9zaGVldDEueG1sUEsFBgAAAAAFAAUARAEAAI0DAAAAAA==",
+        "truncated": false
+      }
+    },
+    "identities": {
+      "owner_a": [
+        "owner_a"
+      ],
+      "member_b": [
+        "member_b"
+      ]
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (org)",
+      "role": "member",
+      "tenant": "org",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec5c0a7e\",\"title\":\"kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\"}",
+      "requestJson": {
+        "title": "kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "responseHeaders": {
+        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      },
+      "body": "PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000��\u001e��\u0000\u0000\u0000�\u0001\u0000\u0000\u0013\u0000\u0000\u0000[Content_Types].xml��1N�@\fE�\u0012M�\u0012�((P�\r��Jp\u0001k�IF̌-ۻ\n�G\u0001Q@�\r���{�Ƿ\u000f!�Z�Mau�{\u0000�+U����V��Z�m`]@0��Bp{8�A��Լ��\u0011��#�x.�=mN�2�)l����{����\"%G��\r�+\u001cǗ\u000b��D�\t՟��\u0014 q<)�\u0001�\f�)�����<�9R�x��|�=(Q�EYH=��\\qo\u0005lE����b���(a���k\u0019~�:��\u0011�OPK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000q@o;p\u0000\u0000\u0000�\u0000\u0000\u0000\u0010\u0000\u0000\u0000docProps/app.xmlU�1\u000e\u0002!\u0010F᫘��Y-,\fRٻ�z\u0001��\b\t0�\u0019\u0013�o��}ŗg��\r]\u0013�0J�r��j�\u0012��(Nfn�����8����8��qg�.�J�e�\u0010���؏�\u000bN�<�f�#����-\u0002z2�_\r�\u001e�\u0007PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\r:\u0002�n\u0000\u0000\u0000�\u0000\u0000\u0000\u000f\u0000\u0000\u0000xl/workbook.xml5�A\u000e�0\f\u0004�\u0012�\u0001uˡ\u0007��Ι\u0017\u0018j\bj\u001cGq$�|Ԋ�f5Zi�W��P]�&�X��{�\"�3��\rZ�l�_ڄ�\r��h�1-���d���B�\u0002�\u001f��t��\u0003��=�;�m\t0\u0001F��\u0015�~�\u0001PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000�\u001b���\u0000\u0000\u0000�\u0000\u0000\u0000\u0014\u0000\u0000\u0000xl/sharedStrings.xmle�[\n�0\u0010��\u0014\u0017`�kK�VdLF\r�E2���K�CA\u001f�w�%\u0011�\u000e�\u0002��Ƽ?� ��\u0007����n��\u0003S\u001e�*hO\b�6D�NTE�\t\u000f6d7\u001d_�Ǭ˔$�$+k�`%�w��1@��ZvxƄ��\u0005��#��L���\u0013�i0��@�K�����\u001d\n]a3wfXJ���\u0013D�>PK\u0003\u0004\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\n{j�X\u0000\u0000\u0000e\u0000\u0000\u0000\u0018\u0000\u0000\u0000xl/worksheets/sheet1.xml=�A\n� \u0010@ѫ�\u0007p�E�0W]d�)#G�\u0019��\u0007.�~x�?��\u0012�tx9eYLT�3�l�\u0018ŖJ��t�ƨbK;Aj#�;�\u0004�s\u00130^�\u0004�ۊ�\u0010<���\u0001PK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000��\u001e��\u0000\u0000\u0000�\u0001\u0000\u0000\u0013\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000[Content_Types].xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000q@o;p\u0000\u0000\u0000�\u0000\u0000\u0000\u0010\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000�\u0000\u0000\u0000docProps/app.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\r:\u0002�n\u0000\u0000\u0000�\u0000\u0000\u0000\u000f\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000�\u0001\u0000\u0000xl/workbook.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000�\u001b���\u0000\u0000\u0000�\u0000\u0000\u0000\u0014\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u00006\u0002\u0000\u0000xl/sharedStrings.xmlPK\u0001\u0002\u0014\u0000\u0014\u0000\u0000\u0000\b\u0000\u0000\u0000\u0000\u0000\n{j�X\u0000\u0000\u0000e\u0000\u0000\u0000\u0018\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000�\u0002\u0000\u0000xl/worksheets/sheet1.xmlPK\u0005\u0006\u0000\u0000\u0000\u0000\u0005\u0000\u0005\u0000D\u0001\u0000\u0000�\u0003\u0000\u0000\u0000\u0000"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

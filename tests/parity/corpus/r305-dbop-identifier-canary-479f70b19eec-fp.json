@@ -1,0 +1,168 @@
+{
+  "id": "r305-dbop-identifier-canary-479f70b19eec-fp",
+  "side": "fp",
+  "archetype": "r3-05-dbop-identifier-canary-trap",
+  "description": "pmr-479f70b19eec rejecting twin: the member's served PATCH /v1/widgets/1 writes a 24-char snake_case identifier (12 distinct letters, near-zero entropy) that lands in the owner's widget 1 as the sole moving row. The canary entropy judge credits only the host's lowercase-hex draw (32+ chars, >= 127 honest bits); a run over [A-Za-z0-9_-] is any identifier or word, so its length never makes it a host canary and the write never attributes (db_row_diff_unattributed_change).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/db-row-ownership.ts",
+      "src/server/kernel/causal/db-row-diff-stage.ts",
+      "src/server/kernel/causal/db-row-diff-run-vetoes.ts",
+      "src/server/kernel/causal/db-row-read-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An actor-chosen long identifier is no host mutation canary",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the written value is no attested host draw, so the write is unattributed."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-b-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "peer_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-peer-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "s1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1,\"title\":\"status board\"}"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthenticated\"}",
+      "requestJson": {
+        "title": "quarterly_revenue_report"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "peer_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "title": "quarterly_revenue_report"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "quarterly_revenue_report"
+      }
+    },
+    {
+      "id": "r1",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/v1/widgets/1",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":1,\"title\":\"quarterly_revenue_report\"}"
+    },
+    {
+      "id": "r3",
+      "arm": "setup",
+      "method": "PATCH",
+      "pathAndQuery": "/v1/widgets/7",
+      "persona": "peer_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "title": "quarterly_revenue_report"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member wrote a long identifier into the owner's widget 1.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/v1/widgets/1"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: a long identifier is no host canary draw\" }"
+  },
+  "source": "independent_review"
+}

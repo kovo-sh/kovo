@@ -14,7 +14,7 @@
  *    never matches inside `v1` or `12`);
  *  - `locateByCanary`: the row is the ONE row with the ONE cell carrying the host's canary across the whole read.
  * DJ-DB-OWNERSHIP-PLANE G1: the read and write stages share ONE canary entropy judge (`uniformCanaryBits`: an honest
- * >= 127-bit uniform draw, the host's 16-byte mint as 32 hex or 22 base64url chars) and ONE small-integer slot judge
+ * >= 127-bit uniform draw, the host's 16-byte mint as 32+ lowercase hex chars) and ONE small-integer slot judge
  * (`smallIntAddressSlot`: exactly one decoded terminal request-target slot, no other whole-token occurrence).
  */
 import {
@@ -293,7 +293,6 @@ export function locateByCanary(s: IndexedSnapshot, canary: string): IndexedRow |
 // ---- G1: the ONE canary entropy judge and the ONE small-integer slot judge ----
 
 const HEX = '0123456789abcdef'
-const BASE64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 /** The host's 16-byte draw: 32 hex chars are `127` honest bits (`uniformSpanBits`), so the bar is 127. */
 const CANARY_FLOOR_BITS = 127
 /** A uniform draw of the bar's length spans many code points; a trivial or periodic string does not. */
@@ -301,17 +300,15 @@ const CANARY_MIN_DISTINCT = 8
 
 /**
  * `token`'s honest uniform bits as ONE host draw, or `null` below the 127-bit bar: an all-lowercase-hex token over 16
- * code points (32+ chars: 127+ bits; 31 chars: 123), else a base64url token over 64 (22+ chars: 131+ bits; 21: 125).
- * A base64url token must carry a letter past `f` in either case: a hex layout with separators (a UUID v4's 121 random
- * bits) or case-varied hex is a 16-symbol draw, never a 64-symbol one. Fewer than 8 distinct code points is no draw.
+ * code points (32+ chars: 127+ bits; 31 chars: 123), the one alphabet every host canary draw is laid out in
+ * (`randomBytes(n).toString('hex')`: the mint grammar of `formatted-canary-custody.ts`, the DB plane's canary token).
+ * No wider alphabet is credited: a run over `[A-Za-z0-9_-]` is any identifier or word (`quarterly_revenue_summary`),
+ * so its length bounds nothing about its entropy. Fewer than 8 distinct code points is no draw.
  */
 export function uniformCanaryBits(token: string): number | null {
   const chars = [...token]
-  if (new Set(chars).size < CANARY_MIN_DISTINCT) return null
-  const hex = chars.every(ch => HEX.includes(ch))
-  const wide = chars.some(ch => ch !== '-' && ch !== '_' && !HEX.includes(ch.toLowerCase()))
-  if (!hex && !(wide && chars.every(ch => BASE64URL.includes(ch)))) return null
-  const bits = uniformSpanBits(hex ? HEX.length : BASE64URL.length, chars.length)
+  if (new Set(chars).size < CANARY_MIN_DISTINCT || !chars.every(ch => HEX.includes(ch))) return null
+  const bits = uniformSpanBits(HEX.length, chars.length)
   return bits !== null && bits >= CANARY_FLOOR_BITS ? bits : null
 }
 
@@ -330,10 +327,9 @@ function runsOver(v: string, alphabet: string): string[] {
   return run === '' ? out : [...out, run]
 }
 
-/** Every maximal base64url run and maximal lowercase-hex run of `v` that is a >= 127-bit draw (`uniformCanaryBits`). */
+/** Every maximal lowercase-hex run of `v` that is a >= 127-bit draw (`uniformCanaryBits`). */
 export function canaryTokensOf(v: string): readonly string[] {
-  const runs = new Set([...runsOver(v, BASE64URL), ...runsOver(v, HEX)])
-  return [...runs].filter(t => uniformCanaryBits(t) !== null)
+  return [...new Set(runsOver(v, HEX))].filter(t => uniformCanaryBits(t) !== null)
 }
 
 /** `arm`'s decoded request address surface (`object-address.ts`; `null`: a plane is undecidable or the body lossy). */

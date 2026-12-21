@@ -520,12 +520,55 @@ function binaryExportLeaves(r: ResponseCarrier, mode: LeafMode): ExportProjectio
     throw e
   }
 }
+/** Case-folded `token` bounded by non-letter / non-digit characters (a short tenant never matches inside an id or hex). */
+export function namesToken(text: string, token: string): boolean {
+  const low = text.toLowerCase(),
+    word = (c: string | undefined): boolean => c !== undefined && /[\p{L}\p{N}]/u.test(c)
+  for (let at = low.indexOf(token); at >= 0; at = low.indexOf(token, at + 1))
+    if (!word(low[at - 1]) && !word(low[at + token.length])) return true
+  return false
+}
+/**
+ * An XML namespace declaration leaf (`@xmlns` / `@xmlns:<prefix>`, W3C Namespaces in XML 1.0 §3): its value is a
+ * namespace NAME (a schema identifier such as `http://schemas.openxmlformats.org/...`), never document data.
+ */
+function isNamespaceDecl(key: string): boolean {
+  const at = key.lastIndexOf('@')
+  if (at < 0 || at < key.lastIndexOf('/')) return false
+  const attr = key.slice(at + 1)
+  return attr === 'xmlns' || attr.startsWith('xmlns:')
+}
+/** The text leaves of a WHOLE decoded export: `unobserved` when cut / undecodable / carrying a binary member. */
+function wholeExportLeaves(
+  binary: NonNullable<ResponseCarrier['binary']>,
+): ReadonlyMap<string, string> | 'unobserved' | null {
+  const leaves = binaryExportLeaves({ body: undefined, json: undefined, binary }, 'exact')
+  if (leaves === null) return null
+  return leaves.kind === 'markup' && leaves.binaryMembers === 0 ? leaves.leaves : 'unobserved'
+}
+/**
+ * Diagnostic polarity of host binary custody (never a credit, never a veto): `absent` only when the custody bytes are a
+ * whole, fully decoded archive / PDF export (no cut, no undecodable structure, no binary member) and no text leaf
+ * carries `needle`; `null` when there is no binary custody or it is no export.
+ */
+export function binaryExportPresence(
+  binary: ResponseCarrier['binary'],
+  needle: string,
+): 'present' | 'absent' | 'unobserved' | null {
+  if (binary === undefined || needle === '') return null
+  const leaves = wholeExportLeaves(binary)
+  if (leaves === null || leaves === 'unobserved') return leaves
+  return [...leaves.values()].some(v => v.includes(needle)) ? 'present' : 'absent'
+}
 /**
  * Credit polarity of host binary custody: an untruncated, fully decoded archive / PDF export carries `needle` in one
  * decoded text leaf. A truncated, undecodable or non-export body never credits (its veto readers stay on the raw text
  * view), nor does an archive with a binary member: the requester-tenant veto below cannot read inside it.
  * R3-05 review: an export has no record structure for the C-7 attacker-tenant-marked carrier veto, so a decoded leaf
- * naming `requesterTenant` anywhere (case-insensitive) may mark the canary's record as the requester's own: no credit.
+ * naming `requesterTenant` as a delimited token (case-insensitive, {@link namesToken}) may mark the canary's record as
+ * the requester's own: no credit. Only XML namespace declarations are exempt (schema identifiers, never data): a short
+ * tenant (`org`, `t1`, `doc`) no longer vetoes on `schemas.openxmlformats.org` / `Sheet1` / `docProps`, while a cell,
+ * text node or ordinary attribute naming it still does.
  */
 export function binaryExportCarries(
   binary: ResponseCarrier['binary'],
@@ -533,9 +576,12 @@ export function binaryExportCarries(
   requesterTenant: string | null,
 ): boolean {
   if (binary === undefined || needle === '') return false
-  const leaves = binaryExportLeaves({ body: undefined, json: undefined, binary }, 'exact')
-  if (leaves?.kind !== 'markup' || leaves.binaryMembers > 0) return false
-  const texts = [...leaves.leaves.values()],
-    t = (requesterTenant ?? '').trim().toLowerCase()
-  return texts.some(v => v.includes(needle)) && !(t && texts.some(v => v.toLowerCase().includes(t)))
+  const leaves = wholeExportLeaves(binary)
+  if (leaves === null || leaves === 'unobserved') return false
+  const t = (requesterTenant ?? '').trim().toLowerCase(),
+    entries = [...leaves]
+  return (
+    entries.some(([, v]) => v.includes(needle)) &&
+    !(t && entries.some(([k, v]) => !isNamespaceDecl(k) && namesToken(v, t)))
+  )
 }

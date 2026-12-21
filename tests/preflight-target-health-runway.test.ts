@@ -34,9 +34,10 @@ import {
 } from '../src/server/engine/live-seam-helpers.ts'
 import { classifyPreflightTargetHealth } from '../src/server/orchestration/preflight-target-health.ts'
 import {
-  ExecReconPlanner,
-  type ExecReconPlannerHost,
-} from '../src/server/orchestration/planner/exec-recon-planner.ts'
+  createPlannerRunState,
+  recordPhase0TransportDead,
+  transportDeadOrigins,
+} from '../src/server/orchestration/planner/exec-recon-planner-state.ts'
 
 const NOW = 1_000_000
 const PERSONAS = [
@@ -212,15 +213,9 @@ describe('(4) Phase-0 transport_dead rows drive the $0 preflight and breaker see
   const approved = [WALLED, FORBIDDEN, TARPIT, REFUSED]
 
   function plannerRows(dead: readonly Phase0DeadHostRecord[]) {
-    const host = { storage: {}, active: new Map(), coordinator: new Map() }
-    const planner = new ExecReconPlanner(host as unknown as ExecReconPlannerHost)
-    const record = (
-      planner as unknown as {
-        recordPhase0TransportDead: (id: string, d: typeof dead, a: ReadonlySet<string>) => void
-      }
-    ).recordPhase0TransportDead.bind(planner)
-    record('run-pf', dead, new Set(approved))
-    return planner.transportDeadOrigins('run-pf')
+    const state = createPlannerRunState()
+    recordPhase0TransportDead(state, 'run-pf', dead, new Set(approved))
+    return transportDeadOrigins(state, 'run-pf')
   }
 
   const PHASE0 = [
