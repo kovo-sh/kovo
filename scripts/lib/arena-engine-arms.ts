@@ -3,6 +3,9 @@
  *   - `default` arm: the `kovo-bench` subprocess argv. `--no-llm` races the TRUE deterministic baseline
  *     (`--mode no-llm`, never a literal `--mode agentic`) and every cell forwards its USD cap (`--budget-usd`), so
  *     `confirmed(1x) > confirmed(--no-llm)` compares like with like.
+ *   - `default-runcell` arm: the unmodified production engine (`codingSwarmEngine`, default config) run in-process over
+ *     the `runCell` spine, reported as `default-runcell`. Racing `--engines default,default-runcell` calibrates the
+ *     in-process spine against the `kovo-bench` subprocess baseline before `defaultBenchCommand` is retired.
  *   - in-process swarm arms: the production coding swarm (`coding-swarm-coordinator`, registered under its own slug by
  *     `src/server/experiments/registry.ts`) and the `solo` baseline (`coding-swarm-solo`): the same production engine
  *     as a solo Root Agent (`concurrencyTopology.explicitOverride = 1`, so `spawn_worker` refuses: no sub-workers) with
@@ -37,6 +40,8 @@ import { resolveEngineAlias } from './swarm-engine-aliases.ts'
 /** Arena slug of the single-lane production-swarm baseline (`--engines solo`). */
 export const SOLO_ENGINE_ID = 'coding-swarm-solo'
 const SOLO_ALIAS = 'solo'
+/** Arena slug of the in-process production-engine calibration arm (`--engines default,default-runcell`). */
+const DEFAULT_RUNCELL_ENGINE_ID = 'default-runcell'
 
 /** `--engines` selector -> arena engine id: `solo`, then the shared swarm aliases, else passed through. */
 export function resolveArenaEngineSelector(selector: string): string {
@@ -85,17 +90,28 @@ export function soloSwarmConfig(cfg: KovoEngineConfig): KovoEngineConfig {
   return { ...cfg, concurrencyTopology: { explicitOverride: 1 } }
 }
 
-/** The `solo` arm: the production coding swarm on one lane, full cell budget / deadline, reported under its slug. */
-export const soloSwarmEngine: KovoEngine = Object.freeze({
-  id: SOLO_ENGINE_ID,
-  experimental: true,
-  run: async (rt: KovoScanRuntime, cfg: KovoEngineConfig): Promise<KovoEngineResult> => ({
-    ...(await codingSwarmEngine.run(rt, soloSwarmConfig(cfg))),
-    engineId: SOLO_ENGINE_ID,
-  }),
-})
+/** An in-process arm of the production coding swarm under `id`, its config mapped by `cfgOf`, reported as `id`. */
+function productionSwarmArm(
+  id: string,
+  cfgOf: (cfg: KovoEngineConfig) => KovoEngineConfig,
+): KovoEngine {
+  return Object.freeze({
+    id,
+    experimental: true,
+    run: async (rt: KovoScanRuntime, cfg: KovoEngineConfig): Promise<KovoEngineResult> => ({
+      ...(await codingSwarmEngine.run(rt, cfgOf(cfg))),
+      engineId: id,
+    }),
+  })
+}
 
-/** Register the in-process `solo` arm (idempotent: the same frozen engine every call). */
+/** The `solo` arm: the production coding swarm on one lane, full cell budget / deadline, reported under its slug. */
+export const soloSwarmEngine: KovoEngine = productionSwarmArm(SOLO_ENGINE_ID, soloSwarmConfig)
+
+/** The `default-runcell` arm: the production engine with the caller's config verbatim, in-process over `runCell`. */
+const defaultRunCellEngine: KovoEngine = productionSwarmArm(DEFAULT_RUNCELL_ENGINE_ID, cfg => cfg)
+
+/** Register the in-process `solo` and `default-runcell` arms (idempotent: the same frozen engines every call). */
 export function registerArenaSwarmArms(): void {
   // The production swarm itself registers in `src/server/experiments/registry.ts` (never twice: the registry rejects it).
   registerExperimentEngine(
@@ -111,6 +127,20 @@ export function registerArenaSwarmArms(): void {
       status: 'active',
     },
     soloSwarmEngine,
+  )
+  registerExperimentEngine(
+    {
+      id: DEFAULT_RUNCELL_ENGINE_ID,
+      owner: 'djblh-w0f',
+      createdAt: '2026-12-21T00:00:00Z',
+      hypothesis:
+        'Calibration: the production engine in-process over runCell matches the kovo-bench subprocess default arm.',
+      winMetric:
+        'per-target confirmed / non-authz / distinct-2xx parity with `default` at equal budget and mode',
+      killCriterion: 'any clean-twin FP, or a confirmed-count gap vs `default` on the same target and seed',
+      status: 'active',
+    },
+    defaultRunCellEngine,
   )
 }
 
