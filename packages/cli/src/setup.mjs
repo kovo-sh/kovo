@@ -82,6 +82,7 @@ import {
   labData,
   labOutcome,
   liveLabBoot,
+  pollLabTask,
   pollTask,
   progressText,
   rebootLab,
@@ -359,7 +360,9 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   const live = await reviveStack(local, home, state, deps, deadline, announce)
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
-  const lab = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce)
+  // The window shows a lab failure but leaves it for the agent, which must read it before another boot starts.
+  const reader = surface === 'resume_window' ? 'window' : 'agent'
+  const lab = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader)
   if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
   const finishSkipped = flags['model-key'] || flags['key-stdin']
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
@@ -469,7 +472,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
         }
         const projectId = labProjectId(state, repo)
         const task = { kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE, projectId }
-        const poll = await pollTask(local, home, live?.task ?? { ...task, service: null, port: null }, deps, deadline)
+        const poll = await pollLabTask(local, home, live?.task ?? { ...task, service: null, port: null }, deps, deadline, reader)
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
         const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason }
         outcome = labOutcome(result, { ...labData(result), source })
@@ -513,7 +516,7 @@ async function runSetup(ctx, flags, deps, home, surface, show, recordEmit) {
   // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
   // before the lab answers again.
   if (!revivedOnly) {
-    const after = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce)
+    const after = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader)
     if (after.kind !== 'live') return emitLabRevival(emit, state, after)
   }
   // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
@@ -546,13 +549,17 @@ async function labIsDown(ctx, home, state, deps) {
 }
 
 /**
- * Restore a booted lab that went down; boot it again (reusing setup's project) when Kovo has no record of it.
+ * Restore a booted lab that went down; boot it again (reusing setup's project) when Kovo has no record of it. A poll
+ * of a reboot under way keeps its task and source: the repo is copied (into the WSL distro) only when a boot starts.
+ * @param {import('./setup-jobs.mjs').LabJobReader} reader
  * @returns {Promise<Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'unrecorded' }>>}
  */
-async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce) {
-  const lab = await reviveLab(local, home, state, deps, deadline, announce)
+async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce, reader) {
+  const lab = await reviveLab(local, home, state, deps, deadline, announce, reader)
   if (lab.kind !== 'unrecorded') return lab
   const repo = state.app.path
+  const live = liveLabBoot(home, repo, ctx.now())
+  if (live) return rebootLab(local, home, live.task, deps, deadline, announce, reader)
   const source = await labSource(ctx, deps, runtime, repo)
   if (source.kind === 'blocked') return { kind: 'failed', result: { kind: 'error', reason: redactText(source.reason) } }
   const projectId = labProjectId(state, repo)
@@ -560,7 +567,7 @@ async function reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadlin
     kind: 'lab_boot', repo, labRoot: source.path, source: source.kind, composeFile: LAB_COMPOSE_FILE,
     service: null, port: null, projectId,
   }
-  return rebootLab(local, home, task, deps, deadline, announce)
+  return rebootLab(local, home, task, deps, deadline, announce, reader)
 }
 
 /** A start job that did not leave Kovo live. @param {import('./setup-jobs.mjs').StackRevival} started */
@@ -709,7 +716,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
       service: flags.service ?? null, port, projectId,
     }
     // Boots take minutes: the boot runs in the per-lab background job (shared with setup) and this call polls it.
-    const poll = await pollTask(ctx, home, task, deps, deadline)
+    const poll = await pollLabTask(ctx, home, task, deps, deadline, 'agent')
     if (poll.kind === 'running') {
       return emit(
         'ok',
