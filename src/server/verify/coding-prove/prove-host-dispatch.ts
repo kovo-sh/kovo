@@ -4,7 +4,6 @@
  * `kovo.diff` probe phase's first hop) and
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
-import { setTimeout as delay } from 'node:timers/promises'
 import type {
   RuntimeHostCookieCustody,
   RuntimeHttpResponse,
@@ -12,10 +11,9 @@ import type {
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 import { hopJarLineageOf } from '../../boundary/transport/broker-response-custody.ts'
 import { sendWithOriginDownResend } from './auto-armer/engine.ts'
-import { TARGET_LOAD_POLICY_DEFAULTS, classifyTargetLoadStatus } from '../../target-load-policy.ts'
+import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { chainAblationStamper, proveExchangeStamper } from './prove-exchange-custody.ts'
 import { resolveProveWire, sendChainDecoyFirst } from './prove-chain-ablation.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -60,7 +58,7 @@ import {
   type ProveHopQuiesce,
 } from './prove-round-quiesce.ts'
 import { hopPlantOf, type HopPlantProvenance } from './prove-quiet-window.ts'
-import type { ProveRoundClock } from './prove-realm-microtasks.ts'
+import { sendThroughThrottle } from './prove-hop-throttle.ts'
 import {
   dispatchPersonaOf,
   exchangeCredentialFingerprintOf,
@@ -88,46 +86,13 @@ import { acquireSurfaceCsrfPreWindow, anonControlJarOf } from './auto-armer/csrf
 import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
 import { custodyMintsOf, hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
 import { retryAfterWireOf } from './prove-rate-limit-probe.ts'
-
-/**
- * A pre-wire `BrokerThrottled` deferral (zero bytes left — typically an explore burst's 429 cooldown on the origin) is
- * pacing, never a round failure: the hop waits out `retryAfterMs` (else one circuit backoff base) inside its own round
- * deadline — `aroundWait` wraps the sleep, so an `origin_subspan` round yields its exclusive hold across it (C100 M3;
- * a quiet-window round keeps its window) — then re-admits with a fresh custody stamp. A retry window that already
- * reaches past the round clock's remaining budget is deferred at once (no doomed sleep): the hop surfaces the typed
- * `BROKER_THROTTLED` fact, never an untyped `transport_error` / `sandbox_timeout`.
- */
-async function sendThroughThrottle<T>(
-  core: ProveHostCore,
-  clock: ProveRoundClock,
-  signal: AbortSignal,
-  send: () => Promise<T>,
-  aroundWait: (wait: () => Promise<void>) => Promise<void>,
-): Promise<T> {
-  for (;;) {
-    try {
-      return await send()
-    } catch (err) {
-      const throttle = brokerThrottleOf(err)
-      if (throttle === null) throw err
-      const waitMs =
-        throttle.retryAfterMs > 0
-          ? throttle.retryAfterMs
-          : TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffBaseMs
-      const remainingMs = clock.drainTimeoutMs()
-      if (remainingMs !== undefined && waitMs >= remainingMs) {
-        core.onCounter?.('coding_prove.broker_throttled_deferred')
-        throw throttle
-      }
-      core.onCounter?.('coding_prove.broker_throttled_wait')
-      await aroundWait(() =>
-        delay(waitMs, undefined, { signal }).catch(() => {
-          throw throttle
-        }),
-      )
-    }
-  }
-}
+import {
+  forkDialWireOf,
+  recordForkScope,
+  roundHopDialOf,
+  sendForkIsolatedDecoy,
+  type HopDial,
+} from './prove-fork-universe.ts'
 
 export async function dispatchExchange(
   core: ProveHostCore,
@@ -169,12 +134,16 @@ export async function dispatchPreparedExchange(
           ...{ ...prepared, ...d, wireArm: 'chain_ablation_decoy' },
           vaultSecrets: NO_HOP_VAULT_SECRETS,
         }
-        const decoySent = await sendAdmittedExchange(core, state, decoy, admission).catch(err => {
-          throw proveSendFailureOf(err, 'http')
+        // P5C: inside a probe fork the decoy runs on its own replayed sibling fork (`prove-fork-universe.ts`).
+        const isolated = await sendForkIsolatedDecoy(core, state, decoy, async hop => {
+          const decoySent = await sendAdmittedExchange(core, state, hop, admission).catch(err => {
+            throw proveSendFailureOf(err, 'http')
+          })
+          admission = decoySent.admission
+          return decoySent.sent
         })
-        admission = decoySent.admission
-        const ledger: PreparedExchange = { ...decoy, persona: d.ledgerActor }
-        return recordPreparedExchange(core, state, ledger, decoySent.sent).exchangeId
+        const ledger: PreparedExchange = { ...isolated.decoy, persona: d.ledgerActor }
+        return recordPreparedExchange(core, state, ledger, isolated.sent).exchangeId
       },
       (name, delta) => core.onCounter?.(name, delta),
     )
@@ -211,8 +180,13 @@ export interface PreparedExchange {
   readonly vaultSecrets: HopVaultSecrets
   /** Broker 401 re-auth retry off: after a recorded revocation event, or a host-brokered memberAlive read (H3). */
   readonly disableAutoReauth: boolean
-  /** `chain_ablation_decoy`: a chain value ablation control (stamped `ablation_control`, never custody). */
-  readonly wireArm: 'hop' | 'chain_ablation_decoy'
+  /**
+   * `chain_ablation_decoy`: a chain value ablation control (stamped `ablation_control`, never custody); `fork_replay`: a
+   * probe-fork hop replayed verbatim on a decoy's sibling fork (no custody stamp, never recorded on the round).
+   */
+  readonly wireArm: 'hop' | 'chain_ablation_decoy' | 'fork_replay'
+  /** P5C: where the hop's socket dials (captured at prepare time: the live target, or a checked-out fork universe). */
+  readonly dial: HopDial
   /** C100 M3: the hop's host plant provenance (its URL's planted twin keys), input of its isolation witness. */
   readonly plant: HopPlantProvenance
   /** The round jar session key the hop rides (the round's own, or one of its ephemeral anonymous control jars). */
@@ -393,6 +367,7 @@ async function prepareHop(
     ...{ ...resolved, resolvedHeaders: vault.headers, resolvedBody: vault.body },
     ...{ vaultSecrets: vault.secrets, disableAutoReauth: rideFrozen },
     wireArm: 'hop' as const,
+    dial: roundHopDialOf(state),
     plant: hopPlantOf(state.canaries, urlHandles, usedHandles),
     sessionKey: state.personaSessionOf(persona),
     hopRole: role,
@@ -460,6 +435,7 @@ async function sendAdmittedExchange(
           ...(p.rawReq.csrf !== undefined ? { csrf: p.rawReq.csrf } : {}),
           ...(p.followRedirects ? { followRedirects: true } : {}),
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),
+          ...forkDialWireOf(p.dial),
           ...retryAfterWireOf(state.retryAfter),
           session: p.sessionKey,
           caller: state.caller,
@@ -474,7 +450,7 @@ async function sendAdmittedExchange(
         },
         p.signal,
         // Explore rounds carry zero custody: no stamp is ever minted on the process host oracle.
-        state.explore
+        state.explore || p.wireArm === 'fork_replay'
           ? undefined
           : p.wireArm === 'chain_ablation_decoy'
             ? chainAblationStamper
@@ -571,6 +547,7 @@ export function recordPreparedExchange(
     }),
   })
   rememberProveWireBody(committed, p.resolvedWireBody)
+  recordForkScope(state, committed.exchangeId, p, res.status)
   return committed
 }
 

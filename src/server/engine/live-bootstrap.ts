@@ -54,6 +54,7 @@ import type { GridPersonaPrincipal, GridPrincipal, GridRoute } from './proxy-gri
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
 import type {
   ProveDbSnapshotPort,
+  ProveForkUniversePort,
   ProvePlaneCapturePort,
 } from '../verify/coding-prove/prove-host-ports.ts'
 
@@ -159,6 +160,8 @@ export interface LiveRunSession {
   readonly dbSnapshot: ProveDbSnapshotPort
   /** P8B-1: the run's lab ext capture planes (`LabRunner.extPlaneCapturesFor`; `unavailable`: no ext host bound). */
   readonly planeCaptures: ProvePlaneCapturePort
+  /** P5C: the run's lab fork universe (`LabRunner.forkPortFor`; `unavailable`: no lab runner). */
+  readonly forkUniverse: ProveForkUniversePort
   close(input: LiveRunSessionClose): void
 }
 

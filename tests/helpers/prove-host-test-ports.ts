@@ -92,6 +92,7 @@ export function proveHostTestPorts(
   | 'targetLogs'
   | 'dbSnapshots'
   | 'planeCaptures'
+  | 'forkUniverse'
 > {
   return {
     evidence,
@@ -114,6 +115,7 @@ export function proveHostTestPorts(
     targetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     dbSnapshots: { kind: 'unavailable', reason: 'test_default' },
     planeCaptures: { kind: 'unavailable', reason: 'test_no_lab_ext' },
+    forkUniverse: { kind: 'unavailable', reason: 'test_no_lab_fork' },
   }
 }
 

@@ -232,6 +232,7 @@ async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
         targetLogs: ports.targetLogs,
         dbSnapshots: ports.dbSnapshots,
         planeCaptures: ports.planeCaptures,
+        forkUniverse: ports.forkUniverse,
       },
     })
     using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(400)

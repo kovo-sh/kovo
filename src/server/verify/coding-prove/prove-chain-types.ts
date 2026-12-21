@@ -40,7 +40,16 @@ export type ChainLedger =
   | { readonly kind: 'declared'; readonly edges: readonly ChainEdgeIntent[] }
 
 /** Why the host did not put an ablation control on the wire. */
-export type AblationNotSentReason = 'egress_refused' | 'deadline_exceeded' | 'handle_unresolved'
+export type AblationNotSentReason =
+  | 'egress_refused'
+  | 'deadline_exceeded'
+  | 'handle_unresolved'
+  /** P5C: inside `kovo.fork`, no sibling fork of `S_0` could be checked out for the decoy. */
+  | 'fork_sibling_unavailable'
+  /** P5C: a sibling replay of an earlier probe-fork hop answered another status (the sibling never reached its state). */
+  | 'fork_replay_diverged'
+  /** P5C: a chain value consumer inside a `kovo.raceFork` twin (no sibling replay there). */
+  | 'fork_scope_unsupported'
 
 /** Ablation control that reached the wire: the consumer request re-sent with `ablatedWith` in place of the value. */
 export interface SentAblation {

@@ -331,6 +331,8 @@ export function createSeamSend(
       ...(proveHop && req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       // DJ-AFL S3b: the prove host's own readback-bracket cookie custody; an explore hop never carries it.
       ...(proveHop && req.hostCookieCustody ? { hostCookieCustody: req.hostCookieCustody } : {}),
+      // P5C: a `kovo.fork` round's hop dials its lab fork universe (canonical URL); an explore hop never carries it.
+      ...(proveHop && req.forkDial ? { forkDial: req.forkDial } : {}),
       ...(custody ? { hostCustody: custody } : {}),
       // The agent's shared send is always recon; a prove-host send is isolated unless its round stamps it explore.
       hopCustody: proveHop ? (req.hopCustody ?? 'isolated_prove') : 'shared_explore',

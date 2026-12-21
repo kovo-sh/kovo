@@ -426,9 +426,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'eb37055766e704e0f2cf0619d1375be506efbbc351989e494732414ff88ad7f9',
-    child_audit: '1dc3b810b7c3613df6b0d168496da4e8d1f108f6eeb823ccaf1db27bf1c09bfa',
-    child_verify: 'b6d0867c37daa38b4135e10220ccae4d7369d7dbfdb0f2425456057c3f8b579f',
+    root: 'da2f528096b45fa935ff267a38a31afdd12a26341627b2c7061b5e59d6d5fa7b',
+    child_audit: '56def2378822eeb1b2244a7537b130ab9a8f72bc1cb34f0819440aa98f96d35e',
+    child_verify: '9d839661d4069bbb9ce291ee05bdceebac1f6e4f84f9be5e6c170adcbbd84de7',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2179,6 +2179,7 @@ const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite', 'jar'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
   ...['personas', 'prove', 'proveSlot', 'settle', 'solveBaseline', 'state', 'targetLogs', 'ws'],
+  ...['fork', 'raceFork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`)
 ].sort()
 
 test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {

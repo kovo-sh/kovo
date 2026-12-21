@@ -82,6 +82,7 @@ import {
   labFsSentinelPortOf,
   type ProveDbSnapshotPort,
   type ProvePlaneCapturePort,
+  type ProveForkUniversePort,
 } from '../verify/coding-prove/prove-host-ports.ts'
 import { runtimeConfigEnv } from '../core/config/index.ts'
 import { runEngineArgv } from '../runtime/lab/container-engine-runner.ts'
@@ -217,6 +218,15 @@ export function runPlaneCaptureBinding(
   return captures.kind === 'bound' ? captures : { kind: 'unavailable', reason: captures.reason }
 }
 
+/** P5C: a live run's lab fork universe (`LabRunner.forkPortFor`), else `unavailable`: `kovo.fork` then fails closed. */
+export function runForkUniverseBinding(
+  labRunner: Pick<LabRunner, 'forkPortFor'> | undefined,
+  runId: string,
+): ProveForkUniversePort {
+  if (labRunner === undefined) return { kind: 'unavailable', reason: 'run_no_lab_runner' }
+  return { kind: 'bound', port: labRunner.forkPortFor(runId) }
+}
+
 interface SessionPersonas {
   readonly personas: Map<string, ResolvedPersona>
   readonly secrets: NamedSecret[]
@@ -311,6 +321,7 @@ export function openRunSession(
   const oobTarget = runOobTargetScope(labRunner?.oobPeerTopologyFor(run.id))
   const labExtResolverMap = runLabExtResolverMap(labRunner, run.id)
   const planeCaptures = runPlaneCaptureBinding(labRunner, run.id)
+  const forkUniverse = runForkUniverseBinding(labRunner, run.id)
   const approvedCandidateOrigins = [
     ...new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
   ]
@@ -491,6 +502,7 @@ export function openRunSession(
     fsSentinel,
     dbSnapshot,
     planeCaptures,
+    forkUniverse,
     oobTarget,
     labExtResolverMap,
     routes,

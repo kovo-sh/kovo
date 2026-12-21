@@ -112,6 +112,7 @@ import { bodyTruncatedMark } from '../verify/coding-prove/prove-web-response.ts'
 import { recordPhysicalEffectCandidate } from '../verify/coding-prove/wire-replay-matrix.ts'
 import type {
   HopCustody,
+  RuntimeForkDial,
   RuntimeHostCookieCustody,
   RuntimeRoundCaller,
 } from '../core/ports/kovo-scan-runtime.ts'
@@ -129,6 +130,7 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly rawRateLimitProbe?: true
   /** DJ-AFL S3b prove-host readback bracket: raw `Cookie` fact custody (+ a frozen-fork cookie stand-in). */
   readonly hostCookieCustody?: RuntimeHostCookieCustody
+  readonly forkDial?: RuntimeForkDial // P5C prove-host fork dial: the broker dials the fork, the URL stays canonical
   /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
   readonly hostCustody?: ProveExchangeStamper
   /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
@@ -362,6 +364,7 @@ export function toBrokerRequest(
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       ...(req.hopCustody !== undefined ? { hopCustody: req.hopCustody } : {}),
       ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
+      ...(req.forkDial ? { forkDial: req.forkDial } : {}),
       runId: e.run.id,
       // A held lease's hops present its worker (the barrier rejects a token under another worker) and its token.
       ...(req.quiesce

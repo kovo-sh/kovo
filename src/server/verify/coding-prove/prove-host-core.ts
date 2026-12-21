@@ -44,6 +44,7 @@ import {
   FS_SENTINEL_LOCK_KEY,
   type ProveDbSnapshotPort,
   type ProvePlaneCapturePort,
+  type ProveForkUniversePort,
   type ProveEvidenceBinding,
   type ProveFsSentinelPort,
   type ProveOobCustodyPort,
@@ -193,6 +194,8 @@ export interface CodingProveHostOptions {
   readonly dbSnapshots: ProveDbSnapshotPort
   /** P8B-1: the lab ext SMTP / HTTP-sink capture planes cross-plane binds read (`unavailable`: binds fail closed). */
   readonly planeCaptures: ProvePlaneCapturePort
+  /** P5C: the lab fork universe `kovo.fork` / `kovo.raceFork` check out (`unavailable`: both fail closed). */
+  readonly forkUniverse: ProveForkUniversePort
 }
 
 /** One round session's lease on one origin: the pending acquisition, then its token (released at round end). */
@@ -253,6 +256,7 @@ export interface ProveHostCore {
   readonly targetLogs: ProveLogsPort
   readonly dbSnapshots: ProveDbSnapshotPort
   readonly planeCaptures: ProvePlaneCapturePort
+  readonly forkUniverse: ProveForkUniversePort
   /** Live round sentinel-lock holds: round session -> pending release (dropped at round end, bounded by live rounds). */
   readonly fsSentinelHolds: Map<string, Promise<() => void>>
   /** The process host oracle `verifyFinding` custody verifies against (never a private, unverifiable instance). */
@@ -328,6 +332,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     targetLogs: opts.targetLogs,
     dbSnapshots: opts.dbSnapshots,
     planeCaptures: opts.planeCaptures,
+    forkUniverse: opts.forkUniverse,
     fsSentinelHolds: new Map(),
     mintOracle: defaultHostMintedOracle,
     attestedCredentials: new Map(),
