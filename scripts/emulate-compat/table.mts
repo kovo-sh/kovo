@@ -162,7 +162,11 @@ type Align = 'left' | 'right'
  * A Markdown table in the padded layout oxfmt writes, so the generated doc survives the repo's auto-format pass
  * byte-for-byte.
  */
-export function table(header: readonly string[], align: readonly Align[], rows: readonly string[][]): string[] {
+export function table(
+  header: readonly string[],
+  align: readonly Align[],
+  rows: readonly string[][],
+): string[] {
   const width = (text: string): number => [...text].length
   const widths = header.map((h, i) => Math.max(3, width(h), ...rows.map(r => width(r[i]!))))
   const pad = (text: string, i: number): string => {
@@ -170,7 +174,9 @@ export function table(header: readonly string[], align: readonly Align[], rows: 
     return align[i] === 'right' ? fill + text : text + fill
   }
   const line = (cells: readonly string[]): string => `| ${cells.map(pad).join(' | ')} |`
-  const rule = widths.map((w, i) => (align[i] === 'right' ? `${'-'.repeat(w - 1)}:` : '-'.repeat(w)))
+  const rule = widths.map((w, i) =>
+    align[i] === 'right' ? `${'-'.repeat(w - 1)}:` : '-'.repeat(w),
+  )
   return [line(header), `| ${rule.join(' | ')} |`, ...rows.map(line)]
 }
 
@@ -216,7 +222,13 @@ export function renderMarkdown(run: ProbeRun): string {
     }
   }
   const resultsHeader = ['Service', 'Call', 'Result', 'Detail', 'Fixable by translation?']
-  lines.push(...table(resultsHeader, resultsHeader.map((): Align => 'left'), results))
+  lines.push(
+    ...table(
+      resultsHeader,
+      resultsHeader.map((): Align => 'left'),
+      results,
+    ),
+  )
   lines.push('', '## Client libraries', '')
   const clients = Object.entries(run.clients)
     .sort(([a], [b]) => a.localeCompare(b))
