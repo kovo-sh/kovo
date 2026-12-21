@@ -14,7 +14,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 
-import { createBrowserSessionPersonaSchema, updateBrowserSessionPersonaSchema } from '../src/actions-auth-capture.ts'
+import {
+  createBrowserSessionPersonaSchema,
+  updateBrowserSessionPersonaSchema,
+} from '../src/actions-auth-capture.ts'
 import { createPersona, declaredParentTenantOf } from '../src/domain.ts'
 import {
   registerBrowserSessionPersonaFromAction,
@@ -266,7 +269,8 @@ describe('DJ-GFT S2 parent-tenant producer', () => {
           storageState,
         }),
       )
-      const parentOf = () => resolveRunPersonas(storage, projectId, [created.id]).get('branch_browser')?.parentTenantRef
+      const parentOf = () =>
+        resolveRunPersonas(storage, projectId, [created.id]).get('branch_browser')?.parentTenantRef
       assert.equal(parentOf(), 'head-office', 'create path persists the declared parent')
       const update = (extra: { parentTenantRef?: string | null }) =>
         updateBrowserSessionPersonaFromAction(
