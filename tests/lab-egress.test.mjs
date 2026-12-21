@@ -500,9 +500,12 @@ test("diagnoseBuildBlocks: only build-phase hosts under a registry domain are Ko
     blockedHosts: hosts.map(([host, phase]) => ({ host, phase, via: 'proxy', count: 1 })),
     warnings: [],
   })
-  assert.deepEqual(egress.diagnoseBuildBlocks(report([['cdn.tracker.example', 'build']]), 'web'), {
-    kind: 'none',
-  })
+  assert.deepEqual(
+    egress.diagnoseBuildBlocks(report([['cdn.tracker.example', 'build']]), 'web', []),
+    {
+      kind: 'none',
+    },
+  )
   assert.deepEqual(
     egress.diagnoseBuildBlocks(
       report([
@@ -510,13 +513,118 @@ test("diagnoseBuildBlocks: only build-phase hosts under a registry domain are Ko
         ['files.npmjs.org', 'runtime'],
       ]),
       'web',
+      [],
     ),
     { kind: 'none' },
   )
-  const hit = egress.diagnoseBuildBlocks(report([['mirror.ubuntu.com', 'build']]), 'api')
+  const hit = egress.diagnoseBuildBlocks(report([['mirror.ubuntu.com', 'build']]), 'api', [])
   assert.equal(hit.kind, 'registry_blocked')
   assert.deepEqual(hit.hosts, ['mirror.ubuntu.com'])
   assert.match(hit.hint, /^Building api failed/)
+})
+
+const STRIPE_FAKED = { host: 'api.stripe.com', vendor: 'stripe', label: 'Stripe' }
+
+test('diagnoseBuildBlocks: a build blocked only on faked vendor hosts points to the guide on build-time vendor calls, naming the host', () => {
+  const report = hosts => ({
+    blockedHosts: hosts.map(host => ({ host, phase: 'build', via: 'dns', count: 1 })),
+    warnings: [],
+  })
+  const hit = egress.diagnoseBuildBlocks(report(['api.stripe.com']), 'web', [STRIPE_FAKED])
+  assert.equal(hit.kind, 'vendor_blocked')
+  assert.deepEqual(hit.hosts, ['api.stripe.com'])
+  assert.match(
+    hit.hint,
+    /^Building web failed after Kovo's build egress gate blocked api\.stripe\.com: the build calls Stripe/,
+  )
+  assert.match(hit.hint, /"Faked vendor hosts \(transparent mode\)" section/)
+  // Another blocked host the lab calls itself is the lab's to list or avoid: no vendor-only diagnosis.
+  assert.deepEqual(
+    egress.diagnoseBuildBlocks(report(['api.stripe.com', 'cdn.tracker.example']), 'web', [
+      STRIPE_FAKED,
+    ]),
+    { kind: 'none' },
+  )
+  // A registry host Kovo misses stays Kovo's problem.
+  assert.equal(
+    egress.diagnoseBuildBlocks(report(['api.stripe.com', 'mirror.ubuntu.com']), 'web', [
+      STRIPE_FAKED,
+    ]).kind,
+    'registry_blocked',
+  )
+})
+
+test('startBuildGate: a faked vendor host is never allowed out during the build, even when externalServices lists it', async t => {
+  const f = fixture(t)
+  const gateCalls = []
+  const engine = withEgressFakes(baseEngine(f).engine, { calls: gateCalls })
+  const stripe = { name: 'Stripe', host: 'api.stripe.com', mode: 'test' }
+  const started = await egress.startBuildGate({ now: () => 0, sleep: async () => {} }, engine, {
+    project: f.project,
+    externalServices: [MAPS, stripe],
+    fakedHosts: ['api.stripe.com'],
+    network: `${f.project}_kovo-build`,
+    net: { gate: '10.9.9.254' },
+    deadline: 0,
+  })
+  assert.equal(started.kind, 'started')
+  const config = runConfig(gateCalls.find(c => c[0] === 'run' && c.includes('-d')))
+  assert.ok(config.allow.includes('maps.example.com'))
+  assert.ok(
+    !config.allow.includes('api.stripe.com'),
+    'the faked host is blocked (and reported), never forwarded',
+  )
+  assert.ok(!config.resolve.includes('api.stripe.com'))
+  assert.deepEqual(config.fakes, [], 'no fake runs while images build')
+})
+
+test('boot: a host both faked and listed in externalServices is refused before anything is built or started', async t => {
+  for (const stripe of [
+    { uses: ['checkout_sessions'], use: 'fake', decidedBy: 'kovo' },
+    { uses: ['checkout_sessions'] },
+  ]) {
+    const manifest = {
+      externalServices: [MAPS, { name: 'Stripe', host: 'api.stripe.com', mode: 'test' }],
+      vendors: { stripe },
+    }
+    const f = fixture(t, { manifest })
+    const engine = {
+      kovoProject: 'kovo',
+      docker: async args => assert.fail(`no docker ${args.join(' ')}`),
+      compose: async args => assert.fail(`no compose ${args.join(' ')}`),
+    }
+    const result = await boot(f, engine)
+    assert.equal(result.kind, 'failed', JSON.stringify(result))
+    assert.equal(result.stage, 'validate')
+    assert.equal(result.fixBy, 'compose_file')
+    assert.match(
+      result.hint,
+      /lists api\.stripe\.com under externalServices, but the lab fakes Stripe/,
+    )
+    assert.match(result.hint, /Remove api\.stripe\.com from externalServices/)
+    assert.deepEqual(
+      JSON.parse(readFileSync(join(f.repo, '.kovo', 'lab.json'), 'utf8')),
+      manifest,
+      'nothing is recorded from a contradictory lab file',
+    )
+  }
+})
+
+test('readyServices: a one-shot helper that exited 0 (kovo-trust) is done, one that failed is not', () => {
+  assert.deepEqual(
+    lab.readyServices([
+      { service: 'kovo-trust', state: 'exited', health: '', exitCode: 0 },
+      { service: 'migrate', state: 'exited', health: '', exitCode: 1 },
+      { service: 'web', state: 'running', health: '', exitCode: null },
+      { service: 'worker', state: 'running', health: 'unhealthy', exitCode: null },
+    ]),
+    [
+      { name: 'kovo-trust', healthy: true },
+      { name: 'migrate', healthy: false },
+      { name: 'web', healthy: true },
+      { name: 'worker', healthy: false },
+    ],
+  )
 })
 
 test('boot: a lab network that kept a route out (created before the gate) fails closed with a reboot fix', async t => {

@@ -258,7 +258,12 @@ test('kovo lab vendor and kovo lab boot --json speak kovo.agent/v1', async t => 
     setup: { labBoot: async () => asks },
   })
   assert.equal(human.envelope?.status, 'needs_human')
-  assert.deepEqual(human.data.vendorQuestions, questions)
+  // The lab is not the setup-selected app: option commands keep `--repo`, like the remediation commands.
+  const [option] = human.data.vendorQuestions[0].options
+  assert.equal(option.command, `kovo lab vendor --repo ${h.repo} stripe --use fake`)
+  assert.deepEqual(human.data.vendorQuestions, [
+    { ...questions[0], options: [{ ...questions[0].options[0], command: option.command }] },
+  ])
   assert.match(
     human.envelope.remediation[0].command,
     /^kovo lab vendor .*stripe --use fake .*--json$/,
@@ -426,6 +431,53 @@ test('a faked vendor the lab runs no Emulate service for asks with the lab-file 
   assert.deepEqual(await vendors.checkVendorFakes(repo, off.vendors, []), { kind: 'emulated' })
 })
 
+test('a vendor host both faked and listed in externalServices is refused; a test-mode listing is not', async t => {
+  const listing = { name: 'Stripe', host: 'API.stripe.com', mode: 'test' }
+  for (const stripe of [
+    { uses: ['checkout_sessions'] },
+    { uses: ['checkout_sessions'], use: 'fake', decidedBy: 'kovo' },
+    { uses: ['subscriptions'], use: 'fake', decidedBy: 'user', accepted: ['subscriptions'] },
+  ]) {
+    const manifest = { vendors: { stripe }, externalServices: [listing] }
+    const repo = repoWith(t, manifest)
+    const settled = await vendors.settleLabVendors(repo)
+    assert.equal(settled.kind, 'invalid', JSON.stringify(stripe))
+    assert.match(
+      settled.reason,
+      /^\.kovo\/lab\.json lists api\.stripe\.com under externalServices, but the lab fakes Stripe/,
+    )
+    assert.match(settled.reason, /kovo lab vendor stripe --use test/)
+    assert.deepEqual(readManifest(repo), manifest, 'nothing is recorded')
+  }
+  const test = repoWith(t, {
+    vendors: {
+      stripe: { uses: ['checkout_sessions'], use: 'test', decidedBy: 'user', accepted: [] },
+    },
+    externalServices: [listing],
+  })
+  assert.equal((await vendors.settleLabVendors(test)).kind, 'settled')
+})
+
+test('fakedVendorHosts lists every host of each faked vendor, and none of a test or off vendor', async () => {
+  const report = (vendor, use) => ({
+    vendor,
+    use,
+    decidedBy: 'user',
+    untested: [],
+    note: '',
+    routes: [],
+  })
+  const catalog = await vendors.vendorCatalog()
+  assert.deepEqual(
+    await vendors.fakedVendorHosts([
+      report('stripe', 'fake'),
+      report('github', 'test'),
+      report('slack', 'off'),
+    ]),
+    catalog.get('stripe').hosts.map(host => ({ host, vendor: 'stripe', label: 'Stripe' })),
+  )
+})
+
 test('committed_vendor_key stops firing once the variable is overridden in .kovo/.env or a lab service', async t => {
   const repo = repoWith(t)
   const live = `sk_${'live'}_${BODY}`
@@ -456,6 +508,13 @@ test('install guide: the agent fills vendors uses, relays vendor questions and n
     'data.vendorQuestions',
     'kovo lab vendor <name> --use fake|test|off',
     'Never pick test mode',
+    'Build-time vendor calls',
+    'Pass such a build option through a build arg',
   ])
     assert.ok(guide.includes(pin), pin)
+  // The build-time vendor advice stays framework-blind: no framework-specific build commands.
+  assert.doesNotMatch(
+    guide.slice(guide.indexOf('Build-time vendor calls')).split('####')[0],
+    /next build/,
+  )
 })
