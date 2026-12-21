@@ -66,6 +66,6 @@ Proofs: mark the ONE probe once with ONE call, no oracle or slot names needed:
   - 'browser_exec': a kovo.mint('browserExecNonce') payload executes in a host page visit
   - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's out-of-band listener
   - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
-  Families it never infers (cross-site pages, other v8 families) still name their oracle (catalog: --help).
-Each script runs TWICE with fresh mints: write ONE clean round. A rejection's failedStage / reasonCode / hint name
+  Families it never infers (cross-site pages, other kernel v8 families) still name their oracle (catalog --help).
+Each script runs TWICE with fresh mints: write ONE round. A rejection's failedStage / reasonCode / hint name
 the gap: fix exactly it and resubmit.`
