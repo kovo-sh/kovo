@@ -116,7 +116,9 @@ function violations(ctx: RepoInvariantContext): string[] {
     if (!SCRIPT_FILE.test(rel) || DECL_FILE.test(rel) || EXEMPT.has(rel)) continue
     const src = ctx.read(rel)
     const hits =
-      src.includes('process.kill(') && src.includes('pid') ? recordPidProbes(ctx.sourceFile(rel)) : []
+      src.includes('process.kill(') && src.includes('pid')
+        ? recordPidProbes(ctx.sourceFile(rel))
+        : []
     for (const hit of hits)
       out.push(
         `${rel}:${hit} (a persisted pid judged by a bare kill(pid, 0): record owner: bootIdentity(pid) and judge it with ownerAlive)`,

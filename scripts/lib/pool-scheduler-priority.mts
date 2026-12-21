@@ -184,7 +184,8 @@ export function fileBoard(dir: string): WaiterBoard {
           continue // its owner dropped it meanwhile, or a foreign torn file: never a waiter
         }
         const boot = parseBootIdentity((entry as { boot?: unknown } | null)?.boot)
-        if (Number.isInteger(entry?.pid) && !ownerAlive(entry.pid, boot)) unlinkQuiet(join(dir, name))
+        if (Number.isInteger(entry?.pid) && !ownerAlive(entry.pid, boot))
+          unlinkQuiet(join(dir, name))
         else out.push(entry)
       }
       return out
@@ -193,7 +194,9 @@ export function fileBoard(dir: string): WaiterBoard {
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       const tmp = `${pathOf(key)}.${process.pid}.tmp`
       try {
-        writeFileSync(tmp, JSON.stringify({ ...entry, boot: bootIdentity(entry.pid) }), { mode: 0o600 })
+        writeFileSync(tmp, JSON.stringify({ ...entry, boot: bootIdentity(entry.pid) }), {
+          mode: 0o600,
+        })
         renameSync(tmp, pathOf(key))
       } finally {
         rmSync(tmp, { force: true })

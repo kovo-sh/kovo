@@ -23,7 +23,12 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { bootIdentity, ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
+import {
+  bootIdentity,
+  ownerAlive,
+  parseBootIdentity,
+  type BootIdentity,
+} from './boot-safe-lock.mts'
 import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
 import { APPEND_FLAG, parseAppendArgs, type AppendArgs } from './kovo-dispatch-dag-append-args.mts'
 import { geminiDispatchRefusal, isLocalCliModel } from './dispatch-agy.mts'

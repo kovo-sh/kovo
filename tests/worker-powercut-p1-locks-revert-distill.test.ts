@@ -428,96 +428,155 @@ test(
   },
 )
 
-test('G9: a dag run whose dispatcher PID was reused after a reboot takes no append and is pruned', onLinux, t => {
-  const dir = tmp(t, 'dag-runs')
-  const env = { KOVO_STATE_DIR: dir }
-  const repo = join(dir, 'repo')
-  const peer = livePeer()
-  const id = bootIdentity(peer.pid)
-  const runs = join(dir, 'dag-runs')
-  const descriptor = (runId: string, owner: object | undefined) => {
-    mkdirSync(join(runs, runId, 'inbox'), { recursive: true })
-    const meta = { version: 1, runId, pid: peer.pid, owner, startTs: Date.now(), repo, ownerRoom: 'default' }
-    const tail = { baseRef: 'b'.repeat(40), waveTitle: '', closed: false, closedTs: null, nodes: [] }
-    const window = { appendDeadlineTs: Date.now() + 3_600_000 }
-    writeFileSync(join(runs, runId, 'meta.json'), JSON.stringify({ ...meta, ...tail, ...window }))
-  }
-  class UsageError extends Error {}
-  const append = (target: string) => {
-    let err = ''
-    const host = {
-      env,
-      cwd: dir,
-      stdout: { write: () => true },
-      stderr: { write: (s: string) => ((err += s), true) },
-      normalizeJob: () => {
-        throw new UsageError('RUN_ACCEPTED') // resolveLiveRun admitted the run; the plan starts here
-      },
-      resolveRepoContext: () => ({ repoRoot: repo, mainRepo: repo }),
-      UsageError,
-      branchPrefix: 'agents/',
-      runModels: () => [],
+test(
+  'G9: a dag run whose dispatcher PID was reused after a reboot takes no append and is pruned',
+  onLinux,
+  t => {
+    const dir = tmp(t, 'dag-runs')
+    const env = { KOVO_STATE_DIR: dir }
+    const repo = join(dir, 'repo')
+    const peer = livePeer()
+    const id = bootIdentity(peer.pid)
+    const runs = join(dir, 'dag-runs')
+    const descriptor = (runId: string, owner: object | undefined) => {
+      mkdirSync(join(runs, runId, 'inbox'), { recursive: true })
+      const meta = {
+        version: 1,
+        runId,
+        pid: peer.pid,
+        owner,
+        startTs: Date.now(),
+        repo,
+        ownerRoom: 'default',
+      }
+      const tail = {
+        baseRef: 'b'.repeat(40),
+        waveTitle: '',
+        closed: false,
+        closedTs: null,
+        nodes: [],
+      }
+      const window = { appendDeadlineTs: Date.now() + 3_600_000 }
+      writeFileSync(join(runs, runId, 'meta.json'), JSON.stringify({ ...meta, ...tail, ...window }))
     }
-    const argv = ['--append', target, '--stream', 'powercut-s', '--prompt-file', join(dir, 'brief.md')]
-    assert.equal(dagInbox.runDagAppend(argv, host as never), 2)
-    return err
-  }
-  descriptor('run-rebooted', { ...id, bootId: 'old-boot' })
-  assert.match(append('run-rebooted'), new RegExp(`DAG_APPEND_NOT_RUNNING .*pid ${peer.pid} is not alive`))
-  assert.match(append('latest'), /DAG_APPEND_NOT_RUNNING/, '--append latest never picks the dead run')
-  descriptor('run-live', id)
-  descriptor('run-legacy', undefined)
-  assert.match(append('run-live'), /RUN_ACCEPTED/, 'a live owner takes appends')
-  assert.match(append('run-legacy'), /RUN_ACCEPTED/, 'a descriptor without owner keeps the PID probe')
-  assert.match(append('latest'), /RUN_ACCEPTED/)
+    class UsageError extends Error {}
+    const append = (target: string) => {
+      let err = ''
+      const host = {
+        env,
+        cwd: dir,
+        stdout: { write: () => true },
+        stderr: { write: (s: string) => ((err += s), true) },
+        normalizeJob: () => {
+          throw new UsageError('RUN_ACCEPTED') // resolveLiveRun admitted the run; the plan starts here
+        },
+        resolveRepoContext: () => ({ repoRoot: repo, mainRepo: repo }),
+        UsageError,
+        branchPrefix: 'agents/',
+        runModels: () => [],
+      }
+      const argv = [
+        '--append',
+        target,
+        '--stream',
+        'powercut-s',
+        '--prompt-file',
+        join(dir, 'brief.md'),
+      ]
+      assert.equal(dagInbox.runDagAppend(argv, host as never), 2)
+      return err
+    }
+    descriptor('run-rebooted', { ...id, bootId: 'old-boot' })
+    assert.match(
+      append('run-rebooted'),
+      new RegExp(`DAG_APPEND_NOT_RUNNING .*pid ${peer.pid} is not alive`),
+    )
+    assert.match(
+      append('latest'),
+      /DAG_APPEND_NOT_RUNNING/,
+      '--append latest never picks the dead run',
+    )
+    descriptor('run-live', id)
+    descriptor('run-legacy', undefined)
+    assert.match(append('run-live'), /RUN_ACCEPTED/, 'a live owner takes appends')
+    assert.match(
+      append('run-legacy'),
+      /RUN_ACCEPTED/,
+      'a descriptor without owner keeps the PID probe',
+    )
+    assert.match(append('latest'), /RUN_ACCEPTED/)
 
-  const lines: string[] = []
-  const run = dagInbox.openDagRun({
-    env,
-    repo,
-    baseRef: 'b'.repeat(40),
-    waveTitle: '',
-    appendWindowSec: 0,
-    normalizeJob: (() => {
-      throw new Error('unused')
-    }) as never,
-    UsageError,
-    say: (l: string) => void lines.push(l),
-    signoffs: { admit: () => {} },
-  })
-  t.after(() => run.close())
-  assert.ok(lines.includes('[kovo-dispatch] DAG_RUN_PRUNED run_id=run-rebooted reason=dead-pid'), lines.join('\n'))
-  assert.equal(existsSync(join(runs, 'run-rebooted')), false)
-  assert.equal(existsSync(join(runs, 'run-live')), true)
-  assert.equal(existsSync(join(runs, 'run-legacy')), true)
-  const own = dagInbox.readDagRunMeta(run.dir)
-  assert.ok(own.ok)
-  assert.deepEqual(own.meta.owner, bootIdentity(process.pid), 'meta.json records the dispatcher boot identity')
-})
+    const lines: string[] = []
+    const run = dagInbox.openDagRun({
+      env,
+      repo,
+      baseRef: 'b'.repeat(40),
+      waveTitle: '',
+      appendWindowSec: 0,
+      normalizeJob: (() => {
+        throw new Error('unused')
+      }) as never,
+      UsageError,
+      say: (l: string) => void lines.push(l),
+      signoffs: { admit: () => {} },
+    })
+    t.after(() => run.close())
+    assert.ok(
+      lines.includes('[kovo-dispatch] DAG_RUN_PRUNED run_id=run-rebooted reason=dead-pid'),
+      lines.join('\n'),
+    )
+    assert.equal(existsSync(join(runs, 'run-rebooted')), false)
+    assert.equal(existsSync(join(runs, 'run-live')), true)
+    assert.equal(existsSync(join(runs, 'run-legacy')), true)
+    const own = dagInbox.readDagRunMeta(run.dir)
+    assert.ok(own.ok)
+    assert.deepEqual(
+      own.meta.owner,
+      bootIdentity(process.pid),
+      'meta.json records the dispatcher boot identity',
+    )
+  },
+)
 
-test('G9: a critical waiter whose PID was reused after a reboot is pruned off the file board', onLinux, t => {
-  const dir = tmp(t, 'waiters')
-  const peer = livePeer()
-  const id = bootIdentity(peer.pid)
-  const board = priority.fileBoard(dir)
-  const key = priority.criticalWaiterKey(peer.pid, 'worker-gate')
-  const waiter = { owner: key, pid: peer.pid, job: 'worker-gate', priority: 'critical', since: 1, nodes: ['n1'] }
-  board.put(key, waiter)
-  const file = join(dir, `${key}.json`)
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).boot, id, 'put stamps the boot identity')
-  assert.deepEqual(
-    board.list().map(w => w.owner),
-    [key],
-    'a live owner stays a waiter',
-  )
-  const yieldNow = () => priority.yieldToCritical('coding-worker', 'normal', ['n1'], board.list(), process.pid).kind
-  assert.equal(yieldNow(), 'yield')
-  writeFileSync(file, JSON.stringify(waiter))
-  assert.equal(board.list().length, 1, 'an entry without boot keeps the PID probe')
-  writeFileSync(file, JSON.stringify({ ...waiter, boot: { ...id, bootId: 'old-boot' } }))
-  assert.equal(yieldNow(), 'clear', 'a ghost critical waiter never makes a pick yield')
-  assert.equal(existsSync(file), false, 'the ghost waiter is pruned')
-})
+test(
+  'G9: a critical waiter whose PID was reused after a reboot is pruned off the file board',
+  onLinux,
+  t => {
+    const dir = tmp(t, 'waiters')
+    const peer = livePeer()
+    const id = bootIdentity(peer.pid)
+    const board = priority.fileBoard(dir)
+    const key = priority.criticalWaiterKey(peer.pid, 'worker-gate')
+    const waiter = {
+      owner: key,
+      pid: peer.pid,
+      job: 'worker-gate',
+      priority: 'critical',
+      since: 1,
+      nodes: ['n1'],
+    }
+    board.put(key, waiter)
+    const file = join(dir, `${key}.json`)
+    assert.deepEqual(
+      JSON.parse(readFileSync(file, 'utf8')).boot,
+      id,
+      'put stamps the boot identity',
+    )
+    assert.deepEqual(
+      board.list().map(w => w.owner),
+      [key],
+      'a live owner stays a waiter',
+    )
+    const yieldNow = () =>
+      priority.yieldToCritical('coding-worker', 'normal', ['n1'], board.list(), process.pid).kind
+    assert.equal(yieldNow(), 'yield')
+    writeFileSync(file, JSON.stringify(waiter))
+    assert.equal(board.list().length, 1, 'an entry without boot keeps the PID probe')
+    writeFileSync(file, JSON.stringify({ ...waiter, boot: { ...id, bootId: 'old-boot' } }))
+    assert.equal(yieldNow(), 'clear', 'a ghost critical waiter never makes a pick yield')
+    assert.equal(existsSync(file), false, 'the ghost waiter is pruned')
+  },
+)
 
 test('G9: no-bare-pid-liveness flags each read-side shape on its own and passes its clean tree', () => {
   const run = (files: Readonly<Record<string, string>>, tag: string) => {
