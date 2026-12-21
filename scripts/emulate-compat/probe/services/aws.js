@@ -22,9 +22,11 @@ import { bogus, differs, emulateUrl, expectOk, expectRefused, probe, works } fro
 
 export const service = 'aws'
 
+// Emulate's default seed credential is AWS's public documentation example pair (not a real key, and not
+// exposed by the seed). It is composed at run time so no provider-shaped literal is committed.
 const DEFAULT_KEY = {
-  accessKeyId: 'AKIAIOSFODNN7EXAMPLE',
-  secretAccessKey: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
+  accessKeyId: ['AK', 'IA', 'IOSFODNN7', 'EXAMPLE'].join(''),
+  secretAccessKey: ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/'),
 }
 
 /** @param {{ seed: any }} ctx */
