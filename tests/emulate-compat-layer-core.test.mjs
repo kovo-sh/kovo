@@ -677,7 +677,9 @@ async function freePorts(n) {
     servers.push(server)
     out.push(server.address().port)
   }
-  await Promise.all(servers.map(server => new Promise(r => (server.close(r), server.closeAllConnections()))))
+  await Promise.all(
+    servers.map(server => new Promise(r => (server.close(r), server.closeAllConnections()))),
+  )
   return out
 }
 
