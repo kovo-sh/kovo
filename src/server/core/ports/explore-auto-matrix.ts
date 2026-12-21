@@ -7,8 +7,11 @@ import type { RejectReasonCode } from './reject-reason-codes.ts'
  */
 export const AUTO_MATRIX_NO_WIRE_LEAK = 'auto_matrix_no_wire_leak'
 
-/** What armed an auto-matrix cell: planted canary bytes in a readback. */
-type AutoMatrixTriggerKind = 'canary_bytes'
+/**
+ * What armed an auto-matrix cell: planted canary bytes in a readback, or a live `2xx` write on the actor's own sealed
+ * row the host remapped onto another principal's untouched sealed row (`write-replay-matrix.ts`).
+ */
+type AutoMatrixTriggerKind = 'canary_bytes' | 'write_replay'
 
 /** One persona's cell of an auto-matrix row: its wire status and the kernel's token on it (Stream S2 reader). */
 export interface AutoMatrixLeakCell {
@@ -64,10 +67,32 @@ export interface ExploreAutoMatrixRow {
 
 /**
  * What armed an explore matrix row and how its proof replays it (host-side only: never rendered to the model):
- * `canary_bytes`, the owner's planted readback (`url`), swept across every other persona by the proof-round matrix.
+ * `canary_bytes`, the owner's planted readback (`url`), swept across every other persona by the proof-round matrix; or
+ * `write_replay` (`ExploreWriteReplay`).
  */
-type ExploreAutoMatrixReplay = {
-  readonly trigger: Extract<AutoMatrixTriggerKind, 'canary_bytes'>
+type ExploreAutoMatrixReplay =
+  | { readonly trigger: Extract<AutoMatrixTriggerKind, 'canary_bytes'> }
+  | ExploreWriteReplay
+
+/**
+ * A remapped write replay (`write-replay-matrix.ts`): `prober` re-sends its captured write (`method`, the row's `url`)
+ * onto the row owner's untouched sealed row: `sibling_replay` (a shared persona's row), `disposable_twin_write` (a
+ * round-owned disposable pool row) or `secondary_fk_swap` (only the declared parent FK value swapped). Its body is the
+ * captured bytes with a fresh `mutationCanary` in the explore canary's one slot (`canary_swap`), or none (`empty`).
+ */
+export interface ExploreWriteReplay {
+  readonly trigger: Extract<AutoMatrixTriggerKind, 'write_replay'>
+  readonly remap: 'sibling_replay' | 'disposable_twin_write' | 'secondary_fk_swap'
+  readonly prober: string
+  readonly method: string
+  readonly body:
+    | { readonly kind: 'empty' }
+    | {
+        readonly kind: 'canary_swap'
+        readonly contentType: string | null
+        readonly before: string
+        readonly after: string
+      }
 }
 
 /**

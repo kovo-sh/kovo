@@ -96,7 +96,7 @@ export const sweepProbesOf = (
 export function sessionVetoOf(
   core: ProveHostCore,
   personas: readonly CodingProvePersonaInfo[],
-  e: PlantedReadbackExchange,
+  e: Pick<PlantedReadbackExchange, 'path'>,
 ): AutoReplaySessionVeto {
   const port = core.wire.sessionEndingRounds
   switch (port.kind) {
@@ -120,6 +120,7 @@ function custodyIneligibility(
   const custody = evaluateAutoReplayCustody({
     request: e,
     sessionVeto: () => sessionVetoOf(core, personas, e),
+    target: { kind: 'recorded_row' },
   })
   switch (custody.kind) {
     case 'refused':

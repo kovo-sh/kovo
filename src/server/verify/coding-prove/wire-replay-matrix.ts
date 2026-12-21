@@ -9,11 +9,11 @@
  *   carries a host-planted owner canary: an owner's own planted readback (`admitMatrixRows`, the proof sweep's own
  *   admission), or another tenant's read of a high-entropy planted seed (`foreignSeedHoldersOf`), listed as its
  *   holder's readback of the same route;
- * - no owner-write replay row: a prober's replay of an owner's captured write on the SAME row can never confirm, because
- *   the owner's own served write of the row is part of the sealed run the kernel judges (its run-level veto refuses the
- *   credit, `db_row_diff_victim_wire_write`), so the matrix never sends one. The veto is row-scoped (DJ-WRM G1/G3): the
- *   owner's write re-addressed byte for byte to a sibling planted row is no grant of it (`siblingReplay`), so a sibling
- *   row replay may confirm; listing one is a follow-up of this module;
+ * - no owner-write replay row on the SAME row: a prober's replay of an owner's captured write on the row the owner's
+ *   served write touched can never confirm (the kernel's run-level veto, `db_row_diff_victim_wire_write`). The veto is
+ *   row-scoped (DJ-WRM G1/G3): an actor's write re-addressed to another principal's UNTOUCHED sealed row is no grant
+ *   of it, so `write-replay-matrix.ts` lists it as a `write_replay` row (`sibling_replay` / `disposable_twin_write` /
+ *   `secondary_fk_swap`, a fresh `mutationCanary` swapped in), settled by the DB row-diff bracket and the kernel;
  * - every row passes the autonomous replay custody (`evaluateAutoReplayCustody`: `DELETE` / destructive / session
  *   subjects refused on every environment);
  * - rows are deduplicated run-wide by owner tenant + `<METHOD> <origin><template>` against the ledger of SETTLED rows
@@ -41,6 +41,7 @@ import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import type { PlantedReadbackExchange } from './prove-db-plant-binding.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { evaluateAutoReplayCustody } from './wire-replay-custody.ts'
+import { planWriteReplays } from './write-replay-matrix.ts'
 
 /** The wire tap a captured live hop came from (the explore round's own exchanges are read off its state). */
 export type PhysicalEffectWireSource = 'explore_egress' | 'browser_wire_tap'
@@ -169,6 +170,7 @@ function foreignSeedListings(
     const custody = evaluateAutoReplayCustody({
       request: e,
       sessionVeto: () => sessionVetoOf(core, personas, e),
+      target: { kind: 'recorded_row' },
     })
     if (custody.kind !== 'admitted') continue
     for (const id of foreignSeedHoldersOf(e, core.personaMap.values())) {
@@ -189,8 +191,48 @@ function foreignSeedListings(
 }
 
 /**
+ * `write_replay` rows of the round's live `2xx` writes on their actor's own sealed rows (`planWriteReplays`), each
+ * refusal counted (`coding_prove.explore_auto_matrix.write_replay_refused.<reason>`), minus settled / listed keys.
+ * Worst case of one row: the probe, its anonymous control and the bracket's `peerOwn` run.
+ */
+function writeReplayListings(
+  core: ProveHostCore,
+  state: RoundState,
+  wire: readonly PlantedReadbackExchange[],
+  swept: ReadonlySet<string>,
+  listed: Set<string>,
+): MatrixListing[] {
+  const personas = roundPersonasOf(core, state)
+  const plan = planWriteReplays({
+    personas,
+    wire,
+    canaries: state.canaries.map(c => c.plaintext),
+    sessionVeto: e => sessionVetoOf(core, personas, e),
+  })
+  for (const reason of plan.refused)
+    core.onCounter?.(`coding_prove.explore_auto_matrix.write_replay_refused.${reason}`)
+  const listings: MatrixListing[] = []
+  for (const r of plan.rows) {
+    const sweepKey = sweepKeyOf(r.owner.tenant, r.endpoint)
+    if (listed.has(sweepKey)) continue
+    if (swept.has(sweepKey)) {
+      core.onCounter?.('coding_prove.explore_auto_matrix.deduplicated')
+      continue
+    }
+    listed.add(sweepKey)
+    core.onCounter?.(`coding_prove.explore_auto_matrix.write_replay.${r.replay.remap}`)
+    listings.push({
+      sweepKey,
+      cost: matrixRowCost(1),
+      row: { owner: r.owner.id, url: r.url, endpoint: r.endpoint, replay: r.replay },
+    })
+  }
+  return listings
+}
+
+/**
  * Every physical-effect row of an explore round (module doc), in wire order: the planted owner readbacks, then the
- * foreign planted-seed reads; each owner tenant + endpoint once, minus the settled ones
+ * foreign planted-seed reads, then the remapped write replays; each owner tenant + endpoint once, minus the settled ones
  * (`coding_prove.explore_auto_matrix.deduplicated`). A row is `pending` while the round's allowance holds
  * (`AUTO_MATRIX_ROUND_MAX_REQUESTS` over each row's worst-case proof-round sends), else `deferred` (unsettled,
  * re-offered by a later explore round).
@@ -218,7 +260,7 @@ export function collectPhysicalEffectRows(
   })
   const rows: ExploreAutoMatrixRow[] = []
   let spent = 0
-  for (const { row, cost } of [...planted, ...extra]) {
+  for (const { row, cost } of [...planted, ...extra, ...writeReplayListings(core, state, wire, swept, listed)]) {
     if (spent > 0 && spent + cost > AUTO_MATRIX_ROUND_MAX_REQUESTS) {
       core.onCounter?.('coding_prove.explore_auto_matrix.deferred')
       rows.push({ ...row, verdict: { kind: 'deferred', reason: 'allowance_exhausted' } })
