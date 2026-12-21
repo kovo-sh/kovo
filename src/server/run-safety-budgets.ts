@@ -342,6 +342,13 @@ export const TYPED_STATE_DELTA_ENTROPY_BAR_BITS = 128
 export const FORMATTED_CANARY_ENTROPY_BAR_BITS = 128
 export const UUID_V4_VICTIM_SEED_RANDOM_BITS = 122
 
+// ---- pmr-b6023a74a3bd: kernel-owned pre-creation veto admissibility bar (a soundness bar, not a runtime cap) ----
+// `kernel/support/pre-creation-control.ts` owns VETO_BAR (depth 5 containers, the first 64 elements of each array, the
+// first 65536 chars of a non-JSON body). Only evidence that DISCHARGES the pre-creation 404 veto (a `veto_unshadowed`
+// shadow reference, a sighting, the `entityRefs` sighting gate, the bar-reach creation term) is read within it; past
+// the bar nothing is admitted, so the veto stays (fail closed). Every other reference reader reads the whole body
+// (pinned behaviorally by `tests/pre-creation-control-reader-reach.test.ts`).
+
 /**
  * ZIP end-of-central-directory backward-scan window (PKWARE APPNOTE 4.3.16): the 22-byte minimum EOCD record plus the
  * 65,535-byte maximum u16 archive comment. An EOCD signature absent from this tail means the bytes are not a ZIP archive.
