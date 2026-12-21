@@ -26,7 +26,12 @@
  * Exit 2: usage / fixture-load / unscoreable twin-cell error, or a vacuous run: zero applied mutants overall or on
  * the twin-cell scenario seeds, or a model / DB-frame / lifecycle lane that realized nothing (or left an axis value
  * or invariant unrealized where one is required); see `settleFuzzerRun`.
- * Exit 75 (`INFRA_FAULT_EXIT`): a property worker crashed or exited without a report — no verdict, never a blame.
+ * Exit 75 (`INFRA_FAULT_EXIT`): a pool worker crashed or exited without a report — no verdict, never a blame (a job
+ * that threw inside a worker is a deterministic fault instead: exit 2).
+ *
+ * Pool (`clean-twin-worker-pool.mts`): the model check, the property world chunks and the single-mutator fuzz shards
+ * all queue on one `worker_threads` pool spawned at start; this thread walks the corpus, computes the world tables once
+ * (`worldTables`) and runs the DB frame and lifecycle lanes while the workers load, then merges every lane in order.
  *
  * Flags: `--input <path>` (KIS snapshot or `{ oracle, vulnerable: { input } }` case JSON), `--no-scenarios` (only
  * `--input` subjects: no scenario, corpus or model seeds), `--fast` (corpus seeds + model checker, no twin cells),
@@ -37,36 +42,27 @@
 import { readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
 
-import { createKernel } from '../src/server/kernel/index.ts'
-import type { IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import type { RefusedThenDoneInput } from '../src/server/kernel/oracles/same-tenant-refused-then-done.ts'
-import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
-import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
-  type KernelInputSnapshotV1,
   readKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
-import {
-  fuzzCleanTwins,
-  type FuzzFixture,
-  type FuzzReport,
-  type FuzzSubject,
-  type FuzzVerdict,
-} from './lib/clean-twin-mutator.mts'
+import type { FuzzFixture, FuzzReport, FuzzSubject } from './lib/clean-twin-mutator.mts'
 import {
   DB_FRAME_EVALUATORS,
   dbFrameSeeds,
-  evaluateEither,
   loadAllCorpusSeeds,
-  MODEL_EVALUATORS,
   modelSeedsOf,
 } from './lib/clean-twin-corpus-seeds.mts'
+import { runFuzzShards } from './lib/clean-twin-fuzz-shards.mts'
 import { runPropertyWorlds, type PropertyReport } from './lib/clean-twin-property-fuzzer.mts'
+import {
+  type CleanTwinPool,
+  createCleanTwinPool,
+  PoolJobThrew,
+} from './lib/clean-twin-worker-pool.mts'
 import {
   checkLifecycleInvariants,
   KNOWN_LIVE_DB_FRAME,
-  modelCheck,
   modelCheckDbFrame,
   type DbFrameReport,
   type LifecycleReport,
@@ -122,33 +118,6 @@ function parseArgs(argv: readonly string[]): Args {
   }
   if (fast && !scenarios) throw new Error('--fast and --no-scenarios are exclusive')
   return { inputs, scenarios, fast, json, worlds, seed }
-}
-
-const kernel = createKernel()
-
-function evaluate(subject: FuzzSubject): FuzzVerdict {
-  // A causal capsule replays through BOTH kernel entrypoints (the facade request and the KIS replay); either
-  // one confirming a mutant is a clean-twin FP.
-  if (subject.kind === 'kis' && isRec(subject.snapshot) && isRec(subject.snapshot.causal))
-    return evaluateEither(subject, MODEL_EVALUATORS)
-  if (subject.kind === 'kis') {
-    const v = evaluateSnapshot(subject.snapshot as KernelInputSnapshotV1)
-    // A snapshot the replay cannot hydrate fails closed: it never confirms.
-    return v === null
-      ? { confirmed: false, rejectedBy: 'kis_unreplayable' }
-      : { confirmed: v.confirmed, rejectedBy: v.rejectedBy }
-  }
-  // An oracle-input case is the oracle's own input shape; the kernel validates every field (fail closed).
-  switch (subject.oracle) {
-    case 'tenancy_canary':
-      return kernel.evaluateTenancyCanary(subject.input as TenancyCanaryInput)
-    case 'intra_tenant_rbac':
-      return kernel.evaluateIntraTenantRbac(subject.input as IntraTenantRbacInput)
-    case 'same_tenant_refused_then_done':
-      return kernel.evaluateSameTenantRefusedThenDone(subject.input as RefusedThenDoneInput)
-    default:
-      throw new Error(`unsupported oracle-input oracle ${JSON.stringify(subject.oracle)}`)
-  }
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> =>
@@ -248,26 +217,49 @@ interface FuzzerIo {
 export async function main(argv: readonly string[], io: FuzzerIo): Promise<number> {
   const started = performance.now()
   let args: Args
+  try {
+    args = parseArgs(argv)
+  } catch (err) {
+    io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
+    return 2
+  }
+  // Every CPU lane (model check, property worlds, single-mutator fuzz) queues on this one pool; its workers load
+  // while this thread walks the corpus and computes the world tables.
+  const pool = createCleanTwinPool()
+  try {
+    return await runLanes(args, pool, io, started)
+  } finally {
+    await pool.close()
+  }
+}
+
+/** The lanes of one run on `pool`, settled in a fixed order; resolves to the process exit code. */
+async function runLanes(
+  args: Args,
+  pool: CleanTwinPool,
+  io: FuzzerIo,
+  started: number,
+): Promise<number> {
   let fixtures: FuzzFixture[]
   let misses: SeedMiss[] = []
-  let model: ModelReport | null = null
   let dbFrame: DbFrameReport | null = null
   let lifecycle: LifecycleReport | null = null
+  let modelRun: Promise<ModelReport> | null = null
   let worlds: Promise<PropertyReport> | null = null
   let scenarioSeeds: readonly string[] | null = null
   try {
-    args = parseArgs(argv)
     fixtures = inputFixtures(args)
     if (args.scenarios) {
       const corpus = loadAllCorpusSeeds(REPO)
-      // The property worlds run on the worker pool while this thread model-checks and fuzzes (a crash: exit 75).
+      modelRun = pool.submit({ kind: 'model', seeds: modelSeedsOf(corpus.causal) })
+      // The world tables are computed here, on this thread, while the pool's workers start up.
       worlds =
         args.worlds > 0
-          ? runPropertyWorlds(corpus.causal, { worlds: args.worlds, seed: args.seed })
+          ? runPropertyWorlds(pool, corpus.causal, { worlds: args.worlds, seed: args.seed })
           : null
-      // Awaited below; marked handled so a model-check throw first (exit 2) never also reports it unhandled.
+      // Both awaited below; marked handled so an exit-2 throw first never also reports them unhandled.
+      modelRun.catch(() => undefined)
       worlds?.catch(() => undefined)
-      model = modelCheck(modelSeedsOf(corpus.causal), MODEL_EVALUATORS)
       dbFrame = modelCheckDbFrame(dbFrameSeeds(), DB_FRAME_EVALUATORS)
       lifecycle = checkLifecycleInvariants(corpus.lifecycle)
       fixtures = [...corpus.causal, ...fixtures]
@@ -282,22 +274,47 @@ export async function main(argv: readonly string[], io: FuzzerIo): Promise<numbe
     io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
-  const fuzzed = fuzzCleanTwins(fixtures, evaluate)
-  let property: PropertyReport | null
-  try {
-    property = await worlds
-  } catch (err) {
-    // A rejected pool is a harness / infra fault (a worker that cannot start or exits without a report): every kernel
-    // call inside a worker is guarded and an unloadable `src` already failed above, so it names no verdict -> 75.
+  const [fuzzEnd, modelEnd, worldsEnd] = await Promise.allSettled([
+    runFuzzShards(pool, fixtures),
+    modelRun,
+    worlds,
+  ])
+  if (
+    fuzzEnd.status === 'rejected' ||
+    modelEnd.status === 'rejected' ||
+    worldsEnd.status === 'rejected'
+  ) {
+    const failures = [
+      { lane: 'fuzz', end: fuzzEnd },
+      { lane: 'model check', end: modelEnd },
+      { lane: 'property worlds', end: worldsEnd },
+    ].flatMap(({ lane, end }) => (end.status === 'rejected' ? [{ lane, err: end.reason }] : []))
+    // A job that threw is a deterministic harness / fixture fault (exit 2), exactly as when the lane ran on this
+    // thread; a dead pool worker (one that cannot start or exits without a report) is an infra fault that names no
+    // verdict (every kernel call inside a worker is guarded and an unloadable `src` already failed above) -> 75.
+    const threw = failures.find(f => f.err instanceof PoolJobThrew)
+    const { lane, err } = threw ?? failures.at(-1)!
     io.stderr(
-      `kernel-clean-twin-fuzzer: property worlds: ${err instanceof Error ? err.message : String(err)}\n`,
+      `kernel-clean-twin-fuzzer: ${lane}: ${err instanceof Error ? err.message : String(err)}\n`,
     )
-    return INFRA_FAULT_EXIT
+    return threw === undefined ? INFRA_FAULT_EXIT : 2
   }
-  const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
+  const report = {
+    ...fuzzEnd.value,
+    skippedBaselines: [...misses, ...fuzzEnd.value.skippedBaselines],
+  }
   const elapsedMs = Math.round(performance.now() - started)
   return settleFuzzerRun(
-    { report, model, dbFrame, lifecycle, property, scenarioSeeds, elapsedMs, json: args.json },
+    {
+      report,
+      model: modelEnd.value,
+      dbFrame,
+      lifecycle,
+      property: worldsEnd.value,
+      scenarioSeeds,
+      elapsedMs,
+      json: args.json,
+    },
     io,
   )
 }

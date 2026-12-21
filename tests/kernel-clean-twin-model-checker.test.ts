@@ -20,12 +20,12 @@
  * - Auth-Lifecycle & Evaluation invariants (`false_arm_400`, `bare_arithmetic`, `403_revocation`): every invariant is
  *   realized on the corpus and rejected by its family's real oracle; a blind oracle is caught with a skeleton.
  * - Budget: the relational model, the DB sub-cube and the lifecycle invariants together run in < 3s.
- * - Real process: `node scripts/kernel-clean-twin-fuzzer.mts --fast` exits 0 with the model summary. The child is
- *   spawned at module scope, before the corpus walk, so it overlaps the in-process suites; the last test awaits it.
+ * - Real process: `node scripts/kernel-clean-twin-fuzzer.mts --fast` exits 0 with the model summary. It is the first
+ *   test and runs alone (no in-process suite contends for the CPU or blocks the event loop while it runs).
  */
 import assert from 'node:assert/strict'
 import { dirname, join, resolve } from 'node:path'
-import { after, describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
@@ -58,27 +58,37 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-// The real `--fast` CLI starts before the in-process corpus walk and runs alongside every suite below. No test owns
-// it, so the file's root `after` both bounds it (abort) and kills its process group (spawnAsync's teardown).
-const fastCliAbort = new AbortController()
-after(() => fastCliAbort.abort())
-const moduleHooks: Pick<TestContext, 'after'> = { after: fn => after(fn as () => unknown) }
-const fastCliStarted = performance.now()
-const fastCli = spawnAsync(
-  moduleHooks,
-  process.execPath,
-  [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast'],
-  { cwd: REPO, signal: fastCliAbort.signal },
-).then(r => ({ r, ms: performance.now() - fastCliStarted }))
-// Marks the promise handled so an earlier failure never leaves an unhandled rejection; the last test still awaits
-// (and rethrows) it.
-fastCli.catch(() => {})
-
 const corpus = corpusCausalSeeds(REPO)
 const seeds = modelSeedsOf(corpus)
 const dbSeeds = dbFrameSeeds()
 const lifecycleSeeds = corpusLifecycleSeeds(REPO)
 
+// First and alone: no in-process suite of this file runs (or blocks this event loop) while the real CLI runs, so its
+// wall clock measures the fuzzer, not this file's own contention.
+describe('kernel-clean-twin-fuzzer --fast (real process)', () => {
+  test('exits 0 with the relational model summary', async t => {
+    const started = performance.now()
+    const r = await spawnAsync(
+      t,
+      process.execPath,
+      [join('scripts', 'kernel-clean-twin-fuzzer.mts'), '--fast'],
+      { cwd: REPO, signal: t.signal },
+    )
+    checkPerfBudget({
+      file: import.meta.filename,
+      name: 'clean-twin-fuzzer-fast-cli',
+      ms: performance.now() - started,
+      budgetMs: 5000,
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(
+      r.stdout,
+      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 lifecycle_checked=\d+/,
+    )
+    assert.doesNotMatch(r.stderr, /CLEAN_TWIN_FP/)
+    assert.equal((r.stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 0, r.stderr)
+  })
+})
 describe('relational model', () => {
   test('enumerates exactly the 1,024-cell Cartesian product, each cell once', () => {
     const cells = enumerateCells()
@@ -302,24 +312,5 @@ describe('counterexample auto-shrink', () => {
       )
       assert.ok(w.entitled || w.ambiguousWire || w.refusedProbe)
     }
-  })
-})
-
-describe('kernel-clean-twin-fuzzer --fast (real process)', () => {
-  test('exits 0 with the relational model summary', async () => {
-    const { r, ms } = await fastCli
-    checkPerfBudget({
-      file: import.meta.filename,
-      name: 'clean-twin-fuzzer-fast-cli',
-      ms,
-      budgetMs: 5000,
-    })
-    assert.equal(r.status, 0, r.stderr)
-    assert.match(
-      r.stdout,
-      /OK fixtures=\d+ applied=\d+ skipped=\d+ fp=0 model_seeds=\d+ model_cells=1024 model_checked=\d+ .*db_frame_cells=48 db_frame_realized=\d+ known_live_p0=0 lifecycle_checked=\d+/,
-    )
-    assert.doesNotMatch(r.stderr, /CLEAN_TWIN_FP/)
-    assert.equal((r.stderr.match(/^KNOWN_LIVE_P0 /gm) ?? []).length, 0, r.stderr)
   })
 })
