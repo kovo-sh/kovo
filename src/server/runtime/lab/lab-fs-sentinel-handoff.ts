@@ -14,6 +14,8 @@ import { writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_BOOT_SPEC_MAX_BYTES } from '../../core/budgets/run-safety-budgets-lab.ts'
+import type { ContainerRuntimeProfile } from '../sandbox/container-runtime-profile.ts'
+import { startVfsInotifyWatcher, type VfsInotifyWatch } from './fs-inotify-watcher.ts'
 import { LAB_FS_SENTINEL_HEX_BYTES, readFsSentinelFile } from './fs-sentinel-snapshot.ts'
 import type {
   LabFsSentinelHostView,
@@ -25,6 +27,7 @@ import {
   removeLabFsSentinel,
   validateLabFsSentinelSpec,
 } from './oss-onboarder.ts'
+import type { LabPhysicalSensorJournal } from './physical-sensor-envelope.ts'
 
 export const LAB_FS_SENTINEL_FILE_ENV = 'KOVO_LAB_FS_SENTINEL_FILE'
 /** Multi-origin hand-off: JSON `{ "<lab origin>": "<0600 descriptor path>" }` (one wave, several mounted labs). */
@@ -185,6 +188,15 @@ export interface ScanFsSentinel {
   readonly refused?: 'origin_mismatch'
   /** Adopt the mount into `runner` for the scan's run id (no-op without a mount; cleared by runner stop/stopAll). */
   attach(runId: string): void
+  /**
+   * Watch the mount's dual slots with the unprivileged inotify watcher, journaling into `sensors`; fails closed
+   * (`vfs_inotify_unavailable`) without a mount, on a VM-backed engine, or on a dir without dual slots. `release()`
+   * closes every watch this sentinel started.
+   */
+  watchVfs(input: {
+    readonly profile: Pick<ContainerRuntimeProfile, 'vmBacked'>
+    readonly sensors: LabPhysicalSensorJournal
+  }): VfsInotifyWatch
   /** Remove the sentinel dir when this process minted it (an adopted hand-off stays with its launcher). */
   release(): void
 }
@@ -204,13 +216,22 @@ export function acquireScanFsSentinel(input: {
   const loaded = loadLabFsSentinelFromEnv(input.origins, input.env)
   const owned = input.bootLab
   const mount = owned ? mintLabFsSentinel({ baseDir: input.baseDir }) : loaded.mount
+  const watches: Array<() => void> = []
   return {
     ...(mount ? { mount } : {}),
     ...(!owned && loaded.refused ? { refused: loaded.refused } : {}),
     attach: runId => {
       if (mount) input.runner.adoptFsSentinel(runId, mount)
     },
+    watchVfs: ({ profile, sensors }) => {
+      if (!mount)
+        return { kind: 'unavailable', reason: 'vfs_inotify_unavailable', detail: 'no FS sentinel mount' }
+      const watch = startVfsInotifyWatcher({ hostDir: mount.hostDir, profile, sensors })
+      if (watch.kind === 'watching') watches.push(watch.close)
+      return watch
+    },
     release: () => {
+      for (const close of watches.splice(0)) close()
       if (owned && mount) removeLabFsSentinel(mount)
     },
   }

@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
+import type { LabPhysicalSensorJournal, LabSensorPeer } from './physical-sensor-envelope.ts'
 
 /** One request a lab target sent to an external-party listener (body already bounded by the listener). */
 export interface ExtHttpRequest {
@@ -310,22 +311,34 @@ export class MockHttpSink {
   readonly #journal: CaptureRing<CapturedHttpExchange>
   readonly #routes = new Map<string, ProgrammedRoute>()
   readonly #nowMs: () => number
+  readonly #sensors: LabPhysicalSensorJournal
   #chatCompletionContent = 'lab deterministic completion'
 
-  constructor(journal: CaptureRing<CapturedHttpExchange>, nowMs: () => number) {
+  constructor(
+    journal: CaptureRing<CapturedHttpExchange>,
+    nowMs: () => number,
+    sensors: LabPhysicalSensorJournal,
+  ) {
     this.#journal = journal
     this.#nowMs = nowMs
+    this.#sensors = sensors
   }
 
-  static create(captureBudgetBytes: number, nowMs: () => number): MockHttpSink {
-    return new MockHttpSink(new CaptureRing('http_sink', captureBudgetBytes, sinkBuckets), nowMs)
+  static create(
+    captureBudgetBytes: number,
+    nowMs: () => number,
+    sensors: LabPhysicalSensorJournal,
+  ): MockHttpSink {
+    const journal = new CaptureRing<CapturedHttpExchange>('http_sink', captureBudgetBytes, sinkBuckets)
+    return new MockHttpSink(journal, nowMs, sensors)
   }
 
-  static restore(raw: unknown, nowMs: () => number): MockHttpSink {
+  static restore(raw: unknown, nowMs: () => number, sensors: LabPhysicalSensorJournal): MockHttpSink {
     const state = httpSinkStateSchema.parse(raw)
     const sink = new MockHttpSink(
       CaptureRing.restore('http_sink', state.journal, exchangeSchema, sinkBuckets),
       nowMs,
+      sensors,
     )
     for (const route of state.routes) sink.programRoute(route)
     sink.setChatCompletionContent(state.chatCompletionContent)
@@ -375,8 +388,11 @@ export class MockHttpSink {
     }
   }
 
-  /** Target-facing request handler: every request is journaled; only data-plane routes answer. */
-  handle(req: ExtHttpRequest): ExtHttpReply {
+  /**
+   * Target-facing request handler: every request is journaled (and sealed as a `webhook_delivery` physical sensor
+   * envelope from its kernel-attested `peer`); only data-plane routes answer.
+   */
+  handle(req: ExtHttpRequest, peer: LabSensorPeer): ExtHttpReply {
     const receivedAtMs = this.#nowMs()
     const seq = this.#journal.append(exchangeBytes(req), assigned => ({
       seq: assigned,
@@ -387,6 +403,10 @@ export class MockHttpSink {
       receivedAtMs,
     }))
     if (seq === null) return jsonReply(413, { error: 'capture_budget_exceeded' })
+    this.#sensors.record(
+      { kind: 'webhook_delivery', exchangeSeq: seq, method: req.method, path: req.path, peer },
+      { kind: 'bytes', bytes: req.body },
+    )
     const programmed = this.#routes.get(routeKey(req.method, req.path))
     if (programmed !== undefined)
       return { status: programmed.status, headers: programmed.headers, body: programmed.body }

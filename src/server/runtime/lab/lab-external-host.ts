@@ -31,6 +31,7 @@ import { MockHttpSink } from './ext-mock-http.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
 import { MockSmtpInbox } from './ext-mock-smtp.ts'
+import { LabPhysicalSensorJournal, type LabSensorPeer, sensorPeerOf } from './physical-sensor-envelope.ts'
 
 /** `sun_path` is 108 bytes on Linux including the NUL terminator (unix(7)). */
 const UNIX_SOCKET_PATH_BYTES = 107
@@ -107,6 +108,8 @@ export class LabExternalServicesHost {
   readonly oidc: MockOidcProvider
   readonly smtp: MockSmtpInbox
   readonly http: MockHttpSink
+  /** Shared physical sensor journal (SMTP deliveries + webhook requests, one strictly monotonic host order). */
+  readonly sensors: LabPhysicalSensorJournal
   readonly #seed: LabExternalHostSeed
   readonly #runtime: LabExternalHostRuntime
   readonly #listeners: Listener[] = []
@@ -120,13 +123,19 @@ export class LabExternalServicesHost {
   constructor(
     seed: LabExternalHostSeed,
     runtime: LabExternalHostRuntime,
-    services: { oidc: MockOidcProvider; smtp: MockSmtpInbox; http: MockHttpSink },
+    services: {
+      oidc: MockOidcProvider
+      smtp: MockSmtpInbox
+      http: MockHttpSink
+      sensors: LabPhysicalSensorJournal
+    },
   ) {
     this.#seed = seed
     this.#runtime = runtime
     this.oidc = services.oidc
     this.smtp = services.smtp
     this.http = services.http
+    this.sensors = services.sensors
   }
 
   /** Fresh services (new signing key, empty rings). Refuses to clobber an existing state file: use {@link load}. */
@@ -148,6 +157,7 @@ export class LabExternalServicesHost {
       )
     }
     const budget = parsed.captureBudgetBytes
+    const sensors = new LabPhysicalSensorJournal(budget, runtime.nowMs)
     const services = {
       oidc: MockOidcProvider.create(
         {
@@ -157,8 +167,9 @@ export class LabExternalServicesHost {
         },
         runtime.nowMs,
       ),
-      smtp: MockSmtpInbox.create(budget, runtime.nowMs),
-      http: MockHttpSink.create(budget, runtime.nowMs),
+      smtp: MockSmtpInbox.create(budget, runtime.nowMs, sensors),
+      http: MockHttpSink.create(budget, runtime.nowMs, sensors),
+      sensors,
     }
     const host = new LabExternalServicesHost(parsed, runtime, services)
     await host.persist()
@@ -176,10 +187,12 @@ export class LabExternalServicesHost {
     const state = stateFileSchema.parse(
       JSON.parse(await readFile(runtime.statePath, 'utf8')) as unknown,
     )
+    const sensors = new LabPhysicalSensorJournal(state.captureBudgetBytes, runtime.nowMs)
     const services = {
       oidc: MockOidcProvider.restore(state.oidc, runtime.nowMs),
-      smtp: MockSmtpInbox.restore(state.smtp, runtime.nowMs),
-      http: MockHttpSink.restore(state.http, runtime.nowMs),
+      smtp: MockSmtpInbox.restore(state.smtp, runtime.nowMs, sensors),
+      http: MockHttpSink.restore(state.http, runtime.nowMs, sensors),
+      sensors,
     }
     if (services.oidc.issuer !== state.issuer)
       throw new Error('lab external host: persisted OIDC issuer disagrees with the state envelope')
@@ -207,7 +220,7 @@ export class LabExternalServicesHost {
     return {
       oidc: await this.#bindHttp('oidc', socketMode, req => this.oidc.handle(req)),
       smtp: await this.#bindSmtp(socketMode),
-      http: await this.#bindHttp('http', socketMode, req => this.http.handle(req)),
+      http: await this.#bindHttp('http', socketMode, (req, peer) => this.http.handle(req, peer)),
     }
   }
 
@@ -258,7 +271,7 @@ export class LabExternalServicesHost {
   async #bindHttp(
     service: 'oidc' | 'http',
     socketMode: number,
-    handler: (req: ExtHttpRequest) => ExtHttpReply,
+    handler: (req: ExtHttpRequest, peer: LabSensorPeer) => ExtHttpReply,
   ): Promise<LabExternalEndpoint> {
     const make = (): HttpServer => {
       const server = createHttpServer((req, res) => this.#serveHttp(service, handler, req, res))
@@ -275,7 +288,7 @@ export class LabExternalServicesHost {
         sockets.add(socket)
         socket.on('close', () => sockets.delete(socket))
         socket.on('error', err => this.#fault('smtp', err))
-        const session = this.smtp.openSession('lab-mock-smtp')
+        const session = this.smtp.openSession('lab-mock-smtp', sensorPeerOf(socket))
         socket.write(session.greeting())
         socket.on('data', (chunk: Buffer) => {
           const result = session.feed(chunk)
@@ -315,7 +328,7 @@ export class LabExternalServicesHost {
 
   #serveHttp(
     service: 'oidc' | 'http',
-    handler: (req: ExtHttpRequest) => ExtHttpReply,
+    handler: (req: ExtHttpRequest, peer: LabSensorPeer) => ExtHttpReply,
     req: IncomingMessage,
     res: ServerResponse,
   ): void {
@@ -348,12 +361,8 @@ export class LabExternalServicesHost {
         headers.push([req.rawHeaders[i] ?? '', req.rawHeaders[i + 1] ?? ''])
       let reply: ExtHttpReply
       try {
-        reply = handler({
-          method: req.method ?? 'GET',
-          path: req.url ?? '/',
-          headers,
-          body: Buffer.concat(chunks),
-        })
+        const extReq = { method: req.method ?? 'GET', path: req.url ?? '/', headers, body: Buffer.concat(chunks) }
+        reply = handler(extReq, sensorPeerOf(req.socket))
       } catch (err) {
         this.#fault(service, err)
         reply = {
