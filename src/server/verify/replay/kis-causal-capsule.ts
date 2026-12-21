@@ -460,8 +460,10 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
           (f.kind === 'app_origin_frame' && isStr(f.frameLoad)) ||
           (f.kind === 'csp_violation_report' && isStr(f.report)))
       const delivery =
-        v.delivery === 'direct_navigation'
-          ? isStr(v.probe) && isStr(v.controlTwin)
+        v.delivery === 'direct_navigation' || v.delivery === 'authorized_stored_write'
+          ? isStr(v.probe) &&
+            isStr(v.controlTwin) &&
+            (v.delivery === 'direct_navigation' || isStr(v.write))
           : v.delivery === 'stored_write' &&
             isBoundary(v.boundary) &&
             isDelta(v.sink) &&

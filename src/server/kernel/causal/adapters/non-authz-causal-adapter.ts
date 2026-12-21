@@ -17,8 +17,8 @@
  *    probe write) stayed quiet, and host persona custody puts the writer below the sink's owner
  *    (`xss_stored_privileged_writer`: a privileged writer authors markup by design). P2-2B-Pre-3k: the legacy Playwright
  *    witness model (nonce tier / channel, binding, executing contexts, writer privilege) runs as the veto-only
- *    `browserSinkGate` (`browser-exec-parity.ts`). P2-2B-Pre-3k2: a reflected / DOM execution (no stored write) is the
- *    self-controlled `browser_sink` leaf on the probe navigation's own sealed document load and its silent clean twin.
+ *    `browserSinkGate` (`browser-exec-parity.ts`). P2-2B-Pre-3k2 reflected / DOM and P2-2B-Pre-3k3 authorized low /
+ *    anon stored writes are the self-controlled `browser_sink` leaf on the viewer's sealed load and its silent twin.
  *  - `oob_custody` (`oob_callback`): the probe's sealed request carries the host canary; a `stored_trigger` store is
  *    served and fired later by another principal's trigger the leaf's span names. The leaf owns the listener window
  *    (connection hit after the trigger, no pre-trigger hit, attested address class, silent benign control twin).
@@ -53,6 +53,7 @@ import {
   type OobCallbackEffectInput,
 } from '../effects/oob-blind-exec-effect.ts'
 import type { ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
+import type { BrowserSinkDelivery } from '../effects/browser-sink-effect.ts'
 import { inertControlFetchFailed, oobTwinShape } from './oob-boundary-tier.ts'
 import {
   evaluateCausalProof,
@@ -409,13 +410,14 @@ export function adaptBrowserExec<D extends BoundaryDimension>(
   )
 }
 
-/** P2-2B-Pre-3k2: a reflected / DOM execution, delivered by the probe navigation itself (no stored write). */
+/** Pre-3k2 reflected / DOM (the probe navigation delivered it); Pre-3k3 a writer's authorized stored write. */
 export interface BrowserNavigationExecEvidence {
   readonly family: 'browser_exec'
   /** The probe navigation's sealed top-level document load (the executing frame load). */
   readonly probe: CustodyArm
   /** The clean twin navigation's sealed document load (the same page, no payload). */
   readonly controlTwin: CustodyArm
+  readonly delivery: BrowserSinkDelivery<CustodyArm>
   readonly sinkCustody: BrowserSinkCustody
   readonly premises: readonly PremiseHandoff[]
 }
@@ -426,16 +428,18 @@ export function adaptBrowserNavigationExec(
 ): CausalAdapterEvaluation {
   const twinLoad = e.controlTwin.fact.exchangeId
   const control = { declaredId: twinLoad, arm: e.controlTwin, probes: [e.probe] }
-  const unowned = armsForeign(p, e.family, [e.probe], [control])
+  const d = e.delivery
+  const write = d.kind === 'stored_write' ? d.write : null
+  const unowned = armsForeign(p, e.family, write === null ? [e.probe] : [e.probe, write], [control])
   if (unowned !== null) return unowned
-  const effect = { kind: 'browser_sink', input: { custody: e.sinkCustody, twinLoad } } as const
-  const spec = {
-    boundary: 'effect_controlled',
-    probe: e.probe,
-    effect,
-    premises: e.premises,
+  const delivery: BrowserSinkDelivery<string> =
+    write === null ? { kind: 'navigation' } : { kind: 'stored_write', write: write.fact.exchangeId }
+  const effect = {
+    kind: 'browser_sink',
+    input: { custody: e.sinkCustody, twinLoad, delivery },
   } as const
-  return evaluateCausalProof(spec, p)
+  const { probe, premises } = e
+  return evaluateCausalProof({ boundary: 'effect_controlled', probe, effect, premises } as const, p)
 }
 
 // ---- oob_custody ----

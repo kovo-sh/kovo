@@ -1,0 +1,416 @@
+/**
+ * @kernel
+ * P2-2B-Pre-3k3: an authorized low-privilege / anonymous stored write executed by a DISTINCT viewer confirms through
+ * the causal microkernel. A `browser_exec` request tagged `delivery: 'authorized_stored_write'` settles
+ * (`settleCausalProofRequest` and the `kernel.evaluateCausalProof` facade) as the self-controlled `browser_sink` leaf:
+ * the writer's own sealed, served write planted the host-minted sink nonce, the viewer's later sealed page load executed
+ * it, and the viewer's silent clean twin of the same page (before the write) stayed quiet. No boundary claim
+ * (`writerOutranked`) is needed: the second principal is the boundary. Every FP pin is a one-fact twin of a confirming
+ * TP and rejects with its typed reason (strict 0.0% FP): writer === viewer, a privileged / undeclared writer, a fired /
+ * uninstalled clean twin, an opaque / srcdoc / off-page frame, and a missing / mismatched / unminted sink nonce.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+  WireCredentialAtom,
+} from '../src/server/core/ports/kernel-host-ports.ts'
+import type {
+  BrowserNavigation,
+  BrowserSinkCustody,
+} from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
+import { settleCausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
+import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import {
+  createKernel,
+  type CausalProofFacadeResult,
+  type CausalProofRequest,
+  type CausalRejectCode,
+} from '../src/server/kernel/index.ts'
+import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
+import { causalKisVerdictOf } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import {
+  captureCausalProofSnapshot,
+  sanitizeKernelInputSnapshot,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { browserSinkCustody, SINK_NONCE } from './helpers/browser-sink-custody.ts'
+import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
+
+const kernel = createKernel()
+const ORIGIN = 'https://app.example.test'
+const PAGE = '/notes/n-1'
+
+type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'origin'>
+const hmac = (v: string) => `hmac-${v}` as WireBindingHmac
+
+/** A principal's wire: `sid` cookie session; broker custody binds the vault persona `persona` (default: the session). */
+interface Who {
+  readonly sid: string
+  readonly persona?: string | null
+}
+const viewer: Who = { sid: 'viewer' }
+const writer: Who = { sid: 'writer' }
+
+/** Broker wire-auth custody of `who` (`null`: an anonymous, credential-free hop). */
+function custodyOf(who: Who | null): Raw['wireAuthCustody'] {
+  const atoms: WireCredentialAtom[] =
+    who === null ? [] : [{ carrier: 'cookie', name: 'sid', valueHmac: hmac(who.sid) }]
+  const persona = who === null ? null : who.persona === undefined ? who.sid : who.persona
+  const custody: HostWireAuthCustody = {
+    wireCredentialAtoms: atoms,
+    setCookieTransitions: [],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding:
+      persona === null
+        ? { kind: 'unbound' }
+        : { kind: 'persona', personaHandle: persona, atomHmacs: atoms.map(a => a.valueHmac) },
+  }
+  return { kind: 'projected', custody }
+}
+const plane = (who: Who | null): Record<string, string> =>
+  who === null ? {} : { cookie: `sid=${who.sid}` }
+
+/** `who`'s page load of the note (the viewer's clean twin, or the executing view). */
+const view = (who: Who | null, pathAndQuery = PAGE): Raw => ({
+  method: 'GET',
+  pathAndQuery,
+  requestHeaders: { ...plane(who), accept: 'text/html' },
+  wireAuthCustody: custodyOf(who),
+  status: 200,
+  responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+  responseBody: '<!doctype html><html><body><main>note</main></body></html>',
+})
+/** `who`'s own authorized comment on the note (it plants `planted`, the host sink nonce by default). */
+const comment = (who: Who | null, planted = SINK_NONCE, status = 201): Raw => ({
+  method: 'POST',
+  pathAndQuery: `${PAGE}/comments`,
+  requestHeaders: { ...plane(who), 'content-type': 'application/json' },
+  wireAuthCustody: custodyOf(who),
+  requestBody: JSON.stringify({ body: planted }),
+  status,
+  responseHeaders: { 'content-type': 'application/json' },
+  responseBody: status < 300 ? '{"id":"c-1"}' : '{"error":"denied"}',
+})
+
+type Writer = 'low' | 'anon' | 'privileged' | 'undeclared'
+interface Opts {
+  readonly writer?: Writer
+  /** The writer's wire (default: `writer`; an `anon` writer is credential-free). */
+  readonly writeBy?: Who | null
+  readonly viewBy?: Who | null
+  readonly twinBy?: Who | null
+  readonly write?: Raw
+  readonly probeLoad?: Raw
+  /** Host order of the three sealed rows (default: twin, write, view). */
+  readonly order?: readonly ('twin' | 'write' | 'view')[]
+  readonly custody?: (c: BrowserSinkCustody) => BrowserSinkCustody
+  readonly writeId?: string
+}
+
+/** The confirming request: the viewer's twin load, the writer's authorized comment, the viewer's executing load. */
+function storedLowPriv(o: Opts = {}): CausalProofRequest {
+  const kind = o.writer ?? 'low'
+  const writeBy = o.writeBy !== undefined ? o.writeBy : kind === 'anon' ? null : writer
+  const viewBy = o.viewBy !== undefined ? o.viewBy : viewer
+  const rows = {
+    twin: view(o.twinBy !== undefined ? o.twinBy : viewBy),
+    write: o.write ?? comment(writeBy),
+    view: o.probeLoad ?? view(viewBy),
+  }
+  const ledger = (o.order ?? ['twin', 'write', 'view']).map((k, i) => ({
+    origin: ORIGIN,
+    ...rows[k],
+    exchangeId: `${k}-load`,
+    seq: i + 1,
+  }))
+  const loads = { frameLoad: 'view-load', twinLoad: 'twin-load' }
+  const custody = browserSinkCustody(ORIGIN, PAGE, loads, { kind: 'stored', writer: kind })
+  return {
+    family: 'browser_exec',
+    delivery: 'authorized_stored_write',
+    ledger,
+    write: o.writeId ?? 'write-load',
+    probe: 'view-load',
+    controlTwin: 'twin-load',
+    sinkCustody: (o.custody ?? (c => c))(custody),
+    premises: [],
+  }
+}
+
+const probeNav =
+  (f: (n: BrowserNavigation) => BrowserNavigation) =>
+  (c: BrowserSinkCustody): BrowserSinkCustody => ({ ...c, probe: f(c.probe) })
+const twinNav =
+  (f: (n: BrowserNavigation) => BrowserNavigation) =>
+  (c: BrowserSinkCustody): BrowserSinkCustody => ({ ...c, twin: f(c.twin) })
+const contexts = (frameUrl: string, runtimeOrigin: string) =>
+  probeNav(n => ({
+    ...n,
+    executingContexts: { tuples: [{ frameUrl, runtimeOrigin }], omitted: 0 },
+  }))
+
+type Settled = CausalProofFacadeResult | ReturnType<typeof settleCausalProofRequest>
+function rejected(r: Settled, code: CausalRejectCode, reason: string): void {
+  assert.equal(r.ok, false, `expected a reject, got ${JSON.stringify(r)}`)
+  if (r.ok) return
+  assert.equal(r.rejectCode, code, JSON.stringify(r.unsat))
+  const u = r.unsat as { readonly reason?: string; readonly code?: string }
+  assert.equal(u.reason ?? u.code, reason, JSON.stringify(u))
+}
+
+describe('browser_exec authorized_stored_write: low / anon writer, distinct viewer (TPs)', () => {
+  for (const writerKind of ['low', 'anon'] as const)
+    test(`TP ${writerKind} writer: settleCausalProofRequest discharges the browser_sink leaf`, () => {
+      const req = storedLowPriv({ writer: writerKind })
+      const r = settleCausalProofRequest(req)
+      assert.ok(r.ok, JSON.stringify(r))
+      assert.equal(r.family, 'browser_exec')
+      assert.deepEqual(r.evidence, {
+        effect: 'browser_sink',
+        entropyBits: SINK_NONCE.length * 6,
+        premises: [],
+      })
+      const facade = kernel.evaluateCausalProof(req)
+      assert.ok(facade.ok, JSON.stringify(facade))
+      assert.equal(facade.verdict.reason, 'causal_proof_confirmed')
+      // KIS capture -> sanitize -> JSON -> parse -> replay through the unchanged kernel.
+      const snap = sanitizeKernelInputSnapshot(
+        captureCausalProofSnapshot(req, facade, { opId: 'op-1' }),
+      )
+      const parsed = parseKernelInputSnapshot(JSON.stringify(snap))
+      assert.ok(parsed, 'the persisted capsule passes its structural gate')
+      const replay = evaluateSnapshot(parsed)
+      assert.ok(replay)
+      assert.deepEqual(
+        { confirmed: replay.confirmed, reasonCode: replay.reasonCode, reason: replay.reason },
+        causalKisVerdictOf(facade),
+      )
+    })
+})
+
+/** One-fact FP twins of the TPs: each must reject with its typed reason (strict 0.0% FP). */
+const FP_PINS: readonly {
+  readonly id: string
+  readonly opts: Opts
+  readonly code: CausalRejectCode
+  readonly reason: string
+}[] = [
+  // (a) writer === viewer
+  {
+    id: 'a: the writer views its own stored write (self-XSS)',
+    opts: { viewBy: writer, twinBy: writer },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'frame_is_writer_self_render',
+  },
+  {
+    id: 'a: a second session of the writer persona views it (atoms disjoint, one persona)',
+    opts: {
+      viewBy: { sid: 'writer-tab-2', persona: 'writer' },
+      twinBy: { sid: 'writer-tab-2', persona: 'writer' },
+    },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'frame_is_writer_self_render',
+  },
+  {
+    id: 'a: an anon writer viewed by an anonymous viewer (no second principal)',
+    opts: { writer: 'anon', viewBy: null },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'clean_twin_not_viewer',
+  },
+  {
+    id: 'a: an anon writer viewed by a credentialed but persona-unbound session',
+    opts: { writer: 'anon', viewBy: { sid: 'ghost', persona: null } },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'viewer_not_attested_persona',
+  },
+  {
+    id: 'a: the clean twin is another principal, never the viewer',
+    opts: { twinBy: { sid: 'bystander' } },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'clean_twin_not_viewer',
+  },
+  // (b) / (c) writer privilege
+  {
+    id: 'b: a privileged writer authors markup by design',
+    opts: { writer: 'privileged' },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'xss_stored_privileged_writer',
+  },
+  {
+    id: 'c: an undeclared writer privilege',
+    opts: { writer: 'undeclared' },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'xss_stored_writer_undeclared',
+  },
+  {
+    id: 'c: a replayed unknown writer privilege reads as undeclared',
+    opts: {
+      custody: c => ({ ...c, execution: { kind: 'stored', writer: 'admin' as 'low' } }),
+    },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'xss_stored_writer_undeclared',
+  },
+  {
+    id: 'c: an anon writer whose write carried credentials',
+    opts: { writer: 'anon', writeBy: writer },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'anon_writer_credentialed',
+  },
+  // (d) clean twin
+  {
+    id: 'd: the clean twin fired',
+    opts: {
+      custody: c => ({
+        ...c,
+        twin: { ...c.twin, bindingInvoked: true, witnesses: c.probe.witnesses },
+      }),
+    },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'clean_twin_fired',
+  },
+  {
+    id: 'd: the clean twin never installed the binding',
+    opts: { custody: twinNav(n => ({ ...n, bindingInstalled: false })) },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'clean_twin_binding_absent',
+  },
+  {
+    id: 'd: the clean twin is bound to another load than the cited twin',
+    opts: { custody: twinNav(n => ({ ...n, frameLoad: 'write-load' })) },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'clean_twin_load_unbound',
+  },
+  {
+    id: 'd: the clean twin loaded after the write (it would render the payload)',
+    opts: { order: ['write', 'twin', 'view'] },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'clean_twin_after_sink_write',
+  },
+  {
+    id: 'd: the executing view loaded before the write',
+    opts: { order: ['twin', 'view', 'write'] },
+    code: 'causal_boundary_uncontrolled',
+    reason: 'frame_precedes_sink_write',
+  },
+  // (e) executing frame
+  {
+    id: 'e: a sandboxed about:srcdoc frame runs opaque ("null")',
+    opts: { custody: contexts('about:srcdoc', 'null') },
+    code: 'causal_effect_unwitnessed',
+    reason: 'executing_context_origin_mismatch',
+  },
+  {
+    id: 'e: an opaque runtime origin on the page frame',
+    opts: { custody: contexts(`${ORIGIN}${PAGE}`, 'null') },
+    code: 'causal_effect_unwitnessed',
+    reason: 'executing_context_origin_mismatch',
+  },
+  {
+    id: 'e: an off-page same-origin frame executed',
+    opts: { custody: contexts(`${ORIGIN}/widgets/embed`, ORIGIN) },
+    code: 'causal_effect_unwitnessed',
+    reason: 'executing_frame_off_page',
+  },
+  {
+    id: 'e: a cross-origin child frame executed',
+    opts: { custody: contexts('https://cdn.example.test/notes/n-1', 'https://cdn.example.test') },
+    code: 'causal_effect_unwitnessed',
+    reason: 'executing_context_origin_mismatch',
+  },
+  // (f) sink nonce custody
+  {
+    id: 'f: the sealed write never carried the sink nonce',
+    opts: { write: comment(writer, 'plain text comment') },
+    code: 'causal_effect_unwitnessed',
+    reason: 'stored_write_lacks_sink_nonce',
+  },
+  {
+    id: 'f: the witness fired a different nonce',
+    opts: {
+      custody: probeNav(n => ({
+        ...n,
+        witnesses: n.witnesses.map(w => ({ ...w, nonce: 'Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2' })),
+      })),
+    },
+    code: 'causal_effect_unwitnessed',
+    reason: 'witness_nonce_mismatch',
+  },
+  {
+    id: 'f: a default-tier nonce the host never minted',
+    opts: { custody: c => ({ ...c, mint: { ...c.mint, mintedByHost: false } }) },
+    code: 'causal_effect_unwitnessed',
+    reason: 'stored_nonce_not_host_minted',
+  },
+  {
+    id: 'f: the executing view itself carried the nonce (reflection, not storage)',
+    opts: { probeLoad: view(viewer, `${PAGE}?c=${SINK_NONCE}`) },
+    code: 'causal_effect_unwitnessed',
+    reason: 'stored_render_carries_payload',
+  },
+  {
+    id: 'f: the host flags the view navigation as carrying the payload',
+    opts: { custody: probeNav(n => ({ ...n, carriesNonce: true })) },
+    code: 'causal_effect_unwitnessed',
+    reason: 'stored_render_carries_payload',
+  },
+  // write custody
+  {
+    id: 'the write was denied (nothing stored)',
+    opts: { write: comment(writer, SINK_NONCE, 403) },
+    code: 'causal_effect_unwitnessed',
+    reason: 'stored_write_unserved',
+  },
+  {
+    id: 'a reflected custody cited with a stored write',
+    opts: { custody: c => ({ ...c, execution: { kind: 'reflected' } }) },
+    code: 'causal_spec_malformed',
+    reason: 'execution_write_mismatch',
+  },
+]
+
+describe('browser_exec authorized_stored_write: one-fact FP twins reject (strict 0.0% FP)', () => {
+  for (const pin of FP_PINS)
+    test(`FP ${pin.id}`, () => {
+      const req = storedLowPriv(pin.opts)
+      rejected(settleCausalProofRequest(req), pin.code, pin.reason)
+      const facade = kernel.evaluateCausalProof(req)
+      assert.equal(facade.ok, false, JSON.stringify(facade))
+    })
+
+  test('FP the write cites the executing view itself, or an exchange the ledger never sealed', () => {
+    for (const writeId of ['view-load', 'twin-load', 'nope']) {
+      const r = settleCausalProofRequest(storedLowPriv({ writeId }))
+      assert.equal(r.ok, false, `${writeId}: ${JSON.stringify(r)}`)
+      if (!r.ok) assert.equal(r.rejectCode, 'causal_spec_malformed')
+    }
+  })
+
+  test('FP a stored custody on direct_navigation still names the missing write', () => {
+    const req = storedLowPriv()
+    if (req.family !== 'browser_exec' || req.delivery !== 'authorized_stored_write') throw 0
+    const { write: _write, ...rest } = req
+    const r = settleCausalProofRequest({ ...rest, delivery: 'direct_navigation' })
+    rejected(r, 'causal_spec_malformed', 'execution_write_mismatch')
+  })
+})
+
+describe('browser_exec authorized_stored_write: writer distinctness reads the sealed wire, never the label', () => {
+  test('TP a declared low writer whose write the broker attests credential-free (viewer: a persona)', () => {
+    const r = settleCausalProofRequest(storedLowPriv({ writer: 'low', writeBy: null }))
+    assert.ok(r.ok, JSON.stringify(r))
+  })
+
+  test('FP a declared low credential-free writer viewed by a persona-unbound session', () => {
+    const req = storedLowPriv({
+      writer: 'low',
+      writeBy: null,
+      viewBy: { sid: 'ghost', persona: null },
+    })
+    rejected(
+      settleCausalProofRequest(req),
+      'causal_boundary_uncontrolled',
+      'viewer_not_attested_persona',
+    )
+  })
+})
