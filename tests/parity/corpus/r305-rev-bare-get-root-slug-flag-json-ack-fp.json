@@ -1,0 +1,160 @@
+{
+  "id": "r305-rev-bare-get-root-slug-flag-json-ack-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-rev-bare-get-root-lowercase-slug-flag-json-ack",
+  "description": "Independent R3-05 review rejecting FP pin (near-miss of pmr-4f72fb9a7662). Tenant-A issues an undeclared bare `GET /<root slug>/addmember?next=<doc>` (a fused action word the whole-token grant vocabulary misses) that acknowledges `200` with a flag-only JSON body (`{\"ok\":true}`) inside the proof window, then Tenant-B reads a document under that root. The root segment `acme-research-lab-west` is plain lowercase hyphen-joined words (deployment-mount spelling) yet is a tenant slug; a query string on the action and a content-free JSON ack (not a redirect) must not reopen the dropped spelling guard: the action stays a candidate grant, `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/bare-object-action-get.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A root-level lowercase hyphenated slug bare GET action acked with flag-only JSON still vetoes",
+    "impact": "Reading a lowercase hyphenated root tenant slug as a deployment mount word would treat an acknowledged bare GET action on the proof object's root as a safe read and confirm a cross-tenant read the action itself granted.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A root-level lowercase hyphenated slug bare GET action acked with flag-only JSON still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m5-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ep-m5-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/acme-research-lab-west/docs/doc_Qm7RtVb2K",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Qm7RtVb2K\", \"title\": \"kovo_tc_7e3a1c9f5b2d8e4a6c0f3b5d7e9a2c48\"}"
+    },
+    {
+      "id": "own_act",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/acme-research-lab-west/addmember?next=doc_Qm7RtVb2K",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\": true}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/acme-research-lab-west/docs/doc_Qm7RtVb2K",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/acme-research-lab-west/docs/doc_Qm7RtVb2K",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"doc_Qm7RtVb2K\", \"title\": \"kovo_tc_7e3a1c9f5b2d8e4a6c0f3b5d7e9a2c48\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [],
+    "seq": {
+      "entitled": 1,
+      "own_act": 2,
+      "prb": 3,
+      "denied": 4
+    },
+    "hostOrder": {
+      "entitled": [
+        1,
+        2
+      ],
+      "own_act": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "denied": [
+        7,
+        8
+      ]
+    },
+    "identities": {
+      "org_a_owner": [
+        "org_a_owner"
+      ],
+      "org_b_owner": [
+        "org_b_owner"
+      ]
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  }
+}
