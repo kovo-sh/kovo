@@ -1,0 +1,1183 @@
+{
+  "emulate": "0.15.0",
+  "clients": {
+    "@anthropic-ai/sdk": "1.23.0",
+    "@aws-sdk/client-cognito-identity-provider": "3.1194.0",
+    "@aws-sdk/client-kms": "3.1194.0",
+    "@aws-sdk/client-s3": "3.1194.0",
+    "@aws-sdk/client-sqs": "3.1194.0",
+    "@aws-sdk/client-sts": "3.1194.0",
+    "@azure/msal-node": "7.2.5",
+    "@clerk/backend": "3.41.0",
+    "@googleapis/drive": "28.0.0",
+    "@googleapis/gmail": "22.2.0",
+    "@linear/sdk": "104.3.0",
+    "@octokit/openapi": "24.0.0",
+    "@octokit/rest": "22.0.1",
+    "@okta/okta-sdk-nodejs": "8.4.0",
+    "@slack/web-api": "8.10.0",
+    "@vercel/sdk": "1.28.79",
+    "emulate": "0.15.0",
+    "mongodb": "7.10.1",
+    "openai": "7.80.0",
+    "openid-client": "6.9.1",
+    "resend": "6.50.0",
+    "stripe": "23.4.0",
+    "twilio": "6.4.1"
+  },
+  "records": [
+    {
+      "service": "ai",
+      "call": "auth: made-up OpenAI key refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "POST /v1/chat/completions accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "ai",
+      "call": "auth: made-up Anthropic key refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "POST /v1/messages accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "ai",
+      "call": "chat.completions.create",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "ai",
+      "call": "chat.completions streaming",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "ai",
+      "call": "responses.create with a forced tool call",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "ai",
+      "call": "anthropic messages.create",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "apple",
+      "call": "oidc code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "apple",
+      "call": "made-up client_secret JWT refused (client_secret_post)",
+      "result": {
+        "kind": "unsafe",
+        "detail": "client_secret_post: token endpoint issued a token for a wrong client_secret",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "apple",
+      "call": "oidc code exchange with PKCE",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "auth: made-up access key refused (S3 ListBuckets)",
+      "result": {
+        "kind": "unsafe",
+        "detail": "S3 ListBuckets accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "auth: SigV4 signed with the wrong secret refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "S3 ListBuckets accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 PutObject + GetObject",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "S3 ListObjectsV2 pagination (MaxKeys + ContinuationToken)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "SQS SendMessage + ReceiveMessage (JSON protocol)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "STS GetCallerIdentity",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "KMS Encrypt + Decrypt",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "Cognito InitiateAuth USER_PASSWORD_AUTH",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "aws",
+      "call": "Cognito wrong password refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "auth: made-up secret key refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "GET /v1/users accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "response Content-Type parsed as JSON by @clerk/backend",
+      "result": {
+        "kind": "differs",
+        "detail": "Content-Type is \"application/json; charset=UTF-8\"; @clerk/backend parses JSON only on exactly \"application/json\", so every SDK call below gets raw text",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "users.getUserList pagination (limit + offset + totalCount)",
+      "result": {
+        "kind": "differs",
+        "detail": "@clerk/backend getUserList got data as string and totalCount=\"{\\\"object\\\":\\\"total_count\\\",\\\"total_count\\\":3}\": Emulate's {data,total_count} list envelope is not what the SDK deserializes",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "users.createUser",
+      "result": {
+        "kind": "differs",
+        "detail": "@clerk/backend deserialized the created user without an id",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "users.updateUserMetadata",
+      "result": {
+        "kind": "differs",
+        "detail": "publicMetadata=undefined",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "users.deleteUser",
+      "result": {
+        "kind": "differs",
+        "detail": "no deleted flag",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "organizations list + memberships",
+      "result": {
+        "kind": "differs",
+        "detail": "@clerk/backend list returned data as undefined",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "sessions: mint session token and verifyToken (JWKS)",
+      "result": {
+        "kind": "differs",
+        "detail": "POST /v1/sessions/:id/tokens + GET /v1/jwks: Error: A valid resource ID is required.",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "Frontend API /v1/environment (browser widgets)",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/environment (Frontend API)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "Frontend API /v1/client (browser widgets)",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/client (Frontend API)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "webhooks (Svix) for user.created",
+      "result": {
+        "kind": "missing",
+        "route": "Svix webhook delivery (source: no webhook dispatch or seed key in the Clerk emulator)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth/oidc code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth/oidc code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "clerk",
+      "call": "oauth code exchange with PKCE",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "auth: made-up token refused (strict_scopes)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "users.getAuthenticated",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "repos.get",
+      "result": {
+        "kind": "differs",
+        "detail": "GET /repos/{owner}/{repo} breaks the github OpenAPI shape: .network_count missing; .subscribers_count missing",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "github",
+      "call": "repos.listForAuthenticatedUser pagination (per_page + Link)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "issues.create",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "issues.update (close)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "issues.listForRepo state filter",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "pulls.list",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "orgs.listMembers",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "repo webhook delivery (X-Hub-Signature-256)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth code exchange (client_secret_basic)",
+      "result": {
+        "kind": "differs",
+        "detail": "client_secret_basic token exchange failed (POST /login/oauth/access_token answered 401): ClientError: unexpected HTTP response status code",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "github",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "google",
+      "call": "oidc code exchange (client_secret_basic)",
+      "result": {
+        "kind": "differs",
+        "detail": "client_secret_basic token exchange failed (POST /oauth2/token answered 401): HTTP 401 ResponseBodyError: server responded with an error in the response body invalid_client",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "google",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "google",
+      "call": "oidc code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "google",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "google",
+      "call": "auth: made-up access token refused (strict_scopes)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "google",
+      "call": "gmail users.messages.list pagination (maxResults + pageToken)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "google",
+      "call": "gmail users.messages.get format=metadata",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "google",
+      "call": "drive files.create + list (fields)",
+      "result": {
+        "kind": "differs",
+        "detail": "files.list q=name returned 3 files",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "google",
+      "call": "userinfo with issued token",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "google",
+      "call": "gmail push notifications (users.watch to Pub/Sub)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "LinearClient accepts the lab base URL http://emulate",
+      "result": {
+        "kind": "differs",
+        "detail": "@linear/sdk refuses a non-HTTPS apiUrl unless it is localhost (LinearClient apiUrl must use HTTPS unless it points to a local development server); a lab needs TLS or a localhost forward",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "auth: made-up API key refused (strict_scopes; Linear answers GraphQL auth errors with 400)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "viewer",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "issues pagination (first + fetchNext)",
+      "result": {
+        "kind": "differs",
+        "detail": "query issues(first: 1): HTTP 400 Error: Unknown type \"IssueSortInput\". Did you mean \"IssueCreateInput\" or \"IssueUpdateInput\"?",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "issueCreate + issue(id) relations",
+      "result": {
+        "kind": "differs",
+        "detail": "mutation issueCreate: HTTP 400 Error: Cannot query field \"pinnedResources\" on type \"Team\".",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "webhook delivery (Linear-Signature)",
+      "result": {
+        "kind": "differs",
+        "detail": "probe threw HTTP 400 Error: Cannot query field \"pinnedResources\" on type \"Team\".",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "oauth code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "oauth code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "linear",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "oidc code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "oidc code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "client_credentials grant (daemon apps)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "client_credentials with wrong secret refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "auth: made-up bearer refused on Graph /v1.0/me",
+      "result": {
+        "kind": "unsafe",
+        "detail": "GET /v1.0/me accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "Graph /v1.0/me with issued token",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "microsoft",
+      "call": "Graph /v1.0/users list ($top + @odata.nextLink)",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1.0/users",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "mongoatlas",
+      "call": "mongodb driver connect + find (wire protocol)",
+      "result": {
+        "kind": "missing",
+        "route": "mongodb:// wire protocol (driver: MongoServerSelectionError: connection <monitor> to 172.18.0.2:4010 closed)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "mongoatlas",
+      "call": "auth: Admin API without credentials refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "GET /api/atlas/v2/groups accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "mongoatlas",
+      "call": "auth: Admin API with a made-up Digest key refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "GET /api/atlas/v2/groups accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "mongoatlas",
+      "call": "Admin API groups list (results + totalCount)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "mongoatlas",
+      "call": "Admin API clusters list",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "mongoatlas",
+      "call": "Data API findOne (retired by MongoDB in 2025)",
+      "result": {
+        "kind": "differs",
+        "detail": "emulates the retired Data API and accepts a made-up api-key; current apps use the driver",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "auth: made-up SSWS API token refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "userApi.createUser + getUser",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "userApi.listUsers pagination (limit + Link after)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "groupApi.listGroups",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "oidc code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "oidc code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "okta",
+      "call": "event hooks (webhooks) registration",
+      "result": {
+        "kind": "missing",
+        "route": "POST /api/v1/eventHooks",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "auth: made-up API key refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "GET /domains accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "emails.send",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "emails.get",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "emails.send from an unverified domain refused",
+      "result": {
+        "kind": "differs",
+        "detail": "sent from a domain that is not seeded or verified (vendor answers 403 validation_error)",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "domains.list",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "emails.list pagination (limit + after)",
+      "result": {
+        "kind": "differs",
+        "detail": "limit=1 returned 2",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "resend",
+      "call": "webhooks.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /webhooks",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "auth: made-up bot token refused (strict_scopes)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "auth.test",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "conversations.list pagination (limit + cursor)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "chat.postMessage",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "chat.update",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "conversations.history",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "users.list",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "chat.delete",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "strict scopes: missing scope refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "Events API delivery (signed event_callback to a request URL)",
+      "result": {
+        "kind": "missing",
+        "route": "Events API request URL (no seed key or route registers a subscription)",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "oauth.v2.access code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "oauth.v2.access code exchange (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "slack",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "auth: made-up secret key refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "auth: publishable key refused for secret routes",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.create",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.retrieve",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.update",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.list pagination (limit + starting_after)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.search",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/customers/search",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "customers.del",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "seeded recurring price keeps recurring",
+      "result": {
+        "kind": "differs",
+        "detail": "seed asked for recurring.interval=month, got type=one_time recurring=undefined",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "prices.create recurring",
+      "result": {
+        "kind": "differs",
+        "detail": "created price type=recurring recurring=undefined",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "expand[] on retrieve (prices.retrieve expand product)",
+      "result": {
+        "kind": "differs",
+        "detail": "expand: ['product'] ignored: product is \"prod_ee8HIPej6mDtg7Rs\" (the SDK sends expand[0]=product)",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "expand[] on create (POST body expand)",
+      "result": {
+        "kind": "differs",
+        "detail": "expand in the POST body ignored: customer is \"cus_CLr6rB3c48NUT9uc\"",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "expand data.* on list",
+      "result": {
+        "kind": "differs",
+        "detail": "expand: ['data.product'] ignored on list: product is \"prod_ee8HIPej6mDtg7Rs\"",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "paymentIntents.create + confirm",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "checkout.sessions.create (subscription mode)",
+      "result": {
+        "kind": "differs",
+        "detail": "checkout.sessions.create breaks the stripe OpenAPI shape: .automatic_tax missing; .custom_fields missing; .custom_text missing; .expires_at missing; .payment_method_types missing; .shipping_options missing",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/subscriptions",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "subscriptions.list",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/subscriptions",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "billingPortal.sessions.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/billing_portal/sessions",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "invoices.list",
+      "result": {
+        "kind": "missing",
+        "route": "GET /v1/invoices",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhookEndpoints.create",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/webhook_endpoints",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "webhook delivery verifies with stripe.webhooks.constructEvent",
+      "result": {
+        "kind": "differs",
+        "detail": "webhook event breaks the stripe OpenAPI shape: .created missing; .id missing; .livemode missing; .object missing; .pending_webhooks missing",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "stripe",
+      "call": "test helpers (test clocks drive subscription webhooks)",
+      "result": {
+        "kind": "missing",
+        "route": "POST /v1/test_helpers/test_clocks",
+        "fixable": "no"
+      }
+    },
+    {
+      "service": "twilio",
+      "call": "auth: made-up auth token refused",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "twilio",
+      "call": "messages.create",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "twilio",
+      "call": "messages.list pagination (pageSize + nextPageUrl)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "twilio",
+      "call": "verify start + check",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "twilio",
+      "call": "inbound SMS webhook (X-Twilio-Signature)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "auth: made-up access token refused",
+      "result": {
+        "kind": "unsafe",
+        "detail": "GET /v2/user accepted a credential the vendor never issued",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "user.getAuthUser",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "projects.getProjects pagination (limit + until cursor)",
+      "result": {
+        "kind": "differs",
+        "detail": "GET /v10/projects?limit=1: HTTP 200 ResponseValidationError: Response validation failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "projects.createProjectEnv + filterProjectEnvs",
+      "result": {
+        "kind": "differs",
+        "detail": "POST /v10/projects/:id/env: HTTP 200 SDKError: Unexpected Status or Content-Type: Status 200 Content-Type \"application/json; charset=UTF-8\"",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "deployments.createDeployment + getDeployment",
+      "result": {
+        "kind": "differs",
+        "detail": "POST /v13/deployments: HTTP 200 ResponseValidationError: Response validation failed",
+        "fixable": "unknown"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "integration oauth code exchange (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "oauth wrong client_secret refused (client_secret_post)",
+      "result": {
+        "kind": "works"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "integration oauth code exchange (client_secret_basic)",
+      "result": {
+        "kind": "differs",
+        "detail": "client_secret_basic token exchange failed (POST /login/oauth/token answered 401): HTTP 401 ResponseBodyError: server responded with an error in the response body invalid_client",
+        "fixable": "yes"
+      }
+    },
+    {
+      "service": "vercel",
+      "call": "oauth wrong client_secret refused (client_secret_basic)",
+      "result": {
+        "kind": "works"
+      }
+    }
+  ]
+}

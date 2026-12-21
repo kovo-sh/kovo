@@ -1,0 +1,276 @@
+{
+  "tokens": {
+    "ghp_kovoprobe000000000000000000000000": { "login": "probe-user", "scopes": ["repo", "user", "admin:org"] },
+    "sk_test_kovoprobe": { "login": "probe-user", "scopes": [] },
+    "lin_api_kovoprobe": { "login": "admin@example.com", "scopes": ["read", "write", "admin"] },
+    "vercel_kovoprobe": { "login": "developer", "scopes": [] },
+    "okta_kovoprobe": { "login": "testuser@okta.local", "scopes": [] },
+    "re_kovoprobe": { "login": "probe-user", "scopes": [] }
+  },
+  "vercel": {
+    "port": 4000,
+    "baseUrl": "http://emulate:4000",
+    "users": [{ "username": "developer", "name": "Developer", "email": "dev@example.com" }],
+    "teams": [{ "slug": "my-team", "name": "My Team" }],
+    "projects": [
+      { "name": "app-a", "team": "my-team", "framework": "nextjs" },
+      { "name": "app-b", "team": "my-team", "framework": "nextjs" }
+    ],
+    "integrations": [
+      {
+        "client_id": "oac_kovoprobe",
+        "client_secret": "vercel_probe_secret",
+        "name": "Probe App",
+        "redirect_uris": ["http://probe:8080/callback"]
+      }
+    ]
+  },
+  "github": {
+    "port": 4001,
+    "baseUrl": "http://emulate:4001",
+    "strict_scopes": true,
+    "users": [
+      { "login": "probe-user", "name": "Probe User", "email": "probe@example.com" },
+      { "login": "other-user", "name": "Other User", "email": "other@example.com" }
+    ],
+    "orgs": [{ "login": "probe-org", "name": "Probe Org", "members": [{ "login": "probe-user", "role": "admin" }] }],
+    "repos": [
+      { "owner": "probe-user", "name": "app-a", "language": "JavaScript", "auto_init": true },
+      { "owner": "probe-user", "name": "app-b", "language": "JavaScript", "auto_init": true },
+      { "owner": "probe-user", "name": "app-c", "language": "JavaScript", "auto_init": true }
+    ],
+    "oauth_apps": [
+      {
+        "client_id": "Iv1.kovoprobe",
+        "client_secret": "github_probe_secret",
+        "name": "Probe App",
+        "redirect_uris": ["http://probe:8080/callback"]
+      }
+    ]
+  },
+  "google": {
+    "port": 4002,
+    "baseUrl": "http://emulate:4002",
+    "strict_scopes": true,
+    "users": [{ "email": "testuser@example.com", "name": "Test User" }],
+    "oauth_clients": [
+      {
+        "client_id": "probe-client.apps.googleusercontent.com",
+        "client_secret": "GOCSPX-probe-secret",
+        "redirect_uris": ["http://probe:8080/callback"]
+      }
+    ],
+    "messages": [
+      {
+        "id": "msg_one",
+        "user_email": "testuser@example.com",
+        "from": "a@example.com",
+        "to": "testuser@example.com",
+        "subject": "One",
+        "body_text": "first",
+        "label_ids": ["INBOX"]
+      },
+      {
+        "id": "msg_two",
+        "user_email": "testuser@example.com",
+        "from": "b@example.com",
+        "to": "testuser@example.com",
+        "subject": "Two",
+        "body_text": "second",
+        "label_ids": ["INBOX"]
+      },
+      {
+        "id": "msg_three",
+        "user_email": "testuser@example.com",
+        "from": "c@example.com",
+        "to": "testuser@example.com",
+        "subject": "Three",
+        "body_text": "third",
+        "label_ids": ["INBOX"]
+      }
+    ]
+  },
+  "slack": {
+    "port": 4003,
+    "baseUrl": "http://emulate:4003",
+    "strict_scopes": true,
+    "signing_secret": "slack_probe_signing_secret",
+    "team": { "name": "Probe Workspace", "domain": "probe" },
+    "users": [{ "name": "developer", "real_name": "Developer", "email": "dev@example.com" }],
+    "channels": [{ "name": "general" }, { "name": "random" }, { "name": "ops" }],
+    "oauth_apps": [
+      {
+        "client_id": "12345.67890",
+        "client_secret": "slack_probe_client_secret",
+        "app_id": "A000000001",
+        "name": "Probe App",
+        "redirect_uris": ["http://probe:8080/callback"],
+        "scopes": ["chat:write", "channels:read", "channels:history", "users:read"],
+        "bot_name": "probe-bot"
+      }
+    ],
+    "tokens": [
+      {
+        "token": "xoxb-kovoprobe",
+        "user": "developer",
+        "scopes": ["chat:write", "channels:read", "channels:history", "users:read", "team:read"]
+      }
+    ]
+  },
+  "apple": {
+    "port": 4004,
+    "baseUrl": "http://emulate:4004",
+    "users": [{ "email": "testuser@icloud.com", "name": "Test User" }],
+    "oauth_clients": [
+      {
+        "client_id": "com.example.probe",
+        "team_id": "TEAM001",
+        "name": "Probe App",
+        "redirect_uris": ["http://probe:8080/callback"]
+      }
+    ]
+  },
+  "microsoft": {
+    "port": 4005,
+    "baseUrl": "http://emulate:4005",
+    "users": [{ "email": "testuser@outlook.com", "name": "Test User" }],
+    "oauth_clients": [
+      {
+        "client_id": "probe-client-id",
+        "client_secret": "microsoft-probe-secret",
+        "name": "Probe App",
+        "redirect_uris": ["http://probe:8080/callback"]
+      }
+    ]
+  },
+  "okta": {
+    "port": 4006,
+    "baseUrl": "http://emulate:4006",
+    "strict_scopes": true,
+    "users": [
+      { "login": "testuser@okta.local", "email": "testuser@okta.local", "first_name": "Test", "last_name": "User" }
+    ],
+    "authorization_servers": [{ "id": "default", "name": "default", "audiences": ["api://default"] }],
+    "oauth_clients": [
+      {
+        "client_id": "okta-probe-client",
+        "client_secret": "okta-probe-secret",
+        "name": "Probe Client",
+        "redirect_uris": ["http://probe:8080/callback"],
+        "auth_server_id": "default"
+      }
+    ]
+  },
+  "aws": {
+    "port": 4007,
+    "baseUrl": "http://emulate:4007",
+    "region": "us-east-1",
+    "s3": { "buckets": [{ "name": "app-a-bucket" }] },
+    "sqs": { "queues": [{ "name": "app-a-events" }] },
+    "iam": { "roles": [{ "role_name": "app-a-role" }] },
+    "cognito": {
+      "user_pools": [
+        {
+          "id": "us-east-1_emulate",
+          "users": [
+            {
+              "username": "developer",
+              "password": "LocalPass123!",
+              "attributes": { "email": "dev@example.com", "email_verified": "true" }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "resend": {
+    "port": 4008,
+    "baseUrl": "http://emulate:4008",
+    "domains": [{ "name": "example.com", "region": "us-east-1" }]
+  },
+  "stripe": {
+    "port": 4009,
+    "baseUrl": "http://emulate:4009",
+    "strict_scopes": true,
+    "api_keys": ["sk_test_kovoprobe"],
+    "customers": [
+      { "email": "a@example.com", "name": "Customer A" },
+      { "email": "b@example.com", "name": "Customer B" },
+      { "email": "c@example.com", "name": "Customer C" }
+    ],
+    "products": [{ "name": "Pro Plan", "description": "Monthly pro subscription" }],
+    "prices": [{ "product_name": "Pro Plan", "currency": "usd", "unit_amount": 2000, "recurring": { "interval": "month" } }],
+    "webhooks": [
+      {
+        "url": "http://probe:8080/stripe",
+        "events": ["customer.created"],
+        "secret": "whsec_kovoprobe"
+      }
+    ]
+  },
+  "mongoatlas": {
+    "port": 4010,
+    "baseUrl": "http://emulate:4010",
+    "projects": [{ "name": "Project0" }],
+    "clusters": [{ "name": "Cluster0", "project": "Project0" }],
+    "database_users": [{ "username": "admin", "project": "Project0" }],
+    "databases": [{ "cluster": "Cluster0", "name": "test", "collections": ["items"] }]
+  },
+  "clerk": {
+    "port": 4011,
+    "baseUrl": "http://emulate:4011",
+    "users": [
+      { "first_name": "Test", "last_name": "User", "email_addresses": ["test@example.com"], "password": "clerk_probe_pw" },
+      { "first_name": "Other", "last_name": "User", "email_addresses": ["other@example.com"] },
+      { "first_name": "Third", "last_name": "User", "email_addresses": ["third@example.com"] }
+    ],
+    "organizations": [
+      { "name": "Org A", "slug": "org-a", "members": [{ "email": "test@example.com", "role": "admin" }] }
+    ],
+    "oauth_applications": [
+      {
+        "client_id": "clerk_probe_client",
+        "client_secret": "clerk_probe_secret",
+        "name": "Probe App",
+        "redirect_uris": ["http://probe:8080/callback"]
+      }
+    ]
+  },
+  "linear": {
+    "port": 4012,
+    "baseUrl": "http://emulate:4012",
+    "strict_scopes": true,
+    "organization": { "name": "Acme", "url_key": "acme" },
+    "users": [{ "email": "admin@example.com", "name": "Admin User", "admin": true }],
+    "teams": [{ "key": "ENG", "name": "Engineering", "states": [{ "name": "Todo", "type": "unstarted" }] }],
+    "issues": [
+      { "team": "ENG", "title": "Issue one", "state": "Todo" },
+      { "team": "ENG", "title": "Issue two", "state": "Todo" },
+      { "team": "ENG", "title": "Issue three", "state": "Todo" }
+    ],
+    "oauth_apps": [
+      {
+        "client_id": "lin_probe_client",
+        "client_secret": "lin_probe_secret",
+        "name": "Probe App",
+        "redirect_uris": ["http://probe:8080/callback"],
+        "scopes": ["read", "write"],
+        "actor": "user"
+      }
+    ],
+    "tokens": [{ "token": "lin_api_kovoprobe", "user": "admin@example.com", "scopes": ["read", "write", "admin"] }]
+  },
+  "twilio": {
+    "port": 4013,
+    "baseUrl": "http://emulate:4013",
+    "account": { "sid": "AC00000000000000000000000000000000", "auth_token": "twilio_probe_auth_token" },
+    "phone_numbers": [{ "phone_number": "+15551234567", "sms_url": "http://probe:8080/twilio-sms" }],
+    "verify_services": [{ "friendly_name": "Probe Verify", "code": "123456" }]
+  },
+  "ai": {
+    "port": 4014,
+    "baseUrl": "http://emulate:4014",
+    "strict": false,
+    "models": ["gpt-x"]
+  }
+}

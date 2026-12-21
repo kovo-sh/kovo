@@ -1,0 +1,74 @@
+// Microsoft Entra ID, driven by `openid-client` (authorization code in both client-auth styles, client credentials)
+// and Microsoft Graph `/v1.0/me` with plain fetch (the Graph SDK is a thin fetch wrapper over the same route).
+import * as client from 'openid-client'
+import { codeFlow, codeFlowWorks, wrongSecretRefused } from '../oauth.js'
+import { bogus, describe, differs, emulateUrl, expectOk, expectRefused, probe, unsafe, works } from '../lib.js'
+
+export const service = 'microsoft'
+
+/** @param {{ seed: any }} ctx */
+export async function run({ seed }) {
+  const base = emulateUrl(seed.port)
+  const app = seed.oauth_clients[0]
+  // Apps configure their tenant's issuer; read the emulated tenant from the root discovery document.
+  const tenantIssuer = (await (await fetch(`${base}/.well-known/openid-configuration`)).json()).issuer
+  const oauth = { issuer: tenantIssuer, clientId: app.client_id, secret: app.client_secret, scope: 'openid profile email User.Read' }
+  const p = (call, fn) => probe(service, call, fn)
+  const out = []
+  for (const style of ['client_secret_post', 'client_secret_basic']) {
+    out.push(await p(`oidc code exchange (${style})`, () => codeFlowWorks({ ...oauth, style })))
+    out.push(await p(`oauth wrong client_secret refused (${style})`, () => wrongSecretRefused({ ...oauth, style })))
+  }
+  out.push(
+    await p('client_credentials grant (daemon apps)', async () => {
+      try {
+        const config = await client.discovery(new URL(oauth.issuer), app.client_id, undefined, client.ClientSecretPost(app.client_secret), {
+          execute: [client.allowInsecureRequests],
+        })
+        const t = await client.clientCredentialsGrant(config, { scope: 'https://graph.microsoft.com/.default' })
+        return typeof t.access_token === 'string' ? works() : differs('no access_token', 'yes')
+      } catch (err) {
+        return differs(`client_credentials failed: ${describe(err)}`, 'unknown')
+      }
+    }),
+  )
+  out.push(
+    await p('client_credentials with wrong secret refused', async () => {
+      try {
+        const config = await client.discovery(new URL(oauth.issuer), app.client_id, undefined, client.ClientSecretPost('wrong'), {
+          execute: [client.allowInsecureRequests],
+        })
+        await client.clientCredentialsGrant(config, { scope: 'https://graph.microsoft.com/.default' })
+        return unsafe('client_credentials issued a token for a wrong client_secret', 'yes')
+      } catch {
+        return works()
+      }
+    }),
+  )
+  out.push(
+    await p('auth: made-up bearer refused on Graph /v1.0/me', () =>
+      expectRefused('GET /v1.0/me', async () => {
+        const r = await fetch(`${base}/v1.0/me`, { headers: { authorization: `Bearer ${bogus('eyJ0eXAiOiJKV1Qi.')}` } })
+        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+        return r.json()
+      }),
+    ),
+  )
+  out.push(
+    await p('Graph /v1.0/me with issued token', () =>
+      expectOk('GET /v1.0/me', async () => {
+        const { access_token } = await codeFlow({ ...oauth, style: 'client_secret_post' })
+        return (await fetch(`${base}/v1.0/me`, { headers: { authorization: `Bearer ${access_token}` } })).json()
+      }, me => (typeof me.id === 'string' && typeof me.userPrincipalName === 'string' ? works() : differs(`me=${Object.keys(me)}`, 'yes'))),
+    ),
+  )
+  out.push(
+    await p('Graph /v1.0/users list ($top + @odata.nextLink)', () =>
+      expectOk('GET /v1.0/users', () => fetch(`${base}/v1.0/users?$top=1`).then(r => {
+        if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status })
+        return r.json()
+      }), () => works()),
+    ),
+  )
+  return out
+}
