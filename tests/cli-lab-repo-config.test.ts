@@ -393,39 +393,48 @@ test('.kovo/lab.json external services reach the ready result; a non-test mode o
 })
 
 test('install guide: secrets only in .kovo/.env, the external-services ladder, Emulate strict scopes, ask before committing', () => {
-  const guide = readFileSync(join(ROOT, 'docs', 'llms-install.md'), 'utf8')
-  for (const pin of [
-    '### The lab lives in the repo',
-    'Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`',
-    'Use test-mode keys only',
-    'writes `.kovo/.gitignore` with `.env` and `runs/` lines if they are missing',
-    'contains a value from `.kovo/.env`',
-    '`git rm --cached .kovo/.env`',
-    "**Sign-in and email: Kovo's own fakes.**",
-    'issuer\n   `http://mock-idp:8080`',
-    'SMTP `mock-smtp:2525`',
-    'one fake per service',
-    '**Other vendor APIs: Emulate.**',
-    'emulate@0.15.0',
-    '**every service sets `"strict_scopes": true`**',
-    'Stripe also needs `api_keys`',
-    'A fake key that only Emulate accepts is not a secret',
-    'These two names answer only while a Kovo scan runs',
-    'must start without contacting them',
-    'stripe-node has no base-URL env var',
-    '**Last resort: the real service in test mode.**',
-    '`.kovo/lab.json`',
-    '`data.externalServices`',
-    "service, the only way out and the lab's name server",
-    'forwards HTTPS by its TLS name and plain HTTP by its Host header',
-    'instead of building with open network access',
-    '`data.blockedHosts`',
-    'Ask, and never commit for them',
-    'Point the build at the fakes too',
-    'never encode a real Clerk host',
-    'mark the accounts verified',
-    '`kovo persona add --kind cookie`',
-    'also pass `--repo <path>` to `kovo lab boot`',
-  ])
-    assert.ok(guide.includes(pin), `guide pins: ${pin}`)
+  // The core guide links reference pages under docs/llms-install/; each pin lives on the page that teaches it.
+  const page = (name: string) =>
+    readFileSync(join(ROOT, 'docs', ...name.split('/')), 'utf8').replace(/\s+/g, ' ')
+  const pins: Record<string, string[]> = {
+    'llms-install.md': ['Secrets go only in `.kovo/.env`', 'never commit for them'],
+    'llms-install/lab-file.md': [
+      '## The lab lives in the repo',
+      'Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`',
+      'Use test-mode keys only',
+      'writes `.kovo/.gitignore` with `.env` and `runs/` lines if they are missing',
+      'contains a value from `.kovo/.env`',
+      '`git rm --cached .kovo/.env`',
+    ],
+    'llms-install/external-services.md': [
+      "**Sign-in and email: Kovo's own fakes.**",
+      'issuer `http://mock-idp:8080`',
+      'SMTP `mock-smtp:2525`',
+      'one fake per service',
+      '**Other vendor APIs: Emulate.**',
+      'emulate@0.15.0',
+      '**every service sets `"strict_scopes": true`**',
+      'Stripe also needs `api_keys`',
+      'A fake key that only Emulate accepts is not a secret',
+      'These two names answer only while a Kovo scan runs',
+      'must start without contacting them',
+      'stripe-node has no base-URL env var',
+      '**Last resort: the real service in test mode.**',
+      '`.kovo/lab.json`',
+      '`data.externalServices`',
+      "service, the only way out and the lab's name server",
+      'forwards HTTPS by its TLS name and plain HTTP by its Host header',
+      'instead of building with open network access',
+      '`data.blockedHosts`',
+      'Point the build at the fakes too',
+      'never encode a real Clerk host',
+    ],
+    'llms-install/test-accounts.md': [
+      'mark the accounts verified',
+      '`kovo persona add --kind cookie`',
+      'also pass `--repo <path>` to `kovo lab boot`',
+    ],
+  }
+  for (const [name, list] of Object.entries(pins))
+    for (const pin of list) assert.ok(page(name).includes(pin), `${name} pins: ${pin}`)
 })

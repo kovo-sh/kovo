@@ -1,0 +1,122 @@
+# Troubleshooting and details (Kovo install guide reference)
+
+Read the section you need when the core guide sends you here, or when an envelope surprises you. The core guide is
+https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md.
+
+## The installer
+
+Kovo uses the installed Node 20.11+ (with its npm) when there is one, or else downloads its own pinned copy into
+`~/.kovo`, checked against a pinned SHA-256 hash, with no admin rights either way. The installer then puts the Kovo
+CLI into `~/.kovo/cli` and a `kovo` command on PATH:
+
+- By default it installs `@kovo-sh/cli` from the npm registry (`https://registry.npmjs.org`) at the exact version of
+  the `latest` release, with npm's integrity check, install scripts off, and `npm audit signatures`.
+- With `KOVO_INSTALL_REF` set, it downloads that git ref's source from GitHub instead.
+
+If the install fails, the installer stops with an error and changes nothing; it never switches to the other source.
+If the error names an npm setting such as `min-release-age` or `before`, tell the user: that setting in their own npm
+config hides a release this new, and Kovo does not override it.
+
+**What the user will see:** a few lines of download progress, then "installed Kovo CLI". No prompts.
+
+## Which server image runs
+
+An npm install runs the server image released with its CLI version (`ghcr.io/kovo-sh/kovo:v<version>`). A
+`KOVO_INSTALL_REF` install runs the image built from the same commit as its CLI (`ghcr.io/kovo-sh/kovo:sha-<7 hex>`);
+on a branch whose commit has no image yet, it runs the nearest published one and warns. The CLI checks the running
+server after every start and stops with an `error` envelope naming both versions if they differ; run its
+`remediation[].command` (`kovo up --pull --json`). `kovo status --json` (`data.server`) and `kovo doctor` report the
+pair. The CLI and its server move together: on a git install, `kovo upgrade` refuses, and upgrading means running the
+installer again.
+
+## Setting up on a remote machine (SSH)
+
+Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
+not on the computer running the browser. Kovo detects this, starts no browser sign-in, and returns `needs_human` with
+`data.remote: true` and `data.signInUrl: null`. Its `message` holds the steps for the user (create a key, run one line
+in their own terminal, tell you when it is done) and `remediation[0].command` holds that line, already shaped for the
+user's shell. Relay them in full. The general fallback for that line:
+
+- macOS or Linux: `~/.kovo/bin/kovo setup --key-prompt`
+- Windows (PowerShell): `& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`
+
+The USER runs it, never you: without a terminal it only returns `needs_human`. Never pipe a key the user pasted. When
+the user says it is done, run `kovo setup --json` again.
+
+## What each setup step does
+
+- `preflight`: checks the OS, disk space and virtualization support.
+- `runtime`: sets up the sandbox runtime. Linux starts a small Kovo-owned VM (QEMU and an Alpine guest with Docker, in
+  `~/.kovo`); on a desktop session it needs no password. The first download and boot run in the background. Windows
+  creates a hidden Kovo-owned WSL2 distro named `kovo`. macOS installs the Colima, Lima and docker binaries into
+  `~/.kovo/runtime/mac` and boots a Colima VM (profile `kovo`) whose files and data disk live in `~/.colima`, not in
+  `~/.kovo`.
+- Linux without usable KVM (no `/dev/kvm`, or an ssh-only login): Kovo falls back to Docker on this machine (it reuses
+  a working Docker, or installs rootless Docker, which may need one root step) and `message` says why.
+  `kovo setup --runtime native --json` picks that path on purpose; `kovo setup --runtime vm --json` switches back.
+  After a reboot, the next `kovo setup --json` or `kovo up` restarts the VM.
+- `start`: starts the Kovo server in containers.
+- `model_key`: one-click OpenRouter sign-in. The default model is OpenRouter `deepseek/deepseek-v4.1-flash-1017`. The
+  sign-in continues in the background; `--skip-model-key` moves on without a key. A key without credit is saved with a
+  `model_credit_low` warning and setup continues.
+- `app`: picks the app to test.
+- `lab_boot`: boots the app's lab in the sandbox, connects Kovo to it and gives Kovo a read-only copy of the code.
+- `ready`: finishes setup. It opens no browser: setup ends in the chat, and the dashboard waits until the user asks.
+
+`kovo setup --json --full` (or `kovo status --json --full`) adds every step's record and details; you rarely need it.
+
+## After a restart
+
+After a restart, Kovo's sandbox engine, server and the app's lab are stopped even though earlier steps are done.
+`kovo status --json` checks that they actually answer. If Kovo does not, `data.live.kind` is `down`. If Kovo answers
+but the lab app does not, `data.live.kind` is `lab_down`. In both cases `next.command` is `kovo setup --json`. Run it:
+setup starts the engine and Kovo again and restarts the recorded lab, checking that the app answers from Kovo's
+network before it reports ready. The restart runs in the background, so you may get "work in progress" answers first.
+If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts
+Kovo's managed engine by itself.
+
+## OpenRouter key and credit
+
+- A key without credit: Kovo keeps the key (no new sign-in) and setup goes on to the app and the lab; only a scan needs
+  credit. Every envelope then carries a `model_credit_low` warning, and `data.modelCredit` holds `cause`, `amountUsd`
+  and the `url` that fixes it. Tell the user the warning text. The next `kovo setup --json`, `kovo status --json` or
+  `kovo scan` checks again and clears the warning once the key can pay; `kovo scan` stops with the same message until
+  then.
+- A user who already has a key can pipe it in themselves: `kovo setup --json --key-stdin` reads it from stdin (never
+  put it on argv or in the chat).
+- The user wants to add the key later: run `kovo setup --json --skip-model-key`. `kovo status --json` then shows
+  `model_key` as `skipped` with the command that finishes it (`kovo setup --json --model-key`). The user can also add
+  the key in the dashboard.
+
+## The dashboard in a remote (SSH) session
+
+In a remote session (`data.remote` is `true`), setup opens no browser and spends no sign-in link: the dashboard runs
+on the server, and one-time links expire in minutes. `data.signInUrl` is `null` and `data.forwardCommand` holds the
+exact port-forward command (for example `ssh -N -L 8000:127.0.0.1:8000 -p 2222 dev@10.0.0.5`). Only when the user
+asks for the dashboard, relay these steps in full, in this order:
+
+1. On your own computer (not this server), in a new terminal, run `data.forwardCommand` and leave it running. If that
+   address is not the one you use to SSH in (NAT, jump host, an `~/.ssh/config` alias), use your usual SSH host
+   instead. If local port 8000 is busy, free it: sign-in only works on the same local port.
+2. Then tell me, and I will get a fresh one-time sign-in link.
+3. Open that link in your own browser.
+
+Editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward the port automatically; then skip
+step 1. Only after the user says the forward runs, run `kovo login --json` and relay its link. Never bind the
+dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
+
+## Scan results on disk
+
+When a scan of the lab app finishes, Kovo writes readable results into the repo, in `.kovo/runs/<run-id>/`
+(gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce),
+`findings.json`, `findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted; the full
+evidence stays in the dashboard. To (re)write any run, use `kovo runs export <run-id> --json` (its
+`data.export.report` is the path); add `--repo <path>` when `data.export.kind` is `skipped` and the user names the
+repo.
+
+## Uninstall details
+
+`kovo uninstall --json` removes the labs, stops the stack and removes the `kovo` command while keeping Kovo data.
+`kovo uninstall --purge --json` also removes Kovo data and its managed sandbox (on Linux, the Kovo VM and its disk; on
+macOS, the `kovo` Colima VM and its data disk in `~/.colima`). An existing Docker installation is kept. Without
+`--purge`, the next install reuses the old sandbox and its data.

@@ -1,0 +1,264 @@
+# Install guide inventory
+
+Every instruction from the former single-page `docs/llms-install.md` (878 lines), one per line, with exactly one home:
+
+- `core`: the short guide `docs/llms-install.md`.
+- `ref:<page>`: a reference page `docs/llms-install/<page>.md`.
+- `cli:<file>`: a CLI message in `packages/cli/src/<file>`; the agent reads it in the envelope when the case happens.
+- `dropped:<reason>`: removed on purpose; listed for review.
+
+Each `«…»` is a pinned phrase that must appear in the home (whitespace-insensitive).
+`tests/llms-install-inventory.test.mjs` checks every pin.
+
+Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
+
+## Intro and source
+
+- IN-01 [core] Follow the steps in order. «Follow these steps in order.»
+- IN-02 [core] The user needs no tool installed first. «The user does not need Node, Docker or any other tool installed first.»
+- IN-03 [core] Kovo installs into `~/.kovo` whatever the working directory; only Windows asks for admin, once. «Kovo always installs into `~/.kovo`» «Windows asks once, for WSL»
+- SRC-01 [core] The base URL is main on raw GitHub. «`<base>` = `https://raw.githubusercontent.com/kovo-sh/kovo/main`»
+- SRC-02 [core] The install ref is main. «`KOVO_INSTALL_REF` = `main`»
+- SRC-03 [core] Use exactly these values; ask the user nothing else. «Use exactly these values»
+- SRC-04 [core] Release note for maintainers. «<!-- Release: change <base> to https://kovo.sh»
+
+## Ground rules
+
+- GR-01 [core] The user cannot see Kovo's output: write every link or command they act on in your own reply. «**The user cannot see Kovo's output.**» «write it out in full in your own reply»
+- GR-02 [core] Kovo owns progress; never edit the state file. «It saves progress in `~/.kovo/setup-state.json`. Never edit that file.»
+- GR-03 [core] One JSON envelope on stdout; never parse stderr. «Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr.»
+- GR-04 [core] Branch on `status` or the exit code. «Branch on the envelope `status` (or the exit code; they always agree).»
+- GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
+- GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
+- GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
+- GR-08 [core] Every setup call returns quickly; Kovo never blocks waiting for the user. «Every `kovo setup --json` call returns quickly» «Kovo never blocks waiting for the user»
+- GR-09 [core] One setup at a time; after losing one, check status first. «Only one `kovo setup` runs at a time» «run `kovo status --json` before starting another»
+- GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
+- GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
+
+## Step 1: installer
+
+- S1-01 [core] macOS/Linux installer command. «install/install.sh» «| KOVO_INSTALL_REF=main sh -s -- --no-setup»
+- S1-02 [core] Windows installer block that restores the env vars. «$env:KOVO_INSTALL_NO_SETUP = '1'» «install/install.ps1 | iex» «$env:KOVO_INSTALL_REF = $oldKovoRef»
+- S1-03 [ref:troubleshooting] Node is reused or downloaded pinned and hash-checked. «checked against a pinned SHA-256 hash»
+- S1-04 [ref:troubleshooting] Default npm source with integrity checks. «`npm audit signatures`»
+- S1-05 [ref:troubleshooting] A git ref installs from GitHub source. «downloads that git ref's source from GitHub instead»
+- S1-06 [ref:troubleshooting] Server image matches the CLI; on mismatch run the remediation. «`ghcr.io/kovo-sh/kovo:sha-<7 hex>`» «`kovo up --pull --json`»
+- S1-07 [cli:stack-upgrade.mjs] On a git install, upgrading means re-running the installer. «To upgrade, re-run the installer from https://kovo.sh/llms-install.md»
+- S1-08 [ref:troubleshooting] A failed install changes nothing and never switches source. «it never switches to the other source»
+- S1-09 [ref:troubleshooting] An npm `min-release-age`/`before` setting can hide a new release; tell the user. «If the error names an npm setting such as `min-release-age` or `before`»
+- S1-10 [core] If the installer fails, show the user its error. «If the installer fails, show the user its error»
+- S1-11 [core] Call Kovo by its absolute path in this session. «`~/.kovo/bin/kovo`» «`$HOME\.kovo\bin\kovo.cmd`»
+- S1-12 [core] User-terminal lines already fit the user's shell; relay them verbatim. «already fit the user's shell» «relay them verbatim»
+- S1-13 [ref:troubleshooting] What the user sees during install. «"installed Kovo CLI"»
+
+## Remote machine (SSH) key
+
+- RM-01 [cli:openrouter-auth.mjs] Remote: create a key, run one line in their own terminal, tell the agent. «then run this in your own terminal (not through the agent): » «It asks for the key without showing it and saves it to Kovo. » «Tell the agent when it is done.»
+- RM-02 [ref:troubleshooting] General fallback key-prompt lines per OS. «`~/.kovo/bin/kovo setup --key-prompt`» «`& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`»
+- RM-03 [core] Never run `--key-prompt`, never take the key in chat, never pipe a pasted key. «Never run `--key-prompt` yourself» «never pipe a key the user pasted»
+- RM-04 [cli:openrouter-auth.mjs] Fallback: the key in the shell profile, restart the agent. «add export OPENROUTER_API_KEY=<key> to your shell profile»
+- RM-05 [cli:openrouter-signin.mjs] A user who forwards the sign-in port can force the browser sign-in. «To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.»
+- RM-06 [core] Recognise a remote session. «**Remote session (`data.remote` is `true`).**»
+- RM-07 [ref:troubleshooting] Why the browser sign-in cannot finish over SSH. «it returns to `localhost` on the Kovo machine»
+
+## Step 2: setup loop
+
+- S2-01 [core] Run setup; the step order. «`preflight` → `runtime` → `start` → `model_key` → `app` → `lab_boot` → `ready`»
+- S2-02 [core] Repeat until `ok` and complete. «until the status is `ok` and `data.complete` is `true`»
+- S2-03 [core] What `message`, `remediation` and `data.next` say. «`data.next` names the step and its `command`»
+- S2-04 [dropped:self-describing JSON fields (`data.done`, `data.pending`); no agent decision depends on them] `data.done` and `data.pending` list step names.
+- S2-05 [ref:troubleshooting] `--full` adds every step's record. «`kovo setup --json --full`»
+- S2-06 [core] `--resume` is the same as plain setup. «A `kovo setup --json --resume` command is the same as `kovo setup --json`»
+- S2-07 [core] Exit 0 `ok`: done or still working. «`data.complete` is `true`: setup is done, go to step 5.»
+- S2-08 [core] Exit 3 `needs_human`. «Tell the user the one action in plain words.»
+- S2-09 [core] Exit 4 `env_missing`. «`env_missing` | Run `remediation[].command`.»
+- S2-10 [core] Exit 5 `lab_boot_failed`. «`lab_boot_failed` | Fix the lab file (step 4).»
+- S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
+- S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
+- S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; wait 30 seconds and re-run. «`data.job.kind` = `running`» «do not ask the user anything» «Wait about 30 seconds and run the same command again»
+- S2-14 [cli:setup.mjs] The running message carries the progress and when to check back. «Check again in about 30 seconds.»
+- S2-15 [dropped:same rule as GR-08] No call blocks for longer than about 30 seconds.
+- S2-16 [ref:lab-file] One boot of a lab at a time, shared by setup and lab boot. «Only one boot of a lab runs at a time»
+- S2-17 [core] Windows updates label: tell the user once. «"Windows is installing updates first; this can take a while"» «tell the user once, in plain words» «do not repeat it on every check»
+- S2-18 [core] `needs_human`: one short sentence, no internals. «Say one short sentence; do not explain internals.»
+- S2-19 [core] Windows admin dialog sentence. «Please click Yes within about 2 minutes»
+- S2-20 [cli:runtime/windows.mjs] The waiting message while the dialog is open. «Waiting for you to approve the Windows permission prompt»
+- S2-21 [core] Always write the OpenRouter sign-in link; never say only that a browser opened. «Sign in to OpenRouter and approve Kovo:» «Never say only that a browser opened.»
+- S2-22 [cli:cli.mjs] The sign-in link stays valid for 15 minutes. «it continues in the background (15 minutes)»
+- S2-23 [core] Check back every 20 seconds; relay a fresh link in full. «Wait about 20 seconds» «write that new link out in full again»
+- S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
+- S2-25 [cli:openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
+- S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
+- S2-27 [core] Low credit: setup continues; tell the user the warning and its link. «`model_credit_low`» «only a scan needs credit»
+- S2-28 [cli:openrouter-auth.mjs] Per-cause fixes for low credit. «Add credit on OpenRouter at » «or run kovo setup --json --model-key and choose a higher limit when you approve Kovo.»
+- S2-29 [ref:troubleshooting] Kovo re-checks credit and clears the warning. «clears the warning once the key can pay»
+- S2-30 [core] Add the key later. «`kovo setup --json --skip-model-key`»
+- S2-31 [ref:troubleshooting] A skipped key shows the command that finishes it. «(`kovo setup --json --model-key`)»
+- S2-32 [core] Setup already running: do not start another. «`already_running`» «Do not start another»
+- S2-33 [core] Restart now or later. «Restart now, or later; Kovo will pick up where it left off.»
+- S2-34 [core] Virtualization off in firmware. «Hardware virtualization is turned off.» «Kovo cannot do this for the user.»
+- S2-35 [core] Use `message` for unlisted cases. «Use `message` for any case not listed here.»
+- S2-36 [core] What the user will see during setup. «at most one admin dialog (Windows only)»
+- S2-37 [core] Relay the reused-sandbox notice. «`data.runtimeNotice`» «`~/.colima`»
+- S2-38 [ref:troubleshooting] What each setup step does. «`preflight`: checks the OS, disk space and virtualization support.» «boots a Colima VM (profile `kovo`)»
+- S2-39 [ref:troubleshooting] Linux without KVM falls back to Docker; switch runtimes on purpose. «`kovo setup --runtime native --json`» «`kovo setup --runtime vm --json`»
+- S2-40 [ref:troubleshooting] The default model. «`deepseek/deepseek-v4.1-flash-1017`»
+- S2-41 [ref:troubleshooting] `ready` opens no browser. «It opens no browser: setup ends in the chat»
+
+## Step 3: resume
+
+- S3-01 [core] Always check progress first. «Always check progress first with `kovo status --json`»
+- S3-02 [core] Never start over or re-run the installer to resume. «Never start over, and never re-run the installer just to resume.»
+- S3-03 [core] `down` and `lab_down` both lead to setup. «`data.live.kind` is `down` or `lab_down`»
+- S3-04 [ref:troubleshooting] Setup restarts the engine, Kovo and the lab, checking the app answers. «checking that the app answers from Kovo's network before it reports ready»
+- S3-05 [ref:troubleshooting] A lab that cannot be restored returns `lab_boot_failed`. «If the lab cannot be restored, setup returns `lab_boot_failed`»
+- S3-06 [ref:troubleshooting] `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»
+- S3-07 [core] Setup still running: wait and check again. «if `next.kind` is `running`, wait a few seconds and check again»
+- S3-08 [dropped:expectation prose with no agent action] After a restart the user sees nothing.
+
+## Step 4: app and lab boot
+
+- S4-01 [core] Offer the current git repo first. «Should Kovo test this repo,»
+- S4-02 [core] Else a folder, a GitHub URL or (last resort) a running URL. «Kovo clones it into `~/.kovo/apps/`»
+- S4-03 [core] Confirm the choice before booting. «Never pick an app and boot it without that yes.»
+- S4-04 [core] Pass the choice with the app flags. «`--app-current`, `--app-folder <path>`, `--app-github <url>` or `--app-url <url>`»
+- S4-05 [core] Where the lab file goes; secrets only in `.kovo/.env`. «write `<repo>/.kovo/lab.compose.yml`» «Secrets go only in `.kovo/.env`.»
+- S4-06 [core] Read the lab-file page before writing the lab file. «**Before writing the lab file, read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md»
+- S4-07 [core] Read the external-services page before pointing the app at any third-party service. «https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/external-services.md»
+- S4-08 [ref:lab-file] Read the repo's own build files to write the lab file. «Read the repo's README, Dockerfile and existing compose files to write it.»
+- S4-09 [ref:lab-file] Relative paths are relative to `.kovo/`. «Relative paths in it are relative to `<repo>/.kovo/` (so the repo root is `..`).»
+- S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
+- S4-11 [ref:lab-file] A seed that waits for the app carries the one-shot label. «`sh.kovo.one-shot: 'true'`»
+- S4-12 [ref:lab-file] The lab lives in `.kovo/`: what is committed and what never is. «`.env.example`: the variable names from `.env` with empty values» «**Never committed.**»
+- S4-13 [ref:lab-file] Secrets only in `.kovo/.env`, test-mode keys only. «Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`» «Use test-mode keys only»
+- S4-14 [ref:lab-file] Where lab variables come from; never the host environment. «Kovo never passes the host's environment to the lab»
+- S4-15 [ref:lab-file] Boot writes `.kovo/.gitignore`. «writes `.kovo/.gitignore` with `.env` and `runs/` lines if they are missing»
+- S4-16 [ref:lab-file] Reports redact `.kovo/.env` values. «`[NAME from .kovo/.env]`»
+- S4-17 [ref:lab-file] A committed file repeating a `.kovo/.env` value is refused. «contains a value from `.kovo/.env`»
+- S4-18 [ref:lab-file] A tracked `.kovo/.env` is refused; the user untracks it. «`git rm --cached .kovo/.env`»
+- S4-19 [ref:lab-file] Seed the test data and accounts in the lab. «so seed the test data and test accounts there»
+- S4-20 [core] Relay vendor questions; never pick test mode. «`data.vendorQuestions`» «Never pick test mode for the user»
+- S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read the test-accounts page»
+
+## External services (reference)
+
+- EX-01 [ref:external-services] Never call a real service when a fake can answer. «Never let the lab call a real third-party service when a fake can answer.»
+- EX-02 [ref:external-services] Kovo's own OIDC and mail fakes; one fake per service. «issuer `http://mock-idp:8080`» «SMTP `mock-smtp:2525`» «one fake per service»
+- EX-03 [ref:external-services] The fakes exist only during a scan; the app must start without them. «These two names answer only while a Kovo scan runs» «must start without contacting them»
+- EX-04 [ref:external-services] Emulate covers only four vendors; config only, never patch code. «`github` (REST API and OAuth apps), `stripe`, `slack` and `clerk`» «never patch app code»
+- EX-05 [ref:external-services] A stand-in container for other local services. «**Anything else local: a stand-in container**»
+- EX-06 [ref:external-services] Last resort: the real service in test mode. «**Last resort: the real service in test mode.**»
+- EX-07 [ref:external-services] Point the build at the fakes too (build args). «Point the build at the fakes too.» «`NEXT_PUBLIC_*`»
+- EX-08 [ref:external-services] Kovo writes `.kovo/emulate/`; do not edit, commit it. «`emulate@0.15.0`» «Do not edit it; commit it with the rest of `.kovo/`.»
+- EX-09 [ref:external-services] The `emulate` compose service. «Name the service `emulate`» «'/cfg/emulate.config.json'»
+- EX-10 [ref:external-services] Emulate services Kovo refuses. «not seeded from a read-only `.kovo/emulate.config.json`»
+- EX-11 [ref:external-services] JSON seed; strict scopes; Stripe keys. «**every service sets `"strict_scopes": true`**» «a YAML seed is refused» «Stripe also needs `api_keys`»
+- EX-12 [ref:external-services] A fake Emulate key is not a secret. «A fake key that only Emulate accepts is not a secret»
+- EX-13 [ref:external-services] Two users per service, explicit ids, exact redirect URIs. «Seed at least two users per service»
+- EX-14 [ref:external-services] Point the app at Emulate through its settings; vendor hosts are routed. «stripe-node has no base-URL env var»
+- EX-15 [ref:external-services] Emulate's default users are not app data. «(`admin`, `ghost`)»
+- EX-16 [ref:external-services] No dotted public-looking names. «`kovo lab boot` refuses any dotted name unless it ends in `.test`, `.internal` or `.localhost`»
+- EX-17 [ref:external-services] The bogus-credential check per fake. «Only a 401 or 403 (for Slack, `invalid_auth`) passes.»
+- EX-18 [ref:external-services] Clerk keys encode a lab host. «never encode a real Clerk host»
+- EX-19 [ref:external-services] Restarting Emulate resets it; never during a scan. «Restarting or recreating `emulate` resets all its data and tokens» «add `--no-deps`»
+- EX-20 [ref:external-services] List vendor features in `lab.json`. «`"vendors"`» «Fill `uses` from the app code yourself»
+- EX-21 [ref:external-services] Vendor questions and the command the user runs. «`kovo lab vendor <name> --use fake|test|off`» «it refuses live keys»
+- EX-22 [ref:external-services] Faked vendor hosts route inside the lab. «Routed inside the lab: api.stripe.com -> Kovo fake Stripe»
+- EX-23 [ref:external-services] Every lab service trusts the lab CA. «`/etc/kovo/lab-ca.pem`» «`NODE_EXTRA_CA_CERTS`»
+- EX-24 [ref:external-services] Java and Deno trust lines; never turn TLS checks off. «keytool -importcert» «`DENO_CERT: /etc/kovo/lab-ca.pem`» «never a change that turns TLS checks off»
+- EX-25 [ref:external-services] Only HTTPS 443 is routed; `kovo-trust` is reserved. «Only HTTPS on port 443 is routed to a fake» «do not name a service or volume `kovo-trust`»
+- EX-26 [ref:external-services] Never copy a certificate into the repo. «do not copy any certificate into the repo»
+- EX-27 [ref:external-services] Build-time vendor calls and what to do. «Build-time vendor calls» «Pass such a build option through a build arg»
+- EX-28 [ref:external-services] Real hosts in test mode go in `externalServices`. «`mode` must be `"test"`» «`data.externalServices`»
+- EX-29 [ref:external-services] Build-only hosts go in `buildHosts`. «`{ "buildHosts": ["downloads.example.com"] }`»
+- EX-30 [ref:external-services] The egress gate. «service, the only way out and the lab's name server» «forwards HTTPS by its TLS name and plain HTTP by its Host header»
+- EX-31 [ref:external-services] Refused hosts are reported. «`data.blockedHosts`» «`data.blockedSummary`»
+- EX-32 [ref:external-services] Sealed image builds; base images pulled outside. «instead of building with open network access» «`data.baseImageRegistries`»
+- EX-33 [ref:external-services] Base image references never come from secrets. «one using a build arg whose value comes from `.kovo/.env` is refused»
+- EX-34 [ref:external-services] A registry Kovo's list misses is Kovo's fix. «`data.fixBy` is `kovo`, not `compose_file`»
+
+## Lab boot
+
+- BT-01 [ref:lab-file] What Kovo refuses in a lab file. «any mount of the Docker socket (`docker.sock`)» «bind mounts, build contexts and env files outside the repo»
+- BT-02 [ref:lab-file] Published ports only on `127.0.0.1`; forwarded ports. «write `"127.0.0.1:3000:3000"`, not `"3000:3000"`» «`data.hostPorts`»
+- BT-03 [core] Boot the lab. «kovo lab boot --json»
+- BT-04 [ref:lab-file] What a boot does (name, project, code copy, local-lab consent). «`KOVO_ALLOW_LOCAL_LAB=1`» «never `.git` or ignored build output»
+- BT-05 [core] Do not edit the lab file during a boot. «Do not edit the lab file while a boot is running.»
+- BT-06 [core] On failure read stage, fixBy, message and logs. «read `data.stage`, `data.fixBy`, `message` and `data.logs`»
+- BT-07 [ref:lab-file] What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»
+- BT-08 [cli:lab-boot.mjs] The unreachable-app message compares the two addresses. «inside Kovo, but »
+- BT-09 [cli:lab-boot-diagnostics.mjs] Out of memory: fixes in order. «Fixes, in order: 1) make the lab build lighter»
+- BT-10 [core] Several published ports: pick the app's one. «`kovo lab boot --json --service <name> --port <n>`» «Ask the user only if you cannot tell.»
+- BT-11 [ref:lab-file] `kovo lab down`. «`kovo lab down --json` stops the lab»
+- BT-12 [ref:lab-file] Which repo `kovo lab` acts on. «`data.labRepo`» «(`source` is `flag`, `cwd` or `setup_app`)»
+- BT-13 [core] After the boot is ok, run setup again. «When it returns `ok` without `data.job`, run `kovo setup --json` again.»
+- BT-14 [cli:lab-commit-offer.mjs] Offer to commit `.kovo/`, only for a git repo; never commit for the user. «Do you want to commit it so anyone can boot the same lab? » «(and never commit for them)»
+- BT-15 [core] The commit offer comes from the `ok` message, only for a git repo. «Kovo asks only when the app is a git repo»
+- BT-16 [dropped:expectation prose with no agent action] Step 4 "what the user will see".
+
+## Test accounts (reference)
+
+- PA-01 [ref:test-accounts] Personas; never the user's real account. «Never use the user's own real account.»
+- PA-02 [ref:test-accounts] Project and repo flags for persona commands. «`--project <id>`» «also pass `--repo <path>` to `kovo lab boot`»
+- PA-03 [ref:test-accounts] Pick the accounts from the app's code. «Before asking for anything, read the app's sign-in code»
+- PA-04 [ref:test-accounts] Which accounts for tenants and roles. «`--privilege viewer|member|editor|admin|owner`» «Roles but no tenants»
+- PA-05 [ref:test-accounts] Tell the user which accounts in one sentence. «I'll test with three accounts»
+- PA-06 [ref:test-accounts] Create the accounts in the lab seed with made-up passwords on stdin. «made-up, lab-only passwords» «--secret-stdin --json»
+- PA-07 [ref:test-accounts] Mark accounts verified in the seed. «mark the accounts verified»
+- PA-08 [ref:test-accounts] Non-OIDC sign-in through Emulate; cookie fallback. «`kovo persona add --kind cookie`»
+- PA-09 [ref:test-accounts] `persona list` coverage. «`data.coverage.missing`» «`data.coverage.accounts.duplicates`» «A thin set never blocks a scan»
+- PA-10 [ref:test-accounts] Persona kinds. «`--kind header --header-name X-Api-Key`»
+- PA-11 [ref:test-accounts] Sign-in page URL on the lab origin. «`--login-url "<data.origin>/account/login"`»
+- PA-12 [ref:test-accounts] SSO/OAuth/MFA via storage state. «--storage-state <file> --json»
+- PA-13 [ref:test-accounts] Never run `--secret-prompt`; stdin only for lab passwords or a named file. «Never run `--secret-prompt` yourself.»
+- PA-14 [cli:persona.mjs] The missing-secret message tells the agent to relay the line. «The user (not the agent) runs the line below in their own terminal»
+- PA-15 [ref:test-accounts] Test each account. «kovo persona test alice --json»
+- PA-16 [cli:persona.mjs] `inconclusive`: retry with a signed-in page. «Retry with a page only signed-in users can open»
+- PA-17 [ref:test-accounts] `refused`: the secret is fine; keep the account. «do not remove the account»
+- PA-18 [cli:persona.mjs] `refused`: which origins plain HTTP sign-in works on. «Sign in through the lab origin (http://<service>:<port> on a local-lab project) or an HTTPS origin, »
+- PA-19 [cli:persona.mjs] `rejected`: fix, remove and add again. «The app refused these credentials: if the secret is wrong or expired, remove the persona and add it »
+- PA-20 [cli:persona.mjs] Other outcomes: check the sign-in page first. «--verify-path is a page only signed-in users can open before changing the secret.»
+- PA-21 [ref:test-accounts] Scan with personas; the scan envelope's persona fields. «`data.personas.approved`» «A scan without `--persona` runs signed out.»
+
+## Live app (reference)
+
+- LV-01 [ref:live-app] The lab ladder; propose live only after the lab failed. «Propose step 3 only after you tried steps 1 and 2 and they failed»
+- LV-02 [ref:live-app] Relay the live question word for word. «Write that question to the user word for word»
+- LV-03 [ref:live-app] The approvals question. «Should Kovo ask you about every risky request (review all)»
+- LV-04 [ref:live-app] Never pick review or auto. «Never pick review or auto yourself»
+- LV-05 [ref:live-app] Auto still asks before destructive requests. «Auto still asks the user before any request that may delete data»
+- LV-06 [ref:live-app] Confirm commands for staging and production. «kovo target confirm <url> --environment staging --owner-confirmed --approvals review|auto --json» «--staging-unavailable "<the user's reason>"»
+- LV-07 [ref:live-app] A confirmation without approvals is not enough. «A confirmation recorded before Kovo asked about approvals is not enough»
+- LV-08 [ref:live-app] Live apps are public HTTPS names. «A live app must be a public HTTPS name without a port»
+- LV-09 [ref:live-app] One confirmed app; show auto-approved requests. «`data.autoApproved`»
+- LV-10 [ref:live-app] Live defaults and production limits. «10 requests per second (`--max-rps`)» «refuse `--tier 3`»
+- LV-11 [ref:live-app] Approval commands. «--scope route --json» «`kovo runs deny <run-id> <approval-id> --json`»
+- LV-12 [core] Read the live-app page before `--app-url`. «Before you pass `--app-url`, read https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/live-app.md»
+
+## Step 5: first scan
+
+- S5-01 [core] Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
+- S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
+- S5-03 [core] Tell the spend cap and how to change it. «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
+- S5-05 [core] Set up and test the accounts (test-accounts page). «**read** https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/test-accounts.md» «`kovo persona test <handle> --json`»
+- S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json`»
+- S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»
+- S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»
+- S5-09 [core] Give the report path. «`data.export.report` path when `data.export.kind` is `written`»
+- S5-10 [core] Mention the dashboard once, as optional. «"To browse the full evidence, ask me for a dashboard link."»
+- S5-11 [core] The scan reports the budget. «`data.budget`»
+- S5-12 [ref:troubleshooting] The files written to `.kovo/runs/<run-id>/`. «`findings.sarif` (SARIF 2.1.0)»
+- S5-13 [ref:troubleshooting] Re-export a run, with `--repo` when skipped. «`kovo runs export <run-id> --json`» «add `--repo <path>` when `data.export.kind` is `skipped`»
+- S5-14 [core] When a scan stops: relay word for word, never decide for the user. «relay `message` to the user word for word and wait for their own answer» «never approve a step or raise a budget on your own»
+- S5-15 [cli:run-hold.mjs] The hold's commands (raise the cap, resume, stop keeping findings). «If the user agrees to the higher cap» «Stop the run (keeps its findings)»
+- S5-16 [core] Dashboard only on request, via `kovo login`. «Setup never opens the dashboard» «run `kovo login --json`» «Never say the dashboard is open»
+- S5-17 [ref:troubleshooting] Remote dashboard port-forward steps. «`data.forwardCommand`» «use your usual SSH host instead» «never suggest a third-party tunnel service»
+- S5-18 [cli:setup-ready.mjs] The remote ready message points at the forward command. «Only if the user asks for the dashboard, give them the port-forward command in »
+- S5-19 [dropped:expectation prose; S5-08 already says what the user gets] Step 5 "what the user will see".
+
+## Uninstall
+
+- UN-01 [core] Uninstall, and purge. «`kovo uninstall --json`» «`kovo uninstall --purge --json`»
+- UN-02 [ref:troubleshooting] What purge keeps and what a plain uninstall reuses. «An existing Docker installation is kept.» «Without `--purge`, the next install reuses the old sandbox and its data.»

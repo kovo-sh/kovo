@@ -1,0 +1,252 @@
+# External services and vendors (Kovo install guide reference)
+
+Read this before the lab file points the app at any third-party service: sign-in, email, payments, source hosting,
+chat or any other vendor API. The core guide is https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install.md
+(step 4); the lab file rules are in https://raw.githubusercontent.com/kovo-sh/kovo/main/docs/llms-install/lab-file.md.
+
+## The ladder: a fake first
+
+Never let the lab call a real third-party service when a fake can answer. Try these in order, per service:
+
+1. **Sign-in and email: Kovo's own fakes.** Kovo runs its own OpenID Connect sign-in provider (issuer
+   `http://mock-idp:8080`) and mail catcher (SMTP `mock-smtp:2525`), and its proofs rely on their records. Point the
+   app's OIDC sign-in (for example a Google, Microsoft or Okta login through an OIDC library) and its outgoing email
+   at those names. Never add Emulate, Mailpit or any other fake for sign-in or email: one fake per service. These two
+   names answer only while a Kovo scan runs: Kovo starts them for each scan and stops them after it. During
+   `kovo lab boot` they do not exist (`mock-idp` does not resolve, and `mock-smtp:2525` gives no banner), so the app
+   must start without contacting them. Use the app's own settings to fetch OIDC discovery on first sign-in instead of
+   at startup, and to skip any SMTP check at startup. If the app cannot start without reaching them, leave OIDC
+   sign-in or email unset in the lab, boot without it, and tell the user which feature the scan cannot cover.
+2. **Other vendor APIs: Emulate.** [Emulate](https://github.com/vercel-labs/emulate) fakes vendor APIs offline,
+   inside the lab. Kovo allows only the Emulate services it can check for accepting bogus credentials: `github` (REST
+   API and OAuth apps), `stripe`, `slack` and `clerk`. For any other vendor, use step 4. Use Emulate only when the
+   app's SDK can be pointed at it with config or env alone (a base URL or host setting); never patch app code.
+3. **Anything else local: a stand-in container**, such as a database or object store, when neither Kovo nor Emulate
+   covers it.
+4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
+   `.kovo/lab.json`. Never use anything a test could damage.
+
+Point the build at the fakes too. Values the framework inlines into client code (Next.js `NEXT_PUBLIC_*`) are fixed
+at build time: pass those fake URLs and keys as `build.args` in the lab file (the Dockerfile reads them with `ARG`),
+not only as runtime `environment`. The fakes do not run while images build; see "Build-time vendor calls" below.
+
+## Emulate
+
+Kovo writes `.kovo/emulate/` (a pinned `emulate@0.15.0` image behind Kovo's compatibility layer) on every
+`kovo lab boot` once the seed below exists. Do not edit it; commit it with the rest of `.kovo/`. You write the seed
+and the compose service.
+
+Add the service to `lab.compose.yml` next to the app. Name the service `emulate`, list in `--service` only the
+services the app uses, and mount the seed read-only:
+
+```yaml
+services:
+  emulate:
+    build: ./emulate
+    command:
+      ['start', '--host', '0.0.0.0', '--seed', '/cfg/emulate.config.json', '--service', 'github,stripe']
+    volumes:
+      - ./emulate.config.json:/cfg/emulate.config.json:ro
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4001/rate_limit').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 2s
+      retries: 30
+  app:
+    build: ..
+    env_file: .env
+    environment:
+      GITHUB_API_URL: http://emulate:4001
+      STRIPE_API_URL: http://emulate:4009
+    depends_on:
+      emulate: { condition: service_healthy }
+```
+
+`kovo lab boot` refuses an `emulate` service (or one built from `.kovo/emulate/`) without `--host 0.0.0.0`, without
+`--service`, or not seeded from a read-only `.kovo/emulate.config.json` in which every service sets
+`strict_scopes: true`, or that lists a service other than `github`, `stripe`, `slack` or `clerk` in `--service`.
+
+Write the seed as JSON in `.kovo/emulate.config.json`. Kovo checks this file; it has no YAML parser, so a YAML seed is
+refused. In it, **every service sets `"strict_scopes": true`**, a pinned `port` and
+`"baseUrl": "http://emulate:<port>"`. Stripe also needs `api_keys` set to the fake key the app uses. A fake key that
+only Emulate accepts is not a secret: write it in the lab file and the seed directly and keep it out of `.kovo/.env`
+(`.env` is for real test-mode keys). Kovo refuses a lab whose committed files repeat a value from `.kovo/.env`.
+Without `strict_scopes`, Emulate answers an unknown or bogus token as its first seeded user. That fabricates
+cross-account access, which would be a false finding, so `kovo lab boot` refuses such a lab. Seed at least two users
+per service (two personas), give Stripe objects explicit ids, and set OAuth `redirect_uris` to the app's exact
+`http://app:<port>/...` callbacks. Every value in the seed is a made-up fake, never a real credential:
+
+```json
+{
+  "github": {
+    "port": 4001,
+    "baseUrl": "http://emulate:4001",
+    "strict_scopes": true,
+    "users": [
+      { "login": "alice", "name": "Alice Owner", "email": "alice@example.test" },
+      { "login": "mallory", "name": "Mallory Other", "email": "mallory@example.test" }
+    ],
+    "oauth_apps": [
+      {
+        "client_id": "Iv1.labclient",
+        "client_secret": "lab_fake_secret",
+        "name": "Lab App",
+        "redirect_uris": ["http://app:3000/callback/github"]
+      }
+    ]
+  },
+  "stripe": {
+    "port": 4009,
+    "baseUrl": "http://emulate:4009",
+    "strict_scopes": true,
+    "api_keys": ["sk_test_emulated"],
+    "products": [{ "id": "prod_lab", "name": "Lab Widget" }],
+    "prices": [{ "id": "price_lab", "product_name": "Lab Widget", "currency": "usd", "unit_amount": 1500 }]
+  }
+}
+```
+
+Point the app at Emulate through its own settings where it has them: Octokit `baseUrl`, the OAuth authorize and
+token URLs, or the SDK's base URL env var. stripe-node has no base-URL env var, and needs none: Kovo routes the API
+host of every vendor it fakes to Emulate inside the lab (see "Faked vendor hosts" below), so an app that calls
+`https://api.stripe.com` reaches the fake unchanged. Emulate also seeds extra default users (`admin`, `ghost`); they
+are not app data.
+
+Never give a lab service a dotted name that looks like a public host: no network alias, `hostname`,
+`container_name` or service name such as `api.stripe.com`, `github.com` or `my-app.clerk.accounts.dev`. Kovo's server
+joins the lab network and would resolve that name to your container too. `kovo lab boot` refuses any dotted name
+unless it ends in `.test`, `.internal` or `.localhost` (for example `stripe.lab.test`); a name without a dot, such as
+`emulate`, is always fine. A hardcoded host of a vendor Kovo fakes needs nothing (Kovo routes it); for any other
+hardcoded host with no setting to change it, use step 4 of the ladder for that service.
+
+After the app answers, `kovo lab boot` checks every service in `--service` from Kovo's own container on the lab
+network: it sends a random credential Kovo never seeded, shaped like the vendor's keys, to a route that needs one
+(`github` `GET /user`, `stripe` `GET /v1/customers`, `slack` `POST /api/auth.test`, `clerk` `GET /v1/users`). Only a
+401 or 403 (for Slack, `invalid_auth`) passes. A service that answers 2xx accepts any credential, so every
+cross-account finding against it would be made up: the boot fails (`data.stage` `health`) and names the service. Any
+other answer, or no answer, also fails the boot. A service Kovo cannot check is refused before the lab starts.
+
+Clerk: `CLERK_API_URL` points the backend SDK at Emulate. The publishable key encodes the host of the frontend API, so
+encode a dotted lab name (such as `clerk.lab.test`) and add it as a network alias of the `emulate` service
+(`networks: { default: { aliases: [clerk.lab.test] } }`); never encode a real Clerk host. Repos sometimes commit a
+real Clerk key in `.env`: set both keys explicitly in the lab file (build args and `environment`) so the fakes win.
+
+Restarting or recreating `emulate` resets all its data and tokens: sign every user in again afterwards. Do not
+rebuild or restart it while Kovo is scanning (`docker compose up --build app` recreates it too; add `--no-deps`).
+
+## Vendor choice: fake, test mode or off
+
+For each vendor Kovo fakes (`github`, `stripe`, `slack`, `clerk`), list in `.kovo/lab.json` `"vendors"` the features
+the app code calls:
+
+```json
+{ "vendors": { "stripe": { "uses": ["checkout_sessions", "subscriptions"] } } }
+```
+
+Fill `uses` from the app code yourself; use `other` for a call no feature id names. If an id is wrong,
+`kovo lab boot --json` refuses the file and lists the vendor's feature ids. Leave out `use` and `decidedBy`: Kovo
+records them. When every listed feature works through Kovo's fake, the boot records `"use": "fake"` and does not ask;
+the ready message says so in one line (`Stripe: using Kovo fake; ask to use your test account instead`), and
+`data.vendors` lists each vendor with the features the lab does not test.
+
+Otherwise the boot answers `needs_human` with one question per vendor in `data.vendorQuestions`: Kovo's fake (and
+what it lacks), the vendor's test mode, or off, with a recommendation. Relay each question to the user as written and
+wait. Run the command of the option they pick, `kovo lab vendor <name> --use fake|test|off`, then boot again. Never
+pick test mode for the user, and never ask for a key in chat: `--use test` asks the user for the test key at a hidden
+prompt in their own terminal (it refuses live keys), saves it to `.kovo/.env` and lists the vendor hosts under
+`externalServices`, so the user runs that command themselves.
+
+## Faked vendor hosts (transparent mode)
+
+For every vendor whose decision is `"use": "fake"`, the lab's name server answers the vendor's API host
+(`api.stripe.com`, `api.github.com`, `slack.com`, `api.clerk.com`) with `kovo-egress`, which sends HTTPS for it to the
+`emulate` service. There, Kovo's layer presents a certificate for that host from a certificate authority Kovo created
+for this lab, and hands the request to the matching fake. The app needs no base URL and no code change: an SDK with
+its own HTTP agent and one that honours `HTTPS_PROXY` both reach the fake. The ready message lists each route
+(`Routed inside the lab: api.stripe.com -> Kovo fake Stripe`), as does `data.vendors[].routes`. The CA's private key
+stays in Kovo's own folder, never in the repo; do not copy any certificate into the repo.
+
+Every lab service trusts that CA: Kovo mounts it read-only at `/etc/kovo/lab-ca.pem` and sets `NODE_EXTRA_CA_CERTS`
+to it, and sets `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` to `/etc/kovo/ca-bundle.pem` (the public
+roots plus the lab CA, so real hosts listed below keep working). That covers Node, Bun, Python (`requests`, `httpx`,
+`ssl`), curl, Go, Ruby, PHP and .NET on Linux. Other stacks need one line in the lab file, never a change that turns
+TLS checks off:
+
+- Java (JVM): run `keytool -importcert -noprompt -cacerts -storepass changeit -alias kovo-lab -file
+  /etc/kovo/lab-ca.pem` before the app in the service's `command` (or `entrypoint`), or build a trust store from it
+  and pass `-Djavax.net.ssl.trustStore=...` in `JAVA_TOOL_OPTIONS`.
+- Deno: set `DENO_CERT: /etc/kovo/lab-ca.pem`.
+- Anything with its own CA setting: point it at `/etc/kovo/lab-ca.pem` (adds the lab CA) or `/etc/kovo/ca-bundle.pem`
+  (replaces the system store).
+
+Only HTTPS on port 443 is routed to a fake; plain HTTP to a faked host is blocked. Kovo's own server and scan browser
+never trust the lab CA. Kovo delivers the CA through a short-lived `kovo-trust` service and a volume each service
+mounts read-only, so it works in `read_only: true` services; do not name a service or volume `kovo-trust`.
+
+## Build-time vendor calls
+
+Images build before Emulate starts, so the fakes are not reachable while images build. A build step that calls a
+faked vendor host (for example prerendering a page that fetches vendor data) is blocked, never sent to the real
+vendor, and listed in `data.blockedHosts` with `"phases": ["build"]`. A faked host cannot also be listed in
+`externalServices`; `kovo lab boot` refuses that. What happens next depends on the build:
+
+- If the build keeps going (it logs the failed fetch and renders the page later), nothing to do.
+- If the build fails, a fake URL in `build.args` does not help either (no fake runs during the build). Pick, in
+  order: render the vendor-backed pages at request time instead of at build time, or skip prerendering them, using a
+  build option the framework already has (check its build docs and the app's build config; never an app code
+  change); the app's prebuilt image instead of `build:`; or ask the user whether to use the vendor's test mode instead
+  (`kovo lab vendor <name> --use test`, which the user runs).
+- Pass such a build option through a build arg: a `build.args` value in the lab file that the Dockerfile reads with
+  `ARG` and sets for the build command.
+
+## Real services in test mode
+
+List every real host the lab app still calls in `.kovo/lab.json`. Keys go in `.kovo/.env` only:
+
+```json
+{ "externalServices": [{ "name": "Maps", "host": "maps.example.com", "mode": "test" }] }
+```
+
+`mode` must be `"test"`. `kovo lab boot --json` returns the list in `data.externalServices`. A host only the image
+build downloads from (never the running app) goes in `buildHosts` instead, as bare host names:
+`{ "buildHosts": ["downloads.example.com"] }`.
+
+## What the lab can reach
+
+A lab reaches only hosts someone allowed: its own services, Kovo's fakes, the hosts listed above, and while images
+build, `buildHosts` and package registries (npm, PyPI, Go, crates, RubyGems, Maven, NuGet, Debian/Ubuntu/Alpine
+mirrors, with the download and CDN hosts they serve files from). Kovo makes the lab networks internal, each on a fixed
+private subnet, and adds its own `kovo-egress` service, the only way out and the lab's name server: every app service
+gets `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` (and `NODE_USE_ENV_PROXY=1` for Node), and compose `dns:` pointing at
+`kovo-egress` (Kovo replaces any `dns:` in the lab file, and refuses a lab network that sets its own subnet in
+`ipam.config`). Lab service names still resolve as usual. A listed host resolves to `kovo-egress`, which forwards
+HTTPS by its TLS name and plain HTTP by its Host header to the real host without decrypting it, so SDKs with their own
+HTTP agent (for example stripe-node) work with a listed host too. Any other name does not resolve. Ports the lab
+publishes are served by `kovo-egress`.
+
+`kovo lab boot --json` lists each refused host, whether looked up or requested through the proxy, in
+`data.blockedHosts` (`[{ "host", "count", "phases": ["build" | "runtime"], "via" }]`, one entry per host, `via`
+listing how it was refused: `proxy` (a proxy request), `dns` (a name lookup), `tls` or `http` (a direct connection))
+without failing the boot, and `data.blockedSummary` says what they mean: after a ready boot, that they did not stop
+it; after a failed one, that one may be why, with the hosts ordered by their latest attempt first. Point the app at a
+fake, or list the host in `.kovo/lab.json` if the app really needs it.
+
+Images build the same way: Kovo builds them with its own Docker buildx builder on a sealed build network whose only
+way out and name server is a build `kovo-egress`, so a build step that ignores the proxy settings is blocked and
+reported too (`"phases": ["build"]`). Base images do not go through that gate: before the build, the engine pulls
+every image the Dockerfiles name (`FROM`, `COPY --from=<image>`, `RUN --mount=from=<image>`) on its normal network, so
+any registry works, and the sealed build reads them from there; `data.baseImageRegistries` lists the registries
+pulled from. An image reference must resolve from the Dockerfile text or a `build.args` value that is not secret: one
+using a build arg whose value comes from `.kovo/.env` is refused. If buildx cannot set the builder up, the boot fails
+with Docker's own error lines instead of building with open network access. When a build fails because the gate
+blocked a host of one of those registries that Kovo's list misses, `data.fixBy` is `kovo`, not `compose_file`. Kovo's
+own server and scan browser keep their normal name lookups, and Kovo's own probes only ever target the app.
