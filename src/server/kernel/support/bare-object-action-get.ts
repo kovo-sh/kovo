@@ -145,10 +145,12 @@ export function sharedMountPrefixesOf<X extends OracleExchangeLike>(
   const root = unauthRootServerError(ex, f, ev.probe.path),
     owner = normStr(ev.owner),
     canary = normStr(ev.victimCanary),
-    pf = ev.fact(ev.probe),
     origin = normStr(ev.probe.origin)
-  if (root === null || !isNamedTenant(owner) || !canary || pf === null) return NO_MOUNT
+  if (root === null || !isNamedTenant(owner) || !canary) return NO_MOUNT
   if (normStr(ex.origin) !== origin || normStr(f.origin) !== origin) return NO_MOUNT
+  // Sealed facts (one pool-wide seal at a scope call site) are read only once `ex` passed C1-C4.
+  const pf = ev.fact(ev.probe)
+  if (pf === null) return NO_MOUNT
   const probeId = oracleFactId(ev.probe)
   const attests = (w: X): boolean => {
     const wf = ev.fact(w),
