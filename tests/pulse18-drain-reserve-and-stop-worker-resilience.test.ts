@@ -354,7 +354,11 @@ describe('(b) stop_worker grants an active settlement round its grace', () => {
     assert.equal(f.pool.stop('w1', 'stop'), 'stop_requested')
     f.run.abort(new Error('deadline'))
     const rep = await f.report()
-    assert.equal(f.c('worker.stop_grace_deadline_expired'), undefined, 'never waited out the 60s grace')
+    assert.equal(
+      f.c('worker.stop_grace_deadline_expired'),
+      undefined,
+      'never waited out the 60s grace',
+    )
     assert.equal(f.round.rejectedOnAbort(), true)
     assert.equal(rep.status, 'aborted')
     assert.equal(
