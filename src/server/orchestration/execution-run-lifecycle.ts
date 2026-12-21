@@ -4,6 +4,7 @@
  */
 import type { ExecutionContext } from './execution-contract.ts'
 import type { Run } from '../store.ts'
+import { redact } from '../redact.ts'
 import { settleTerminalBoardMembers } from './run-wallclock-helper.ts'
 import { emitRunLivenessViolations } from './execution-liveness.ts'
 import {
@@ -124,6 +125,51 @@ export function scheduleRunDisposal(
 }
 
 /**
+ * True when `actor` can host new work for `run` as it is persisted now. A live actor (not disposed, draining, aborted
+ * or stopping) hosts any non-terminal run; a terminal actor hosts work only when it is the settled `completed` actor
+ * of a completed run, which is where Zero-LLM Verify Fix retests run. Every other terminal actor is stale and must be
+ * reset; resetting a settled host instead would abort the retests already running on it.
+ */
+export function actorHostsRun(actor: RunActor, run: Pick<Run, 'status' | 'phase'>): boolean {
+  if (!actorIsLive(actor)) return false
+  if (!actor.isTerminal) return true
+  return actor.state === 'completed' && deriveRunActorState(run) === 'completed'
+}
+
+function actorIsLive(actor: RunActor): boolean {
+  return !actor.isDisposed && actor.state !== 'stopping' && !actor.signal.aborted
+}
+
+/**
+ * `actorHostsRun` for an actor already registered in `ensureRunActor`. Only a terminal actor needs the persisted run;
+ * when that read faults the actor is treated as stale, exactly as a terminal actor always was before.
+ */
+function existingActorHostsRun(
+  ctx: ExecutionContext,
+  actor: RunActor,
+  runOrId: Run | string,
+): boolean {
+  if (!actorIsLive(actor)) return false
+  if (!actor.isTerminal) return true
+  if (typeof runOrId !== 'string') return actorHostsRun(actor, runOrId)
+  let run: Run
+  try {
+    run = ctx.storage.run(runOrId)
+  } catch (error) {
+    ctx.safeEvent(
+      runOrId,
+      'run.actor_host_lookup_failed',
+      'Run lookup failed; actor treated as stale.',
+      {
+        error: redact(error instanceof Error ? error.message : String(error)),
+      },
+    )
+    return false
+  }
+  return actorHostsRun(actor, run)
+}
+
+/**
  * Ensure a per-run `RunActor` + `RunContext` exists and owns structured resource disposal
  * (staging cleanup, capability vault RAM+disk eviction, OOB unsubscribe, persona refreshers,
  * lab target teardown, warm pool eviction, trace close, and timer cancellation).
@@ -132,14 +178,7 @@ export function ensureRunActor(ctx: ExecutionContext, runOrId: Run | string): Ru
   const runId = typeof runOrId === 'string' ? runOrId : runOrId.id
   const existing = ctx.actors.get(runId)
   if (existing) {
-    if (
-      !existing.isDisposed &&
-      !existing.isTerminal &&
-      existing.state !== 'stopping' &&
-      !existing.signal.aborted
-    ) {
-      return existing
-    }
+    if (existingActorHostsRun(ctx, existing, runOrId)) return existing
     if (existing.context.isDisposed) {
       ctx.actors.delete(runId)
     } else {
