@@ -258,7 +258,7 @@ function revocationGate(
     return revocationMiss('revocation_effect_authz_only')
   if (redirectEffectNotChallenge(p, w.deniedAfter))
     return revocationMiss('revocation_effect_redirect_not_login_challenge')
-  if (!access && sameSurface(w.deniedAfter, e.postRevokeReplay))
+  if (!access && sameSurface(p, w.deniedAfter, e.postRevokeReplay))
     return revocationMiss('revocation_effect_on_replayed_surface')
   const anonMiss = anonControlGate(p, anon, [
     w.servedBefore,
@@ -286,14 +286,18 @@ function revocationGate(
 }
 
 /**
- * 2B-Pre-4k4 (legacy `same_surface_reuse`): a credential revocation's effect is witnessed on ANOTHER surface than the
- * replay (a refusal of the replayed path itself, then that path served, is a flapping route, never a revoked grant). A
- * path the codec cannot segment is never distinct.
+ * 2B-Pre-4k4 (legacy `same_surface_reuse`, `exchangeSurface`: origin, method, path and operation): a credential
+ * revocation's effect is witnessed on ANOTHER surface than the replay (a refusal of the replayed operation itself, then
+ * that operation served, is a flapping route, never a revoked grant). Distinct only when the sealed view wire-contradicts
+ * any one of origin, object or operation (each bound alone); an unobserved dimension is never distinct (fail closed).
  */
-function sameSurface(a: CustodyArm, b: CustodyArm): boolean {
-  const [x, y] = [a, b].map(arm => requestPathSegments(arm.fact.pathAndQuery))
-  return x == null || y == null || x.join('/').toLowerCase() === y.join('/').toLowerCase()
+function sameSurface(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean {
+  return !SURFACE_AXES.some(axis => {
+    const bound = p.view.bind(b.ref, a.ref, [axis], { baseline: null })
+    return 'kind' in bound && bound.kind === 'miss' && bound.fact.kind === 'contradicted'
+  })
 }
+const SURFACE_AXES = ['origin', 'object', 'operation'] as const
 
 /**
  * 2B-Pre-4k4 (legacy `anon_control_invalid` / `anon_control_inconclusive`): the anonymous control is decisive (served,
