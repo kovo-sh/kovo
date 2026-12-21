@@ -61,8 +61,9 @@ test('bound port returns the ledger-attested alive probe target for (credKey, or
   assert.equal(port.aliveProbeTarget('viewer', ORIGIN), '/api/profile')
   // Same normalization as the ledger: trailing slash / case on the origin, whitespace on the key.
   assert.equal(port.aliveProbeTarget(' viewer ', 'HTTP://APP.LOCAL/'), '/api/profile')
-  // No observed custody-anchored read for another principal or origin: `null`, never a guess.
-  assert.equal(port.aliveProbeTarget('nobody', ORIGIN), null)
+  // A principal with no anchored read of its own falls back to the origin's already-observed anchored GET target
+  // (sent once as that principal; the kernel judges its custody). Another origin observed nothing: `null`.
+  assert.equal(port.aliveProbeTarget('nobody', ORIGIN), '/api/profile')
   assert.equal(port.aliveProbeTarget('viewer', 'http://other.local'), null)
   assert.deepEqual(port.witnesses({ origin: ORIGIN }), ledger.witnesses({ origin: ORIGIN }))
 })

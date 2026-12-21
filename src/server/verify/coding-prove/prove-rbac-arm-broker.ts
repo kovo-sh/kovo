@@ -5,7 +5,9 @@
  * {@link completeRbacCausalArms} resolves the probe's live dynamic role premise from the run's role-denial ledger and
  * completes the liveness arms the resolver reports missing, whichever liveness sub-reason fired:
  *   1. `missing_member_active_exchange` / `missing_actor_subject`: ONE host-brokered `memberAlive` read of the ledger's
- *      attested alive target as the probe persona (`probeMemberAlive`), then re-resolve;
+ *      attested alive target as the probe persona (`probeMemberAlive`; a prove-lane persona with no anchored read of its
+ *      own reads another same-origin principal's observed target, judged by the kernel's `differentialSelfIdentity`),
+ *      then re-resolve;
  *   2. still unresolved on a markup alive answer: the custody-anchored 3-read SSR triad (`ensureMarkupAliveTriad`): the
  *      same page read once by an outranking same-tenant persona (the differential peer) and once more by the probe
  *      persona (the stable twin), then re-resolve.
