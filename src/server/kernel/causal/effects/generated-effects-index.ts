@@ -7,6 +7,7 @@
 import type { EffectClaimUnionOf, EffectRegistryOf } from './effect-module-contract.ts'
 import { algebraicEvalEffectModule } from './algebraic-eval-effect.ts'
 import { eventPlaneEffectModule, mixedOpRaceEffectModule } from './event-plane-race-effect.ts'
+import { observationalQuotientEffectModule } from './observational-quotient-effect.ts'
 import { blindExecEffectModule, oobCallbackEffectModule } from './oob-blind-exec-effect.ts'
 import { readDisclosureEffectModule } from './read-disclosure-effect.ts'
 import { retainedReadEffectModule } from './retained-read-effect.ts'
@@ -16,6 +17,7 @@ const MODULES = {
   blind_exec: blindExecEffectModule,
   event_plane: eventPlaneEffectModule,
   mixed_op_race: mixedOpRaceEffectModule,
+  observational_quotient: observationalQuotientEffectModule,
   oob_callback: oobCallbackEffectModule,
   read_disclosure: readDisclosureEffectModule,
   retained_private_read: retainedReadEffectModule,
