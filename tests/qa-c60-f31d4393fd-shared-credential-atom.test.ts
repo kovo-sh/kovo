@@ -43,8 +43,14 @@ const PIN = corpus('r305-c60-f31d4393fd-egress-exfil-shared-cookie-atom-fp')
 test('egress_exfil: r305-c60-f31d4393fd corpus egressExfilPins replay (clean twin + shared-atom seed)', () => {
   assert.equal(PIN.side, 'fp')
   assert.equal(PIN.expected.confirmed, false)
-  assert.ok(PIN.egressExfilPins.some(p => p.expected.confirmed), 'confirming twin')
-  assert.ok(PIN.egressExfilPins.some(p => !p.expected.confirmed), 'rejecting variant')
+  assert.ok(
+    PIN.egressExfilPins.some(p => p.expected.confirmed),
+    'confirming twin',
+  )
+  assert.ok(
+    PIN.egressExfilPins.some(p => !p.expected.confirmed),
+    'rejecting variant',
+  )
   for (const pin of PIN.egressExfilPins) {
     const v = assessEgressExfil(pin.input)
     assert.equal(v.confirmed, pin.expected.confirmed, `${pin.id}: ${JSON.stringify(v)}`)
