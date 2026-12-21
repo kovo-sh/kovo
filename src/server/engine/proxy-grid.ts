@@ -22,6 +22,8 @@ export interface GridPrincipal {
   multiTenant: boolean
   /** Vault-attested parent tenant (`Persona.parentTenantRef`; host config only, never the wire); absent = none. */
   parentTenantId?: string | null
+  /** Vault-attested platform scope (`Persona.platformScope`; host config only, never the wire); absent = `false`. */
+  platformScope?: boolean
   /** Persona `originAllowlist` (normalized origins); the broker injects this persona's credentials ONLY on these origins. */
   originAllowlist?: string[]
 }

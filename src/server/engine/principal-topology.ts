@@ -315,9 +315,12 @@ export function personasFromGridPrincipals(
       tenantRaw && tenantRaw !== 'unresolved'
         ? tenantRaw
         : normTenant(parsePersonaIdentity(p.id).tenant)
-    // Role comes ONLY from the declared role / privilege tier, never from the persona handle's spelling.
+    // Role comes ONLY from the declared role / privilege tier, never from the persona handle's spelling. Vault-attested
+    // platform scope (`platformScope`, host config only) is the canonical `superadmin` whatever the role string says.
     const resolvedRole =
-      extractRoleToken(p.role ?? '') ?? (p.privilegeTier === 'high' ? 'owner' : 'member')
+      p.platformScope === true
+        ? 'superadmin'
+        : (extractRoleToken(p.role ?? '') ?? (p.privilegeTier === 'high' ? 'owner' : 'member'))
     const anonymous = resolvedRole === 'anon' || tenant === 'public' || p.privilegeTier === 'anon'
     // The vault-attested parent tenant, normalized exactly like `tenant` so the ancestor edge joins its node.
     const parentTenant = anonymous ? '' : normTenant(p.parentTenantId ?? '')
