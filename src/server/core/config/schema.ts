@@ -329,7 +329,9 @@ const LEADING_INT_KNOBS: Partial<Record<TargetLoadKnob, true>> = {
 function parseTargetLoadKnob(knob: TargetLoadKnob, raw: string): number | null {
   const trimmed = raw.trim()
   if (trimmed === '') return null
-  const parsed = Object.hasOwn(LEADING_INT_KNOBS, knob) ? Number.parseInt(trimmed, 10) : Number(trimmed)
+  const parsed = Object.hasOwn(LEADING_INT_KNOBS, knob)
+    ? Number.parseInt(trimmed, 10)
+    : Number(trimmed)
   return Number.isFinite(parsed) ? parsed : null
 }
 

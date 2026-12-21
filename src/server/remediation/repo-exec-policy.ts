@@ -90,7 +90,9 @@ const ENGINE_CDN_HOSTS: Readonly<Record<string, string>> = {
   'binaries.prisma.sh': 'Prisma engine CDN',
 }
 export const REPO_EXEC_REGISTRY_HOSTS: readonly string[] = Object.freeze([
-  ...new Set(REPO_EXEC_TOOLCHAINS.flatMap(t => t.registryHosts).concat(Object.keys(ENGINE_CDN_HOSTS))),
+  ...new Set(
+    REPO_EXEC_TOOLCHAINS.flatMap(t => t.registryHosts).concat(Object.keys(ENGINE_CDN_HOSTS)),
+  ),
 ])
 
 /** Vendored-dependency directory convention (Go modules, Composer) beside each toolchain's own `depsDir`. */

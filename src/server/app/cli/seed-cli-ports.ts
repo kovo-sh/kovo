@@ -125,7 +125,11 @@ const SEED_FRESH_BOOT_DB_PLANT: LabDbPlantStartupPort = {
 const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
 const COMPOSE_SERVICE_LABEL = 'com.docker.compose.service'
 const IMAGE_DIGEST_RE = /^sha256:[0-9a-f]{64}$/
-const LOOPBACK_HOSTS: Readonly<Record<string, true>> = { '127.0.0.1': true, localhost: true, '[::1]': true }
+const LOOPBACK_HOSTS: Readonly<Record<string, true>> = {
+  '127.0.0.1': true,
+  localhost: true,
+  '[::1]': true,
+}
 
 // ------------------------------------------------------------------------------------------------ host tools
 

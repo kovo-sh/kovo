@@ -213,7 +213,10 @@ export function snapshotTerminalMetrics(
   }
 }
 
-const TERMINAL_EVENTS: Readonly<Record<string, true>> = { 'v9.option7.completed': true, 'v9.option7.failed': true }
+const TERMINAL_EVENTS: Readonly<Record<string, true>> = {
+  'v9.option7.completed': true,
+  'v9.option7.failed': true,
+}
 
 /** Typed classification: budget errors by class, then the host's attested termination metric. */
 function classifyStop(

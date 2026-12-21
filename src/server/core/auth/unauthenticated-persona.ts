@@ -30,5 +30,7 @@ const NON_TENANT_SENTINELS: Readonly<Record<string, true>> = {
 
 /** `true` for a non-blank tenant label that is not a "no tenant" sentinel (trimmed + lower-cased). */
 export function isRealTenant(tenant: string | null | undefined): boolean {
-  return typeof tenant === 'string' && !Object.hasOwn(NON_TENANT_SENTINELS, tenant.trim().toLowerCase())
+  return (
+    typeof tenant === 'string' && !Object.hasOwn(NON_TENANT_SENTINELS, tenant.trim().toLowerCase())
+  )
 }

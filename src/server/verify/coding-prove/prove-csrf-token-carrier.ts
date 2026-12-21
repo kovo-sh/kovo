@@ -304,7 +304,11 @@ function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string)
   return out
 }
 
-const FRAMING_HEADERS: Readonly<Record<string, true>> = { origin: true, referer: true, 'content-type': true }
+const FRAMING_HEADERS: Readonly<Record<string, true>> = {
+  origin: true,
+  referer: true,
+  'content-type': true,
+}
 
 interface Carrier {
   readonly value: string
