@@ -1118,9 +1118,13 @@ function siblingSlotToken(
     bodyNamesShort,
     deniedOrNotFound: g => isDeniedOrNotFoundFact(g),
     sameOperation: (p, g) => bindEvidence([operationRequirement(p, g)]).bound,
+    // Fix-forward of QA c60-6ed8a9dd98: never `wireJson` (`undefined` on a repeated key), so a stringified container repeating a
+    // key stays a container (fail closed: its canary is no sibling-owned mark). R3-05 review: any container delimiter in the
+    // JS-unescaped / pct-decoded member text counts too, so a re-stringified, prefixed or clipped victim record (`JSON.parse`
+    // fails) never passes as a plain mark; a superset of the parse reading (a parsed container starts with `{` / `[`).
     jsonContainer: t => {
-      const p = wireJson(t)
-      return !!p && typeof p === 'object'
+      const s = pctSteps(unesc(t))
+      return s.includes('{') || s.includes('[')
     },
   }
   return siblingReadSlotToken(
