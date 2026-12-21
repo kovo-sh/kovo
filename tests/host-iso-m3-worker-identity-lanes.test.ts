@@ -28,6 +28,7 @@ import {
   withWorkerIdentity,
   workerLaneBriefLine,
 } from '../src/server/engine/coding-swarm/seam-worker-identity.ts'
+import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   SwarmLlmPort,
@@ -215,6 +216,7 @@ describe('SwarmWorkerPool: byte-identical prefix, per-worker lane brief', () => 
       rt,
       llm,
       board,
+      refusedWrites: new RefusedWriteFrontier(),
       ledger: createSwarmRunLedger(),
       target: 'http://127.0.0.1:9/',
       sessionPrefix: 'm3-test',

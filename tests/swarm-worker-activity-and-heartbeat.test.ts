@@ -15,6 +15,7 @@ import {
   SWARM_EMPTY_RESPONSE_RETRIES,
   SWARM_WAIT_HEARTBEAT_MAX_MS,
 } from '../src/server/core/budgets/run-safety-budgets-swarm.ts'
+import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   SwarmLlmPort,
@@ -71,6 +72,7 @@ function parkedPool(deadline: number | null) {
     rt,
     llm,
     board,
+    refusedWrites: new RefusedWriteFrontier(),
     ledger: createSwarmRunLedger(),
     target: 'http://127.0.0.1:9/',
     sessionPrefix: 'c87-test',

@@ -57,7 +57,7 @@ import { renderRootWorkerBrief } from './coordinator-prompts.ts'
 import { WorkerSettlementGrace } from './worker-settlement-grace.ts'
 import type { OpenBoardLead } from './root-finish-telemetry.ts'
 import { openBoardLeadsSince } from './board-lead-claims.ts'
-import { refusedWriteLeadSink } from './refused-write-lead.ts'
+import { refusedWriteLeadSink, type RefusedWriteFrontier } from './refused-write-lead.ts'
 import type {
   RootIdleSurfaceFacts,
   RootStopWorkerOutcome,
@@ -306,6 +306,8 @@ export interface SwarmWorkerPoolOptions {
   readonly llm: SwarmLlmPort
   /** The run's one board (area leases, notes, lifecycle, confirmations). */
   readonly board: SwarmBoard
+  /** The run's refused shared-explore write frontier (each worker's refusal sink registers into it). */
+  readonly refusedWrites: RefusedWriteFrontier
   readonly ledger: SwarmRunLedger
   readonly target: string
   /** Durable transcript session prefix: worker `wN` records under `<prefix>:wN`. */
@@ -599,7 +601,7 @@ export class SwarmWorkerPool {
             workerId,
             w.signal,
             w.lane,
-            refusedWriteLeadSink(o.board, workerId, o.counter),
+            refusedWriteLeadSink(o.board, o.refusedWrites, workerId, o.counter),
           ),
         ),
         llm: this.meteredLlm(w),

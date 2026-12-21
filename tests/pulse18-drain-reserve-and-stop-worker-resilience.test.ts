@@ -23,6 +23,7 @@ import {
   createStallCreditedRunTimeHorizon,
   hardStopCappedDeadlineMs,
 } from '../src/server/engine/coding-swarm/seam-contracts.ts'
+import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import {
   SwarmWorkerPool,
@@ -281,6 +282,7 @@ function settlementPool(deadlineMs: () => number | null) {
     rt,
     llm,
     board,
+    refusedWrites: new RefusedWriteFrontier(),
     ledger: createSwarmRunLedger(),
     target: `${ORIGIN}/`,
     sessionPrefix: 'run-pulse18-e2',

@@ -8,6 +8,7 @@ import type {
   RuntimeCoverageSummary,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import type { CoverageSummary, LedgerObligation } from '../../core/coverage/coverage-summary.ts'
+import type { RefusedWriteFrontier } from './refused-write-lead.ts'
 import type { RootOrchestrationHost } from './root-orchestration.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 
@@ -67,6 +68,23 @@ export function coverageFactsOf(srt: MinimalSwarmRuntime): CoverageFacts | null 
       const { inspected, total, dirsTouched, dirsTotal } = full().sourceModules
       return { inspected, total, dirsTouched, dirsTotal }
     },
+  }
+}
+
+/**
+ * W3-2: the coverage facts with the run's still-open refused shared-explore writes appended to `tier0Open` (after the
+ * ledger's rows), so the Root's finish facts, residual frontier and idle surface carry them until an isolated round
+ * sends them; every other fact reads through unchanged.
+ */
+export function withRefusedWriteFrontier(
+  facts: CoverageFacts,
+  refused: RefusedWriteFrontier,
+): CoverageFacts {
+  return {
+    ...facts,
+    openFrontier: () => ({
+      tier0Open: [...facts.openFrontier().tier0Open, ...refused.tier0Open()],
+    }),
   }
 }
 
