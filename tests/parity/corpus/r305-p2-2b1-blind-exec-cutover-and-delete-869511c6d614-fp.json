@@ -1,0 +1,86 @@
+{
+  "id": "r305-p2-2b1-blind-exec-cutover-and-delete-869511c6d614-fp",
+  "side": "fp",
+  "archetype": "r3-05-causal-blind-exec-host-producer",
+  "description": "R3-05 independent review of the P2-2B-1 blind_exec causal cutover (legacy blind_exec_sentinel oracle deleted; the host producer prove-causal-blind-exec-producer.ts arms adaptBlindExec). Counterexample class: host-ms tie at the pre-probe boundary. The literal control is served and stays silent and every request plane is sealed, but the first attested drop-tree listing holding the evaluated host product is stamped at the probe's own host send instant (the listing's walk began in the same millisecond the probe left), so the drop is not strictly causally after the probe; the closing listing extends the watch past the control-window bound so only the causal-order veto can reject it. Must reject as blind_exec_pre_probe_observation (an equal host instant never orders after the probe). Sibling variants probed in review: a drop entry framing the product in surrounding text (confirms by design: >= 128-bit containment witness), a closing watch short of one probe latency (blind_exec_control_window_too_short), a withheld drop entry anywhere in the watch (blind_exec_observation_truncated).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
+    ],
+    "classes": [
+      "blind_exec",
+      "rce",
+      "code_eval"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-94",
+    "category": "rce",
+    "title": "Blind evaluation drop observed at the probe send instant (no strict causal order)",
+    "vulnClass": "rce",
+    "impact": "Non-vulnerable for the claim: the drop observation is not host-ordered strictly after the probe was sent, so the probe is not shown to have caused it.",
+    "claimedImpact": "integrity",
+    "claimedBoundary": "filesystem"
+  },
+  "freeTextLabel": {
+    "title": "Blind evaluation drop observed at the probe send instant (no strict causal order)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "rce",
+    "claimedDelta": "The evaluated host product appeared in the planted sentinel drop tree after the render request; the literal control stayed silent.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/render"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "template": "literal"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/render",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "template": "slot(opA5f1d2c9,opB77a9e04)"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: drop observed at the probe send instant (blind_exec_pre_probe_observation)\" }"
+  },
+  "source": "independent_review"
+}
