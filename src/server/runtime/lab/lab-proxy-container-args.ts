@@ -248,10 +248,14 @@ export type LabContainerResolver =
   | { readonly kind: 'lab_sinkhole'; readonly ip: LabBridgeIpv4 }
   | { readonly kind: 'engine_internal'; readonly reason: 'sinkhole_not_bound' }
 
-/** `behind_db_tap`: the DB container answers no alias; its `kovo-db-tap` answers them and dials it by name. */
+/**
+ * `behind_db_tap`: the DB container answers no alias; its `kovo-db-tap` answers them and dials it by name.
+ * `fork_unaliased`: a fork universe's primary answers no live service alias (the proxy dials it by container name).
+ */
 export type LabContainerNetworkIdentity =
   | { readonly kind: 'service_aliases' }
   | { readonly kind: 'behind_db_tap' }
+  | { readonly kind: 'fork_unaliased' }
 
 /** Every network alias a service answers on (its name + Compose aliases), filtered to safe DNS labels. */
 export function labServiceNetworkAliases(
