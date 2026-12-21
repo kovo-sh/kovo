@@ -81,7 +81,7 @@ Include **3–6 verbatim 5–15 line code snippets** copied directly from `main`
 
 - **Verbatim only:** never paraphrase, invent pseudo-code, or approximate line ranges; verify exact lines at `HEAD`.
 - **Filter-hygiene compliant:** zero secrets, zero raw probe strings or debug dumps; preserve anonymized fixture labels in every seat's brief.
-- **End-to-end thread:** Brief (Step 1, all 3–6 snippets) → Blueprint artifact **"Smoking-Gun Code Evidence"** section (Step 4, all 3–6 snippets keyed to move IDs) (Step 5 chat shows no code by default; see [Step 5](#step-5--deliver-the-council-report)).
+- **End-to-end thread:** Brief (Step 1) → Blueprint **"Smoking-Gun Code Evidence"** section (Step 4, all snippets keyed to move IDs); the Step 5 chat shows no code by default ([Step 5](#step-5--deliver-the-council-report)).
 
 ### 3. Seat-Level Bitter-Lesson Sniff Test (opening of every 6-section contract)
 
@@ -99,7 +99,7 @@ Every seat MUST open its proposal with a **Bitter-Lesson Sniff Test** table clas
 
 ### Step 1 — Brief & Per-Seat Prompt Structure
 
-Write `<artifactDir>/scratch/council-brief-<slug>.md` (core framing + **3–6 verbatim 5–15 line `main` smoking-gun snippets**):
+Write `<artifactDir>/scratch/council-brief-<slug>.md`:
 
 1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils paste the `$0` death-map table + `Triggers` block verbatim and target `RANKED_BOTTLENECK`.
 2. **Scoped Bitter-Lesson Check & Smoking-Gun Snippets:** 1–2 paragraph summary + 3–6 snippets per [Bitter-Lesson Falsification Protocol §1–2](#bitter-lesson-falsification-protocol).
@@ -113,9 +113,9 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md` (core framing + **3–6 ve
    4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = real compile/import dependencies only, per [`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md) item 2; every stream declares `Landing: main | cutover`)
    5. Falsifiable milestone gates & held-out evaluation criteria
    6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
-6. **Filter-Hygiene & Brief-Anonymization:** per §3.
+6. **Filter-Hygiene & Brief-Anonymization:** per [§3](#3-shared-defensive-framing--brief-anonymization).
 
-Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`, `fable`, `astra`, `carbon`, `neon`): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief (the shared defensive register and anonymized fixtures per §3 for all 5 seats). End Claude/Astra prompts with: _"print your complete Bitter-Lesson Sniff Test + 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude/Astra seats to `Write` to `scratch/`).
+Write 5 files `scratch/council-<slug>-<seat>.prompt.md` (`<= 48 KB` each: `opus`, `fable`, `astra`, `carbon`, `neon`): 2–3 line lens header ("answer independently over the full problem; you will not see other seats' drafts") + full-problem brief (the shared defensive register and anonymized fixtures per [§3](#3-shared-defensive-framing--brief-anonymization) for all 5 seats). End Claude/Astra prompts with: _"print your complete Bitter-Lesson Sniff Test + 6-section markdown proposal as your final stdout answer"_ (never tell `--mode research` Claude/Astra seats to `Write` to `scratch/`).
 
 ### Step 2a — Claude + Mandatory Astra Batch Manifest (`scratch/council-<slug>.jobs.json`)
 
@@ -153,14 +153,14 @@ node scripts/kovo-dispatch.mjs --dag "<artifactDir>/scratch/council-<slug>.jobs.
 
 - **`c<N>-astra` placement:** Codex runs on its `codexAttested` node (`local` by default, `CODEX_LOCAL_ONLY_REASON`), so `kovo-dispatch.mjs` splits it off while Opus + Fable stay on `--pool remote` (standalone: `--stream c<N>-astra --model astra --mode research --prompt-file … --out …`).
 - **Regular models first:** seats run regular `opus` / `fable`. Rerun only a seat that stops with `exit=42` as `opus-cyber` / `fable-cyber` (when `~/.config/kovo/anthropic-cyber.env` is provisioned); never request cyber tiers up front, because cyber capacity is small.
-- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.3-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. On `exit 42`, rerun that seat once as its cyber tier (above); if it stops again, proceed with the remaining seats and note it in provenance. `--mode research` never merges.
+- **Model pinning & failures:** `kovo-dispatch` pins `claude-opus-5-5` / `claude-fable-5-2` / `gpt-6.3-astra` (any downgrade, `safety_stops > 0`, or fallback credit exits `42` with no `out` file). Transient `503` retries once automatically; if still failed, re-dispatch only that seat. If the cyber rerun (above) also stops, proceed with the remaining seats and note it in provenance. `--mode research` never merges.
 
 ### Step 2b — Gemini Parallel Spawns (ALWAYS seated, regardless of quota)
 
 - **Active `/swarm`:** spawn both in the same turn as Step 2a:
   - `swarm(action="add", workspace="inherit", name="c<N>-carbon", model="gemini-4-carbon-high", brief=...)` → writes ONLY `scratch/council-<slug>-carbon.md`
   - `swarm(action="add", workspace="inherit", name="c<N>-neon", model="gemini-4-neon-xhigh", brief=...)` (fallback `gemini-4-neon-high` if unavailable) → writes ONLY `scratch/council-<slug>-neon.md`
-- **No active swarm:** `invoke_subagent(TypeName="research", ...)` or Gemini CLI pinned to the same models/paths (or `kovo-dispatch.mjs --model carbon|neon-xhigh --mode research --allow-gemini-research` / `"allowGeminiResearch": true` in DAG JSON so council seats never trip `GEMINI_RESEARCH_OPT_IN_REQUIRED`).
+- **No active swarm:** `kovo-dispatch.mjs --model carbon|neon-xhigh --mode research --allow-gemini-research` (or `"allowGeminiResearch": true` in DAG JSON, avoiding `GEMINI_RESEARCH_OPT_IN_REQUIRED`), the only non-swarm seat path in [`gemini-workers.md`](../room-manager/rules/gemini-workers.md) exemption 1.
 - **Read-only discipline:** `workspace="inherit"`, zero repo edits/commits/branches (a `c*-carbon`/`c*-neon` writer violates [`gemini-workers.md`](../room-manager/rules/gemini-workers.md)). Kill each via `swarm(action="kill", ...)` as soon as its file lands (never kill a standing `monitor`). Retry once on spawn failure; if still failed, note error class honestly in provenance.
 
 ### Step 4 — Draft Blueprint Artifact Contract (`<artifactDir>/<slug>-architecture.md`)
@@ -194,7 +194,7 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
       --prompt-file "<artifactDir>/scratch/council-<slug>-bl-audit.prompt.md" \
       --out "<artifactDir>/scratch/council-<slug>-bl-audit.md" --timeout-sec 900
     ```
-    (Apply §3 neutral anonymized framing + stdout-only instruction.)
+    (Apply [§3](#3-shared-defensive-framing--brief-anonymization) neutral anonymized framing + stdout-only instruction.)
   - **Gemini Neon (`gemini-4-neon-xhigh`, optional parallel or alternative):** `swarm(action="add", workspace="inherit", name="c<N>-bl-audit", model="gemini-4-neon-xhigh", ...)` writing ONLY `scratch/council-<slug>-bl-audit-neon.md`, killed immediately via `swarm(action="kill", ...)` once its file lands.
 - **Sole mandate:** rigorously stress-test every move in the Draft Blueprint that smells like:
   1. **Benchmark overfitting** (target-/fixture-specific patches dressed up as general architecture),
