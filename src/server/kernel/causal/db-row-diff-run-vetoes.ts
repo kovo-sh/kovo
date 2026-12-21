@@ -18,11 +18,13 @@
  *    of the judged row (`ownerCreates`) is no grant: a served owner write of the round strictly before `s0` whose path /
  *    query / body carries the row's own fresh host draw (`rowCanaries`: the ONE cell of the frontier-walked first read
  *    holding it is the row's, never a key) and never the row's key, the round's only such owner write, still judged by
- *    `crossMentions` (it names no other party); a prior round's owner write never is. DJ-WRM G1/G3 (write bracket only):
- *    the owner's served write that is the probe's own request re-addressed to ONE other high-entropy row key
- *    (`siblingReplay`: same operation, method, path-and-query but for that key, byte-equal body and shaping request,
- *    and no wire mention of the judged row or of a frontier row key) is no grant of the judged row either, still judged
- *    by `crossMentions`.
+ *    `crossMentions` (it names no other party). G3a: a prior round's owner write is one only as a re-send of that ONE
+ *    create with one draw rotated (`sameProbeReplay`), and a prior round's re-send of the probe or `peerOwn` with one
+ *    draw rotated, or of the probe on a prior create's fresh key (`keyRotatedProbe`), is the claim re-run. DJ-WRM G1/G3
+ *    (write bracket only): the owner's served write that is the probe's own request re-addressed to ONE other
+ *    high-entropy row key (`siblingReplay`: same operation, method, path-and-query but for that key, byte-equal body and
+ *    shaping request, and no wire mention of the judged row or of a frontier row key) is no grant of the judged row
+ *    either, still judged by `crossMentions`.
  * `actorReadsRow` scans the whole run for the actor already reaching the row (the sealer's prior-grant premise).
  */
 import type {
@@ -59,6 +61,7 @@ import {
   foldedId,
   norm,
   othersOf,
+  replayRequests,
   sameOperation,
   senderOf,
   wholeWire,
@@ -76,7 +79,7 @@ import type {
   DbRowDiffStageInput,
   PeerDischarge,
 } from './db-row-diff-types.ts'
-import { carriesToken, uniformCanaryBits } from './db-row-ownership.ts'
+import { canaryTokensOf, carriesToken, uniformCanaryBits } from './db-row-ownership.ts'
 import {
   keyedCellValues,
   type ProbeAddressSlot,
@@ -311,6 +314,44 @@ export function typedCredit(
     : { kind: 'typed_intent', column: bound.column }
 }
 
+// ---- a prior round's re-send of a judged exchange ----
+
+/** `pair[0]` is `pair[1]` with every `from` renamed `to` and nothing else: a bijective rename (neither side holds the other's). */
+function renamedOnly(pair: readonly [string, string], from: string, to: string): boolean {
+  const [a, b] = pair
+  return from !== to && !a.includes(to) && !b.includes(from) && a.replaceAll(from, to) === b
+}
+
+/**
+ * `a` is `b` with exactly ONE >= 127-bit lowercase-hex draw (`canaryTokensOf`: maximal runs, `uniformCanaryBits`)
+ * swapped for ONE other: `a` alone holds `tX`, `b` alone holds `tRef`, and renaming `tX` to `tRef` makes them byte-equal.
+ */
+function canarySwap(a: string, b: string): boolean {
+  const [ta, tb] = [new Set(canaryTokensOf(a)), new Set(canaryTokensOf(b))]
+  const onlyA = [...ta].filter(t => !tb.has(t))
+  const onlyB = [...tb].filter(t => !ta.has(t))
+  return onlyA.length === 1 && onlyB.length === 1 && renamedOnly([a, b], onlyA[0]!, onlyB[0]!)
+}
+
+/**
+ * DJ-DB-OWNERSHIP-PLANE G3a: prior-round exchange `x` re-sends `ref` (the judged claim re-run, never a grant): a
+ * byte-exact replay (`byteReplay`), or the same request shape (`replayRequests`: sender, operation, method, shaping
+ * headers, cookie names, no session minted, a redirect only where `ref` redirected) on the exact path-and-query, both
+ * sides whole, whose request bodies differ ONLY by swapping one >= 127-bit lowercase-hex draw for another (the round's
+ * fresh host mint, `canarySwap`). Any other byte that differs (a role, a share field, a second draw) is no re-run.
+ */
+export function sameProbeReplay(
+  p: FactEvidenceProjection,
+  x: CustodyArm,
+  ref: CustodyArm,
+): boolean {
+  if (byteReplay(p, x, ref)) return true
+  const r = replayRequests(p, x, ref, 'as_of')
+  if (r === null || r.path[0] !== r.path[1]) return false
+  if (wholeWire(x) === null || wholeWire(ref) === null) return false
+  return canarySwap(r.body[0], r.body[1])
+}
+
 // ---- the run-level veto ----
 
 /** The reject naming a vetoing sender: the owner's wire write, the actor's prior write, a tainted peer, a fourth party. */
@@ -418,13 +459,21 @@ function seenBefore(frame: DbRowFrame, roundIds: ReadonlySet<string>, x: Custody
   })
 }
 
+/** The owner's exempted creates of the judged row: their ids, and the prior rounds' canary-rotated re-sends of it. */
+interface OwnerCreates {
+  readonly exempt: ReadonlySet<string>
+  readonly prior: readonly CustodyArm[]
+}
+
 /**
  * The owner's ONE fresh create of the judged row (module doc, G1): a served owner write of the round strictly before
  * `s0` whose path / query / body (never a cookie or header: the sender's credential, a trace or idempotency id) carries
  * one of the row's own draws (`rowCanaries`) verbatim, fresh (`seenBefore`: no earlier exchange carried it), and never
  * names `e.targetPk` (a high-entropy key in any spelling and plane, a small integer key as a whole path / query / body
- * token). A prior round's write is never one (its bytes name no draw of this bracket), and two such writes (a create
- * and a share) exempt neither. The caller still judges the one by `crossMentions`.
+ * token). Two such writes in the round (a create and a share) exempt neither. G3a: given that ONE create `c0`, a prior
+ * round's served owner write is the same create re-run (the prior round's own row) ONLY when it re-sends `c0` with one
+ * draw rotated (`sameProbeReplay`) and never names `e.targetPk`; any other prior owner write (a share) never is. The
+ * caller still judges every exempted write by `crossMentions`.
  */
 function ownerCreates(
   frame: DbRowFrame,
@@ -432,26 +481,84 @@ function ownerCreates(
   roundIds: ReadonlySet<string>,
   judged: ReadonlySet<string>,
   e: OwnerCreateExemption,
-): ReadonlySet<string> {
+): OwnerCreates {
   const { p } = frame
   const canaries = rowCanaries(frame, e)
   const high = isValidBaselineObjectId(e.targetPk)
-  const found: string[] = []
-  for (const x of canaries.length === 0 ? [] : frame.run) {
-    const id = x.fact.exchangeId
-    if (!roundIds.has(id) || judged.has(id) || !poisons(p, x) || isCleanClientRejection(p, x))
-      continue
+  const namesRow = (w: NonNullable<ReturnType<typeof wholeWire>>): boolean =>
+    (high
+      ? w.request
+      : w.request.filter(v => v.plane !== 'request_header' && v.plane !== 'cookie')
+    ).some(v => carriesToken(v.value, e.targetPk))
+  const served = (x: CustodyArm): NonNullable<ReturnType<typeof wholeWire>> | null => {
+    if (judged.has(x.fact.exchangeId) || !poisons(p, x) || isCleanClientRejection(p, x)) return null
     const s = senderOf(x, parties)
-    if (s.kind !== 'party' || s.party.role !== 'owner') continue
-    if (!before(armPlace(x), frame.places.s0)) continue
+    if (s.kind !== 'party' || s.party.role !== 'owner') return null
     const w = wholeWire(x)
+    return w === null || namesRow(w) ? null : w
+  }
+  const found: CustodyArm[] = []
+  for (const x of canaries.length === 0 ? [] : frame.run) {
+    if (!roundIds.has(x.fact.exchangeId) || !before(armPlace(x), frame.places.s0)) continue
+    const w = served(x)
     if (w === null) continue
     const content = w.request.filter(v => v.plane !== 'request_header' && v.plane !== 'cookie')
-    if ((high ? w.request : content).some(v => carriesToken(v.value, e.targetPk))) continue
     const carried = canaries.filter(c => content.some(v => v.value.includes(c)))
-    if (carried.some(c => !seenBefore(frame, roundIds, x, c))) found.push(id)
+    if (carried.some(c => !seenBefore(frame, roundIds, x, c))) found.push(x)
   }
-  return new Set(found.length === 1 ? found : [])
+  if (found.length !== 1) return { exempt: new Set(), prior: [] }
+  const c0 = found[0]!
+  const prior = frame.run.filter(
+    x => !roundIds.has(x.fact.exchangeId) && served(x) !== null && sameProbeReplay(p, x, c0),
+  )
+  return { exempt: new Set([c0, ...prior].map(x => x.fact.exchangeId)), prior }
+}
+
+/**
+ * The fresh keys a prior round's exempted owner create (`prior`) was answered with (G3a): every high-entropy response
+ * leaf other than the judged row's key that the bracket's first read never shows in the judged row or on its grant
+ * frontier (an incomplete or frontier-less read shows none: fail closed).
+ */
+function priorCreateKeys(frame: DbRowFrame, prior: readonly CustodyArm[]): readonly string[] {
+  const capture = frame.first.capture
+  if (capture.kind !== 'complete' || capture.links === undefined) return []
+  const target = capture.rows.find(r => r.table === frame.targetTable && r.pk === frame.targetPk)
+  if (target === undefined) return []
+  const shown = [target, ...capture.links]
+  const keys = prior.flatMap(x => (wholeWire(x)?.response ?? []).map(v => v.value))
+  return [...new Set(keys)].filter(
+    k =>
+      isValidBaselineObjectId(k) &&
+      foldedId(k) !== foldedId(frame.targetPk) &&
+      !shown.some(
+        r =>
+          carriesToken(r.pk, k) ||
+          r.cells.some(c => c.value.kind === 'text' && carriesToken(c.value.spelling, k)),
+      ),
+  )
+}
+
+/**
+ * G3a: prior-round actor write `x` is the probe re-run on a prior round's fresh row: the same request shape
+ * (`replayRequests`) whose path-and-query and body differ from the probe's ONLY by naming one of `keys` (a prior
+ * exempted create's fresh key, `priorCreateKeys`) where the probe names the judged row's high-entropy key, `x` never
+ * naming that key and the probe never naming the prior one. Returns the prior key (`null`: no such re-run).
+ */
+function keyRotatedProbe(frame: DbRowFrame, x: CustodyArm, keys: readonly string[]): string | null {
+  const { p, probe, targetPk } = frame
+  if (keys.length === 0 || !isValidBaselineObjectId(targetPk)) return null
+  const r = replayRequests(p, x, probe, 'as_of')
+  const [wx, wp] = [wholeWire(x), wholeWire(probe)]
+  if (r === null || wx === null || wp === null) return null
+  if (wx.request.some(v => carriesToken(v.value, targetPk))) return null
+  const key = keys.find(
+    k =>
+      (r.path[0].includes(k) || r.body[0].includes(k)) &&
+      !wp.request.some(v => carriesToken(v.value, k)) &&
+      renamedOnly(r.path, k, targetPk) &&
+      renamedOnly(r.body, k, targetPk),
+  )
+  return key ?? null
 }
 
 /**
@@ -539,7 +646,10 @@ function siblingReplay(frame: DbRowFrame, x: CustodyArm): boolean {
 /**
  * The run is quiet around discharge `d` (module doc): `null`, or the first vetoing exchange's reject. `ids` indexes the
  * owner's, the actor's and `d`'s peer's identities (`partyIdentitiesOf`), `parties` the same three; `exemption` names
- * the judged row's canaries and key for the owner's fresh create (`ownerCreates`).
+ * the judged row's canaries and key for the owner's fresh create (`ownerCreates`). G3a: a prior round's exchange that
+ * re-sends the probe or `peerOwn` with one draw rotated (`sameProbeReplay`) is the claim re-run; given the round's
+ * exempted create, so is a prior actor write re-sending the probe on a prior create's fresh key (`keyRotatedProbe`),
+ * judged by `crossMentions` with that one key (the re-run's own address) set aside.
  */
 export function runQuietVeto(
   frame: DbRowFrame,
@@ -552,6 +662,7 @@ export function runQuietVeto(
   const { p, probe } = frame
   const judged = new Set([probe.fact.exchangeId, d.peerOwn.fact.exchangeId])
   const creates = ownerCreates(frame, parties, roundIds, judged, exemption)
+  const priorKeys = creates.exempt.size === 0 ? [] : priorCreateKeys(frame, creates.prior)
   const cited = new Set(
     frame.controls
       .filter(c => sameOperation(c, probe) && isCleanClientRejection(p, c))
@@ -573,12 +684,22 @@ export function runQuietVeto(
       if (refused && (!writes || cited.has(id))) continue
       return codeOf(s)
     }
-    if (refused || byteReplay(p, x, probe) || byteReplay(p, x, d.peerOwn)) continue
-    const owner = s.kind === 'party' && s.party.role === 'owner'
-    if (writes && mayGrant(s, x, probe) && !creates.has(id) && !(owner && siblingReplay(frame, x)))
+    const replays = round ? byteReplay : sameProbeReplay
+    if (refused || replays(p, x, probe) || replays(p, x, d.peerOwn)) continue
+    const [actor, owner] = [
+      s.kind === 'party' && s.party.role === 'actor',
+      s.kind === 'party' && s.party.role === 'owner',
+    ]
+    const rotated = !round && actor && writes ? keyRotatedProbe(frame, x, priorKeys) : null
+    const sibling = owner && siblingReplay(frame, x)
+    if (writes && mayGrant(s, x, probe) && !creates.exempt.has(id) && rotated === null && !sibling)
       return codeOf(s)
     const own = s.kind === 'party' ? (ids.get(s.party.role) ?? null) : null
-    if (crossMentions(x, othersOf(ids, s), own)) return codeOf(s)
+    const others = othersOf(ids, s)
+    const aside = rotated === null ? null : foldedId(rotated)
+    const judgedOthers =
+      aside === null ? others : { ...others, ids: others.ids.filter(i => i !== aside) }
+    if (crossMentions(x, judgedOthers, own)) return codeOf(s)
   }
   return null
 }
@@ -588,12 +709,14 @@ export function runQuietVeto(
  * row on the sealed run's wire: an exchange the application did not cleanly refuse whose request or response carries
  * the row's key in any spelling a lenient lookup resolves (`foldedId`: a case-variant id, a list read whose body names
  * the row), or whose wire is not whole. Such a reach is a grant the bracket cannot see, so the credit never stands on the
- * host's planted-row custody alone (`causal_prior_grant_unproven`). Only a byte-exact replay of the probe is exempt.
+ * host's planted-row custody alone (`causal_prior_grant_unproven`). Only a byte-exact replay of the probe is exempt,
+ * or (G3a) a prior round's re-send of it with one draw rotated (`sameProbeReplay`: the round's fresh mutation canary).
  */
 export function actorReadsRow(
-  f: Pick<DbRowFrame, 'p' | 'probe' | 'run'>,
+  f: Pick<DbRowFrame, 'p' | 'probe' | 'run' | 'round'>,
   targetPk: string,
 ): boolean {
+  const roundIds = new Set(f.round.map(a => a.fact.exchangeId))
   const { canonicalActor, tenant } = f.probe.fact
   const actor: Party = {
     role: 'actor',
@@ -604,7 +727,9 @@ export function actorReadsRow(
     if (x.fact.exchangeId === f.probe.fact.exchangeId) return false
     const s = senderOf(x, [actor])
     if (s.kind !== 'party' && s.kind !== 'tenantless') return false
-    if (isCleanClientRejection(f.p, x) || byteReplay(f.p, x, f.probe)) return false
+    if (isCleanClientRejection(f.p, x)) return false
+    const replays = roundIds.has(x.fact.exchangeId) ? byteReplay : sameProbeReplay
+    if (replays(f.p, x, f.probe)) return false
     const w = wholeWire(x)
     // Whole-token (`carriesToken`): a small integer key never matches inside `v1` or `12`; a high-entropy one folds.
     return w === null || [...w.request, ...w.response].some(v => carriesToken(v.value, targetPk))
