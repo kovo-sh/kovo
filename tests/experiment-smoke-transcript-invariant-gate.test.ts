@@ -167,7 +167,15 @@ describe('experiment-smoke durable-transcript invariant gates liveness', () => {
     const run = (telemetry: string) =>
       spawnSync(
         process.execPath,
-        ['scripts/experiment-smoke.ts', '--engine', 'coding-swarm-coordinator', '--telemetry-json', telemetry, '--no-llm', '--json'],
+        [
+          'scripts/experiment-smoke.ts',
+          '--engine',
+          'coding-swarm-coordinator',
+          '--telemetry-json',
+          telemetry,
+          '--no-llm',
+          '--json',
+        ],
         { encoding: 'utf8', env: { ...process.env, KOVO_ALLOW_LOCAL_LAB: '1' } },
       )
     const res = run(path)

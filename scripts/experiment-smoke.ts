@@ -674,7 +674,9 @@ export async function runLiveSmoke(opts: SmokeOptions): Promise<{
       proveCallsAttempted: main?.proveCallsAttempted ?? 0,
       sandboxErrors: main?.sandboxErrors ?? 0,
       cleanTwinConfirmed: twinConfirmed,
-      transcriptInvariantViolations: [main?.cell, twinCell].filter(c => c && !c.transcriptInvariantOk).length,
+      transcriptInvariantViolations: [main?.cell, twinCell].filter(
+        c => c && !c.transcriptInvariantOk,
+      ).length,
     },
     errors,
     surface: main?.surface ?? null,
