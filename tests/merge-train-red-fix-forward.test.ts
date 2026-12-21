@@ -109,7 +109,12 @@ function fixture(t: TestContext) {
   const ticket = (name: string) =>
     readQueue(file).entries.find(e => e.branch === name)! as ReturnType<
       typeof readQueue
-    >['entries'][number] & { readonly laneAdmission?: { readonly via?: { readonly kind: string } } }
+    >['entries'][number] & {
+      readonly laneAdmission?: { readonly via?: { readonly kind: string } }
+      readonly claimedBy?: number | null
+      readonly reason?: string
+      readonly infraFaults?: number
+    }
   const lock = (body = RED_BODY) => {
     const r = stampRedLock(lockFile, body, 'create')
     assert.equal(r.outcome, 'created')
@@ -326,7 +331,11 @@ test('a settle that throws QUEUE_LOCK_BUSY releases the claim: the emergency tic
   assert.equal(r.kind === 'attempted' && r.record.outcome, 'fault')
   assert.match(r.kind === 'attempted' ? r.record.detail : '', /^released=1 .*lock busy/)
   const e = f.ticket('agents/fix-a')
-  assert.deepEqual([e.state, e.attempts, e.claimedBy], ['queued', 0, null], 'never stranded in_flight')
+  assert.deepEqual(
+    [e.state, e.attempts, e.claimedBy],
+    ['queued', 0, null],
+    'never stranded in_flight',
+  )
   assert.equal(criticalClaimable(f.file, 'emergency'), true, 'the next wake re-offers the fix')
   assert.equal(readRedLock(f.lockFile)?.token, token)
   const again = await attemptRedFixForward(d)
@@ -347,7 +356,7 @@ test('a gate that never spawned is an uncharged infra fault; a rowless gate is R
   for (let i = 0; i <= RETRY_BUDGET + 1; i++) {
     const r = await attemptRedFixForward(threw)
     assert.equal(r.kind === 'attempted' && r.record.outcome, 'requeued')
-    const e = f.ticket('agents/fix-a') as ReturnType<typeof f.ticket> & { infraFaults?: number }
+    const e = f.ticket('agents/fix-a')
     assert.deepEqual([e.state, e.attempts, e.infraFaults ?? 0], ['queued', 0, 0], `wake ${i}`)
   }
   const rowless = {
@@ -360,7 +369,7 @@ test('a gate that never spawned is an uncharged infra fault; a rowless gate is R
   for (let n = 1; n < RETRY_BUDGET; n++) {
     const r = await attemptRedFixForward(rowless)
     assert.equal(r.kind === 'attempted' && r.record.outcome, 'requeued')
-    const e = f.ticket('agents/fix-a') as ReturnType<typeof f.ticket> & { infraFaults?: number }
+    const e = f.ticket('agents/fix-a')
     assert.deepEqual([e.state, e.attempts, e.infraFaults], ['queued', 0, n])
   }
   const last = await attemptRedFixForward(rowless)
@@ -370,7 +379,16 @@ test('a gate that never spawned is an uncharged infra fault; a rowless gate is R
 
 /** The real daemon `--drain` over the fixture: its real merge-batch child runs `gateCmd` as the hermetic gate. */
 function spawnDrain(f: F, gateCmd: string) {
-  const args = [DAEMON, '--drain', '--json', '--no-push', '--repo', f.repo, '--remote-gate', 'local']
+  const args = [
+    DAEMON,
+    '--drain',
+    '--json',
+    '--no-push',
+    '--repo',
+    f.repo,
+    '--remote-gate',
+    'local',
+  ]
   const env = { ...f.env, KOVO_MERGE_BATCH_GATE_CMD: gateCmd }
   return spawnExitSettled(process.execPath, args, {
     cwd: f.repo,
@@ -387,12 +405,20 @@ test('the real --drain lands the emergency fix through a real merge-batch child 
   const sha = f.enqueue('agents/fix-a', 'critical')
   const r = await spawnDrain(f, 'true').settled
   const ctx = `exit=${JSON.stringify(r.exit)}\n${r.output}`
-  assert.match(r.output, new RegExp(`RED_FIX_FORWARD branch=agents/fix-a .*lock=${token} .*outcome=landed`), ctx)
+  assert.match(
+    r.output,
+    new RegExp(`RED_FIX_FORWARD branch=agents/fix-a .*lock=${token} .*outcome=landed`),
+    ctx,
+  )
   assert.equal(f.ticket('agents/fix-a').state, 'landed', ctx)
   f.git('merge-base', '--is-ancestor', sha, 'main') // merge-batch landed the ticketed head
   assert.equal(existsSync(f.lockFile), false, 'merge-batch cleared the waived lock id')
   assert.equal(readRedFixForwardRecord(f.state)?.outcome, 'landed')
-  assert.equal(f.ticket('agents/high-a').state, 'landed', `the lock cleared: the drain landed the rest\n${ctx}`)
+  assert.equal(
+    f.ticket('agents/high-a').state,
+    'landed',
+    `the lock cleared: the drain landed the rest\n${ctx}`,
+  )
 })
 
 test('a SIGTERM to the real --drain mid-gate kills the gate and returns the claim unsettled', async t => {

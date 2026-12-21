@@ -40,10 +40,7 @@ import {
   markFailed,
   releaseClaims,
 } from './merge-train-queue.mjs'
-import {
-  type WaivedGate,
-  runWaivingMergeBatch,
-} from './merge-train-red-revert-landing.mts'
+import { type WaivedGate, runWaivingMergeBatch } from './merge-train-red-revert-landing.mts'
 
 export const RED_FIX_FORWARD_RECORD_FILE = 'red-fix-forward.json'
 const RED_FIX_FORWARD_RECORD_SCHEMA = 'kovo.merge-train.red-fix-forward/v1'
