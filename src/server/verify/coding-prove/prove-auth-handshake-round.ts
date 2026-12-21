@@ -59,6 +59,7 @@ import type { RoundState } from './prove-round-state.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { assertCanonicalUniverse } from './prove-fork-universe.ts'
 import type { UserLoginTarget } from './prove-actor-surface.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-spec.ts'
 
@@ -224,6 +225,9 @@ export function openRoundAuthHandshake(
     req: RuntimeHttpRequest,
     extraSecrets: readonly string[],
   ): Promise<{ readonly res: RuntimeHttpResponse; readonly ref: HandshakeLedgerRef }> => {
+    // A handshake hop never rides a fork dial: one still in flight when the round entered its fork scope would sign in
+    // on the LIVE target and record a live exchange in a forked round, so it fails closed before its wire hop.
+    assertCanonicalUniverse(state, 'user.loginAs')
     const origin = new URL(req.url).origin
     const quiesce = await roundHopQuiesceOf(
       core,
@@ -401,6 +405,8 @@ export function openRoundAuthHandshake(
     target: UserLoginTarget,
     signal: AbortSignal,
   ): Promise<CodingProvePersonaInfo> => {
+    // No sign-in in a forked round (zero hops): the vault login and every ledger hop would dial the LIVE target.
+    assertCanonicalUniverse(state, 'user.loginAs')
     // A vault pool user another round holds (or one retired) never signs in here: zero hops.
     if (
       target.kind === 'persona_login' &&

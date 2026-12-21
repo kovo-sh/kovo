@@ -30,6 +30,12 @@ import { CSRF_SURFACE_WARM_BUDGETS } from '../../../core/budgets/run-safety-budg
 import { diffArmJarForkRole } from '../prove-diff.ts'
 import { attestedRedirectTarget } from './attested-redirect.ts'
 import { assertNever } from '../../../run-status.ts'
+import {
+  forkDialWireOf,
+  hopUniverseKeyOf,
+  roundHopDialOf,
+  type HopDial,
+} from '../prove-fork-universe.ts'
 
 /** The hop about to reach the wire (its resolved target and headers). */
 export interface CsrfSurfaceHop {
@@ -45,7 +51,11 @@ export type CsrfSurfaceOutcome =
   | { readonly kind: 'unarmed' }
   | { readonly kind: 'failed'; readonly code: string }
 
-/** Round -> origin -> warm-up (released with the round object; one warm-up per origin per round). */
+/**
+ * Round -> (universe, origin) -> warm-up (released with the round object; one warm-up per origin per universe per round).
+ * A `kovo.fork` / `kovo.raceFork` round warms on the fork its hop dials: a pair the live target (or a sibling fork)
+ * minted is unknown to the fork's own `S_0` copy, so its token refusal would pass as an anonymous denial.
+ */
 const SURFACES = new WeakMap<RoundState, Map<string, Promise<CsrfSurfaceOutcome>>>()
 
 /**
@@ -89,24 +99,30 @@ function warmOnce(
 ): Promise<CsrfSurfaceOutcome> | null {
   if (!personaInfoOf(core, hop.persona).authenticated) return null
   const origin = hop.resolvedUrl.origin
+  // The warm-up dials the hop's own universe (a live warm-up of a forked round, or one off its target, fails closed).
+  const dial = roundHopDialOf(state, origin)
+  const key = surfaceKeyOf(dial, origin)
   let byOrigin = SURFACES.get(state)
   if (!byOrigin) SURFACES.set(state, (byOrigin = new Map()))
-  const prior = byOrigin.get(origin)
+  const prior = byOrigin.get(key)
   if (prior) return prior
-  const pending = warmControlJar(core, state, hop).then(outcome => {
+  const pending = warmControlJar(core, state, hop, dial).then(outcome => {
     core.onCounter?.(`coding_prove.auto_armer.csrf_surface_${outcomeCounter(outcome)}`)
     return outcome
   })
-  byOrigin.set(origin, pending)
+  byOrigin.set(key, pending)
   return pending
 }
+
+const surfaceKeyOf = (dial: HopDial, origin: string): string =>
+  `${hopUniverseKeyOf(dial)}\0${origin}`
 
 /** The round's settled warm-up on `origin` (`null` = never warmed: no unsafe authenticated hop reached it). */
 export function csrfSurfaceOutcomeOf(
   state: RoundState,
   origin: string,
 ): Promise<CsrfSurfaceOutcome> | null {
-  return SURFACES.get(state)?.get(origin) ?? null
+  return SURFACES.get(state)?.get(surfaceKeyOf(state.fork.active, origin)) ?? null
 }
 
 /**
@@ -174,6 +190,7 @@ async function warmControlJar(
   core: ProveHostCore,
   state: RoundState,
   hop: CsrfSurfaceHop,
+  dial: HopDial,
 ): Promise<CsrfSurfaceOutcome> {
   const session = roundEphemeralJarSessionKey(state.session, 'control')
   const headers = warmUpHeadersOf(core, hop)
@@ -188,7 +205,10 @@ async function warmControlJar(
         const lease = await heldLeaseOf(core, state, origin)
         const sent = await core.sendFn(
           ANONYMOUS_PERSONA,
-          { method: 'GET', url: current, headers, session, caller: state.caller, ...lease },
+          {
+            ...{ method: 'GET', url: current, headers, session, caller: state.caller },
+            ...{ ...lease, ...forkDialWireOf(dial) },
+          },
           effectiveRoundSignal(state.signal),
         )
         res = {

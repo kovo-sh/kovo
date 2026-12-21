@@ -18,8 +18,8 @@
  *   - `kovo.raceFork(fn)`: runs `fn('serial')` then `fn('parallel')`, each on its own fresh fork of `S_0`; a race run
  *     wholly inside one stamps the host-attested `freshStateId = fork:<forkId>` ({@link forkFreshStateOf}).
  *
- * Fail closed: no fork universe, a failed checkout, a nested fork, or a non-HTTP plane (`kovo.ws`, `kovo.browser`)
- * inside a fork is a catchable `sandbox_api_misuse`; a chain whose hops straddle universes refuses before the kernel.
+ * Fail closed: no fork universe, a failed checkout, a nested fork, a hop off the canonical target origin, or a plane
+ * the dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs`) inside a fork is a catchable script error; a chain whose hops straddle universes refuses before the kernel.
  */
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { ChainAblationNotSent } from './prove-chain-ablation.ts'
@@ -88,14 +88,26 @@ export const newRoundForkLedger = (): RoundForkLedger => ({
 
 const FORKED_ROUND_LIVE_HOP =
   'fork_scope_unsupported — this round ran on a fork universe: no later hop may reach the live target'
+const FORK_OFF_TARGET_HOP =
+  'fork_scope_unsupported — a fork universe serves only the canonical target origin: no hop to another origin inside it'
 
-/** The dial a hop prepared now rides (a live hop of a round that already used its fork scope fails closed). */
-export function roundHopDialOf(state: Pick<RoundState, 'fork'>): HopDial {
+/**
+ * The dial a hop to `origin` prepared now rides. Every round send (script hop, host arm, CSRF warm-up) resolves its
+ * dial here: a live hop of a round that already used its fork scope fails closed, and so does a hop inside a fork to
+ * an origin other than the canonical target its forwarder serves (it would be answered by the wrong universe).
+ */
+export function roundHopDialOf(state: Pick<RoundState, 'fork'>, origin: string): HopDial {
   const { active, used } = state.fork
   if (active.kind === 'canonical' && used)
     throw forkMisuse('kovo.fork', FORKED_ROUND_LIVE_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
+  if (active.kind === 'fork' && origin !== active.fork.canonicalOrigin)
+    throw forkMisuse('kovo.fork', FORK_OFF_TARGET_HOP, KOVO_FORK_USAGE, 'fork_scope_unsupported')
   return active
 }
+
+/** The universe a dial reaches (`canonical` / `fork:<forkId>`): host per-universe memo keys (CSRF warm-up). */
+export const hopUniverseKeyOf = (dial: HopDial): string =>
+  dial.kind === 'fork' ? `fork:${dial.fork.forkId}` : 'canonical'
 
 /** The transport request field of a hop's dial (`{}`: the canonical dial). */
 export const forkDialWireOf = (dial: HopDial): { readonly forkDial?: RuntimeForkDial } =>
@@ -119,7 +131,10 @@ export function recordForkScope(
 const forkMisuse = (entry: string, problem: string, usage: string, code = 'sandbox_api_misuse') =>
   new ProveSandboxApiMisuseError(`${entry}: ${problem}`, usage, code)
 
-/** Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`) in a round that entered a fork. */
+/**
+ * Refuse a plane the fork dial does not reroute (`kovo.ws`, `kovo.browser`, `user.loginAs` handshake hops) in a round
+ * that entered a fork.
+ */
 export function assertCanonicalUniverse(state: Pick<RoundState, 'fork'>, entry: string): void {
   if (!state.fork.entered && !state.fork.used) return
   const problem = 'fork_scope_unsupported — only kovo.http / kovo.sync hops dial the fork universe'
@@ -148,15 +163,19 @@ async function checkoutFork(
   }
 }
 
-const dialOf = (role: ForkScopeRole, fork: ProveForkUniverse): HopDial => ({
+const dialOf = (role: ForkScopeRole, fork: ProveForkUniverse, targetOrigin: string): HopDial => ({
   kind: 'fork',
   role,
-  fork: { forkId: fork.forkId, loopbackOrigin: fork.origin },
+  fork: {
+    forkId: fork.forkId,
+    loopbackOrigin: fork.origin,
+    canonicalOrigin: new URL(targetOrigin).origin,
+  },
 })
 
 /** Run `body` on one checked-out fork as `role`, always disposing it (a teardown failure surfaces). */
 async function onFork<T>(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<RoundState, 'fork' | 'signal'>,
   entry: string,
   usage: string,
@@ -170,7 +189,7 @@ async function onFork<T>(
   }
   const { fork } = checkout
   core.onCounter?.(`${FORK_COUNTER}.checked_out`)
-  state.fork.active = dialOf(role, fork)
+  state.fork.active = dialOf(role, fork, core.targetOrigin)
   try {
     return await body()
   } finally {
@@ -208,7 +227,7 @@ async function withForkEntry<T>(
 
 /** `kovo.fork(fn)`: run `fn` on one fresh probe fork of the booted target; resolves to `fn`'s result. */
 export function runInFork(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<RoundState, 'fork' | 'signal' | 'exchanges'>,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown) => Promise<unknown>,
@@ -223,7 +242,7 @@ export function runInFork(
 
 /** `kovo.raceFork(fn)`: `fn('serial')` on one fresh fork, then `fn('parallel')` on another (never interleaved). */
 export function runRaceFork(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter'>,
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'targetOrigin'>,
   state: Pick<RoundState, 'fork' | 'signal' | 'exchanges'>,
   rawFn: unknown,
   call: (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) => Promise<unknown>,
@@ -247,7 +266,7 @@ export function runRaceFork(
  * hop's ablation `not_sent` ({@link ChainAblationNotSent}); the sibling and its jars are always released.
  */
 export async function sendForkIsolatedDecoy(
-  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'wire'>,
+  core: Pick<ProveHostCore, 'forkUniverse' | 'onCounter' | 'wire' | 'targetOrigin'>,
   state: Pick<RoundState, 'fork' | 'signal'>,
   decoy: PreparedExchange,
   send: (hop: PreparedExchange) => Promise<SentExchange>,
@@ -259,7 +278,7 @@ export async function sendForkIsolatedDecoy(
   if (checkout.kind === 'unavailable') throw new ChainAblationNotSent('fork_sibling_unavailable')
   const sibling = checkout.fork
   core.onCounter?.(`${FORK_COUNTER}.sibling_checked_out`)
-  const onSibling = dialOf('ablation', sibling)
+  const onSibling = dialOf('ablation', sibling, core.targetOrigin)
   const jars = new Set<string>()
   const jarOf = (sessionKey: string): string => {
     const jar = `fork:${sibling.forkId}\0${sessionKey}`

@@ -214,7 +214,8 @@ export function createGrantLoopbackOriginRemap(input: {
 /**
  * The origin remap one exchange rides: its grant's (`Grant.originRemap`), or for a host-stamped fork dial hop
  * (`BrokerHttpRequest.forkDial`) a `preserve_logical` remap of the hop's canonical origin onto the fork's loopback
- * forwarder. Both at once is refused (a retest grant never checks out a fork), as is a non-loopback endpoint.
+ * forwarder. Both at once is refused (a retest grant never checks out a fork), as is a non-loopback endpoint or a hop
+ * whose origin is not the dial's `canonicalOrigin`.
  */
 export function exchangeOriginRemapOf(
   grantRemap: GrantLoopbackOriginRemap | undefined,
@@ -224,6 +225,12 @@ export function exchangeOriginRemapOf(
   if (dial === undefined) return grantRemap
   if (grantRemap !== undefined)
     throw new BrokerDenied('Fork dial refused: the grant already remaps its origin.')
+  // The fork forwarder serves only the canonical target: another allowed origin's hop would be answered by the fork of
+  // the primary target yet recorded as that origin's exchange (misattributed wire evidence), so it fails closed.
+  if (http.origin !== dial.canonicalOrigin)
+    throw new BrokerDenied(
+      "Fork dial refused: the hop is not on the fork's canonical target origin.",
+    )
   return GrantLoopbackOriginRemap.create({
     logicalOrigin: http.origin,
     physicalOrigin: dial.loopbackOrigin,
