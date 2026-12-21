@@ -119,11 +119,6 @@ export function sameOwner(pid: number, id: BootIdentity | null): boolean {
   return id.pidStart === null || start === null || id.pidStart === start
 }
 
-/** This process's owner identity: stamp it as `owner` next to `pid: process.pid` on a lock / state record. */
-export function currentOwner(): BootIdentity {
-  return bootIdentity(process.pid)
-}
-
 /** An owner-stamped lock record: `{ pid, owner }` plus whatever token fields its writer adds. */
 export interface OwnerRecord {
   readonly pid: number
