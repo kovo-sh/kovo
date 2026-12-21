@@ -13,6 +13,7 @@
  * ran the first N/N; each run that executed reports its host through `req.ranOn`.
  */
 import { SCOPED_FILE_TIMEOUT_SEC } from './fast-test-hang-classifier.mts'
+import { type GitRun, probeBaseFiles } from './merge-batch-base-rerun-io.mts'
 import {
   type BaseRerun,
   type FailedCases,
@@ -75,7 +76,8 @@ export function makeRemoteRerunOnBase(deps: {
   readonly pickHosts: () => Promise<readonly string[] | null>
   readonly runRemoteJob: RunRemoteJob
   readonly local: RerunOnBase
-  readonly exists: (repo: string, baseSha: string, file: string) => boolean
+  /** The base probe's git (merge-batch-base-rerun-io `probeBaseFiles`: present / absent / fault, never a boolean). */
+  readonly git: GitRun
   readonly say: (line: string) => void
   /** Every re-run's host (`local` for the worktree re-run), the base it ran on, the files present there and its
    *  verdict (lib/gate-worker-health-evidence.mts: a failure here withholds host-specific blame from the gate host;
@@ -88,8 +90,11 @@ export function makeRemoteRerunOnBase(deps: {
   }) => void
 }): RerunOnBase {
   return async req => {
-    // A file absent on base (added by the batch) can never reproduce there.
-    const present = req.files.filter(f => deps.exists(req.repo, req.baseSha, f))
+    // A file absent on base (added by the batch) can never reproduce there. A probe fault, or a base that is not a
+    // commit here, is inconclusive: never "absent on base", which would read as a clean re-run of nothing.
+    const probe = probeBaseFiles(deps.git, req.repo, req.baseSha, req.files)
+    if (probe.kind === 'inconclusive') return probe
+    const present = probe.value
     const seen = (host: string, verdict: BaseRerun): BaseRerun => {
       deps.observe({ host, sha: req.baseSha, files: present, verdict })
       return verdict

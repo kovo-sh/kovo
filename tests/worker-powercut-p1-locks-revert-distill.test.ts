@@ -154,7 +154,13 @@ test('G8: a node_lost probe during the bisect backs off and is re-attempted, nev
       return { ok: false, exitCode: 75, reason: 'node_lost', error: 'ssh 255; re-probe failed' }
     },
     local: async () => inconclusive('remote', 'local disabled; pool re-run faulted: node_lost'),
-    exists: () => true,
+    // The base probe answers every query present (`<sha> blob <size>`; the commit check exits 0).
+    git: (_cwd, _args, input) => ({
+      status: 0,
+      signal: null,
+      stdout: input.replace(/^.+$/gm, `${'b'.repeat(40)} blob 1`),
+      stderr: '',
+    }),
     say: () => {},
     observe: () => {},
   })

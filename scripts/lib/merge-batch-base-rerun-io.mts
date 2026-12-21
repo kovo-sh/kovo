@@ -76,6 +76,24 @@ export function probeFilesOnBase(
   return conclusive(present)
 }
 
+/**
+ * The one base probe of every base re-run (local and remote placement): `baseSha` must be a commit of `repo`, then
+ * `files` present there (probeFilesOnBase). A base that is not a commit locally, or any git fault, is an inconclusive
+ * `setup` verdict, never "absent on base".
+ */
+export function probeBaseFiles(
+  git: GitRun,
+  repo: string,
+  baseSha: string,
+  files: readonly string[],
+): InfraVerdict<readonly string[]> {
+  const commit = git(repo, ['cat-file', '-e', `${baseSha}^{commit}`], '')
+  const exit = spawnSyncExit(commit)
+  if (exit.kind !== 'exited' || exit.code !== 0)
+    return inconclusive('setup', `base ${baseSha} is not a commit of ${repo}: ${commit.stderr.trim()}`)
+  return probeFilesOnBase(git, repo, baseSha, files)
+}
+
 /** The detached-worktree re-run of `present` (files on base) on this host; `cases` parses the scoped runner output. */
 export async function rerunInLocalWorktree(
   git: GitRun,

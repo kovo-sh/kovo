@@ -47,7 +47,7 @@ import {
 } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { gateGitProbe, gateGitRead } from './gate-git.mts'
+import { gateGitRead } from './gate-git.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import type { BaseRerun } from './merge-batch-main-red.mts'
 import { assertNever } from './merge-infra-verdict.mts'
@@ -563,13 +563,14 @@ async function probeCli(argv: readonly string[], stateDir: string): Promise<numb
     const sched = new URL('../pool-scheduler.mjs', import.meta.url).href
     const { runRemoteJob } = (await import(sched)) as { runRemoteJob: Run }
     const { inconclusive } = await import('./merge-infra-verdict.mts')
+    const { spawnGit } = await import('./merge-batch-base-rerun-io.mts')
     const rerun: ProbeRerun = ({ host, file }) =>
       makeRemoteRerunOnBase({
         pickHosts: async () => [host],
         runRemoteJob,
         // A probe never falls back to this coordinator: an unreachable host stays drained.
         local: async () => inconclusive('setup', `probe host ${host} unreachable`),
-        exists: (r, s, f) => gateGitProbe(r, ['cat-file', '-e', `${s}:${f}`]).ok,
+        git: spawnGit,
         say: stderrSay,
         observe: () => {},
       })({ repo, baseSha: sha, files: [file], scope: { kind: 'any' }, ranOn: () => {} })
