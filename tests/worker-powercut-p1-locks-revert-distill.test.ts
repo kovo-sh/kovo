@@ -842,7 +842,9 @@ test('G9: a heartbeat that finds the run lock reclaimed raises the lease lost si
   const lines: string[] = []
   const lease = await acquireRunLock(lock, lockOpts({ log: l => lines.push(l) }))
   assert.equal(lease.lost.aborted, false)
-  const lost = new Promise<void>(r => lease.lost.addEventListener('abort', () => r(), { once: true }))
+  const lost = new Promise<void>(r =>
+    lease.lost.addEventListener('abort', () => r(), { once: true }),
+  )
   // Another run reclaimed it past the stale window (e.g. this host was suspended longer than staleMs).
   const other = JSON.stringify({ pid: process.pid, nonce: 'other-run' })
   writeFileSync(lock, other)

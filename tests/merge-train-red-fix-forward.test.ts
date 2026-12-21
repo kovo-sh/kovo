@@ -396,7 +396,10 @@ test('a rowless gate whose head reached the base settles MERGED and clears its l
   const r = await attemptRedFixForward(pushedThenKilled)
   assert.equal(r.kind === 'attempted' && r.record.outcome, 'landed', lines.join('\n'))
   assert.equal(r.kind === 'attempted' && r.record.lockCleared, true)
-  assert.match(lines.join('\n'), /RED_FIX_FORWARD_LANDING_OBSERVED branch=agents\/fix-a .*observed=landed/)
+  assert.match(
+    lines.join('\n'),
+    /RED_FIX_FORWARD_LANDING_OBSERVED branch=agents\/fix-a .*observed=landed/,
+  )
   const e = f.ticket('agents/fix-a') as ReturnType<F['ticket']> & { readonly landedSha?: string }
   assert.deepEqual([e.state, e.landedSha, e.infraFaults ?? 0], ['landed', sha, 0])
   assert.notEqual(readRedLock(f.lockFile)?.token, token, 'the validated lock id is cleared')
@@ -418,7 +421,10 @@ test('a rowless gate over an unreadable base returns the claim uncharged and kee
   }
   const r = await attemptRedFixForward(unreadable)
   assert.equal(r.kind === 'attempted' && r.record.outcome, 'released', lines.join('\n'))
-  assert.match(r.kind === 'attempted' ? r.record.detail : '', /could not be read \(fetch origin main: /)
+  assert.match(
+    r.kind === 'attempted' ? r.record.detail : '',
+    /could not be read \(fetch origin main: /,
+  )
   const e = f.ticket('agents/fix-a')
   assert.deepEqual([e.state, e.attempts, e.infraFaults ?? 0, e.claimedBy], ['queued', 0, 0, null])
   assert.equal(readRedLock(f.lockFile)?.token, token, 'no landing observed: the lock stays')

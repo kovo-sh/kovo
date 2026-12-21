@@ -133,7 +133,12 @@ function landingCommit(repo: string, sha: string, ref: string): string {
  * Whether `sha` reached `<base>`: the local ref, and origin's when the gate publishes there. Read after a gate child
  * that left no verdict row (red-revert here; red fix-forward's ticket head, merge-train-red-fix-forward.mts).
  */
-export function observeBase(repo: string, base: string, push: boolean, sha: string): BaseObservation {
+export function observeBase(
+  repo: string,
+  base: string,
+  push: boolean,
+  sha: string,
+): BaseObservation {
   const refs = [`refs/heads/${base}`]
   const unread: string[] = []
   if (push) {

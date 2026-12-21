@@ -4,6 +4,8 @@
  * `parseArgs` must accept every flag and the dispatcher's reviewer route must reach the child's ledger row (`tier`).
  * No pool, reviewer or network: the landed commit carries no fuzz suite, so the child's pool fuzz is a `setup`
  * inconclusive before any placement and the attempt settles `review_error` at once.
+ * Also: the dispatcher's post-release recovery re-dispatch (kernel-post-review-recovery-rerun.mts): a recovery drain
+ * that found the dispatch lock busy wrote the recovered health first, so the holder's re-read re-runs its deferrals.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,7 +14,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { type ReviewChildArgs, reviewChildArgv } from '../scripts/lib/kernel-post-merge-review.mts'
+import {
+  type KernelPostReviewOutcome,
+  type ReviewChildArgs,
+  reviewChildArgv,
+} from '../scripts/lib/kernel-post-merge-review.mts'
+import { rerunDeferredAfterRecovery } from '../scripts/lib/kernel-post-review-recovery-rerun.mts'
 import { appendLedger, ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -121,4 +128,65 @@ test('the child fails closed on an unknown route or flag, and defaults a manual 
     | Record<string, unknown>
     | undefined
   assert.equal(row?.tier, 'opus')
+})
+
+const pass: KernelPostReviewOutcome[] = [
+  { kind: 'dispatched', id: 'probe', base: 'a', head: 'b' },
+  { kind: 'deferred_auth_outage', id: 'k1' },
+  { kind: 'approved', id: 'k0' },
+  { kind: 'deferred_auth_outage', id: 'k2' },
+]
+
+test('recovered after the pass: the deferred ids are re-dispatched and replace their deferrals', async () => {
+  const lines: string[] = []
+  let reruns = 0
+  const out = await rerunDeferredAfterRecovery(pass, {
+    outageNow: () => false,
+    rerun: async () => {
+      reruns += 1
+      return [
+        { kind: 'in_flight', id: 'probe' },
+        { kind: 'approved', id: 'k0' },
+        { kind: 'dispatched', id: 'k1', base: 'a', head: 'c' },
+        { kind: 'dispatched', id: 'k2', base: 'a', head: 'd' },
+      ]
+    },
+    say: l => lines.push(l),
+  })
+  assert.equal(reruns, 1)
+  assert.deepEqual(out, [
+    { kind: 'dispatched', id: 'probe', base: 'a', head: 'b' },
+    { kind: 'approved', id: 'k0' },
+    { kind: 'dispatched', id: 'k1', base: 'a', head: 'c' },
+    { kind: 'dispatched', id: 'k2', base: 'a', head: 'd' },
+  ])
+  assert.match(lines.join('\n'), /R305_POST_MERGE_RECOVERED_REDISPATCH deferred=k1,k2/)
+})
+
+test('a re-run that is itself busy keeps the busy outcome (that holder re-checks on its own release)', async () => {
+  const out = await rerunDeferredAfterRecovery(pass, {
+    outageNow: () => false,
+    rerun: async () => [{ kind: 'busy' }],
+    say: () => {},
+  })
+  assert.deepEqual(
+    out.map(d => d.kind),
+    ['dispatched', 'approved', 'busy'],
+  )
+})
+
+test('a still-open outage, or a pass with no deferrals, never re-runs', async () => {
+  const rerun = async (): Promise<KernelPostReviewOutcome[]> => assert.fail('must not re-run')
+  assert.deepEqual(
+    await rerunDeferredAfterRecovery(pass, { outageNow: () => true, rerun, say: () => {} }),
+    pass,
+  )
+  const none = pass.filter(d => d.kind !== 'deferred_auth_outage')
+  let read = false
+  const outageNow = () => ((read = true), false)
+  assert.deepEqual(
+    await rerunDeferredAfterRecovery(none, { outageNow, rerun, say: () => {} }),
+    none,
+  )
+  assert.equal(read, false, 'no deferral: health is not even re-read')
 })
