@@ -1,0 +1,44 @@
+# Host-only read-only CO-RE eBPF lab sensor. Install on the HOST (never in a target container):
+#   install -m 0755 kovo-sensor-bpf /usr/local/libexec/kovo-sensor-bpf
+#   groupadd --system kovo-sensor && usermod -aG kovo-sensor <operator>
+# Target containers keep --cap-drop=ALL / no-new-privileges; only this unit holds CAP_BPF + CAP_PERFMON.
+[Unit]
+Description=Kovo read-only eBPF lab sensor (execve / openat / metadata connect observer)
+ConditionPathExists=/sys/kernel/btf/vmlinux
+ConditionControlGroupController=v2
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/kovo-sensor-bpf
+User=root
+Group=kovo-sensor
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON
+AmbientCapabilities=CAP_BPF CAP_PERFMON
+NoNewPrivileges=yes
+SecureBits=noroot noroot-locked
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+LimitMEMLOCK=infinity
+RuntimeDirectory=kovo-sensor-bpf
+RuntimeDirectoryMode=0750
+UMask=0007
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

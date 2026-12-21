@@ -31,6 +31,10 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { LabExternalServicesHost } from '../../src/server/runtime/lab/lab-external-host.ts'
+import {
+  KOVO_SENSOR_BPF_SOCKET_PATH,
+  type LabEbpfSensorStatus,
+} from '../../src/server/runtime/lab/lab-ebpf-sensor-collector.ts'
 import { createLabSocketDir } from '../../src/server/runtime/lab/lab-socket-dir.ts'
 import { labBootTimeoutMs } from '../../src/server/lab-runner.ts'
 import type { LabRunner } from '../../src/server/lab-runner.ts'
@@ -318,6 +322,8 @@ export async function rehydrateSeedExtHost(input: {
 }): Promise<{
   oidc: SeedExtOidcSurvival
   binding: LabRunExtServicesBinding
+  /** The ext host's eBPF sensor status (`closed` + final telemetry once `close` ran). */
+  ebpfSensors(): LabEbpfSensorStatus
   close(): Promise<void>
 }> {
   const statePath = join(input.workDir, 'ext-host-state.json')
@@ -349,6 +355,7 @@ export async function rehydrateSeedExtHost(input: {
       loopback: 'enabled',
       nowMs: () => Date.now(),
     })
+    const opened = host
     const endpoints = await host.start()
     const loopback = endpoints.oidc.loopback
     if (loopback === null)
@@ -378,7 +385,18 @@ export async function rehydrateSeedExtHost(input: {
     return {
       oidc: { issuer: host.oidc.issuer, jwksUri: jwksUri.href, jwksKeys },
       // The run's split-horizon binding: the persisted issuer alias -> the rehydrated IdP's loopback listener.
-      binding: { endpoints, canonical: [{ service: 'oidc', origin: host.oidc.issuer }], close },
+      binding: {
+        endpoints,
+        canonical: [{ service: 'oidc', origin: host.oidc.issuer }],
+        attachSensors: targets =>
+          opened.attachEbpfSensors({
+            ...targets,
+            socketPath: KOVO_SENSOR_BPF_SOCKET_PATH,
+            signal: input.signal,
+          }),
+        close,
+      },
+      ebpfSensors: () => opened.ebpfSensorStatus(),
       close,
     }
   } catch (err) {
@@ -392,6 +410,8 @@ export async function rehydrateSeedExtHost(input: {
 /** `summary.json` `fixtureSnapshot`: the run-boundary snapshot + OIDC survival evidence, and the restore outcome. */
 export type CliLabSeedReport = FixtureSnapshotTelemetry & {
   readonly oidc: SeedExtOidcSurvival
+  /** Host eBPF physical sensor outcome over the run (an absent daemon is `unavailable`, never a scan failure). */
+  readonly ebpfSensors: LabEbpfSensorStatus
 } & FixtureRestoreOutcome
 
 export interface CliLabSeed {
@@ -435,7 +455,8 @@ export async function openCliLabSeed(
       close: async () => {
         try {
           await opened.close()
-          return { ...snapshot.telemetry, oidc: opened.oidc, ...snapshot.restore() }
+          const ebpfSensors = opened.ebpfSensors()
+          return { ...snapshot.telemetry, oidc: opened.oidc, ebpfSensors, ...snapshot.restore() }
         } finally {
           snapshot.dispose()
         }
