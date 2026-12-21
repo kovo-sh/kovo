@@ -590,24 +590,6 @@ export function probeBodyGap(
   return extra || carriedOutsideBody(probe, String(v)) ? 'probe_canary_not_isolated' : null
 }
 
-/** Sorted set of own-property leaf key paths (array indices collapsed to `[]`). */
-export function leafKeyPaths(root: unknown): Set<string> {
-  const out = new Set<string>()
-  const walk = (node: unknown, prefix: string, depth: number): void => {
-    if (depth > MAX_JSON_DEPTH) return
-    if (node === null || typeof node !== 'object') {
-      if (prefix) out.add(prefix)
-      return
-    }
-    const arr = Array.isArray(node)
-    for (const k of Object.keys(node)) {
-      walk((node as Obj)[k], arr ? `${prefix}[]` : prefix ? `${prefix}.${k}` : k, depth + 1)
-    }
-  }
-  walk(asJson(root), '', 0)
-  return out
-}
-
 /** A substantive JSON object body (non-empty object, not a structured failure envelope). */
 export function isSubstantiveObject(json: unknown): boolean {
   const j = asJson(json)

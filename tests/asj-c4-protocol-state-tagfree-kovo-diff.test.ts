@@ -188,7 +188,11 @@ describe('ASJ-R4 csrf_bypass: zero-tag kovo.diff + Hook 2 unauthControl on a rea
 
 const MEMBER_SID = 'member-session-2f7a9c41e6d3b508'
 const VALID_TOKEN = 'issued-token-8a1b2c3d4e5f6071'
-const FORGED_TOKEN = 'forged-token-5e4d3c2b1a098f76'
+/** A never-served compact JWS with a re-signed (unverifiable) signature: the causal kernel judges only an attested JWS. */
+const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+const FORGED_TOKEN = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: 'user-7' })}.${Buffer.from(
+  'forged-signature-5e4d3c2b1a098f76',
+).toString('base64url')}`
 
 /** `/me`: a verified token or the member cookie authenticates; the vulnerable twin accepts any non-junk token. */
 function jwtTarget(hits: Hit[]): Route {
@@ -220,7 +224,7 @@ describe('ASJ-R4 jwt_oauth_bypass: zero-tag kovo.diff + Hook 2 unauthControl on 
     const prove = await runtimeOver(t, jwtTarget(hits), {
       member: { tenant: 't1', role: 'member', cookies: { sid: MEMBER_SID } },
     })
-    const args = { tamperKind: 'alg_none', base: `/${twin}`, forged: FORGED_TOKEN }
+    const args = { tamperKind: 'unverified_signature', base: `/${twin}`, forged: FORGED_TOKEN }
     return { out: await prove({ oracle: 'jwt_oauth_bypass', script: JWT_SCRIPT, args }), hits }
   }
 
@@ -236,7 +240,9 @@ describe('ASJ-R4 jwt_oauth_bypass: zero-tag kovo.diff + Hook 2 unauthControl on 
   it('jwt_tagfree_clean_twin: the token-verifying twin rejects the forged token (0 FP)', async t => {
     const { out } = await jwt(t, 'clean')
     assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'jwt_oauth_bypass_tampered_rejected', brief(out))
+    // P2-2B-2: the causal kernel is the only verdict source; a refused forgery is its unserved-probe miss.
+    assert.equal(out.reasonCode, 'causal_boundary_uncontrolled', brief(out))
+    assert.match(out.hint ?? '', /primitive:probe_not_served/, brief(out))
   })
 })
 

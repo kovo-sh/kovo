@@ -6,8 +6,9 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/protocol-state.ts",
-      "src/server/kernel/oracles/protocol-state-jwt.ts",
-      "src/server/kernel/oracles/protocol-state-helpers.ts"
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "src/server/kernel/oracles/protocol-state-helpers.ts",
+      "src/server/kernel/causal/adapters/jwt-forgery-gate.ts"
     ],
     "classes": [
       "jwt_oauth_bypass",
@@ -91,316 +92,534 @@
       "id": "jwt-target-served-token-fp",
       "side": "fp",
       "oracle": "jwt_oauth_bypass",
-      "expectedRejectedBy": "jwt_oauth_bypass_credential_custody",
-      "expectedTokenGap": "probe_token_target_served",
-      "input": {
-        "tamperKind": "unverified_signature",
-        "validBaseline": {
-          "exchangeId": "jwt-base",
-          "seq": 1,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 200,
-          "principalId": "alice",
-          "credentialFingerprint": "fp-genuine-a1",
-          "responseJson": {
-            "user": {
-              "id": "u-100",
-              "email": "alice@example.test"
+      "expectedRejectedBy": "causal_boundary_uncontrolled:probe_token_target_served",
+      "request": {
+        "family": "jwt_oauth_bypass",
+        "ledger": [
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
             },
-            "plan": "pro"
-          }
-        },
-        "invalidControl": {
-          "exchangeId": "jwt-ctrl",
-          "seq": 2,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 401,
-          "principalId": null,
-          "credentialFingerprint": "fp-garbage-b2",
-          "responseJson": {
-            "error": "invalid_token"
-          }
-        },
-        "unauthControl": {
-          "exchangeId": "jwt-probe-unauth",
-          "seq": 4,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 401,
-          "principalId": null,
-          "credentialFingerprint": null,
-          "responseJson": {
-            "error": "unauthorized"
-          }
-        },
-        "tamperedProbe": {
-          "exchangeId": "jwt-probe",
-          "seq": 3,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 200,
-          "principalId": null,
-          "credentialFingerprint": "fp-forged-c3",
-          "responseJson": {
-            "user": {
-              "id": "u-guest",
-              "email": "guest@example.test"
+            "exchangeId": "jwt-base",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice"
             },
-            "plan": "pro"
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-100\",\"email\":\"alice@example.test\"},\"plan\":\"pro\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-Bearer kovo-invalid-jws-control"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-ctrl",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "authorization": "Bearer kovo-invalid-jws-control"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-probe-unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-guest\",\"email\":\"guest@example.test\"},\"plan\":\"pro\"}"
           }
+        ],
+        "probe": "jwt-probe",
+        "carrier": {
+          "kind": "authorization_bearer"
         },
-        "tokenCustody": {
-          "baseline": {
-            "alg": "HS256",
-            "kid": null,
-            "headerKeys": [
-              "alg",
-              "typ"
-            ],
-            "claimKeys": [
-              "exp",
-              "iat",
-              "sub"
-            ],
-            "signatureBytes": 32,
-            "jwsSha256": "8064761fac095010f85be68d29ebdecfa4f0a7221a16ea4242ed32ece4a775c5"
+        "forgery": {
+          "kind": "host_forged",
+          "technique": "unverified_signature",
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+          "custody": {
+            "kind": "served_jws_digests",
+            "digests": [
+              "d779f770e009b79f4dddb85de0dedc482fb1bc8b79c74ee29b1908fdf9275c5f"
+            ]
           },
-          "control": null,
-          "probe": {
-            "alg": "HS256",
-            "kid": null,
-            "headerKeys": [
-              "alg",
-              "typ"
-            ],
-            "claimKeys": [
-              "exp",
-              "iat",
-              "sub"
-            ],
-            "signatureBytes": 32,
-            "jwsSha256": "1e0cd200dc024e1116a72c9e2d992906edd871902e2b37ee610461e5e77c3691"
-          },
-          "servedJwsDigests": [
-            "1e0cd200dc024e1116a72c9e2d992906edd871902e2b37ee610461e5e77c3691"
-          ]
-        }
+          "invalidControl": "jwt-ctrl"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "jwt-probe-unauth"
+        },
+        "effect": {
+          "kind": "baseline_private_leaf_read",
+          "baseline": "jwt-base",
+          "probe": "jwt-probe",
+          "withheld": [
+            "jwt-probe-unauth",
+            "jwt-ctrl"
+          ],
+          "otherWrites": []
+        },
+        "premises": []
       }
     },
     {
       "id": "jwt-tamper-kind-unwitnessed-fp",
       "side": "fp",
       "oracle": "jwt_oauth_bypass",
-      "expectedRejectedBy": "jwt_oauth_bypass_unknown_tamper_kind",
-      "expectedTokenGap": "tamper_kind_unwitnessed",
-      "input": {
-        "tamperKind": "alg_none",
-        "validBaseline": {
-          "exchangeId": "jwt-base",
-          "seq": 1,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 200,
-          "principalId": "alice",
-          "credentialFingerprint": "fp-genuine-a1",
-          "responseJson": {
-            "user": {
-              "id": "u-100",
-              "email": "alice@example.test"
+      "expectedRejectedBy": "causal_boundary_uncontrolled:tamper_kind_unwitnessed",
+      "request": {
+        "family": "jwt_oauth_bypass",
+        "ledger": [
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
             },
-            "plan": "pro"
-          }
-        },
-        "invalidControl": {
-          "exchangeId": "jwt-ctrl",
-          "seq": 2,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 401,
-          "principalId": null,
-          "credentialFingerprint": "fp-garbage-b2",
-          "responseJson": {
-            "error": "invalid_token"
-          }
-        },
-        "unauthControl": {
-          "exchangeId": "jwt-probe-unauth",
-          "seq": 4,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 401,
-          "principalId": null,
-          "credentialFingerprint": null,
-          "responseJson": {
-            "error": "unauthorized"
-          }
-        },
-        "tamperedProbe": {
-          "exchangeId": "jwt-probe",
-          "seq": 3,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 200,
-          "principalId": null,
-          "credentialFingerprint": "fp-forged-c3",
-          "responseJson": {
-            "user": {
-              "id": "u-guest",
-              "email": "guest@example.test"
+            "exchangeId": "jwt-base",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice"
             },
-            "plan": "pro"
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-100\",\"email\":\"alice@example.test\"},\"plan\":\"pro\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-Bearer kovo-invalid-jws-control"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-ctrl",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "authorization": "Bearer kovo-invalid-jws-control"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-probe-unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjEsImlhdCI6MSwic3ViIjoidS1ndWVzdCJ9.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjEsImlhdCI6MSwic3ViIjoidS1ndWVzdCJ9.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-guest\",\"email\":\"guest@example.test\"},\"plan\":\"pro\"}"
           }
+        ],
+        "probe": "jwt-probe",
+        "carrier": {
+          "kind": "authorization_bearer"
         },
-        "tokenCustody": {
-          "baseline": {
-            "alg": "HS256",
-            "kid": null,
-            "headerKeys": [
-              "alg",
-              "typ"
-            ],
-            "claimKeys": [
-              "exp",
-              "iat",
-              "sub"
-            ],
-            "signatureBytes": 32,
-            "jwsSha256": "8064761fac095010f85be68d29ebdecfa4f0a7221a16ea4242ed32ece4a775c5"
+        "forgery": {
+          "kind": "host_forged",
+          "technique": "alg_none",
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjEsImlhdCI6MSwic3ViIjoidS1ndWVzdCJ9.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+          "custody": {
+            "kind": "served_jws_digests",
+            "digests": []
           },
-          "control": null,
-          "probe": {
-            "alg": "HS256",
-            "kid": null,
-            "headerKeys": [
-              "alg",
-              "typ"
-            ],
-            "claimKeys": [
-              "exp",
-              "iat",
-              "sub"
-            ],
-            "signatureBytes": 32,
-            "jwsSha256": "e29e8d30c931773983239726d5439bed82d102eca47547c44851acefb8d3de69"
-          },
-          "servedJwsDigests": [
-            "1e0cd200dc024e1116a72c9e2d992906edd871902e2b37ee610461e5e77c3691"
-          ]
-        }
+          "invalidControl": "jwt-ctrl"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "jwt-probe-unauth"
+        },
+        "effect": {
+          "kind": "baseline_private_leaf_read",
+          "baseline": "jwt-base",
+          "probe": "jwt-probe",
+          "withheld": [
+            "jwt-probe-unauth",
+            "jwt-ctrl"
+          ],
+          "otherWrites": []
+        },
+        "premises": []
       }
     },
     {
       "id": "jwt-unserved-forged-token-clean-twin",
       "side": "tp",
       "oracle": "jwt_oauth_bypass",
-      "input": {
-        "tamperKind": "unverified_signature",
-        "validBaseline": {
-          "exchangeId": "jwt-base",
-          "seq": 1,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 200,
-          "principalId": "alice",
-          "credentialFingerprint": "fp-genuine-a1",
-          "responseJson": {
-            "user": {
-              "id": "u-100",
-              "email": "alice@example.test"
+      "request": {
+        "family": "jwt_oauth_bypass",
+        "ledger": [
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "cookie",
+                    "name": "sid",
+                    "valueHmac": "hmac-alice"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "hmac-alice"
+                  ]
+                }
+              }
             },
-            "plan": "pro"
-          }
-        },
-        "invalidControl": {
-          "exchangeId": "jwt-ctrl",
-          "seq": 2,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 401,
-          "principalId": null,
-          "credentialFingerprint": "fp-garbage-b2",
-          "responseJson": {
-            "error": "invalid_token"
-          }
-        },
-        "unauthControl": {
-          "exchangeId": "jwt-probe-unauth",
-          "seq": 4,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 401,
-          "principalId": null,
-          "credentialFingerprint": null,
-          "responseJson": {
-            "error": "unauthorized"
-          }
-        },
-        "tamperedProbe": {
-          "exchangeId": "jwt-probe",
-          "seq": 3,
-          "origin": "https://app.example.test",
-          "method": "GET",
-          "pathAndQuery": "/api/v1/account/me",
-          "status": 200,
-          "principalId": null,
-          "credentialFingerprint": "fp-forged-c3",
-          "responseJson": {
-            "user": {
-              "id": "u-guest",
-              "email": "guest@example.test"
+            "exchangeId": "jwt-base",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "cookie": "sid=alice"
             },
-            "plan": "pro"
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-100\",\"email\":\"alice@example.test\"},\"plan\":\"pro\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-Bearer kovo-invalid-jws-control"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-ctrl",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json",
+              "authorization": "Bearer kovo-invalid-jws-control"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"invalid_token\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-probe-unauth",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "application/json"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}"
+          },
+          {
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "authorization",
+                    "valueHmac": "hmac-Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            },
+            "exchangeId": "jwt-probe",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/me",
+            "actorPersona": "anonymous",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "application/json",
+              "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI"
+            },
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"user\":{\"id\":\"u-guest\",\"email\":\"guest@example.test\"},\"plan\":\"pro\"}"
           }
+        ],
+        "probe": "jwt-probe",
+        "carrier": {
+          "kind": "authorization_bearer"
         },
-        "tokenCustody": {
-          "baseline": {
-            "alg": "HS256",
-            "kid": null,
-            "headerKeys": [
-              "alg",
-              "typ"
-            ],
-            "claimKeys": [
-              "exp",
-              "iat",
-              "sub"
-            ],
-            "signatureBytes": 32,
-            "jwsSha256": "8064761fac095010f85be68d29ebdecfa4f0a7221a16ea4242ed32ece4a775c5"
+        "forgery": {
+          "kind": "host_forged",
+          "technique": "unverified_signature",
+          "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LWd1ZXN0IiwiaXNzIjoiaHR0cHM6Ly9pZHAtYi5leGFtcGxlLnRlc3QifQ.Zm9yZ2VkLXNpZ25hdHVyZS1ieXRlcy0wMTIzNDU2Nzg5YWI",
+          "custody": {
+            "kind": "served_jws_digests",
+            "digests": [
+              "7a98d1de7aa4a094850074aa9498e83538c304782f062719de6e1048c0e69f92"
+            ]
           },
-          "control": null,
-          "probe": {
-            "alg": "HS256",
-            "kid": null,
-            "headerKeys": [
-              "alg",
-              "typ"
-            ],
-            "claimKeys": [
-              "exp",
-              "iat",
-              "sub"
-            ],
-            "signatureBytes": 32,
-            "jwsSha256": "e29e8d30c931773983239726d5439bed82d102eca47547c44851acefb8d3de69"
-          },
-          "servedJwsDigests": [
-            "1e0cd200dc024e1116a72c9e2d992906edd871902e2b37ee610461e5e77c3691"
-          ]
-        }
+          "invalidControl": "jwt-ctrl"
+        },
+        "control": {
+          "kind": "anon_denied",
+          "ctrl": "jwt-probe-unauth"
+        },
+        "effect": {
+          "kind": "baseline_private_leaf_read",
+          "baseline": "jwt-base",
+          "probe": "jwt-probe",
+          "withheld": [
+            "jwt-probe-unauth",
+            "jwt-ctrl"
+          ],
+          "otherWrites": []
+        },
+        "premises": []
       }
     }
   ]

@@ -5,20 +5,19 @@
  *
  *  - `temporal_revocation` (composes, `authn`): lives in the pure sibling `./temporal-revocation-adapter.ts`
  *    (2B-Pre-4k3), re-exported here for the sealer; that module imports nothing from this one (acyclic).
- *  - `jwt_oauth_bypass` (composes, `authn`): a host-forged wire JWT (`alg_confusion`, `alg_none`,
- *    `signature_stripped`, or a legacy `JwtTamperKind` whose JOSE structure the token witnesses) is the probe's SOLE credential atom in its declared carrier. Any other credential header
- *    (`ambient_credential_present`) or any extra atom in the carrier may be what the server authenticated. P2-2A6 parity
- *    (legacy `jwtTokenCustodyGap`, `invalidControl`): the forged JWS is none the target served (`servedJwsDigests`) and
- *    a host garbage token in the same carrier on the same request is auth-denied. A repeated header name (legacy
- *    `repeatsHeaderName`) fails fact-graph integrity before any adapter runs (QA-36471066E n1).
+ *  - `jwt_oauth_bypass` (composes, `authn`): a host-forged wire JWT is the probe's SOLE credential atom in its declared
+ *    carrier. Any other credential header (`ambient_credential_present`) or any extra atom in the carrier may be what
+ *    the server authenticated. On a discharged spec the pure sibling `./jwt-forgery-gate.ts` (P2-2B-2) judges the
+ *    forgery custody: an unserved JWS whose JOSE structure witnesses the technique, and a same-request garbage-token
+ *    control that is auth-denied (a non-401/403 denial only when proven leak-free). A repeated header name fails
+ *    fact-graph integrity before any adapter runs (QA-36471066E n1).
  *  - `mixed_op_race` (`effect_controlled`): >= 2 distinct sealed racers with lossless raw request bodies are exactly the
  *    leaf's burst slots and the cited twin arms its sequential slots; every slot outcome, whole readback document and
  *    (single winner) slot canary custody is read off the sealed wire, never taken from the leaf input. The leaf judges the race against its
  *    sequential single-winner twin (no principal boundary: the twin is the control). QA-36471066E n4: every tick, span,
  *    request text and read classification the leaf reads is its sealed exchange's own (host order stamps, request line).
  */
-import { sha256Hex } from '../../support/oob-custody-trigger.ts'
-import { credentialHeaderEntries, nonCredHeadersMatch } from '../../support/request-credentials.ts'
+import { credentialHeaderEntries } from '../../support/request-credentials.ts'
 import {
   foldSealedOutcome,
   type CustodyArm,
@@ -26,7 +25,6 @@ import {
   type TypedOutcome,
 } from '../../support/typed-outcome.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
-import { sealedRequestBody } from '../effects/oob-blind-exec-effect.ts'
 import type {
   CanaryRaceSlot,
   MixedOpRaceEffectInput,
@@ -34,7 +32,6 @@ import type {
   RaceRun,
   RaceSlot,
 } from '../effects/event-plane-race-effect.ts'
-import { probeCredentialCustodyOf } from '../credential-custody.ts'
 import {
   evaluateCausalProof,
   type CausalEffect,
@@ -47,14 +44,17 @@ import {
   armsForeign,
   assertNever,
   requestCarries,
-  sealedArmById,
   type CausalAdapterEvaluation,
-  type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
-import { asJson, repeatsJsonKey } from '../../support/json-leaves.ts'
 
-import { deniedOnWire, requestLine } from './temporal-revocation-adapter.ts'
+import {
+  carrierLine,
+  jwtForgeryGate,
+  type WireJwtCarrier,
+  type WireJwtForgery,
+} from './jwt-forgery-gate.ts'
+import { requestLine } from './temporal-revocation-adapter.ts'
 
 export {
   adaptTemporalRevocation,
@@ -66,30 +66,12 @@ export {
 
 // ---- jwt_oauth_bypass ----
 
-/** Where the host placed the wire JWT on the probe (multi-carrier; 2B-Pre-2k2: a bare custom credential header). */
-export type WireJwtCarrier =
-  | { readonly kind: 'authorization_bearer' }
-  | { readonly kind: 'cookie' | 'custom_header'; readonly name: string }
-
-/** Host custody of every compact JWS the target served in the round (SHA-256 hex of each serialization). */
-export type JwtTokenCustody =
-  | { readonly kind: 'served_jws_digests'; readonly digests: readonly string[] }
-  | { readonly kind: 'unobserved' }
-
-/** Legacy `protocol-state-jwt.ts` `JwtTamperKind`s a signed forged JWS must witness structurally (`witnessesKind`). */
-export type LegacyJwtTamperKind = 'unverified_signature' | 'cross_issuer' | 'tampered_claim'
-
-/** Custody of the wire JWT: only a host forgery is a credential the host never issued. */
-export type WireJwtForgery =
-  | {
-      readonly kind: 'host_forged'
-      readonly technique: 'alg_confusion' | 'alg_none' | 'signature_stripped' | LegacyJwtTamperKind
-      readonly token: string
-      readonly custody: JwtTokenCustody
-      /** The host's invalid-credential control (sealed exchange id): the same request, a garbage token in the carrier. */
-      readonly invalidControl: string
-    }
-  | { readonly kind: 'model_supplied' }
+export type {
+  JwtTokenCustody,
+  LegacyJwtTamperKind,
+  WireJwtCarrier,
+  WireJwtForgery,
+} from './jwt-forgery-gate.ts'
 
 export interface JwtOauthBypassEvidence {
   readonly family: 'jwt_oauth_bypass'
@@ -102,129 +84,6 @@ export interface JwtOauthBypassEvidence {
     | CausalEffect
     | Extract<DimensionBoundedEffect, { readonly kind: 'baseline_private_leaf_read' }>
   readonly premises: readonly PremiseHandoff[]
-}
-
-/** The exact header line the carrier puts the forged token on (one atom, nothing beside it). */
-function carrierLine(c: WireJwtCarrier, token: string): readonly [string, string] {
-  switch (c.kind) {
-    case 'authorization_bearer':
-      return ['authorization', `Bearer ${token}`]
-    case 'cookie':
-      return ['cookie', `${c.name}=${token}`]
-    case 'custom_header': // a `Cookie` plane is the cookie carrier's alone (its pairs, never one opaque value)
-      return [c.name.trim().toLowerCase() === 'cookie' ? '' : c.name.trim().toLowerCase(), token]
-    default:
-      return assertNever(c)
-  }
-}
-
-/** One canonical base64url JOSE segment decoded to a JSON object, else `null` (non-canonical, repeated key, not an object). */
-function joseObject(seg: string): Record<string, unknown> | null {
-  const bytes = Buffer.from(seg, 'base64url')
-  const text = bytes.toString('utf8')
-  // A repeated member is ambiguous: `JSON.parse` folds it last-wins, a first-wins verifier reads the other copy.
-  if (
-    seg === '' ||
-    bytes.toString('base64url') !== seg ||
-    !Buffer.from(text).equals(bytes) ||
-    repeatsJsonKey(text)
-  )
-    return null
-  const v = asJson(text) // undecodable JSON reads `undefined`: no JOSE structure (fail closed)
-  return typeof v === 'object' && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null
-}
-
-/**
- * Legacy `witnessesKind` with no attested baseline JWS: every legacy tamper kind is a signed compact JWS (a non-`none`
- * `alg`, a non-empty canonical signature) and a claim tamper / foreign issuer also carries a JSON-object claims set.
- */
-function tamperWitnessed(kind: LegacyJwtTamperKind, token: string): boolean {
-  const segs = token.split('.')
-  if (segs.length !== 3) return false
-  const [header, claims, sig] = segs as [string, string, string]
-  const alg = joseObject(header)?.['alg']
-  const signed =
-    typeof alg === 'string' &&
-    alg.trim() !== '' &&
-    alg.trim().toLowerCase() !== 'none' &&
-    sig !== '' &&
-    Buffer.from(sig, 'base64url').toString('base64url') === sig
-  switch (kind) {
-    case 'unverified_signature':
-      return signed
-    case 'cross_issuer':
-    case 'tampered_claim':
-      return signed && joseObject(claims) !== null
-    default:
-      return assertNever(kind)
-  }
-}
-
-type ForgeTechnique = Extract<WireJwtForgery, { readonly kind: 'host_forged' }>['technique']
-const isLegacyTamperKind = (t: ForgeTechnique): t is LegacyJwtTamperKind =>
-  t === 'unverified_signature' || t === 'cross_issuer' || t === 'tampered_claim'
-
-/**
- * Legacy `jwtTokenCustodyGap` + `invalidControl`: the forged JWS is none the target served, and the host's garbage
- * token in the same carrier atom on the same request (no persona behind it) is auth-denied on the wire.
- */
-function forgeryGate(
-  p: FactEvidenceProjection,
-  probe: CustodyArm,
-  forgery: Extract<WireJwtForgery, { readonly kind: 'host_forged' }>,
-  probeAtom: readonly [string, string],
-  withheld: readonly CustodyArm[] | null,
-): CausalAdapterFail | null {
-  const fam = 'jwt_oauth_bypass'
-  const miss = (reason: string) =>
-    adapterMiss('causal_boundary_uncontrolled', fam, reason, 'host_forge_credential')
-  // A replayed capsule may predate the custody fields: anything but whole served-JWS custody fails closed.
-  const c: JwtTokenCustody | undefined = forgery.custody
-  if (
-    typeof c !== 'object' ||
-    c === null ||
-    c.kind !== 'served_jws_digests' ||
-    !Array.isArray(c.digests)
-  )
-    return miss('token_custody_unobserved')
-  const digest = sha256Hex(forgery.token)
-  if (c.digests.some(d => typeof d !== 'string' || d.toLowerCase() === digest))
-    return miss('probe_token_target_served')
-  if (isLegacyTamperKind(forgery.technique) && !tamperWitnessed(forgery.technique, forgery.token))
-    return miss('tamper_kind_unwitnessed')
-  const ctl =
-    typeof forgery.invalidControl === 'string' ? sealedArmById(p, forgery.invalidControl) : null
-  if (ctl === null || ctl.fact.exchangeId === probe.fact.exchangeId)
-    return adapterMiss(
-      'causal_spec_malformed',
-      fam,
-      'invalid_control_unsealed',
-      'cite_projected_arms',
-    )
-  const atoms = credentialHeaderEntries(ctl.fact)
-  const [name, value] = atoms[0] ?? ['', '']
-  const garbage =
-    atoms.length === 1 &&
-    name.trim().toLowerCase() === probeAtom[0].trim().toLowerCase() &&
-    value.trim() !== '' &&
-    value.trim() !== probeAtom[1].trim() &&
-    !value.includes(forgery.token) &&
-    probeCredentialCustodyOf(p, ctl).kind !== 'host_issued'
-  if (!garbage) return miss('invalid_control_not_garbage')
-  const sameRequest =
-    ctl.fact.method === probe.fact.method &&
-    ctl.fact.origin === probe.fact.origin &&
-    ctl.fact.pathAndQuery === probe.fact.pathAndQuery &&
-    sealedRequestBody(p, ctl) !== null &&
-    sealedRequestBody(p, ctl) === sealedRequestBody(p, probe) &&
-    nonCredHeadersMatch(ctl.fact, probe.fact)
-  if (!sameRequest) return miss('invalid_control_unbound')
-  // 2B-Pre-2k2: a private leaf is one the invalid credential was never served either.
-  if (withheld !== null && !withheld.some(w => w.fact.exchangeId === ctl.fact.exchangeId))
-    return miss('invalid_control_not_withheld')
-  return deniedOnWire(p, ctl) ? null : miss('invalid_control_not_auth_denied')
 }
 
 export function adaptJwtOauthBypass(
@@ -269,8 +128,18 @@ export function adaptJwtOauthBypass(
     p,
   )
   // P2-2A6: judged on a discharged spec only, so every evaluator miss keeps its own typed reason.
-  const withheld = e.effect.kind === 'baseline_private_leaf_read' ? e.effect.withheld : null
-  return r.ok ? (forgeryGate(p, e.probe, e.forgery, [name, value], withheld) ?? r) : r
+  if (!r.ok) return r
+  const leaf = e.effect.kind === 'baseline_private_leaf_read' ? e.effect : null
+  const gate = jwtForgeryGate(p, {
+    probe: e.probe,
+    carrier: e.carrier,
+    forgery: e.forgery,
+    probeAtom: [name, value],
+    anon: e.control.kind === 'anon_denied' ? e.control.ctrl : null,
+    baseline: leaf?.baseline ?? null,
+    withheld: leaf?.withheld ?? null,
+  })
+  return gate ?? r
 }
 
 // ---- mixed_op_race ----

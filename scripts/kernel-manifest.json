@@ -46,6 +46,7 @@
     "src/server/kernel/causal/adapters/causal-request-sealer.ts",
     "src/server/kernel/causal/adapters/grant-window-hops.ts",
     "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
+    "src/server/kernel/causal/adapters/jwt-forgery-gate.ts",
     "src/server/kernel/causal/adapters/missing-authn-causal-adapter.ts",
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
     "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
@@ -195,7 +196,6 @@
     "src/server/kernel/oracles/missing-authentication-unauth-tokens.ts",
     "src/server/kernel/oracles/oob-custody.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
-    "src/server/kernel/oracles/protocol-state-jwt.ts",
     "src/server/kernel/oracles/protocol-state-mass-premise.ts",
     "src/server/kernel/oracles/protocol-state-mixed-race.ts",
     "src/server/kernel/oracles/protocol-state-readback.ts",
@@ -1530,6 +1530,17 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/causal/adapters/causal-request-sealer.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/jwt-forgery-gate.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts::re-export"
       ]
     },
     {
@@ -3586,16 +3597,6 @@
       "reachableFrom": [
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/proof-receipt.ts::verifyReceipt"
-      ]
-    },
-    {
-      "file": "src/server/kernel/oracles/protocol-state-jwt.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
     },
     {

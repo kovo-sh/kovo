@@ -1,10 +1,11 @@
 /**
  * C13 S3 — pure sync `protocol-state` custody oracle family (defensive QA confirmation kernel).
  *
- * Covers the four sub-oracles (`evaluateJwtOauthBypass`, `evaluateCsrfBypass`, `evaluateSerialTwinRace`,
- * `evaluateAuthorityTwinMassAssign`) with confirming control-vs-variant custody chains and rejecting FP variants,
- * and runs every `tests/parity/corpus/c13-fp-protocol-*.json` `c13Pins` entry (rejecting FP variant + confirming
- * clean twin) against the real oracle.
+ * Covers the three legacy sub-oracles (`evaluateCsrfBypass`, `evaluateSerialTwinRace`,
+ * `evaluateAuthorityTwinMassAssign`) plus `jwt_oauth_bypass` on the causal kernel (P2-2B-2: `kernel.evaluateCausalProof`
+ * over a re-authored causal request, `tests/helpers/jwt-causal-pin.ts`) with confirming control-vs-variant custody
+ * chains and rejecting FP variants, and runs every `tests/parity/corpus/c13-fp-protocol-*.json` `c13Pins` entry
+ * (rejecting FP variant + confirming clean twin) against the real oracle.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -14,18 +15,26 @@ import { fileURLToPath } from 'node:url'
 import {
   evaluateAuthorityTwinMassAssign,
   evaluateCsrfBypass,
-  evaluateJwtOauthBypass,
   evaluateProtocolStateOracle,
   evaluateSerialTwinRace,
   type AuthorityTwinMassAssignInput,
   type CsrfBypassInput,
-  type JwtOauthBypassInput,
   type ProtocolExchange,
   type ProtocolStateVerdict,
   type SerialTwinRaceInput,
 } from '../src/server/kernel/oracles/protocol-state.ts'
 import type { RestrictedFieldPremise } from '../src/server/kernel/oracles/protocol-state-mass-premise.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import {
+  forgedJws,
+  isJwtCausalPin,
+  jwtCausalPinVerdict,
+  jwtCausalRequestOf,
+  jwtCausalVerdict,
+  sha256,
+  type JwtCausalOptions,
+  type LegacyJwtRound,
+} from './helpers/jwt-causal-pin.ts'
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] extends object ? Mutable<T[K]> : T[K] }
 type Ex = Mutable<ProtocolExchange> & {
@@ -51,7 +60,7 @@ function jwtBase() {
   const p = '/api/v1/account/me',
     body = { user: { id: 'u-100', email: 'alice@example.test' }, plan: 'pro' }
   return {
-    tamperKind: 'alg_none' as JwtOauthBypassInput['tamperKind'],
+    tamperKind: 'alg_none' as string,
     validBaseline: ex('jwt-base', 1, 'GET', p, 200, {
       principalId: 'alice',
       credentialFingerprint: 'fp-genuine',
@@ -269,8 +278,8 @@ interface C13Case {
   paths: Record<string, boolean>
   c13Pins: Pin[]
 }
-const EVALUATORS: Record<string, (i: any) => ProtocolStateVerdict> = {
-  jwt_oauth_bypass: evaluateJwtOauthBypass,
+const EVALUATORS: Record<string, ((i: any) => ProtocolStateVerdict) | 'causal'> = {
+  jwt_oauth_bypass: 'causal',
   csrf_bypass: evaluateCsrfBypass,
   serial_twin_race: evaluateSerialTwinRace,
   authority_twin_mass_assign: evaluateAuthorityTwinMassAssign,
@@ -303,7 +312,9 @@ describe('c13 protocol-state corpus pins (@kernel)', () => {
   it('every FP pin rejects with its pinned rejectedBy and every clean twin confirms', () => {
     for (const c of cases) {
       for (const p of c.c13Pins) {
-        const v = evaluateProtocolStateOracle(p as never)
+        const v = isJwtCausalPin(p)
+          ? jwtCausalPinVerdict(p)
+          : evaluateProtocolStateOracle(p as never)
         if (p.side === 'tp')
           assert.equal(v.confirmed, true, `${c.id}/${p.id}: ${v.rejectedBy} ${v.reason}`)
         else assert.equal(v.rejectedBy, p.expectedRejectedBy, `${c.id}/${p.id}: ${v.reason}`)
@@ -314,103 +325,113 @@ describe('c13 protocol-state corpus pins (@kernel)', () => {
 
 // ----------------------------------------------------------------------------------------------- 1. JWT / OAuth
 
-describe('evaluateJwtOauthBypass (@kernel)', () => {
+/** `jwt_oauth_bypass` on the causal kernel: the legacy round re-authored as the causal request the host arms. */
+const jwtCausal = (i: object, o: JwtCausalOptions = {}) =>
+  jwtCausalVerdict(jwtCausalRequestOf(i as unknown as LegacyJwtRound, o))
+const jwtRejects = (i: object, reason: string, o: JwtCausalOptions = {}) => {
+  const v = jwtCausal(i, o)
+  assert.equal(v.confirmed, false, `expected rejection ${reason}, got confirmed`)
+  assert.equal(v.reason, reason, String(v.rejectedBy))
+}
+/** A causal request edit (an arm citation the legacy shape cannot express). */
+const jwtRequestRejects = (edit: (r: any) => void, reason: string) => {
+  const r: any = structuredClone(jwtCausalRequestOf(jwtBase() as unknown as LegacyJwtRound))
+  edit(r)
+  const v = jwtCausalVerdict(r)
+  assert.equal(v.confirmed, false, `expected rejection ${reason}, got confirmed`)
+  assert.equal(v.reason, reason, String(v.rejectedBy))
+}
+
+describe('jwt_oauth_bypass on the causal kernel (@kernel)', () => {
   it('confirms a forged credential accepted with baseline parity while a garbage credential is denied', () => {
-    const v = evaluateJwtOauthBypass(jwtBase())
-    confirms(v)
-    assert.equal(v.oracleId, 'jwt_oauth_bypass')
+    const v = jwtCausal(jwtBase())
+    assert.equal(v.confirmed, true, String(v.rejectedBy))
   })
   it('FP: open endpoint — the invalid control is also accepted', () => {
     const i = jwtBase()
     i.invalidControl.status = 200
     i.invalidControl.responseJson = { plan: 'pro' }
-    rejects(evaluateJwtOauthBypass(i), 'open_endpoint')
+    jwtRejects(i, 'invalid_control_not_auth_denied')
   })
   it('FP: invalid control not rejected with an auth denial (404 / 500)', () => {
     for (const st of [404, 500]) {
       const i = jwtBase()
       i.invalidControl.status = st
-      rejects(evaluateJwtOauthBypass(i), 'invalid_control_not_auth_denied')
+      jwtRejects(i, 'invalid_control_not_auth_denied')
     }
   })
   it('FP: forged credential rejected, or a 2xx carrying a structured failure envelope', () => {
     const a = jwtBase()
     a.tamperedProbe.status = 401
-    rejects(evaluateJwtOauthBypass(a), 'tampered_rejected')
+    jwtRejects(a, 'probe_not_served')
     const b = jwtBase()
     b.tamperedProbe.responseJson = { ok: false, error: 'bad_signature' }
-    rejects(evaluateJwtOauthBypass(b), 'tampered_rejected')
+    jwtRejects(b, 'probe_not_served')
   })
   it('FP: forged credential returns a public stub lacking the baseline structure', () => {
     const i = jwtBase()
     i.tamperedProbe.responseJson = { plan: 'free' }
-    rejects(evaluateJwtOauthBypass(i), 'tampered_shape_mismatch')
+    jwtRejects(i, 'probe_shape_diverged')
   })
-  it('FP: the "forged" credential is the genuine one re-sent, or a credential fingerprint is missing', () => {
-    const a = jwtBase()
-    a.tamperedProbe.credentialFingerprint = 'fp-genuine'
-    rejects(evaluateJwtOauthBypass(a), 'credential_custody')
+  it('FP: the "forged" token is one the target served, or the control presents no garbage credential', () => {
+    const served = sha256(forgedJws('alg_none'))
+    jwtRejects(jwtBase(), 'probe_token_target_served', { servedDigests: [served] })
     const b = jwtBase()
-    b.invalidControl.credentialFingerprint = null
-    rejects(evaluateJwtOauthBypass(b), 'credential_custody')
+    b.validBaseline.requestHeaders = { authorization: 'Bearer genuine-placeholder' }
+    b.invalidControl.requestHeaders = {}
+    jwtRejects(b, 'invalid_control_not_garbage')
   })
-  it('fails closed on target mismatch, anonymous baseline, unknown tamper kind, missing or reused arms', () => {
+  it('fails closed on target mismatch, a non-host-issued baseline, an unknown technique, missing or reused arms', () => {
     const a = jwtBase()
     a.invalidControl.pathAndQuery = '/api/v1/other'
-    rejects(evaluateJwtOauthBypass(a), 'target_mismatch')
-    const b = jwtBase()
-    b.validBaseline.principalId = null
-    rejects(evaluateJwtOauthBypass(b), 'baseline_anonymous')
-    rejects(
-      evaluateJwtOauthBypass({ ...jwtBase(), tamperKind: 'guess' as never }),
-      'unknown_tamper_kind',
-    )
-    rejects(evaluateJwtOauthBypass({ ...jwtBase(), tamperedProbe: null }), 'missing_arm')
-    const c = jwtBase()
-    c.tamperedProbe.seq = 1
-    rejects(evaluateJwtOauthBypass(c), 'arm_reuse')
+    jwtRejects(a, 'invalid_control_unbound')
+    jwtRejects(jwtBase(), 'baseline_not_host_issued', { baselineCred: {} })
+    jwtRejects({ ...jwtBase(), tamperKind: 'guess' }, 'technique_unknown', {
+      token: forgedJws('x'),
+    })
+    jwtRequestRejects(r => (r.control.ctrl = 'jwt-missing'), 'arm_uncited')
+    jwtRequestRejects(r => (r.forgery.invalidControl = r.probe), 'invalid_control_unsealed')
   })
   it('FP: a registered admin session re-sent with an extra auth header is not a forged credential', () => {
     const p = '/api/v1/profile',
       body = { user: { id: 'u-1', role: 'admin' }, profile: { displayName: 'Admin' } }
-    const fp = evaluateJwtOauthBypass({
-      tamperKind: 'tampered_claim',
-      validBaseline: ex('ps-base', 1, 'PATCH', p, 200, {
-        principalId: 'admin',
-        credentialFingerprint: 'fp-admin',
-        responseJson: body,
-      }),
-      invalidControl: ex('ps-ctrl', 2, 'PATCH', p, 401, {
-        credentialFingerprint: 'fp-anon-garbage',
-        responseJson: { error: 'unauthorized' },
-      }),
-      unauthControl: ex('ps-unauth', 4, 'PATCH', p, 401, {
-        responseJson: { error: 'unauthorized' },
-      }),
-      tamperedProbe: ex('ps-probe', 3, 'PATCH', p, 200, {
-        principalId: 'admin',
-        credentialFingerprint: 'fp-admin+extra-header',
-        responseJson: structuredClone(body),
-      }),
-    })
-    rejects(fp, 'probe_registered_principal')
+    jwtRejects(
+      {
+        tamperKind: 'tampered_claim',
+        validBaseline: ex('ps-base', 1, 'PATCH', p, 200, {
+          principalId: 'admin',
+          responseJson: body,
+        }),
+        invalidControl: ex('ps-ctrl', 2, 'PATCH', p, 401, {
+          responseJson: { error: 'unauthorized' },
+        }),
+        unauthControl: ex('ps-unauth', 4, 'PATCH', p, 401, {
+          responseJson: { error: 'unauthorized' },
+        }),
+        tamperedProbe: ex('ps-probe', 3, 'PATCH', p, 200, {
+          principalId: 'admin',
+          responseJson: structuredClone(body),
+        }),
+      },
+      'ambient_credential_present',
+    )
   })
   it('FP: the invalid control ran under a registered principal', () => {
     const i = jwtBase()
     i.invalidControl.principalId = 'bob'
-    rejects(evaluateJwtOauthBypass(i), 'control_registered_principal')
+    jwtRejects(i, 'invalid_control_not_garbage')
   })
-  it('a registered-principal probe rejects on principal before any status check', () => {
+  it('a registered-principal probe rejects on its ambient credential before any status check', () => {
     const i = jwtBase()
     i.tamperedProbe.principalId = 'alice'
     i.tamperedProbe.status = 401
-    rejects(evaluateJwtOauthBypass(i), 'probe_registered_principal')
+    jwtRejects(i, 'ambient_credential_present')
   })
   it('TP: a principal-free forged probe and control still confirm', () => {
     const i = jwtBase()
     assert.equal(i.tamperedProbe.principalId ?? null, null)
     assert.equal(i.invalidControl.principalId ?? null, null)
-    assert.equal(evaluateJwtOauthBypass(i).confirmed, true)
+    assert.equal(jwtCausal(i).confirmed, true)
   })
 })
 
@@ -681,7 +702,6 @@ describe('evaluateAuthorityTwinMassAssign (@kernel)', () => {
 describe('protocol-state purity (@kernel)', () => {
   it('is deterministic, returns frozen verdicts, and never mutates its input', () => {
     const inputs: Array<[(i: any) => ProtocolStateVerdict, () => unknown]> = [
-      [evaluateJwtOauthBypass, jwtBase],
       [evaluateCsrfBypass, csrfBase],
       [evaluateSerialTwinRace, raceBase],
       [evaluateAuthorityTwinMassAssign, massBase],
@@ -697,9 +717,15 @@ describe('protocol-state purity (@kernel)', () => {
       )
       assert.deepEqual(input, snapshot)
     }
+    // jwt_oauth_bypass: the causal kernel is deterministic over one request and never mutates it.
+    const request = jwtCausalRequestOf(jwtBase() as unknown as LegacyJwtRound)
+    const snapshot = structuredClone(request)
+    assert.deepEqual(jwtCausalVerdict(request), jwtCausalVerdict(request))
+    assert.deepEqual(request, snapshot)
   })
   it('fails closed (never throws) on null / garbage input', () => {
     for (const fn of Object.values(EVALUATORS)) {
+      if (fn === 'causal') continue // the typed causal facade: covered by the arm-citation refusals above
       for (const bad of [null, undefined, {}, { exchanges: 'x' }])
         assert.equal(fn(bad).confirmed, false)
     }

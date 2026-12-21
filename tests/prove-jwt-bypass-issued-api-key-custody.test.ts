@@ -28,7 +28,11 @@ import {
 
 const SID = 'member-session-4b7e2c9d1a6f3085'
 const ISSUED_KEY = 'ak-live-Qm7ZrLwXpTnKcVbYdGhJ'
-const FORGED_KEY = 'forged-api-key-0a9b8c7d6e5f4321'
+/** P2-2B-2: the causal kernel judges only an attested compact JWS; an opaque forged key is refused, never confirmed. */
+const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+const FORGED_KEY = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: 'user-7', role: 'owner' })}.${Buffer.from(
+  'forged-api-key-signature-0a9b8c7d6e5f4321',
+).toString('base64url')}`
 
 let origin = ''
 let rt: Awaited<ReturnType<typeof createSeamScanRuntime>> | null = null
@@ -111,7 +115,8 @@ describe('jwt_oauth_bypass: a genuine app-issued API key is not a forged credent
     assert.ok(out.receiptId, 'confirmed verdict carries a receipt id')
     const clean = await prove(s, 'clean')
     assert.equal(clean.confirmed, false, 'strict twin rejects the never-issued key')
-    assert.equal(clean.reasonCode, 'jwt_oauth_bypass_tampered_rejected')
+    assert.equal(clean.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(clean.hint ?? '', /primitive:probe_not_served/)
   })
 })
 

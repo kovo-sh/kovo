@@ -1,32 +1,33 @@
 /**
  * P2-2B-Pre-2h: the causal `jwt_oauth_bypass` host producer (`layer: verify`). The host assembles the id-addressed
  * `JwtOauthBypassCausalRequest` from the round's role-tagged arms and its own wire facts; the kernel's
- * `evaluateCausalProof` (`settleCausalProofRequest` -> `adaptJwtOauthBypass` over the causal evaluator) settles it:
+ * `evaluateCausalProof` (`settleCausalProofRequest` -> `adaptJwtOauthBypass` over the causal evaluator) settles it
+ * (P2-2B-2: the ONLY verdict source of a `jwt_oauth_bypass` round; no legacy sub-oracle remains):
  *  - the forgery: the declared tamper kind as the host-forged technique, the exact token the probe's single
  *    representable carrier atom (`Authorization: Bearer`, one cookie pair, or 2B-Pre-2k2 the one custom header whose
  *    whole value is the attested JWS) put on the wire, bound to the broker's attested probe JWS by its SHA-256, plus
  *    the round's target-served JWS digests (`served_jws_digests` custody);
  *  - the invalid-credential control: the round's garbage-token `control` arm (the kernel binds it to the probe);
  *  - the `anon_denied` negative control: the round's credential-free `unauthControl` arm;
- *  - the probe's bounded effect: a write carrying exactly one host delta mint (`typedDeltaEffectOf`), or (2B-Pre-2k2)
- *    a read probe's `baseline_private_leaf_read` of the `baseline` arm, withheld from both denied controls;
+ *  - the probe's bounded effect: a write carrying exactly one host delta mint (`typedDeltaEffectOf`; a write without
+ *    one is the named miss `delta_mint_missing`), or (2B-Pre-2k2) a read probe's `baseline_private_leaf_read` of the
+ *    `baseline` arm, withheld from both denied controls;
  *  - header repetition seals: a case-folded repeated request header on the probe or the control is ambiguous (a
  *    first-wins server may read the other copy), so no carrier is derived from it.
- * Every producer miss is an explicit `unarmed` reason; only the kernel settles a verdict, and only its miss vetoes.
+ * Every producer miss is an explicit `unarmed` reason (the round is refused, never confirmed); only the kernel settles.
  */
 import { createHash } from 'node:crypto'
-import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
+import type { CausalProofFacadeResult, JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { evaluateCausalProofWithKis, otherLedgerWrites } from './prove-causal-authz-settlement.ts'
 import {
   type CausalDeltaEffectRound,
   typedDeltaEffectOf,
 } from './prove-causal-temporal-producer.ts'
-import { causalMissRejection } from './prove-causal-veto.ts'
 import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
-import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
+import type { RoundState } from './prove-round-state.ts'
 
 /**
  * The round's cited `jwt_oauth_bypass` arms (each a distinct recorded exchange of the round). A write probe's request
@@ -47,14 +48,13 @@ export interface JwtCausalCustody {
   readonly servedJwsDigests: readonly string[]
 }
 
-/** The causal arming of one round: no bounded effect, a named producer miss, or the kernel request. */
+/** The causal arming of one round: a named producer miss, or the kernel request. */
 export type JwtCausalArming =
-  | { readonly kind: 'not_applicable' }
   | { readonly kind: 'unarmed'; readonly reason: string }
   | { readonly kind: 'armed'; readonly request: JwtOauthBypassCausalRequest }
 
 /** The causal adapter's host-forged technique (every legacy `JwtTamperKind` is one). */
-type JwtForgeTechnique = Extract<
+export type JwtForgeTechnique = Extract<
   JwtOauthBypassCausalRequest['forgery'],
   { readonly kind: 'host_forged' }
 >['technique']
@@ -129,6 +129,7 @@ export function buildJwtOauthBypassCausalRequest(
   const effect = isBodilessReadMethod(probe.method.toUpperCase())
     ? ({ kind: 'armed', effect: privateLeafRead(round, arms, named) } as const)
     : typedDeltaEffectOf(round, probe, new Set([...named].filter(id => id !== baseline.exchangeId)))
+  if (effect.kind === 'not_applicable') return unarmed('delta_mint_missing')
   if (effect.kind !== 'armed') return effect
   if (named.size !== Object.keys(arms).length) return unarmed('role_arms_not_distinct')
   const carried = carriedToken(probe, custody.probeJwsSha256)
@@ -154,43 +155,38 @@ export function buildJwtOauthBypassCausalRequest(
   return { kind: 'armed', request }
 }
 
+/** A round's causal settlement: the producer's named miss, or the kernel's verdict (confirmed or refused). */
+export type JwtCausalSettlement =
+  | Extract<JwtCausalArming, { readonly kind: 'unarmed' }>
+  | { readonly kind: 'settled'; readonly result: CausalProofFacadeResult }
+
 /**
- * The causal veto of a legacy-confirmed `jwt_oauth_bypass` round: a round whose host facts arm the producer and whose
- * request `kernel.evaluateCausalProof` (KIS-tapped) refuses is rejected with the kernel's verbatim causal miss; a round
- * the producer cannot arm (or that the kernel confirms) keeps the legacy verdict (`null`).
+ * Settles a `jwt_oauth_bypass` round on the causal kernel alone: the producer arms the request from the round's own
+ * host facts and broker token custody, and `kernel.evaluateCausalProof` (KIS-tapped: every evaluation persists a
+ * replayable capsule) is the verdict. A round the producer cannot arm is the named miss, never a confirmation.
  */
-export function jwtOauthBypassCausalVeto(
+export function settleJwtOauthBypassCausal(
   core: ProveHostCore,
   state: RoundState,
   arms: JwtCausalArms,
   custody: JwtCausalCustody,
   tamperKind: JwtForgeTechnique,
-  pathTemplate: string | undefined,
-): RoundExecutionResult | null {
+): JwtCausalSettlement {
   const round = {
     exchanges: state.exchanges,
     ledger: roundFactExchanges(core, state),
     deltaMints: state.deltaMints.values(),
   }
   const arming = buildJwtOauthBypassCausalRequest(round, arms, custody, tamperKind)
-  switch (arming.kind) {
-    case 'not_applicable':
-      return null
-    case 'unarmed':
-      core.onCounter?.(`coding_prove.causal_jwt.unarmed.${arming.reason}`)
-      return null
-    case 'armed':
-      break
-    default: {
-      const unreachable: never = arming
-      throw new TypeError(`unknown jwt causal arming ${JSON.stringify(unreachable)}`)
-    }
+  if (arming.kind === 'unarmed') {
+    core.onCounter?.(`coding_prove.causal_jwt.unarmed.${arming.reason}`)
+    return arming
   }
-  const verdict = evaluateCausalProofWithKis(core, arming.request)
-  if (verdict.ok) {
-    core.onCounter?.('coding_prove.causal_jwt.confirmed')
-    return null
-  }
-  core.onCounter?.(`coding_prove.causal_jwt.vetoed.${verdict.rejectCode}`)
-  return causalMissRejection(pathTemplate, verdict, 'protocol_state')
+  const result = evaluateCausalProofWithKis(core, arming.request)
+  core.onCounter?.(
+    result.ok
+      ? 'coding_prove.causal_jwt.confirmed'
+      : `coding_prove.causal_jwt.rejected.${result.rejectCode}`,
+  )
+  return { kind: 'settled', result }
 }

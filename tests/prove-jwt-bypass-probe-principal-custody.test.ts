@@ -16,7 +16,11 @@ import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runt
 
 const SID = 'member-session-9c41d7e2a6b3f508'
 const VALID_TOKEN = 'issued-token-1f2e3d4c5b6a7980'
-const FORGED_TOKEN = 'forged-token-0a9b8c7d6e5f4321'
+/** P2-2B-2: the causal kernel judges only an attested compact JWS; an opaque forged token is refused, never confirmed. */
+const b64u = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
+const FORGED_TOKEN = `${b64u({ alg: 'HS256', typ: 'JWT' })}.${b64u({ sub: 'user-7' })}.${Buffer.from(
+  'forged-signature-0a9b8c7d6e5f4321',
+).toString('base64url')}`
 
 let origin = ''
 let rt: Awaited<ReturnType<typeof createSeamScanRuntime>> | null = null
@@ -63,7 +67,7 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
   rt!.kernel.runProofScript({
     oracle: 'jwt_oauth_bypass',
     script,
-    args: { tamperKind: 'alg_none', base: `/${variant}`, forged: FORGED_TOKEN },
+    args: { tamperKind: 'unverified_signature', base: `/${variant}`, forged: FORGED_TOKEN },
   })
 
 const BASELINE = `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })`
@@ -104,6 +108,7 @@ describe('jwt_oauth_bypass: the tampered probe carries no broker-attached creden
     assert.ok(out.receiptId, 'confirmed verdict carries a receipt id')
     const clean = await prove(s, 'clean')
     assert.equal(clean.confirmed, false, 'token-verifying twin rejects the same choreography')
-    assert.equal(clean.reasonCode, 'jwt_oauth_bypass_tampered_rejected')
+    assert.equal(clean.reasonCode, 'causal_boundary_uncontrolled')
+    assert.match(clean.hint ?? '', /primitive:probe_not_served/)
   })
 })

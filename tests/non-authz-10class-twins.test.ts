@@ -21,6 +21,7 @@ import { timingDoseTrials } from '../src/server/verify/inline/timing-dose-carrie
 import { TranscriptStore } from '../src/server/verify-claims.ts'
 import { readOnlyPremises } from './helpers/mass-assign-premise.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { jwtCausalRequestOf, jwtCausalVerdict } from './helpers/jwt-causal-pin.ts'
 
 const RUN_ID = 'run-c13-10class-twins'
 const OOB_KEY = 'c13-loopback-twin-oob-custody-hmac-key-0001'
@@ -478,7 +479,7 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
 })
 
 describe('non-authz protocol-state twins: jwt / csrf / race / mass assignment (@kernel)', () => {
-  it('jwt_oauth: 3-arm valid / invalid-control / alg-none probe -> protocol_state', async () => {
+  it('jwt_oauth: 3-arm valid / invalid-control / alg-none probe -> causal kernel (P2-2B-2)', async () => {
     const h = b64u(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
     const p = b64u(JSON.stringify({ sub: 'u-100' }))
     const genuine = `${h}.${p}.${createHmac('sha256', JWT_SECRET).update(`${h}.${p}`).digest('base64url')}`
@@ -486,28 +487,20 @@ describe('non-authz protocol-state twins: jwt / csrf / race / mass assignment (@
     for (const fam of FAMILIES) {
       const call = (tok: string) =>
         send('GET', `/${fam}/me`, { headers: { authorization: `Bearer ${tok}` } })
-      const validBaseline = protocolArm(await call(genuine), {
-        principalId: 'alice',
-        credentialFingerprint: fp(genuine),
-      })
-      const invalidControl = protocolArm(await call('garbage.token.x'), {
-        principalId: null,
-        credentialFingerprint: fp('garbage'),
-      })
-      const tamperedProbe = protocolArm(await call(forged), {
-        principalId: null,
-        credentialFingerprint: fp(forged),
-      })
-      const unauthControl = protocolArm(await send('GET', `/${fam}/me`), {
-        principalId: null,
-        credentialFingerprint: null,
-      })
-      const input = { validBaseline, invalidControl, unauthControl, tamperedProbe }
-      const o = dispatchNonAuthzCustody({
-        family: 'protocol_state',
-        input: { oracle: 'jwt_oauth_bypass', input: { tamperKind: 'alg_none', ...input } },
-      })
-      expectTwin(fam, o, 'jwt_oauth')
+      const validBaseline = protocolArm(await call(genuine), { principalId: 'alice' })
+      const invalidControl = protocolArm(await call('garbage.token.x'), { principalId: null })
+      const tamperedProbe = protocolArm(await call(forged), { principalId: null })
+      const unauthControl = protocolArm(await send('GET', `/${fam}/me`), { principalId: null })
+      const round = {
+        tamperKind: 'alg_none',
+        validBaseline,
+        invalidControl,
+        unauthControl,
+        tamperedProbe,
+      }
+      // The loopback served these exact arms; the causal ledger cites the forged token the probe really carried.
+      const v = jwtCausalVerdict(jwtCausalRequestOf(round, { token: forged }))
+      assert.equal(v.confirmed, fam === 'v', `jwt_oauth/${fam}: ${String(v.rejectedBy)}`)
     }
   })
 

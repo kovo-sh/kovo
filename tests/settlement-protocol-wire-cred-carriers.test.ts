@@ -17,7 +17,10 @@ import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { replaysRoundIssuedCredential } from '../src/server/verify/coding-prove/prove-protocol-wire-credentials.ts'
+import {
+  FORGED_ARM_CUSTODY_GAP,
+  replaysRoundIssuedCredential,
+} from '../src/server/verify/coding-prove/prove-protocol-wire-credentials.ts'
 
 const SID = 'member-session-6c1d9e3b7a2f4058'
 const ISSUED_KEY = 'ak-live-Hs4PwQ9tXcVnB2mLzRfKe'
@@ -234,8 +237,15 @@ describe('jwt_oauth_bypass loopback: a genuine issued key in the query or body i
   it('clean twin: a never-issued query key is never flagged as issued by the host scan', async () => {
     const s = [...QUERY_ROUND, ISSUE, queryProbe('kovo.args.forged')].join('\n')
     const vuln = await prove(s, 'vuln')
-    assert.notEqual(vuln.reasonCode, 'missing_protocol_state_custody', summary(vuln))
+    // P2-2B-2: the causal kernel judges only a representable JWS carrier, so the query key is refused as unarmed;
+    // the host scan never names it an issued credential (the forged-arm custody gap).
+    assert.equal(vuln.confirmed, false, summary(vuln))
+    assert.match(vuln.hint ?? '', /causal jwt_oauth_bypass request is unarmed/, summary(vuln))
+    assert.equal((vuln.hint ?? '').includes(FORGED_ARM_CUSTODY_GAP), false, summary(vuln))
     const clean = await prove(s, 'clean')
     assert.equal(clean.confirmed, false, 'strict twin rejects the never-issued key')
+    // Same named refusal as the vulnerable twin: a query-carried key is no representable JWS carrier.
+    assert.equal(clean.reasonCode, 'missing_protocol_state_custody', summary(clean))
+    assert.match(clean.hint ?? '', /request is unarmed \(carrier_unrepresentable\)/, summary(clean))
   })
 })

@@ -6,6 +6,7 @@
  * kernel classifier: arms carry the host-observed comparisons the kernel's verdict already rests on.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
 import type { DynamicPremiseUnresolvedReason } from '../inline/live-dynamic-role-premises.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
@@ -108,6 +109,14 @@ export type ResolvedProtocolCustodySubGap =
   /** Several probe-operation `csrf_bypass` controls no single causal receipt resolves (`prove-csrf-control-selection.ts`). */
   | { readonly gap: 'ambiguous_csrf_control'; readonly refusal: CausalSlotRefusal['kind'] }
 
+/**
+ * A `protocol_state` settlement sub-oracle: a legacy kernel `ProtocolStateOracleRequest` arm, or (P2-2B-2) the
+ * `jwt_oauth_bypass` family the causal kernel settles alone (`evaluateCausalProof`, no legacy sub-oracle).
+ */
+export type ProtocolSubOracle =
+  | ProtocolStateOracleRequest['oracle']
+  | JwtOauthBypassCausalRequest['family']
+
 /** The 10 closed protocol-custody sub-gaps: an unresolved sub-oracle carries none, the 9 others the resolved one. */
 type ProtocolCustodyGapFacts =
   | {
@@ -117,7 +126,7 @@ type ProtocolCustodyGapFacts =
     }
   | {
       readonly kind: 'protocol_custody_gap'
-      readonly subOracle: ProtocolStateOracleRequest['oracle']
+      readonly subOracle: ProtocolSubOracle
       readonly subGap: ResolvedProtocolCustodySubGap
     }
 
