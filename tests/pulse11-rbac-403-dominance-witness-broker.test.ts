@@ -138,7 +138,9 @@ async function scenario(
   const personaInfoOf = infoOfIn(cast)
   // `production`: the settlement's witness-only order, re-read from the live ledger (as the settlement wires it).
   const rank = () =>
-    order === 'production' ? settlementPersonaOrder({ roleWitnesses, personaInfoOf }).outranks : order
+    order === 'production'
+      ? settlementPersonaOrder({ roleWitnesses, personaInfoOf }).outranks
+      : order
   const out = await completeRbacCausalArms(
     {
       personas: cast,
