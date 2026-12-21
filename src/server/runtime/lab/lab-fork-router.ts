@@ -192,13 +192,14 @@ function parsePostgresUrl(value: string): { readonly prefix: string; readonly ur
 
 /**
  * Every database a postgres URL can select: the path (hierarchical `/app` or JDBC opaque `app`), the libpq `dbname`
- * query parameter, and, when both are absent, the libpq default (the URL's user name). `null` = undecodable.
+ * query parameter, and, when both are absent, the libpq default: the user name, from the authority or a libpq `user`
+ * query parameter (either may win, so both are candidates). `null` = undecodable.
  */
 function postgresUrlDatabases(url: URL): readonly (string | null)[] {
   const path = decodeOrNull(url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname)
   const params = url.searchParams.getAll('dbname')
   if (path !== '' || params.length > 0) return [path, ...params]
-  return [decodeOrNull(url.username)]
+  return [decodeOrNull(url.username), ...url.searchParams.getAll('user')]
 }
 
 /** The libpq conninfo's selected databases: every `dbname`, or the libpq default (`user`) without one. */
