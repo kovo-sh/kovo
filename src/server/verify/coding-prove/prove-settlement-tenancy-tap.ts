@@ -1,11 +1,18 @@
 /**
- * C96 M3 SC-4 settlement tenancy tap (`layer: verify`): the prove host core's kernel records every tenancy evaluation a
- * round's settlement phase makes, scoped by async context to that round, so the quiet-window dry check
- * (`dryQuiesceEligibilityOf` in `prove-quiet-window.ts`) can re-judge the round's own race-rejected kernel input. A pure
- * observer: the settlement reads the untouched kernel's verdict object as-is.
+ * C96 M3 SC-4 settlement tap (`layer: verify`): the prove host core's kernel records every tenancy evaluation and every
+ * causal-proof evaluation a round's settlement phase makes, scoped by async context to that round (concurrent rounds
+ * never share a sink; no module-global WeakMap couples them), so the quiet-window dry check
+ * (`dryQuiesceEligibilityOf` in `prove-quiet-window.ts`) can re-judge the round's own race-rejected kernel input, and a
+ * DB-bracket settlement's `db_row_diff_origin_not_quiesced` outcome is observable on its exact `CausalProofRequest`
+ * (DBOP M2). A pure observer: the settlement reads the untouched kernel's verdict object as-is.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { BoundKernel } from '../../kernel/index.ts'
+import type {
+  BoundKernel,
+  CausalProofFacade,
+  CausalProofFacadeResult,
+  CausalProofRequest,
+} from '../../kernel/index.ts'
 
 type TenancyKernelInput = Parameters<BoundKernel['evaluateTenancyCanary']>[0]
 type TenancyKernelVerdict = ReturnType<BoundKernel['evaluateTenancyCanary']>
@@ -16,24 +23,55 @@ export interface TappedTenancyEvaluation {
   readonly verdict: TenancyKernelVerdict
 }
 
-/** The settling round's tenancy evaluation sink (async-context scoped: concurrent rounds never share one). */
-const settlementTenancyTap = new AsyncLocalStorage<TappedTenancyEvaluation[]>()
+/** One causal-proof kernel evaluation a round's settlement made: the exact request and the kernel's own result. */
+export interface TappedCausalEvaluation {
+  readonly request: CausalProofRequest
+  readonly result: CausalProofFacadeResult
+}
+
+/** One settling round's sinks (filled only inside its {@link tapSettlement} phase). */
+export interface SettlementTap {
+  readonly tenancy: TappedTenancyEvaluation[]
+  readonly causal: TappedCausalEvaluation[]
+}
+
+/** A fresh, empty per-round sink. */
+export const openSettlementTap = (): SettlementTap => ({ tenancy: [], causal: [] })
+
+/** The settling round's sink (async-context scoped: concurrent rounds never share one). */
+const settlementTap = new AsyncLocalStorage<SettlementTap>()
 
 /**
- * C96 M3 SC-4: the host core's kernel with every tenancy evaluation made inside a {@link tapSettlementTenancy} phase
- * recorded into that phase's sink (verbatim delegation: the settlement reads the untouched kernel's own verdict object;
- * outside a tapped phase nothing is recorded). Bound once per core, so the core keeps its identity.
+ * C96 M3 SC-4: the host core's kernel with every tenancy and causal-proof evaluation made inside a
+ * {@link tapSettlement} phase recorded into that phase's sink (verbatim delegation: the settlement reads the untouched
+ * kernel's own verdict object; outside a tapped phase nothing is recorded). Bound once per core (stable identity).
  */
 export function tappedSettlementKernel(kernel: BoundKernel): BoundKernel {
   const evaluateTenancyCanary: BoundKernel['evaluateTenancyCanary'] = input => {
     const verdict = kernel.evaluateTenancyCanary(input)
-    settlementTenancyTap.getStore()?.push({ input, verdict })
+    settlementTap.getStore()?.tenancy.push({ input, verdict })
     return verdict
   }
-  return { ...kernel, evaluateTenancyCanary }
+  // The facade's overloads differ only in the narrower cross-tenant result type: one delegating body serves both.
+  const evaluateCausalProof = ((request: CausalProofRequest): CausalProofFacadeResult => {
+    const result = kernel.evaluateCausalProof(request)
+    settlementTap.getStore()?.causal.push({ request, result })
+    return result
+  }) as CausalProofFacade
+  return { ...kernel, evaluateTenancyCanary, evaluateCausalProof }
 }
 
-/** Run one round's settlement phase with its tenancy evaluations recorded into `sink` (the dry check's input). */
-export function tapSettlementTenancy<T>(sink: TappedTenancyEvaluation[], phase: () => T): T {
-  return settlementTenancyTap.run(sink, phase)
+/** Run one round's settlement phase with its kernel evaluations recorded into `sink` (the dry checks' input). */
+export function tapSettlement<T>(sink: SettlementTap, phase: () => T): T {
+  return settlementTap.run(sink, phase)
+}
+
+/** The DB-row stage reject a quiet-window replay may clear (a concurrent mutator raced the bracket's seq span). */
+export const DB_ROW_QUIESCE_RACE_REJECT = 'db_row_diff_origin_not_quiesced'
+
+/** The round's tapped causal evaluations the kernel rejected as {@link DB_ROW_QUIESCE_RACE_REJECT}, verbatim. */
+export function dbRowQuiesceRacesOf(tap: SettlementTap): readonly TappedCausalEvaluation[] {
+  return tap.causal.filter(
+    ({ result }) => !result.ok && result.unsat.reason === DB_ROW_QUIESCE_RACE_REJECT,
+  )
 }

@@ -24,7 +24,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import {
   tappedSettlementKernel,
-  tapSettlementTenancy,
+  openSettlementTap,
+  tapSettlement,
   type TappedTenancyEvaluation,
 } from '../src/server/verify/coding-prove/prove-settlement-tenancy-tap.ts'
 import {
@@ -181,22 +182,22 @@ const racedInput = (foreignMutationsInWindow: number): TenancyInput =>
 
 /** One tapped settlement phase over `kernel` evaluating `input`: the evaluations the dry check reads. */
 function settleTapped(kernel: BoundKernel, input: TenancyInput): TappedTenancyEvaluation[] {
-  const sink: TappedTenancyEvaluation[] = []
-  tapSettlementTenancy(sink, () => tappedSettlementKernel(kernel).evaluateTenancyCanary(input))
-  return sink
+  const sink = openSettlementTap()
+  tapSettlement(sink, () => tappedSettlementKernel(kernel).evaluateTenancyCanary(input))
+  return sink.tenancy
 }
 
 describe('SC-4 dry quiesce eligibility (pure kernel, boolean gate only)', () => {
   it('the settlement tap delegates verbatim and records only inside a tapped phase', () => {
     const { kernel } = windowKernel(true)
     const tapped = tappedSettlementKernel(kernel)
-    const sink: TappedTenancyEvaluation[] = []
-    const verdict = tapSettlementTenancy(sink, () => tapped.evaluateTenancyCanary(racedInput(1)))
+    const sink = openSettlementTap()
+    const verdict = tapSettlement(sink, () => tapped.evaluateTenancyCanary(racedInput(1)))
     assert.equal(verdict.rejectedBy, QUIET_WINDOW_RACE_REJECT)
-    assert.equal(sink.length, 1)
-    assert.equal(sink[0]!.verdict, verdict, 'the settlement reads the kernel verdict as-is')
+    assert.equal(sink.tenancy.length, 1)
+    assert.equal(sink.tenancy[0]!.verdict, verdict, 'the settlement reads the kernel verdict as-is')
     tapped.evaluateTenancyCanary(racedInput(1))
-    assert.equal(sink.length, 1, 'outside a tapped settlement phase nothing is recorded')
+    assert.equal(sink.tenancy.length, 1, 'outside a tapped settlement phase nothing is recorded')
   })
 
   it('replays when a quiet wire would flip the race reject to confirmed (eligible)', () => {

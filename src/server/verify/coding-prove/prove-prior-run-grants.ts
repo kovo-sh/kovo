@@ -431,30 +431,105 @@ export function proveOriginQuiesceWindow(
   const end = [...facts, ...controls.filter(f => f.seq > anchor.seq)].reduce((a, f) =>
     f.seq > a.seq ? f : a,
   )
-  const plane = evidenceStatePlane(evidence)
-  const domainOrigins = statePlaneDomainOrigins(
-    statePlaneDomainOf(plane, scope.inScopeOrigins, anchor.origin),
+  const domain = new Set(planeDomainOriginsOf(evidence, scope, anchor.origin))
+  if ([...facts, ...controls].some(f => !domain.has(planeOriginKey(f.origin))))
+    return unquiesced('intervening_mutations_not_excluded')
+  return proveOriginQuiesceBySeqSpan(
+    evidence,
+    round,
+    { startSeq: anchor.seq, endSeq: end.seq, anchorOrigin: anchor.origin, opening: FACT_ANCHORED },
+    scope,
   )
+}
+
+const planeDomainOriginsOf = (
+  evidence: Extract<ProveEvidenceBinding, { kind: 'recorded' }>,
+  scope: RoundQuiesceScope,
+  anchorOrigin: string,
+): readonly string[] =>
+  statePlaneDomainOrigins(
+    statePlaneDomainOf(evidenceStatePlane(evidence), scope.inScopeOrigins, anchorOrigin),
+  )
+
+/**
+ * How a {@link ProveQuiesceSeqSpan} opened. `fact_anchored`: on a recorded judged fact of the round (its own `seq`).
+ * `cursor` (DBOP M2, E7): on a host fact-log seq cursor sampled before the bracket's first read, so no warmup hop is
+ * needed to anchor it; `heldTokens` are the round's granted lease tokens on the plane domain at that moment. A token no
+ * longer held when the proof is minted was yielded (a throttle sleep) or released inside the span: the hold was not
+ * continuous, so the span is `unquiesced` (`round_lease_yielded_in_span`), fail closed.
+ */
+export type QuiesceSpanOpening =
+  | { readonly kind: 'fact_anchored' }
+  | { readonly kind: 'cursor'; readonly heldTokens: readonly string[] }
+
+const FACT_ANCHORED: QuiesceSpanOpening = Object.freeze({ kind: 'fact_anchored' })
+
+/**
+ * One proof window on the run fact-log `seq` axis, INCLUSIVE at both ends: every fact landed at `startSeq` or later
+ * (through `endSeq`, or later when dispatched before `endSeq`) is in the window, and an unrecorded dispatch settled at
+ * the `startSeq` high-water counts as overlapping (ambiguous order fails closed). `anchorOrigin` keys the plane domain.
+ */
+export interface ProveQuiesceSeqSpan {
+  readonly startSeq: number
+  readonly endSeq: number
+  readonly anchorOrigin: string
+  readonly opening: QuiesceSpanOpening
+}
+
+function spanHoldYielded(opening: QuiesceSpanOpening, lease: RoundLeaseWindow): boolean {
+  switch (opening.kind) {
+    case 'fact_anchored':
+      return false
+    case 'cursor': {
+      const held = new Set(lease.kind === 'round_lease' ? lease.heldTokens : [])
+      return opening.heldTokens.some(t => !held.has(t))
+    }
+    default:
+      return assertNever(opening, 'QuiesceSpanOpening')
+  }
+}
+
+const isSeq = (n: number): boolean => Number.isSafeInteger(n) && n >= 0
+
+/**
+ * DBOP M2 (E7): the broker origin quiescence over an inclusive seq span `[startSeq, endSeq]` (anchor `startSeq`, never
+ * `startSeq + 1`), the one mint {@link proveOriginQuiesceWindow} delegates to. Over the anchor origin's plane domain,
+ * a mutating hop landed before `startSeq` advances `epochStart`; a round hop in the span is the round's own; any other
+ * mutating hop landed at or after `startSeq` and dispatched before `endSeq` (or unrecorded and overlapping the span)
+ * is a foreign mutation in the window. A malformed span (`startSeq > endSeq`, a non-integer) or a cursor hold yielded
+ * inside the span is `unquiesced`; an abandoned-span overflow or an uncertain lease epoch mints `uncertainEpoch`.
+ */
+export function proveOriginQuiesceBySeqSpan(
+  evidence: ProveEvidenceBinding,
+  round: readonly { readonly exchangeId: string }[],
+  span: ProveQuiesceSeqSpan,
+  scope: RoundQuiesceScope,
+): ProveQuiesceWindow {
+  if (evidence.kind === 'unbound')
+    return { kind: 'single_worker_transcript', reason: evidence.reason }
+  const { startSeq, endSeq } = span
+  if (!isSeq(startSeq) || !isSeq(endSeq) || startSeq > endSeq)
+    return unquiesced('quiesce_seq_span_malformed')
+  const domainOrigins = planeDomainOriginsOf(evidence, scope, span.anchorOrigin)
+  const lease = scope.leaseWindowOf(domainOrigins)
+  if (spanHoldYielded(span.opening, lease)) return unquiesced('round_lease_yielded_in_span')
   const domain = new Set(domainOrigins)
   // A dispatch / fact origin that does not parse may be any domain origin (fail closed: it is in the domain).
   const inDomain = (o: string): boolean => !URL.canParse(o) || domain.has(planeOriginKey(o))
-  if ([...facts, ...controls].some(f => !domain.has(planeOriginKey(f.origin))))
-    return unquiesced('intervening_mutations_not_excluded')
   const dispatches = originDispatchLedgerOf(evidence.factLog)
-  const unrecorded = dispatches.unrecordedInWindow({ anchorSeq: anchor.seq, endSeq: end.seq })
+  const unrecorded = dispatches.unrecordedInWindow({ anchorSeq: startSeq, endSeq })
   // An abandoned span evicted past the registered ceiling may sit in this window, or the round's lease retired an
   // in-flight hop: the counters may miss a mutation, so the epoch is uncertain (fail closed in the kernel).
-  const uncertainEpoch =
-    unrecorded.abandonedOverflowed || leaseEpochUncertain(scope.leaseWindowOf(domainOrigins))
+  const uncertainEpoch = unrecorded.abandonedOverflowed || leaseEpochUncertain(lease)
   const own = new Set(round.map(e => e.exchangeId))
   let epochStart = 0
   let ownMutatingExchanges = 0
   let foreignMutationsInWindow = 0
   for (const f of evidence.factLog.orderedExchanges()) {
     if (!inDomain(f.origin) || isNonMutatingHop(f)) continue
-    if (f.seq < anchor.seq) epochStart += 1
-    else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= end.seq ? 1 : 0
-    else if (dispatches.dispatchedAfterSeq(f) < end.seq) foreignMutationsInWindow += 1
+    if (f.seq < startSeq) epochStart += 1
+    else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= endSeq ? 1 : 0
+    else if (dispatches.dispatchedAfterSeq(f) < endSeq) foreignMutationsInWindow += 1
   }
   for (const d of unrecorded.spans)
     if (!isReplaySafeReadMethod(d.method) && inDomain(d.origin)) foreignMutationsInWindow += 1
@@ -478,7 +553,12 @@ export function proveOriginQuiesceWindow(
  * the fact-log counts speak.
  */
 export type RoundLeaseWindow =
-  | { readonly kind: 'round_lease'; readonly uncertainEpoch: boolean }
+  | {
+      readonly kind: 'round_lease'
+      readonly uncertainEpoch: boolean
+      /** The granted lease tokens the round holds on the domain now (a seq-span cursor's yield check). */
+      readonly heldTokens: readonly string[]
+    }
   | { readonly kind: 'hop_lease' }
 export type RoundLeaseWindowOf = (domainOrigins: readonly string[]) => RoundLeaseWindow
 
@@ -519,13 +599,14 @@ export function roundQuiesceScopeOf(
       return {
         kind: 'round_lease',
         uncertainEpoch: tokens.some(t => port.snapshot(t).uncertainEpoch),
+        heldTokens: tokens,
       }
     } catch (err) {
       const code = (err as { code?: unknown } | null)?.code
       core.onCounter?.(
         `coding_prove.quiesce.snapshot_failed.${typeof code === 'string' ? code : 'error'}`,
       )
-      return { kind: 'round_lease', uncertainEpoch: true }
+      return { kind: 'round_lease', uncertainEpoch: true, heldTokens: tokens }
     }
   }
   return { inScopeOrigins: core.allowedOrigins, leaseWindowOf }
