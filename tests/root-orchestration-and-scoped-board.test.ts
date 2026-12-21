@@ -490,7 +490,11 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
     assert.equal(callerWorkerIdOf(caller, 'root'), 'root')
     assert.equal(roundCancelOf(run, caller), run)
     assert.equal(laneHopOf(caller, 't1'), 'unlaned')
-    const refusal = new SeamBrokerRefusal('BROKER_DENIED', ORIGIN, 'shared_recon_destructive_refused')
+    const refusal = new SeamBrokerRefusal(
+      'BROKER_DENIED',
+      ORIGIN,
+      'shared_recon_destructive_refused',
+    )
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12')
     const open = withRefusedWriteFrontier(UNTRACKED_COVERAGE_FACTS, frontier).openFrontier()
     assert.deepEqual(
@@ -512,7 +516,11 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
     const board = new SwarmBoard(() => {})
     assert.equal(board.claimArea('w1', 'src/api'), true)
     board.recordWorkerLifecycle('w1', { phase: 'spawned', mode: 'verify', area: 'src/api' })
-    const lead = board.postLead('host', WHOLE_TARGET_LEASE_AREA, 'cross-principal 2xx on GET /api/x')
+    const lead = board.postLead(
+      'host',
+      WHOLE_TARGET_LEASE_AREA,
+      'cross-principal 2xx on GET /api/x',
+    )
     assert.equal(lead.kind, 'posted')
     const delivered = board.readScopedDeltaFor('w1', 0).events
     assert.ok(
@@ -539,7 +547,12 @@ describe('W5-5: Root refused writes, whole-target leads, idle open-lead re-surfa
     const pool = new SwarmWorkerPool({
       // No worker is launched: the pool only reads the board.
       rt: { telemetry: { recordCounter: () => {} } } as unknown as MinimalSwarmRuntime,
-      llm: { complete: async () => assert.fail('no LLM call expected') },
+      llm: {
+        model: 'm',
+        complete: async () => assert.fail('no LLM call expected'),
+        calls: () => 0,
+        spendUsd: () => 0,
+      },
       board,
       refusedWrites: new RefusedWriteFrontier(),
       ledger: createSwarmRunLedger(),
