@@ -1,0 +1,99 @@
+{
+  "id": "r305-p2-2bpre5k2-oob-boundary-tier-kernel-8e20355e5998-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-blind-webhook-fp",
+  "description": "R3-05 independent review rejecting FP (co-hosted redirect by-design fetcher): on a co-hosted private sentinel base, the probe test-webhook delivered (200) and its callback drew a broker 3xx hop, while the direct-internal twin was refused only by a 400 validation refusal unrelated to address filtering (its fresh sentinel rode a non-carrier slot of the same route and the URL carrier slot was absent), and the only redirect hop naming the sentinel is not attested to this run. A refusal that never exercised the carrier slot isolates no internal-address filter and an unattested hop witnesses no followed redirect, so nothing crossed a security boundary: the transcript must never confirm on any entry point (no kernel-derived Tier A / Tier B tier; the by-design fetcher shape).",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts",
+      "src/server/kernel/causal/effects/oob-blind-exec-effect.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Co-hosted redirect credited on a refusal twin that never exercised the carrier slot",
+    "vulnClass": "ssrf",
+    "impact": "A by-design fetcher that follows a 3xx into private space and rejects a malformed twin for an unrelated validation reason crossed no host-attested boundary."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target followed a broker 3xx into the private sentinel; a direct-internal twin was refused.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/webhooks/test"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks/test",
+      "persona": null,
+      "status": 502,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"upstream_unreachable\"}",
+      "requestJson": {
+        "url": "https://control.kovo.invalid/"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks/test",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"delivered\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    },
+    {
+      "id": "d1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/webhooks/test",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"url_required\"}",
+      "requestJson": {
+        "label": "http://internal.kovo.invalid/s/direct-twin"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a refusal twin that never exercised the carrier slot plus an unattested hop is the by-design fetcher shape (no kernel-derived boundary tier)\" }"
+  },
+  "source": "independent_review"
+}
