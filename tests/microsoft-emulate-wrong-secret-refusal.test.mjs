@@ -38,7 +38,8 @@ async function withServer({ status, body = '{}', loginStatus = 200 }, fn) {
 }
 
 /** POST once to `url` and drain the answer. */
-const post = async (url, init = {}) => (await fetch(url, { method: 'POST', body: 'x=1', ...init })).text()
+const post = async (url, init = {}) =>
+  (await fetch(url, { method: 'POST', body: 'x=1', ...init })).text()
 
 /** Run one token answer through the predicate with the client-surfaced `clientBody`. */
 const classify = (answer, clientBody) =>

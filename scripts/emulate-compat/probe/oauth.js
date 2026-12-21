@@ -102,7 +102,10 @@ export async function wrongSecretRefused(opts) {
   try {
     config = await configure(wrong)
   } catch (err) {
-    return differs(`${what}: client setup failed before any token request: ${describe(err)}`, 'unknown')
+    return differs(
+      `${what}: client setup failed before any token request: ${describe(err)}`,
+      'unknown',
+    )
   }
   const tokenEndpoint = config.serverMetadata().token_endpoint
   const mark = wire.length
@@ -110,6 +113,11 @@ export async function wrongSecretRefused(opts) {
     const tokens = await exchangeCode(config, wrong)
     return refusedAtTokenEndpoint(what, mark, tokenEndpoint, tokens)
   } catch (err) {
-    return refusedAtTokenEndpoint(`${what} (${describe(err)})`, mark, tokenEndpoint, tokenErrorBody(err))
+    return refusedAtTokenEndpoint(
+      `${what} (${describe(err)})`,
+      mark,
+      tokenEndpoint,
+      tokenErrorBody(err),
+    )
   }
 }

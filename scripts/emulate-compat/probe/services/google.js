@@ -32,7 +32,9 @@ export async function run({ seed }) {
   let access_token
   const signIn = await p('oidc sign-in for the API probes', async () => {
     access_token = (await codeFlow({ ...oauth, style: 'client_secret_post' })).access_token
-    return typeof access_token === 'string' ? works() : differs('token response has no access_token', 'yes')
+    return typeof access_token === 'string'
+      ? works()
+      : differs('token response has no access_token', 'yes')
   })
   if (signIn.result.kind !== 'works') return [...out, signIn]
   const opts = token => ({

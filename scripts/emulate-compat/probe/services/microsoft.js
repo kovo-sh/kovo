@@ -75,7 +75,10 @@ export async function run({ seed }) {
           { execute: [client.allowInsecureRequests] },
         )
       } catch (err) {
-        return differs(`${what}: discovery failed before any token request: ${describe(err)}`, 'unknown')
+        return differs(
+          `${what}: discovery failed before any token request: ${describe(err)}`,
+          'unknown',
+        )
       }
       const tokenEndpoint = config.serverMetadata().token_endpoint
       const mark = wire.length
