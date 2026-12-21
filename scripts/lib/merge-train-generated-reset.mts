@@ -13,6 +13,8 @@
  *   - `shrink-only-ratchet`: the batch's own sanctioned adds (array records carrying a non-empty `owner` + `ticket`
  *     and a current `YYYY-MM-DD` `expires`: check-unwired's `--allow-add-with-ticket` contract, plus every scalar
  *     member equal to such a record's `key`) are carried onto the base copy, then the row's generator prunes it.
+ *     A new `ticketedAdditions` record also needs an `Allow-unwired-ticket: <ticket>` trailer in base..tip
+ *     (unwired-ticket-gate.mts); without one it is never carried, so the merged-tree check fails on the branch.
  *     When the host fence (ratchet-regen-fence.mts `fenceRatchetRegen`) sees a new key or
  *     raised count (e.g. base-grandfathered entries the generator re-emits), the regen's shrink-only subset is kept if
  *     it adds nothing over base and the row's own check passes on it, so the batch's prunes still land.
@@ -70,6 +72,11 @@ import {
   type RegistryRow,
 } from './merge-train-regen-registry.mts'
 import { trainTriggerRows } from './merge-train-regen-scope.mts'
+import {
+  allowedUnwiredTickets,
+  TICKETED_ADDITIONS_FIELD,
+  ticketAuthorized,
+} from './unwired-ticket-gate.mts'
 import {
   type FencedRatchetRegen,
   fenceRatchetRegen,
@@ -145,9 +152,16 @@ function sortedLikeGenerator(els: readonly unknown[]): unknown[] {
 
 /**
  * `baseText` plus the batch's sanctioned adds from `tipText` (see the module doc): per top-level array, tip records
- * absent from base by `key`, then tip scalar members equal to a carried key and absent from base. Throws on non-JSON.
+ * absent from base by `key`, then tip scalar members equal to a carried key and absent from base. A new
+ * `ticketedAdditions` record is carried only when an `Allow-unwired-ticket` trailer in base..tip names its ticket
+ * (`allowed()`, read lazily; unwired-ticket-gate.mts): the list is shrink-only otherwise. Throws on non-JSON.
  */
-function carryTicketedAdds(baseText: string, tipText: string, today: string): string {
+function carryTicketedAdds(
+  baseText: string,
+  tipText: string,
+  today: string,
+  allowed: () => ReadonlySet<string>,
+): string {
   const base: unknown = JSON.parse(baseText)
   const tip: unknown = JSON.parse(tipText)
   if (!isRecord(base) || !isRecord(tip)) return baseText
@@ -157,7 +171,17 @@ function carryTicketedAdds(baseText: string, tipText: string, today: string): st
   for (const [field, els] of arrays) {
     const had = Array.isArray(base[field]) ? (base[field] as unknown[]) : []
     const keys = new Set(had.filter(isRecord).map(e => e.key))
-    const adds = els.filter(el => sanctioned(el, today) && !keys.has(el.key))
+    const fresh = els.filter(el => sanctioned(el, today) && !keys.has(el.key))
+    const refused =
+      field === TICKETED_ADDITIONS_FIELD && fresh.length
+        ? fresh.filter(el => !ticketAuthorized(el as { ticket?: unknown }, allowed()))
+        : []
+    for (const el of refused)
+      say(
+        `GENERATED_RESET_TICKET_REFUSED field=${field} key=${(el as { key: string }).key} ` +
+          `ticket=${String((el as { ticket?: unknown }).ticket)} (no Allow-unwired-ticket trailer in base..tip)`,
+      )
+    const adds = fresh.filter(el => !refused.includes(el))
     for (const el of adds) carried.add((el as { key: string }).key)
     if (adds.length) out[field] = sortedLikeGenerator([...had, ...adds])
   }
@@ -273,7 +297,10 @@ function resetRow(
         : { kind: 'infra_fault', reason: out.detail }
     }
     case 'shrink-only-ratchet': {
-      const carried = carryTicketedAdds(baseText, tipText, new Date().toISOString().slice(0, 10))
+      let tickets: ReadonlySet<string> | null = null
+      const allowed = () => (tickets ??= allowedUnwiredTickets(c.repo, c.base, c.tip, c.env))
+      const today = new Date().toISOString().slice(0, 10)
+      const carried = carryTicketedAdds(baseText, tipText, today, allowed)
       // A carried copy its own codec rejects is discarded, never a fault: the regen starts from the base copy.
       const defect = carried === baseText ? null : ratchetCopyDefect(carried)
       if (defect !== null)

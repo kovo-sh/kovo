@@ -117,8 +117,11 @@ export interface BaseRatchetGateInput<T> {
   /** The branch's committed baseline (null when missing on the branch). */
   readonly candidate: T | null
   readonly parse: (text: string, label: string) => T
-  /** One human-readable reason per allowance the candidate raises (or ratchet entry it drops) vs the base. */
-  readonly compare: (base: T, candidate: T) => string[]
+  /**
+   * One human-readable reason per allowance the candidate raises (or ratchet entry it drops) vs the base. `baseRef`
+   * is the resolved base ref (e.g. for a `baseRef..HEAD` commit-trailer read); a throw propagates (fail closed).
+   */
+  readonly compare: (base: T, candidate: T, baseRef: string) => string[]
   /** Defaults to `process.env.KOVO_GATE_BASE_REF`; empty / unset disables the comparison. */
   readonly baseRef?: string
 }
@@ -149,7 +152,7 @@ export function enforceBaseRatchet<T>(input: BaseRatchetGateInput<T>): BaseRatch
         // The branch removed the ratchet: a verdict on the branch (exit 1, FAIL), never an inconclusive exit 2.
         return { exitCode: 1, messages: [deleted] }
       }
-      const raised = input.compare(base.baseline, input.candidate)
+      const raised = input.compare(base.baseline, input.candidate, baseRef)
       if (raised.length === 0) return { exitCode: 0, messages: [] }
       return {
         exitCode: 1,
