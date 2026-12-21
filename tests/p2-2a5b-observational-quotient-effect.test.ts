@@ -48,7 +48,20 @@ const CANARY = {
   true_2: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
   false_2: '5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b',
 } as const
+/**
+ * Observational-plane operands (`http`, `snap`): each round's true / false pair is one word-token, character and
+ * operator-pattern multiset (`x.y` vs `y.x` over fresh words, as the host minter), carrying the baseline verbatim.
+ */
 const SLOT: Record<QuotientArmName, string> = {
+  base_1: 'widget',
+  base_2: 'widget',
+  true_1: 'widget~k3q.m7z~k3q.m7z',
+  false_1: 'widget~k3q.m7z~m7z.k3q',
+  true_2: 'widget~p4r.n8s~p4r.n8s',
+  false_2: 'widget~p4r.n8s~n8s.p4r',
+}
+/** Wire-plane operands: every injected arm carries its own host-minted canary (distinct by design). */
+const WIRE_SLOT: Record<QuotientArmName, string> = {
   base_1: 'widget',
   base_2: 'widget',
   true_1: `widget-${CANARY.true_1}-p1`,
@@ -124,7 +137,7 @@ function build(plane: Plane): { input: Input; probeId: string } {
         operation: '',
         leaves: [
           { path: 'page', value: '1' },
-          { path: 'q', value: SLOT[n] },
+          { path: 'q', value: (plane === 'wire' ? WIRE_SLOT : SLOT)[n] },
         ],
       },
       response: {
@@ -454,15 +467,14 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
     readonly status: number
     readonly body: string
   }
-  const pin = JSON.parse(
-    readFileSync(
-      new URL('./parity/corpus/r305-p2-2a5b-observational-quotient-fp.json', import.meta.url),
-      'utf8',
-    ),
-  ) as {
+  interface Pin {
     readonly expected: { readonly confirmed: boolean }
     readonly exchanges: readonly PinExchange[]
   }
+  const loadPin = (id: string): Pin =>
+    JSON.parse(readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8')) as Pin
+  const pin = loadPin('r305-p2-2a5b-observational-quotient-fp')
+  const operandPin = loadPin('r305-p2-2a5b-oq-operand-control-c25f60ed4b54-fp')
   const ID: Record<QuotientArmName, string> = {
     base_1: 'b1',
     base_2: 'b2',
@@ -472,10 +484,13 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
     false_2: 'f2',
   }
   /** The pin's recorded exchanges in send order (array index = host order), decoded once through `URL`. */
-  const fromPin = (edit: (byId: Map<string, Draft<PinExchange>>) => void = () => {}): Input => {
-    const byId = new Map(pin.exchanges.map(e => [e.id, { ...e } as Draft<PinExchange>]))
+  const fromPin = (
+    edit: (byId: Map<string, Draft<PinExchange>>) => void = () => {},
+    from: Pin = pin,
+  ): Input => {
+    const byId = new Map(from.exchanges.map(e => [e.id, { ...e } as Draft<PinExchange>]))
     edit(byId)
-    const order = pin.exchanges.map(e => e.id)
+    const order = from.exchanges.map(e => e.id)
     const arms = Object.fromEntries(
       NAMES.map(n => {
         const e = byId.get(ID[n])!
@@ -507,11 +522,118 @@ describe('observational_quotient: R3-05 FP parity pin replay', () => {
     expectReject(r, 'causal_effect_unwitnessed', 'volatile baselines')
     assert.equal(reason(r), 'ambiguous_baseline_volatile')
   })
-  test('vulnerable twin: agreeing baselines confirm', () => {
+  test('operand-control pin: a clean token search rejects operand_token_asymmetry (pin expects confirmed=false)', () => {
+    assert.equal(operandPin.expected.confirmed, false)
     const r = evaluateObservationalQuotientEffect(
       't2',
-      fromPin(byId => void (byId.get('b2')!.body = byId.get('b1')!.body)),
+      fromPin(() => {}, operandPin),
+    )
+    expectReject(r, 'causal_boundary_uncontrolled', 'a token search splits asymmetric operands')
+    assert.equal(reason(r), 'operand_token_asymmetry')
+  })
+  const agreeing = (byId: Map<string, Draft<PinExchange>>): void =>
+    void (byId.get('b2')!.body = byId.get('b1')!.body)
+  test("agreeing baselines over the pin's asymmetric operands (`>=` vs `=`) reject operand_token_asymmetry", () => {
+    const r = evaluateObservationalQuotientEffect('t2', fromPin(agreeing))
+    expectReject(r, 'causal_boundary_uncontrolled', 'an adjacency filter splits the arms')
+    assert.equal(reason(r), 'operand_token_asymmetry')
+  })
+  test('vulnerable twin: agreeing baselines over symmetric operands confirm', () => {
+    const r = evaluateObservationalQuotientEffect(
+      't2',
+      fromPin(byId => {
+        agreeing(byId)
+        for (const [id, q] of [
+          ['t1', 'lamp~k3q.m7z~k3q.m7z'],
+          ['f1', 'lamp~k3q.m7z~m7z.k3q'],
+          ['f2', 'lamp~p4r.n8s~n8s.p4r'],
+          ['t2', 'lamp~p4r.n8s~p4r.n8s'],
+        ] as const)
+          byId.get(id)!.pathAndQuery = `/api/v1/catalog?q=${encodeURIComponent(q)}`
+      }),
     )
     assert.equal(reason(r), 'confirmed')
+  })
+})
+
+describe('observational_quotient: operand control on the observational planes (post-merge R3-05 P0)', () => {
+  const withSlots = (slots: Partial<Record<QuotientArmName, string>>) => (i: Input) => {
+    for (const [n, value] of Object.entries(slots)) setSlot(i, n as QuotientArmName, value)
+  }
+  /** A clean token search: true arms add a word every baseline item carries, false arms one no item carries. */
+  const SEARCH_TOKEN = withSlots({
+    true_1: 'widget blue',
+    false_1: 'widget zq7x',
+    true_2: 'widget steel',
+    false_2: 'widget pq4w',
+  })
+  /** A clean label write that case-folds: true arms are case variants of the baseline, false arms another word. */
+  const CASE_FOLD_WORD = withSlots({
+    true_1: 'WIDGET',
+    false_1: 'gadget',
+    true_2: 'Widget',
+    false_2: 'gizmo',
+  })
+  /** Case variants with a symmetric (permuted) false twin: only a normalizer collapses true onto the baseline. */
+  const CASE_FOLD_PERMUTED = withSlots({
+    base_1: 'x7k.q2m',
+    base_2: 'x7k.q2m',
+    true_1: 'X7K.Q2M',
+    false_1: 'Q2M.X7K',
+    true_2: 'X7k.Q2m',
+    false_2: 'Q2m.X7k',
+  })
+  for (const plane of ['http', 'snap'] as const) {
+    test(`${plane}: asymmetric true / false operands reject operand_token_asymmetry`, () => {
+      for (const edit of [SEARCH_TOKEN, CASE_FOLD_WORD]) {
+        const r = run(plane, edit)
+        expectReject(
+          r,
+          'causal_boundary_uncontrolled',
+          'a token search / case fold splits the arms',
+        )
+        assert.equal(reason(r), 'operand_token_asymmetry')
+      }
+    })
+    test(`${plane}: symmetric operands that do not carry the baseline reject baseline_not_carried`, () => {
+      const r = run(plane, CASE_FOLD_PERMUTED)
+      expectReject(
+        r,
+        'causal_boundary_uncontrolled',
+        'a case-folding normalizer collapses true onto base',
+      )
+      assert.equal(reason(r), 'baseline_not_carried')
+    })
+    test(`${plane}: a query-DSL baseline carrier rejects intentional_query_dsl_slot`, () => {
+      const dsl = 'tag:new tag:sale'
+      const r = run(
+        plane,
+        withSlots({
+          base_1: dsl,
+          base_2: dsl,
+          true_1: `${dsl}~k3q.m7z~k3q.m7z`,
+          false_1: `${dsl}~k3q.m7z~m7z.k3q`,
+          true_2: `${dsl}~p4r.n8s~p4r.n8s`,
+          false_2: `${dsl}~p4r.n8s~n8s.p4r`,
+        }),
+      )
+      assert.equal(reason(r), 'intentional_query_dsl_slot')
+    })
+  }
+  test('registry dispatch rejects the clean search twin too', () => {
+    const { input, probeId } = build('http')
+    SEARCH_TOKEN(input)
+    const ctx = { probe: { fact: { exchangeId: probeId } } } as unknown as EffectContext
+    assert.equal(CAUSAL_EFFECT_REGISTRY.observational_quotient.evaluate(ctx, input).ok, false)
+  })
+  test('plane defects keep their own reason ahead of operand control', () => {
+    const r = run('http', i => {
+      SEARCH_TOKEN(i)
+      i.arms.base_2.response = { kind: 'whole', status: 200, text: '{"items":[1],"t":2}' }
+    })
+    assert.equal(reason(r), 'ambiguous_baseline_volatile')
+  })
+  test('wire plane keeps per-arm canaries (its witness is the raw-command AST change)', () => {
+    assert.equal(reason(run('wire')), 'confirmed')
   })
 })

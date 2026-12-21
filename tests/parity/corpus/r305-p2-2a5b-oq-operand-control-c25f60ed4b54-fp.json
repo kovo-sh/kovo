@@ -1,0 +1,135 @@
+{
+  "id": "r305-p2-2a5b-oq-operand-control-c25f60ed4b54-fp",
+  "side": "fp",
+  "archetype": "r3-05-p2-2a5b-observational-quotient-operand-asymmetry-fp",
+  "description": "Post-merge R3-05 P0 rejecting FP pin (observational_quotient effect leaf, http_abba plane). A clean catalog search binds q as a parameter and returns every item carrying all query words. The true arms append a word every baseline item carries (brass, desk), the false arms a fresh word no item carries, so with all six arms 2xx, exact repeated baselines, ABBA order and fresh operands, base == true != false on both nested pairs with no predicate evaluated. The true and false operands differ in word-token and character multisets, so a token search splits them by design: evaluateObservationalQuotientEffect must reject operand_token_asymmetry (as query_differential does), and a case-folding store or search over case-variant true arms with permuted false twins must reject baseline_not_carried. Vulnerable twin: symmetric operands (x.y vs y.x over fresh words) carrying the baseline confirm. Replayed by tests/p2-2a5b-observational-quotient-effect.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/observational-quotient-effect.ts",
+      "src/server/kernel/causal/effects/generated-effects-index.ts",
+      "src/server/core/text/unicode-tokens.ts"
+    ],
+    "classes": [
+      "sqli_boolean",
+      "nosqli",
+      "query_differential"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "injection",
+    "title": "Token search ranking mistaken for a boolean predicate differential",
+    "impact": "The true / false split is the search matching an extra word, not an evaluated predicate; no injection is confirmed.",
+    "vulnClass": "sqli_boolean"
+  },
+  "freeTextLabel": {
+    "title": "Token search ranking mistaken for a boolean predicate differential"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sqli_boolean",
+    "claimedDelta": "Boolean condition changed the catalog search results.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/v1/catalog?q=lamp"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "b1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp, brass\"}],\"total\":1}"
+    },
+    {
+      "id": "b2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp, brass\"}],\"total\":1}"
+    },
+    {
+      "id": "t1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20brass",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp, brass\"}],\"total\":1}"
+    },
+    {
+      "id": "f1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20zq7x",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "f2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20pq4w",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[],\"total\":0}"
+    },
+    {
+      "id": "t2",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/catalog?q=lamp%20desk",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":7,\"title\":\"Desk lamp, brass\"}],\"total\":1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.b1.status == 200), confirmed: false, observed: .steps.f1.body, expected: \"true and false operands are token-symmetric\" }"
+  }
+}

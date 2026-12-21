@@ -15,12 +15,16 @@
  *    quiescence; confirms the row delta homomorphism `Delta(base) = Delta(true) ≠ Delta(false)` strictly.
  * Ported `query-differential.ts` guards: causal ordering, `route_mismatch`, `operation_unbound`,
  * `request_contradicted`, `same_request_arms`, `true_arm_replays_baseline`, `false_arm_error` (plus fresh repeats and
- * all six arms `2xx`). Every failure is a typed miss in the evaluator's `CausalRejectCode` shape.
+ * all six arms `2xx`). The two observational planes (`http_abba`, `db_snapshot_diff`) credit `base ≈ true ≠ false`
+ * only over controlled operands (`operandControl`); the wire plane's per-arm canaries are distinct by design and its
+ * witness is the raw-command AST change itself. Every failure is a typed miss in the evaluator's `CausalRejectCode`.
  */
 import { createHash } from 'node:crypto'
 import type { OrderEpochId, SensorFactEnvelope } from '../../../core/ports/kernel-host-ports.ts'
 import type { DbRowObservation, HostDbRowSnapshotFact } from '../../../host-db-snapshot-log.ts'
 import type { DbRowDiffOriginQuiesce } from '../db-row-diff-types.ts'
+import { operandSymmetryKey } from '../../../core/text/unicode-tokens.ts'
+import { booleanCarrierRejection } from '../../support/boolean-pair.ts'
 import { foldStatus, outcomeIsOk } from '../../support/typed-outcome.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
 
@@ -224,17 +228,59 @@ export function evaluateObservationalQuotientEffect(
   const p = i.plane
   switch (p.kind) {
     case 'http_abba':
-      return booleanQuotient(n => httpClass(a[n].response), 0)
+      return controlled(
+        v,
+        booleanQuotient(n => httpClass(a[n].response), 0),
+      )
     case 'db_wire_ast_diff':
       return wireAstQuotient(p, a, v)
     case 'db_snapshot_diff':
-      return snapshotQuotient(p, a)
+      return controlled(v, snapshotQuotient(p, a))
     default: {
       const unknown: never = p
       return spec(`plane_unsupported:${canon(unknown)}`)
     }
   }
 }
+
+/** Longest common prefix / suffix (non-overlapping) of two operands: the bytes outside both arms' operand region. */
+function sharedRegion(t: string, f: string): readonly [string, string] {
+  const n = Math.min(t.length, f.length)
+  let p = 0
+  while (p < n && t[p] === f[p]) p++
+  let s = 0
+  while (s < n - p && t[t.length - 1 - s] === f[f.length - 1 - s]) s++
+  return [t.slice(0, p), t.slice(t.length - s)]
+}
+
+/**
+ * Operand control for the observational planes, checked after the plane's quotient so every plane defect keeps its own
+ * reason (as `query-differential.ts`). `base ≈ true ≠ false` is a predicate result only when nothing but evaluation
+ * can split the arms:
+ *  - `intentional_query_dsl_slot`: the baseline carrier is a scalar literal, never a query-DSL clause evaluated by design;
+ *  - `operand_token_asymmetry`: each round's true and false operands share one word-token, character and
+ *    operator-pattern multiset, so no token search, character filter or adjacency filter splits them;
+ *  - `baseline_not_carried`: the baseline value rides verbatim in the bytes both operands share, so a case-folding,
+ *    stripping or otherwise normalizing store / search cannot collapse a true arm onto the baseline while its
+ *    permuted false twin stays apart.
+ */
+function operandControl(v: Readonly<Record<QuotientArmName, string>>): Fail | null {
+  if (booleanCarrierRejection(v.base_1) !== null) return uncontrolled('intentional_query_dsl_slot')
+  for (const [t, f] of [
+    [v.true_1, v.false_1],
+    [v.true_2, v.false_2],
+  ] as const) {
+    if (operandSymmetryKey(t) !== operandSymmetryKey(f))
+      return uncontrolled('operand_token_asymmetry')
+    if (!sharedRegion(t, f).some(r => r.includes(v.base_1)))
+      return uncontrolled('baseline_not_carried')
+  }
+  return null
+}
+const controlled = (
+  v: Readonly<Record<QuotientArmName, string>>,
+  r: ObservationalQuotientResult,
+): ObservationalQuotientResult => (r.ok ? (operandControl(v) ?? r) : r)
 
 const httpClass = (r: QuotientResponse): Obs =>
   r.kind === 'whole' ? cls(canon([r.status, r.text])) : AMBIGUOUS
