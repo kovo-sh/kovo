@@ -2,7 +2,7 @@
  * Argument metadata fails closed on codec overflow: a JSON-RPC batch over the call bound, positional params over the
  * param bound, or a Socket.IO payload over the packet bound keeps only a decoded prefix, so `decodeSucceeded` must be
  * false (never a truncated selector list that hides a later call's capability). Also pins that a GraphQL persisted-query
- * hash is embedded in the opId only when it is a well-formed sha256 (no forged `|` / `,` opId separators).
+ * hash is embedded verbatim only when it is a well-formed sha256 (any other id is percent-encoded: no forged `|` / `,`).
  * Pure, in-process, no network.
  */
 import assert from 'node:assert/strict'
@@ -60,7 +60,7 @@ test('Socket.IO polling payload over the packet bound decodes as not-succeeded',
   assert.equal(meta(sio(35)).decodeSucceeded, false)
 })
 
-test('GraphQL persisted-query opId embeds only a well-formed sha256', () => {
+test('GraphQL persisted-query opId embeds only a well-formed sha256 verbatim', () => {
   const gql = (sha256Hash: string): ProtocolRequestInput => ({
     origin: ORIGIN,
     method: 'POST',
@@ -71,5 +71,6 @@ test('GraphQL persisted-query opId embeds only a well-formed sha256', () => {
   const good = 'a'.repeat(64)
   assert.equal(decodeProtocolRequest(gql(good)).opId, `gql:persisted:${good}`)
   const forged = decodeProtocolRequest(gql(`${good}|gql:mutation:deleteItem`)).opId
-  assert.equal(forged, 'gql:persisted:invalid')
+  assert.equal(forged, `gql:persisted:raw:${encodeURIComponent(`${good}|gql:mutation:deleteitem`)}`)
+  assert.ok(!forged.includes('|'))
 })
