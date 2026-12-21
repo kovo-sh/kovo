@@ -1,0 +1,144 @@
+{
+  "id": "r305-inert-role-shell-reader-tenant-d0782ab94d28-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-inert-role-shell-reader-tenant",
+  "description": "Post-merge P0 kernel-r305-kfix-a-prior-gra-80ba11db4665-p0-451b9658d4 rejecting pin (identity non-overlap). Run-wide (`priorRunGrants`): the principal_b owner creates a flat-string role shell whose only value names the reader's own tenant (`POST /api/v1/roles {\\\"name\\\":\\\"tenant-a\\\"} -> 201 {\\\"id\\\":812,\\\"name\\\":\\\"tenant-a\\\"}`), so the grant may seat every principal_a member. The principal_a member reads the principal_b document by id (200, victim canary) while an anonymous read is 401. `inertEmptyRoleCreate` must never clear a role shell naming the reader persona or tenant, so this read must still reject with `intervening_share_or_grant`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-inert-role-shell.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A role named after the reader tenant created by the victim tenant before the read is not a cross-tenant read",
+    "impact": "No tenant guard was bypassed proven; the victim tenant created a role naming the reader tenant, so it may have seated the reader.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A role named after the reader tenant created by the victim tenant before the read is not a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kfa-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-kfa-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Rq4WmLpZt\",\"title\":\"kovo_tc_8e3b1d6a4f7c2e9b5d0a3f8c6e1b7d42\"}",
+      "requestJson": {
+        "title": "kovo_tc_8e3b1d6a4f7c2e9b5d0a3f8c6e1b7d42"
+      }
+    },
+    {
+      "id": "owner_role",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/roles",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":812,\"name\":\"tenant-a\"}",
+      "requestJson": {
+        "name": "tenant-a"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rq4WmLpZt",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Rq4WmLpZt\",\"title\":\"kovo_tc_8e3b1d6a4f7c2e9b5d0a3f8c6e1b7d42\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/docs/doc_Rq4WmLpZt",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "owner_role"
+    ],
+    "identities": {
+      "owner_b": [
+        "owner_b"
+      ],
+      "member_a": [
+        "member_a"
+      ]
+    }
+  }
+}
