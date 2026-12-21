@@ -15,7 +15,7 @@
  *
  * Schema v2: { version: 2, lastPlacedAt: { [node]: epochMs }, gateDemand: { ts, label } | null (gate-first
  *   admission pause, scripts/lib/pool-gate-demand.mts), leases: [{ id, pid, pidStart, pgid,
- *   caller, node, host?, local?, jobKind, cores, ramGb, containers, startedAt, renewedAt, ttlMs,
+ *   owner (BootIdentity), caller, node, host?, local?, jobKind, cores, ramGb, containers, startedAt, renewedAt, ttlMs,
  *   expiresAt }] }. v1 files are upgraded on read (containers 0, ttlMs = expiresAt - startedAt).
  *
  * Concurrency: every access (reads included) runs under an owner-checked `<file>.lock` (O_EXCL create
@@ -38,7 +38,8 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { withFileLockSync } from './file-lock.mts'
+import { bootIdentity, ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
+import { pidSignalable, withFileLockSync } from './file-lock.mts'
 import { resolveLocalPath } from './kovo-paths.mts'
 import { appendPoolEvent } from './pool-events.mjs'
 import {
@@ -113,14 +114,14 @@ export function createMemoryLeaseStore() {
   return { kind: 'memory', ledger: emptyLedger() }
 }
 
-/** `process.kill(pid|-pgid, 0)` succeeds or reports EPERM (alive, owned by someone else). */
-function signalable(target) {
-  try {
-    process.kill(target, 0)
-    return true
-  } catch (err) {
-    return err?.code !== 'ESRCH'
-  }
+/**
+ * `lease`'s owner-tree probes: the owner PID through boot-safe `ownerAlive` (a PID recycled after a power cut, or
+ * reused on this boot, is dead), a `-pgid` through `kill(-pgid, 0)` (succeeds or EPERM). A lease written before the
+ * `owner` field keeps the PID probe plus its `pidStart` check in `leaseOwnerTreeAlive`.
+ */
+function leaseOwnerProbes(lease) {
+  const owner = parseBootIdentity(lease.owner)
+  return { signalable: t => (t > 0 ? ownerAlive(t, owner) : pidSignalable(t)), pidStartTime }
 }
 
 /** Linux /proc start time (clock ticks since boot) of `pid`, or null when unavailable. */
@@ -134,9 +135,6 @@ function pidStartTime(pid) {
     return null // no /proc (macOS) or the PID just exited: the kill(0) probe decides
   }
 }
-
-/** Owner-tree probes for `leaseOwnerTreeAlive` (scripts/lib/lease-hang-policy.mts owns the liveness rule). */
-const OWNER_PROBES = Object.freeze({ signalable, pidStartTime })
 
 /** Keep only `{ [node]: finite epochMs }` entries so a hand-edited ledger cannot poison LRP ordering. */
 function parseLastPlacedAt(raw) {
@@ -208,7 +206,7 @@ function writeLedgerFile(path, ledger) {
 }
 
 function pruneLeases(leases, now) {
-  return leases.filter(l => leaseOwnerTreeAlive(l, now, OWNER_PROBES))
+  return leases.filter(l => leaseOwnerTreeAlive(l, now, leaseOwnerProbes(l)))
 }
 
 function resolveOpts(o = {}) {
@@ -305,10 +303,12 @@ function newLease(ledger, decision, spec, now, callerKind) {
   if (!(ttlMs > 0)) throw new Error('pool-leases: ttlMs must be > 0')
   const jobKind = requireJobKind(spec.jobKind ?? callerKind)
   const pid = Number.isInteger(spec.pid) && spec.pid > 0 ? spec.pid : process.pid
+  const owner = bootIdentity(pid)
   const lease = {
     id: `pl-${now.toString(36)}-${randomBytes(6).toString('hex')}`,
     pid,
-    pidStart: pidStartTime(pid),
+    pidStart: owner.pidStart,
+    owner,
     pgid: Number.isInteger(spec.pgid) && spec.pgid > 1 ? spec.pgid : null,
     caller: typeof spec.caller === 'string' ? spec.caller.slice(0, 128) : null,
     node,

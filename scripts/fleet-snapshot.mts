@@ -29,7 +29,7 @@
  * backlog / git, and the radar reads every recent dispatch and merge log.
  *
  * CLI: node scripts/fleet-snapshot.mts [--json] [--no-radar] [--state-dir <dir>] [--repo <dir>]
- * API: collectFleetSnapshot({ stateDir, repoDir, readFile, exec, env, now, pidAlive, radar }),
+ * API: collectFleetSnapshot({ stateDir, repoDir, readFile, exec, env, now, radar }),
  *      formatFleetSnapshot(snap)
  */
 import { spawnSync } from 'node:child_process'
@@ -48,9 +48,9 @@ import { CAPACITY_PROBE_WINDOW_MS, readClusterCapacity } from './lib/cluster-cap
 import type { ClusterCapacity } from './lib/cluster-capacity.mts'
 import { defaultBacklogPath, parseBacklogJsonl, summarizeBacklog } from './lib/coord-backlog.mts'
 import type { BacklogSummary } from './lib/coord-backlog.mts'
+import { ownerAlive, parseBootIdentity } from './lib/boot-safe-lock.mts'
 import { resolveKovoStateDir, resolveKovoStatePath, suiteStateEnv } from './lib/kovo-state-dir.mts'
 import { parseRedLock, queuePath, readQueue } from './lib/merge-train-queue.mjs'
-import { pidAlive as defaultPidAlive } from './lib/pid-claim.mts'
 import { readLeaseSnapshot } from './lib/pool-leases.mjs'
 import { loadPoolConfig } from './lib/pool-registry.mts'
 import type { PoolNodeConfig } from './lib/pool-registry.mts'
@@ -169,6 +169,7 @@ interface DagMetaNode {
 interface DagMeta {
   runId?: string
   pid?: unknown
+  owner?: unknown
   closed?: unknown
   startTs?: unknown
   waveTitle?: string
@@ -337,11 +338,7 @@ function collectPool(
   }
 }
 
-function collectDag(
-  dir: string,
-  readFile: ReadFile,
-  pidAlive: (pid: number) => boolean,
-): DagSection {
+function collectDag(dir: string, readFile: ReadFile): DagSection {
   let ids: string[]
   try {
     ids = readdirSync(dir).sort()
@@ -362,7 +359,8 @@ function collectDag(
     const nodeStatus: Counts = {}
     for (const n of nodes) nodeStatus[n.status] = (nodeStatus[n.status] ?? 0) + 1
     const pid = typeof meta.pid === 'number' && Number.isInteger(meta.pid) ? meta.pid : null
-    const alive = pid !== null && pid > 0 && pidAlive(pid)
+    // Boot-safe: a PID reused after a reboot (or on the same boot) no longer counts as the dispatcher.
+    const alive = pid !== null && ownerAlive(pid, parseBootIdentity(meta.owner))
     runs.push({
       runId: meta.runId ?? runId,
       state: meta.closed ? 'closed' : alive ? 'live' : 'stale',
@@ -490,7 +488,6 @@ export function collectFleetSnapshot({
   exec = defaultExec,
   env = process.env,
   now = Date.now(),
-  pidAlive = defaultPidAlive,
   radar = true,
 }: {
   stateDir?: string | null
@@ -499,7 +496,6 @@ export function collectFleetSnapshot({
   exec?: Exec
   env?: Env
   now?: number
-  pidAlive?: (pid: number) => boolean
   radar?: boolean
 } = {}): FleetSnapshot {
   const paths = resolveFleetPaths({ stateDir, env })
@@ -521,7 +517,7 @@ export function collectFleetSnapshot({
     git: section('git', () => collectGit(repoDir, exec)),
     redLock: section('redLock', () => collectRedLock(paths.redLock, readFile)),
     pool,
-    dag: section('dag', () => collectDag(paths.dagRuns, readFile, pidAlive)),
+    dag: section('dag', () => collectDag(paths.dagRuns, readFile)),
     train: section('train', () => collectTrain(paths.queue)),
     waves: section('waves', () => collectWaves(paths.waveLedger, readFile)),
     backlog,

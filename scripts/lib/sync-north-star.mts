@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, opendirSync, readSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { renderFrictionMetric } from '../agent-friction-census.mts'
+import { ownerAlive, parseBootIdentity } from './boot-safe-lock.mts'
 import { BACKLOG_FILENAME, parseBacklogJsonl, summarizeBacklog } from './coord-backlog.mts'
 
 // Only read the live summaries and one level of metadata. Oversized inputs leave the last board intact.
@@ -277,7 +278,7 @@ function backlogCounts(stateDir: string) {
   }
 }
 
-function activeDags(stateDir: string, pidAlive: (pid: number) => boolean) {
+function activeDags(stateDir: string) {
   const dir = join(stateDir, 'dag-runs')
   const active: string[][] = []
   const runs: DagRun[] = []
@@ -295,7 +296,7 @@ function activeDags(stateDir: string, pidAlive: (pid: number) => boolean) {
     ) {
       throw new Error(`Invalid DAG metadata for ${name}`)
     }
-    if (meta.closed || !pidAlive(meta.pid)) continue
+    if (meta.closed || !ownerAlive(meta.pid, parseBootIdentity(meta.owner))) continue
     const statuses = new Map<string, number>()
     const nodes: unknown[] = meta.nodes
     const run: DagRun = { name, nodes: [] }
@@ -727,7 +728,6 @@ interface NorthStarSyncOptions {
   mergeSubjects: readonly string[]
   head: string | null
   now: number
-  pidAlive: (pid: number) => boolean
   writeFileAtomic: (path: string, text: string) => void
 }
 
@@ -741,7 +741,6 @@ export function syncNorthStar({
   mergeSubjects,
   head,
   now,
-  pidAlive,
   writeFileAtomic,
 }: NorthStarSyncOptions) {
   if (!head) throw new Error('Unable to resolve HEAD for North Star')
@@ -749,7 +748,7 @@ export function syncNorthStar({
   const debt = renderDebt(runsDir)
   const backlog = backlogCounts(stateDir)
   const friction = renderFrictionMetric(runsDir)
-  const { rows: dags, runs } = activeDags(stateDir, pidAlive)
+  const { rows: dags, runs } = activeDags(stateDir)
   const train = pendingTrain(queueFile)
   // Section 2 is derived from disk every tick; the previous board is only read to skip no-op writes.
   const existing = readOptional(path) ?? ''
