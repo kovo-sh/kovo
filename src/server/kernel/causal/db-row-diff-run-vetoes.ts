@@ -326,7 +326,11 @@ function canarySwap(a: string, b: string): boolean {
  * sides whole, whose request bodies differ ONLY by swapping one >= 127-bit lowercase-hex draw for another (the round's
  * fresh host mint, `canarySwap`). Any other byte that differs (a role, a share field, a second draw) is no re-run.
  */
-export function sameProbeReplay(p: FactEvidenceProjection, x: CustodyArm, ref: CustodyArm): boolean {
+export function sameProbeReplay(
+  p: FactEvidenceProjection,
+  x: CustodyArm,
+  ref: CustodyArm,
+): boolean {
   if (byteReplay(p, x, ref)) return true
   const r = replayRequests(p, x, ref, 'as_of')
   if (r === null || r.path[0] !== r.path[1]) return false
@@ -468,9 +472,10 @@ function ownerCreates(
   const canaries = rowCanaries(frame, e)
   const high = isValidBaselineObjectId(e.targetPk)
   const namesRow = (w: NonNullable<ReturnType<typeof wholeWire>>): boolean =>
-    (high ? w.request : w.request.filter(v => v.plane !== 'request_header' && v.plane !== 'cookie')).some(v =>
-      carriesToken(v.value, e.targetPk),
-    )
+    (high
+      ? w.request
+      : w.request.filter(v => v.plane !== 'request_header' && v.plane !== 'cookie')
+    ).some(v => carriesToken(v.value, e.targetPk))
   const served = (x: CustodyArm): NonNullable<ReturnType<typeof wholeWire>> | null => {
     if (judged.has(x.fact.exchangeId) || !poisons(p, x) || isCleanClientRejection(p, x)) return null
     const s = senderOf(x, parties)
@@ -525,11 +530,7 @@ function priorCreateKeys(frame: DbRowFrame, prior: readonly CustodyArm[]): reado
  * exempted create's fresh key, `priorCreateKeys`) where the probe names the judged row's high-entropy key, `x` never
  * naming that key and the probe never naming the prior one. Returns the prior key (`null`: no such re-run).
  */
-function keyRotatedProbe(
-  frame: DbRowFrame,
-  x: CustodyArm,
-  keys: readonly string[],
-): string | null {
+function keyRotatedProbe(frame: DbRowFrame, x: CustodyArm, keys: readonly string[]): string | null {
   const { p, probe, targetPk } = frame
   if (keys.length === 0 || !isValidBaselineObjectId(targetPk)) return null
   const r = replayRequests(p, x, probe, 'as_of')
@@ -596,7 +597,8 @@ export function runQuietVeto(
     const own = s.kind === 'party' ? (ids.get(s.party.role) ?? null) : null
     const others = othersOf(ids, s)
     const aside = rotated === null ? null : foldedId(rotated)
-    const judgedOthers = aside === null ? others : { ...others, ids: others.ids.filter(i => i !== aside) }
+    const judgedOthers =
+      aside === null ? others : { ...others, ids: others.ids.filter(i => i !== aside) }
     if (crossMentions(x, judgedOthers, own)) return codeOf(s)
   }
   return null

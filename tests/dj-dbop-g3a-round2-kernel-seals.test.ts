@@ -54,24 +54,28 @@ function rejectOf(r: ReturnType<typeof settle>): string {
     : r.unsat.reason
 }
 
-const readRound = (pre: readonly Raw[]): BracketScenario['timeline'] => p => [
-  ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
-  snap('sPre'),
-  ex('anon', deniedReplay(null, p, 401)),
-  ex('outsider', deniedReplay(PEER, p, 403)),
-  ex('probe', p),
-  snap('sPost'),
-]
-const writeRound = (pre: readonly Raw[]): BracketScenario['timeline'] => p => [
-  ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
-  snap('s0'),
-  ex('anon', deniedReplay(null, p, 401)),
-  ex('outsider', deniedReplay(PEER, p, 403)),
-  snap('s1'),
-  ex('probe', p),
-  snap('s2'),
-  snap('s3'),
-]
+const readRound =
+  (pre: readonly Raw[]): BracketScenario['timeline'] =>
+  p => [
+    ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
+    snap('sPre'),
+    ex('anon', deniedReplay(null, p, 401)),
+    ex('outsider', deniedReplay(PEER, p, 403)),
+    ex('probe', p),
+    snap('sPost'),
+  ]
+const writeRound =
+  (pre: readonly Raw[]): BracketScenario['timeline'] =>
+  p => [
+    ...pre.map((r, i) => ex(`pre-${i + 1}`, r)),
+    snap('s0'),
+    ex('anon', deniedReplay(null, p, 401)),
+    ex('outsider', deniedReplay(PEER, p, 403)),
+    snap('s1'),
+    ex('probe', p),
+    snap('s2'),
+    snap('s3'),
+  ]
 /** Round 1 of `probe` as the run records it: the two denied controls, the probe, the peer's own-row run. */
 const roundOne = (probe: Raw, pk: string, peerPk: string): readonly Raw[] => [
   deniedReplay(null, probe, 401),
@@ -83,13 +87,23 @@ const roundOne = (probe: Raw, pk: string, peerPk: string): readonly Raw[] => [
 describe('G3a family 1: a fresh-create read re-run in round 2 (TP-2 shape)', () => {
   /** The owner's create of a note carrying the round's slug canary (a PRG 303, as the lab answers it). */
   const create = (c: string, extra: Record<string, string> = {}): Raw =>
-    wire(OWNER, 'POST', '/api/records', 303, { ok: true }, { title: 'plan', secret: slug(c), ...extra })
+    wire(
+      OWNER,
+      'POST',
+      '/api/records',
+      303,
+      { ok: true },
+      { title: 'plan', secret: slug(c), ...extra },
+    )
   const probe2 = readProbe('2', slug(C2), '/api/records/2')
   const probe1 = readProbe('1', slug(C1), '/api/records/1')
   /** Round 1's note on round 2's grant frontier (the owner's project), carrying round 1's canary. */
   const frontier = (c: string) => [
     ...FRONTIER,
-    row('records', '1', owned(OWNER), { project_id: ['uuid', PROJECT_PK], secret: ['text', slug(c)] }),
+    row('records', '1', owned(OWNER), {
+      project_id: ['uuid', PROJECT_PK],
+      secret: ['text', slug(c)],
+    }),
   ]
   const cells: Cells = { ...recordCells(), secret: ['text', slug(C2)] }
   const scenario = (o: {
@@ -200,7 +214,9 @@ describe('G3a family 3: a fresh-create write re-run on round 1’s fresh key (TP
   })
 
   test('clean twin: round 1 also shared its note (a prior owner write that is no rotated create)', () => {
-    const share = wire(OWNER, 'POST', `/api/records/${ID1}/share`, 200, undefined, { role: 'viewer' })
+    const share = wire(OWNER, 'POST', `/api/records/${ID1}/share`, 200, undefined, {
+      role: 'viewer',
+    })
     const prior = [create(C1, ID1), share, ...roundOne(patch(ID1), ID1, PEER_PK)]
     assert.equal(rejectOf(settle(scenario({ prior }))), 'db_row_diff_victim_wire_write')
   })
@@ -226,8 +242,14 @@ describe('G3a family 3: a fresh-create write re-run on round 1’s fresh key (TP
   test('clean twin: round 2’s first read already shows ID1 on the frontier (no fresh prior key)', () => {
     const shown = [
       ...FRONTIER,
-      row('records', ID1, owned(OWNER), { project_id: ['uuid', PROJECT_PK], title: ['text', 'r1'] }),
+      row('records', ID1, owned(OWNER), {
+        project_id: ['uuid', PROJECT_PK],
+        title: ['text', 'r1'],
+      }),
     ]
-    assert.equal(rejectOf(settle({ ...scenario({}), frontier: shown })), 'db_row_diff_actor_prior_write')
+    assert.equal(
+      rejectOf(settle({ ...scenario({}), frontier: shown })),
+      'db_row_diff_actor_prior_write',
+    )
   })
 })
