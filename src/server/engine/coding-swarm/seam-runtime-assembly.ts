@@ -330,6 +330,8 @@ export function createSeamSend(
       // DJ-AFL S3b: the prove host's own readback-bracket cookie custody; an explore hop never carries it.
       ...(proveHop && req.hostCookieCustody ? { hostCookieCustody: req.hostCookieCustody } : {}),
       ...(custody ? { hostCustody: custody } : {}),
+      // The agent's shared send is always recon; a prove-host send is isolated unless its round stamps it explore.
+      hopCustody: proveHop ? (req.hopCustody ?? 'isolated_prove') : 'shared_explore',
       // The round's host canary ledger: the egress attests exactly these values inside a binary upload's bytes.
       ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
       // The prove round's held exclusive quiesce lease (its worker + token ride the broker request).

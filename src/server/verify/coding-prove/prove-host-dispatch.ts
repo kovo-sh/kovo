@@ -465,6 +465,8 @@ async function sendAdmittedExchange(
           ...(admission.kind === 'round_lease' ? { leaseToken: admission.leaseToken } : {}),
           // This round's host canary ledger so far: the egress attests these inside binary upload bytes.
           roundMints: state.canaries.map(c => c.plaintext),
+          // A round-0 explore rides shared recon custody: its local-lab state changes must stay non-destructive.
+          hopCustody: state.explore ? 'shared_explore' : 'isolated_prove',
           ...(p.hostCookieCustody.kind === 'none'
             ? {}
             : { hostCookieCustody: p.hostCookieCustody }),

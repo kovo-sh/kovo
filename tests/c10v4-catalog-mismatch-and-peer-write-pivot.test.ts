@@ -155,6 +155,7 @@ const ALL_UNRESOLVED: Readonly<Record<DynamicPremiseUnresolvedReason, true>> = {
   soft_denial_session_unproven: true,
   soft_denial_corroboration_post_probe: true,
   soft_denial_replay_unbound: true,
+  soft_denial_template_input_served: true,
 }
 const REASONS = Object.keys(ALL_UNRESOLVED) as DynamicPremiseUnresolvedReason[]
 

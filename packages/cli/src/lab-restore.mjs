@@ -164,7 +164,7 @@ async function restoreLab(ctx, input, externalServices, vendors) {
   const services = readyServices(await serviceStates(lab))
   // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The
   // restored lab runs the egress gate the boot recorded in its override.
-  const { blockedHosts, warnings } = await runtimeEgressReport(lab)
+  const { blockedHosts, warnings } = await runtimeEgressReport(lab, spec.override)
   const { origin, projectId } = record
   return { kind: 'ready', origin, projectId, services, externalServices, warnings, blockedHosts, vendors }
 }

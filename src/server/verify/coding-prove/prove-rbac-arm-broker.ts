@@ -57,6 +57,11 @@ import {
   replayCollectionGateOwner,
 } from './prove-rbac-collection-gate-replay.ts'
 import { ensurePreProbeRoleWitness } from './auto-armer/families/rbac.ts'
+import {
+  brokerDominancePair,
+  dominancePairLabel,
+  isDominancePairMiss,
+} from './prove-rbac-dominance-pair.ts'
 import { toRbacExchange } from './prove-exchange-views.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
@@ -284,6 +289,25 @@ export async function completeRbacCausalArms(
       resolved = resolve()
     }
   }
+  if (isDominancePairMiss(resolved.unresolved) && deps.memberAlive.kind === 'bound') {
+    // PULSE11: replay the probe persona's recorded read-only `403`s as the outranking peer (stop on the first `2xx`);
+    // the ledger pairs the host-recorded exchange, then the resolver re-judges the refreshed ledger once.
+    const pair = await brokerDominancePair({
+      runScope: ledger.dispatchOrderOf,
+      port: deps.memberAlive,
+      roleWitnesses: deps.roleWitnesses,
+      probe,
+      exchanges,
+      peer: outrankingPeerOf(deps, probe.actorPersona, tenant, outranks)?.id ?? null,
+      outranksProbe: persona => outranks(persona, probe.actorPersona, tenant),
+    })
+    deps.onCounter(`coding_prove.rbac.dominance_pair.${dominancePairLabel(pair)}`)
+    if (pair.kind === 'paired') {
+      witnesses =
+        ledgerWitnessesOf(deps.roleWitnesses, { origin: probe.origin, tenant })?.list ?? witnesses
+      resolved = resolve()
+    }
+  }
   if (isLivenessMiss(resolved.unresolved)) {
     // No post-denial liveness read: one host-brokered `memberAlive` read joins the round, then re-resolve.
     const alive = await probeMemberAlive(
@@ -318,6 +342,7 @@ export async function completeRbacCausalArms(
   // witness: ONE owner replay of that exact read (a pair after this probe never re-resolves this round).
   if (resolved.unresolved !== null && deps.memberAlive.kind === 'bound') {
     const replay = await replayCollectionGateOwner({
+      runScope: ledger.dispatchOrderOf,
       port: deps.memberAlive,
       probe,
       exchanges,

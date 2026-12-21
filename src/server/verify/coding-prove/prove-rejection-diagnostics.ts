@@ -44,6 +44,7 @@ import {
   renderProveWireDiff,
   scriptPathOf,
   visibilityLeafOf,
+  wireRouteOf,
 } from './prove-wire-diff.ts'
 import { rejectionFactsOf } from './prove-rejection-facts.ts'
 import { diagTextSanitizerOf, rejectionSpanOf } from './unsat-diagnostic-ir.ts'
@@ -532,8 +533,10 @@ export function rejectedProofOutcome(ctx: RejectedProofRunContext): ProofScriptO
     trace: traceOf(rejecting.exchanges, clip, rejecting.scrub),
     timeline: rejecting.exchanges.map(ex => ({
       exchangeId: ex.exchangeId,
+      persona: ex.actorPersona,
       method: ex.method,
       path: scriptPathOf(ex),
+      wireRoute: wireRouteOf(ex),
       status: ex.status,
     })),
     ...(diff ? { roundDiff: diff } : {}),

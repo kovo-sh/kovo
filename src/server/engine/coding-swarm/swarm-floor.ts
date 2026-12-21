@@ -36,7 +36,7 @@ import {
 import { floorAutoMatrixConfirmationsOf } from './host-confirmation-boarding.ts'
 import { foldPersonaSend, type PersonaStatusCount } from './persona-auth-401-rate.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
-import { bootPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
+import { exploreReconPersonasOf } from '../../verify/coding-prove/support/boot-persona-custody.ts'
 import type { PersonaCustodyPolicy } from '../../../domain/persona.ts'
 import {
   resolveOracleRoute,
@@ -109,13 +109,14 @@ export type SwarmFloorPersonas =
   | { readonly kind: 'anonymous_only' }
 
 /**
- * Classify a runtime persona summary list (absent or empty = `anonymous_only`), custody-scoped for the boot
- * (`bootPersonasOf`: the recon lane boots, prove-lane / pool accounts stay out, the two-account floor kept).
+ * Classify a runtime persona summary list (absent or empty = `anonymous_only`), custody-scoped for the boot by the
+ * same rule explore rounds use (`exploreReconPersonasOf`: the recon lane boots, prove-lane / pool accounts and
+ * `shared_any` admin-tier accounts stay out, re-admitted only up to the two-account differential floor).
  */
 export function swarmFloorPersonasOf(
   personas: readonly SwarmFloorPersona[] | undefined,
 ): SwarmFloorPersonas {
-  const [first, ...rest] = bootPersonasOf(personas ?? [])
+  const [first, ...rest] = exploreReconPersonasOf(personas ?? [])
   return first === undefined
     ? { kind: 'anonymous_only' }
     : { kind: 'roster', personas: [first, ...rest] }

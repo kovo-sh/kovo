@@ -292,9 +292,12 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         const outcome = ctx.liveness.classifyProve(await srt.kernel.runProofScript(input))
         transportErrors.settle(input, outcome)
         const disposition = proveDispositionOf(input, outcome)
+        const workerId = callerWorkerIdOf(input.caller, ROOT_ID)
         routeLedger.settleProve(disposition) // run-wide `settledOps`
+        // The round's recorded hops (redirect-followed included) are sightings only, never a settled operation.
+        routeLedger.foldProveSightings(workerId, `prove-r${outcome.round}`, outcome.timeline ?? [])
         thrash.settle(disposition)
-        rejectClasses.settle(outcome, { input, workerId: callerWorkerIdOf(input.caller, ROOT_ID) })
+        rejectClasses.settle(outcome, { input, workerId })
         return outcome
       },
       runExploreScript: async input => {

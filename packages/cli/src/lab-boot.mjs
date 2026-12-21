@@ -63,9 +63,15 @@ import {
   PROJECT_LABEL,
 } from './lab-network.mjs'
 import { isProjectId, registerLabProject } from './lab-register.mjs'
-import { checkLabSourcesCommittable, labModelSources, prepareLabRepo, scrubLabSecrets } from './lab-repo-config.mjs'
+import {
+  checkLabSourcesCommittable,
+  labModelSources,
+  prepareLabRepo,
+  scrubLabSecrets,
+  withoutOverriddenVendorKeys,
+} from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
-import { settleLabVendors } from './lab-vendors.mjs'
+import { checkVendorFakes, settleLabVendors } from './lab-vendors.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { parseComposePs, resolveStackConfig, runCompose, runStackDocker } from './stack.mjs'
 
@@ -348,16 +354,22 @@ export function unreachableHint(reach, what) {
 }
 
 /**
+ * @typedef {{ reports: EgressReport[], runtime: { lab: import('./lab-egress.mjs').LabCompose, override: string } | null }}
+ *   EgressSink filled with the build gate's report, and the compose binding plus the `compose up` override (which
+ *   defines the runtime gate service) once each gate ran
+ */
+
+/**
  * Validate, boot, connect, probe and register the repo's lab; no `.kovo/.env` value ever leaves in the result.
  * @param {LabCtx} ctx @param {LabBootInput} input @returns {Promise<LabBootResult>}
  */
 export async function labBoot(ctx, input) {
   const secrets = []
-  /** @type {{ reports: EgressReport[], lab: ((args: string[]) => Promise<RunResult>) | null }} */
-  const egress = { reports: [], lab: null }
+  /** @type {EgressSink} */
+  const egress = { reports: [], runtime: null }
   const result = await bootLab(ctx, input, secrets, egress)
   if (result.kind === 'needs_human' || result.kind === 'vendor_choice') return result
-  if (egress.lab !== null) egress.reports.push(await runtimeEgressReport(egress.lab))
+  if (egress.runtime !== null) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
   const { blockedHosts, warnings } = mergeEgressReports(egress.reports)
   const reported =
     result.kind === 'ready'
@@ -369,8 +381,7 @@ export async function labBoot(ctx, input) {
 /**
  * @param {LabCtx} ctx @param {LabBootInput} input
  * @param {import('./lab-repo-config.mjs').LabSecret[]} secrets filled with the `.kovo/.env` values once read
- * @param {{ reports: EgressReport[], lab: ((args: string[]) => Promise<RunResult>) | null }} egress filled with the
- *   build gate's report, and the compose binding to read the runtime gate's, once each gate ran
+ * @param {EgressSink} egress
  * @returns {Promise<LabBootResult>}
  */
 async function bootLab(ctx, input, secrets, egress) {
@@ -458,6 +469,9 @@ async function bootLab(ctx, input, secrets, egress) {
         `${first.fix}${violations.length > 1 ? ` ${violations.length - 1} more problem(s) are listed in the logs.` : ''}`,
     )
   }
+  const fakes = await checkVendorFakes(repoDir, vendors.vendors, emulate.services)
+  if (fakes.kind === 'invalid') return failed('validate', 'compose_file', [], fakes.reason)
+  if (fakes.kind === 'ask') return { kind: 'vendor_choice', reason: fakes.reason, questions: fakes.questions }
   const sources = await checkLabSourcesCommittable(repoDir, git, labModelSources(model, input.labRoot), shown)
   if (sources.kind === 'refused') return failed('validate', 'compose_file', [], redactText(sources.hint))
   const entry = chooseLabEntry(model, { service: input.service, port: input.port })
@@ -509,7 +523,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const override = egressOverride(aliasesOverride(targets), model, externalServices)
   const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
-  egress.lab = lab
+  egress.runtime = { lab, override }
   const up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], {
     input: Buffer.from(override),
   })
@@ -601,7 +615,7 @@ async function bootLab(ctx, input, secrets, egress) {
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
 
   const services = readyServices(await serviceStates(lab))
-  const { warnings } = prepared
+  const warnings = withoutOverriddenVendorKeys(prepared.warnings, model)
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],
     vendors: vendors.vendors,

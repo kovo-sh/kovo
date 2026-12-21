@@ -4,6 +4,16 @@
  * under the mount (`/app-context/api/v1/items/{id}`). Pure shape arithmetic over `METHOD /shape` keys
  * (`normalizeRouteShape`: every id placeholder is `{id}`); no config parser, no framework vocabulary.
  */
+import { normalizeRouteShape } from '../../core/coverage/obligation-priority.ts'
+
+/** Distinct mounted shapes a single prefix must explain before it is a mount (one or two is a coincidence). */
+const MIN_DOMINANT_MOUNT_MATCHES = 3
+
+/** `METHOD /shape` of one `METHOD /template` key (every id placeholder syntax folds to `{id}`). */
+export function routeShapeKeyOf(op: string): string {
+  const at = op.indexOf(' ')
+  return `${op.slice(0, at)} ${normalizeRouteShape(op.slice(at + 1))}`
+}
 
 /** The `/`-joined leading-segment prefixes of a `/shape` (`/a/b/c` -> `/a`, `/a/b`), never the whole path. */
 function leadingPrefixesOf(path: string): string[] {
@@ -12,39 +22,120 @@ function leadingPrefixesOf(path: string): string[] {
 }
 
 /**
- * The prefix-stripped `METHOD /shape` keys a probed shape key also covers under a mounted context path: each suffix
- * left after dropping a leading run of LITERAL segments (a mount is static: never an `{id}` segment) that no repo-map
+ * The `(mount prefix, prefix-stripped METHOD /shape)` pairs a probed shape key also covers under a mounted context
+ * path: each split after a leading run of LITERAL segments (a mount is static: never an `{id}` segment) that no repo-map
  * route itself spells (`mapPrefixes`: the map named that prefix, so it is a route segment, not a stripped mount) and
- * that keeps a literal segment (a bare `/{id}` suffix would cover every route).
+ * whose suffix keeps a literal segment (a bare `/{id}` suffix would cover every route).
  */
-function mountSuffixesOf(shapeKey: string, mapPrefixes: ReadonlySet<string>): string[] {
+function mountSplitsOf(
+  shapeKey: string,
+  mapPrefixes: ReadonlySet<string>,
+): { readonly prefix: string; readonly suffix: string }[] {
   const at = shapeKey.indexOf(' ')
   const path = shapeKey.slice(at + 1)
   if (!path.startsWith('/')) return [] // a cross-origin key is never a mount of the target
   const segments = path.split('/').filter(Boolean)
-  const out: string[] = []
+  const out: { readonly prefix: string; readonly suffix: string }[] = []
   for (let i = 1; i < segments.length && segments[i - 1] !== '{id}'; i++) {
-    if (mapPrefixes.has(`/${segments.slice(0, i).join('/')}`)) continue
+    const prefix = `/${segments.slice(0, i).join('/')}`
+    if (mapPrefixes.has(prefix)) continue
     const rest = segments.slice(i)
     if (rest.every(s => s === '{id}')) break
-    out.push(`${shapeKey.slice(0, at)} /${rest.join('/')}`)
+    out.push({ prefix, suffix: `${shapeKey.slice(0, at)} /${rest.join('/')}` })
   }
   return out
+}
+
+/** Every leading prefix (and, `withPaths`, every whole path) any repo-map route spells. */
+function mapSpelledPrefixesOf(mapShapes: ReadonlySet<string>, withPaths: boolean): Set<string> {
+  const mapPaths = [...mapShapes].map(k => k.slice(k.indexOf(' ') + 1))
+  return new Set([...(withPaths ? mapPaths : []), ...mapPaths.flatMap(leadingPrefixesOf)])
 }
 
 /**
  * The repo-map shape keys (`mapShapes`) a probed shape key covers once its mount prefix is stripped: the prefix is a
  * leading run of literal segments no repo-map route spells itself, and the suffix keeps a literal segment.
  */
-export function mountStrippedShapesOf(
+function mountStrippedShapesOf(
   coveredShapes: readonly string[],
   mapShapes: ReadonlySet<string>,
 ): ReadonlySet<string> {
-  const mapPaths = [...mapShapes].map(k => k.slice(k.indexOf(' ') + 1))
-  const mapPrefixes = new Set(mapPaths.flatMap(leadingPrefixesOf))
+  const mapPrefixes = mapSpelledPrefixesOf(mapShapes, false)
   const out = new Set<string>()
   for (const key of coveredShapes)
-    for (const suffix of mountSuffixesOf(key, mapPrefixes))
+    for (const { suffix } of mountSplitsOf(key, mapPrefixes))
       if (mapShapes.has(suffix)) out.add(suffix)
   return out
+}
+
+/**
+ * The live deployment mount prefix `P` (`/ctx`) the Turn-0 repo map stripped, inferred from wire / served-spec shape
+ * keys (`mountedShapes`): the one prefix no repo-map route spells under which at least three distinct mounted
+ * `METHOD /shape` keys are `P + <a repo-map shape>`, strictly more than any competing prefix (a tie, or fewer than
+ * three, is `null`: never guessed). Pure shape arithmetic, no config parser, no framework vocabulary.
+ */
+export function inferDominantMountPrefix(
+  mountedShapes: Iterable<string>,
+  mapShapes: ReadonlySet<string>,
+): string | null {
+  // A prefix the map spells as a whole route (`GET /ctx`) is a route segment too, never an inferred mount.
+  const mapPrefixes = mapSpelledPrefixesOf(mapShapes, true)
+  const byPrefix = new Map<string, Set<string>>()
+  for (const key of new Set(mountedShapes))
+    for (const { prefix, suffix } of mountSplitsOf(key, mapPrefixes)) {
+      if (!mapShapes.has(suffix)) continue
+      const keys = byPrefix.get(prefix) ?? new Set<string>()
+      byPrefix.set(prefix, keys.add(key))
+    }
+  const ranked = [...byPrefix].map(([p, keys]) => ({ p, n: keys.size })).sort((a, b) => b.n - a.n)
+  const [top, next] = ranked
+  if (top === undefined || top.n < MIN_DOMINANT_MOUNT_MATCHES) return null
+  return next !== undefined && next.n === top.n ? null : top.p
+}
+
+function repoMapMountProjection(
+  discovered: readonly string[],
+  coveredShapes: readonly string[],
+  mapShapes: ReadonlySet<string>,
+): (op: string) => string {
+  const wireShapes = new Set([
+    ...coveredShapes,
+    ...discovered.map(routeShapeKeyOf).filter(k => !mapShapes.has(k)),
+  ])
+  const prefix = inferDominantMountPrefix(wireShapes, mapShapes)
+  if (prefix === null) return op => op
+  return op => {
+    const key = routeShapeKeyOf(op)
+    if (!mapShapes.has(key) || wireShapes.has(key)) return op
+    const at = op.indexOf(' ')
+    return `${op.slice(0, at)} ${prefix}${op.slice(at + 1)}`
+  }
+}
+
+/**
+ * Discovered routes (repo-map, browser wire-index, served-spec spellings) no explore round sent and no prove named, one
+ * row per `METHOD /shape` in first-seen order. Shape-keyed (`normalizeRouteShape`): a repo-map `/x/{xId}` and a wire
+ * `/x/:id` name one operation. A mounted app / servlet context path the Turn-0 map stripped: a probed `/ctx/api/x/{id}`
+ * also covers the map's `/api/x/{id}`, and an unprobed map route is listed under the dominant inferred live mount
+ * (`repoMapMountProjection`), deduplicated against the mounted wire / served-spec spelling of the same operation.
+ */
+export function unprobedRoutesOf(
+  discovered: readonly string[],
+  coveredShapes: readonly string[],
+  mapShapes: ReadonlySet<string>,
+  counter: (name: string) => void,
+): string[] {
+  const covered = new Set(coveredShapes)
+  const mounted = mountStrippedShapesOf(coveredShapes, mapShapes)
+  const project = repoMapMountProjection(discovered, coveredShapes, mapShapes)
+  return discovered.map(project).filter(op => {
+    const key = routeShapeKeyOf(op)
+    if (covered.has(key)) return false
+    if (mounted.has(key)) {
+      counter('route_ledger.mount_suffix_covered')
+      return false
+    }
+    covered.add(key) // first-seen spelling of a shape only
+    return true
+  })
 }

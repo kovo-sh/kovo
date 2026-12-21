@@ -70,6 +70,12 @@ export interface RuntimeHttpRequest {
    * sent as a host-minted stand-in on a `frozen_jar` fork of a round session's jar.
    */
   readonly hostCookieCustody?: RuntimeHostCookieCustody
+  /**
+   * Host-stamped (never script-supplied) custody of a prove-host hop: `shared_explore` on an explore round (round 0),
+   * whose local-lab state changes must stay host-classified non-destructive. The seam stamps every agent shared send
+   * `shared_explore` itself and every other prove-host send `isolated_prove` (proof rounds, auth handshakes).
+   */
+  readonly hopCustody?: HopCustody
 }
 
 /** DJ-AFL S2.5: one jar cookie's host-minted stand-in value, sent in that cookie's own `Cookie` pair slot. */
@@ -90,6 +96,15 @@ export type RuntimeHostCookieCustody =
       readonly swap: RuntimeHostCookieSlotSwap
       readonly frozenForkFromJarId: string
     }
+
+/**
+ * Host-attested custody of a state-changing hop. `isolated_prove` = prove-host choreography (a `kovo-run --prove` proof
+ * round, its auth handshakes and settlement), unrestricted in local-lab so mutating probes confirm normally;
+ * `shared_explore` = a shared-session explore / recon hop (the agent's direct send or a round-0 explore), whose
+ * local-lab auto-approval is narrowed to `evaluateLeaseEligibility({ scope: 'host_nondestructive' })` so recon never
+ * destroys the seeded world state every later proof rides.
+ */
+export type HopCustody = 'isolated_prove' | 'shared_explore'
 
 /**
  * C93 M1: the host-stamped (never script-supplied) caller of a send / round: the run session itself, or one coding-swarm

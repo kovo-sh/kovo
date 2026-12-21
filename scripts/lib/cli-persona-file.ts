@@ -45,7 +45,7 @@ interface ParsedPersonaBase {
   tenantRef?: string | null
   privilege?: PersonaPrivilege | null
   /**
-   * Operator-attested platform scope (JSON persona files only; absent = undeclared): `true` makes the vault persona the
+   * Operator-attested platform scope (JSON persona files and `@bundle` entries; absent = undeclared): `true` makes the vault persona the
    * canonical `superadmin` (`declaredGridRoleOf`), never an auto-matrix prober.
    */
   platformScope?: boolean
@@ -361,6 +361,7 @@ function bundleEntryConfig(
     roleLabel: entry.roleLabel,
     tenantRef: entry.tenantRef,
     privilege: entry.privilege,
+    ...(entry.platformScope !== undefined ? { platformScope: entry.platformScope } : {}),
     originAllowlist,
     secret: entry.secret,
     canaryMarkers: boundedCanaryMarkers(

@@ -508,6 +508,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       isRaceBurst: opts.raceBurst === true,
       runId: req.runId,
       assignmentId: req.assignmentId,
+      ...(req.hopCustody !== undefined ? { hopCustody: req.hopCustody } : {}),
     }
   }
 
