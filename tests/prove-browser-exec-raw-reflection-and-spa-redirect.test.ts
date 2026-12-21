@@ -192,20 +192,22 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
 }
 
 function host() {
-  const run = sealedProveRun(async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
-    const res = await fetch(new URL(req.url, origin), {
-      method: req.method,
-      headers: { ...req.headers },
-      ...(req.body !== undefined ? { body: req.body } : {}),
-      redirect: 'manual',
-      signal,
-    })
-    return {
-      status: res.status,
-      headers: Object.fromEntries(res.headers),
-      body: await res.text(),
-    }
-  })
+  const run = sealedProveRun(
+    async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+      const res = await fetch(new URL(req.url, origin), {
+        method: req.method,
+        headers: { ...req.headers },
+        ...(req.body !== undefined ? { body: req.body } : {}),
+        redirect: 'manual',
+        signal,
+      })
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
+    },
+  )
   const port = createBrowserPort({
     openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })
@@ -248,7 +250,6 @@ const INERT = `'<b data-n="' + n + '"></b>'`
 const prove = (script: string) => host().runProofScript({ oracle: 'xss_stored', script })
 
 describe('browser_exec raw reflection is a host-computed fact', () => {
-
   it('payload in live markup without a sink call -> binding_not_invoked naming the raw reflection', async () => {
     twin = 'vulnerable'
     frameOverride = null

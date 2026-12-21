@@ -372,8 +372,7 @@ const CAUSAL_ANON_VETO: Readonly<Record<CausalProofFamily, AnonVetoScope>> = {
 }
 /** The capsule family's discriminant: exchange-fact (flow / tenancy / RBAC) and scenario capsules are authz claims. */
 function anonVetoScopeOf(s: KernelInputSnapshotV1): AnonVetoScope {
-  if (s.headerContract !== undefined || s.oobCustody !== undefined)
-    return 'non_authz'
+  if (s.headerContract !== undefined || s.oobCustody !== undefined) return 'non_authz'
   if (s.causal !== undefined) return CAUSAL_ANON_VETO[s.causal.family]
   return 'access_control_or_tenancy'
 }

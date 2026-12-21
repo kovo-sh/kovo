@@ -50,7 +50,10 @@ const hmac = (v: string) => `hmac-${v}` as WireBindingHmac
 const unarmed = (reason: string): LegacyPinArming => ({ kind: 'unarmed', reason })
 
 /** Broker custody of a legacy actor: its credential context is the session atom, its persona the vault binding. */
-function custodyOf(context: string | null, persona: string | null): RawFactExchangeInput['wireAuthCustody'] {
+function custodyOf(
+  context: string | null,
+  persona: string | null,
+): RawFactExchangeInput['wireAuthCustody'] {
   const atoms: WireCredentialAtom[] =
     context === null ? [] : [{ carrier: 'cookie', name: 'sid', valueHmac: hmac(context) }]
   const custody: HostWireAuthCustody = {
@@ -112,7 +115,8 @@ export function legacyBrowserPinRequest(input: Rec): LegacyPinArming {
   if (typeof cls !== 'string' || !VULN_CLASSES.includes(cls)) return unarmed('unsupported_class')
   const mint = rec(input['sinkNonce'])
   const nonce = mint['nonce']
-  if (typeof nonce !== 'string' || mint['runId'] !== input['runId']) return unarmed('nonce_not_run_mint')
+  if (typeof nonce !== 'string' || mint['runId'] !== input['runId'])
+    return unarmed('nonce_not_run_mint')
   const target = pageOfHttpUrl(String(input['targetOrigin']))?.origin ?? null
   const probe = rec(input['probe'])
   const probePage = pageOfHttpUrl(`${String(probe['origin'])}${String(probe['pathTemplate'])}`)
@@ -139,7 +143,10 @@ export function legacyBrowserPinRequest(input: Rec): LegacyPinArming {
   if (twinPage === null || typeof status !== 'number' || !Number.isInteger(status))
     return unarmed('twin_document_unattested')
   const navPage = pageOfHttpUrl(`${String(t['origin'])}${String(t['pathTemplate'])}`)
-  if (navPage?.origin !== twinPage.origin || pageRoute(navPage.pathTemplate) !== twinPage.pathTemplate)
+  if (
+    navPage?.origin !== twinPage.origin ||
+    pageRoute(navPage.pathTemplate) !== twinPage.pathTemplate
+  )
     return unarmed('twin_navigation_off_document')
   // The legacy twin rule was persona equality: a twin of the probe's own persona rides the viewer's session.
   const viewer = str(probe['persona'])
@@ -164,7 +171,13 @@ export function legacyBrowserPinRequest(input: Rec): LegacyPinArming {
   if (cls !== 'xss_stored') {
     const sinkCustody = custody({ kind: cls === 'xss_dom' ? 'dom' : 'reflected' })
     const ledger = sealed([twinRow, probeRow])
-    const request = { family: 'browser_exec', delivery: 'direct_navigation', ledger, ...arms, sinkCustody } as const
+    const request = {
+      family: 'browser_exec',
+      delivery: 'direct_navigation',
+      ledger,
+      ...arms,
+      sinkCustody,
+    } as const
     return { kind: 'armed', request }
   }
   const write = input['write']
@@ -192,16 +205,24 @@ export function legacyBrowserPinRequest(input: Rec): LegacyPinArming {
   )
   const sinkCustody = custody({ kind: 'stored', writer })
   const delivery = 'authorized_stored_write'
-  const request = { family: 'browser_exec', delivery, ledger, write: writeRow.exchangeId, ...arms, sinkCustody } as const
+  const request = {
+    family: 'browser_exec',
+    delivery,
+    ledger,
+    write: writeRow.exchangeId,
+    ...arms,
+    sinkCustody,
+  } as const
   return { kind: 'armed', request }
 }
 
 const kernel = createKernel()
 
 /** The causal verdict of a translated legacy pin (`unarmed`: the host producer never arms it, so it never confirms). */
-export function judgeLegacyBrowserPin(
-  input: Rec,
-): { readonly confirmed: boolean; readonly result: CausalProofFacadeResult | LegacyPinArming } {
+export function judgeLegacyBrowserPin(input: Rec): {
+  readonly confirmed: boolean
+  readonly result: CausalProofFacadeResult | LegacyPinArming
+} {
   const arming = legacyBrowserPinRequest(input)
   if (arming.kind === 'unarmed') return { confirmed: false, result: arming }
   const result = kernel.evaluateCausalProof(arming.request)
@@ -218,7 +239,11 @@ export function judgeLegacyBrowserVerdict(input: Rec): {
   readonly reasonCode?: string
 } {
   const { confirmed, result } = judgeLegacyBrowserPin(input)
-  if ('kind' in result) return { confirmed, reasonCode: `unarmed:${result.reason}` }
+  if ('kind' in result)
+    return {
+      confirmed,
+      reasonCode: result.kind === 'unarmed' ? `unarmed:${result.reason}` : 'armed',
+    }
   if (result.ok) return { confirmed }
   const u = result.unsat
   return { confirmed, reasonCode: 'cause' in u ? u.code : u.reason }

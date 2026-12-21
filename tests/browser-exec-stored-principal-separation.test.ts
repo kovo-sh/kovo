@@ -94,7 +94,7 @@ const writeAs = (persona: string | null, browserContextId = 'ctx:writer') => ({
 describe('browser_exec stored principal separation', () => {
   it('confirms principal_a write + principal_b render with a silent principal_b clean twin', () => {
     const v = evaluateBrowserExec(stored())
-    assert.equal(v.confirmed, true, v.reasonCode)
+    assert.equal(v.confirmed, true, v.reasonCode ?? 'confirmed')
   })
 
   it('rejects a self-render (principal_a writes and views) as frame_is_writer_self_render', () => {

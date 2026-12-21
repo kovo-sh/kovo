@@ -237,10 +237,7 @@ describe('ScopedBrowser documentLoad custody (real Chromium, loopback app)', () 
     // The cited id is the document's own: never a same-URL 200 stand-in's.
     const standInIds = recorded.filter(e => e.status === 200).map(e => sealedIds.get(e))
     assert.ok(!standInIds.includes(r.documentLoad?.hops[0]?.exchangeId))
-    assert.equal(
-      twinVerdict(origin, url.href, r.documentLoad).reasonCode,
-      'clean_twin_unserved',
-    )
+    assert.equal(twinVerdict(origin, url.href, r.documentLoad).reasonCode, 'clean_twin_unserved')
     // Chromium really issued the stand-ins: 200 exchanges to the very same URL reached the broker.
     const sameUrl = recorded.filter(e => e.origin === url.origin && e.pathAndQuery === '/spoof')
     assert.equal(

@@ -254,7 +254,11 @@ describe('browser_exec edge guards (@kernel)', () => {
       'c13SinkN0nce 7fQ2xLm9Rk4Tz8VbW3',
     ]) {
       const w = input.probe.witnesses.map(x => ({ ...x, nonce }))
-      const v = { ...input, sinkNonce: { ...input.sinkNonce, nonce }, probe: { ...input.probe, witnesses: w } }
+      const v = {
+        ...input,
+        sinkNonce: { ...input.sinkNonce, nonce },
+        probe: { ...input.probe, witnesses: w },
+      }
       assert.equal(confirmed(v), false, nonce)
     }
     assert.equal(confirmed({ ...input, vulnClass: 'ssrf' }), false)

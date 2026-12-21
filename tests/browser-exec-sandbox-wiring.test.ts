@@ -159,20 +159,22 @@ function driver(run: ReturnType<typeof sealedProveRun>): BrowserHandle {
 }
 
 function host() {
-  const run = sealedProveRun(async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
-    const res = await fetch(new URL(req.url, origin), {
-      method: req.method,
-      headers: { ...req.headers },
-      ...(req.body !== undefined ? { body: req.body } : {}),
-      redirect: 'manual',
-      signal,
-    })
-    return {
-      status: res.status,
-      headers: Object.fromEntries(res.headers),
-      body: await res.text(),
-    }
-  })
+  const run = sealedProveRun(
+    async (_persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
+      const res = await fetch(new URL(req.url, origin), {
+        method: req.method,
+        headers: { ...req.headers },
+        ...(req.body !== undefined ? { body: req.body } : {}),
+        redirect: 'manual',
+        signal,
+      })
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
+    },
+  )
   const port = createBrowserPort({
     openBrowser: async () => ({ browser: driver(run), close: async () => undefined }),
   })

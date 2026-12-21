@@ -66,7 +66,13 @@ const CAPSULE_SCOPE: Readonly<Record<PersistedKisOracle, CapsuleScope>> = {
   access_control: sealedBy('intra_tenant_rbac'),
   // Causal authz: tenancy write delta / canary-less write, RBAC transitions, protocol-state race, field-level disclosure,
   // browser execution (P2-2B-3: `browser_exec` settles only as a causal capsule).
-  causal_authz: sealedBy('tenancy', 'intra_tenant_rbac', 'protocol_state', 'field_scope_rls', 'browser_exec'),
+  causal_authz: sealedBy(
+    'tenancy',
+    'intra_tenant_rbac',
+    'protocol_state',
+    'field_scope_rls',
+    'browser_exec',
+  ),
   // Same-tenant refused-then-done scenario: an intra-tenant authz verdict.
   same_tenant_refused_then_done: sealedBy('intra_tenant_rbac'),
   header_contract: sealedBy('header_contract'),

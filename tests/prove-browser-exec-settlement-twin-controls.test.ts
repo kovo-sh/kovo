@@ -201,13 +201,7 @@ function browserOf(model: PageModel) {
 }
 
 const settleAsync = (state: RoundState, oracle: string, sweep: BrowserExecRenderSweep) =>
-  settleBrowserExecRoundWithRenderSweep(
-    state,
-    { oracle, script: '' },
-    HOST,
-    sweep,
-    () => 'low',
-  )
+  settleBrowserExecRoundWithRenderSweep(state, { oracle, script: '' }, HOST, sweep, () => 'low')
 
 /** Stored round: `alice` plants the payload at `/items/:probe`; `bob` visits control (pre-plant) then probe. */
 function storedRound(over: { twinPath?: string; probePath?: string; twinPersona?: string } = {}) {

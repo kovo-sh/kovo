@@ -382,7 +382,11 @@ describe('(a) stored browser sink: principal_b render / low replant vs escaped c
     const { plan, out, counters } = await armRound(state, write, ALL_LOW)
     assert.equal(plan.kind, 'steps')
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'browser_exec_clean_twin_missing', 'the original rejection is relayed verbatim')
+    assert.equal(
+      out.reasonCode,
+      'browser_exec_clean_twin_missing',
+      'the original rejection is relayed verbatim',
+    )
     assert.ok(counters.includes(`${STORED_SINK}.rejected.binding_not_invoked`), counters.join())
   })
 

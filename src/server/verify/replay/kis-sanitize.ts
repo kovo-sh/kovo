@@ -163,11 +163,15 @@ function sanitizeCredentialFingerprint(v: string): string {
  * `redact()` (the sink nonce stays verbatim). The gate reads only the frame's origin and path, which redaction of a
  * query never changes; `about:srcdoc` passes through.
  */
-function sanitizeSinkCustody(c: BrowserSinkCustody, str: (v: string) => string): BrowserSinkCustody {
+function sanitizeSinkCustody(
+  c: BrowserSinkCustody,
+  str: (v: string) => string,
+): BrowserSinkCustody {
   // Recorded custody is untyped JSON: a malformed (absent / non-array) context set stays malformed for the kernel.
   const nav = (n: BrowserNavigation): BrowserNavigation => {
     const ctx: unknown = n.executingContexts
-    if (typeof ctx !== 'object' || ctx === null || !Array.isArray(n.executingContexts.tuples)) return n
+    if (typeof ctx !== 'object' || ctx === null || !Array.isArray(n.executingContexts.tuples))
+      return n
     const tuples = n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) }))
     return { ...n, executingContexts: { ...n.executingContexts, tuples } }
   }

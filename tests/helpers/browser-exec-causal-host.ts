@@ -60,7 +60,10 @@ function loadRow(rec: BrowserAttestationRecord, id: string, credential: string |
     method: 'GET',
     pathAndQuery: `${url.pathname}${url.search}`,
     actorPersona: rec.persona,
-    requestHeaders: { ...(credential === null ? {} : { cookie: `sid=${credential}` }), accept: 'text/html' },
+    requestHeaders: {
+      ...(credential === null ? {} : { cookie: `sid=${credential}` }),
+      accept: 'text/html',
+    },
     wireAuthCustody: testWireAuthCustody(credential, rec.persona),
     status: hop.status,
     responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
@@ -76,22 +79,24 @@ export function browserExecTestHost(
     credentialOf,
     causal: {
       ledgerOf: (state, navigations) => {
-        const keyed: { readonly key: number; readonly row: Row }[] = state.exchanges.map((x, i) => ({
-          key: 2 * i + 1,
-          row: {
-            exchangeId: x.exchangeId,
-            origin: x.origin,
-            method: x.method,
-            pathAndQuery: x.pathAndQuery,
-            actorPersona: x.actorPersona,
-            requestHeaders: { ...x.requestHeaders },
-            wireAuthCustody: testWireAuthCustody(x.credentialFingerprint, x.actorPersona),
-            requestBody: x.requestBody ?? x.rawRequestBody ?? null,
-            status: x.status,
-            responseHeaders: { ...x.responseHeaders },
-            responseBody: x.responseBody,
-          },
-        }))
+        const keyed: { readonly key: number; readonly row: Row }[] = state.exchanges.map(
+          (x, i) => ({
+            key: 2 * i + 1,
+            row: {
+              exchangeId: x.exchangeId,
+              origin: x.origin,
+              method: x.method,
+              pathAndQuery: x.pathAndQuery,
+              actorPersona: x.actorPersona,
+              requestHeaders: { ...x.requestHeaders },
+              wireAuthCustody: testWireAuthCustody(x.credentialFingerprint, x.actorPersona),
+              requestBody: x.requestBody ?? x.rawRequestBody ?? null,
+              status: x.status,
+              responseHeaders: { ...x.responseHeaders },
+              responseBody: x.responseBody,
+            },
+          }),
+        )
         const own = new Set(keyed.map(k => k.row.exchangeId))
         const ordered = [...navigations].sort((a, b) => a.startedAtMs - b.startedAtMs)
         for (const rec of ordered) {
@@ -174,7 +179,7 @@ export function sealedProveRun(
       method: req.method,
       url: new URL(req.url),
       status: res.status,
-      requestHeaders: req.headers,
+      requestHeaders: req.headers ?? {},
       body: typeof req.body === 'string' ? req.body : null,
       responseHeaders: res.headers,
       responseBody: body,

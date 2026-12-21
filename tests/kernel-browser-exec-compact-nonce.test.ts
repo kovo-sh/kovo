@@ -31,7 +31,11 @@ interface BrowserExecNav {
 }
 interface BrowserExecInput {
   readonly runId: string
-  readonly sinkNonce: { readonly runId: string; readonly nonce: string; readonly mintedByHost?: boolean }
+  readonly sinkNonce: {
+    readonly runId: string
+    readonly nonce: string
+    readonly mintedByHost?: boolean
+  }
   readonly probe: BrowserExecNav
   readonly cleanTwin?: BrowserExecNav | null
   readonly [k: string]: unknown

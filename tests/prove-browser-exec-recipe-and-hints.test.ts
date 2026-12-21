@@ -135,7 +135,10 @@ describe('browser_exec settlement hints', () => {
     const out = settle(state)
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'binding_not_invoked', JSON.stringify(out))
-    assert.match(String(out.hint), /^causal causal_effect_unwitnessed \(primitive:binding_not_invoked\)/)
+    assert.match(
+      String(out.hint),
+      /^causal causal_effect_unwitnessed \(primitive:binding_not_invoked\)/,
+    )
     assert.ok(out.hint?.includes(`never called ${CALL}`), String(out.hint))
   })
 })

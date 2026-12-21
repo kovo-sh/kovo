@@ -127,7 +127,9 @@ function visit(
       url: opts.url,
       finalUrl: opts.url,
       status: 200,
-      hops: [{ url: opts.url, status: 200, exchangeId: `doc-${state.browserAttestations.length + 1}` }],
+      hops: [
+        { url: opts.url, status: 200, exchangeId: `doc-${state.browserAttestations.length + 1}` },
+      ],
     },
     rejectedAttempts: 0,
     shortAlias: { status: 'unattached' },

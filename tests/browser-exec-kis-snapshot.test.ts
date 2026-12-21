@@ -118,7 +118,7 @@ test('browser_exec capture persists a secret-free causal capsule that replays to
   const parsed = parseKernelInputSnapshot(json)
   assert.ok(parsed?.causal, 'browser_exec capsule must round-trip its causal request')
   assert.equal(parsed.causal.family, 'browser_exec')
-  assert.equal(parsed.browserExec, undefined)
+  assert.ok(!('browserExec' in parsed), 'no legacy browserExec capsule rides the causal capsule')
   const replay = evaluateSnapshot(parsed)
   assert.ok(replay)
   assert.deepEqual(

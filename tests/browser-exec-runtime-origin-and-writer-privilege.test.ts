@@ -38,7 +38,10 @@ interface ContextTuple {
 interface BrowserExecInput {
   readonly targetOrigin: string
   readonly probe: {
-    readonly executingContexts?: { readonly tuples: readonly ContextTuple[] } | null
+    readonly executingContexts?: {
+      readonly tuples: readonly ContextTuple[]
+      readonly omitted: number
+    } | null
     readonly [k: string]: unknown
   }
   readonly [k: string]: unknown

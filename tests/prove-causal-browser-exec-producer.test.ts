@@ -117,18 +117,28 @@ describe('causal browser_exec producer', () => {
     assert.equal(judge(round({ ledger: [load('probe', 2)] })), 'unarmed:twin_load_unsealed')
     assert.equal(judge(round({ vulnClass: 'xss_stored' })), 'unarmed:stored_write_missing')
     const write = { exchangeId: 'ex-write', writer: 'low' } as const
-    assert.equal(judge(round({ vulnClass: 'xss_stored', write })), 'unarmed:stored_write_unrecorded')
+    assert.equal(
+      judge(round({ vulnClass: 'xss_stored', write })),
+      'unarmed:stored_write_unrecorded',
+    )
   })
 
   it('rejects a forged binding call, a firing twin and a reflection that never executed (0 FP)', () => {
-    assert.equal(judge(round({ probe: nav('probe', 5_000, attestation(0, 2)) })), 'binding_not_invoked')
-    assert.equal(judge(round({ probe: nav('probe', 5_000, attestation(0)) })), 'binding_not_invoked')
+    assert.equal(
+      judge(round({ probe: nav('probe', 5_000, attestation(0, 2)) })),
+      'binding_not_invoked',
+    )
+    assert.equal(
+      judge(round({ probe: nav('probe', 5_000, attestation(0)) })),
+      'binding_not_invoked',
+    )
     assert.equal(judge(round({ twin: nav('twin', 4_000, attestation(1)) })), 'clean_twin_fired')
   })
 
   it('settles only the registered browser_exec classes', () => {
     for (const c of ['xss_stored', 'xss_reflected', 'xss_dom'])
       assert.equal(browserExecVulnClassOf(c), c)
-    for (const c of ['browser_exec', 'xss', 'sqli', '']) assert.equal(browserExecVulnClassOf(c), null)
+    for (const c of ['browser_exec', 'xss', 'sqli', ''])
+      assert.equal(browserExecVulnClassOf(c), null)
   })
 })

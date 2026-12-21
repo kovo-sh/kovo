@@ -271,7 +271,12 @@ function round(
             },
           ]
         : [],
-      documentLoad: { url, finalUrl: url, status: 200, hops: [{ url, status: 200, exchangeId: `doc-${role}` }] },
+      documentLoad: {
+        url,
+        finalUrl: url,
+        status: 200,
+        hops: [{ url, status: 200, exchangeId: `doc-${role}` }],
+      },
       rejectedAttempts: role === 'control' ? twinRejected : 0,
       shortAlias: { status: 'intact' },
       priorNonceCalls: prior,
@@ -324,7 +329,11 @@ describe('cross-round clean twin self-poisoning (C94 M1)', () => {
 
   it('custody alone (no settlement pre-check) keeps a breached twin invoked: the kernel rejects it', () => {
     const twin = custodyNav('twin', { settled: 1, unsettled: 1, latestSettledAtMs: T0 }, [])
-    const { request, verdict } = judgeReflected(custodyNav('probe', NONE, ['isolated_binding']), twin, LONG_NONCE)
+    const { request, verdict } = judgeReflected(
+      custodyNav('probe', NONE, ['isolated_binding']),
+      twin,
+      LONG_NONCE,
+    )
     assert.equal(request.sinkCustody.twin.bindingInvoked, true)
     assert.equal(verdict, 'clean_twin_fired')
   })
@@ -393,7 +402,11 @@ const loadRow = (id: string, url: string, seq: number) => {
 }
 
 /** The host producer's reflected request over the two sealed loads, judged by the causal kernel. */
-function judgeReflected(probe: CausalAttestedNavigation, twin: CausalAttestedNavigation, nonce: string) {
+function judgeReflected(
+  probe: CausalAttestedNavigation,
+  twin: CausalAttestedNavigation,
+  nonce: string,
+) {
   const ledger = [
     loadRow('twin', `${ORIGIN}/search?q=plain`, 1),
     loadRow('probe', `${ORIGIN}/search?q=${nonce}`, 2),
