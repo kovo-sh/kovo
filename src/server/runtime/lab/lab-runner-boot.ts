@@ -175,7 +175,9 @@ export const DEFAULT_LAB_MEMORY_LIMIT = '512m'
 export const MAX_LAB_MEMORY_LIMIT_MB = LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES / 1024 ** 2
 export const DEFAULT_LAB_CPUS = '1.0'
 export const MAX_LAB_CPUS = MAX_LAB_CONTAINER_NANO_CPUS / 1_000_000_000
+// kovo-cap: physical:LAB_CONTAINER_PIDS (unset-default and operator-unset clamp of the cgroup pids ceiling)
 export const DEFAULT_LAB_PIDS_LIMIT = 128
+// kovo-cap: physical:LAB_CONTAINER_PIDS (operator-unset clamp of the cgroup pids ceiling)
 export const MAX_LAB_PIDS_LIMIT = 512
 /** Per-image build deadline when `labConfig.buildTimeoutMs` is unset (each Dockerfile build is bounded separately). */
 export const DEFAULT_LAB_BUILD_TIMEOUT_MS = 120_000
@@ -202,7 +204,7 @@ export function labBootTimeoutMs(
 export function resolveLabServiceResourceLimits(
   service: Pick<LabServiceSpec, 'memoryLimit' | 'cpus' | 'pidsLimit'>,
   labConfig: Pick<LabConfig, 'memoryLimit' | 'cpus' | 'pidsLimit'>,
-  env: NodeJS.ProcessEnv = process.env,
+  env: NodeJS.ProcessEnv,
 ): { memoryLimit: string; cpus: string; pidsLimit: number } {
   const maxMemMbRaw = parseDockerMemoryLimitMb(env.KOVO_LAB_MAX_MEMORY_LIMIT)
   const maxMemMb = maxMemMbRaw
@@ -211,12 +213,15 @@ export function resolveLabServiceResourceLimits(
   const rawMemory = (service.memoryLimit ?? labConfig.memoryLimit ?? '').trim()
   const parsedMemMb = parseDockerMemoryLimitMb(rawMemory)
   const memoryLimit =
-    parsedMemMb !== null ? `${Math.max(64, Math.min(maxMemMb, parsedMemMb))}m` : DEFAULT_LAB_MEMORY_LIMIT
+    parsedMemMb !== null
+      ? `${Math.max(64, Math.min(maxMemMb, parsedMemMb))}m`
+      : DEFAULT_LAB_MEMORY_LIMIT
 
   const rawCpus = Number((service.cpus ?? labConfig.cpus ?? '').trim())
+  const fixedCpus = Math.max(0.25, Math.min(MAX_LAB_CPUS, rawCpus)).toFixed(2)
   const cpus =
     Number.isFinite(rawCpus) && rawCpus > 0
-      ? Math.max(0.25, Math.min(MAX_LAB_CPUS, rawCpus)).toFixed(2).replace(/\.00$/, '.0')
+      ? fixedCpus.endsWith('.00') ? `${fixedCpus.slice(0, -3)}.0` : fixedCpus
       : DEFAULT_LAB_CPUS
 
   // Operator ceiling for real multi-service OSS stacks (JVM / worker pools), mirroring KOVO_LAB_MAX_MEMORY_LIMIT.

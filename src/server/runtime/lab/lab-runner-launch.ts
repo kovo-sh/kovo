@@ -290,21 +290,47 @@ export async function cloneLabPrimaryVolume(
   if (!service) throw new Error(`No active local-lab target found for run ${runId}.`)
   const volumeNonce = randomBytes(4).toString('hex')
   const volumeName = labDataVolumeName(runId, service, volumeNonce)
-  const labels = [`${LAB_LABELS.lab}=1`, `${LAB_LABELS.run}=${runId}`, `${LAB_LABELS.service}=${service}`]
-    .flatMap(label => ['--label', label])
+  const labels = [
+    `${LAB_LABELS.lab}=1`,
+    `${LAB_LABELS.run}=${runId}`,
+    `${LAB_LABELS.service}=${service}`,
+  ].flatMap(label => ['--label', label])
   await deps.docker(['volume', 'create', ...labels, volumeName], signal)
   // Mounting the fresh volume at the primary's data dir seeds the image's ownership; `cp -a` as the lab user.
-  const cloneSignal = AbortSignal.any([AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS), ...(signal ? [signal] : [])])
+  const cloneSignal = AbortSignal.any([
+    AbortSignal.timeout(LAB_VOLUME_CLONE_TIMEOUT_MS),
+    ...(signal ? [signal] : []),
+  ])
   try {
-    await deps.docker([
-      'run', '--rm', '--pull=never', '--network', 'none',
-      '--user', data.user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-      '--read-only', ...labels, '--entrypoint', 'cp',
-      '--mount', `type=volume,source=${fromVolume},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
-      '--mount', `type=volume,source=${volumeName},target=${data.dataDir}`,
-      '--', assertSafeLabImageReference(imageName, `lab volume clone "${service}"`),
-      '-a', `${LAB_VOLUME_CLONE_SOURCE}/.`, `${data.dataDir}/`,
-    ], cloneSignal)
+    await deps.docker(
+      [
+        'run',
+        '--rm',
+        '--pull=never',
+        '--network',
+        'none',
+        '--user',
+        data.user,
+        '--cap-drop',
+        'ALL',
+        '--security-opt',
+        'no-new-privileges',
+        '--read-only',
+        ...labels,
+        '--entrypoint',
+        'cp',
+        '--mount',
+        `type=volume,source=${fromVolume},target=${LAB_VOLUME_CLONE_SOURCE},readonly`,
+        '--mount',
+        `type=volume,source=${volumeName},target=${data.dataDir}`,
+        '--',
+        assertSafeLabImageReference(imageName, `lab volume clone "${service}"`),
+        '-a',
+        `${LAB_VOLUME_CLONE_SOURCE}/.`,
+        `${data.dataDir}/`,
+      ],
+      cloneSignal,
+    )
   } catch (err) {
     await deps.supervisor.cleanupDockerArtifacts({ runId, volumes: [volumeName] })
     throw err

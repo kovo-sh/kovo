@@ -25,12 +25,19 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { waitForHealthCheck } from '../../lab-proxy.ts'
 import { readLabRunRecord, writeLabRunRecord } from '../sandbox/container-supervisor.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
-import { closeForwarderBounded, trackForwarderSockets } from '../sandbox/container-supervisor-reaper.ts'
+import {
+  closeForwarderBounded,
+  trackForwarderSockets,
+} from '../sandbox/container-supervisor-reaper.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
 import { discoverKovoLabDbConnections } from './lab-db-scope-kovo.ts'
 import { buildLabContainerRunArgs } from './lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from './lab-proxy-container-args.ts'
-import { createForkLoopbackForwarder, removeLabForkTarget, writeLabForkTarget } from './lab-proxy-relay.ts'
+import {
+  createForkLoopbackForwarder,
+  removeLabForkTarget,
+  writeLabForkTarget,
+} from './lab-proxy-relay.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { withLabContainerExitDiagnostics } from './lab-runner-base.ts'
@@ -142,7 +149,8 @@ export function rewriteForkDbEnv(input: {
       const { name, id } = input.primaryContainer
       const data = input.primaryData
       const inPrimary = live.container === name || live.container === id
-      const shared = data.kind === 'volume' && posix.dirname(fork.file) === posix.normalize(data.dataDir)
+      const shared =
+        data.kind === 'volume' && posix.dirname(fork.file) === posix.normalize(data.dataDir)
       if (!inPrimary || !shared) return { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
       rewrite = value => value.replaceAll(live.file, fork.file)
       break
@@ -192,7 +200,8 @@ export function labForkTemplateOf(input: {
   readonly healthTimeoutMs: number
 }): LabForkTemplate | undefined {
   const { launch, target, proxyDir } = input
-  if (launch?.kind !== 'launched' || target === undefined || proxyDir === undefined) return undefined
+  if (launch?.kind !== 'launched' || target === undefined || proxyDir === undefined)
+    return undefined
   return {
     runArgs: launch.runArgs,
     primaryContainer: launch.container,
@@ -212,7 +221,9 @@ function writeAheadForkContainer(
 ): void {
   const record = readLabRunRecord(supervisor.stateDir, runId)
   if (record === null || record.pid !== supervisor.ownerPid)
-    throw new Error(`lab fork: run ${runId} write-ahead record is missing or not owned by pid ${supervisor.ownerPid}`)
+    throw new Error(
+      `lab fork: run ${runId} write-ahead record is missing or not owned by pid ${supervisor.ownerPid}`,
+    )
   writeLabRunRecord(supervisor.stateDir, {
     ...record,
     containerNames: [...record.containerNames, containerName],
@@ -301,11 +312,14 @@ export class LabForkRouter {
     if (live === undefined) return { kind: 'unavailable', reason: 'no_lab_db' }
     if (conns.length > 1) return { kind: 'unavailable', reason: 'db_connections_ambiguous' }
     const outcome = await universe.start(runId, live, exec, signal)
-    return outcome.kind === 'warm' ? { kind: 'ready', live } : { kind: 'unavailable', reason: outcome.reason }
+    return outcome.kind === 'warm'
+      ? { kind: 'ready', live }
+      : { kind: 'unavailable', reason: outcome.reason }
   }
 
   async #fork(runId: string, signal: AbortSignal): Promise<LabForkOutcome> {
-    if (this.#deps.templateFor(runId) === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
+    if (this.#deps.templateFor(runId) === undefined)
+      return { kind: 'unavailable', reason: 'no_lab_target' }
     const started = await this.#ensureStarted(runId, signal)
     if (started.kind === 'unavailable') return started
     // Read after the (possibly long) universe start: a patch swap meanwhile retargets the template.
@@ -360,7 +374,8 @@ export class LabForkRouter {
           await step(() => closeForwarderBounded(server))
         }
         await step(() => removeLabForkTarget(template.proxyDir, forkId))
-        if (named) await step(() => reapLabLaunchContainers(supervisor, undefined, runId, [containerName]))
+        if (named)
+          await step(() => reapLabLaunchContainers(supervisor, undefined, runId, [containerName]))
         await step(() => handle.dispose())
         this.#forks.get(runId)?.delete(forkId)
         throwAll(failures, `lab fork ${forkId} teardown failed`)
@@ -375,15 +390,31 @@ export class LabForkRouter {
       forwarder = bound.server
       trackForwarderSockets(bound.server)
       const origin = `http://127.0.0.1:${bound.port}`
-      await waitForHealthCheck(origin, template.healthPath, template.healthTimeoutMs, Date.now(), signal).catch(
-        async (err: unknown) => {
-          throw signal.aborted ? err : await withLabContainerExitDiagnostics(docker, containerName, err)
-        },
-      )
-      return { forkId, backend: handle.backend, origin, containerName, connection: handle.connection, dispose }
+      await waitForHealthCheck(
+        origin,
+        template.healthPath,
+        template.healthTimeoutMs,
+        Date.now(),
+        signal,
+      ).catch(async (err: unknown) => {
+        throw signal.aborted
+          ? err
+          : await withLabContainerExitDiagnostics(docker, containerName, err)
+      })
+      return {
+        forkId,
+        backend: handle.backend,
+        origin,
+        containerName,
+        connection: handle.connection,
+        dispose,
+      }
     } catch (err) {
       await dispose().catch((teardownErr: unknown) => {
-        throw new AggregateError([err, teardownErr], `lab fork ${forkId} launch and teardown both failed`)
+        throw new AggregateError(
+          [err, teardownErr],
+          `lab fork ${forkId} launch and teardown both failed`,
+        )
       })
       throw err
     }

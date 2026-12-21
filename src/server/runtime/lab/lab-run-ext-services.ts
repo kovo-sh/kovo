@@ -50,7 +50,11 @@ const EMPTY_LAB_EXT_RESOLVER_MAP = new LabExtResolverMap([])
 export class LabRunExtServices {
   readonly #runs = new Map<
     string,
-    { resolver: LabExtResolverMap; planeCaptures: LabExtPlaneCapturePort; close: () => Promise<void> }
+    {
+      resolver: LabExtResolverMap
+      planeCaptures: LabExtPlaneCapturePort
+      close: () => Promise<void>
+    }
   >()
 
   /** Validate + record the binding, then attach its sensors to `targets` (a failed attach releases the binding). */

@@ -14,15 +14,20 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { connect, createServer } from 'node:net'
-import type { AddressInfo, Server, Socket } from 'node:net'
+import { connect } from 'node:net'
+import type { Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { LAB_PROXY_SCRIPT } from '../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
-import { ContainerSupervisor, LabRunner, readLabRunRecord, writeLabRunRecord } from '../src/server/lab-runner.ts'
+import {
+  ContainerSupervisor,
+  LabRunner,
+  readLabRunRecord,
+  writeLabRunRecord,
+} from '../src/server/lab-runner.ts'
 import {
   LabForkRouter,
   buildLabForkRunArgs,
@@ -37,9 +42,14 @@ import {
   writeLabForkTarget,
 } from '../src/server/runtime/lab/lab-proxy-relay.ts'
 import type { LabExtPlaneCapturePort } from '../src/server/runtime/lab/lab-run-ext-services.ts'
-import type { LabUniverseForkHandle, LabUniversePort } from '../src/server/runtime/lab/lab-runner-types.ts'
+import type {
+  LabUniverseForkHandle,
+  LabUniversePort,
+} from '../src/server/runtime/lab/lab-runner-types.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { spawnDisposable } from './helpers/disposable.ts'
+import { listenDisposableStream } from '../src/server/runtime/disposable-handles.ts'
+import type { DisposableStreamListener } from '../src/server/runtime/disposable-handles.ts'
+import { fromTest, spawnDisposable } from './helpers/disposable.ts'
 
 const LIVE_PG = {
   engine: 'postgres',
@@ -57,9 +67,13 @@ function scratchDir(t: TestContext, prefix: string): string {
   return dir
 }
 
-function listen(t: TestContext, server: Server, at: { path: string } | { port: 0; host: '127.0.0.1' }): Promise<void> {
-  t.after(() => new Promise<void>(resolve => server.close(() => resolve())))
-  return new Promise(resolve => server.listen(at, () => resolve()))
+/** A raw stream listener torn down after the test (TCP on loopback, or a Unix socket path). */
+function listen(
+  t: TestContext,
+  onConnection: (socket: Socket) => void,
+  at: { socketPath: string } | { host: '127.0.0.1' },
+): Promise<DisposableStreamListener> {
+  return listenDisposableStream(fromTest(t), onConnection, at)
 }
 
 function exchange(port: number, payload: string): Promise<string> {
@@ -72,7 +86,10 @@ function exchange(port: number, payload: string): Promise<string> {
   })
 }
 
-function runArgsInput(env: Record<string, string>, extra: Partial<LabContainerRunArgsInput> = {}): LabContainerRunArgsInput {
+function runArgsInput(
+  env: Record<string, string>,
+  extra: Partial<LabContainerRunArgsInput> = {},
+): LabContainerRunArgsInput {
   return {
     containerName: PRIMARY.name,
     networkName: 'kovo-lab-runfork-0011aabb',
@@ -101,21 +118,34 @@ function runArgsInput(env: Record<string, string>, extra: Partial<LabContainerRu
 test('the real proxy fork.sock routes a FORK preamble only to its host-written fork target', async t => {
   const dir = scratchDir(t, 'kfp-')
   const received: string[] = []
-  const upstream = createServer(socket => {
-    socket.once('data', chunk => {
-      received.push(chunk.toString('utf8'))
-      socket.end('HTTP/1.0 200 OK\r\n\r\nfork-ok')
-    })
-  })
-  await listen(t, upstream, { port: 0, host: '127.0.0.1' })
-  const upstreamPort = (upstream.address() as AddressInfo).port
-  const script = LAB_PROXY_SCRIPT.replace("const dir='/kovo-proxy'", `const dir=${JSON.stringify(dir)}`)
+  const upstream = await listen(
+    t,
+    socket => {
+      socket.once('data', chunk => {
+        received.push(chunk.toString('utf8'))
+        socket.end('HTTP/1.0 200 OK\r\n\r\nfork-ok')
+      })
+    },
+    { host: '127.0.0.1' },
+  )
+  const upstreamPort = upstream.kind === 'tcp' ? upstream.port : assert.fail('tcp listener expected')
+  const script = LAB_PROXY_SCRIPT.replace(
+    "const dir='/kovo-proxy'",
+    `const dir=${JSON.stringify(dir)}`,
+  )
   assert.notEqual(script, LAB_PROXY_SCRIPT)
-  spawnDisposable(t, process.execPath, ['-e', script], { stdio: 'ignore', env: { PATH: process.env.PATH ?? '' } })
-  for (let i = 0; i < 200 && !existsSync(join(dir, LAB_FORK_SOCKET_FILE)); i++) await new Promise(r => setTimeout(r, 10))
+  spawnDisposable(t, process.execPath, ['-e', script], {
+    stdio: 'ignore',
+    env: { PATH: process.env.PATH ?? '' },
+  })
+  for (let i = 0; i < 200 && !existsSync(join(dir, LAB_FORK_SOCKET_FILE)); i++)
+    await new Promise(r => setTimeout(r, 10))
 
   writeLabForkTarget(dir, 'kovo_fork_aa11', '127.0.0.1', upstreamPort)
-  assert.equal(readFileSync(join(dir, 'fork-kovo_fork_aa11.target'), 'utf8'), `127.0.0.1:${upstreamPort}\n`)
+  assert.equal(
+    readFileSync(join(dir, 'fork-kovo_fork_aa11.target'), 'utf8'),
+    `127.0.0.1:${upstreamPort}\n`,
+  )
   const routed = await createForkLoopbackForwarder(dir, 'kovo_fork_aa11')
   t.after(() => new Promise<void>(resolve => routed.server.close(() => resolve())))
   assert.match(await exchange(routed.port, 'GET /health HTTP/1.0\r\n\r\n'), /fork-ok$/)
@@ -126,24 +156,43 @@ test('the real proxy fork.sock routes a FORK preamble only to its host-written f
   assert.equal(await exchange(unknown.port, 'GET /health HTTP/1.0\r\n\r\n'), '')
   assert.equal(received.length, 1, 'an id without a target file reaches no upstream')
   assert.equal(existsSync(join(dir, 'target')), false, 'the live proxy target is never written')
-  assert.throws(() => writeLabForkTarget(dir, '../target', '127.0.0.1', upstreamPort), /Unsafe lab fork id/)
+  assert.throws(
+    () => writeLabForkTarget(dir, '../target', '127.0.0.1', upstreamPort),
+    /Unsafe lab fork id/,
+  )
 })
 
 test('rewriteForkDbEnv redirects postgres env to the fork database and refuses an env naming no live DB', () => {
-  const base = { live: LIVE_PG, fork: FORK_PG, primaryData: { kind: 'none' }, primaryContainer: PRIMARY } as const
+  const base = {
+    live: LIVE_PG,
+    fork: FORK_PG,
+    primaryData: { kind: 'none' },
+    primaryContainer: PRIMARY,
+  } as const
   const rewritten = rewriteForkDbEnv({
     ...base,
-    env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb?sslmode=disable', PGDATABASE: 'appdb', APP_NAME: 'shop' },
+    env: {
+      DATABASE_URL: 'postgres://app:pw@db:5432/appdb?sslmode=disable',
+      PGDATABASE: 'appdb',
+      APP_NAME: 'shop',
+    },
     extraEnv: {},
   })
   assert.equal(rewritten.kind, 'rewritten')
   if (rewritten.kind !== 'rewritten') return
-  assert.equal(rewritten.env.DATABASE_URL, `postgres://app:pw@db:5432/${FORK_PG.database}?sslmode=disable`)
+  assert.equal(
+    rewritten.env.DATABASE_URL,
+    `postgres://app:pw@db:5432/${FORK_PG.database}?sslmode=disable`,
+  )
   assert.equal(rewritten.env.PGDATABASE, FORK_PG.database)
   assert.equal(rewritten.env.APP_NAME, 'shop')
   assert.deepEqual([...rewritten.keys].sort(), ['DATABASE_URL', 'PGDATABASE'])
 
-  const other = rewriteForkDbEnv({ ...base, env: { DATABASE_URL: 'postgres://app:pw@db:5432/otherdb' }, extraEnv: {} })
+  const other = rewriteForkDbEnv({
+    ...base,
+    env: { DATABASE_URL: 'postgres://app:pw@db:5432/otherdb' },
+    extraEnv: {},
+  })
   assert.deepEqual(other, { kind: 'refused', reason: 'db_env_unrewritable' })
 })
 
@@ -151,24 +200,49 @@ test('rewriteForkDbEnv redirects named-volume sqlite in the primary and refuses 
   const live = { engine: 'sqlite', container: PRIMARY.id, file: '/app/data/app.db' } as const
   const fork = { ...live, file: '/app/data/kovo-fork-00112233aabbccdd.sqlite' } as const
   const volume = {
-    kind: 'volume', volumeName: 'kovo-lab-data-runforka-app-aa11', volumeNonce: 'aa11', dataDir: '/app/data',
-    baselineVolume: null, user: '10001:10001',
+    kind: 'volume',
+    volumeName: 'kovo-lab-data-runforka-app-aa11',
+    volumeNonce: 'aa11',
+    dataDir: '/app/data',
+    baselineVolume: null,
+    user: '10001:10001',
   } as const
   const env = { DATABASE_URL: 'sqlite:/app/data/app.db' }
-  const ok = rewriteForkDbEnv({ env, extraEnv: {}, live, fork, primaryData: volume, primaryContainer: PRIMARY })
+  const ok = rewriteForkDbEnv({
+    env,
+    extraEnv: {},
+    live,
+    fork,
+    primaryData: volume,
+    primaryContainer: PRIMARY,
+  })
   assert.equal(ok.kind, 'rewritten')
   if (ok.kind === 'rewritten') assert.equal(ok.env.DATABASE_URL, `sqlite:${fork.file}`)
 
   const tmpfs = rewriteForkDbEnv({
-    env, extraEnv: {}, live, fork, primaryData: { kind: 'tmpfs', dataDir: '/app/data' }, primaryContainer: PRIMARY,
+    env,
+    extraEnv: {},
+    live,
+    fork,
+    primaryData: { kind: 'tmpfs', dataDir: '/app/data' },
+    primaryContainer: PRIMARY,
   })
   assert.deepEqual(tmpfs, { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' })
   const foreign = rewriteForkDbEnv({
-    env, extraEnv: {}, live: { ...live, container: 'b'.repeat(64) }, fork, primaryData: volume, primaryContainer: PRIMARY,
+    env,
+    extraEnv: {},
+    live: { ...live, container: 'b'.repeat(64) },
+    fork,
+    primaryData: volume,
+    primaryContainer: PRIMARY,
   })
   assert.deepEqual(foreign, { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' })
   const unnamed = rewriteForkDbEnv({
-    env: { DATABASE_URL: 'sqlite:/app/data/other.db' }, extraEnv: {}, live, fork, primaryData: volume,
+    env: { DATABASE_URL: 'sqlite:/app/data/other.db' },
+    extraEnv: {},
+    live,
+    fork,
+    primaryData: volume,
     primaryContainer: PRIMARY,
   })
   assert.deepEqual(unnamed, { kind: 'refused', reason: 'db_env_unrewritable' })
@@ -176,12 +250,20 @@ test('rewriteForkDbEnv redirects named-volume sqlite in the primary and refuses 
 
 test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled role=fork', () => {
   const rewrite = rewriteForkDbEnv({
-    env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' }, extraEnv: {}, live: LIVE_PG, fork: FORK_PG,
-    primaryData: { kind: 'none' }, primaryContainer: PRIMARY,
+    env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
+    extraEnv: {},
+    live: LIVE_PG,
+    fork: FORK_PG,
+    primaryData: { kind: 'none' },
+    primaryContainer: PRIMARY,
   })
   assert.equal(rewrite.kind, 'rewritten')
   if (rewrite.kind !== 'rewritten') return
-  const argv = buildLabForkRunArgs({ runArgs: runArgsInput({ DATABASE_URL: 'x' }) }, 'kovo-lab-fork-001122aabbcc', rewrite)
+  const argv = buildLabForkRunArgs(
+    { runArgs: runArgsInput({ DATABASE_URL: 'x' }) },
+    'kovo-lab-fork-001122aabbcc',
+    rewrite,
+  )
   assertSandboxRuleArgv(argv, 'lab')
   const sep = argv.indexOf('--')
   const flags = argv.slice(0, sep)
@@ -226,24 +308,38 @@ async function routerHarness(t: TestContext, env: Record<string, string>) {
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   writeLabRunRecord(stateDir, {
-    version: 1, runId: 'run-fork-a', networkName: 'kovo-lab-runfork-0011aabb', containerNames: [PRIMARY.name],
-    containerIds: [PRIMARY.id], volumes: [], startedAt: Date.now(), updatedAt: Date.now(), pid: process.pid,
+    version: 1,
+    runId: 'run-fork-a',
+    networkName: 'kovo-lab-runfork-0011aabb',
+    containerNames: [PRIMARY.name],
+    containerIds: [PRIMARY.id],
+    volumes: [],
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    pid: process.pid,
   })
   // Stub `fork.sock` (the real script is proven above): records each preamble + the target it resolves, answers 200.
   const preambles: string[] = []
-  const stub = createServer(socket => {
+  const onFork = (socket: Socket): void => {
     socket.once('data', chunk => {
       const line = chunk.toString('utf8').split('\n')[0] ?? ''
       const id = line.replace(/^FORK /, '')
-      preambles.push(`${line} -> ${readFileSync(join(proxyDir, `fork-${id}.target`), 'utf8').trim()}`)
+      preambles.push(
+        `${line} -> ${readFileSync(join(proxyDir, `fork-${id}.target`), 'utf8').trim()}`,
+      )
       socket.end('HTTP/1.0 200 OK\r\n\r\n')
     })
-  })
-  await listen(t, stub, { path: join(proxyDir, LAB_FORK_SOCKET_FILE) })
+  }
+  await listen(t, onFork, { socketPath: join(proxyDir, LAB_FORK_SOCKET_FILE) })
   const universe = fakeUniverse()
   const template: LabForkTemplate = {
-    runArgs: runArgsInput(env), primaryContainer: PRIMARY, primaryData: { kind: 'none' }, proxyDir,
-    internalPort: 3000, healthPath: '/health', healthTimeoutMs: 3_000,
+    runArgs: runArgsInput(env),
+    primaryContainer: PRIMARY,
+    primaryData: { kind: 'none' },
+    proxyDir,
+    internalPort: 3000,
+    healthPath: '/health',
+    healthTimeoutMs: 3_000,
   }
   const router = new LabForkRouter({
     docker,
@@ -259,7 +355,8 @@ async function routerHarness(t: TestContext, env: Record<string, string>) {
 test('LabForkRouter launches an isolated fork behind fork.sock and tears every piece down', async t => {
   const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' })
   assert.deepEqual(await h.router.portFor('run-other').fork(AbortSignal.timeout(2_000)), {
-    kind: 'unavailable', reason: 'no_lab_target',
+    kind: 'unavailable',
+    reason: 'no_lab_target',
   })
   const outcome = await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(4_000))
   assert.equal(outcome.kind, 'forked')
@@ -277,7 +374,11 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
 
   await h.router.disposeRun('run-fork-a')
   assert.equal(existsSync(join(h.proxyDir, `fork-${FORK_PG.database}.target`)), false)
-  assert.ok(h.calls.some(argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(fork.containerName)))
+  assert.ok(
+    h.calls.some(
+      argv => argv[0] === 'container' && argv[1] === 'rm' && argv.includes(fork.containerName),
+    ),
+  )
   assert.deepEqual(readLabRunRecord(h.stateDir, 'run-fork-a')?.containerNames, [PRIMARY.name])
   assert.deepEqual(h.universe.drops, [FORK_PG.database])
   await fork.dispose() // idempotent
@@ -287,7 +388,8 @@ test('LabForkRouter launches an isolated fork behind fork.sock and tears every p
 test('LabForkRouter refuses an unrewritable DB env without touching the engine and drops the DB fork', async t => {
   const h = await routerHarness(t, { DATABASE_URL: 'postgres://app:pw@db:5432/elsewhere' })
   assert.deepEqual(await h.router.portFor('run-fork-a').fork(AbortSignal.timeout(2_000)), {
-    kind: 'unavailable', reason: 'db_env_unrewritable',
+    kind: 'unavailable',
+    reason: 'db_env_unrewritable',
   })
   assert.deepEqual(h.calls, [])
   assert.deepEqual(h.universe.drops, [FORK_PG.database])
@@ -296,7 +398,10 @@ test('LabForkRouter refuses an unrewritable DB env without touching the engine a
 test('labForkTemplateOf is undefined until the primary launched and the proxy is live', () => {
   const base = { primaryData: { kind: 'none' }, healthTimeoutMs: 1_000 } as const
   const target = { internalPort: 3000, healthPath: '/health' }
-  assert.equal(labForkTemplateOf({ ...base, launch: { kind: 'none' }, target, proxyDir: '/p' }), undefined)
+  assert.equal(
+    labForkTemplateOf({ ...base, launch: { kind: 'none' }, target, proxyDir: '/p' }),
+    undefined,
+  )
   const launch = { kind: 'launched', runArgs: runArgsInput({}), container: PRIMARY } as const
   assert.equal(labForkTemplateOf({ ...base, launch, target: undefined, proxyDir: '/p' }), undefined)
   assert.equal(labForkTemplateOf({ ...base, launch, target, proxyDir: '/p' })?.internalPort, 3000)
@@ -304,16 +409,35 @@ test('labForkTemplateOf is undefined until the primary launched and the proxy is
 
 function fakePlaneCaptures(): LabExtPlaneCapturePort {
   return {
-    smtp: { list: () => [], get: () => assert.fail('no mail'), extractLinks: () => [], telemetry: () => assert.fail() },
-    http: { exchanges: () => [], exchange: () => assert.fail('no exchange'), telemetry: () => assert.fail() },
-    sensors: { envelope: () => assert.fail(), status: () => assert.fail(), telemetry: () => assert.fail() },
+    smtp: {
+      list: () => [],
+      get: () => assert.fail('no mail'),
+      extractLinks: () => [],
+      telemetry: () => assert.fail(),
+    },
+    http: {
+      exchanges: () => [],
+      exchange: () => assert.fail('no exchange'),
+      telemetry: () => assert.fail(),
+    },
+    sensors: {
+      envelope: () => assert.fail(),
+      status: () => assert.fail(),
+      telemetry: () => assert.fail(),
+    },
   }
 }
 
 test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound before bind and after stop', async t => {
-  const runner = new LabRunner({ docker: async () => '', stateDir: join(scratchDir(t, 'kfx-'), 'state') })
+  const runner = new LabRunner({
+    docker: async () => '',
+    stateDir: join(scratchDir(t, 'kfx-'), 'state'),
+  })
   t.after(() => runner.stopAll())
-  assert.deepEqual(runner.extPlaneCapturesFor('run-ext-planes'), { kind: 'unbound', reason: 'no_ext_services_bound' })
+  assert.deepEqual(runner.extPlaneCapturesFor('run-ext-planes'), {
+    kind: 'unbound',
+    reason: 'no_ext_services_bound',
+  })
   const planeCaptures = fakePlaneCaptures()
   let closes = 0
   const endpoint = { socketPath: '/nonexistent.sock', loopback: null }
@@ -333,6 +457,7 @@ test('LabRunner.extPlaneCapturesFor serves the bound planes and is unbound befor
   assert.equal(closes, 1)
   assert.equal(runner.extPlaneCapturesFor('run-ext-planes').kind, 'unbound')
   assert.deepEqual(await runner.forkPortFor('run-ext-planes').fork(AbortSignal.timeout(1_000)), {
-    kind: 'unavailable', reason: 'no_lab_target',
+    kind: 'unavailable',
+    reason: 'no_lab_target',
   })
 })
