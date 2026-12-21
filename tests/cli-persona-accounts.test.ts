@@ -320,7 +320,11 @@ test('persona add refuses a --login-url outside the persona origins and names th
   const env = JSON.parse(wrong.stdout)
   assert.match(env.data.message, new RegExp(`not on this persona's origin \\(${LAB_ORIGIN}\\)`))
   assert.ok(env.data.message.includes(`--login-url ${LAB_ORIGIN}/account/login`), env.data.message)
-  assert.equal(fake.calls.find(c => c.name === 'registerPersona'), undefined, 'refused before registering')
+  assert.equal(
+    fake.calls.find(c => c.name === 'registerPersona'),
+    undefined,
+    'refused before registering',
+  )
   const right = await add(repo, { ...flags, 'login-url': `${LAB_ORIGIN}/account/login` }, stdin)
   assert.equal(right.code, 0, right.stdout)
   assert.equal(

@@ -20,7 +20,12 @@ const oneshot = await load('lab-oneshot.mjs')
 const { redactText } = await load('fix-prompt.mjs')
 
 /** A persona as `projectData()` returns it; `email` is the stored sign-in email of a login persona. */
-const stored = (handle, tenantRef, privilege, { authKind = 'login', email = `${handle}@app-a.test` } = {}) =>
+const stored = (
+  handle,
+  tenantRef,
+  privilege,
+  { authKind = 'login', email = `${handle}@app-a.test` } = {},
+) =>
   personaView({
     id: `id-${handle}`,
     handle,
@@ -33,7 +38,10 @@ const stored = (handle, tenantRef, privilege, { authKind = 'login', email = `${h
   })
 
 test('roles but no tenants: an admin and a member in one tenant cover privilege, cross-tenant not applicable', () => {
-  const coverage = personaCoverage([stored('ada', 'app', 'admin'), stored('alice', 'app', 'member')])
+  const coverage = personaCoverage([
+    stored('ada', 'app', 'admin'),
+    stored('alice', 'app', 'member'),
+  ])
   assert.equal(coverage.kind, 'covered')
   assert.deepEqual(coverage.pairs, ['privilege'])
   assert.deepEqual(coverage.notApplicable, ['cross_tenant'])
@@ -46,7 +54,10 @@ test('a lone role-holder gets both guide rules: another tenant, or another role 
   const coverage = personaCoverage([stored('ada', 'app', 'admin')])
   assert.equal(coverage.kind, 'thin')
   assert.deepEqual(coverage.missing, ['cross_tenant'])
-  assert.match(coverage.hint, /with roles, add an account with a different --privilege in the same --tenant/)
+  assert.match(
+    coverage.hint,
+    /with roles, add an account with a different --privilege in the same --tenant/,
+  )
   assert.match(coverage.hint, /without roles, give each user its own --tenant/)
 })
 
@@ -60,10 +71,16 @@ test('one sign-in account under two handles or tenants is a duplicate and counts
   assert.deepEqual(coverage.missing, ['cross_tenant'])
   assert.deepEqual(coverage.accounts, { duplicates: [['alice', 'alice2']], unconfirmed: [] })
   assert.match(coverage.hint, /alice and alice2 sign in as the same account/)
-  const sameRole = personaCoverage([stored('ada', 'app', 'admin'), stored('ada-m', 'app', 'member', { email: 'ada@app-a.test' })])
+  const sameRole = personaCoverage([
+    stored('ada', 'app', 'admin'),
+    stored('ada-m', 'app', 'member', { email: 'ada@app-a.test' }),
+  ])
   assert.equal(sameRole.kind, 'thin', 'one account under two roles covers no privilege pair')
   assert.deepEqual(sameRole.pairs, [])
-  const distinct = personaCoverage([stored('alice', 'org-a', 'member'), stored('bob', 'org-b', 'member')])
+  const distinct = personaCoverage([
+    stored('alice', 'org-a', 'member'),
+    stored('bob', 'org-b', 'member'),
+  ])
   assert.equal(distinct.kind, 'covered')
   assert.deepEqual(distinct.accounts, { duplicates: [], unconfirmed: [] })
   assert.equal(distinct.hint, '')
@@ -78,7 +95,11 @@ test('accounts without a sign-in identity are reported unconfirmed, never assume
   assert.equal(coverage.kind, 'covered')
   assert.deepEqual(coverage.accounts, { duplicates: [], unconfirmed: ['bob', 'carol'] })
   assert.match(coverage.hint, /could not confirm that bob, carol are distinct accounts/)
-  assert.equal(personaCoverage([stored('bob', 'org-b', null, { authKind: 'cookie' })]).accounts.unconfirmed.length, 0)
+  assert.equal(
+    personaCoverage([stored('bob', 'org-b', null, { authKind: 'cookie' })]).accounts.unconfirmed
+      .length,
+    0,
+  )
   const view = stored('alice', 'org-a', 'member')
   assert.match(view.accountKey, /^[0-9a-f]{64}$/)
   assert.ok(!JSON.stringify(view).includes('alice@app-a.test'), 'the view never carries the email')
@@ -105,7 +126,12 @@ test('a labelled seed still running at the boot deadline fails, naming it', asyn
   assert.equal(outcome.kind, 'failed')
   assert.equal(outcome.service, 'seed')
   assert.match(outcome.hint, /still running when the boot wait ended/)
-  const none = await oneshot.awaitLabelledOneShots(ctx, async () => assert.fail('no ps without a labelled seed'), new Set(), 0)
+  const none = await oneshot.awaitLabelledOneShots(
+    ctx,
+    async () => assert.fail('no ps without a labelled seed'),
+    new Set(),
+    0,
+  )
   assert.deepEqual(none, { kind: 'done' })
 })
 
@@ -113,8 +139,12 @@ test('the server sign-in failure advice survives CLI redaction with the word "pe
   for (const file of ['persona-auth-login.ts', 'persona-auth-json.ts']) {
     const source = readFileSync(join(ROOT, 'src', 'server', 'boundary', 'auth', file), 'utf8')
     assert.ok(source.includes('use a cookie-based or token-based'), file)
-    assert.ok(!/Bearer persona/i.test(source), `${file}: "Bearer persona" reads as an Authorization value`)
+    assert.ok(
+      !/Bearer persona/i.test(source),
+      `${file}: "Bearer persona" reads as an Authorization value`,
+    )
   }
-  const advice = 'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead).'
+  const advice =
+    'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead).'
   assert.equal(redactText(advice), advice)
 })

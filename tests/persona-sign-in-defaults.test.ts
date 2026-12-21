@@ -36,7 +36,10 @@ test('without a configured login URL the browser login opens the app root', asyn
   const persona = { id: 'p1', originAllowlist: [ORIGIN] } as unknown as ResolvedPersona
   for (const [config, want] of [
     [{ adapter: 'browser_session', email: 'ada@app-a.test' }, `${ORIGIN}/`],
-    [{ adapter: 'browser_session', email: 'ada@app-a.test', loginUrl: `${ORIGIN}/account/login` }, `${ORIGIN}/account/login`],
+    [
+      { adapter: 'browser_session', email: 'ada@app-a.test', loginUrl: `${ORIGIN}/account/login` },
+      `${ORIGIN}/account/login`,
+    ],
   ] as const) {
     await assert.rejects(
       browserLoginStrategy(deps, persona, config, 'ada@app-a.test', PASSWORD, ORIGIN, 'local_lab'),
@@ -82,7 +85,12 @@ test('persona test reports credentials the sign-in refused as rejected, with the
   const broker = new RequestBroker({
     transport: async () => assert.fail('a refused sign-in sends no probe request'),
   })
-  const check = await testPersonaAuth(storage, broker, { projectId, personaId: created.id }, personaAuth)
+  const check = await testPersonaAuth(
+    storage,
+    broker,
+    { projectId, personaId: created.id },
+    personaAuth,
+  )
   assert.equal(check.outcome, 'rejected')
   assert.equal(check.ok, false)
   assert.match(check.authHint, /did not complete \(credentials rejected/)

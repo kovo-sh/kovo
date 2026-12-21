@@ -67,7 +67,10 @@ test('two accounts in one tenant with different roles cover privilege; cross-ten
   assert.equal(coverage.kind, 'covered')
   assert.deepEqual(coverage.pairs, ['privilege'])
   assert.deepEqual(coverage.notApplicable, ['cross_tenant'])
-  assert.match(coverage.hint, /^Cross-tenant access is not applicable: every account is in one tenant/)
+  assert.match(
+    coverage.hint,
+    /^Cross-tenant access is not applicable: every account is in one tenant/,
+  )
 })
 
 test('a single persona is thin and points at a second account in another tenant', () => {

@@ -240,7 +240,11 @@ test('only services waited on to complete are one-shots, and any other stopped s
     ],
     ['only seeds exist', [['seed', 'exited', 0]]],
   ])
-    assert.deepEqual(oneshot.oneShotOutcome(states(rows), oneShots, new Set()), { kind: 'failed' }, why)
+    assert.deepEqual(
+      oneshot.oneShotOutcome(states(rows), oneShots, new Set()),
+      { kind: 'failed' },
+      why,
+    )
 })
 
 /**
@@ -255,7 +259,10 @@ function labelledSeedEngine(f, { seedRows, upFails }) {
     labels: { [oneshot.ONE_SHOT_LABEL]: 'true' },
     depends_on: { web: { condition: 'service_healthy', required: true } },
   }
-  f.model.services.web = { ...web, depends_on: { db: { condition: 'service_healthy', required: true } } }
+  f.model.services.web = {
+    ...web,
+    depends_on: { db: { condition: 'service_healthy', required: true } },
+  }
   const base = seedEngine(f, 0)
   let ps = 0
   const compose = base.engine.compose
@@ -287,29 +294,58 @@ test('a labelled seed nobody waits on that exits 0 during the wait is done, neve
   const result = await boot(f, engine)
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   assert.equal(ups.length, 2)
-  assert.deepEqual(ups[1].slice(ups[1].indexOf('--no-deps') + 1), ['db', 'web'], 'the seed is never started again')
-  assert.deepEqual(result.services.find(s => s.name === 'seed'), { name: 'seed', healthy: true })
+  assert.deepEqual(
+    ups[1].slice(ups[1].indexOf('--no-deps') + 1),
+    ['db', 'web'],
+    'the seed is never started again',
+  )
+  assert.deepEqual(
+    result.services.find(s => s.name === 'seed'),
+    { name: 'seed', healthy: true },
+  )
 })
 
 test('a labelled seed still running once the app answers is waited for until it exits 0', async t => {
   const f = fixture(t)
-  const rows = [['running', null], ['running', null], ['running', null], ['exited', 0]]
+  const rows = [
+    ['running', null],
+    ['running', null],
+    ['running', null],
+    ['exited', 0],
+  ]
   const { engine, ups, psCalls } = labelledSeedEngine(f, { seedRows: rows, upFails: false })
   const result = await boot(f, engine)
   assert.equal(result.kind, 'ready', JSON.stringify(result))
   assert.equal(ups.length, 1)
-  assert.ok(psCalls() > rows.length, 'the boot polled the seed until it exited, then read the final states')
-  assert.deepEqual(result.services.find(s => s.name === 'seed'), { name: 'seed', healthy: true })
+  assert.ok(
+    psCalls() > rows.length,
+    'the boot polled the seed until it exited, then read the final states',
+  )
+  assert.deepEqual(
+    result.services.find(s => s.name === 'seed'),
+    { name: 'seed', healthy: true },
+  )
 })
 
 test('a labelled seed that exits non-zero after the app answers fails the boot with its log tail', async t => {
   const f = fixture(t)
-  const { engine } = labelledSeedEngine(f, { seedRows: [['running', null], ['exited', 3]], upFails: false })
+  const { engine } = labelledSeedEngine(f, {
+    seedRows: [
+      ['running', null],
+      ['exited', 3],
+    ],
+    upFails: false,
+  })
   const result = await boot(f, engine)
   assert.equal(result.kind, 'failed', JSON.stringify(result))
   assert.equal(result.stage, 'start')
   assert.equal(result.fixBy, 'compose_file')
   assert.match(result.hint, /^seed exited \(3\)/)
-  assert.deepEqual(result.services.map(s => s.name), ['seed'])
-  assert.ok(result.services[0].logTail.some(line => line.includes('relation "users" does not exist')))
+  assert.deepEqual(
+    result.services.map(s => s.name),
+    ['seed'],
+  )
+  assert.ok(
+    result.services[0].logTail.some(line => line.includes('relation "users" does not exist')),
+  )
 })
