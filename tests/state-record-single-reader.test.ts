@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -16,12 +17,14 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { renameDurable, writeFileAtomic, writeFileDurable } from '../scripts/lib/atomic-write.mts'
 import { bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import {
   type QueueReservation,
@@ -30,7 +33,10 @@ import {
 } from '../scripts/lib/kovo-dispatch-queue-claim.mts'
 import { readFastLaneWait } from '../scripts/lib/merge-train-fast-lane-wait.mts'
 import { judgeUnreadableOwner, readStateRecord } from '../scripts/lib/state-record-read.mts'
-import { acquireSubsystemLock } from '../scripts/lib/subsystem-bot-lock.mts'
+import {
+  acquireSubsystemLock,
+  transferSubsystemLock,
+} from '../scripts/lib/subsystem-bot-lock.mts'
 import { readLivenessStatus } from '../scripts/merge-train-liveness.mts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -238,6 +244,113 @@ test('a torn holder naming no owner fails closed (throws), never reads as free',
     () => take(dir, 'bot-next', process.pid),
     /unreadable subsystem lock holder \(empty; owner unjudgeable\)/,
   )
+})
+
+// A torn holder.json is judged by the owner marker published beside it (`o-<base64url {pid, boot}>`): a file name a
+// crash cannot tear. Dead marker owner = reclaimed, live = holds, no / undecodable marker = fails closed.
+
+const keyDirs = (dir: string) =>
+  readdirSync(dir)
+    .filter(name => name.startsWith('k-'))
+    .map(name => join(dir, name))
+const markers = (key: string) => readdirSync(key).filter(name => name.startsWith('o-'))
+const markerPid = (name: string): number =>
+  (JSON.parse(Buffer.from(name.slice(2), 'base64url').toString('utf8')) as { pid: number }).pid
+const tearHolders = (dir: string) =>
+  assert.ok(garble(dir, name => name === 'holder.json', '{"key":"file:scr') > 0)
+
+test('every published key dir carries one owner marker naming the holder pid', t => {
+  const dir = lockDir(t)
+  assert.equal(take(dir, 'bot-a', livePid()).ok, true)
+  for (const key of keyDirs(dir)) assert.deepEqual(markers(key).map(markerPid), [livePid()])
+})
+
+test('a torn holder whose marker owner is dead is reclaimed: the next owner acquires', t => {
+  const dir = lockDir(t)
+  assert.equal(take(dir, 'bot-dead', deadPid()).ok, true)
+  tearHolders(dir)
+  const next = take(dir, 'bot-next', process.pid)
+  assert.equal(next.ok, true, JSON.stringify(next))
+  if (next.ok) next.release()
+})
+
+test('a hand-torn holder.json beside a dead-owner marker is reclaimed (no lock writer involved)', t => {
+  const dir = lockDir(t)
+  const key = join(dir, `k-${createHash('sha256').update(`file:${LOCK_FILES[0]}`).digest('hex').slice(0, 32)}`)
+  mkdirSync(key, { recursive: true })
+  writeFileSync(join(key, 'holder.json'), '{"key":"file:scr')
+  const owner = Buffer.from(JSON.stringify({ pid: deadPid(), boot: null })).toString('base64url')
+  writeFileSync(join(key, `o-${owner}`), '')
+  const next = take(dir, 'bot-next', process.pid)
+  assert.equal(next.ok, true, JSON.stringify(next))
+})
+
+test('a torn holder whose marker owner is live holds: throws, never reclaimed', t => {
+  const dir = lockDir(t)
+  assert.equal(take(dir, 'bot-live', livePid()).ok, true)
+  tearHolders(dir)
+  assert.throws(
+    () => take(dir, 'bot-next', process.pid),
+    /unreadable subsystem lock holder \(torn: .*; owner live\)/,
+  )
+  for (const key of keyDirs(dir)) assert.ok(existsSync(join(key, 'holder.json')))
+})
+
+test('a torn holder with an undecodable marker beside a dead one fails closed', t => {
+  const dir = lockDir(t)
+  assert.equal(take(dir, 'bot-dead', deadPid()).ok, true)
+  tearHolders(dir)
+  for (const key of keyDirs(dir)) writeFileSync(join(key, 'o-not-an-owner'), '')
+  assert.throws(() => take(dir, 'bot-next', process.pid), /owner unjudgeable/)
+})
+
+test('transfer moves the marker: a torn holder is judged by the pid it was handed to', t => {
+  const toDead = lockDir(t)
+  const held = take(toDead, 'bot-a', process.pid)
+  assert.ok(held.ok)
+  const handed = { lockDir: toDead, keys: held.keys, owner: 'bot-a', from: process.pid }
+  assert.equal(transferSubsystemLock({ ...handed, to: deadPid() }), true)
+  for (const key of keyDirs(toDead)) assert.deepEqual(markers(key).map(markerPid), [deadPid()])
+  tearHolders(toDead)
+  assert.equal(take(toDead, 'bot-next', process.pid).ok, true, 'handed to a dead worker: reclaimed')
+
+  const toLive = lockDir(t)
+  const live = take(toLive, 'bot-a', deadPid())
+  assert.ok(live.ok)
+  const back = { lockDir: toLive, keys: live.keys, owner: 'bot-a', from: deadPid() }
+  assert.equal(transferSubsystemLock({ ...back, to: livePid() }), true)
+  tearHolders(toLive)
+  assert.throws(() => take(toLive, 'bot-next', process.pid), /owner live/)
+})
+
+// ------------------------------------------------------------------------------------- atomic-write (durable publish)
+
+test('writeFileAtomic replaces the file with the exact mode and leaves no temp file', t => {
+  const dir = scratch(t)
+  const file = join(dir, 'nested', 'state.json')
+  writeFileAtomic(file, 'one\n')
+  writeFileAtomic(file, 'two\n', 0o640)
+  assert.equal(readFileSync(file, 'utf8'), 'two\n')
+  assert.equal(statSync(file).mode & 0o777, 0o640)
+  assert.deepEqual(readdirSync(join(dir, 'nested')), ['state.json'])
+})
+
+test('writeFileDurable is exclusive; renameDurable publishes a staged dir whole and never replaces a populated one', t => {
+  const dir = scratch(t)
+  const stage = join(dir, '.new')
+  mkdirSync(stage)
+  writeFileDurable(join(stage, 'holder.json'), '{}\n')
+  assert.throws(() => writeFileDurable(join(stage, 'holder.json'), 'x'), { code: 'EEXIST' })
+  renameDurable(stage, join(dir, 'k-1'))
+  assert.deepEqual(readdirSync(join(dir, 'k-1')), ['holder.json'])
+  const again = join(dir, '.again')
+  mkdirSync(again)
+  writeFileDurable(join(again, 'holder.json'), '{"other":1}\n')
+  assert.throws(
+    () => renameDurable(again, join(dir, 'k-1')),
+    (err: NodeJS.ErrnoException) => ['ENOTEMPTY', 'EEXIST'].includes(err.code ?? ''),
+  )
+  assert.equal(readFileSync(join(dir, 'k-1', 'holder.json'), 'utf8'), '{}\n')
 })
 
 // ------------------------------------------------------------------------------------- housekeeping (real process)
