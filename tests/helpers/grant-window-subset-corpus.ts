@@ -24,6 +24,7 @@ import type {
   FactEvidenceProjection,
 } from '../../src/server/kernel/support/typed-outcome.ts'
 import { partItems, partLabel, type FilePart } from './test-file-parts.ts'
+import { withSinkCustody } from './browser-sink-custody.ts'
 
 export interface SealerPin {
   readonly id: string
@@ -43,7 +44,11 @@ export const PINS: readonly (SealerPin & { readonly caseId: string })[] = readdi
     const text = readFileSync(join(CORPUS_DIR, f), 'utf8')
     if (!text.includes('"causalSealerPins"')) return []
     const c = JSON.parse(text) as { id: string; causalSealerPins: readonly SealerPin[] }
-    return c.causalSealerPins.map(pin => ({ ...pin, caseId: c.id }))
+    return c.causalSealerPins.map(pin => ({
+      ...pin,
+      request: withSinkCustody(pin.request),
+      caseId: c.id,
+    }))
   })
 
 /** Every raw exchange a pin's request seals (prior-run custody first, as the sealers seal it). */

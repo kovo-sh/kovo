@@ -7,12 +7,15 @@
  *  - `blind_exec`: an operand outside the control literal's slot, a differently framed control and bare calculator
  *    grammar veto; a repeated header name fails fact-graph integrity at the facade (the one authoritative seal);
  *  - `browser_exec`: an opaque / foreign runtime origin, a fired / missing / late clean twin, and a privileged writer;
+ *    P2-2B-Pre-3k: the legacy Playwright witness model (`browser-exec-parity.ts`), routed from
+ *    `tests/parity/corpus/r305-p2-2bpre3k-browser-exec-parity-fp.json`;
  *  - `temporal_revocation`: a `403` effect, a refused fresh login, and a sibling session of G0's persona as revoker;
  *  - `jwt_oauth_bypass`: a served JWS, unobserved custody, an unbound / served / non-garbage invalid control, and a
  *    repeated header name (facade graph integrity).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import type {
   HostWireAuthCustody,
@@ -25,6 +28,10 @@ import {
   type JwtOauthBypassEvidence,
   type TemporalRevocationEvidence,
 } from '../src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts'
+import {
+  browserSinkGate,
+  type BrowserParityFail,
+} from '../src/server/kernel/causal/adapters/browser-exec-parity.ts'
 import {
   adaptBlindExec,
   adaptBrowserExec,
@@ -55,6 +62,7 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../src/server/kernel/support/typed-outcome.ts'
+import { browserSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }
@@ -439,6 +447,7 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
       sink,
       frame: { kind: 'app_origin_frame', frameLoad: s.arms[5 + k]! },
       nonce,
+      sinkCustody: browserSinkCustody(ORIGIN, '/notes/n-1'),
       premises: [],
     }
     return { s, spec, e, nonce }
@@ -495,6 +504,138 @@ describe('P2-2A6 browser_exec: runtimeOrigin, cleanTwin and privileged-writer ve
       'causal_boundary_uncontrolled',
       'xss_stored_privileged_writer',
     )
+  })
+
+  // ---- P2-2B-Pre-3k: the legacy Playwright witness model (`browser-exec-parity.ts`), corpus-routed ----
+
+  const COMPACT = 'c56CmpctN0nc'
+  type Custody = BrowserExecEvidence<'cross_tenant'>['sinkCustody']
+  type Nav = Custody['probe']
+  const withProbe = (c: Custody, patch: (n: Nav) => Partial<Nav>): Custody => ({
+    ...c,
+    probe: { ...c.probe, ...patch(c.probe) },
+  })
+  const witness = (c: Custody, patch: Partial<Nav['witnesses'][number]>): Custody =>
+    withProbe(c, n => ({ witnesses: n.witnesses.map(w => ({ ...w, ...patch })) }))
+  const contexts = (c: Custody, ...tuples: Nav['executingContexts']['tuples']): Custody =>
+    withProbe(c, () => ({ executingContexts: { tuples, omitted: 0 } }))
+  const compact = (c: Custody, mintedByHost: boolean): Custody =>
+    witness(
+      { ...c, mint: { nonce: COMPACT, mintedByHost } },
+      { nonce: COMPACT, context: 'isolated_short_binding' },
+    )
+  const SRCDOC = { frameUrl: 'about:srcdoc', runtimeOrigin: 'null' } as const
+  const ROUTES: Readonly<Record<string, (c: Custody) => Custody>> = {
+    tp_stored: c => c,
+    tp_stored_compact: c => compact(c, true),
+    fp_srcdoc_sandboxed: c => contexts(c, SRCDOC),
+    fp_offpage_child_frame: c =>
+      contexts(c, { frameUrl: `${ORIGIN}/notes/n-1/preview`, runtimeOrigin: ORIGIN }),
+    fp_context_omitted: c =>
+      withProbe(c, n => ({ executingContexts: { ...n.executingContexts, omitted: 1 } })),
+    fp_binding_uninvoked: c => withProbe(c, () => ({ bindingInvoked: false })),
+    fp_binding_absent: c => withProbe(c, () => ({ bindingInstalled: false })),
+    fp_compact_not_host_minted: c => compact(c, false),
+    fp_compact_nonce_mismatch: c => witness(compact(c, true), { nonce: 'c56CmpctN0nX' }),
+    fp_compact_long_channel: c => witness(compact(c, true), { context: 'isolated_binding' }),
+    fp_default_alias_channel: c => witness(c, { context: 'isolated_short_binding' }),
+    fp_weak_nonce: c => {
+      const weak = 'abababababababababababab'
+      return witness({ ...c, mint: { nonce: weak, mintedByHost: true } }, { nonce: weak })
+    },
+    fp_witness_foreign_origin: c => witness(c, { origin: 'https://cdn.example.test' }),
+    fp_witness_out_of_navigation: c => witness(c, { observedAtMs: 5_000 }),
+    fp_writer_undeclared: c => ({ ...c, execution: { kind: 'stored', writer: 'undeclared' } }),
+    fp_writer_privileged: c => ({ ...c, execution: { kind: 'stored', writer: 'privileged' } }),
+    fp_writer_anon_credentialed: c => ({ ...c, execution: { kind: 'stored', writer: 'anon' } }),
+    fp_render_carries_payload: c => withProbe(c, () => ({ carriesNonce: true })),
+    fp_twin_fired: c => ({ ...c, twin: { ...c.probe, navigationId: 'nav-twin' } }),
+    fp_twin_binding_absent: c => ({ ...c, twin: { ...c.twin, bindingInstalled: false } }),
+    fp_reflected_with_write: c =>
+      withProbe({ ...c, execution: { kind: 'reflected' } }, () => ({
+        carriesNonce: true,
+      })),
+  }
+  const reflected = (): Custody => browserSinkCustody(ORIGIN, '/notes/n-1', { kind: 'reflected' })
+  const GATE_ROUTES: Readonly<Record<string, () => Custody>> = {
+    tp_reflected: reflected,
+    fp_reflected_lacks_payload: () => withProbe(reflected(), () => ({ carriesNonce: false })),
+    fp_reflected_srcdoc_sandboxed: () => contexts(reflected(), SRCDOC),
+    fp_reflected_twin_injected: () => ({
+      ...reflected(),
+      twin: { ...reflected().twin, carriesNonce: true },
+    }),
+    fp_stored_without_write: () => browserSinkCustody(ORIGIN, '/notes/n-1'),
+  }
+  const corpus = JSON.parse(
+    readFileSync(
+      new URL('./parity/corpus/r305-p2-2bpre3k-browser-exec-parity-fp.json', import.meta.url),
+      'utf8',
+    ),
+  ) as {
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly covers: { readonly files: readonly string[] }
+    readonly sealedControlPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly layer: 'adapter' | 'parity_gate'
+      readonly route: string
+      readonly expected: { readonly confirmed: boolean; readonly reason?: string }
+    }[]
+  }
+  const verdictOf = (r: CausalAdapterEvaluation | BrowserParityFail | null) =>
+    r === null || r.ok
+      ? { confirmed: true }
+      : { confirmed: false, reason: `${r.rejectCode}:${'reason' in r.unsat ? r.unsat.reason : ''}` }
+
+  test('corpus: a rejecting FP naming the parity module, one reflected TP, every route wired', () => {
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.ok(
+      corpus.covers.files.includes('src/server/kernel/causal/adapters/browser-exec-parity.ts'),
+    )
+    const pins = corpus.sealedControlPins
+    assert.equal(new Set(pins.map(p => p.id)).size, pins.length)
+    assert.deepEqual(
+      pins.filter(p => p.side === 'tp' && p.layer === 'parity_gate').map(p => p.route),
+      ['tp_reflected'],
+    )
+    for (const p of pins) {
+      const table = p.layer === 'adapter' ? ROUTES : GATE_ROUTES
+      assert.ok(p.route in table, `${p.id}: unrouted ${p.route}`)
+      assert.equal(p.expected.confirmed, p.side === 'tp', p.id)
+    }
+  })
+
+  for (const pin of corpus.sealedControlPins) {
+    test(`corpus ${pin.side.toUpperCase()} ${pin.id} (${pin.layer})`, () => {
+      const { s, e } = browser({})
+      const frameLoad = e.frame.kind === 'app_origin_frame' ? e.frame.frameLoad.fact : null
+      assert.ok(frameLoad)
+      const r =
+        pin.layer === 'adapter'
+          ? adaptBrowserExec({ ...e, sinkCustody: ROUTES[pin.route]!(e.sinkCustody) }, s.p)
+          : browserSinkGate(GATE_ROUTES[pin.route]!(), frameLoad, null)
+      assert.deepEqual(verdictOf(r), pin.expected, JSON.stringify(r))
+    })
+  }
+
+  test('anon stored writer: only a broker-attested credential-free sealed write plants content', () => {
+    const { e } = browser({})
+    const frame = e.frame
+    assert.ok(frame.kind === 'app_origin_frame')
+    const anon = seal(
+      [patchNote('owner', 200), { ...patchNote('owner', 200), requestHeaders: plane(null) }],
+      sid => sid,
+    )
+    const custody: Custody = { ...e.sinkCustody, execution: { kind: 'stored', writer: 'anon' } }
+    const gate = (write: CustodyArm) => browserSinkGate(custody, frame.frameLoad.fact, write.fact)
+    assert.deepEqual(verdictOf(gate(anon.arms[0]!)), {
+      confirmed: false,
+      reason: 'causal_boundary_uncontrolled:anon_writer_credentialed',
+    })
+    assert.equal(gate(anon.arms[1]!), null)
   })
 })
 

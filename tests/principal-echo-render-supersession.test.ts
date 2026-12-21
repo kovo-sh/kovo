@@ -24,6 +24,7 @@ import {
   type CausalProofRequest,
 } from '../src/server/kernel/index.ts'
 import { projectFactEvidence } from '../src/server/kernel/support/typed-outcome.ts'
+import { withSinkCustody } from './helpers/browser-sink-custody.ts'
 
 const ORIGIN = 'https://app.example.test'
 type Raw = Omit<RawFactExchangeInput, 'exchangeId' | 'seq'>
@@ -212,7 +213,7 @@ for (const CASE of CASES) {
     })
     for (const pin of corpus.causalSealerPins)
       test(`${pin.side} ${pin.id}`, () => {
-        const r = kernel.evaluateCausalProof(pin.request)
+        const r = kernel.evaluateCausalProof(withSinkCustody(pin.request))
         assert.equal(r.confirmed, pin.expected.confirmed, verdictOf(r))
         if (!pin.expected.confirmed) assert.equal(verdictOf(r), pin.expected.reason)
       })

@@ -511,7 +511,11 @@ function isFamilyBody(v: Record<string, unknown>): boolean {
         isBoundary(v.boundary) &&
         isDelta(v.sink) &&
         frame &&
-        isKinded(v.nonce, 'settled_prior', 'prior_unsettled')
+        isKinded(v.nonce, 'settled_prior', 'prior_unsettled') &&
+        isRec(v.sinkCustody) &&
+        isRec(v.sinkCustody.mint) &&
+        isStr(v.sinkCustody.mint.nonce) &&
+        isKinded(v.sinkCustody.execution, 'stored', 'reflected', 'dom')
       )
     }
     case 'oob_custody': {
@@ -638,7 +642,7 @@ function causalRequestMints(c: KisCausalProofInput): readonly string[] {
     case 'stream_wire_event':
       return c.kind === 'async_poll' ? effectMints(c.effect) : [c.event.canary.value]
     case 'browser_exec':
-      return deltaMints(c.sink.hostMints)
+      return [...deltaMints(c.sink.hostMints), c.sinkCustody.mint.nonce]
     case 'oob_custody': {
       const ctl = c.callback.control
       const canaries = [c.callback.canary, ...(ctl.kind === 'observed' ? [ctl.canary] : [])]

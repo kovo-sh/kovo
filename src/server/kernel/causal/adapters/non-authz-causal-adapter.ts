@@ -15,7 +15,9 @@
  *    opaque-origin frame never attests execution. P2-2A6 parity: the executing context's Chromium runtime origin is the
  *    frame load's own origin (`"null"`: opaque), a silent clean twin (the same page, same principal, loaded before the
  *    probe write) stayed quiet, and host persona custody puts the writer below the sink's owner
- *    (`xss_stored_privileged_writer`: a privileged writer authors markup by design).
+ *    (`xss_stored_privileged_writer`: a privileged writer authors markup by design). P2-2B-Pre-3k: the legacy Playwright
+ *    witness model (nonce tier / channel, binding, executing contexts, writer privilege) runs as the veto-only
+ *    `browserSinkGate` (`browser-exec-parity.ts`); a reflected / DOM execution cites no stored write and never confirms here.
  *  - `oob_custody` (`oob_callback`): the probe's sealed request carries the host canary; a `stored_trigger` store is
  *    served and fired later by another principal's trigger the leaf's span names. The leaf owns the listener window
  *    (connection hit after the trigger, no pre-trigger hit, attested address class, silent benign control twin).
@@ -63,6 +65,7 @@ import {
 } from '../evaluator.ts'
 import type { BoundaryDimension, Claim, NegControl, SingleDimension } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
+import { browserSinkGate, writerOutranked, type BrowserSinkCustody } from './browser-exec-parity.ts'
 
 // ---- shared adapter result shape (reused by the auth-lifecycle and stream adapters) ----
 
@@ -234,6 +237,8 @@ export interface BrowserExecEvidence<D extends BoundaryDimension> {
   readonly sink: TypedStateDeltaEffect
   readonly frame: ExecutingFrameAttestation
   readonly nonce: NonceDisposition
+  /** P2-2B-Pre-3k: the host's Playwright sink custody (`browser-exec-parity.ts`; each guard only vetoes). */
+  readonly sinkCustody: BrowserSinkCustody
   readonly premises: readonly PremiseHandoff[]
 }
 
@@ -314,26 +319,6 @@ const CLEAN_TWIN = all(
   ),
 )
 
-/**
- * Legacy `xss_stored_privileged_writer`: host persona custody puts the writer strictly below the sink's owner (a
- * privileged writer authors markup by design). The evaluator holds each arm too; this names the veto up front.
- */
-function writerOutranked(ent: ActorEntitlement<BoundaryDimension>): boolean {
-  switch (ent.kind) {
-    case 'credential_custody':
-    case 'existing_entity_anon_mutation':
-      return true
-    case 'victim_tenancy':
-      return ent.tenancy === 'cross_tenant'
-    case 'outranked_peer_denied':
-      return ent.peerRole === 'outranks_actor'
-    case 'role_withheld_projection':
-      return ent.victimRole === 'outranks_actor'
-    default:
-      return assertNever(ent)
-  }
-}
-
 /** P2-2A6: runtime origin and silent clean twin of an app-origin execution (each only vetoes). */
 function executionGate(
   p: FactEvidenceProjection,
@@ -412,7 +397,13 @@ export function adaptBrowserExec<D extends BoundaryDimension>(
     )
   const r = evaluateCausalProof({ ...e.boundary, effect: e.sink, premises: e.premises }, p)
   // P2-2A6: judged on a discharged sink only, so every evaluator miss keeps its own typed reason.
-  return r.ok ? (executionGate(p, probe, e.frame.frameLoad, e.nonce) ?? r) : r
+  if (!r.ok) return r
+  const load = e.frame.frameLoad
+  return (
+    executionGate(p, probe, load, e.nonce) ??
+    browserSinkGate(e.sinkCustody, load.fact, probe.fact) ??
+    r
+  )
 }
 
 // ---- oob_custody ----

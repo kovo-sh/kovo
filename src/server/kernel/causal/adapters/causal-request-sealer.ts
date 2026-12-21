@@ -68,6 +68,7 @@ import {
   type NonceDisposition,
   type OobControlTwin,
 } from './non-authz-causal-adapter.ts'
+import type { BrowserSinkCustody } from './browser-exec-parity.ts'
 import {
   adaptStreamWireEvent,
   type EventPlaneSealedInput,
@@ -199,6 +200,8 @@ export interface BrowserExecCausalRequest extends LedgerCited {
     | { readonly kind: 'opaque_origin_frame' }
     | { readonly kind: 'csp_violation_report'; readonly report: ArmId }
   readonly nonce: NonceDisposition
+  /** Host Playwright sink custody: navigation / witness data only, its page identity read off the cited arms. */
+  readonly sinkCustody: BrowserSinkCustody
 }
 export interface OobCustodyCausalRequest extends LedgerCited {
   readonly family: 'oob_custody'
@@ -482,7 +485,15 @@ function settleSealed(
       return tag(
         withBoundary(req.boundary, cite, boundary =>
           adaptBrowserExec(
-            { family: req.family, boundary, sink, frame, nonce: req.nonce, premises: handoffs },
+            {
+              family: req.family,
+              boundary,
+              sink,
+              frame,
+              nonce: req.nonce,
+              sinkCustody: req.sinkCustody,
+              premises: handoffs,
+            },
             p,
           ),
         ),
