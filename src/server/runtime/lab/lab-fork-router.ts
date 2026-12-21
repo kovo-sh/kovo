@@ -79,6 +79,8 @@ export type LabForkUnavailableReason =
   | 'no_lab_target'
   | 'no_lab_db'
   | 'db_connections_ambiguous'
+  /** The run was disposed while this fork was starting; anything it launched is already torn down. */
+  | 'run_disposed'
 
 /** One live fork universe: its own primary container, DB fork and host loopback origin. */
 export interface LabForkUniverse {
@@ -110,11 +112,190 @@ export type LabForkDbEnvRewrite =
     }
   | { readonly kind: 'refused'; readonly reason: LabForkDbEnvRefusal }
 
+/** One libpq conninfo `keyword=value` pair; `[start, end)` is the raw (possibly quoted) value span. */
+interface LibpqPair {
+  readonly key: string
+  readonly value: string
+  readonly start: number
+  readonly end: number
+}
+
+const isConninfoSpace = (c: string | undefined): boolean =>
+  c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f' || c === '\v'
+
 /**
- * Redirect the primary's env from the `live` DB to its `fork`. Postgres: every `postgres:` / `postgresql:` URL whose
- * database is the live one, and every value that IS the live database name, now names the fork database. SQLite: the
- * fork file is only reachable when the live file lives in the primary itself on a named-volume data dir the fork
- * container mounts too; every occurrence of the live file path names the fork file. Zero rewrites: refused.
+ * A libpq key-value conninfo (`host=db dbname='app' user=app`: whitespace-separated, single-quoted values with `\`
+ * escapes), or null when `text` is not one or names neither the libpq `dbname` nor `user` keyword.
+ */
+function parseLibpqConninfo(text: string): LibpqPair[] | null {
+  const pairs: LibpqPair[] = []
+  let i = 0
+  for (;;) {
+    while (isConninfoSpace(text[i])) i++
+    if (i >= text.length) break
+    let key = ''
+    while (i < text.length && text[i] !== '=' && !isConninfoSpace(text[i])) key += text[i++]
+    while (isConninfoSpace(text[i])) i++
+    if (key === '' || text[i] !== '=') return null
+    i++
+    while (isConninfoSpace(text[i])) i++
+    const start = i
+    let value = ''
+    const quoted = text[i] === "'"
+    if (quoted) i++
+    for (;;) {
+      const c = text[i]
+      if (c === undefined) {
+        if (quoted) return null
+        break
+      }
+      if (quoted ? c === "'" : isConninfoSpace(c)) {
+        if (quoted) i++
+        break
+      }
+      if (c === '\\') {
+        const escaped = text[i + 1]
+        if (escaped === undefined) return null
+        value += escaped
+        i += 2
+      } else {
+        value += c
+        i++
+      }
+    }
+    pairs.push({ key, value, start, end: i })
+  }
+  return pairs.some(p => p.key === 'dbname' || p.key === 'user') ? pairs : null
+}
+
+const quoteConninfo = (value: string): string =>
+  value !== '' && ![...value].some(c => c === "'" || c === '\\' || isConninfoSpace(c))
+    ? value
+    : `'${value.replaceAll('\\', '\\\\').replaceAll("'", "\\'")}'`
+
+const decodeOrNull = (text: string): string | null => {
+  try {
+    return decodeURIComponent(text)
+  } catch {
+    return null // a malformed `%` escape: the component cannot be attested, so it fails closed below
+  }
+}
+
+/** A `postgres:` / `postgresql:` URL, optionally JDBC-prefixed (`jdbc:postgresql://db:5432/app`). */
+function parsePostgresUrl(value: string): { readonly prefix: string; readonly url: URL } | null {
+  const prefix = value.startsWith('jdbc:') ? 'jdbc:' : ''
+  const rest = value.slice(prefix.length)
+  if (!URL.canParse(rest)) return null
+  const url = new URL(rest)
+  return url.protocol === 'postgres:' || url.protocol === 'postgresql:' ? { prefix, url } : null
+}
+
+/**
+ * Every database a postgres URL can select: the path (hierarchical `/app` or JDBC opaque `app`), the libpq `dbname`
+ * query parameter, and, when both are absent, the libpq default (the URL's user name). `null` = undecodable.
+ */
+function postgresUrlDatabases(url: URL): readonly (string | null)[] {
+  const path = decodeOrNull(url.pathname.startsWith('/') ? url.pathname.slice(1) : url.pathname)
+  const params = url.searchParams.getAll('dbname')
+  if (path !== '' || params.length > 0) return [path, ...params]
+  return [decodeOrNull(url.username)]
+}
+
+/** The libpq conninfo's selected databases: every `dbname`, or the libpq default (`user`) without one. */
+function conninfoDatabases(pairs: readonly LibpqPair[]): readonly string[] {
+  const named = pairs.filter(p => p.key === 'dbname').map(p => p.value)
+  return named.length > 0 ? named : pairs.filter(p => p.key === 'user').map(p => p.value)
+}
+
+/** Separators of URL / DSN syntax: a token between two of them is one connection component. */
+const DSN_SEPARATORS = '/;=&?:@,\'" \t\n\r'
+
+/** Whether an un-decoded value carries `name` as one whole URL / DSN component (fails closed: any position counts). */
+function carriesComponent(value: string, name: string): boolean {
+  let token = ''
+  for (const c of `${value} `) {
+    if (!DSN_SEPARATORS.includes(c)) {
+      token += c
+      continue
+    }
+    if (token === name || decodeOrNull(token) === name) return true
+    token = ''
+  }
+  return false
+}
+
+type PostgresEnvValue =
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'rewritten'; readonly value: string }
+  | { readonly kind: 'refused' }
+
+/**
+ * One env value against the live postgres database: postgres / JDBC URLs and libpq conninfo strings are rewritten
+ * component-exactly (credentials untouched); a bare value equal to the live name is rewritten only when it cannot
+ * also be the live user / password (the libpq env slots are exact by spec: `PGDATABASE` is the database, `PGUSER` /
+ * `PGPASSWORD` are credentials), else refused;
+ * any other value still carrying the live name as a URL / DSN component (an unrecognized DSN scheme) is refused.
+ */
+function rewritePostgresEnvValue(
+  key: string,
+  value: string,
+  live: Pick<Extract<DbConnection, { readonly user: string }>, 'database' | 'user' | 'auth'>,
+  target: string,
+): PostgresEnvValue {
+  const db = live.database
+  const parsedUrl = parsePostgresUrl(value)
+  if (parsedUrl !== null) {
+    const { prefix, url } = parsedUrl
+    const databases = postgresUrlDatabases(url)
+    if (databases.includes(null)) return { kind: 'refused' }
+    if (!databases.includes(db)) return { kind: 'unchanged' }
+    const params = url.searchParams.getAll('dbname')
+    if (params.includes(db)) {
+      url.searchParams.delete('dbname')
+      for (const param of params) url.searchParams.append('dbname', param === db ? target : param)
+    }
+    // JDBC's opaque `jdbc:postgresql:app` has no settable path: it is rebuilt around the fork name.
+    const base =
+      url.host !== '' || url.pathname.startsWith('/')
+        ? ((url.pathname = `/${encodeURIComponent(target)}`), url.toString())
+        : `${url.protocol}${encodeURIComponent(target)}${url.search}${url.hash}`
+    const next = `${prefix}${base}`
+    const reparsed = parsePostgresUrl(next)
+    return reparsed !== null && !postgresUrlDatabases(reparsed.url).includes(db)
+      ? { kind: 'rewritten', value: next }
+      : { kind: 'refused' }
+  }
+  const pairs = parseLibpqConninfo(value)
+  if (pairs !== null) {
+    if (!conninfoDatabases(pairs).includes(db)) return { kind: 'unchanged' }
+    const named = pairs.filter(p => p.key === 'dbname')
+    let next = value
+    if (named.length === 0) next = `${value.trimEnd()} dbname=${quoteConninfo(target)}`
+    for (const pair of named.toReversed())
+      if (pair.value === db)
+        next = `${next.slice(0, pair.start)}${quoteConninfo(target)}${next.slice(pair.end)}`
+    const reparsed = parseLibpqConninfo(next)
+    return reparsed !== null && !conninfoDatabases(reparsed).includes(db)
+      ? { kind: 'rewritten', value: next }
+      : { kind: 'refused' }
+  }
+  if (value === db) {
+    if (key === 'PGDATABASE') return { kind: 'rewritten', value: target }
+    if (key === 'PGUSER' || key === 'PGPASSWORD') return { kind: 'unchanged' }
+    const credential = live.auth.kind === 'password_env' ? live.auth.password : null
+    return db === live.user || db === credential
+      ? { kind: 'refused' }
+      : { kind: 'rewritten', value: target }
+  }
+  return carriesComponent(value, db) ? { kind: 'refused' } : { kind: 'unchanged' }
+}
+
+/**
+ * Redirect the primary's env from the `live` DB to its `fork`, failing closed whenever any env value could still
+ * reach the live DB. Postgres: see {@link rewritePostgresEnvValue}. SQLite: the fork file is only reachable when the
+ * live file lives in the primary itself on a named-volume data dir the fork container mounts too; every occurrence of
+ * the live file path names the fork file, and a value still naming the live file (e.g. a relative path) is refused.
+ * Zero rewrites: refused.
  */
 export function rewriteForkDbEnv(input: {
   readonly env: Readonly<Record<string, string>>
@@ -125,23 +306,14 @@ export function rewriteForkDbEnv(input: {
   readonly primaryContainer: { readonly name: string; readonly id: string }
 }): LabForkDbEnvRewrite {
   const { live, fork } = input
-  let rewrite: (value: string) => string
+  let rewrite: (key: string, value: string) => PostgresEnvValue
   switch (live.engine) {
     case 'mysql':
     case 'mariadb':
       return { kind: 'refused', reason: 'db_env_unrewritable' }
     case 'postgres': {
       if (fork.engine !== 'postgres') return { kind: 'refused', reason: 'db_env_unrewritable' }
-      const target = fork.database
-      rewrite = value => {
-        if (value === live.database) return target
-        if (!URL.canParse(value)) return value
-        const url = new URL(value)
-        if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') return value
-        if (decodeURIComponent(url.pathname.slice(1)) !== live.database) return value
-        url.pathname = `/${encodeURIComponent(target)}`
-        return url.toString()
-      }
+      rewrite = (key, value) => rewritePostgresEnvValue(key, value, live, fork.database)
       break
     }
     case 'sqlite': {
@@ -152,24 +324,40 @@ export function rewriteForkDbEnv(input: {
       const shared =
         data.kind === 'volume' && posix.dirname(fork.file) === posix.normalize(data.dataDir)
       if (!inPrimary || !shared) return { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' }
-      rewrite = value => value.replaceAll(live.file, fork.file)
+      const liveName = posix.basename(live.file)
+      rewrite = (_key, value) => {
+        const next = value.replaceAll(live.file, fork.file)
+        if (carriesComponent(next, liveName)) return { kind: 'refused' }
+        return next === value ? { kind: 'unchanged' } : { kind: 'rewritten', value: next }
+      }
       break
     }
     default:
       return assertNever(live)
   }
   const keys: string[] = []
+  let refused = false
   const apply = (map: Readonly<Record<string, string>>): Record<string, string> =>
     Object.fromEntries(
       Object.entries(map).map(([key, value]) => {
-        const next = rewrite(value)
-        if (next !== value) keys.push(key)
-        return [key, next]
+        const next = rewrite(key, value)
+        switch (next.kind) {
+          case 'unchanged':
+            return [key, value]
+          case 'rewritten':
+            keys.push(key)
+            return [key, next.value]
+          case 'refused':
+            refused = true
+            return [key, value]
+          default:
+            return assertNever(next)
+        }
       }),
     )
   const env = apply(input.env)
   const extraEnv = apply(input.extraEnv)
-  if (keys.length === 0) return { kind: 'refused', reason: 'db_env_unrewritable' }
+  if (refused || keys.length === 0) return { kind: 'refused', reason: 'db_env_unrewritable' }
   return { kind: 'rewritten', env, extraEnv, keys }
 }
 
@@ -249,6 +437,36 @@ type UniverseStart =
   | { readonly kind: 'ready'; readonly live: DbConnection }
   | { readonly kind: 'unavailable'; readonly reason: LabForkUnavailableReason }
 
+/**
+ * One run's fork state. `lifetime` (aborted by `disposeRun`) owns the shared warm pool and every launch, so no single
+ * caller's `AbortSignal` can tear the pool down for the others; `inflight` lets `disposeRun` await launches racing it.
+ */
+interface ForkRun {
+  readonly lifetime: AbortController
+  readonly started: Promise<UniverseStart>
+  readonly forks: Map<string, LabForkUniverse>
+  readonly inflight: Set<Promise<LabForkOutcome>>
+}
+
+/** `promise`, or `signal`'s reason as soon as the caller aborts (the shared work itself keeps running). */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason as unknown)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason as unknown)
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      value => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error as Error)
+      },
+    )
+  })
+}
+
 export interface LabForkRouterDeps {
   readonly docker: DockerRunner
   readonly exec: DbPlantExecutor
@@ -262,8 +480,7 @@ export interface LabForkRouterDeps {
 /** Run-scoped fork universes over the runner's DB universe pool; disposed on stop / stopAll. */
 export class LabForkRouter {
   readonly #deps: LabForkRouterDeps
-  readonly #starts = new Map<string, Promise<UniverseStart>>()
-  readonly #forks = new Map<string, Map<string, LabForkUniverse>>()
+  readonly #runs = new Map<string, ForkRun>()
 
   constructor(deps: LabForkRouterDeps) {
     this.#deps = deps
@@ -273,11 +490,18 @@ export class LabForkRouter {
     return { fork: signal => this.#fork(runId, signal) }
   }
 
+  /**
+   * Aborts the run's lifetime (pool start, every in-flight launch), waits for racing launches to settle (each one
+   * that finishes after this point tears itself down), then disposes every registered fork.
+   */
   async disposeRun(runId: string): Promise<void> {
-    const forks = [...(this.#forks.get(runId)?.values() ?? [])]
-    this.#starts.delete(runId)
-    const settled = await Promise.allSettled(forks.map(fork => fork.dispose()))
-    this.#forks.delete(runId)
+    const run = this.#runs.get(runId)
+    if (run === undefined) return
+    this.#runs.delete(runId)
+    run.lifetime.abort(new Error(`lab fork run ${runId} disposed`))
+    await Promise.allSettled(run.inflight)
+    const settled = await Promise.allSettled([...run.forks.values()].map(fork => fork.dispose()))
+    run.forks.clear()
     throwAll(
       settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : [])),
       `lab fork teardown of run ${runId} failed`,
@@ -285,24 +509,31 @@ export class LabForkRouter {
   }
 
   async disposeAll(): Promise<void> {
-    const runIds = new Set([...this.#forks.keys(), ...this.#starts.keys()])
-    const settled = await Promise.allSettled([...runIds].map(runId => this.disposeRun(runId)))
+    const settled = await Promise.allSettled(
+      [...this.#runs.keys()].map(runId => this.disposeRun(runId)),
+    )
     throwAll(
       settled.flatMap(s => (s.status === 'rejected' ? [s.reason as unknown] : [])),
       'lab fork disposeAll failed',
     )
   }
 
-  #ensureStarted(runId: string, signal: AbortSignal): Promise<UniverseStart> {
-    let started = this.#starts.get(runId)
-    if (started === undefined) {
-      started = this.#startUniverse(runId, signal)
-      this.#starts.set(runId, started)
-      started.catch(() => {
-        if (this.#starts.get(runId) === started) this.#starts.delete(runId)
-      })
+  #ensureRun(runId: string): ForkRun {
+    const existing = this.#runs.get(runId)
+    if (existing !== undefined) return existing
+    const lifetime = new AbortController()
+    const run: ForkRun = {
+      lifetime,
+      started: this.#startUniverse(runId, lifetime.signal),
+      forks: new Map(),
+      inflight: new Set(),
     }
-    return started
+    this.#runs.set(runId, run)
+    // A failed start is retried by the next fork (it launched nothing); each caller sees the rejection itself.
+    run.started.catch(() => {
+      if (this.#runs.get(runId) === run && run.forks.size === 0) this.#runs.delete(runId)
+    })
+    return run
   }
 
   async #startUniverse(runId: string, signal: AbortSignal): Promise<UniverseStart> {
@@ -320,8 +551,20 @@ export class LabForkRouter {
   async #fork(runId: string, signal: AbortSignal): Promise<LabForkOutcome> {
     if (this.#deps.templateFor(runId) === undefined)
       return { kind: 'unavailable', reason: 'no_lab_target' }
-    const started = await this.#ensureStarted(runId, signal)
+    const run = this.#ensureRun(runId)
+    const pending = this.#forkIn(runId, run, signal)
+    run.inflight.add(pending)
+    try {
+      return await pending
+    } finally {
+      run.inflight.delete(pending)
+    }
+  }
+
+  async #forkIn(runId: string, run: ForkRun, signal: AbortSignal): Promise<LabForkOutcome> {
+    const started = await untilAborted(run.started, signal)
     if (started.kind === 'unavailable') return started
+    if (this.#runs.get(runId) !== run) return { kind: 'unavailable', reason: 'run_disposed' }
     // Read after the (possibly long) universe start: a patch swap meanwhile retargets the template.
     const template = this.#deps.templateFor(runId)
     if (template === undefined) return { kind: 'unavailable', reason: 'no_lab_target' }
@@ -339,15 +582,19 @@ export class LabForkRouter {
       await checkout.handle.dispose()
       return { kind: 'unavailable', reason: rewrite.reason }
     }
-    const fork = await this.#launch(runId, template, checkout.handle, rewrite, signal)
-    const forks = this.#forks.get(runId) ?? new Map<string, LabForkUniverse>()
-    forks.set(fork.forkId, fork)
-    this.#forks.set(runId, forks)
+    const launchSignal = AbortSignal.any([signal, run.lifetime.signal])
+    const fork = await this.#launch(runId, run, template, checkout.handle, rewrite, launchSignal)
+    if (this.#runs.get(runId) !== run) {
+      await fork.dispose()
+      return { kind: 'unavailable', reason: 'run_disposed' }
+    }
+    run.forks.set(fork.forkId, fork)
     return { kind: 'forked', fork }
   }
 
   async #launch(
     runId: string,
+    run: ForkRun,
     template: LabForkTemplate,
     handle: LabUniverseForkHandle,
     rewrite: Extract<LabForkDbEnvRewrite, { kind: 'rewritten' }>,
@@ -377,7 +624,7 @@ export class LabForkRouter {
         if (named)
           await step(() => reapLabLaunchContainers(supervisor, undefined, runId, [containerName]))
         await step(() => handle.dispose())
-        this.#forks.get(runId)?.delete(forkId)
+        run.forks.delete(forkId)
         throwAll(failures, `lab fork ${forkId} teardown failed`)
       })())
     try {
