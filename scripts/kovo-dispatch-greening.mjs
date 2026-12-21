@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { buildGreeningDag, parseGateFailures, parseOpusP0 } from './lib/kovo-dispatch-greening.mjs'
 import { parseDagManifest } from './lib/kovo-dispatch-dag.mjs'
 import { normalizeJob } from './kovo-dispatch.mjs'
+import { writeGeneratedBrief } from './lib/log-redact.mts'
 
 export const USAGE = `Usage: node scripts/kovo-dispatch-greening.mjs --gate-log <path> [--opus-json <path>] --out <dag.json>
     [--base-ref main] [--base-sha <sha>] [--prefix <name>]
@@ -79,7 +80,8 @@ export function main(argv = process.argv.slice(2), deps = {}) {
   const out = resolve(cwd, opts.out)
   const dir = dirname(out)
   mkdirSync(dir, { recursive: true })
-  for (const p of built.prompts) writeFile(join(dir, p.name), p.text, { mode: 0o600 })
+  // Prompts quote raw worker-gate tail lines: the one redacting writer (home paths, secrets; mode 0o600).
+  for (const p of built.prompts) writeGeneratedBrief(join(dir, p.name), p.text)
   writeFile(out, `${JSON.stringify(built.dag, null, 2)}\n`)
   const { clusters, jobs, ratchets } = built.summary
   stdout.write(
