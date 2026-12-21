@@ -146,13 +146,20 @@ function opIdBody(opId: string): string {
   return colon > 0 ? trimmed.slice(colon + 1) : trimmed
 }
 /**
+ * Codec-minted operation body that names no procedure: a persisted-query hash (`persisted:<sha256>`, the GraphQL
+ * codec's canonical opId) or an over-budget slot (`truncated...`). Read from the codec's own head tag, never by
+ * guessing whether a part looks like a hash.
+ */
+const isUnnamedOpBody = (body: string): boolean => /^(?:persisted|truncated)\b/i.test(body.trim())
+/**
  * Entity named by one procedure / operation: a namespaced procedure names its innermost router namespace
  * (`invoice.get`, `admin.users.list` -> `user`); a bare one names its operation stem (`createInvoice`,
- * `Mutation.createInvoice` -> `invoice`; GraphQL root operation types and persisted hashes name nothing).
+ * `Mutation.createInvoice` -> `invoice`; GraphQL root operation types name nothing, codec-unnamed bodies are dropped
+ * upstream by {@link isUnnamedOpBody}).
  */
 function procedureEntityKind(proc: string): string | null {
-  const parts = proc.trim().split(/[./:]/)
-    .filter(part => part !== '' && !isOpTypeWord(part) && !/^[0-9a-f]{16,}$/i.test(part))
+  if (isUnnamedOpBody(proc)) return null
+  const parts = proc.trim().split(/[./:]/).filter(part => part !== '' && !isOpTypeWord(part))
   const namespace = parts.length >= 2 ? parts[parts.length - 2]! : null
   if (namespace) return entityKindFromKey(namespace)
   return parts[0] === undefined ? null : operationStemKind(parts[0])
@@ -184,7 +191,7 @@ function entityKindFromPath(path?: string): string | null {
  */
 export function entityKindsFromOpId(opId?: string): string[] {
   const bare = opIdBody(opId ?? '')
-  if (!bare || /^(?:persisted|truncated)\b/i.test(bare)) return []
+  if (!bare || isUnnamedOpBody(bare)) return []
   // A bracketed batch lists full member opIds; a `|` member after the first is a nested full opId (`msg:<t>|gql:<op>`).
   const bracketed = bare.toLowerCase().startsWith('batch:[')
   const members = bare.replace(/^batch:\[?/i, '').replace(/\]?(?::overflow)?$/i, '').split('|')
@@ -228,7 +235,7 @@ function isSafeNonSecretEntityId(raw: unknown, keyed: boolean, secrets: readonly
   const val = raw.trim()
   if (!val || val.length > 128) return null
   if (val.startsWith('cap:') || val.toLowerCase().includes('[redacted')) return null
-  if (/\s/.test(val)) return null
+  // `isOpaqueResourceId` rejects any whitespace (`String#trim` set == `\s`) before every other id shape.
   if (!isOpaqueResourceId(val, { keyed })) return null
   // Reuse Kovo's canonical redactor to guarantee no credential/JWT/API key ever enters the ledger.
   if (redact(val, secrets) !== val) return null
