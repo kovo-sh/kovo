@@ -10,10 +10,10 @@
  *   admission), or another tenant's read of a high-entropy planted seed (`foreignSeedHoldersOf`), listed as its
  *   holder's readback of the same route;
  * - no owner-write replay row on the SAME row: a prober's replay of an owner's captured write on the row the owner's
- *   served write touched can never confirm (the kernel's run-level veto, `db_row_diff_victim_wire_write`). The veto is
- *   row-scoped (DJ-WRM G1/G3): an actor's write re-addressed to another principal's UNTOUCHED sealed row is no grant
- *   of it, so `write-replay-matrix.ts` lists it as a `write_replay` row (`sibling_replay` / `disposable_twin_write` /
- *   `secondary_fk_swap`, a fresh `mutationCanary` swapped in), settled by the DB row-diff bracket and the kernel;
+ *   served write touched can never confirm (the kernel's run-level veto, `db_row_diff_victim_wire_write`; an owner's
+ *   write re-addressed to a sibling row vetoes too). An actor's write re-addressed to another principal's UNTOUCHED
+ *   sealed row is a separate claim, so `write-replay-matrix.ts` lists it as a `write_replay` row (`sibling_replay` /
+ *   `disposable_twin_write` / `secondary_fk_swap`, a fresh `mutationCanary` swapped in), settled by the DB row-diff bracket and the kernel;
  * - every row passes the autonomous replay custody (`evaluateAutoReplayCustody`: `DELETE` / destructive / session
  *   subjects refused on every environment);
  * - rows are deduplicated run-wide by owner tenant + `<METHOD> <origin><template>` against the ledger of SETTLED rows

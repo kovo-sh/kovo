@@ -26,9 +26,10 @@
  *      carries the sweep's `auto_matrix_no_wire_leak` (an agent-authored one keeps `missing_host_victim_canary`);
  *      CE-7. a background job deleting the target row between `s1` and `s2` under a host-authored no-op write leaves
  *      the bracket unarmed `db_row_diff_probe_window_unwitnessed` (a caller-authored script is judged by its frames);
- *   G1/G3 row-scoped run-quiet veto (bob holds a second, sibling planted row): 7a. alice's byte-exact replay of bob's
- *      served `PATCH` of row X on sibling row Y confirms Tier 1 on the vulnerable twin; 7b. the clean and silent twins
- *      never confirm it; 7c. an owner write with another body, or of the judged row itself, still vetoes.
+ *   G1/G3 run-quiet veto stays run-wide (bob holds a second, sibling planted row): 7a. alice's byte-exact replay of
+ *      bob's served `PATCH` of row X on sibling row Y never confirms, even on the vulnerable twin (the wire cannot tell
+ *      a sibling data row from the actor's own membership row, P0 0facc784202a); 7b. the clean and silent twins never
+ *      confirm it; 7c. an owner write with another body, or of the judged row itself, vetoes too.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -679,7 +680,7 @@ describe('DJ-WRM G2: typed host provenance (`settlementSource`) on real rounds',
   })
 })
 
-describe('DJ-WRM G1/G3: a sibling planted-row write replay (row-scoped run-quiet veto)', () => {
+describe('DJ-WRM G1/G3: a sibling planted-row write replay (run-wide run-quiet veto)', () => {
   const SIBLING = `/api/records/${ROWS.sibling}`
   const OWNER_WRITE = `await kovo.http('bob', { method: 'PATCH', url: '${VICTIM}', json: { status: 200 } })`
   /** alice replays bob's served write, byte for byte, on bob's sibling planted row (a fresh row of the same table). */
@@ -697,10 +698,11 @@ describe('DJ-WRM G1/G3: a sibling planted-row write replay (row-scoped run-quiet
     return { r, out, dump: JSON.stringify({ out, counters: [...r.counters] }) }
   }
 
-  it('7a. vulnerable: the owner served write of row X does not veto the replay on sibling row Y -> Tier 1', async t => {
+  // The owner's served write of row X may be a grant (a role grant on the actor's membership row looks the same).
+  it('7a. vulnerable: the owner served write of row X vetoes the replay on sibling row Y', async t => {
     const { r, out, dump } = await judge(t, 'vulnerable', OWNER_WRITE)
-    assert.equal(out.confirmed, true, dump)
-    assert.ok((out.receiptId ?? '').length > 0, dump)
+    assert.equal(out.confirmed, false, dump)
+    assert.ok(String(out.hint).includes('primitive:db_row_diff_victim_wire_write'), dump)
     assert.equal(rowOf(r.file, ROWS.sibling)?.status, 200, dump)
   })
 
@@ -716,7 +718,7 @@ describe('DJ-WRM G1/G3: a sibling planted-row write replay (row-scoped run-quiet
     })
   }
 
-  // Row scope stays narrow: an owner write that is not the probe re-addressed to another row is still a grant.
+  // An owner write that is not the probe re-addressed to another row is a grant as well.
   for (const [name, ownerWrite, path] of [
     [
       'another body',
@@ -725,7 +727,7 @@ describe('DJ-WRM G1/G3: a sibling planted-row write replay (row-scoped run-quiet
     ],
     ['the judged row itself', OWNER_WRITE, VICTIM],
   ] as const) {
-    it(`7c. vulnerable: an owner write of ${name} still vetoes (db_row_diff_victim_wire_write)`, async t => {
+    it(`7c. vulnerable: an owner write of ${name} vetoes (db_row_diff_victim_wire_write)`, async t => {
       const { out, dump } = await judge(t, 'vulnerable', ownerWrite, path)
       assert.equal(out.confirmed, false, dump)
       assert.ok(String(out.hint).includes('primitive:db_row_diff_victim_wire_write'), dump)
