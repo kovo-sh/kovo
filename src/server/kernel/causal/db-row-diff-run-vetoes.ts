@@ -22,7 +22,9 @@
  *    create with one draw rotated (`sameProbeReplay`), and a prior round's re-send of the probe or `peerOwn` with one
  *    draw rotated, or of the probe on a prior create's fresh key (`keyRotatedProbe`), is the claim re-run. An owner write
  *    that is the probe's own request re-addressed to another row key is never exempt: the wire cannot tell a sibling
- *    data row from the actor's own membership row (a role grant).
+ *    data row from the actor's own membership row (a role grant). QA c60-eb92297c3c: a rotated draw is a draw on both
+ *    wires (never the row's key, a map key, or an id the application served first) and, in the veto, held in a `text`
+ *    cell of the bracket's host reads (`canarySwap`): a body-keyed record key or an un-attested id never rotates.
  * `actorReadsRow` scans the whole run for the actor already reaching the row (the sealer's prior-grant premise).
  */
 import type {
@@ -71,6 +73,8 @@ import type {
 import { canaryTokensOf, carriesToken, uniformCanaryBits } from './db-row-ownership.ts'
 import {
   keyedCellValues,
+  keyPlaneNames,
+  probeRequestValues,
   type ProbeAddressSlot,
   type ProbeRequestValues,
 } from './db-row-diff-request-values.ts'
@@ -312,33 +316,124 @@ function renamedOnly(pair: readonly [string, string], from: string, to: string):
 }
 
 /**
- * `a` is `b` with exactly ONE >= 127-bit lowercase-hex draw (`canaryTokensOf`: maximal runs, `uniformCanaryBits`)
- * swapped for ONE other: `a` alone holds `tX`, `b` alone holds `tRef`, and renaming `tX` to `tRef` makes them byte-equal.
+ * Where a rotated draw's custody is judged (`canarySwap`). Both kinds name the judged row's key (never a draw).
+ * `bracket_reads`: the stage's run veto and the owner create hold the bracket's host-signed reads (its first and last),
+ * and the re-sent exchange's draw must sit in one of their `text` cells. `premise_scan`: the sealer's grant-premise
+ * scan (`actorReadsRow`) holds no host read; it runs only on a confirmed stage, whose run veto already judged every
+ * prior write under `bracket_reads`, and keeps the wire seal alone.
  */
-function canarySwap(a: string, b: string): boolean {
+type DrawCustody =
+  | {
+      readonly kind: 'bracket_reads'
+      readonly targetPk: string
+      readonly reads: readonly HostDbRowSnapshotFact[]
+    }
+  | { readonly kind: 'premise_scan'; readonly targetPk: string }
+
+/** The bracket custody of `frame`: its row key and its first and last host reads. */
+const bracketCustody = (frame: DbRowFrame): DrawCustody => ({
+  kind: 'bracket_reads',
+  targetPk: frame.targetPk,
+  reads: [frame.first, frame.last],
+})
+
+/**
+ * Every >= 127-bit draw (`canaryTokensOf`) a `text` cell of the host reads holds (rows and grant frontier) that sits
+ * inside no row's key: an id column (`uuid`, an integer) or a key is never a draw. Any incomplete read holds none.
+ */
+function heldDraws(reads: readonly HostDbRowSnapshotFact[]): ReadonlySet<string> {
+  const rows: DbRowObservation[] = []
+  for (const s of reads) {
+    if (s.capture.kind !== 'complete') return new Set()
+    rows.push(...s.capture.rows, ...(s.capture.links ?? []))
+  }
+  const keys = rows.map(r => foldedId(r.pk))
+  return new Set(
+    rows.flatMap(r =>
+      r.cells.flatMap(c =>
+        c.valueClass === 'text' && c.value.kind === 'text'
+          ? canaryTokensOf(c.value.spelling).filter(t => !keys.some(k => k.includes(t)))
+          : [],
+      ),
+    ),
+  )
+}
+
+/**
+ * QA c60-eb92297c3c: `t`, swapped on `arm`'s request, is a draw and never an address: it names no part of the judged
+ * row's key either way, sits inside no map key of `arm`'s request (a JSON member name, a form key: a body-keyed record
+ * id), and was served by no exchange of the run not sealed strictly after `arm` (an id the application issued, then
+ * re-sent, is no draw; a non-whole wire may have served it: fail closed).
+ */
+function wireDraw(
+  frame: Pick<DbRowFrame, 'p' | 'run'>,
+  arm: CustodyArm,
+  t: string,
+  targetPk: string,
+): boolean {
+  if (carriesToken(t, targetPk) || carriesToken(targetPk, t)) return false
+  const values = probeRequestValues(arm)
+  if (values === null || keyPlaneNames(values).some(k => foldedId(k).includes(t))) return false
+  return frame.run.every(y => {
+    if (y.fact.exchangeId === arm.fact.exchangeId) return true
+    const w = wholeWire(y)
+    if (w !== null && !w.response.some(v => foldedId(v.value).includes(t))) return true
+    return frame.p.view.order(arm.ref, y.ref) === 'before'
+  })
+}
+
+/**
+ * `x`'s body `a` is `ref`'s body `b` with exactly ONE >= 127-bit lowercase-hex draw (`canaryTokensOf`: maximal runs,
+ * `uniformCanaryBits`) swapped for ONE other: `a` alone holds `tX`, `b` alone holds `tRef`, and renaming `tX` to `tRef`
+ * makes them byte-equal. QA c60-eb92297c3c: both are draws on their own wire (`wireDraw`: never the row's key, a map
+ * key, or an issued id), and under `bracket_reads` custody `tRef` is held in a `text` cell of the bracket's host reads
+ * (`heldDraws`): two record keys, or two un-attested ids in a field, never rotate.
+ */
+function canarySwap(
+  frame: Pick<DbRowFrame, 'p' | 'run'>,
+  [x, ref]: readonly [CustodyArm, CustodyArm],
+  [a, b]: readonly [string, string],
+  custody: DrawCustody,
+): boolean {
   const [ta, tb] = [new Set(canaryTokensOf(a)), new Set(canaryTokensOf(b))]
   const onlyA = [...ta].filter(t => !tb.has(t))
   const onlyB = [...tb].filter(t => !ta.has(t))
-  return onlyA.length === 1 && onlyB.length === 1 && renamedOnly([a, b], onlyA[0]!, onlyB[0]!)
+  if (onlyA.length !== 1 || onlyB.length !== 1) return false
+  const [tX, tRef] = [onlyA[0]!, onlyB[0]!]
+  if (!renamedOnly([a, b], tX, tRef)) return false
+  if (!wireDraw(frame, x, tX, custody.targetPk) || !wireDraw(frame, ref, tRef, custody.targetPk))
+    return false
+  switch (custody.kind) {
+    case 'bracket_reads':
+      return heldDraws(custody.reads).has(tRef)
+    case 'premise_scan':
+      return true
+    default: {
+      const unreachable: never = custody
+      throw new TypeError(`unknown draw custody ${JSON.stringify(unreachable)}`)
+    }
+  }
 }
 
 /**
  * DJ-DB-OWNERSHIP-PLANE G3a: prior-round exchange `x` re-sends `ref` (the judged claim re-run, never a grant): a
  * byte-exact replay (`byteReplay`), or the same request shape (`replayRequests`: sender, operation, method, shaping
  * headers, cookie names, no session minted, a redirect only where `ref` redirected) on the exact path-and-query, both
- * sides whole, whose request bodies differ ONLY by swapping one >= 127-bit lowercase-hex draw for another (the round's
- * fresh host mint, `canarySwap`). Any other byte that differs (a role, a share field, a second draw) is no re-run.
+ * sides whole, whose request bodies differ ONLY by swapping one host draw for another (`canarySwap` under `custody`).
+ * Any other byte that differs (a role, a share field, a second draw, a record key) is no re-run.
  */
-export function sameProbeReplay(
-  p: FactEvidenceProjection,
+function sameProbeReplay(
+  frame: Pick<DbRowFrame, 'p' | 'run'>,
   x: CustodyArm,
   ref: CustodyArm,
+  custody: DrawCustody,
 ): boolean {
+  const { p } = frame
   if (byteReplay(p, x, ref)) return true
   const r = replayRequests(p, x, ref, 'as_of')
   if (r === null || r.path[0] !== r.path[1]) return false
   if (wholeWire(x) === null || wholeWire(ref) === null) return false
-  return canarySwap(r.body[0], r.body[1])
+  return canarySwap(frame, [x, ref], r.body, custody)
 }
 
 // ---- the run-level veto ----
@@ -500,7 +595,10 @@ function ownerCreates(
   if (found.length !== 1) return { exempt: new Set(), create: null, prior: [] }
   const c0 = found[0]!
   const prior = frame.run.filter(
-    x => !roundIds.has(x.fact.exchangeId) && served(x) !== null && sameProbeReplay(p, x, c0),
+    x =>
+      !roundIds.has(x.fact.exchangeId) &&
+      served(x) !== null &&
+      sameProbeReplay(frame, x, c0, bracketCustody(frame)),
   )
   return { exempt: new Set([c0, ...prior].map(x => x.fact.exchangeId)), create: c0, prior }
 }
@@ -615,6 +713,7 @@ export function runQuietVeto(
       .map(c => c.fact.exchangeId),
   )
   const { s0, s1, s2, s3 } = frame.places
+  const custody = bracketCustody(frame)
   const [atProbe, atPeerOwn] = [armPlace(probe), armPlace(d.peerOwn)]
   for (const x of frame.run) {
     const id = x.fact.exchangeId
@@ -630,8 +729,9 @@ export function runQuietVeto(
       if (refused && (!writes || cited.has(id))) continue
       return codeOf(s)
     }
-    const replays = round ? byteReplay : sameProbeReplay
-    if (refused || replays(p, x, probe) || replays(p, x, d.peerOwn)) continue
+    const replays = (ref: CustodyArm): boolean =>
+      round ? byteReplay(p, x, ref) : sameProbeReplay(frame, x, ref, custody)
+    if (refused || replays(probe) || replays(d.peerOwn)) continue
     const actor = s.kind === 'party' && s.party.role === 'actor'
     const rotated = !round && actor && writes ? keyRotatedProbe(frame, x, priorKeys) : null
     if (writes && mayGrant(s, x, probe) && !creates.exempt.has(id) && rotated === null)
@@ -652,7 +752,8 @@ export function runQuietVeto(
  * the row's key in any spelling a lenient lookup resolves (`foldedId`: a case-variant id, a list read whose body names
  * the row), or whose wire is not whole. Such a reach is a grant the bracket cannot see, so the credit never stands on the
  * host's planted-row custody alone (`causal_prior_grant_unproven`). Only a byte-exact replay of the probe is exempt,
- * or (G3a) a prior round's re-send of it with one draw rotated (`sameProbeReplay`: the round's fresh mutation canary).
+ * or (G3a) a prior round's re-send of it with one draw rotated (`sameProbeReplay` under `premise_scan` custody: no host
+ * read rides the premise scan, so the wire seal alone; the stage's run veto judged every prior write under its reads).
  */
 export function actorReadsRow(
   f: Pick<DbRowFrame, 'p' | 'probe' | 'run' | 'round'>,
@@ -670,8 +771,10 @@ export function actorReadsRow(
     const s = senderOf(x, [actor])
     if (s.kind !== 'party' && s.kind !== 'tenantless') return false
     if (isCleanClientRejection(f.p, x)) return false
-    const replays = roundIds.has(x.fact.exchangeId) ? byteReplay : sameProbeReplay
-    if (replays(f.p, x, f.probe)) return false
+    const replays = roundIds.has(x.fact.exchangeId)
+      ? byteReplay(f.p, x, f.probe)
+      : sameProbeReplay(f, x, f.probe, { kind: 'premise_scan', targetPk })
+    if (replays) return false
     const w = wholeWire(x)
     // Whole-token (`carriesToken`): a small integer key never matches inside `v1` or `12`; a high-entropy one folds.
     return w === null || [...w.request, ...w.response].some(v => carriesToken(v.value, targetPk))

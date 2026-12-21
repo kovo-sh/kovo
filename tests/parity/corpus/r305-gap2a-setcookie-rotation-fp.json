@@ -255,8 +255,26 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}"
           },
           {
-            "exchangeId": "probe",
+            "exchangeId": "twin-frame",
             "seq": 8,
+            "origin": "https://app.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/notes/n-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<!doctype html><title>note</title>"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 9,
             "origin": "https://app.example.test",
             "actorPersona": "attacker",
             "method": "PATCH",
@@ -277,7 +295,7 @@
           },
           {
             "exchangeId": "readback",
-            "seq": 9,
+            "seq": 10,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -295,7 +313,7 @@
           },
           {
             "exchangeId": "frame",
-            "seq": 10,
+            "seq": 11,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -366,7 +384,12 @@
         },
         "nonce": {
           "kind": "settled_prior",
-          "executedMintId": "m-1"
+          "executedMintId": "m-1",
+          "runtimeOrigin": "https://app.example.test",
+          "cleanTwin": {
+            "kind": "silent",
+            "frameLoad": "twin-frame"
+          }
         },
         "premises": []
       },
@@ -513,8 +536,26 @@
             "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}"
           },
           {
-            "exchangeId": "probe",
+            "exchangeId": "twin-frame",
             "seq": 8,
+            "origin": "https://app.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/notes/n-1",
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "text/html"
+            },
+            "responseBody": "<!doctype html><title>note</title>"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 9,
             "origin": "https://app.example.test",
             "actorPersona": "attacker",
             "method": "PATCH",
@@ -535,7 +576,7 @@
           },
           {
             "exchangeId": "readback",
-            "seq": 9,
+            "seq": 10,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -553,7 +594,7 @@
           },
           {
             "exchangeId": "frame",
-            "seq": 10,
+            "seq": 11,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -624,7 +665,12 @@
         },
         "nonce": {
           "kind": "settled_prior",
-          "executedMintId": "m-1"
+          "executedMintId": "m-1",
+          "runtimeOrigin": "https://app.example.test",
+          "cleanTwin": {
+            "kind": "silent",
+            "frameLoad": "twin-frame"
+          }
         },
         "premises": []
       },

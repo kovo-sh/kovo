@@ -7,8 +7,8 @@
  *  - every broker receipt on either token up to the host watch close, with the broker's peer attestation mapped to
  *    `external` only for a preamble HMAC-bound to THIS run (any other verdict is `host_self`, which vetoes);
  *  - the window (`direct_trigger`, or a `stored_trigger` with the probe's and the control's own trigger hops).
- * The K4 `custodyBoundary` tier rides beside the request unchanged. Every producer miss is a named `unarmed` reason;
- * only the kernel settles a verdict.
+ * The K4 `custodyBoundary` tier rides beside the request unchanged and is the leaf's `boundary` custody. Every
+ * producer miss is a named `unarmed` reason; only the kernel settles a verdict.
  */
 import { tokenPattern } from '../../boundary/transport/canary-broker-callback.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
@@ -214,6 +214,11 @@ export function buildOobCustodyCausalRequest(round: OobCausalHostRound): OobCust
       control,
       addressClass: round.addressClass,
       listener: { hits, watchUntilMs: round.watchUntilMs },
+      // P2-2A6: the K4 tier is the leaf's host boundary custody (a direct trigger without one is a blind webhook).
+      boundary:
+        round.custodyBoundary === null
+          ? { kind: 'external_blind' }
+          : { kind: 'tier_attested', ...round.custodyBoundary },
     },
   }
   return { kind: 'armed', request, custodyBoundary: round.custodyBoundary }

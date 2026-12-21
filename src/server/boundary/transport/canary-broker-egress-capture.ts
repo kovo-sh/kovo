@@ -62,29 +62,35 @@ export function registerWatchedRunSecret(runId: string, secret: WatchedRunSecret
 }
 
 /**
- * Watched run secrets of `runId` whose exact bytes occur in any of `observed` (pre-redaction physical sensor text: a
- * lab-bridge DNS name, TLS SNI, SQL statement, ...): kind + SHA-256 only, never the value; sorted and unique.
+ * Watched run secrets of `runId` whose bytes occur in any of `observed` (pre-redaction physical sensor text: a
+ * lab-bridge DNS name, TLS SNI, SQL statement, a base64 raw-TCP head, ...) raw or as an embedded-base64 core at any
+ * byte alignment — the same custody matcher as `captureCallbackEvidence`: kind + SHA-256 only, never the value; sorted
+ * and unique.
  */
 export function watchedRunSecretHits(
   runId: string,
   observed: readonly string[],
 ): Array<{ secretKind: WatchedRunSecret['secretKind']; secretSha256: string }> {
+  const watchedByValue = new Map<string, WatchedRunSecret>()
+  for (const { runId: owner, secret } of WATCHED_SECRET_REGISTRATIONS)
+    if (owner === runId) watchedByValue.set(secret.value, secret)
+  const custody = compileCustodyMatcher(
+    [...watchedByValue.keys()].map(value => ({ value, placeholder: WATCHED_SECRET_PLACEHOLDER })),
+  )
   const hits = new Map<
     string,
     { secretKind: WatchedRunSecret['secretKind']; secretSha256: string }
   >()
-  for (const { runId: owner, secret } of WATCHED_SECRET_REGISTRATIONS) {
-    if (
-      owner !== runId ||
-      secret.value === '' ||
-      !observed.some(text => text.includes(secret.value))
-    )
-      continue
-    const secretSha256 = sha256Hex(secret.value)
-    hits.set(`${secret.secretKind}\u0000${secretSha256}`, {
-      secretKind: secret.secretKind,
-      secretSha256,
-    })
+  for (const text of observed) {
+    for (const value of custody.matchedValues(text)) {
+      const secret = watchedByValue.get(value)
+      if (!secret) continue
+      const secretSha256 = sha256Hex(value)
+      hits.set(`${secret.secretKind}\u0000${secretSha256}`, {
+        secretKind: secret.secretKind,
+        secretSha256,
+      })
+    }
   }
   return [...hits.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, hit]) => hit)
 }
@@ -189,6 +195,37 @@ function base64AlignmentCores(value: string): readonly string[] {
   return [...cores]
 }
 
+/**
+ * The one watched/served-secret custody matcher: every raw value plus its embedded-base64 cores (Plane-2 encoded
+ * custody), which match (and redact) as that raw value. Cores follow every raw value, so a matcher overflow drops
+ * cores before any raw secret. `matchedValues` maps each matched form back to its raw value (deduplicated).
+ */
+function compileCustodyMatcher(raw: readonly NamedSecret[]): {
+  matcher: ReturnType<typeof compileSecretMatcher>
+  matchedValues: (text: string) => string[]
+} {
+  const secrets = [...raw]
+  const rawValues = new Set(secrets.map(s => s.value))
+  const valueOfForm = new Map<string, string>()
+  for (const { value, placeholder } of raw) {
+    for (const core of base64AlignmentCores(value)) {
+      if (valueOfForm.has(core) || rawValues.has(core)) continue
+      valueOfForm.set(core, value)
+      secrets.push({ value: core, placeholder })
+    }
+  }
+  const matcher = compileSecretMatcher(secrets, { minLength: 4 })
+  const matchedValues = (text: string): string[] => {
+    const values = new Set<string>()
+    for (const idx of matcher.findMatchedSecretIndices(text)) {
+      const form = matcher.dedupedSecrets[idx]!.value
+      values.add(valueOfForm.get(form) ?? form)
+    }
+    return [...values]
+  }
+  return { matcher, matchedValues }
+}
+
 function decodeLayer(encoding: string, input: Buffer): Buffer | null {
   const maxOutputLength = CANARY_CALLBACK_CAPTURE_BUDGETS.maxDecodedBytes
   // Sync-flush finish decodes the retained prefix of a wire-truncated stream instead of failing on a missing trailer.
@@ -289,24 +326,11 @@ export function captureCallbackEvidence(input: CallbackEvidenceInput): CallbackE
     secrets.push({ value: secret.value, placeholder: WATCHED_SECRET_PLACEHOLDER })
     if (input.runId !== null && runId === input.runId) watchedByValue.set(secret.value, secret)
   }
-  // Plane-2 encoded-secret custody: every raw value's embedded-base64 cores match (and redact) as that value. They
-  // follow every raw value, so a matcher overflow drops cores before any raw secret.
-  const rawValues = new Set(secrets.map(s => s.value))
-  const valueOfForm = new Map<string, string>()
-  for (const { value, placeholder } of [...secrets]) {
-    for (const core of base64AlignmentCores(value)) {
-      if (valueOfForm.has(core) || rawValues.has(core)) continue
-      valueOfForm.set(core, value)
-      secrets.push({ value: core, placeholder })
-    }
-  }
-  const matcher = compileSecretMatcher(secrets, { minLength: 4 })
+  const { matcher, matchedValues } = compileCustodyMatcher(secrets)
   const echoes = new Map<string, CanaryServedSecretEcho>()
   const watchedEchoes = new Map<string, CanaryWatchedSecretEcho>()
   const scan = (plane: CanaryCallbackPlane, text: string): void => {
-    for (const idx of matcher.findMatchedSecretIndices(text)) {
-      const form = matcher.dedupedSecrets[idx]!.value
-      const value = valueOfForm.get(form) ?? form
+    for (const value of matchedValues(text)) {
       const owner = ownerByValue.get(value)
       const key = owner ? `${owner.token}\u0000${plane}` : ''
       if (owner && !echoes.has(key))

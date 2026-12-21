@@ -12,14 +12,21 @@
  *  - `browser_exec` (bounded): the actor's stored write of the host-minted sink nonce into an entity another
  *    principal created (`typed_state_delta`), executed in an app-origin frame loaded by the effect's observer (never
  *    the actor: self-render), after the probe write, with every prior nonce settled. A CSP violation report or an
- *    opaque-origin frame never attests execution.
+ *    opaque-origin frame never attests execution. P2-2A6 parity: the executing context's Chromium runtime origin is the
+ *    frame load's own origin (`"null"`: opaque), a silent clean twin (the same page, same principal, loaded before the
+ *    probe write) stayed quiet, and host persona custody puts the writer below the sink's owner
+ *    (`xss_stored_privileged_writer`: a privileged writer authors markup by design).
  *  - `oob_custody` (`oob_callback`): the probe's sealed request carries the host canary; a `stored_trigger` store is
  *    served and fired later by another principal's trigger the leaf's span names. The leaf owns the listener window
  *    (connection hit after the trigger, no pre-trigger hit, attested address class, silent benign control twin).
  *  - `blind_exec` (`blind_exec`): the literal control is the probe principal's earlier request of the probe's
  *    operation on its origin, the leaf's control span names it and its recorded planes are the control's sealed planes
  *    (the evaluator binds the probe's); both leaf spans are their arms' sealed host stamps; the leaf owns the
- *    evaluated-value observation.
+ *    evaluated-value observation. P2-2A6 parity: the host fragments fill the control literal's one slot while every
+ *    other plane repeats the control verbatim (operands never ride a sibling field), and the filled expression carries
+ *    code syntax beyond calculator grammar at every decode depth (a by-design formula field evaluates bare arithmetic).
+ *    A repeated header name (legacy `repeatsHeaderName`) fails fact-graph integrity before any adapter runs
+ *    (QA-36471066E n1: the one authoritative seal; a sealed fact's header record is already case-folded).
  *  - `sensitive_disclosure` (bounded `read_disclosure`): a `secret_mint` plant or a `projection_differential` served
  *    to the probe's exposure read, under the claimed boundary.
  */
@@ -35,10 +42,12 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
-import type {
-  BlindExecEffectInput,
-  HostExchangeSpan,
-  OobCallbackEffectInput,
+import {
+  bareArithmetic,
+  blindExecSlotExpression,
+  type BlindExecEffectInput,
+  type HostExchangeSpan,
+  type OobCallbackEffectInput,
 } from '../effects/oob-blind-exec-effect.ts'
 import type { ReadDisclosureEffect } from '../effects/read-disclosure-effect.ts'
 import {
@@ -160,6 +169,12 @@ export function armsForeign(
 export const servedOk = (p: FactEvidenceProjection, arm: CustodyArm): boolean =>
   outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
 
+/** The sealed arm a caller-declared exchange id names (`null`: no admitted ledger exchange carries it). */
+export function sealedArmById(p: FactEvidenceProjection, id: string): CustodyArm | null {
+  const f = p.facts.find(x => x.exchangeId === id)
+  return f === undefined ? null : p.arm(f)
+}
+
 /** The host token appears verbatim in the arm's sealed raw-wire plane text (exact substring; absent plane: false). */
 function rawPlaneCarries(
   p: FactEvidenceProjection,
@@ -192,9 +207,22 @@ export type ExecutingFrameAttestation =
   /** A CSP violation report: the browser BLOCKED something, which never attests execution. */
   | { readonly kind: 'csp_violation_report'; readonly report: CustodyArm }
 
-/** Disposition of every earlier sink nonce when this one executed. */
+/** The browser's clean twin: the same page loaded with the sink binding installed and no payload. */
+export type BrowserCleanTwin =
+  /** The twin's document load (a sealed exchange id); the binding was never invoked and left zero witnesses. */
+  | { readonly kind: 'silent'; readonly frameLoad: string }
+  | { readonly kind: 'fired' }
+  | { readonly kind: 'missing' }
+
+/** Disposition of every earlier sink nonce when this one executed (the browser's execution ledger). */
 export type NonceDisposition =
-  | { readonly kind: 'settled_prior'; readonly executedMintId: string }
+  | {
+      readonly kind: 'settled_prior'
+      readonly executedMintId: string
+      /** Chromium runtime origin of the executing context (`self.origin`; `"null"`: an opaque context). */
+      readonly runtimeOrigin: string
+      readonly cleanTwin: BrowserCleanTwin
+    }
   | { readonly kind: 'prior_unsettled' }
 
 export interface BrowserExecEvidence<D extends BoundaryDimension> {
@@ -262,6 +290,83 @@ function frameGate(
   }
 }
 
+const framedMiss = (
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  observer: CustodyArm,
+  frame: ExecutingFrameAttestation,
+): CausalAdapterFail =>
+  frameGate(p, probe, observer, frame) ??
+  adapterMiss(
+    'causal_effect_unwitnessed',
+    'browser_exec',
+    'frame_origin_opaque',
+    'attest_executing_frame',
+  )
+
+const CLEAN_TWIN = all(
+  need({ kind: 'before', a: 'twin', b: 'probe' }, 'clean_twin_after_sink_write'),
+  need(
+    { kind: 'same', a: 'twin', b: 'frame', axis: ['origin', 'operation', 'principal'] },
+    'clean_twin_not_same_page',
+  ),
+)
+
+/**
+ * Legacy `xss_stored_privileged_writer`: host persona custody puts the writer strictly below the sink's owner (a
+ * privileged writer authors markup by design). The evaluator holds each arm too; this names the veto up front.
+ */
+function writerOutranked(ent: ActorEntitlement<BoundaryDimension>): boolean {
+  switch (ent.kind) {
+    case 'credential_custody':
+    case 'existing_entity_anon_mutation':
+      return true
+    case 'victim_tenancy':
+      return ent.tenancy === 'cross_tenant'
+    case 'outranked_peer_denied':
+      return ent.peerRole === 'outranks_actor'
+    case 'role_withheld_projection':
+      return ent.victimRole === 'outranks_actor'
+    default:
+      return assertNever(ent)
+  }
+}
+
+/** P2-2A6: runtime origin and silent clean twin of an app-origin execution (each only vetoes). */
+function executionGate(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  frameLoad: CustodyArm,
+  nonce: Extract<NonceDisposition, { readonly kind: 'settled_prior' }>,
+): CausalAdapterFail | null {
+  const fam = 'browser_exec'
+  const miss = (code: CausalRejectCode, reason: string, move: CausalAdapterMove) =>
+    adapterMiss(code, fam, reason, move)
+  if (nonce.runtimeOrigin !== frameLoad.fact.origin)
+    return nonce.runtimeOrigin === 'null'
+      ? miss('causal_effect_unwitnessed', 'runtime_origin_opaque', 'attest_executing_frame')
+      : miss('causal_effect_unwitnessed', 'runtime_origin_mismatch', 'attest_executing_frame')
+  // A replayed capsule may predate the clean-twin field: anything but a silent twin naming a sealed load fails closed.
+  const t: BrowserCleanTwin | undefined = nonce.cleanTwin
+  if (typeof t !== 'object' || t === null)
+    return miss('causal_boundary_uncontrolled', 'clean_twin_missing', 'attest_executing_frame')
+  if (t.kind !== 'silent')
+    return t.kind === 'fired'
+      ? miss('causal_boundary_uncontrolled', 'clean_twin_fired', 'attest_executing_frame')
+      : miss('causal_boundary_uncontrolled', 'clean_twin_missing', 'attest_executing_frame')
+  const twin = typeof t.frameLoad === 'string' ? sealedArmById(p, t.frameLoad) : null
+  if (twin === null || twin.fact.exchangeId === frameLoad.fact.exchangeId)
+    return miss('causal_spec_malformed', 'clean_twin_unsealed', 'cite_projected_arms')
+  if (!servedOk(p, twin))
+    return miss('causal_boundary_uncontrolled', 'clean_twin_unserved', 'attest_executing_frame')
+  const arms = {
+    twin: twin.fact.exchangeId,
+    probe: probe.fact.exchangeId,
+    frame: frameLoad.fact.exchangeId,
+  }
+  return obligationGate(p, CLEAN_TWIN, { arms, groups: {} }, 'causal_boundary_uncontrolled')
+}
+
 export function adaptBrowserExec<D extends BoundaryDimension>(
   e: BrowserExecEvidence<D>,
   p: FactEvidenceProjection,
@@ -293,7 +398,19 @@ export function adaptBrowserExec<D extends BoundaryDimension>(
       'executed_nonce_not_probe_mint',
       'settle_prior_nonce',
     )
-  return evaluateCausalProof({ ...e.boundary, effect: e.sink, premises: e.premises }, p)
+  // `frameGate` admits only an app-origin frame; any other arm already returned its miss.
+  if (e.frame.kind !== 'app_origin_frame') return framedMiss(p, probe, round.readback, e.frame)
+  const ent: ActorEntitlement<BoundaryDimension> = e.boundary.entitlement
+  if (!writerOutranked(ent))
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      'browser_exec',
+      'xss_stored_privileged_writer',
+      'cite_projected_arms',
+    )
+  const r = evaluateCausalProof({ ...e.boundary, effect: e.sink, premises: e.premises }, p)
+  // P2-2A6: judged on a discharged sink only, so every evaluator miss keeps its own typed reason.
+  return r.ok ? (executionGate(p, probe, e.frame.frameLoad, e.nonce) ?? r) : r
 }
 
 // ---- oob_custody ----
@@ -543,6 +660,27 @@ const LITERAL_CONTROL = all(
   ),
 )
 
+/** P2-2A6 blind-exec slot custody (each only vetoes; runs on the arms' sealed planes). */
+function slotGate(
+  p: FactEvidenceProjection,
+  e: BlindExecEvidence,
+  fragments: readonly string[],
+  literal: string,
+): CausalAdapterFail | null {
+  const fam = 'blind_exec'
+  const expr = blindExecSlotExpression(p, e.probe, e.literalControl, fragments, literal)
+  if (expr === null)
+    return adapterMiss(
+      'causal_boundary_uncontrolled',
+      fam,
+      'operand_outside_expr',
+      'bind_host_token',
+    )
+  return bareArithmetic(expr, fragments)
+    ? adapterMiss('causal_boundary_uncontrolled', fam, 'bare_arithmetic', 'bind_host_token')
+    : null
+}
+
 export function adaptBlindExec(
   e: BlindExecEvidence,
   p: FactEvidenceProjection,
@@ -588,7 +726,7 @@ export function adaptBlindExec(
     'causal_boundary_uncontrolled',
   )
   if (gated !== null) return gated
-  return evaluateCausalProof(
+  const r = evaluateCausalProof(
     {
       boundary: 'effect_controlled',
       probe: e.probe,
@@ -597,6 +735,10 @@ export function adaptBlindExec(
     },
     p,
   )
+  // P2-2A6: the slot premise is judged on a discharged leaf (host-minted challenge and literal), so every leaf miss
+  // keeps its own typed reason.
+  if (!r.ok || ch.kind !== 'host_minted' || lit === '') return r
+  return slotGate(p, e, ch.fragments, lit) ?? r
 }
 
 // ---- sensitive_disclosure ----
