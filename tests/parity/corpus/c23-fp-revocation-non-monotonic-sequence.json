@@ -5,7 +5,7 @@
   "description": "C23 rejecting FP (universal impact oracle temporal_revocation): The \"post-revocation\" replay carries a host sequence number before the logout: it proves nothing about revocation enforcement. c23Pins carry the oracle-level FP variants plus a confirming clean twin; exchanges replay through the retired declarative VM and the proof-receipt path (no receipt rule), both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
@@ -185,7 +185,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "non_monotonic_revocation_sequence"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },
@@ -264,7 +264,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "non_monotonic_revocation_sequence"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },

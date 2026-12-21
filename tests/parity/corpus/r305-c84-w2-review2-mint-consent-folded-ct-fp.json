@@ -8,7 +8,7 @@
       "src/server/kernel/oracles/field-scope-rls.ts",
       "src/server/kernel/oracles/identity-binding.ts",
       "src/server/kernel/oracles/resource-scoped-rbac.ts",
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/xff-ratelimit-bypass.ts"
     ],
     "classes": [

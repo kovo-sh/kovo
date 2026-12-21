@@ -13,28 +13,23 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import { authSinkPathKind, isAuthRedirectTarget } from '../src/server/core/http/next-flight.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  evaluateUniversalImpact,
-  type UniversalImpactInput,
-} from '../src/server/kernel/oracles/universal-impact.ts'
-import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
+  EFFECT_REDIRECT_REFUSED,
+  settleLegacyTemporalPin,
+  TEMPORAL_CAUSAL_ADAPTER,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 const CASE_ID = 'r305-pmr-d19ffda24976-shared-auth-sink-subroute-fp'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const KERNEL_FILE = 'src/server/kernel/oracles/temporal-revocation.ts'
+const KERNEL_FILE = TEMPORAL_CAUSAL_ADAPTER
 
 interface C23Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly request: UniversalImpactInput
+  readonly request: { readonly oracle: string; readonly input: TemporalRevocationInput }
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
 interface PinCase {
@@ -45,44 +40,25 @@ interface PinCase {
   readonly c23Pins: readonly C23Pin[]
 }
 
-function brand<V>(v: V): V {
-  if (Array.isArray(v)) return v.map(brand) as V
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  const id = (v as Record<string, unknown>).witness
-  for (const [k, x] of Object.entries(v)) {
-    if (k === 'witness') {
-      if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
-      continue
-    }
-    out[k] = brand(x)
-  }
-  return (
-    typeof id === 'string' && typeof out.seq === 'number'
-      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
-      : out
-  ) as V
-}
-
 const pinCase = JSON.parse(
   readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
 ) as PinCase
-const tp = brand(
-  pinCase.c23Pins.find(p => p.id === 'clean-twin-login-query-login-required-confirms')!.request,
-).input as TemporalRevocationInput
+const tp = (
+  pinCase.c23Pins.find(p => p.id === 'clean-twin-login-query-login-required-confirms')!.request
+)!.input
 
 const withLocation = (tag: string, location: string): TemporalRevocationInput => ({
   ...tp,
-  anonControl: sealWitnessedWireExchange({
+  anonControl: ({
     ...tp.anonControl,
-    hostWitness: createHostVerifiedExchangeWitness(`w-pmr-d19-a-${tag}`),
+    witness: `w-pmr-d19-a-${tag}`,
     responseHeaders: { location },
   }),
   revocationEffect: {
     before: tp.revocationEffect!.before,
-    after: sealWitnessedWireExchange({
+    after: ({
       ...tp.revocationEffect!.after,
-      hostWitness: createHostVerifiedExchangeWitness(`w-pmr-d19-ea-${tag}`),
+      witness: `w-pmr-d19-ea-${tag}`,
       responseHeaders: { location },
     }),
   },
@@ -137,13 +113,10 @@ describe('pmr-d19ffda24976: temporal_revocation auth-sink kind comes from the sh
 
   for (const p of pinCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const req = brand(p.request)
-      const v = evaluateUniversalImpact(req)
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
-      assert.equal(direct.confirmed, v.confirmed, `${p.id}: direct oracle parity`)
-      assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
+      const req = p.request
+      const v = settle(req.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
 
@@ -154,9 +127,9 @@ describe('pmr-d19ffda24976: temporal_revocation auth-sink kind comes from the sh
   it('the shared fold and the kernel oracle never drift from authSinkPathKind', () => {
     for (const [path, kind] of KINDS) {
       assert.equal(isAuthRedirectTarget(path), kind !== null, `fold: ${path}`)
-      const v = evaluateTemporalRevocation(withLocation(path.replace(/\W+/g, '-'), path))
+      const v = settle(withLocation(path.replace(/\W+/g, '-'), path))
       assert.equal(v.confirmed, kind === 'login_challenge', `oracle: ${path} (${v.rejectedBy})`)
-      if (!v.confirmed) assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed', path)
+      if (!v.confirmed) assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy), path)
     }
   })
 

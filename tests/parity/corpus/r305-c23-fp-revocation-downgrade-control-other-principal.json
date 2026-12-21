@@ -5,7 +5,7 @@
   "description": "R3-05 independent review (claude-opus-5-5) rejecting bypass variant: the role_downgrade control is a fresh credential of a DIFFERENT principal, which never sees the downgraded user's own records on a self-scoped surface (so retained access proves nothing), or the logout is acknowledged by an unrelated origin (e.g. a third-party IdP without back-channel logout) rather than the replayed application. c23Pins carry the bypass variants (each confirmed before the review fix) plus a confirming clean twin. The role_downgrade kind is retired (no host producer ever supplied a downgraded-role control): the downgrade bypass now rejects as an unknown revocation kind and only the witnessed-effect logout twin confirms; exchanges replay through the retired declarative VM and the proof-receipt path, both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
@@ -146,7 +146,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "authorization": "Bearer parity-c23-owner-token"
+              "authorization": "Bearer parity-c23-owner-token",
+              "content-type": "application/json"
             },
             "responseBody": "",
             "requestBody": "{\"role\":\"member\"}"
@@ -265,7 +266,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_event_unrelated_origin"
+        "rejectedBy": "revocation_effect_unwitnessed"
       },
       "oracle": "temporal_revocation"
     },

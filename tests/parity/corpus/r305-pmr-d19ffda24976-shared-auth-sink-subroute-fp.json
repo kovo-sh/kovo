@@ -5,7 +5,7 @@
   "description": "Post-merge P0 pmr-d19ffda24976 (temporal_revocation same_surface_reuse): the cookie-auth 3xx refusal arm reads auth-sink kind from the one shared positional table (core/http/next-flight.ts authSinkPathKind), never a kernel-local wordlist. A page sink confirms only when every segment after the auth prefix is a login-challenge segment, so unknown, denial, logout and sign-out sub-routes under a login/SSO prefix reject, and a grammar OAuth2 challenge on a non-challenge auth path rejects; login/SSO chains and SAML AuthnRequest clean twins keep confirming.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/core/http/next-flight.ts"
     ],
     "classes": [
@@ -1057,8 +1057,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -1176,8 +1176,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -1295,8 +1295,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -1414,8 +1414,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     }
   ]

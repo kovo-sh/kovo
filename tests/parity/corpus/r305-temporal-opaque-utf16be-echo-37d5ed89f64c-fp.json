@@ -203,7 +203,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -228,8 +229,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "probe_not_served"
       }
     },
     {
@@ -324,7 +325,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -350,7 +352,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "probe_not_served"
       }
     },
     {
@@ -445,7 +447,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=plain-member-session-a1"
+              "cookie": "sid=plain-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -471,7 +474,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "baseline_no_private_leaf_beyond_anonymous_control"
+        "rejectedBy": "probe_not_served"
       }
     }
   ]

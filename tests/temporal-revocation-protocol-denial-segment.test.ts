@@ -10,27 +10,21 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  evaluateUniversalImpact,
-  type UniversalImpactInput,
-} from '../src/server/kernel/oracles/universal-impact.ts'
-import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
+  settleLegacyTemporalPin,
+  TEMPORAL_CAUSAL_ADAPTER,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 const CASE_ID = 'r305-pmr-d19-review-protocol-denial-segment-fp'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 interface C23Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly request: UniversalImpactInput
+  readonly request: { readonly oracle: string; readonly input: TemporalRevocationInput }
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
 interface PinCase {
@@ -39,25 +33,6 @@ interface PinCase {
   readonly expected: { readonly confirmed: boolean }
   readonly covers: { readonly files: readonly string[] }
   readonly c23Pins: readonly C23Pin[]
-}
-
-function brand<V>(v: V): V {
-  if (Array.isArray(v)) return v.map(brand) as V
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  const id = (v as Record<string, unknown>).witness
-  for (const [k, x] of Object.entries(v)) {
-    if (k === 'witness') {
-      if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
-      continue
-    }
-    out[k] = brand(x)
-  }
-  return (
-    typeof id === 'string' && typeof out.seq === 'number'
-      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
-      : out
-  ) as V
 }
 
 const pinCase = JSON.parse(
@@ -69,7 +44,7 @@ describe('temporal_revocation: protocol challenge on a denial / step-up auth seg
     assert.equal(pinCase.id, CASE_ID)
     assert.equal(pinCase.side, 'fp')
     assert.equal(pinCase.expected.confirmed, false)
-    assert.ok(pinCase.covers.files.includes('src/server/kernel/oracles/temporal-revocation.ts'))
+    assert.ok(pinCase.covers.files.includes(TEMPORAL_CAUSAL_ADAPTER))
     assert.ok(pinCase.covers.files.includes('src/server/core/http/next-flight.ts'))
     assert.ok(pinCase.c23Pins.filter(p => p.side === 'fp').length >= 5)
     assert.ok(pinCase.c23Pins.filter(p => p.side === 'tp').length >= 3)
@@ -77,13 +52,10 @@ describe('temporal_revocation: protocol challenge on a denial / step-up auth seg
 
   for (const p of pinCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const req = brand(p.request)
-      const v = evaluateUniversalImpact(req)
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
-      assert.equal(direct.confirmed, v.confirmed, `${p.id}: direct oracle parity`)
-      assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
+      const req = p.request
+      const v = settle(req.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
 })

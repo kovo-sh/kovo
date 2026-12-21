@@ -64,6 +64,8 @@ import {
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 import { sealedBodyText } from '../../wire-leaves.ts'
+import { matchAuthWireSink } from '../../../core/http/auth-custody-facts.ts'
+import { isSingleLocationUri, normalizedRedirectPath } from '../../support/redirect-target-grammar.ts'
 import { idTokens } from '../../support/object-binding-id-plane.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 
@@ -277,6 +279,8 @@ function revocationGate(
     return revocationMiss('revocation_effect_authz_only')
   if (redirectEffectNotChallenge(p, w.deniedAfter))
     return revocationMiss('revocation_effect_redirect_not_login_challenge')
+  if (!redirectLikeAnon(p, w.deniedAfter, anon))
+    return revocationMiss('revocation_effect_redirect_unlike_anon')
   if (!access && sameSurface(p, w.deniedAfter, e.postRevokeReplay))
     return revocationMiss('revocation_effect_on_replayed_surface')
   const anonMiss = anonControlGate(p, anon, [
@@ -317,6 +321,35 @@ function sameSurface(p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): b
   })
 }
 const SURFACE_AXES = ['origin', 'object', 'operation'] as const
+
+/**
+ * 2B-4 (legacy `redirectedLikeAnon`): a `3xx` effect refuses G0 only by sending it to the very auth sink the anonymous
+ * control was sent to: the same origin and canonical target path, both a protocol challenge (an OAuth2 authorization /
+ * SAML request) or both a page. A `401` / `2xx` anonymous control binds no target; any other effect passes through.
+ */
+function redirectLikeAnon(p: FactEvidenceProjection, effect: CustodyArm, anon: CustodyArm): boolean {
+  const o = foldSealedOutcome(p.view, effect.ref)
+  if (o.kind !== 'denied' || o.outcome.kind !== 'redirect') return true
+  const target = authSinkTarget(p, effect)
+  return target !== null && target === authSinkTarget(p, anon)
+}
+
+/** The arm's one sealed `Location` as `<protocol|page>:<origin><canonical path>` (`null`: none, several, unreadable). */
+function authSinkTarget(p: FactEvidenceProjection, arm: CustodyArm): string | null {
+  const locs = p.view.wireHeaders(arm.ref, 'response', 'location')
+  if ('kind' in locs || locs.length !== 1) return null
+  const raw = p.view.read(locs[0]!).trim()
+  const base = URL.parse(arm.fact.pathAndQuery, URL.parse(arm.fact.origin.trim()) ?? undefined)
+  const target = isSingleLocationUri(raw) && base ? URL.parse(raw, base) : null
+  const path = target && normalizedRedirectPath(target.pathname, true)
+  if (!target || !path) return null
+  const url = `${target.origin}${path}${target.search}${target.hash}`
+  const wire = matchAuthWireSink({ method: 'GET', url, body: null })
+  const protocol =
+    wire?.kind === 'oauth2_authorization_request' ||
+    (wire?.kind === 'saml2_message' && wire.message === 'request')
+  return `${protocol ? 'protocol' : 'page'}:${target.origin.toLowerCase()}${path}`
+}
 
 /**
  * 2B-Pre-4k4 (legacy `anon_control_invalid` / `anon_control_inconclusive`): the anonymous control is decisive (served,

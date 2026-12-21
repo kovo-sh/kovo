@@ -5,7 +5,7 @@
   "description": "BH94 R3-05 rejecting FP (temporal_revocation same_surface_reuse): kernel seq is completion-ordered, so base.seq < rev.seq < replay.seq and effect.after.seq < replay.seq did not prove the replay was sent after the revocation completed. A replay dispatched while the logout was still in flight passes its session check before the revocation commits and lands last with 200. Witnessed exchanges now carry the prove host event-order stamps (sealed), and every step is host-window precedes. c23Pins carry the replay straddling the logout, a 401 effect read sent while the logout was in flight, an unstamped replay in a stamped round, and a confirming clean twin dispatched strictly sequentially.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/support/host-window.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/kernel/oracles/universal-impact.ts",
@@ -233,7 +233,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "non_monotonic_revocation_sequence"
+        "rejectedBy": "replay_precedes_effect"
       },
       "oracle": "temporal_revocation"
     },
@@ -360,7 +360,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "effect_precedes_revoke"
       },
       "oracle": "temporal_revocation"
     },
@@ -485,7 +485,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "non_monotonic_revocation_sequence"
+        "rejectedBy": "anon_control_straddles_revocation"
       },
       "oracle": "temporal_revocation"
     },

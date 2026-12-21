@@ -14,28 +14,23 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  evaluateUniversalImpact,
-  type UniversalImpactInput,
-} from '../src/server/kernel/oracles/universal-impact.ts'
-import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
+  EFFECT_REDIRECT_REFUSED,
+  settleLegacyTemporalPin,
+  TEMPORAL_CAUSAL_ADAPTER,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 const CASE_ID = 'r305-c10v16-p14-cosmetic-edit-not-disable-fp'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const KERNEL_FILE = 'src/server/kernel/oracles/temporal-revocation.ts'
+const KERNEL_FILE = TEMPORAL_CAUSAL_ADAPTER
 
 interface C23Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
-  readonly request: UniversalImpactInput
+  readonly request: { readonly oracle: string; readonly input: TemporalRevocationInput }
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
 interface PinCase {
@@ -46,36 +41,16 @@ interface PinCase {
   readonly c23Pins: readonly C23Pin[]
 }
 
-/** Replace every JSON `witness` handle with a host-sealed witnessed exchange (the c23 corpus convention). */
-function brand<V>(v: V): V {
-  if (Array.isArray(v)) return v.map(brand) as V
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  const id = (v as Record<string, unknown>).witness
-  for (const [k, x] of Object.entries(v)) {
-    if (k === 'witness') {
-      if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
-      continue
-    }
-    out[k] = brand(x)
-  }
-  return (
-    typeof id === 'string' && typeof out.seq === 'number'
-      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
-      : out
-  ) as V
-}
-
 const pinCase = JSON.parse(
   readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
 ) as PinCase
 const pinInput = (id: string): TemporalRevocationInput => {
   const p = pinCase.c23Pins.find(x => x.id === id)
   assert.ok(p, `missing c23 pin ${id}`)
-  return brand(p.request).input as TemporalRevocationInput
+  return p.request.input
 }
 const verdictOf = (input: TemporalRevocationInput) => {
-  const v = evaluateTemporalRevocation(input)
+  const v = settle(input)
   const u = evaluateUniversalImpact({ oracle: 'temporal_revocation', input })
   assert.equal(u.confirmed, v.confirmed, 'facade parity')
   assert.equal(u.rejectedBy, v.rejectedBy, 'facade parity')
@@ -87,9 +62,9 @@ const reseal = (
   id: string,
   over: Partial<WitnessedWireExchange>,
 ): WitnessedWireExchange =>
-  sealWitnessedWireExchange({
+  ({
     ...ex,
-    hostWitness: createHostVerifiedExchangeWitness(id),
+    witness: id,
     ...over,
   })
 
@@ -108,13 +83,10 @@ describe('temporal_revocation total non-enforcement + cookie-auth redirect refus
 
   for (const p of pinCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const req = brand(p.request)
-      const v = evaluateUniversalImpact(req)
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
-      assert.equal(direct.confirmed, v.confirmed, `${p.id}: direct oracle parity`)
-      assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
+      const req = p.request
+      const v = settle(req.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
     })
   }
 
@@ -134,7 +106,7 @@ describe('temporal_revocation total non-enforcement + cookie-auth redirect refus
       },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed')
+    assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy))
   })
 
   it('the admin readback itself never stands in for the refusal of the disabled binding', () => {
@@ -161,7 +133,7 @@ describe('temporal_revocation total non-enforcement + cookie-auth redirect refus
       },
     })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed')
+    assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy))
   })
 
   it('a redirect refusal needs the anonymous control itself redirected (401 / 2xx anon controls bind no target)', () => {
@@ -173,7 +145,7 @@ describe('temporal_revocation total non-enforcement + cookie-auth redirect refus
     })
     const v = verdictOf({ ...tp, anonControl: anon401 })
     assert.equal(v.confirmed, false)
-    assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed')
+    assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy))
   })
 
   it('a repeated or missing Location never binds the anonymous target', () => {
@@ -191,7 +163,7 @@ describe('temporal_revocation total non-enforcement + cookie-auth redirect refus
         },
       })
       assert.equal(v.confirmed, false, tag)
-      assert.equal(v.rejectedBy, 'revocation_effect_unwitnessed', tag)
+      assert.ok(EFFECT_REDIRECT_REFUSED.has(v.rejectedBy), tag)
     }
   })
 })

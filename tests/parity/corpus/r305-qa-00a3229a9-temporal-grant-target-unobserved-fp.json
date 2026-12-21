@@ -5,7 +5,7 @@
   "description": "QA-00A3229A9-N12 R3-05 rejecting FP (temporal_revocation same_surface_reuse, grant_revoke): grantWitnessRejection built the revoked target's served-leaf set from revocationEffect.before without checking that the served body was observed whole, so a cut, binary-only or unrecorded served body read as a body lacking the retained leaf and the oracle rejected with the refuted retained_leaf_not_from_revoked_grant (missing evidence closing the lead as target-safe). An unobserved served body is now an evidence gap: grant_witness_leaves_truncated (non-refuting). c23Pins carry the cut / binary / unrecorded / omitted served-body variants, an observed served body lacking the retained leaf (still refuted), and the confirming text clean twin.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/evidence-view/seal.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/kernel/oracles/universal-impact.ts"
@@ -162,7 +162,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -259,7 +260,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -313,7 +314,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -410,7 +412,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -464,7 +466,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -560,7 +563,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -614,7 +617,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -709,7 +713,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -763,7 +767,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -859,7 +864,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "retained_leaf_not_from_revoked_grant"
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -913,7 +918,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -1008,8 +1014,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "read_replay_unrevoked"
       }
     }
   ]

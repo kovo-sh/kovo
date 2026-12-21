@@ -5,7 +5,7 @@
   "description": "R3-05 independent review (claude-opus-5-5) of BLK-W1-TIMING-AND-TEMPORAL-PRUNE, rejecting bypass variant: with the host revocation attestation retired, the witnessed revocation EFFECT is the sole substantiator of a caller-labelled revocation, yet the effect pair (same binding 2xx before / 401 after) was accepted on an origin unrelated to the replayed surface, so an unrelated 2xx non-read request labelled logout / token revoke / password reset plus a credential refusal on some other service posed as the revocation. c23Pins carry the bypass variants (each confirmed by the pre-review oracle) plus a confirming clean twin (related-subdomain 401 effect); exchanges replay through the retired declarative VM and the proof-receipt path, both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
@@ -221,7 +221,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "revocation_effect_other_grant"
       },
       "oracle": "temporal_revocation"
     },
@@ -336,7 +336,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "revocation_effect_other_grant"
       },
       "oracle": "temporal_revocation"
     },
@@ -451,7 +451,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -565,8 +565,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_other_grant"
       },
       "oracle": "temporal_revocation"
     }

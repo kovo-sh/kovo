@@ -5,7 +5,7 @@
   "description": "C60-S4B R3-05 review rejecting FP (temporal_revocation same_surface_reuse): the anonymous control decides which replayed leaves are victim-private, so it must be host-placed strictly before or after the baseline, the revocation and the replay. c23Pins carry an anonymous control sent while the logout was still in flight (completion seq orders it before the revocation, host stamps say it straddles it), an unstamped anonymous control in an otherwise stamped round (unordered), and two confirming clean twins (control completed before the baseline was sent; control sent after the replay completed). Both FP variants confirm on the pre-C60-S4B base.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/support/host-window.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/kernel/oracles/universal-impact.ts",
@@ -233,7 +233,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "anon_control_straddles_revocation"
       },
       "oracle": "temporal_revocation"
     },
@@ -358,7 +358,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "anon_control_straddles_revocation"
       },
       "oracle": "temporal_revocation"
     },

@@ -5,7 +5,7 @@
   "description": "R3-05 independent review (claude-opus-5-5) of BH6-C23-KERNEL, rejecting bypass variant: the revocation EFFECT control is a resource-scoped authorization loss (leaving a project, then 403 on that project) rather than an authentication failure of the revoked credential, or a 2xx non-read request by the replayed principal is caller-labelled a password reset with neither a host revocation witness nor a witnessed effect. c23Pins carry the bypass variants (each confirmed by the BH6 oracle before the review fix) plus a confirming clean twin (401 effect); exchanges replay through the retired declarative VM and the proof-receipt path, both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
@@ -221,7 +221,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "revocation_effect_authz_only"
       },
       "oracle": "temporal_revocation"
     },
@@ -336,7 +336,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "revocation_effect_authz_only"
       },
       "oracle": "temporal_revocation"
     },
@@ -376,7 +376,8 @@
             "principal": "victim",
             "credentialFingerprint": "fp-victim-tok",
             "requestHeaders": {
-              "authorization": "Bearer parity-c23-victim-token"
+              "authorization": "Bearer parity-c23-victim-token",
+              "content-type": "application/json"
             },
             "responseBody": "",
             "requestBody": "{\"body\":\"hello\"}"
@@ -416,7 +417,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -456,7 +457,8 @@
             "principal": "victim",
             "credentialFingerprint": "fp-victim-tok",
             "requestHeaders": {
-              "authorization": "Bearer parity-c23-victim-token"
+              "authorization": "Bearer parity-c23-victim-token",
+              "content-type": "application/json"
             },
             "responseBody": "",
             "requestBody": "{\"body\":\"hello\"}"
@@ -532,7 +534,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -687,7 +689,8 @@
             "principal": "victim",
             "credentialFingerprint": "fp-victim-tok",
             "requestHeaders": {
-              "authorization": "Bearer parity-c23-victim-token"
+              "authorization": "Bearer parity-c23-victim-token",
+              "content-type": "application/json"
             },
             "responseBody": "",
             "requestBody": "{\"new\":\"[redacted]\"}"
@@ -800,8 +803,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation"
     }

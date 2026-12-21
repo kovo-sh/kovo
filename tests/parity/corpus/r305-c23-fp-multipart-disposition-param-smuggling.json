@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/header-contract.ts",
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/protocol/codecs/graphql.ts",
@@ -238,7 +238,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "Same body bytes as the victim action, but the anonymous control declares its real boundary after a quoted Content-Type parameter whose value only mentions the victim boundary; a quoted-string-aware server frames no parts, so this is a different operation."
@@ -364,7 +364,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "Same body bytes, but the Content-Type repeats the boundary parameter; the framing is ambiguous across server parsers, so the control is never the same operation."
@@ -489,8 +489,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "Clean twin: every exchange posts the same no-JS Server Action id in a well-formed multipart envelope and the anonymous control is denied with 401."

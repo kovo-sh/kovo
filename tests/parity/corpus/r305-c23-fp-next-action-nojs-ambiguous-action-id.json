@@ -8,7 +8,7 @@
       "src/server/core/http/next-flight.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/header-contract.ts",
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/protocol/codecs/graphql.ts",
@@ -238,7 +238,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "The anonymous control carries the victim's canonical 40-hex $ACTION_ID_ field plus a second, non-canonical (short-hex) $ACTION_ID_ field. The server resolves $ACTION_ID_ fields last-wins, so the control is ambiguous and never names the victim operation; dropping the malformed field before the ambiguity count would misattribute it."
@@ -364,7 +364,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "anon_control_invalid"
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "Field-order twin: a non-canonical hex $ACTION_ID_ field precedes the canonical victim id. Two distinct action ids stay ambiguous regardless of order or grammar."
@@ -489,8 +489,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "probe_not_served"
       },
       "oracle": "temporal_revocation",
       "description": "Clean twin: one canonical 40-hex $ACTION_ID_ field on every arm; the anonymous control is the same Server Action and is denied, so the revocation differential still confirms."

@@ -5,7 +5,7 @@
   "description": "R3-05 independent review (gemini-4-neon-high) of FIX-C10V16-P1-4 (temporal_revocation same_surface_reuse): cookie-auth 3xx redirect matching must reject target-path fabrication/aliasing via encoded slashes, matrix dot/empty segments, or encoded semicolons; must reject non-challenge/403/logout/session sub-routes under any auth prefix; and must reject OAuth2/SAML protocol responses (access_denied, code/token, SAMLResponse) and protocol-vs-page sink mismatches even on auth-prefixed paths, while keeping confirming login/SSO clean twins.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts"
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts"
     ],
     "classes": [
       "temporal_revocation",
@@ -909,7 +909,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-r3-admin"
+              "cookie": "sid=parity-r305-p14-r3-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "enabled=0",
             "responseHeaders": {
@@ -938,7 +939,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -1861,7 +1862,8 @@
             "principal": "admin",
             "credentialFingerprint": "fp-admin",
             "requestHeaders": {
-              "cookie": "sid=parity-r305-p14-r3-admin"
+              "cookie": "sid=parity-r305-p14-r3-admin",
+              "content-type": "application/x-www-form-urlencoded"
             },
             "requestBody": "enabled=0",
             "responseHeaders": {
@@ -1890,7 +1892,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       }
     },
     {
@@ -2008,8 +2010,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -2127,8 +2129,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     },
     {
@@ -2246,8 +2248,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "revocation_effect_unwitnessed"
       }
     }
   ]

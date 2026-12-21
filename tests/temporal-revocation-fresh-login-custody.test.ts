@@ -10,19 +10,6 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import {
-  evaluateUniversalImpact,
-  type UniversalImpactInput,
-} from '../src/server/kernel/oracles/universal-impact.ts'
-import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
 import type {
   HostWireAuthCustody,
   WireBindingHmac,
@@ -30,15 +17,22 @@ import type {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { scrubbedPlaneCustodyGap } from '../src/server/verify/coding-prove/prove-temporal-revocation-custody.ts'
+import {
+  settleLegacyTemporalPin,
+  TEMPORAL_CAUSAL_ADAPTER,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'gen10-signoff-fresh-login-custody-fp'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
   readonly description: string
-  readonly request: UniversalImpactInput
+  readonly request: { readonly oracle: string; readonly input: TemporalRevocationInput }
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
 const pinCase = JSON.parse(
@@ -51,27 +45,8 @@ const pinCase = JSON.parse(
   readonly c23Pins: readonly Pin[]
 }
 
-/** JSON `witness` strings -> host witness brand + seal (deserialized JSON never carries either). */
-function brand<V>(v: V): V {
-  if (Array.isArray(v)) return v.map(brand) as V
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  const id = (v as Record<string, unknown>).witness
-  for (const [k, x] of Object.entries(v)) {
-    if (k === 'witness') {
-      if (typeof x === 'string') out.hostWitness = createHostVerifiedExchangeWitness(x)
-      continue
-    }
-    out[k] = brand(x)
-  }
-  return (
-    typeof id === 'string' && typeof out.seq === 'number'
-      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
-      : out
-  ) as V
-}
 const inputOf = (p: Pin): TemporalRevocationInput =>
-  brand(p.request).input as unknown as TemporalRevocationInput
+  p.request.input as unknown as TemporalRevocationInput
 const pin = (id: string): Pin => pinCase.c23Pins.find(p => p.id === id)!
 /** `p` with every arm's `wireAuthCustody` under a JSON path `drop` selects removed (before branding and sealing). */
 function withoutCustody(p: Pin, drop: (at: string) => boolean): Pin {
@@ -94,7 +69,7 @@ describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', (
     assert.equal(pinCase.side, 'fp')
     assert.equal(pinCase.expected.confirmed, false)
     for (const f of [
-      'src/server/kernel/oracles/temporal-revocation.ts',
+      TEMPORAL_CAUSAL_ADAPTER,
       'src/server/kernel/support/fresh-login-mint.ts',
     ])
       assert.ok(pinCase.covers.files.includes(f), f)
@@ -104,13 +79,10 @@ describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', (
 
   for (const p of pinCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const req = brand(p.request)
-      const v = evaluateUniversalImpact(req)
-      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy} (${v.reason})`)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
-      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
-      assert.equal(direct.confirmed, v.confirmed, `${p.id}: direct oracle parity`)
-      assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
+      const req = p.request
+      const v = settle(req.input)
+      assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.rejectedBy}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
       assert.equal(
         evaluateUniversalImpact(p.request).confirmed,
         false,
@@ -122,11 +94,11 @@ describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', (
   it('each scrubbed TP rejects once its custody is dropped (custody is the only binding witness)', () => {
     for (const p of pinCase.c23Pins.filter(x => x.side === 'tp')) {
       // Every arm unprojected: the redacted replay plane never binds the baseline.
-      const all = evaluateTemporalRevocation(inputOf(withoutCustody(p, () => true)))
+      const all = settle(inputOf(withoutCustody(p, () => true)))
       assert.equal(all.confirmed, false, p.id)
       assert.equal(all.rejectedBy, 'replay_credential_binding_mismatch', p.id)
       // Only the login pair unprojected: the redacted baseline cookie never binds the login's mint.
-      const login = evaluateTemporalRevocation(
+      const login = settle(
         inputOf(withoutCustody(p, at => at.startsWith('/input/freshLoginDenied/'))),
       )
       assert.equal(login.confirmed, false, p.id)
@@ -135,8 +107,8 @@ describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', (
   })
 
   it('a custody confirmation cites arms by id and never an HMAC or credential value', () => {
-    const v = evaluateTemporalRevocation(inputOf(pin('scrubbed-plane-custody-minted-reset')))
-    assert.equal(v.confirmed, true, v.reason)
+    const v = settle(inputOf(pin('scrubbed-plane-custody-minted-reset')))
+    assert.equal(v.confirmed, true)
     assert.equal(v.evidence['freshLoginGrantedId'], 'w-g10w2-login-granted')
     assert.doesNotMatch(JSON.stringify(v), /a1a1a1a1|gen10-member-session|fixture-pre-reset-secret/)
   })
@@ -178,11 +150,11 @@ function diffPaths(a: unknown, b: unknown, at = ''): string[] {
   return JSON.stringify(a) === JSON.stringify(b) ? [] : [at]
 }
 const twinOf = (p: Pin): Pin => {
-  const kind = (p.request.input as TemporalRevocationInput).revocationKind
+  const kind = (p.request.input).revocationKind
   const twins = pinCase.c23Pins.filter(
     t =>
       t.side === 'tp' &&
-      (t.request.input as TemporalRevocationInput).revocationKind === kind &&
+      (t.request.input).revocationKind === kind &&
       diffPaths(t.request, p.request).every(d => d.includes('/wireAuthCustody/')),
   )
   assert.ok(
@@ -200,7 +172,7 @@ describe('R3-05 GEN10 sign-off custody bypass variants reach the mint binding (@
     assert.equal(r305.c23Pins.length, 8)
     assert.ok(r305.c23Pins.every(p => p.side === 'fp' && !p.expected.confirmed))
     for (const f of [
-      'src/server/kernel/oracles/temporal-revocation.ts',
+      TEMPORAL_CAUSAL_ADAPTER,
       'src/server/kernel/support/fresh-login-mint.ts',
     ])
       assert.ok(r305.covers.files.includes(f), f)
@@ -209,17 +181,15 @@ describe('R3-05 GEN10 sign-off custody bypass variants reach the mint binding (@
   for (const p of r305.c23Pins) {
     it(`FP ${p.id}: its custody-only twin confirms, the variant rejects at the mint binding`, () => {
       const twin = twinOf(p)
-      const t = evaluateUniversalImpact(brand(twin.request))
+      const t = evaluateUniversalImpact(twin.request)
       assert.equal(t.confirmed, true, `${p.id}: twin ${twin.id} must confirm (${t.reason})`)
-      const req = brand(p.request)
-      const v = evaluateUniversalImpact(req)
-      assert.equal(v.confirmed, false, `${p.id}: ${v.reason}`)
+      const req = p.request
+      const v = settle(req.input)
+      assert.equal(v.confirmed, false, `${p.id}`)
       assert.equal(v.oracleId, 'temporal_revocation', p.id)
-      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}`)
       // P0-7: an unsealable custody record already leaves the replay / login-pair binding unobservable.
       assert.ok(CUSTODY_STAGE_CODES.has(v.rejectedBy ?? ''), `${p.id}: ${v.rejectedBy}`)
-      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
-      assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
       assert.match(
         p.description,
         /reject/i,

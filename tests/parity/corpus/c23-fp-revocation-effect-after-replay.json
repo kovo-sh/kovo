@@ -5,7 +5,7 @@
   "description": "BH52 (control-not-bound-to-operation): the host-witnessed revocation EFFECT (same binding refused 401 on another surface) is only observed after the post-revoke replay. A later real logout, never passed to the oracle, produced that 401, so an unrelated 2xx POST labelled logout stood in for the revocation while the replay still read private data on a live credential. The effect must sit between the revocation event and the replay. c23Pins carry the bypass variant (confirmed by main) plus a clean twin whose 401 effect precedes the replay; exchanges replay through the retired declarative VM and the proof-receipt path, both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/index.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
@@ -221,7 +221,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "replay_precedes_effect"
       },
       "oracle": "temporal_revocation"
     },
@@ -336,7 +336,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "replay_precedes_effect"
       },
       "oracle": "temporal_revocation"
     },
@@ -451,7 +451,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_unwitnessed"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },

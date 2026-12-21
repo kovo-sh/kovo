@@ -15,22 +15,21 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import { signHostRecord, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import {
-  evaluateTemporalRevocation,
-  type TemporalRevocationInput,
-} from '../src/server/kernel/oracles/temporal-revocation.ts'
-import { evaluateUniversalImpact } from '../src/server/kernel/oracles/universal-impact.ts'
-import {
-  sealWitnessedWireExchange,
-  type WitnessedWireExchange,
-} from '../src/server/kernel/wire-leaves.ts'
 import { TerminalOracleRegistry } from '../src/server/terminal-oracle-registry.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
+import {
+  settleLegacyTemporalPin,
+  TEMPORAL_CAUSAL_ADAPTER,
+  type LegacyTemporalArm as WitnessedWireExchange,
+  type LegacyTemporalInput as TemporalRevocationInput,
+} from './helpers/temporal-legacy-causal.ts'
+
+const CASE_ID = 'temporal-unit'
+const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 
 const T = 'https://app.target.test'
 const UNPROJECTED = { kind: 'unprojected', reason: 'broker_unprojected' } as const
@@ -41,8 +40,7 @@ const xch = (
   status: number,
   o: Partial<WitnessedWireExchange> = {},
 ): WitnessedWireExchange =>
-  sealWitnessedWireExchange({
-    hostWitness: createHostVerifiedExchangeWitness(id),
+  ({ witness: id,
     seq,
     origin: T,
     method: 'GET',
@@ -122,7 +120,7 @@ function disableInput(over: Partial<TemporalRevocationInput> = {}): TemporalRevo
 }
 
 const verdictOf = (input: TemporalRevocationInput) => {
-  const v = evaluateTemporalRevocation(input)
+  const v = settle(input)
   // The universal-impact dispatcher (kernel facade path) relays the same verdict.
   const u = evaluateUniversalImpact({ oracle: 'temporal_revocation', input })
   assert.equal(u.confirmed, v.confirmed)
@@ -396,25 +394,6 @@ interface PinCase {
     expected: { confirmed: boolean; rejectedBy: string | null }
   }[]
 }
-/** JSON `witness` handles -> symbol-branded, sealed host exchanges (`null` stays unwitnessed). */
-function brand<V>(v: V): V {
-  if (Array.isArray(v)) return v.map(brand) as V
-  if (!v || typeof v !== 'object') return v
-  const out: Record<string, unknown> = {}
-  const id = (v as Record<string, unknown>)['witness']
-  for (const [k, x] of Object.entries(v)) {
-    if (k === 'witness') {
-      if (typeof x === 'string') out['hostWitness'] = createHostVerifiedExchangeWitness(x)
-      continue
-    }
-    out[k] = brand(x)
-  }
-  return (
-    typeof id === 'string' && typeof out['seq'] === 'number'
-      ? sealWitnessedWireExchange(out as unknown as WitnessedWireExchange)
-      : out
-  ) as V
-}
 
 describe('rejecting parity pin r305-temporal-revocation-unwitnessed-disable-fp', () => {
   const pin = JSON.parse(
@@ -429,13 +408,13 @@ describe('rejecting parity pin r305-temporal-revocation-unwitnessed-disable-fp',
   it('is a rejecting FP case covering the oracle with FP variants and a clean twin', () => {
     assert.equal(pin.side, 'fp')
     assert.equal(pin.expected.confirmed, false)
-    assert.ok(pin.covers.files.includes('src/server/kernel/oracles/temporal-revocation.ts'))
+    assert.ok(pin.covers.files.includes(TEMPORAL_CAUSAL_ADAPTER))
     assert.ok(pin.c23Pins.some(p => p.side === 'fp'))
     assert.ok(pin.c23Pins.some(p => p.side === 'tp'))
   })
   for (const p of pin.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
-      const v = evaluateUniversalImpact(brand(p.request))
+      const v = evaluateUniversalImpact(p.request)
       assert.equal(v.confirmed, p.expected.confirmed, `${v.rejectedBy} ${v.reason}`)
       assert.equal(v.rejectedBy, p.expected.rejectedBy)
       // Deserialized JSON never carries the host witness brand.

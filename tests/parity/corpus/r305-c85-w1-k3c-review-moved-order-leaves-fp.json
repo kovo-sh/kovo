@@ -7,7 +7,7 @@
     "files": [
       "src/server/kernel/oracles/compute-expr.ts",
       "src/server/kernel/oracles/identity-binding.ts",
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/timing-dose.ts"
     ],
     "classes": [

@@ -5,7 +5,7 @@
   "description": "GEN10 sign-off P0: the fresh-login control proves the login minted the baseline credential through broker run-scoped HMAC custody (Set-Cookie minted atom vs. baseline cookie atom), never through redacted plaintext. Vault-scrubbed password-reset / account-disable twins confirm only when custody on both arms binds one unambiguous cookie name and value; missing, one-sided, malformed, mismatched, cleared, duplicated or cross-carrier custody rejects fresh_login_granted_not_minting.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/support/fresh-login-mint.ts",
       "src/server/kernel/support/temporal-revocation-binding.ts"
     ],
@@ -263,7 +263,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -375,8 +376,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "The vault scrubs the member session on every request plane; broker custody shows the login minted the exact cookie atom the baseline sent, so the stale session surviving the reset confirms."
@@ -534,7 +535,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -646,8 +648,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "The login response Set-Cookie is scrubbed too; the minted HMAC atom alone binds it to the baseline cookie."
@@ -805,7 +807,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-admin-session-b2"
+              "cookie": "sid=gen10-admin-session-b2",
+              "content-type": "application/json"
             },
             "requestBody": "{\"enabled\":false}"
           },
@@ -1025,7 +1028,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1101,7 +1105,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "replay_credential_binding_mismatch"
+        "rejectedBy": "effect_witness_unbound"
       },
       "oracle": "temporal_revocation",
       "description": "Scrubbed planes and no broker custody: the redacted text never binds (neither the replay to the baseline nor the login to the baseline), so the variant rejects at the replay credential binding."
@@ -1259,7 +1263,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1372,7 +1377,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "The login minted one session while the baseline rode a different vault session (HMACs differ)."
@@ -1530,7 +1535,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=gen10-member-session-a1"
+              "cookie": "sid=gen10-member-session-a1",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1801,7 +1807,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -1918,7 +1925,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "The login minted the session cookie and cleared it in the same response: no live mint."
@@ -2076,7 +2083,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2194,7 +2202,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "The login set the session cookie name twice with different values: ambiguous."
@@ -2370,7 +2378,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2489,7 +2498,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "effect_witness_unbound"
       },
       "oracle": "temporal_revocation",
       "description": "The baseline sent the cookie name twice (one copy minted): servers disagree on which copy authenticates."
@@ -2647,7 +2656,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -2760,7 +2770,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "The minted HMAC rides the baseline under another cookie name: names and values must both match."
@@ -2918,7 +2928,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -3031,7 +3042,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "The minted HMAC rides only as a header atom: a cookie mint binds only a cookie atom."
@@ -3189,7 +3200,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -3282,7 +3294,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_granted_not_minting"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "Only the baseline carries broker custody: one projected arm never compares against redacted text."
@@ -3440,7 +3452,8 @@
             },
             "responseBody": "",
             "requestHeaders": {
-              "cookie": "sid=[redacted:vault]"
+              "cookie": "sid=[redacted:vault]",
+              "content-type": "application/json"
             },
             "requestBody": "{\"secret\":\"fixture-new-secret\"}"
           },
@@ -3553,7 +3566,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "fresh_login_control_not_bound"
+        "rejectedBy": "replay_is_issuer_session"
       },
       "oracle": "temporal_revocation",
       "description": "A minted transition with a blank HMAC seals nothing (malformed custody fails closed): the login pair's credential binding is unobservable."

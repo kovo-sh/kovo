@@ -2,9 +2,11 @@
  * Self-describing universal-impact parity pins for `tests/kernel-parity-pin.test.ts` (auto-discovered, never a registry):
  * an FP corpus case that sets `paths.universalImpact: true` replays every inline `c23Pins` variant through the kernel
  * facade `evaluateUniversalImpact` (JSON `witness` -> host witness brand + seal, as prove-host hands them over), so a
- * v8-family oracle with no single-hop receipt rule (e.g. `temporal_revocation` `same_surface_reuse`) is pinned on its
- * own verdicts instead of an unbuildable proof receipt. Every variant must match its own `expected` verdict and reject
- * code; the case signature is `universal_impact/<oracle>:<sorted FP reject codes joined by '+'>`.
+ * v8-family oracle with no single-hop receipt rule is pinned on its own verdicts instead of an unbuildable proof
+ * receipt. 2B-4: a `temporal_revocation` `same_surface_reuse` variant settles on the causal kernel instead
+ * (`./temporal-legacy-causal.ts`: `evaluateCausalProof` -> `adaptTemporalRevocation`; the legacy oracle is deleted).
+ * Every variant must match its own `expected` verdict and reject code; the case signature is
+ * `universal_impact/<oracle>:<sorted FP reject codes joined by '+'>`.
  */
 import assert from 'node:assert/strict'
 import { createHostVerifiedExchangeWitness } from '../../src/server/kernel/oracles/sca-corroborated-cve.ts'
@@ -16,11 +18,14 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../../src/server/kernel/wire-leaves.ts'
+import { settleLegacyTemporalPin, type LegacyTemporalInput } from './temporal-legacy-causal.ts'
 
 export interface UniversalImpactPin {
   readonly id: string
   readonly side: 'tp' | 'fp'
-  readonly request: UniversalImpactInput
+  readonly request:
+    | UniversalImpactInput
+    | { readonly oracle: 'temporal_revocation'; readonly input: LegacyTemporalInput }
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
 interface UniversalImpactPinCase {
@@ -68,7 +73,11 @@ export function universalImpactPinVerdict(c: UniversalImpactPinCase): {
   const fpConfirmed: string[] = []
   const codes = new Set<string>()
   for (const p of pins) {
-    const v = evaluateUniversalImpact(brandWitnessed(p.request))
+    const r = p.request
+    const v =
+      r.oracle === 'temporal_revocation'
+        ? settleLegacyTemporalPin(c.id, r.input)
+        : evaluateUniversalImpact(brandWitnessed(r))
     if (v.confirmed !== p.expected.confirmed || v.rejectedBy !== p.expected.rejectedBy)
       drift.push(
         `${p.id}: expected ${p.expected.confirmed}/${p.expected.rejectedBy}, got ${v.confirmed}/${v.rejectedBy}`,
@@ -87,6 +96,6 @@ export function universalImpactPinVerdict(c: UniversalImpactPinCase): {
       : `universal_impact/${oracles[0]}:${[...codes].sort().join('+')}`,
     reason: confirmed
       ? `FP universal-impact pins confirmed: ${fpConfirmed.join(', ')}`
-      : `${pins.length} pins replayed through evaluateUniversalImpact; every FP variant rejected`,
+      : `${pins.length} pins replayed through the kernel; every FP variant rejected`,
   }
 }

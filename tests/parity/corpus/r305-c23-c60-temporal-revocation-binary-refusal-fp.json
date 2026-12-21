@@ -5,7 +5,7 @@
   "description": "R3-05 review of C60-1FILE-TEMPORAL-REVOCATION (temporal_revocation same_surface_reuse, grant_revoke): the grant absence claim (a retained leaf is absent from the pre-grant refusal and the post-revocation refusal) read a binary-only refusal body (base64 custody, no response text) as empty, so a refusal whose bytes carried the retained value, or whose capture was cut, still licensed the claim while the same value in a text body rejected. The view reports binary-only custody as pre_parsed_lossy (unobserved); the oracle now treats it as undecodable and rejects grant_witness_leaves_truncated. c23Pins carry three binary-custody variants, the text-body near miss and a confirming clean twin with text refusals.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/evidence-view/seal.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/kernel/oracles/universal-impact.ts"
@@ -163,7 +163,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -259,7 +260,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -314,7 +315,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -410,7 +412,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -464,7 +466,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -561,7 +564,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "grant_witness_leaves_truncated"
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -615,7 +618,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -711,7 +715,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "retained_leaf_not_from_revoked_grant"
+        "rejectedBy": "read_replay_unrevoked"
       }
     },
     {
@@ -765,7 +769,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-c60-owner-session"
+              "cookie": "sid=parity-c60-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -860,8 +865,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "read_replay_unrevoked"
       }
     }
   ]

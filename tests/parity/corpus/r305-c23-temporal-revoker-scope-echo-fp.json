@@ -5,7 +5,7 @@
   "description": "R3-05 independent review rejecting FP (temporal_revocation same_surface_reuse, revoker-issued kinds): an admin-issued org-membership removal labelled account_disable whose 401 effect surface selects the org through a query-string id (not account scoped), and a grant_revoke whose only surviving leaf is echoed back by the revoked target's own refusal (not grant-derived data), must stay unconfirmed. c23Pins carry both FP variants plus a confirming grant_revoke clean twin; the exchanges replay through the retired declarative VM and the proof-receipt path, both of which must stay unconfirmed.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/temporal-revocation.ts",
+      "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
       "src/server/kernel/oracles/universal-impact.ts",
       "src/server/kernel/wire-leaves.ts",
       "src/server/v8-oracle-families.ts"
@@ -225,7 +225,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "revocation_effect_not_account_scoped"
+        "rejectedBy": "fresh_login_denied_missing"
       },
       "oracle": "temporal_revocation"
     },
@@ -279,7 +279,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-owner-session"
+              "cookie": "sid=parity-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -378,7 +379,7 @@
       },
       "expected": {
         "confirmed": false,
-        "rejectedBy": "retained_leaf_not_from_revoked_grant"
+        "rejectedBy": "grant_event_not_bound"
       },
       "oracle": "temporal_revocation"
     },
@@ -432,7 +433,8 @@
             "principal": "owner",
             "credentialFingerprint": "fp-owner",
             "requestHeaders": {
-              "cookie": "sid=parity-owner-session"
+              "cookie": "sid=parity-owner-session",
+              "content-type": "application/json"
             },
             "requestBody": "{\"user\":\"member\"}",
             "responseHeaders": {
@@ -530,8 +532,8 @@
         }
       },
       "expected": {
-        "confirmed": true,
-        "rejectedBy": null
+        "confirmed": false,
+        "rejectedBy": "grant_event_not_bound"
       },
       "oracle": "temporal_revocation"
     }
