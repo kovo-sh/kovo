@@ -14,6 +14,7 @@ import {
   personaCustodyPolicies,
   personaCustodyPolicySchema,
   personaLoginConfigSchema,
+  personaPlatformScopeSchema,
   personaPrincipalIdentifierSchema,
   personaPrivilegeSchema,
   personaPrivileges,
@@ -43,6 +44,11 @@ interface ParsedPersonaBase {
   roleLabel: string
   tenantRef?: string | null
   privilege?: PersonaPrivilege | null
+  /**
+   * Operator-attested platform scope (JSON persona files only; absent = undeclared): `true` makes the vault persona the
+   * canonical `superadmin` (`declaredGridRoleOf`), never an auto-matrix prober.
+   */
+  platformScope?: boolean
   /** Operator-declared custody policy (JSON persona files only; omitted = the vault's lifecycle-implied default). */
   custody?: PersonaCustodyPolicy
   originAllowlist: string[]
@@ -199,6 +205,7 @@ export function loadPersonaFile(
         : null
     const privilege = parsePersonaFilePrivilege(filePath, parsed.privilege)
     const custody = parsePersonaFileCustody(filePath, parsed.custody)
+    const platformScope = parsePersonaFilePlatformScope(filePath, parsed.platformScope)
     const canaryMarkers = boundedCanaryMarkers(
       `Persona JSON file "${filePath}"`,
       Array.isArray(parsed.canaryMarkers) ? parsed.canaryMarkers.map(String) : [],
@@ -211,6 +218,7 @@ export function loadPersonaFile(
           : handle,
       tenantRef,
       privilege,
+      ...(platformScope !== undefined ? { platformScope } : {}),
       ...(custody !== undefined ? { custody } : {}),
       originAllowlist: rawAllowlist,
       secret,
@@ -334,6 +342,13 @@ function parsePersonaFileCustody(filePath: string, raw: unknown): PersonaCustody
   )
 }
 
+/** The declared `platformScope` of a persona JSON file (absent = undeclared); a non-boolean fails closed. */
+function parsePersonaFilePlatformScope(filePath: string, raw: unknown): boolean | undefined {
+  const parsed = personaPlatformScopeSchema.safeParse(raw)
+  if (parsed.success) return parsed.data
+  throw new Error(`Persona JSON file "${filePath}": "platformScope" must be a boolean.`)
+}
+
 function bundleEntryConfig(
   filePath: string,
   entry: PersonaBundleEntry,
@@ -409,6 +424,7 @@ export function cliPersonaCreateInput(
     roleLabel: p.roleLabel,
     ...(p.tenantRef !== undefined ? { tenantRef: p.tenantRef } : {}),
     ...(p.privilege !== undefined ? { privilege: p.privilege } : {}),
+    ...(p.platformScope !== undefined ? { platformScope: p.platformScope } : {}),
     ...(p.custody !== undefined ? { custody: p.custody } : {}),
     originAllowlist: p.originAllowlist,
     secret: p.secret,

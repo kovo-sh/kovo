@@ -17,6 +17,7 @@ import {
   type PersonaPlantedRow,
   type PersonaPrivilege,
   personaPlantedRow,
+  personaPlatformScopeSchema,
 } from '../../../domain/persona.ts'
 import { assetOriginForEnvironment } from '../../../domain/project-inputs.ts'
 import { createProjectPersona } from '../../boundary/custody/vault.ts'
@@ -47,6 +48,8 @@ type SeededPersonaConfig = SeededSessionCredential & {
   readonly roleLabel: string
   readonly tenantRef: string | null
   readonly privilege: PersonaPrivilege | null
+  /** Custody-attested platform scope (`personas.json`; absent = `false`): the vault's canonical `superadmin`. */
+  readonly platformScope: boolean
   readonly originAllowlist: string[]
   readonly canaryMarkers: string[]
   readonly plantedRows: PersonaPlantedRow[]
@@ -109,6 +112,7 @@ const seedCustodySchema = z.object({
     z.object({
       handle: z.string().min(1),
       origin: z.string().min(1),
+      platformScope: personaPlatformScopeSchema,
       cookies: z.array(z.object({ name: z.string(), value: z.string() })),
       headers: z.record(z.string(), z.string()),
     }),
@@ -227,6 +231,7 @@ export async function loadCliSeedGeneration(input: {
       roleLabel: m.roleLabel,
       tenantRef: m.tenantRef,
       privilege: m.privilege,
+      platformScope: held.platformScope ?? false,
       originAllowlist: [labOrigin],
       canaryMarkers: custody.canaries.filter(c => c.ownerHandle === m.handle).map(c => c.canary),
       plantedRows: custody.canaries.flatMap(c =>
@@ -280,6 +285,7 @@ function seededPersonaCreateInput(
     roleLabel: config.roleLabel,
     tenantRef: config.tenantRef,
     privilege: config.privilege,
+    platformScope: config.platformScope,
     originAllowlist: config.originAllowlist,
     secret: config.secret,
     canaryMarkers: config.canaryMarkers,

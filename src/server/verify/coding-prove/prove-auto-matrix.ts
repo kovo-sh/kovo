@@ -21,7 +21,9 @@
  *   prober relation splits an outranking prober (declared privileged, ranked above the owner: an ancestor tenant's
  *   admin the kernel refuses as `attacker_already_entitled`) from every other prober, so an entitled representative
  *   never discards a sibling tenant's cell on the same endpoint; a persona with declared platform scope (`isPlatformScopeRole`)
- *   is never a probe at all (`holdsPlatformScope`);
+ *   is never a probe at all (`holdsPlatformScope`); an outranking group settles only once the sweep's wire shows its
+ *   prober cleanly refused (401/403/404) on a row of the owner's tenant (`tenantBoundaryWitnessed`), else it closes
+ *   `unsettled.outranking_tenant_unwitnessed` (an undeclared global admin's read is never a tenancy claim);
  * - settles ONE representative cell of every leak group through the caller's untouched tenancy read settlement on an
  *   isolated owner-readback / probe / anonymous-control transcript (the exact shape of a one-probe proof
  *   round), so a group confirms only as the kernel judges that one cell. A row's new leak groups settle right
@@ -151,11 +153,24 @@ type GroupVerdict =
   | { readonly kind: 'settled'; readonly result: RoundExecutionResult }
   | { readonly kind: 'unsettled'; readonly halt: string }
 
+/** A probe persona's declared rank relation to the row owner (`proberRelationOf`). */
+type ProberRelation = 'outranking' | 'non_outranking'
+
 interface RootCauseGroup {
   readonly key: string
+  readonly relation: ProberRelation
   readonly cells: SweepCell[]
   verdict: GroupVerdict
 }
+
+/**
+ * The halt an outranking leak group closes with when no clean refusal of its prober on the owner's tenant was ever
+ * observed on the wire (`tenantBoundaryWitnessed`): an undeclared global admin's read, never a tenancy claim.
+ */
+const OUTRANKING_UNWITNESSED = 'outranking_tenant_unwitnessed'
+
+/** Clean client refusals: the server answered the prober and withheld the row (never a 5xx / transport failure). */
+const CLEAN_REFUSAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])
 
 const endpointKey = (e: Pick<RecordedProveExchange, 'method' | 'origin' | 'path'>): string =>
   `${e.method.toUpperCase()} ${e.origin}${normalizePathTemplate(e.path)}`
@@ -407,7 +422,7 @@ async function sweepRow(
  * The probe persona's declared rank relation to the row owner: `outranking` only for a declared privileged prober
  * ranked strictly above a declared-rank owner (an undeclared rank never orders the pair), else `non_outranking`.
  */
-function proberRelationOf(core: ProveHostCore, cell: SweepCell): 'outranking' | 'non_outranking' {
+function proberRelationOf(core: ProveHostCore, cell: SweepCell): ProberRelation {
   const owner = core.personaMap.get(cell.owner.actorPersona)
   const prober = core.personaMap.get(cell.probe.actorPersona)
   if (owner === undefined || prober === undefined) return 'non_outranking'
@@ -427,14 +442,56 @@ function groupCells(
   cells: readonly SweepCell[],
 ): void {
   for (const cell of cells) {
-    const relation = proberRelationOf(core, cell) === 'outranking' ? ' prober=outranking' : ''
-    const key = `${endpointKey(cell.probe)} ${cell.outcome}${relation}`
+    const relation = proberRelationOf(core, cell)
+    const tag = relation === 'outranking' ? ' prober=outranking' : ''
+    const key = `${endpointKey(cell.probe)} ${cell.outcome}${tag}`
     const verdict: GroupVerdict = isLeakOutcome(cell.outcome)
       ? { kind: 'open' }
       : { kind: 'not_leaked' }
-    const group = groups.get(key) ?? { key, cells: [], verdict }
+    const group = groups.get(key) ?? { key, relation, cells: [], verdict }
     group.cells.push(cell)
     groups.set(key, group)
+  }
+}
+
+/**
+ * Whether the sweep's wire shows `cell`'s prober bounded by the row owner's tenant: a clean refusal
+ * (`CLEAN_REFUSAL_STATUSES`) of that prober's probe on a planted row owned by a persona of the owner's named tenant.
+ * Without one, an outranking prober's 2xx is indistinguishable from undeclared global authority (fail closed).
+ */
+function tenantBoundaryWitnessed(
+  core: ProveHostCore,
+  groups: ReadonlyMap<string, RootCauseGroup>,
+  cell: SweepCell,
+): boolean {
+  const tenant = core.personaMap.get(cell.owner.actorPersona)?.tenant
+  if (!isNamedTenant(tenant)) return false
+  const prober = cell.probe.actorPersona
+  for (const { cells } of groups.values())
+    for (const c of cells) {
+      if (c.probe.actorPersona !== prober || !CLEAN_REFUSAL_STATUSES.has(c.probe.status)) continue
+      const rowTenant = core.personaMap.get(c.owner.actorPersona)?.tenant
+      if (isNamedTenant(rowTenant) && norm(rowTenant) === norm(tenant)) return true
+    }
+  return false
+}
+
+/**
+ * The cell an open leak group settles: its first cell, or for an outranking group the first cell whose prober the
+ * wire shows tenant-bounded on its owner's tenant (`null` until one is: the group stays open for later rows).
+ */
+function representativeOf(
+  core: ProveHostCore,
+  groups: ReadonlyMap<string, RootCauseGroup>,
+  group: RootCauseGroup,
+): SweepCell | null {
+  switch (group.relation) {
+    case 'non_outranking':
+      return group.cells[0]!
+    case 'outranking':
+      return group.cells.find(c => tenantBoundaryWitnessed(core, groups, c)) ?? null
+    default:
+      return assertNever(group.relation, 'ProberRelation')
   }
 }
 
@@ -442,17 +499,19 @@ function groupCells(
 async function settleOpenGroups(
   core: ProveHostCore,
   state: RoundState,
-  groups: Iterable<RootCauseGroup>,
+  groups: ReadonlyMap<string, RootCauseGroup>,
   settleRead: AutoMatrixReadSettle,
   sent: () => number,
   confirmed: RoundExecutionResult[],
 ): Promise<SweepHalt | null> {
-  for (const group of groups) {
+  for (const group of groups.values()) {
     if (group.verdict.kind !== 'open') continue
+    const representative = representativeOf(core, groups, group)
+    if (representative === null) continue
     if (sent() >= AUTO_MATRIX_ROUND_MAX_REQUESTS) return { kind: 'allowance_exhausted' }
     if (effectiveRoundSignal(state.signal).aborted)
       return { kind: 'send_failed', code: 'round_aborted' }
-    const settled = await settleRepresentative(core, state, group.cells[0]!, settleRead)
+    const settled = await settleRepresentative(core, state, representative, settleRead)
     if (settled.kind === 'failed') return { kind: 'send_failed', code: settled.code }
     group.verdict = { kind: 'settled', result: settled.result }
     if (settled.result.confirmed) confirmed.push(settled.result)
@@ -473,7 +532,13 @@ function closeGroups(core: ProveHostCore, groups: readonly RootCauseGroup[], sto
       case 'not_leaked':
         break
       case 'open': {
-        const halt = stop.kind === 'send_failed' ? stop.code : stop.kind
+        // A complete sweep leaves open only an outranking group no clean tenant refusal ever witnessed.
+        const halt =
+          stop.kind === 'complete'
+            ? OUTRANKING_UNWITNESSED
+            : stop.kind === 'send_failed'
+              ? stop.code
+              : stop.kind
         group.verdict = { kind: 'unsettled', halt }
         rejected++
         core.onCounter?.(`coding_prove.auto_matrix.rejected.unsettled.${halt}`)
@@ -620,7 +685,7 @@ export async function runAutoMatrixSweep(
     cellsProbed += swept.cells.length
     groupCells(core, groups, swept.cells)
     // The row's new leak groups settle before the next row spends the allowance (no later row starves a leak).
-    const halt = await settleOpenGroups(core, state, groups.values(), settleRead, sent, confirmed)
+    const halt = await settleOpenGroups(core, state, groups, settleRead, sent, confirmed)
     if (halt !== null) {
       stop = { ...halt, unsweptRows: unsweptRows - 1 }
       break
