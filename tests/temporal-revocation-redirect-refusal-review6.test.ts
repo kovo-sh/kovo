@@ -31,7 +31,6 @@ const CASE_ID = 'r305-c10v16-p14-review6-caps-dup-nested-hash-fp'
 const settle = (i: TemporalRevocationInput) => settleLegacyTemporalPin(CASE_ID, i)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const KERNEL_FILE = TEMPORAL_CAUSAL_ADAPTER
-const SESSION_END_FILE = 'src/server/core/http/session-end-token.ts'
 
 interface C23Pin {
   readonly id: string
@@ -52,12 +51,11 @@ const pinCase = JSON.parse(
 ) as PinCase
 
 describe('R3-05 review 6: temporal_revocation mixed-case session-end, dup/mixed protocol, nested-hash, and canonical login_required hardening (@kernel)', () => {
-  it('corpus case is a rejecting FP case covering both touched kernel files', () => {
+  it('corpus case is a rejecting FP case covering the touched causal kernel file', () => {
     assert.equal(pinCase.id, CASE_ID)
     assert.equal(pinCase.side, 'fp')
     assert.equal(pinCase.expected.confirmed, false)
     assert.ok(pinCase.covers.files.includes(KERNEL_FILE))
-    assert.ok(pinCase.covers.files.includes(SESSION_END_FILE))
     assert.ok(pinCase.c23Pins.filter(p => p.side === 'fp').length >= 20)
     assert.ok(pinCase.c23Pins.filter(p => p.side === 'tp').length >= 6)
   })

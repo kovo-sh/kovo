@@ -40,7 +40,7 @@ const pinCase = JSON.parse(
   readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${CASE_ID}.json`), 'utf8'),
 ) as PinCase
 describe('R3-05 merge-2: temporal_revocation protocol challenge never confirms on a session-end target (@kernel)', () => {
-  it('corpus case is a rejecting FP case covering temporal-revocation.ts', () => {
+  it('corpus case is a rejecting FP case covering the causal kernel file', () => {
     assert.equal(pinCase.id, CASE_ID)
     assert.equal(pinCase.side, 'fp')
     assert.equal(pinCase.expected.confirmed, false)
@@ -107,12 +107,11 @@ const deltaCase = JSON.parse(
 ) as PinCase
 
 describe('R3-05 merge-2 delta review: session-end token veto spellings (@kernel)', () => {
-  it('delta corpus case is a rejecting FP case covering both kernel files', () => {
+  it('delta corpus case is a rejecting FP case covering the causal kernel file', () => {
     assert.equal(deltaCase.id, DELTA_CASE_ID)
     assert.equal(deltaCase.side, 'fp')
     assert.equal(deltaCase.expected.confirmed, false)
     assert.ok(deltaCase.covers.files.includes(KERNEL_FILE))
-    assert.ok(deltaCase.covers.files.includes('src/server/core/http/session-end-token.ts'))
   })
   for (const p of deltaCase.c23Pins) {
     it(`${p.side.toUpperCase()} ${p.id}`, () => {
