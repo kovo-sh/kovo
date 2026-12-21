@@ -274,8 +274,13 @@ function armOf(c: ArmCarrier, collector: HostOobCollectorCustody): OobCarrierArm
   }
 }
 
-/** The carrier writer's host-attested privilege: ONLY the auth-custody `actorPrivilege` stamp (`null` = unattested). */
-const writerPrivilegeOf = (
+/**
+ * The carrier writer's host-attested privilege: ONLY the auth-custody `actorPrivilege` stamp (`null` = unattested),
+ * never the label-tolerant `actorRole`. THE one writer-custody read for both the legacy `oob_custody` arm and the
+ * causal `oob_custody` ledger row (`prove-causal-oob-producer.ts`), so a role parsed from a persona label never
+ * passes the Tier B internal-service writer gate on either path.
+ */
+export const writerPrivilegeOf = (
   f: Readonly<HostExchangeFact> | undefined,
 ): OobCarrierArm['carrierWriterPrivilege'] => f?.actorPrivilege ?? null
 

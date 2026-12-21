@@ -31,7 +31,7 @@ import {
 } from '../../kernel/support/oob-custody-trigger.ts'
 import type { ProveOobCallback, ProveOobCustodyPort, ProveOobMint } from './prove-host-ports.ts'
 import { carriedMints, type OobTriggerLineage } from './support/oob-trigger-lineage.ts'
-import { factEndMs, factStartMs } from './support/oob-custody-assembly.ts'
+import { factEndMs, factStartMs, writerPrivilegeOf } from './support/oob-custody-assembly.ts'
 import { evaluateCausalProofWithKis, type CausalKisCore } from './prove-causal-authz-settlement.ts'
 
 const HEX_DIGIT_BITS = 4
@@ -113,7 +113,8 @@ const ledgerRowOf = (f: Readonly<HostExchangeFact>, i: number): RawFactExchangeI
   pathAndQuery: f.pathAndQuery,
   actorPersona: f.actor,
   tenant: f.actorTenant,
-  role: f.actorRole,
+  // The kernel's Tier B writer gate reads this slot as host-attested custody: the auth-custody stamp only.
+  role: writerPrivilegeOf(f),
   status: f.status,
   requestHeaders: { ...f.requestHeaders },
   requestBody: f.rawRequestBody,
