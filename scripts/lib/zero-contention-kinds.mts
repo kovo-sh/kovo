@@ -52,8 +52,8 @@ export const ZERO_CONTENTION_KINDS: readonly ZeroContentionKind[] = Object.freez
 ])
 
 /**
- * `not_shipped`: a fixture root that ships none of the kind (no generator, discovery root or output). A generator
- * missing beside a present discovery root or output is an orphaned index and fails closed as `invalid`.
+ * `not_shipped`: a fixture root without the kind's generator or any of its generated outputs. A generated output
+ * present without its generator is an orphaned index and fails closed as `invalid` (it can no longer be checked).
  */
 export type ZeroContentionKindReport =
   | { readonly id: string; readonly status: 'not_shipped'; readonly generator: string }
@@ -81,7 +81,7 @@ async function checkKind(
 ): Promise<ZeroContentionKindReport> {
   const checked = { id: kind.id, status: 'checked', generator: kind.generator } as const
   if (!existsSync(join(root, kind.generator))) {
-    const orphans = [kind.discoveryRoot, ...kind.outputs].filter(p => existsSync(join(root, p)))
+    const orphans = kind.outputs.filter(p => existsSync(join(root, p)))
     if (orphans.length === 0)
       return { id: kind.id, status: 'not_shipped', generator: kind.generator }
     const errors = orphans.map(
