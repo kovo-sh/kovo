@@ -3,21 +3,26 @@
  * C84-W3 (M5): the `oob-custody` oracle reads the unified k2 custody leaves instead of private matchers.
  * Readback-secret and redirect-sentinel isolation go through `custodyWitness` (absence polarity) and the sentinel
  * floor through `isOpaqueCustodyValue`. Rejecting FP pin: `tests/parity/corpus/r305-c84-w3-custody-oob-flow-fp.json`.
+ * P2-2B-5: the retired oracle's pins settle on the causal kernel's readback tier (`causalOobVerdict`), replayed
+ * control-first where a pin's reason is compared (the recorded rounds send the inert control after the probe).
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import { custodyWitness } from '../src/server/kernel/support/custody-token.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c84-w3-custody-oob-flow-fp'
+/** The retired oracle the corpus `covers.files` still names, and the causal readback tier that replaced it. */
+const ORACLE_FILE = 'src/server/kernel/oracles/oob-custody.ts'
+const TIER_FILE = 'src/server/kernel/causal/adapters/oob-boundary-tier.ts'
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
@@ -58,6 +63,48 @@ const heldValue = (i: OobCustodyInput): string => {
   assert.ok(hit, 'pin names a readback secret or an internal sentinel hit')
   return hit.token
 }
+/**
+ * The recorded round replayed control-first (`TWIN_FIRST`): the probe arm, its callbacks, its readback receipt and its
+ * afterRead span shift later as one block, to 100 ms after the inert control ended (every token stays as recorded).
+ */
+const controlFirst = (input: OobCustodyInput): OobCustodyInput => {
+  const ctrl = input.inertControl
+  if (!ctrl || ctrl.startedAtMs < input.probe.startedAtMs) return input
+  const at = (ms: number) => ms + ctrl.endedAtMs + 100 - input.probe.startedAtMs
+  const { probe, boundary: b } = input
+  const rb = b?.readback
+  const after = b?.probeReadback
+  return {
+    ...input,
+    probe: {
+      ...probe,
+      startedAtMs: at(probe.startedAtMs),
+      endedAtMs: at(probe.endedAtMs),
+      observedUntilMs: at(probe.observedUntilMs),
+      oobHits: probe.oobHits.map(h => ({ ...h, receivedAtMs: at(h.receivedAtMs) })),
+    },
+    boundary: b && {
+      ...b,
+      readback: rb && {
+        ...rb,
+        receipt: { ...rb.receipt, receivedAtMs: at(rb.receipt.receivedAtMs) },
+      },
+      probeReadback: after && {
+        ...after,
+        startedAtMs: at(after.startedAtMs),
+        endedAtMs: at(after.endedAtMs),
+      },
+    },
+  }
+}
+/** Control-first reject of each readback pin whose secret is not isolated (a control request echo unserves the twin). */
+const NOT_ISOLATED: Readonly<Record<string, string>> = {
+  'c84w3-fp-readback-secret-decoded-bytes-probeRequestText-align-0':
+    'oob_readback_echo_not_isolated',
+  'c84w3-fp-readback-secret-decoded-bytes-controlRequestText-align-1': 'control_twin_unserved',
+  'c84w3-fp-readback-secret-decoded-bytes-controlResponseBody-align-2':
+    'oob_readback_echo_not_isolated',
+}
 
 describe('oob custody on the unified k2 custody leaves (@kernel)', () => {
   it('readback isolation is exactly the shared custody absence witness', () => {
@@ -67,8 +114,8 @@ describe('oob custody on the unified k2 custody leaves (@kernel)', () => {
       if (typeof secret !== 'string') continue
       readbacks++
       const isolated = custodyWitness(isolationPlanes(p.input), secret, 'absence')
-      const v = evaluateOobCustody(structuredClone(p.input))
-      assert.equal(v.reasonCode === 'oob_readback_echo_not_isolated', !isolated, p.id)
+      const v = causalOobVerdict(controlFirst(structuredClone(p.input)))
+      assert.equal(v.reasonCode, isolated ? 'confirmed' : NOT_ISOLATED[p.id], p.id)
     }
     assert.equal(readbacks, 4)
   })
@@ -81,7 +128,10 @@ describe('oob custody on the unified k2 custody leaves (@kernel)', () => {
     const files = new Set(
       manifest.files.map(f => (typeof f === 'string' ? f : (f as { path: string }).path)),
     )
-    for (const f of corpus.covers.files) assert.ok(files.has(f), `${f} is a kernel manifest file`)
+    for (const f of corpus.covers.files) {
+      const live = f === ORACLE_FILE ? TIER_FILE : f
+      assert.ok(files.has(live), `${live} is a kernel manifest file`)
+    }
     const pins = corpus.oobBoundaryPins
     assert.equal(new Set(pins.map(p => p.id)).size, pins.length, 'pin ids are unique')
     assert.equal(pins.filter(p => p.side === 'tp').length, 2)

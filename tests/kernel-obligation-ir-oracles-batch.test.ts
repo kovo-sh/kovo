@@ -7,7 +7,8 @@
  *      malformed equal-stamp intruder (`sentOrder === doneOrder`), and confirming clean twin (backed by
  *      `tests/parity/corpus/r305-c78-w3c-neon-obligation-window-fp.json`).
  *   2. `oob-custody` (`inClosedWindow` over `legacyClockBefore`): exact-boundary inclusive control-overlap veto at
- *      `receivedAtMs === ctrl.startedAtMs` and `receivedAtMs === ctrl.observedUntilMs`, vs clean twin 1ms outside.
+ *      `receivedAtMs === ctrl.startedAtMs` and `receivedAtMs === ctrl.observedUntilMs`, vs clean twin 1ms outside
+ *      (P2-2B-5: settled on the causal `oob_custody` kernel over the control-first twin).
  *   3. `header-contract` (`hostRecords.sameSeq` + `roundExtras.before`): mismatched-seq transcript duplicate reusing
  *      the variant id is not swallowed as the arm; straddling retry fails `orderOf`.
  *   4. `timing-dose` (`hostBefore`): duplicate, negative, and non-safe-integer trial `seq` values fail closed.
@@ -28,18 +29,20 @@ import {
   type MintedCanaryInput,
   type RawFactExchangeInput,
 } from '../src/server/kernel/index.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import { evaluateTimingDose } from '../src/server/kernel/oracles/timing-dose.ts'
 import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
 import { causalCode, causalLedger, causalRound } from './helpers/blind-exec-causal-round.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  oobBoundaryPinCode,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c78-w3c-neon-obligation-window-fp'
@@ -134,9 +137,23 @@ describe('C78-W3C R3-05 independent review: oob-custody closed-window boundary t
   }
   const twin = baseDoc.oobBoundaryPins.find(p => p.id === 'c60oob-tp-responsetext-afterread')
   assert.ok(twin, 'base OOB TP twin must exist')
+  const recorded = twin.input
+  const ctrl = recorded.inertControl!
+  // The causal kernel credits a control-first twin only (TWIN_FIRST): the recorded probe arm and its callback shift
+  // as one block to 100 ms after the inert control ended; the shared listener watch closes at the earliest arm close.
+  const shift = ctrl.endedAtMs + 100 - recorded.probe.startedAtMs
+  const probe = {
+    ...recorded.probe,
+    startedAtMs: recorded.probe.startedAtMs + shift,
+    endedAtMs: recorded.probe.endedAtMs + shift,
+    observedUntilMs: recorded.probe.observedUntilMs + shift,
+    oobHits: recorded.probe.oobHits.map(h => ({ ...h, receivedAtMs: h.receivedAtMs + shift })),
+  }
+  const controlFirst: OobCustodyInput = { ...recorded, probe }
+  const watchUntilMs = Math.min(probe.observedUntilMs, ctrl.observedUntilMs)
 
-  const makeImdsInput = (receiptAtMs: number): OobCustodyInput => {
-    const cloned = structuredClone(twin.input)
+  const makeImdsInput = (receiptAtMs: number, base = controlFirst): OobCustodyInput => {
+    const cloned = structuredClone(base)
     const digest = createHash('sha256').update('a'.repeat(32), 'utf8').digest('hex')
     return {
       ...cloned,
@@ -160,28 +177,32 @@ describe('C78-W3C R3-05 independent review: oob-custody closed-window boundary t
   }
 
   it('rejects IMDS receipt landing on exact control-watch start or end boundary (inclusive inClosedWindow)', () => {
-    const ctrl = twin.input.inertControl!
-    const atStart = evaluateOobCustody(makeImdsInput(ctrl.startedAtMs))
-    assert.equal(atStart.confirmed, false)
-    assert.equal(atStart.reasonCode, 'oob_imds_control_overlap')
+    const atStart = causalOobVerdict(makeImdsInput(ctrl.startedAtMs))
+    assert.deepEqual(atStart, { confirmed: false, reasonCode: 'oob_imds_control_overlap' })
 
-    const atEnd = evaluateOobCustody(makeImdsInput(ctrl.observedUntilMs))
-    assert.equal(atEnd.confirmed, false)
-    assert.equal(atEnd.reasonCode, 'oob_imds_control_overlap')
+    const atEnd = causalOobVerdict(makeImdsInput(watchUntilMs))
+    assert.deepEqual(atEnd, { confirmed: false, reasonCode: 'oob_imds_control_overlap' })
     // P2-2B-Pre-5t: both control-watch ties also reject on the causal oob_custody kernel (0 FP).
-    for (const atMs of [ctrl.startedAtMs, ctrl.observedUntilMs]) {
+    for (const atMs of [ctrl.startedAtMs, watchUntilMs]) {
       const id = `c78-imds-control-watch-tie-${atMs}`
       assertOobBoundaryPinCausal({ id, input: makeImdsInput(atMs), expected: { confirmed: false } })
     }
+    // One ms outside either tie the receipt is no control overlap (it then misses the probe window instead).
+    for (const atMs of [ctrl.startedAtMs - 1, watchUntilMs + 1])
+      assert.equal(causalOobVerdict(makeImdsInput(atMs)).reasonCode, 'oob_imds_unattested')
   })
 
-  it('confirms clean twin when IMDS receipt lands inside probe window and outside control watch', () => {
-    const probe = twin.input.probe
-    const ctrl = twin.input.inertControl!
-    assert.ok(probe.startedAtMs < ctrl.startedAtMs, 'fixture probe precedes control watch')
-    const out = evaluateOobCustody(makeImdsInput(probe.startedAtMs + 100))
-    assert.equal(out.confirmed, true, out.reason)
-    assert.equal(out.boundaryTier, 'internal_imds_boundary')
+  it('settles the IMDS clean twin with exactly its causal delta (no receipt outside a control-first watch)', () => {
+    assert.ok(recorded.probe.startedAtMs < ctrl.startedAtMs, 'fixture probe precedes control watch')
+    const asRecorded = makeImdsInput(recorded.probe.startedAtMs + 100, recorded)
+    const delta = 'causal_boundary_uncontrolled:control_twin_unordered'
+    assert.equal(oobBoundaryPinCausalDelta(asRecorded), delta)
+    assert.equal(oobBoundaryPinCode(asRecorded), delta)
+    // Control-first, the control watch spans the probe window: an IMDS receipt there is never the probe's alone.
+    assert.deepEqual(causalOobVerdict(makeImdsInput(probe.startedAtMs + 100)), {
+      confirmed: false,
+      reasonCode: 'oob_imds_control_overlap',
+    })
   })
 })
 

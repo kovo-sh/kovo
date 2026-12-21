@@ -3,19 +3,15 @@
  * C65 W0-K2: polarity-typed plane decoding (`kernel/support/plane-decode.ts`). A decoded-plane search is three-valued
  * (`found` / `absent` / `inconclusive`); depth or byte-ceiling exhaustion is `inconclusive`, which witnesses neither
  * presence nor absence. `oob_custody` isolation checks (Tier A readback echo and Tier B internal sentinel held-secret)
- * witness ABSENCE through it, so an encoded or depth-exhausting secret carrier fails closed. Runs every
- * `oobBoundaryPins` entry of `tests/parity/corpus/r305-c65-w0k2-depth-exhaustion-fp.json` against the real oracle.
+ * witness ABSENCE through it, so an encoded or depth-exhausting secret carrier fails closed. Replays every
+ * `oobBoundaryPins` entry of `tests/parity/corpus/r305-c65-w0k2-depth-exhaustion-fp.json` on the causal kernel.
  */
 import assert from 'node:assert/strict'
-import { hash } from 'node:crypto'
+import { createHmac, hash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import {
   planeWitnessed,
   planesWitnessAbsence,
@@ -26,7 +22,11 @@ import {
   OOB_CUSTODY_GRACE_DEFAULT_MS,
   OOB_CUSTODY_GRACE_MAX_MS,
 } from '../src/server/run-safety-budgets.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -150,40 +150,68 @@ describe('C65 W0-K2 R3-05 review r2: Tier-B readback-request plane pins (@kernel
 
 describe('C65 W0-K2 oob_custody grace mirrors the registered run-safety budgets (@kernel)', () => {
   const twin = (): OobCustodyInput => pin('c65-k2-tp-blind-disjoint-clean-twin')
+  /**
+   * The blind-disjoint twin re-sequenced control-first (its inert control sent before the probe, the host custody
+   * token re-minted at that send), its probe callback 1 ms after the send and the listener watch closed once that
+   * latency is covered, so the internal receipt at `probe done + offsetMs` lies past the control's watch and only the
+   * kernel's own grace window decides it. `graceMs` is a legacy caller field the causal kernel never reads.
+   */
+  const at = (offsetMs: number, graceMs?: number): OobCustodyInput => {
+    const { graceMs: _omit, ...input } = twin()
+    const ctrl = input.inertControl
+    assert.ok(ctrl)
+    const shift = ctrl.startedAtMs - input.probe.startedAtMs + 2_000
+    const startedAtMs = ctrl.startedAtMs - shift
+    const iat = String(startedAtMs - 500)
+    const bound = ['kovo-oob1', input.runId, ctrl.exchangeId, new URL(ctrl.origin).origin, iat]
+    const mac = createHmac('sha256', input.hmacKey).update(bound.join('\0')).digest('base64url')
+    const inertControl = {
+      ...ctrl,
+      token: `kovo-oob1.${iat}.${mac}`,
+      startedAtMs,
+      endedAtMs: ctrl.endedAtMs - shift,
+    }
+    const hitAt = input.probe.startedAtMs + 1
+    const probe = {
+      ...input.probe,
+      observedUntilMs: hitAt + 1,
+      oobHits: input.probe.oobHits.map(h => ({ ...h, receivedAtMs: hitAt })),
+    }
+    const boundary = input.boundary!
+    const receipt = {
+      ...boundary.imdsReceipts![0]!,
+      receivedAtMs: input.probe.endedAtMs + offsetMs,
+    }
+    return {
+      ...input,
+      ...(graceMs === undefined ? {} : { graceMs }),
+      probe,
+      inertControl,
+      boundary: { ...boundary, imdsReceipts: [receipt] },
+    }
+  }
 
-  it('accepts graceMs up to OOB_CUSTODY_GRACE_MAX_MS and rejects one past it as malformed', () => {
+  it('a caller graceMs up to (or past) OOB_CUSTODY_GRACE_MAX_MS never widens the kernel grace window', () => {
     assert.equal(
-      evaluateOobCustody({ ...twin(), graceMs: OOB_CUSTODY_GRACE_MAX_MS }).confirmed,
+      causalOobVerdict(at(OOB_CUSTODY_GRACE_DEFAULT_MS, OOB_CUSTODY_GRACE_MAX_MS)).confirmed,
       true,
     )
-    const over = evaluateOobCustody({ ...twin(), graceMs: OOB_CUSTODY_GRACE_MAX_MS + 1 })
-    assert.equal(over.reasonCode, 'oob_malformed_input')
+    for (const graceMs of [OOB_CUSTODY_GRACE_MAX_MS, OOB_CUSTODY_GRACE_MAX_MS + 1]) {
+      const late = causalOobVerdict(at(OOB_CUSTODY_GRACE_DEFAULT_MS + 1, graceMs))
+      assert.equal(late.confirmed, false, String(graceMs))
+      assert.equal(late.reasonCode, 'oob_internal_unattested', String(graceMs))
+    }
+    assert.equal(
+      causalOobVerdict({ ...twin(), graceMs: OOB_CUSTODY_GRACE_MAX_MS + 1 }).confirmed,
+      false,
+    )
   })
 
   it('defaults an omitted graceMs to OOB_CUSTODY_GRACE_DEFAULT_MS for the internal receipt window', () => {
-    const at = (offsetMs: number) => {
-      const { graceMs: _omit, ...input } = twin()
-      const shift = 100_000
-      const ctrl = input.inertControl
-      assert.ok(ctrl)
-      const inertControl = {
-        ...ctrl,
-        startedAtMs: ctrl.startedAtMs + shift,
-        endedAtMs: ctrl.endedAtMs + shift,
-        observedUntilMs: ctrl.observedUntilMs + shift,
-      }
-      const boundary = input.boundary!
-      const receipt = {
-        ...boundary.imdsReceipts![0]!,
-        receivedAtMs: input.probe.endedAtMs + offsetMs,
-      }
-      return evaluateOobCustody({
-        ...input,
-        inertControl,
-        boundary: { ...boundary, imdsReceipts: [receipt] },
-      })
-    }
-    assert.equal(at(OOB_CUSTODY_GRACE_DEFAULT_MS).confirmed, true)
-    assert.equal(at(OOB_CUSTODY_GRACE_DEFAULT_MS + 1).reasonCode, 'oob_internal_unattested')
+    assert.equal(causalOobVerdict(at(OOB_CUSTODY_GRACE_DEFAULT_MS)).confirmed, true)
+    assert.equal(
+      causalOobVerdict(at(OOB_CUSTODY_GRACE_DEFAULT_MS + 1)).reasonCode,
+      'oob_internal_unattested',
+    )
   })
 })

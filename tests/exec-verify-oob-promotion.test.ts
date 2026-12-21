@@ -1,12 +1,12 @@
 /**
- * SL2-01: durable late OOB promotions consume the K4 boundary tier attested from a confirmed `evaluateOobCustody`
- * verdict (`ExecVerifier.attestOobCustodyBoundary`), stamp `custodyBoundary` on the receipt event, and emit a typed
+ * SL2-01: durable late OOB promotions consume the K4 boundary tier attested from a confirmed causal `oob_custody`
+ * settlement (`ExecVerifier.attestOobCustody`), stamp `custodyBoundary` on the receipt event, and emit a typed
  * `oob.receipt_rejected` `rejectedBy` code (never a silent drop) when the callback is blind-only or mis-bound.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
-import type { OobReceiptCustodyBoundary } from '../src/server/kernel/oracles/oob-custody.ts'
+import type { OobReceiptCustodyBoundary } from '../src/server/kernel/causal/adapters/oob-boundary-tier.ts'
 import {
   ExecVerifier,
   type ExecVerifyHost,

@@ -1,0 +1,8 @@
+{
+  "cell": "oob_custody:callback_at_send_instant",
+  "status": {
+    "bucket": "oob_pre_trigger_hit",
+    "kind": "tdd_target"
+  },
+  "ticket": "R3-05 burndown: a collector hit stamped in the probe's own send ms (sub-ms clock resolution) is not strictly after the trigger, so the causal oob leaf vetoes it as pre-trigger"
+}

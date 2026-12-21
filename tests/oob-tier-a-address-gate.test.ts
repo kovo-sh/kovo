@@ -4,19 +4,24 @@
  * blind Tier B `internal_hit`, so a by-design public webhook / link preview that fetches a publicly routable,
  * co-hosted or unattested "internal" sentinel and echoes its body never confirms. An external `readback_served`
  * full-read is out of the gate's scope. Plus the registry's typed `receipt_unbuildable` schema / no-rule rejects.
+ * Every pin replays on the causal kernel (the retired K4 oracle and gate files stay the corpus's `covers` entries).
  */
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
 import { evaluateTerminalOracle } from '../src/server/terminal-oracle-registry.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  oobBoundaryPinCode,
+  settleOobBoundaryPin,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -46,6 +51,26 @@ const twin = (): OobCustodyInput => {
   const p = corpus.oobBoundaryPins.find(x => x.id === TWIN)
   assert.ok(p, TWIN)
   return structuredClone(p.input)
+}
+/**
+ * The legacy pin with its inert control re-sequenced control-first (the causal kernel's `TWIN_FIRST`): the control is
+ * sent and answered before the probe, its host custody token re-minted at its new send (`kovo-oob1` HMAC binding).
+ */
+const controlFirst = (i: OobCustodyInput): OobCustodyInput => {
+  const c = i.inertControl
+  if (!c) return i
+  const shift = c.startedAtMs - i.probe.startedAtMs + 2_000
+  const startedAtMs = c.startedAtMs - shift
+  const iat = String(startedAtMs - 500)
+  const bound = ['kovo-oob1', i.runId, c.exchangeId, new URL(c.origin).origin, iat].join('\0')
+  const mac = createHmac('sha256', i.hmacKey).update(bound).digest('base64url')
+  const token = `kovo-oob1.${iat}.${mac}`
+  return { ...i, inertControl: { ...c, token, startedAtMs, endedAtMs: c.endedAtMs - shift } }
+}
+/** The causal kernel's derived K4 boundary tier of a confirmed settlement, else `null`. */
+const tierOf = (i: OobCustodyInput): string | null => {
+  const r = settleOobBoundaryPin(i)
+  return r.ok && r.evidence.effect === 'oob_callback' ? r.evidence.oobBoundaryTier : null
 }
 
 describe('oob_custody Tier A address-class gate: public-webhook decoy corpus pins (@kernel)', () => {
@@ -90,7 +115,7 @@ describe('oob_custody Tier A address-class gate: public-webhook decoy corpus pin
   })
 
   it('scope: an external readback_served Tier A full-read is not address-class gated', () => {
-    const input = twin()
+    const input = controlFirst(twin())
     const rb = input.boundary!.readback!
     const external: OobCustodyInput = {
       ...input,
@@ -102,8 +127,11 @@ describe('oob_custody Tier A address-class gate: public-webhook decoy corpus pin
         readback: { ...rb, receipt: { ...rb.receipt, receiptKind: 'readback_served' } },
       },
     }
-    const v = evaluateOobCustody(external)
-    assert.equal(v.boundaryTier, 'response_secret_readback', v.reason)
+    assert.equal(
+      tierOf(external),
+      'response_secret_readback',
+      causalOobVerdict(external).reasonCode,
+    )
   })
 
   it('a gated Tier A readback without the echo stays a soft miss (the blind tier decides)', () => {
@@ -112,8 +140,9 @@ describe('oob_custody Tier A address-class gate: public-webhook decoy corpus pin
       ...input,
       boundary: { ...input.boundary!, probeResponseBody: '{"ok":true,"preview":null}' },
     }
-    const v = evaluateOobCustody(quiet)
-    assert.equal(v.boundaryTier, 'internal_service_boundary', v.reason)
+    // The legacy twin sent its control after the probe: the blind tier rejects with exactly that causal delta.
+    assert.ok(oobBoundaryPinCausalDelta(quiet))
+    assert.equal(oobBoundaryPinCode(quiet), oobBoundaryPinCausalDelta(quiet))
   })
 })
 

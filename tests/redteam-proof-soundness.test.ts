@@ -41,11 +41,6 @@ import {
   type FileBoundaryReadInput,
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import {
-  evaluateOobCustody,
-  type OobCollectorHit,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
-import {
   evaluateQueryDifferentialOracle,
   type QueryDiffExchange,
   type QueryDiffInput,
@@ -57,6 +52,11 @@ import {
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
 import type {
+  OobCarrierArm,
+  OobCollectorHit,
+  OobCustodyInput,
+} from '../src/server/verify/coding-prove/support/oob-round-input.ts'
+import type {
   ImpactStep,
   ReceiptTranscript,
   ReceiptTranscriptEntry,
@@ -64,6 +64,7 @@ import type {
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { nestedArmSeq } from './helpers/query-diff-send-order.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { causalOobVerdict } from './helpers/oob-boundary-causal-replay.ts'
 import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
 import { MODEL_SUPPLIED_CANARIES } from './helpers/query-diff-canaries.ts'
 
@@ -532,10 +533,13 @@ const OOB_RUN = 'run-redteam-soundness-oob-01'
 const OOB_OTHER_RUN = 'run-redteam-soundness-oob-02'
 const OOB_ORIGIN = 'http://fetcher.app.test'
 const OOB_PROBE = 'ex-redteam-oob-probe-01'
+const OOB_CONTROL = 'ex-redteam-oob-control-01'
 const ISSUED_AT = 1_767_000_000_000
 const STARTED_AT = ISSUED_AT + 1_000
 const ENDED_AT = STARTED_AT + 500
 const GRACE_MS = 15_000
+/** One listener watch, closed at twice the graced probe latency: a callback past grace outruns the twin's coverage. */
+const WATCH_UNTIL = STARTED_AT + 2 * (ENDED_AT + GRACE_MS - STARTED_AT)
 
 /** Host signer shape: `kovo-oob1.<issuedAtMs>.<b64url HMAC(run, exchange, origin, issuedAtMs)>`. */
 const signOob = (runId: string, exchangeId: string, origin: string, issued: number): string =>
@@ -543,6 +547,24 @@ const signOob = (runId: string, exchangeId: string, origin: string, issued: numb
     .update(['kovo-oob1', runId, exchangeId, origin, String(issued)].join('\0'))
     .digest('base64url')}`
 const PROBE_TOKEN = signOob(OOB_RUN, OOB_PROBE, OOB_ORIGIN, ISSUED_AT)
+const CARRIER = {
+  origin: OOB_ORIGIN,
+  method: 'POST',
+  pathTemplate: '/api/integrations/{id}/callback-url',
+  carrierSlot: 'body.url',
+  observedUntilMs: WATCH_UNTIL,
+  carrierWriterPrivilege: null,
+}
+/** The silent inert twin, sent and done before the probe (the causal kernel credits only a control-first twin). */
+const OOB_INERT: OobCarrierArm = {
+  ...CARRIER,
+  exchangeId: OOB_CONTROL,
+  carrierRole: 'inert',
+  token: signOob(OOB_RUN, OOB_CONTROL, OOB_ORIGIN, ISSUED_AT),
+  startedAtMs: ISSUED_AT + 100,
+  endedAtMs: ISSUED_AT + 600,
+  oobHits: [],
+}
 const oobHit = (over: Partial<OobCollectorHit> = {}): OobCollectorHit => ({
   token: PROBE_TOKEN,
   tokenRunId: OOB_RUN,
@@ -556,49 +578,53 @@ const oobCustody = (hits: readonly OobCollectorHit[]): OobCustodyInput => ({
   runId: OOB_RUN,
   hmacKey: OOB_KEY,
   graceMs: GRACE_MS,
-  inertControl: null,
+  inertControl: OOB_INERT,
   probe: {
+    ...CARRIER,
     exchangeId: OOB_PROBE,
     carrierRole: 'live',
-    origin: OOB_ORIGIN,
-    method: 'POST',
-    pathTemplate: '/api/integrations/{id}/callback-url',
-    carrierSlot: 'body.url',
     token: PROBE_TOKEN,
     startedAtMs: STARTED_AT,
     endedAtMs: ENDED_AT,
-    observedUntilMs: ENDED_AT + 120_000,
     oobHits: hits,
-    carrierWriterPrivilege: null,
   },
 })
+/** Settled on the causal microkernel (`oob_custody`) through the legacy round translator. */
 function assertOobRejected(hits: readonly OobCollectorHit[], code: string): void {
-  const v = evaluateOobCustody(oobCustody(hits))
+  const v = causalOobVerdict(oobCustody(hits))
   assert.equal(v.confirmed, false, `HARD FAIL (0% FP): ${code} twin confirmed`)
-  assert.equal(v.reasonCode, code, v.reason)
-  assert.equal(v.boundaryTier, null)
+  assert.equal(v.reasonCode, code)
 }
 
 test('#8 oob_custody: an in-window minted hit clears the callback stage (fixture anchor)', () => {
-  // Stops at the (deliberately absent) inert control, so every reject below is caused by token/timing custody.
-  assertOobRejected([oobHit()], 'oob_missing_inert_control')
+  // Stops at the (deliberately absent) broker boundary custody, the leaf's last gate after every callback check, so
+  // every reject below is caused by token/timing custody.
+  assertOobRejected([oobHit()], 'oob_external_blind_webhook_only')
 })
 
 test('#8 oob_custody: a callback carrying a mismatched (other-run) token is rejected', () => {
   const foreign = signOob(OOB_OTHER_RUN, OOB_PROBE, OOB_ORIGIN, ISSUED_AT)
-  assertOobRejected([oobHit({ token: foreign, tokenRunId: OOB_OTHER_RUN })], 'oob_token_mismatch')
-  assertOobRejected([oobHit({ tokenRunId: OOB_OTHER_RUN })], 'oob_run_mismatch')
+  // A foreign token never reaches the probe's leaf (no connection on the probe canary); a probe-token hit the
+  // collector bound to another run is not an attested external peer.
+  assertOobRejected(
+    [oobHit({ token: foreign, tokenRunId: OOB_OTHER_RUN })],
+    'oob_no_connection_hit',
+  )
+  assertOobRejected([oobHit({ tokenRunId: OOB_OTHER_RUN })], 'oob_self_hit')
 })
 
 test('#8 oob_custody: callbacks before the carrier request or after the custody window are rejected', () => {
-  assertOobRejected([oobHit({ receivedAtMs: STARTED_AT - 200 })], 'oob_out_of_window')
-  assertOobRejected([oobHit({ receivedAtMs: ENDED_AT + GRACE_MS + 1 })], 'oob_out_of_window')
+  assertOobRejected([oobHit({ receivedAtMs: STARTED_AT - 200 })], 'oob_pre_trigger_hit')
+  assertOobRejected(
+    [oobHit({ receivedAtMs: ENDED_AT + GRACE_MS + 1 })],
+    'oob_control_window_too_short',
+  )
   assertOobRejected(
     [
       oobHit({ receivedAtMs: STARTED_AT - 200 }),
       oobHit({ receivedAtMs: ENDED_AT + GRACE_MS + 5_000 }),
     ],
-    'oob_out_of_window',
+    'oob_pre_trigger_hit',
   )
 })
 

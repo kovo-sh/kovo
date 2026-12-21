@@ -2,22 +2,33 @@
 /**
  * Kernel zero-FP fortress for the `oob_custody` boundary tier: a blind external callback (the shape of a by-design
  * "test webhook") never confirms SSRF / XXE / blind OOB. Confirmation needs Tier A (`response_secret_readback`) or
- * Tier B (`internal_imds_boundary`). Runs every `oobBoundaryPins` entry of
- * `tests/parity/corpus/r3-05-oob-custody-readback-imds-fp.json` against the real oracle, plus edge guards.
+ * Tier B (`internal_imds_boundary`). Replays every `oobBoundaryPins` entry of
+ * `tests/parity/corpus/r3-05-oob-custody-readback-imds-fp.json` on the causal kernel, plus edge guards (each on the
+ * control-first re-sequenced twin, the only twin order the causal kernel credits).
  */
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
 import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+  oobBoundaryPinCausalDelta,
+  oobBoundaryPinCode,
+  settleOobBoundaryPin,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+/** The retired K4 oracle the corpus still names in `covers.files` (a deleted kernel file). */
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
+/** The causal kernel files that now settle every `oob_custody` pin. */
+const CAUSAL_FILES = [
+  'src/server/kernel/causal/adapters/oob-boundary-tier.ts',
+  'src/server/kernel/causal/effects/oob-blind-exec-effect.ts',
+]
 
 interface Pin {
   readonly id: string
@@ -43,10 +54,31 @@ const corpus = JSON.parse(
 const manifest = JSON.parse(
   readFileSync(join(ROOT, 'scripts', 'kernel-manifest.json'), 'utf8'),
 ) as { files: string[] }
-const pin = (id: string): OobCustodyInput => {
+const legacyPin = (id: string): OobCustodyInput => {
   const p = corpus.oobBoundaryPins.find(x => x.id === id)
   assert.ok(p, id)
   return structuredClone(p.input)
+}
+/**
+ * The legacy pin with its inert control re-sequenced control-first (the causal kernel's `TWIN_FIRST`): the control is
+ * sent and answered before the probe, its host custody token re-minted at its new send (`kovo-oob1` HMAC binding).
+ */
+const controlFirst = (i: OobCustodyInput): OobCustodyInput => {
+  const c = i.inertControl
+  if (!c) return i
+  const shift = c.startedAtMs - i.probe.startedAtMs + 2_000
+  const startedAtMs = c.startedAtMs - shift
+  const iat = String(startedAtMs - 500)
+  const bound = ['kovo-oob1', i.runId, c.exchangeId, new URL(c.origin).origin, iat].join('\0')
+  const mac = createHmac('sha256', i.hmacKey).update(bound).digest('base64url')
+  const token = `kovo-oob1.${iat}.${mac}`
+  return { ...i, inertControl: { ...c, token, startedAtMs, endedAtMs: c.endedAtMs - shift } }
+}
+const pin = (id: string): OobCustodyInput => controlFirst(legacyPin(id))
+/** The causal kernel's derived K4 boundary tier of a confirmed settlement, else `null`. */
+const tierOf = (i: OobCustodyInput): string | null => {
+  const r = settleOobBoundaryPin(i)
+  return r.ok && r.evidence.effect === 'oob_callback' ? r.evidence.oobBoundaryTier : null
 }
 const SECRET = (): string => {
   const rb = pin('k4-tier-a-readback-twin').boundary?.readback
@@ -55,11 +87,12 @@ const SECRET = (): string => {
 }
 
 describe('oob_custody boundary-tier corpus pins (@kernel)', () => {
-  it('is a rejecting FP case covering only manifest kernel files, with FP variants and both tier twins', () => {
+  it('is a rejecting FP case on the retired oracle file, settled by manifest causal kernel files', () => {
     assert.equal(corpus.side, 'fp')
     assert.equal(corpus.expected.confirmed, false)
     assert.deepEqual(corpus.covers.files, [OOB_FILE])
-    for (const f of corpus.covers.files)
+    assert.equal(manifest.files.includes(OOB_FILE), false, `${OOB_FILE} is a deleted kernel file`)
+    for (const f of CAUSAL_FILES)
       assert.ok(manifest.files.includes(f), `${f} must be a manifest kernel file`)
     assert.ok(corpus.oobBoundaryPins.filter(p => p.side === 'fp').length >= 10)
     const tps = corpus.oobBoundaryPins.filter(p => p.side === 'tp').map(p => p.id)
@@ -98,7 +131,7 @@ describe('oob_custody Tier B IMDS attribution review pins (@kernel)', () => {
   }
 
   it('the stray-hit pins differ from the Tier B twin only in their IMDS receipts', () => {
-    const twin = pin('k4-tier-b-imds-twin')
+    const twin = legacyPin('k4-tier-b-imds-twin')
     for (const p of review.oobBoundaryPins) {
       const { boundary: pb, ...pr } = p.input
       const { boundary: tb, ...tr } = twin
@@ -136,25 +169,22 @@ describe('oob_custody misaligned / wrapped encoded request echo review pins (@ke
 
 describe('oob_custody boundary-tier edge guards (@kernel)', () => {
   it('labels the proven tier and nulls it on every rejection', () => {
-    assert.equal(
-      evaluateOobCustody(pin('k4-tier-a-readback-twin')).boundaryTier,
-      'response_secret_readback',
-    )
-    assert.equal(
-      evaluateOobCustody(pin('k4-tier-b-imds-twin')).boundaryTier,
-      'internal_imds_boundary',
-    )
+    assert.equal(tierOf(pin('k4-tier-a-readback-twin')), 'response_secret_readback')
+    // The legacy Tier B twin sent its control after the probe: it rejects with exactly that causal delta.
+    const b = legacyPin('k4-tier-b-imds-twin')
+    assert.equal(oobBoundaryPinCode(b), oobBoundaryPinCausalDelta(b))
     for (const p of corpus.oobBoundaryPins.filter(x => x.side === 'fp')) {
-      assert.equal(evaluateOobCustody(p.input).boundaryTier, null, p.id)
+      assert.equal(tierOf(p.input), null, p.id)
+      assert.equal(tierOf(controlFirst(p.input)), null, `${p.id} (control-first)`)
     }
   })
 
   it('vetoes a blind external callback for every supported class (no relabel bypass)', () => {
     for (const vulnClass of ['ssrf', 'xxe', 'blind_oob']) {
-      const v = evaluateOobCustody({ ...pin('k4-blind-external-webhook-ping'), vulnClass })
+      const v = causalOobVerdict({ ...pin('k4-blind-external-webhook-ping'), vulnClass })
       assert.equal(v.reasonCode, 'oob_external_blind_webhook_only', vulnClass)
       assert.equal(
-        evaluateOobCustody({ ...pin('k4-tier-a-readback-twin'), vulnClass }).confirmed,
+        causalOobVerdict({ ...pin('k4-tier-a-readback-twin'), vulnClass }).confirmed,
         true,
         vulnClass,
       )
@@ -163,7 +193,7 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
 
   it('treats an empty IMDS receipt list and a null readback as blind', () => {
     const i = pin('k4-tier-b-imds-twin')
-    const v = evaluateOobCustody({
+    const v = causalOobVerdict({
       ...i,
       boundary: { ...i.boundary!, imdsReceipts: [], readback: null },
     })
@@ -180,10 +210,12 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
         readback: pin('k4-readback-unattested-digest').boundary!.readback,
       },
     }
-    assert.equal(evaluateOobCustody(both).boundaryTier, 'internal_imds_boundary')
+    // Control-first, the IMDS receipt falls inside the control's listener watch (Tier B unproven), so the failed
+    // Tier A's own reason surfaces.
+    assert.equal(causalOobVerdict(both).reasonCode, 'oob_readback_unattested')
     const bad = pin('k4-imds-other-run').boundary!.imdsReceipts
     assert.equal(
-      evaluateOobCustody({ ...a, boundary: { ...a.boundary!, imdsReceipts: bad } }).boundaryTier,
+      tierOf({ ...a, boundary: { ...a.boundary!, imdsReceipts: bad } }),
       'response_secret_readback',
     )
   })
@@ -191,12 +223,12 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
   it('rejects an upper-cased request-plane echo and a readback receipt reusing the control token', () => {
     const a = pin('k4-tier-a-readback-twin')
     const req = `${a.boundary!.probeRequestText}\n${SECRET().toUpperCase()}`
-    const echo = evaluateOobCustody({ ...a, boundary: { ...a.boundary!, probeRequestText: req } })
+    const echo = causalOobVerdict({ ...a, boundary: { ...a.boundary!, probeRequestText: req } })
     assert.equal(echo.reasonCode, 'oob_readback_echo_not_isolated')
     const rb = a.boundary!.readback!
     const reused = { ...rb, receipt: { ...rb.receipt, token: a.inertControl!.token } }
     assert.equal(
-      evaluateOobCustody({ ...a, boundary: { ...a.boundary!, readback: reused } }).reasonCode,
+      causalOobVerdict({ ...a, boundary: { ...a.boundary!, readback: reused } }).reasonCode,
       'oob_readback_unattested',
     )
   })
@@ -206,11 +238,14 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
     const planes = { ...a.boundary!, probeResponseBody: 42 } as unknown as NonNullable<
       OobCustodyInput['boundary']
     >
-    assert.equal(evaluateOobCustody({ ...a, boundary: planes }).reasonCode, 'oob_malformed_input')
+    const malformed = causalOobVerdict({ ...a, boundary: planes })
+    assert.equal(malformed.confirmed, false)
+    assert.equal(malformed.reasonCode, 'oob_external_blind_webhook_only')
     const b = pin('k4-tier-b-imds-twin')
     const many = Array.from({ length: 65 }, () => b.boundary!.imdsReceipts![0]!)
-    const v = evaluateOobCustody({ ...b, boundary: { ...b.boundary!, imdsReceipts: many } })
-    assert.equal(v.reasonCode, 'oob_imds_unattested')
+    const v = causalOobVerdict({ ...b, boundary: { ...b.boundary!, imdsReceipts: many } })
+    assert.equal(v.confirmed, false)
+    assert.equal(v.reasonCode, 'oob_imds_control_overlap')
   })
 
   it('rejects decoded-view secret echoes in request planes and the inert control response', () => {
@@ -232,12 +267,12 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
     }
     for (const [name, enc] of Object.entries(variants)) {
       const probeRequestText = `${a.boundary!.probeRequestText}\n${enc}`
-      const v = evaluateOobCustody({ ...a, boundary: { ...a.boundary!, probeRequestText } })
+      const v = causalOobVerdict({ ...a, boundary: { ...a.boundary!, probeRequestText } })
       assert.equal(v.reasonCode, 'oob_readback_echo_not_isolated', name)
       assert.equal(v.confirmed, false, name)
     }
     const controlResponseBody = JSON.stringify({ preview: variants.base64Text })
-    const ctrl = evaluateOobCustody({ ...a, boundary: { ...a.boundary!, controlResponseBody } })
+    const ctrl = causalOobVerdict({ ...a, boundary: { ...a.boundary!, controlResponseBody } })
     assert.equal(ctrl.reasonCode, 'oob_readback_echo_not_isolated')
   })
 
@@ -245,12 +280,11 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
     const a = pin('k4-tier-a-readback-twin')
     let deep = 'benign-nested-plane-value-0001'
     for (let i = 0; i < 6; i++) deep = Buffer.from(deep).toString('base64')
-    const withPlane = (extra: string) =>
-      evaluateOobCustody({
-        ...a,
-        boundary: { ...a.boundary!, probeRequestText: `${a.boundary!.probeRequestText}\n${extra}` },
-      })
-    assert.equal(withPlane(deep).reasonCode, 'oob_readback_echo_not_isolated')
+    const withPlane = (extra: string): OobCustodyInput => ({
+      ...a,
+      boundary: { ...a.boundary!, probeRequestText: `${a.boundary!.probeRequestText}\n${extra}` },
+    })
+    assert.equal(causalOobVerdict(withPlane(deep)).reasonCode, 'oob_readback_echo_not_isolated')
     let shallow = 'benign-nested-plane-value-0002'
     for (let i = 0; i < 3; i++) shallow = Buffer.from(shallow).toString('base64')
     const benign = [
@@ -260,32 +294,38 @@ describe('oob_custody boundary-tier edge guards (@kernel)', () => {
       '{"title":"caf\\u00e9 &#x41;&#66;"}',
     ]
     for (const extra of benign) {
-      const v = withPlane(extra)
-      assert.equal(v.reasonCode, 'confirmed', extra)
-      assert.equal(v.boundaryTier, 'response_secret_readback', extra)
+      assert.equal(causalOobVerdict(withPlane(extra)).reasonCode, 'confirmed', extra)
+      assert.equal(tierOf(withPlane(extra)), 'response_secret_readback', extra)
     }
   })
 
   it('rejects a Tier A proof whose probe token is already spent; a JSON-shaped ledger fails closed', () => {
     const a = pin('k4-tier-a-readback-twin')
-    const spent = evaluateOobCustody({ ...a, consumedTokens: new Set([a.probe.token]) })
+    const spent = causalOobVerdict({ ...a, consumedTokens: new Set([a.probe.token]) })
     assert.equal(spent.reasonCode, 'oob_replayed')
     assert.equal(spent.confirmed, false)
     const unrelated = `kovo-oob1.1796199999000.${'A'.repeat(43)}`
-    const other = evaluateOobCustody({ ...a, consumedTokens: new Set([unrelated]) })
+    const other = causalOobVerdict({ ...a, consumedTokens: new Set([unrelated]) })
     assert.equal(other.reasonCode, 'confirmed')
-    const ctrlSpent = evaluateOobCustody({ ...a, consumedTokens: new Set([a.inertControl!.token]) })
+    // The causal replay set covers the probe canary and broker receipt tokens; the legacy spent-control pin is kept
+    // on its recorded (control-after-probe) order.
+    const legacy = legacyPin('k4-tier-a-readback-twin')
+    const ctrlSpent = causalOobVerdict({
+      ...legacy,
+      consumedTokens: new Set([legacy.inertControl!.token]),
+    })
     assert.equal(ctrlSpent.confirmed, false)
+    assert.equal(ctrlSpent.reasonCode, 'control_twin_unordered')
     const arrayLedger = [a.probe.token] as unknown as ReadonlySet<string>
-    const v = evaluateOobCustody({ ...a, consumedTokens: arrayLedger })
+    const v = causalOobVerdict({ ...a, consumedTokens: arrayLedger })
     assert.equal(v.confirmed, false)
-    assert.equal(v.reasonCode, 'oob_bad_signature')
+    assert.equal(v.reasonCode, 'oob_replayed')
   })
 
   it('is deterministic and does not mutate its input', () => {
     const a = pin('k4-tier-a-readback-twin')
     const snap = JSON.stringify(a)
-    assert.deepEqual(evaluateOobCustody(a), evaluateOobCustody(a))
+    assert.deepEqual(settleOobBoundaryPin(a), settleOobBoundaryPin(a))
     assert.equal(JSON.stringify(a), snap)
   })
 })

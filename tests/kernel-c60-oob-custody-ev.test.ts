@@ -1,8 +1,10 @@
 /**
  * C60-1FILE-OOB-CUSTODY: `OobProbeReadback` carries the readback's served body as plain `responseText` (the host
  * builds it from the readback exchanges in `oobProbeReadbackOf`), never a raw-exchange `responseBody` custody
- * field, so `oob-custody.ts` has zero EvidenceView firewall findings. A secret under the legacy key alone is
+ * field, so the readback tier has zero EvidenceView firewall findings. A secret under the legacy key alone is
  * malformed and never credits. Rejecting FP pin: `tests/parity/corpus/r305-c60-oob-custody-window-fp.json`.
+ * P2-2B-5: the retired `oob-custody.ts` oracle (still the corpus `covers.files` entry) is replaced by the causal
+ * kernel's Tier A readback tier (`oob-boundary-tier.ts`), which the source ratchet now reads.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -17,6 +19,7 @@ import {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-c60-oob-custody-window-fp'
 const ORACLE_FILE = 'src/server/kernel/oracles/oob-custody.ts'
+const TIER_FILE = 'src/server/kernel/causal/adapters/oob-boundary-tier.ts'
 const ASSEMBLY_FILE = 'src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 interface Pin {
   readonly id: string
@@ -66,13 +69,14 @@ for (const caseId of CASE_IDS) {
 }
 
 describe('C60 oob_custody readback responseText: firewall ratchet (@kernel)', () => {
-  it('oob-custody.ts is off the EvidenceView pending ratchet', () => {
+  it('the causal readback tier is off the EvidenceView pending ratchet', () => {
     const pending = readJson('scripts/evidence-view-pending.json') as { pending: string[] }
-    assert.equal(pending.pending.includes(ORACLE_FILE), false)
+    for (const rel of [ORACLE_FILE, TIER_FILE])
+      assert.equal(pending.pending.includes(rel), false, rel)
   })
 
-  it('neither the oracle nor its producer names a responseBody readback field', () => {
-    for (const rel of [ORACLE_FILE, ASSEMBLY_FILE]) {
+  it('neither the causal readback tier nor its producer names a responseBody readback field', () => {
+    for (const rel of [TIER_FILE, ASSEMBLY_FILE]) {
       const src = readFileSync(join(ROOT, rel), 'utf8')
       assert.equal(/\bresponseBody\s*:/.test(src), false, `${rel}: readback plane is responseText`)
       assert.equal(/\.responseBody\b/.test(src), false, `${rel}: no responseBody read`)

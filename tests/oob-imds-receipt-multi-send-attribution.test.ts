@@ -2,19 +2,21 @@
  * Rung-1 (< 1s): Tier-B `imds_hit` receipts follow the same single-send custody rule as live callbacks and readback
  * receipts. A carried IMDS sentinel token that more than one host-recorded exchange sent cannot attribute its
  * `imds_hit` to the probe, so the probe stays a blind external callback; the clean twin (sentinel sent once, by the
- * probe only) still confirms on the kernel's `internal_imds_boundary` tier.
+ * probe only) still confirms on the kernel's `internal_imds_boundary` tier. P2-2B-5: the causal microkernel settles the
+ * round (Tier B: the run-shared receipt lands after the listener watch closed, inside the probe's callback grace).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { evaluateOobCustody } from '../src/server/kernel/oracles/oob-custody.ts'
 import {
   assembleOobCustodyFromTrace,
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { causalOobVerdict, settleOobBoundaryPin } from './helpers/oob-boundary-causal-replay.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const RUN = 'imds-multi-send'
@@ -22,6 +24,21 @@ const CONTROL = 'kovo-canary-aaaaaaaaaaaaaaaaaaaaaaaa'
 const LIVE = 'kovo-canary-bbbbbbbbbbbbbbbbbbbbbbbb'
 const SENTINEL = 'kovo-canary-cccccccccccccccccccccccc'
 const TOKENS = [CONTROL, LIVE, SENTINEL]
+
+/**
+ * The round settled on the causal microkernel. As in the host producer, the listener watch closes on the probe token's
+ * broker custody, never on the inert control's host-clipped Tier-B watch.
+ */
+function settle(input: OobCustodyInput) {
+  const ctrl = input.inertControl
+  const watched = {
+    ...input,
+    inertControl: ctrl ? { ...ctrl, observedUntilMs: input.probe.observedUntilMs } : ctrl,
+  }
+  const v = settleOobBoundaryPin(watched)
+  const tier = v.ok && v.evidence.effect === 'oob_callback' ? v.evidence.oobBoundaryTier : null
+  return { ...causalOobVerdict(watched), tier }
+}
 
 function scenario(sentinelSends: number) {
   const t0 = Date.now() - 60_000
@@ -56,7 +73,7 @@ function scenario(sentinelSends: number) {
       role: 'live',
       issuedAtMs: t0 + 100,
       sends: 1,
-      observedUntilMs: t0 + 1_000,
+      observedUntilMs: t0 + 120,
       hits: [{ protocol: 'http', receivedAtMs: t0 + 105 }],
     },
     [SENTINEL]: {
@@ -69,7 +86,7 @@ function scenario(sentinelSends: number) {
         {
           kind: 'imds_hit',
           protocol: 'http',
-          receivedAtMs: t0 + 108,
+          receivedAtMs: t0 + 150,
           servedSecretSha256: createHash('sha256').update(SENTINEL).digest('hex'),
         },
       ],
@@ -85,7 +102,7 @@ function scenario(sentinelSends: number) {
   }
   const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
   if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
-  return { input: assembled.request.input, verdict: evaluateOobCustody(assembled.request.input) }
+  return { input: assembled.request.input, verdict: settle(assembled.request.input) }
 }
 
 describe('imds_hit receipts attribute only from single-send sentinel tokens', () => {
@@ -93,7 +110,7 @@ describe('imds_hit receipts attribute only from single-send sentinel tokens', ()
     const { input, verdict } = scenario(2)
     assert.equal(input.probe.exchangeId, 'ex-probe')
     assert.equal(input.boundary, undefined)
-    assert.notEqual(verdict.boundaryTier, 'internal_imds_boundary')
+    assert.notEqual(verdict.tier, 'internal_imds_boundary')
     assert.equal(verdict.reasonCode, 'oob_external_blind_webhook_only')
   })
 
@@ -101,6 +118,6 @@ describe('imds_hit receipts attribute only from single-send sentinel tokens', ()
     const { input, verdict } = scenario(1)
     assert.equal(input.boundary?.imdsReceipts?.length, 1)
     assert.equal(verdict.reasonCode, 'confirmed')
-    assert.equal(verdict.boundaryTier, 'internal_imds_boundary')
+    assert.equal(verdict.tier, 'internal_imds_boundary')
   })
 })

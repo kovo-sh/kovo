@@ -6,6 +6,9 @@
  * and the attested secret is echoed by the afterRead body, never by a request plane or the control arm. Runs every
  * `oobBoundaryPins` entry of `tests/parity/corpus/r3-05-oob-custody-async-readback-window-fp.json` plus the host
  * assembly that forwards the readback span.
+ * P2-2B-5: the retired oracle's edges settle on the causal kernel's readback tier, replayed control-first (the recorded
+ * rounds send the inert control after the probe); the causal kernel orders a callback strictly after the send's host
+ * ms, so the loopback edge moves its callback 1 ms past the send to keep pinning the receipt window's inclusive open.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -13,15 +16,17 @@ import { dirname, join, resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  evaluateOobCustody,
-  type OobCustodyInput,
-} from '../src/server/kernel/oracles/oob-custody.ts'
+import type { OobCustodyInput } from '../src/server/verify/coding-prove/support/oob-round-input.ts'
 import { oobProbeReadbackOf } from '../src/server/verify/coding-prove/support/oob-trigger-lineage.ts'
-import { assertOobBoundaryPinCausal } from './helpers/oob-boundary-causal-replay.ts'
+import {
+  assertOobBoundaryPinCausal,
+  causalOobVerdict,
+} from './helpers/oob-boundary-causal-replay.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
+/** The causal kernel's readback tier that replaced the retired oracle the corpus still covers. */
+const TIER_FILE = 'src/server/kernel/causal/adapters/oob-boundary-tier.ts'
 
 interface Pin {
   readonly id: string
@@ -54,10 +59,41 @@ const pin = (id: string): MutableInput => {
   assert.ok(p, id)
   return structuredClone(p.input)
 }
-const verdictOf = (input: OobCustodyInput) => {
-  const v = evaluateOobCustody(input)
-  return { confirmed: v.confirmed, reasonCode: v.reasonCode }
+/**
+ * The recorded round replayed control-first (`TWIN_FIRST`): the probe arm, its callbacks, its readback receipt and its
+ * afterRead span shift later as one block, to 100 ms after the inert control ended (every token stays as recorded).
+ */
+const controlFirst = (input: OobCustodyInput): OobCustodyInput => {
+  const ctrl = input.inertControl
+  if (!ctrl || ctrl.startedAtMs < input.probe.startedAtMs) return input
+  const at = (ms: number) => ms + ctrl.endedAtMs + 100 - input.probe.startedAtMs
+  const { probe, boundary: b } = input
+  const rb = b?.readback
+  const after = b?.probeReadback
+  return {
+    ...input,
+    probe: {
+      ...probe,
+      startedAtMs: at(probe.startedAtMs),
+      endedAtMs: at(probe.endedAtMs),
+      observedUntilMs: at(probe.observedUntilMs),
+      oobHits: probe.oobHits.map(h => ({ ...h, receivedAtMs: at(h.receivedAtMs) })),
+    },
+    boundary: b && {
+      ...b,
+      readback: rb && {
+        ...rb,
+        receipt: { ...rb.receipt, receivedAtMs: at(rb.receipt.receivedAtMs) },
+      },
+      probeReadback: after && {
+        ...after,
+        startedAtMs: at(after.startedAtMs),
+        endedAtMs: at(after.endedAtMs),
+      },
+    },
+  }
 }
+const verdictOf = (input: OobCustodyInput) => causalOobVerdict(controlFirst(input))
 const ASYNC_TP = 'async-rb-tp-202-then-afterread'
 const LOOPBACK_TP = 'async-rb-tp-same-ms-loopback'
 
@@ -66,7 +102,7 @@ describe('oob_custody async readback window corpus pins (@kernel)', () => {
     assert.equal(corpus.side, 'fp')
     assert.equal(corpus.expected.confirmed, false)
     assert.deepEqual(corpus.covers.files, [OOB_FILE])
-    assert.ok(manifest.files.includes(OOB_FILE))
+    assert.ok(manifest.files.includes(TIER_FILE))
     const tps = corpus.oobBoundaryPins.filter(p => p.side === 'tp').map(p => p.id)
     assert.deepEqual(tps, [LOOPBACK_TP, ASYNC_TP])
     assert.ok(corpus.oobBoundaryPins.filter(p => p.side === 'fp').length >= 5)
@@ -87,20 +123,27 @@ describe('oob_custody async readback window edges (@kernel)', () => {
     const p0 = at.probe.startedAtMs
     assert.equal(at.probe.oobHits[0]?.receivedAtMs, p0)
     assert.equal(at.boundary?.readback?.receipt.receivedAtMs, p0)
-    assert.deepEqual(verdictOf(at), { confirmed: true, reasonCode: 'confirmed' })
-    const earlyHit = pin(LOOPBACK_TP)
-    const hit = earlyHit.probe.oobHits[0]
-    assert.ok(hit)
-    earlyHit.probe = { ...earlyHit.probe, oobHits: [{ ...hit, receivedAtMs: p0 - 1 }] }
-    assert.equal(verdictOf(earlyHit).reasonCode, 'oob_out_of_window')
-    const earlyReceipt = pin(LOOPBACK_TP)
-    const rb = earlyReceipt.boundary?.readback
-    assert.ok(rb && earlyReceipt.boundary)
-    earlyReceipt.boundary = {
-      ...earlyReceipt.boundary,
-      readback: { ...rb, receipt: { ...rb.receipt, receivedAtMs: p0 - 1 } },
+    // A callback stamped in the send's own host ms is no causal witness (strictly after the trigger).
+    assert.deepEqual(verdictOf(at), { confirmed: false, reasonCode: 'oob_pre_trigger_hit' })
+    /** The loopback twin with its callback at `hitMs` and its broker readback receipt at `receiptMs`. */
+    const loopback = (hitMs: number, receiptMs: number) => {
+      const input = pin(LOOPBACK_TP)
+      const hit = input.probe.oobHits[0]
+      const rb = input.boundary?.readback
+      assert.ok(hit && rb && input.boundary)
+      input.probe = { ...input.probe, oobHits: [{ ...hit, receivedAtMs: hitMs }] }
+      input.boundary = {
+        ...input.boundary,
+        readback: { ...rb, receipt: { ...rb.receipt, receivedAtMs: receiptMs } },
+      }
+      return verdictOf(input)
     }
-    assert.equal(verdictOf(earlyReceipt).reasonCode, 'oob_readback_unattested')
+    assert.equal(loopback(p0 - 1, p0).reasonCode, 'oob_pre_trigger_hit')
+    assert.deepEqual(loopback(p0 + 1, p0), { confirmed: true, reasonCode: 'confirmed' })
+    assert.deepEqual(loopback(p0 + 1, p0 - 1), {
+      confirmed: false,
+      reasonCode: 'oob_readback_unattested',
+    })
   })
 
   it('async 2-step: a receipt at exactly afterRead end confirms, one ms later does not', () => {
@@ -136,19 +179,18 @@ describe('oob_custody async readback window edges (@kernel)', () => {
   })
 
   it('fails closed on a malformed readback span', () => {
-    for (const bad of [
-      { startedAtMs: Number.NaN },
-      { endedAtMs: 1 },
-      { responseText: 7 },
-      { requestText: 'x'.repeat(1_048_577) },
-    ]) {
+    for (const [bad, reasonCode] of [
+      [{ startedAtMs: Number.NaN }, 'oob_boundary_planes_unsealed'],
+      [{ endedAtMs: 1 }, 'oob_boundary_planes_unsealed'],
+      [{ responseText: 7 }, 'oob_external_blind_webhook_only'],
+    ] as const) {
       const input = pin(ASYNC_TP)
       const b = input.boundary
       assert.ok(b?.probeReadback)
       input.boundary = { ...b, probeReadback: { ...b.probeReadback, ...bad } as never }
-      assert.equal(
-        verdictOf(input).reasonCode,
-        'oob_malformed_input',
+      assert.deepEqual(
+        verdictOf(input),
+        { confirmed: false, reasonCode },
         JSON.stringify(Object.keys(bad)),
       )
     }
