@@ -41,7 +41,15 @@ export interface Phase0SurfacePersisted {
   readonly spi: SurfacePersistCounts & { readonly endpointsByOrigin: Readonly<Record<string, number>> }
 }
 
-const LEDGER_FOLD_DISPOSITIONS: ReadonlySet<OperationLedgerRow['disposition']> = new Set(['sent', 'denied_policy'])
+/** Ledger dispositions folded into the surface: exhaustive over the union, so a new disposition is a compile error. */
+const LEDGER_FOLD_DISPOSITIONS: Readonly<Record<OperationLedgerRow['disposition'], boolean>> = {
+  sent: true,
+  denied_policy: true,
+  negotiated: false,
+  budget_exhausted: false,
+  quarantined: false,
+  failed_network: false,
+}
 
 function ledgerParamLocation(row: OperationLedgerRow, slot: OperationLedgerRow['bodyShape'][number]): ParamLocation | null {
   if (slot.location === 'query') return 'query'
@@ -110,7 +118,7 @@ export function foldOperationLedgerIntoSurface(input: Phase0SurfaceFinalizeInput
     return endpointIds.get(key) ?? null
   }
   for (const row of snapshot.rows) {
-    if (!LEDGER_FOLD_DISPOSITIONS.has(row.disposition)) continue
+    if (!LEDGER_FOLD_DISPOSITIONS[row.disposition]) continue
     const transportTemplate = surfaceRouteTemplate(row.routeTemplate)
     const endpointId = foldEndpoint(row, transportTemplate)
     const operationTemplate = ledgerOperationTemplate(row, transportTemplate)

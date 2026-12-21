@@ -33,20 +33,21 @@ import type {
  * Conventional runtime locations of a served OpenAPI / Swagger document (framework-default spec endpoints, not app
  * routes). The first location per origin whose body is a structural spec document wins.
  */
-const RUNTIME_DECLARED_SPEC_PATHS: readonly string[] = Object.freeze([
-  '/openapi.json',
-  '/openapi.yaml',
-  '/swagger.json',
-  '/v3/api-docs',
-  '/v2/api-docs',
-  '/api-docs',
-  '/api-json',
-  '/api/openapi.json',
-  '/api/swagger.json',
-  '/swagger/v1/swagger.json',
-])
+const RUNTIME_DECLARED_SPEC_PATH_TABLE: Readonly<Record<string, true>> = {
+  '/openapi.json': true,
+  '/openapi.yaml': true,
+  '/swagger.json': true,
+  '/v3/api-docs': true,
+  '/v2/api-docs': true,
+  '/api-docs': true,
+  '/api-json': true,
+  '/api/openapi.json': true,
+  '/api/swagger.json': true,
+  '/swagger/v1/swagger.json': true,
+}
 
-const RUNTIME_DECLARED_SPEC_PATH_SET: ReadonlySet<string> = new Set(RUNTIME_DECLARED_SPEC_PATHS)
+/** Probe order is the table's insertion order (string, non-index keys keep declaration order). */
+const RUNTIME_DECLARED_SPEC_PATHS: readonly string[] = Object.keys(RUNTIME_DECLARED_SPEC_PATH_TABLE)
 
 /**
  * True when `pathTemplate` is one of the host's own spec-discovery probe locations. Every probe exchange is recorded
@@ -54,7 +55,7 @@ const RUNTIME_DECLARED_SPEC_PATH_SET: ReadonlySet<string> = new Set(RUNTIME_DECL
  * location is a discovery resource, never an application operation, so consumers of wire templates drop it.
  */
 export function isRuntimeDeclaredSpecProbePath(pathTemplate: string): boolean {
-  return RUNTIME_DECLARED_SPEC_PATH_SET.has(pathTemplate)
+  return Object.hasOwn(RUNTIME_DECLARED_SPEC_PATH_TABLE, pathTemplate)
 }
 
 /** Response bytes kept per spec fetch: the declared-spec document ceiling, clamped by the broker's hard body window. */

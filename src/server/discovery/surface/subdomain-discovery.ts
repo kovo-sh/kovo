@@ -95,7 +95,7 @@ export interface RankedScopeAsset<T extends ScopeRankableAsset = ScopeRankableAs
  * Declared-surface sources (`EndpointSource` members a repo / spec declares): an asset sourced from one ranks just
  * below seeds. Exact enum members, never substrings of free-form operator text.
  */
-const DECLARED_SURFACE_SOURCES: ReadonlySet<string> = new Set<EndpointSource>(['openapi', 'graphql', 'repo_ast'])
+const DECLARED_SURFACE_SOURCES: Readonly<Partial<Record<EndpointSource, true>>> = { openapi: true, graphql: true, repo_ast: true }
 
 function canonicalOriginKey(origin: string): string {
   try {
@@ -170,7 +170,7 @@ export function rankScopeAssets<T extends ScopeRankableAsset>(
     let score: number
     if (isExactSeed || src === 'project seed' || (!asset.dnsSource && !isDiscoveredSubdomainSource(asset.source) && src === '')) {
       score = 1000
-    } else if (DECLARED_SURFACE_SOURCES.has(src)) {
+    } else if (Object.hasOwn(DECLARED_SURFACE_SOURCES, src)) {
       score = 850
     } else if (depth === 0 && sameApexAsSeed) {
       score = 760

@@ -12,9 +12,14 @@ import { readRepoRegularFile, walkRepoFiles } from './repo-files.ts'
 import { NEUTRAL_ENDPOINT_RISK } from './surface-classifier.ts'
 import type { StaticExtractedRoute } from './types.ts'
 
-const SDL_EXTS: ReadonlySet<string> = new Set(['.graphql', '.graphqls', '.gql'])
+const SDL_EXTS: Readonly<Record<string, true>> = {
+  '.graphql': true,
+  '.graphqls': true,
+  '.gql': true,
+}
 /** GraphQL SDL document path: the one file family the Phase-0 static snapshot's source cache feeds. */
-export const isSdlSourcePath = (path: string): boolean => SDL_EXTS.has(extname(path).toLowerCase())
+export const isSdlSourcePath = (path: string): boolean =>
+  Object.hasOwn(SDL_EXTS, extname(path).toLowerCase())
 
 /** GraphQL SDL documents from the static snapshot, or a disk walk of `reposDir`; null when unreadable. */
 function collectSdlSourceEntries(

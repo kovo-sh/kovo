@@ -78,42 +78,42 @@ function managedVendorSuffixOf(host: string): string | null {
  * Any OTHER external CNAME apex (known or unknown/unlisted SaaS) is automatically
  * flagged as third-party via PSL apex ownership comparison.
  */
-const FIRST_PARTY_HOSTING_PROXY_APEXES: ReadonlySet<string> = new Set([
+const FIRST_PARTY_HOSTING_PROXY_APEXES: Readonly<Record<string, true>> = {
   // Pure CDN / edge / DNS traffic managers
-  'cloudfront.net',
-  'cloudflare.net',
-  'fastly.net',
-  'fastlylb.net',
-  'akamai.net',
-  'akamaiedge.net',
-  'akamaized.net',
-  'edgekey.net',
-  'edgesuite.net',
-  'azureedge.net',
-  'azurefd.net',
-  'trafficmanager.net',
-  'b-cdn.net',
+  'cloudfront.net': true,
+  'cloudflare.net': true,
+  'fastly.net': true,
+  'fastlylb.net': true,
+  'akamai.net': true,
+  'akamaiedge.net': true,
+  'akamaized.net': true,
+  'edgekey.net': true,
+  'edgesuite.net': true,
+  'azureedge.net': true,
+  'azurefd.net': true,
+  'trafficmanager.net': true,
+  'b-cdn.net': true,
   // First-party PaaS / cloud compute hosting endpoints
-  'vercel-dns.com',
-  'vercel.app',
-  'netlify.app',
-  'netlify.com',
-  'onrender.com',
-  'fly.dev',
-  'amazonaws.com',
-  'azurewebsites.net',
-  'azurestaticapps.net',
-  'run.app',
-  'appspot.com',
-  'web.app',
-  'firebaseapp.com',
-  'herokuapp.com',
-  'herokudns.com',
-  'pages.dev',
-  'workers.dev',
-  'railway.app',
-  'deno.dev',
-])
+  'vercel-dns.com': true,
+  'vercel.app': true,
+  'netlify.app': true,
+  'netlify.com': true,
+  'onrender.com': true,
+  'fly.dev': true,
+  'amazonaws.com': true,
+  'azurewebsites.net': true,
+  'azurestaticapps.net': true,
+  'run.app': true,
+  'appspot.com': true,
+  'web.app': true,
+  'firebaseapp.com': true,
+  'herokuapp.com': true,
+  'herokudns.com': true,
+  'pages.dev': true,
+  'workers.dev': true,
+  'railway.app': true,
+  'deno.dev': true,
+}
 
 const SKIPPED_LOCAL_SUFFIXES = [
   '.localhost',
@@ -355,14 +355,15 @@ export function isPublicDiscoverableOrigin(origin: string): boolean {
 /**
  * First-party PaaS hosting apexes that the provider shards into numbered sibling apexes
  * (Vercel issues per-project CNAMEs such as `<hash>.vercel-dns-016.com`). Matched against
- * the CNAME's registrable apex in addition to the exact `FIRST_PARTY_HOSTING_PROXY_APEXES` set.
+ * the CNAME's registrable apex in addition to the exact `FIRST_PARTY_HOSTING_PROXY_APEXES` table.
  */
 const NUMBERED_FIRST_PARTY_HOSTING_APEX_RE = /^vercel-dns(?:-\d+)?\.com$/i
 
 function isFirstPartyHostingApex(apex: string | null): boolean {
   if (!apex) return false
   return (
-    FIRST_PARTY_HOSTING_PROXY_APEXES.has(apex) || NUMBERED_FIRST_PARTY_HOSTING_APEX_RE.test(apex)
+    Object.hasOwn(FIRST_PARTY_HOSTING_PROXY_APEXES, apex) ||
+    NUMBERED_FIRST_PARTY_HOSTING_APEX_RE.test(apex)
   )
 }
 

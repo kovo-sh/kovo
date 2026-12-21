@@ -22,17 +22,17 @@ import type { RouteGuardIRRecord, RouteIRParamSlot } from './route-ir/types.ts'
 export const STRUCTURAL_INDEX_DOC = 'structural-index.jsonl'
 
 /** Schema / IDL document formats (file-format identity by extension, never a name or vocabulary match). */
-const SCHEMA_FORMAT_EXTS: ReadonlySet<string> = new Set([
-  '.graphql',
-  '.graphqls',
-  '.gql',
-  '.proto',
-  '.thrift',
-  '.avsc',
-  '.xsd',
-  '.sql',
-  '.prisma',
-])
+const SCHEMA_FORMAT_EXTS: Readonly<Record<string, true>> = {
+  '.graphql': true,
+  '.graphqls': true,
+  '.gql': true,
+  '.proto': true,
+  '.thrift': true,
+  '.avsc': true,
+  '.xsd': true,
+  '.sql': true,
+  '.prisma': true,
+}
 
 export interface StructuralRouteRow {
   readonly kind: 'route'
@@ -100,7 +100,7 @@ export function buildStage1StructuralIndex(
   const schemas: StructuralSchemaRow[] = input.repoFiles
     .filter(Boolean)
     .map(path => ({ kind: 'schema' as const, path, format: extname(path).toLowerCase() }))
-    .filter(r => SCHEMA_FORMAT_EXTS.has(r.format))
+    .filter(r => Object.hasOwn(SCHEMA_FORMAT_EXTS, r.format))
     .sort((a, b) => byString(a.path, b.path))
   return {
     rows: [...routes, ...specs, ...schemas],

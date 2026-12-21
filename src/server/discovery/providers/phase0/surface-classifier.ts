@@ -21,15 +21,21 @@ const MAX_PARAM_NAME_BYTES = 128
  * are ordinary tokens and pass.
  */
 const PARAM_NAME_REJECT_RE = /[\u0000-\u001f\u007f-\u009f\s"#%&'(),/:;<=>?@\\^`{|}]/u
-const PROTO_POLLUTION_SEGMENTS: ReadonlySet<string> = new Set([
-  '__proto__',
-  'constructor',
-  'prototype',
-])
+/** Prototype-accessor segment (a `switch`, not an object table: a `__proto__` literal key would set the prototype). */
+function isPrototypeAccessorSegment(seg: string): boolean {
+  switch (seg) {
+    case '__proto__':
+    case 'constructor':
+    case 'prototype':
+      return true
+    default:
+      return false
+  }
+}
 
 /** Reject prototype-accessor segments in dotted/bracketed parameter paths (`R2-C-2`). */
 function hasPrototypePollutionSegment(name: string): boolean {
-  return name.split(/[.[\]]+/).some(seg => PROTO_POLLUTION_SEGMENTS.has(seg.trim()))
+  return name.split(/[.[\]]+/).some(seg => isPrototypeAccessorSegment(seg.trim()))
 }
 
 /** Non-empty, bounded token free of control chars, whitespace, and wire delimiters. */
