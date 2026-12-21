@@ -12,7 +12,16 @@
  */
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -31,7 +40,9 @@ interface SetupLockModule {
   acquireSetupLock(home: string, nowMs: number, pid?: number): LockResult
 }
 const loadSetupLock = async (): Promise<SetupLockModule> =>
-  (await import(pathToFileURL(join(ROOT, 'packages/cli/src/setup-lock.mjs')).href)) as SetupLockModule
+  (await import(
+    pathToFileURL(join(ROOT, 'packages/cli/src/setup-lock.mjs')).href
+  )) as SetupLockModule
 
 const RUN_A = process.pid // alive
 const RUN_B = process.ppid // alive
@@ -71,7 +82,8 @@ function assertOneWinner(a: LockResult, b: LockResult) {
   )
 }
 
-const leftovers = (home: string) => readdirSync(join(home, 'run')).filter(name => name !== 'setup.lock')
+const leftovers = (home: string) =>
+  readdirSync(join(home, 'run')).filter(name => name !== 'setup.lock')
 
 test('setup lock: a run publishing its lock is not taken over, and the lock is never empty', async t => {
   const { acquireSetupLock } = await loadSetupLock()
@@ -79,7 +91,11 @@ test('setup lock: a run publishing its lock is not taken over, and the lock is n
   let lockB: LockResult | null = null
   let seenInWindow: string | null = null
   const realLink = patchFs(t, 'linkSync', ((from: fs.PathLike, to: fs.PathLike) => {
-    if (to === lockFile && lockB === null && readFileSync(from, 'utf8').includes(`"pid":${RUN_A}`)) {
+    if (
+      to === lockFile &&
+      lockB === null &&
+      readFileSync(from, 'utf8').includes(`"pid":${RUN_A}`)
+    ) {
       // Run A: record written, not yet linked -> run B runs in this window.
       lockB = acquireSetupLock(home, Date.now(), RUN_B)
       seenInWindow = readFileSync(lockFile, 'utf8')
@@ -89,7 +105,11 @@ test('setup lock: a run publishing its lock is not taken over, and the lock is n
 
   const lockA = acquireSetupLock(home, Date.now(), RUN_A)
   assert.ok(lockB, 'run B ran inside run A publication window')
-  assert.equal(JSON.parse(seenInWindow ?? '').pid, RUN_B, 'the published lock is always a whole record')
+  assert.equal(
+    JSON.parse(seenInWindow ?? '').pid,
+    RUN_B,
+    'the published lock is always a whole record',
+  )
   assert.equal(lockA.kind, 'busy')
   assert.equal(lockA.owner?.pid, RUN_B)
   assertOneWinner(lockA, lockB as LockResult)
@@ -134,7 +154,11 @@ test('setup lock: a run arriving mid-takeover is busy, never a second owner', as
   const lockB = acquireSetupLock(home, Date.now(), RUN_B)
   assert.ok(lockA, 'run A ran inside run B takeover')
   assert.equal(lockB.kind, 'acquired')
-  assert.equal((lockA as LockResult).owner?.pid, RUN_B, 'run A reports run B (taking over) as the owner')
+  assert.equal(
+    (lockA as LockResult).owner?.pid,
+    RUN_B,
+    'run A reports run B (taking over) as the owner',
+  )
   assertOneWinner(lockA as LockResult, lockB)
   assert.deepEqual(leftovers(home), [], 'the takeover guard and tmp files are removed')
 })
@@ -163,5 +187,9 @@ test('setup lock: a takeover guard left by a run that died mid-takeover does not
   assert.equal(lock.kind, 'acquired')
   assert.equal(JSON.parse(readFileSync(lockFile, 'utf8')).pid, RUN_A)
   lock.release?.()
-  assert.deepEqual(readdirSync(join(home, 'run')), [], 'stale lock, dead guard and tmp files are all removed')
+  assert.deepEqual(
+    readdirSync(join(home, 'run')),
+    [],
+    'stale lock, dead guard and tmp files are all removed',
+  )
 })
