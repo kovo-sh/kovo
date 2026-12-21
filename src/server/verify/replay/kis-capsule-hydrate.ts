@@ -1,16 +1,14 @@
 /**
  * KIS capsule-family hydrate (snapshot -> native kernel input) for the families whose capsule carries its kernel input
- * verbatim (`browser_exec`, `oob_custody`, `causal_authz`, `header_contract`), plus the oracle -> kernel-family map.
+ * verbatim (`oob_custody`, `causal_authz`, `header_contract`), plus the oracle -> kernel-family map.
  * Split from `kernel-input-snapshot.ts` (which re-exports every symbol here).
  */
-import type { BrowserExecInput } from '../../kernel/oracles/browser-exec.ts'
 import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import type { HeaderContractInput } from '../../kernel/index.ts'
 import { hydrateOobCustodyMacCustody } from './kis-oob-custody-capsule.ts'
 import { remintedWitness, resealWireExchange } from './kis-extended-capsules.ts'
 import type { KisCausalProofInput } from './kis-causal-capsule.ts'
 import type {
-  KisBrowserExecSnapshotV1,
   KisCausalSnapshotV3,
   KisHeaderContractSnapshotV1,
   KisOobCustodySnapshotV1,
@@ -21,14 +19,9 @@ export type KisKernelFamily =
   | 'flow_canary'
   | 'tenancy_canary'
   | 'access_control'
-  | 'browser_exec'
   | 'header_contract'
 /** Closed oracle-registry names (prove oracle / its vuln classes) of the capsule families that carry their kernel input. */
-const CAPSULE_FAMILY_OF: Readonly<Record<string, 'browser_exec' | 'header_contract'>> = {
-  browser_exec: 'browser_exec',
-  xss_stored: 'browser_exec',
-  xss_reflected: 'browser_exec',
-  xss_dom: 'browser_exec',
+const CAPSULE_FAMILY_OF: Readonly<Record<string, 'header_contract'>> = {
   header_contract: 'header_contract',
   open_redirect: 'header_contract',
   cors_credentialed_read: 'header_contract',
@@ -39,10 +32,6 @@ export function kernelFamilyOf(oracle: KisOracle): KisKernelFamily | null {
   if (oracle === 'access_control' || oracle === 'intra_tenant_rbac_bfla') return 'access_control'
   return Object.hasOwn(CAPSULE_FAMILY_OF, oracle) ? CAPSULE_FAMILY_OF[oracle]! : null
 }
-
-/** The captured `browser_exec` kernel input, verbatim (capture stored the exact dispatched input). */
-export const hydrateBrowserExecInput = (s: KisBrowserExecSnapshotV1): BrowserExecInput =>
-  s.browserExec
 
 /** The captured `oob_custody` kernel input under the public replay key (signed tokens re-signed per binding). */
 export const hydrateOobCustodyInput = (s: KisOobCustodySnapshotV1): OobCustodyInput =>

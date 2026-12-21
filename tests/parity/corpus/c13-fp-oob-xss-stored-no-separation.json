@@ -5,7 +5,7 @@
   "description": "C13 rejecting FP: a claimed stored XSS whose render reused the writer browser context, started before the write completed, or carried the payload in its own navigation shows reflection or session state, not persistence. browser_exec fails closed; the separate-context render twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

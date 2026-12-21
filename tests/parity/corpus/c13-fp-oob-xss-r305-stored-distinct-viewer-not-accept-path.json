@@ -5,7 +5,7 @@
   "description": "R3-05 rejecting FP (stored principal separation is a floor, not an accept path): a writer persona and a DISTINCT viewer persona on distinct credential contexts, yet the render navigation itself carried the payload, the render started before the write completed, the viewer clean twin also fired the sink, or the clean twin was rendered under the writer persona and context; all fail closed. The same distinct viewer with a silent same-viewer clean twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

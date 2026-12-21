@@ -73,7 +73,6 @@ const TENANCY_DEFECT_OF_MODE: Readonly<Record<string, DefectId>> = {
 function flawShapeOf(s: KernelInputSnapshotV1): FlawShape {
   if (
     s.scenario !== undefined ||
-    s.browserExec !== undefined ||
     s.headerContract !== undefined ||
     s.oobCustody !== undefined ||
     s.causal !== undefined

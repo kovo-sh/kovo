@@ -5,7 +5,7 @@
   "description": "PEEL4 rejecting FP: page identity folds an id segment with a file extension (<uuid>.svg -> :id.svg) and a probe confirms when at least one nonce-verified callback ran on the probe page beside further target-origin frames. A probe executing only in frames of other pages, an external or opaque frame beside the on-page one, a clean twin of another extension / directory / named file, a login or error twin document, and inert or reflected text without a sink call must still reject. The confirming twins are a same-origin child preview frame beside the on-page callback and a stored uploaded object twinned by another object of the same route.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts",
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts",
       "src/server/kernel/support/browser-page-route.ts"
     ],
     "classes": [

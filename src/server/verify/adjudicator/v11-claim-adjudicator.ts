@@ -1,8 +1,8 @@
 /**
  * Host verify-plane KIS wiring + body codec shared by live tenancy / RBAC verification.
  *
- * `liveKernelKisTaps` is the ONE live Kernel-Input Snapshot wiring for host-brokered tenancy / RBAC / browser_exec /
- * header_contract / causal_authz verification
+ * `liveKernelKisTaps` is the ONE live Kernel-Input Snapshot wiring for host-brokered tenancy / RBAC /
+ * header_contract / causal_authz (browser_exec included) verification
  * (`persistV11Kis`, best-effort and secret-free), and `parseJsonSafe` decodes a raw JSON or clean RSC Flight NDJSON
  * response body. The offline v11 claim adjudicator that used to live here had no production caller and is deleted;
  * golden replays call the pure kernel oracles directly (`scripts/lib/golden-kernel-corpus.ts`).
@@ -19,7 +19,7 @@ import type {
   NonAuthzSnapshotRequest, NonAuthzSnapshotTap, NonAuthzSnapshotVerdict,
 } from '../inline/non-authz-dispatch.ts'
 import {
-  captureBrowserExecSnapshot, captureCausalProofSnapshot, captureHeaderContractSnapshot, captureIntraTenantRbacSnapshot,
+  captureCausalProofSnapshot, captureHeaderContractSnapshot, captureIntraTenantRbacSnapshot,
   captureOobCustodySnapshot,
   captureTenancyCanarySnapshot, saveKernelInputSnapshot,
   type KernelInputSnapshotV1, type KisCaptureMeta, type KisPersona, type KisStoreLike,
@@ -96,18 +96,15 @@ export function persistV11Kis(
   }
 }
 
-/** C94 M6: one non-authz kernel evaluation -> its family's key-safe capsule (exhaustive over the recorded families). */
+/**
+ * C94 M6: one non-authz kernel evaluation -> its family's key-safe capsule (`oob_custody`, the one recorded family;
+ * widening `NonAuthzSnapshotRequest` is a compile error here until the new family has a capsule).
+ */
 function captureNonAuthzSnapshot(
   req: NonAuthzSnapshotRequest, v: NonAuthzSnapshotVerdict, meta: KisCaptureMeta,
 ): KernelInputSnapshotV1 {
-  switch (req.family) {
-    case 'browser_exec': return captureBrowserExecSnapshot(req.input, v, meta)
-    case 'oob_custody': return captureOobCustodySnapshot(req.input, v, meta)
-    default: {
-      const unrecorded: never = req
-      throw new TypeError(`kis: no capsule for non-authz family ${JSON.stringify(unrecorded)}`)
-    }
-  }
+  const oob: Extract<NonAuthzSnapshotRequest, { readonly family: 'oob_custody' }> = req
+  return captureOobCustodySnapshot(oob.input, v, meta)
 }
 
 /** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onRbacKernel` / `onTenancyCanaryEvaluated`). */

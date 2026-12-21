@@ -11,7 +11,10 @@
  */
 import { createHash } from 'node:crypto'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
-import type { BrowserExecInput, BrowserNavigation } from '../../kernel/oracles/browser-exec.ts'
+import type {
+  BrowserNavigation,
+  BrowserSinkCustody,
+} from '../../kernel/causal/adapters/browser-exec-parity.ts'
 import type { IntraTenantRolePremise } from '../../kernel/index.ts'
 import { exchangeAuthHeaderPredicate } from '../../kernel/support/request-credentials.ts'
 import type { WireHeadersLike } from '../../kernel/wire-leaves.ts'
@@ -156,37 +159,19 @@ function sanitizeCredentialFingerprint(v: string): string {
 }
 
 /**
- * `browser_exec` capsule sanitization: browser-context ids (a credential-session identity) become stable fingerprints
- * (the kernel only compares them for equality), host-read URLs / page templates run through `redact()` with the
- * host-minted sink nonce shielded (kernel evidence, never a credential). Idempotent.
+ * `browser_exec` causal sink custody: each executing context's host-read frame URL runs through canary-shielded
+ * `redact()` (the sink nonce stays verbatim). The gate reads only the frame's origin and path, which redaction of a
+ * query never changes; `about:srcdoc` passes through.
  */
-function sanitizeBrowserExecInput(input: BrowserExecInput): BrowserExecInput {
-  const keep = [input.sinkNonce.nonce]
-  const str = (v: string) => redactKeepingCanaries(v, keep)
+function sanitizeSinkCustody(c: BrowserSinkCustody, str: (v: string) => string): BrowserSinkCustody {
   const nav = (n: BrowserNavigation): BrowserNavigation => ({
     ...n,
-    browserContextId: fingerprint(n.browserContextId),
-    pathTemplate: str(n.pathTemplate),
-    ...(n.executingContexts
-      ? {
-          executingContexts: {
-            ...n.executingContexts,
-            tuples: n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) })),
-          },
-        }
-      : {}),
-    ...(n.documentLoad
-      ? { documentLoad: { ...n.documentLoad, finalUrl: str(n.documentLoad.finalUrl) } }
-      : {}),
+    executingContexts: {
+      ...n.executingContexts,
+      tuples: n.executingContexts.tuples.map(t => ({ ...t, frameUrl: str(t.frameUrl) })),
+    },
   })
-  return {
-    ...input,
-    probe: nav(input.probe),
-    ...(input.cleanTwin ? { cleanTwin: nav(input.cleanTwin) } : {}),
-    ...(input.write
-      ? { write: { ...input.write, browserContextId: fingerprint(input.write.browserContextId) } }
-      : {}),
-  }
+  return { ...c, probe: nav(c.probe), twin: nav(c.twin) }
 }
 
 /** Token68-safe fingerprint spelling: a wire credential keeps its auth scheme and stays one kernel-readable token. */
@@ -355,6 +340,8 @@ function sanitizeCausalInput(
     kernelMaskedCredential(v) || (forged !== null && v.trim() === forged)
   const exchange = (e: CausalExchange) => sanitizeRawFact(e, canaries, masked, credentialValues)
   const ledger = c.ledger.map(exchange)
+  if (c.family === 'browser_exec')
+    return { ...c, ledger, sinkCustody: sanitizeSinkCustody(c.sinkCustody, str) }
   if (c.family !== 'blind_exec') {
     if (!('runWide' in c) || c.runWide === undefined) return { ...c, ledger }
     // Run-wide prior exchanges are the same raw fact rows (every persona, every sibling worker): one sanitizer for both.
@@ -554,8 +541,6 @@ export function sanitizeKernelInputSnapshotWith(
     // PGI E5: vault atoms are run-scoped HMACs; a prober identity redaction would rewrite is withheld whole.
     ...(s.runGrantCustody ? { runGrantCustody: sanitizeCustodyPlane(s.runGrantCustody, str) } : {}),
   }
-  if (s.browserExec !== undefined)
-    return { ...s, ...envelope, browserExec: sanitizeBrowserExecInput(s.browserExec) }
   if (s.headerContract !== undefined)
     return { ...s, ...envelope, headerContract: sanitizeHeaderContractInput(s.headerContract) }
   if (s.oobCustody !== undefined)

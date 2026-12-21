@@ -5,7 +5,7 @@
   "description": "C55-K5 rejecting FP: a payload executing in a sandboxed iframe or a CSP-sandboxed document runs in an opaque origin, not the target origin. Every verified callback must carry a Chromium-attested runtime origin equal to the target origin, from a frame of the probe page, with no callback tuple omitted, and the clean twin's WireTap top-level document must be a 2xx of that same page. The attested same-page variant confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

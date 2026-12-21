@@ -58,14 +58,18 @@ export const ORACLE_LANES = [
   },
   {
     id: 'browser',
-    oracleFiles: ['src/server/kernel/oracles/browser-exec.ts'],
+    // P2-2B-3: causal `browser_exec` (the Playwright custody gate and the `browser_sink` leaf).
+    oracleFiles: [
+      'src/server/kernel/causal/adapters/browser-exec-parity.ts',
+      'src/server/kernel/causal/effects/browser-sink-effect.ts',
+    ],
     rejectCodes: ['browser'],
     buckets: [
       'xss_stored_privileged_writer',
-      'xss_stored_missing_write',
-      'xss_executing_frame_off_page',
-      'xss_clean_twin_not_same_page',
-      'xss_no_sink_witness',
+      'browser_exec_stored_write_missing',
+      'executing_frame_off_page',
+      'clean_twin_not_same_page',
+      'binding_not_invoked',
     ],
   },
   {

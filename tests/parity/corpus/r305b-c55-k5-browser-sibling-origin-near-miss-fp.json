@@ -5,7 +5,7 @@
   "description": "R3-05 second-round reviewer FP for C55-K5: the payload must execute in the exact target origin on the probe page, and the clean twin must render that exact page. A sandbox user-content sibling subdomain (frame and/or runtime origin), a target tuple followed by a sibling-subdomain tuple, an http scheme downgrade of the runtime origin, frame URL or twin document, data: / javascript: frame URLs, an empty / non-string runtime origin, a deeper-path frame, a 302 / 0-status or about:blank twin document, and a privileged / explicitly undeclared / null stored writer all reject. Confirming twins: query/fragment + default-port frames with a 203 twin document, and a wire-attested anonymous stored writer viewed by another principal.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

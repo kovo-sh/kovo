@@ -5,7 +5,7 @@
   "description": "C13 rejecting FP: the page's own static script calls the sink binding, so the uninjected clean twin fires too; a missing clean twin, a twin without the binding installed, or a twin that itself carried the payload cannot exclude this. browser_exec fails closed; the silent-twin case confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

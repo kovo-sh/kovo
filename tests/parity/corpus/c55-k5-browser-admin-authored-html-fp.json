@@ -5,7 +5,7 @@
   "description": "C55-K5 rejecting FP: an admin persona intentionally authors HTML / SVG / template content that executes when principal_b views it. Privileged-role authoring is the feature, not stored XSS; an undeclared writer (unknown persona id, or an anonymous write the broker did not attest credential-free) fails closed. A declared low writer and a wire-attested credential-free anonymous writer confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

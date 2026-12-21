@@ -3,29 +3,15 @@
  *
  *   serial_twin_race  per-twin fresh-state custody + numeric conserved-state readbacks read from HOST-recorded
  *                     readback exchanges that strictly bracket their batch (never worker-supplied numbers) and all
- *                     target one resource (`raceReadbackTargetIdentity`, each twin's own token abstracted);
- *   browser_exec      `HostExecutionAttestor` snapshots (isolated `exposeBinding` sink) of the probe navigation and
- *                     its clean twin, plus the host-minted per-run sink nonce.
+ *                     target one resource (`raceReadbackTargetIdentity`, each twin's own token abstracted).
  *
  * Nothing here decides a verdict: missing or malformed host evidence stays absent so the kernel rejects fail-closed.
  */
-import type {
-  BrowserBindingChannel,
-  BrowserExecutionAttestation,
-} from '../../boundary/browser/scoped-browser-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
-import type {
-  BrowserDocumentLoad,
-  BrowserExecInput,
-  BrowserExecutingContexts,
-  BrowserNavigation,
-  BrowserWriteStep,
-} from '../../kernel/oracles/browser-exec.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../kernel/support/host-order.ts'
 import type { HostSpanStamp } from '../../kernel/support/host-order.ts'
 import type { TranscriptStore, VerifyTranscriptRecord } from '../../verify-claims.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { raceReadbackTargetIdentity } from './race-twin-request-identity.ts'
 
 // ===== serial_twin_race: fresh-state custody + conserved-state readbacks =====
@@ -192,164 +178,5 @@ export function raceBatchStateOf(
       batchIds,
     ),
     stateAfter: readbackValue(transcript, twin.afterReadId, custody.statePath, 'after', batchIds),
-  }
-}
-
-// ===== browser_exec: isolated execution-attestor custody =====
-
-/** One host-driven navigation observed through a `HostExecutionAttestor` isolated sink binding. */
-export interface CustodyAttestedNavigation {
-  readonly navigationId: string
-  readonly browserContextId: string
-  readonly persona: string | null
-  readonly origin: string
-  readonly pathTemplate: string
-  readonly startedAtMs: number
-  readonly endedAtMs: number
-  /** `HostExecutionAttestor.attachToPage` resolved true before any page script ran. */
-  readonly bindingInstalled: boolean
-  /** Host-computed: the navigation request itself (URL incl. fragment, body, headers) carried the sink nonce. */
-  readonly carriesNonce: boolean
-  /** `HostExecutionAttestor.snapshot()` taken when the navigation settled. */
-  readonly attestation: BrowserExecutionAttestation
-  /** WireTap top-level document load of the navigation; `null` = none recorded (a clean twin then rejects). */
-  readonly documentLoad: BrowserDocumentLoad | null
-}
-
-/** Host isolated-binding sink custody of one browser trace (probe + same-page clean twin). */
-export interface CustodyBrowserSinkCustody {
-  /** Run the host minted the sink nonce for. */
-  readonly runId: string
-  /** Host-minted per-run sink nonce (`HostExecutionAttestor.nonce` of the probe navigation). */
-  readonly sinkNonce: string
-  readonly probe: CustodyAttestedNavigation
-  /** Uninjected twin of the same page with the binding installed; `null` = never run (kernel rejects). */
-  readonly cleanTwin: CustodyAttestedNavigation | null
-  /** Planting write (stored XSS only); `null` = none recorded. */
-  readonly write: BrowserWriteStep | null
-  /** Informational: variant input reflected in markup (never sufficient on its own). */
-  readonly reflectedInMarkup: boolean
-}
-
-/**
- * Every verified callback's `(frameUrl, runtimeOrigin)` tuple of the attestor snapshot, relayed verbatim; tuples the
- * attestor ceiling dropped stay counted in `omitted`. A snapshot without tuples (re-derived custody) forwards `null`.
- */
-function executingContextsOf(a: BrowserExecutionAttestation): BrowserExecutingContexts | null {
-  if (a.callbacks === undefined) return null
-  return {
-    tuples: a.callbacks.map(c => ({ frameUrl: c.frameUrl, runtimeOrigin: c.runtimeOrigin })),
-    omitted: a.callbackCount - a.callbacks.length,
-  }
-}
-
-/**
- * C94 M1 quiesce breach: the navigation saw a call presenting another armed nonce of the run that was NOT settled
- * strictly before the navigation started (still in flight, or settled during it). Concurrent custody cannot be told
- * apart from the page under test, so such a clean twin fails closed (`browser_exec_twin_quiesce_breach`).
- */
-export function quiesceBreached(
-  nav: Pick<CustodyAttestedNavigation, 'startedAtMs'> & {
-    readonly attestation: Pick<BrowserExecutionAttestation, 'priorNonceCalls'>
-  },
-): boolean {
-  const p = nav.attestation.priorNonceCalls
-  return p.unsettled > 0 || (p.latestSettledAtMs !== null && p.latestSettledAtMs >= nav.startedAtMs)
-}
-
-/**
- * Binding calls that mark the binding invoked: every verified and rejected call, plus prior-round nonce calls unless
- * each one's nonce settled strictly before the navigation started (a stored variant input of an earlier round, not a page
- * script; exempt so it cannot poison a later round's clean twin).
- */
-function invokingCalls(nav: CustodyAttestedNavigation): number {
-  const a = nav.attestation
-  const prior = a.priorNonceCalls
-  const exempt = quiesceBreached(nav) ? 0 : prior.settled
-  return a.callbackCount + a.rejectedAttempts + prior.settled + prior.unsettled - exempt
-}
-
-/**
- * Kernel `browser_exec` default nonce floor (`NONCE_MIN_CHARS`): a sink nonce this long is full-entropy, so the kernel
- * judges it on its `isolated_binding` channel; a shorter one is a compact nonce it admits only on the alias channel.
- * Drift fails closed either way (the kernel rejects a witness on the other channel), never confirms.
- */
-const KERNEL_FULL_ENTROPY_NONCE_CHARS = 22
-
-/**
- * Kernel witness channel of one host-verified callback. The run's collision-checked 2-char alias is the same attestor
- * presenting the same nonce: with a full-entropy sink nonce (every production mint, `mintBrowserExecNonce`) its call
- * is an `isolated_binding` witness exactly as the long binding's; only a compact nonce rides `isolated_short_binding`,
- * the one channel the kernel admits it on. Projecting the alias onto the compact channel for a full nonce would make
- * every executed alias variant input unconfirmable (`xss_not_isolated_binding`).
- */
-function witnessChannelOf(
-  channel: BrowserBindingChannel,
-  sinkNonce: string,
-): BrowserBindingChannel {
-  switch (channel) {
-    case 'isolated_binding':
-      return channel
-    case 'isolated_short_binding':
-      return sinkNonce.length >= KERNEL_FULL_ENTROPY_NONCE_CHARS ? 'isolated_binding' : channel
-    default:
-      return assertNever(channel)
-  }
-}
-
-/**
- * Kernel navigation of an attested visit. Every host-verified callback (matching attestor nonce, frame bound at
- * callback time, attested origin + time) becomes a witness on its kernel channel (`witnessChannelOf`), carrying the
- * attestor's own nonce so the kernel compares it against the minted one.
- */
-function attestedNavigationOf(
-  nav: CustodyAttestedNavigation,
-  sinkNonce: string,
-): BrowserNavigation {
-  const a = nav.attestation
-  const witnessed = a.verified && a.callbackCount > 0
-  return {
-    navigationId: nav.navigationId,
-    browserContextId: nav.browserContextId,
-    persona: nav.persona,
-    origin: nav.origin,
-    pathTemplate: nav.pathTemplate,
-    startedAtMs: nav.startedAtMs,
-    endedAtMs: nav.endedAtMs,
-    bindingInstalled: nav.bindingInstalled,
-    bindingInvoked: invokingCalls(nav) > 0,
-    carriesNonce: nav.carriesNonce,
-    witnesses: witnessed
-      ? (a.callbacks ?? []).map(c => ({
-          nonce: a.nonce,
-          origin: c.runtimeOrigin ?? '',
-          context: witnessChannelOf(c.channel, sinkNonce),
-          bindingInvoked: true,
-          navigationId: nav.navigationId,
-          observedAtMs: c.attestedAt,
-        }))
-      : [],
-    executingContexts: executingContextsOf(a),
-    documentLoad: nav.documentLoad,
-  }
-}
-
-/** Kernel `browser_exec` input from host isolated-binding custody (run / origin binding is checked by the kernel). */
-export function attestedBrowserExecInput(args: {
-  readonly runId: string
-  readonly vulnClass: string
-  readonly targetOrigin: string
-  readonly custody: CustodyBrowserSinkCustody
-}): BrowserExecInput {
-  const c = args.custody
-  return {
-    vulnClass: args.vulnClass,
-    runId: args.runId,
-    targetOrigin: args.targetOrigin,
-    sinkNonce: { runId: c.runId, nonce: c.sinkNonce },
-    probe: attestedNavigationOf(c.probe, c.sinkNonce),
-    cleanTwin: c.cleanTwin === null ? null : attestedNavigationOf(c.cleanTwin, c.sinkNonce),
-    write: c.write,
-    reflectedInMarkup: c.reflectedInMarkup,
   }
 }

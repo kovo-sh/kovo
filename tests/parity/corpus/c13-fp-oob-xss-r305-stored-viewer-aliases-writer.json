@@ -5,7 +5,7 @@
   "description": "R3-05 rejecting FP (stored principal separation): a stored client-side execution claim whose viewer is only a relabelled writer. A viewer persona label distinct from the writer but holding the writer credential session (same host context identity), a writer rendering its own stored content under fresh contexts, a clean twin rendered by a different persona than the probe viewer, and a writer with no persona all fail closed; a distinct viewer credential with a same-viewer clean twin confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

@@ -5,7 +5,7 @@
   "description": "C56-H2 rejecting FP: a 12-char (72-bit) compact sink nonce confirms only when host-minted (mintedByHost) AND witnessed through the run's collision-checked 2-char alias channel with a silent clean twin. An unattested / caller-chosen compact nonce, a compact nonce on the long-binding channel, < 12 chars, < 8 distinct chars, or a clean twin firing on the alias all fail closed; the attested silent-twin variant confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

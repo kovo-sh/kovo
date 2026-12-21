@@ -140,12 +140,11 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   { file: 'src/server/kernel/oracles/field-scope-rls.ts', symbols: ['evaluateFieldScopeRls'] },
   // Council Option C Move 5: pure byte-level, dialect-free flow-canary oracle, bound on the `createKernel()` facade only.
   { file: 'src/server/kernel/oracles/flow-canary.ts', symbols: ['evaluateFlowCanary'] },
-  // C13 S5: the six pure sync non-authz custody oracles, relayed by `src/server/verify/inline/non-authz-dispatch.ts`
+  // C13 S5: the pure sync non-authz custody oracles, relayed by `src/server/verify/inline/non-authz-dispatch.ts`
   // (layer `verify`, not kernel) from the live `prove.*` seams and the transcript adjudicator.
   { file: 'src/server/kernel/oracles/compute-expr.ts', symbols: ['evaluateComputeExprOracle'] },
   { file: 'src/server/kernel/oracles/query-differential.ts', symbols: ['evaluateQueryDifferentialOracle'] },
   { file: 'src/server/kernel/oracles/oob-custody.ts', symbols: ['evaluateOobCustody'] },
-  { file: 'src/server/kernel/oracles/browser-exec.ts', symbols: ['evaluateBrowserExec'] },
   // CSO-R3: the three pure cross-site browser-stack oracles, relayed by the `prove-cross-site-*` settlement modules
   // (layer `verify`) and never dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot find them.
   { file: 'src/server/kernel/oracles/browser-csrf.ts', symbols: ['evaluateBrowserCsrf'] },

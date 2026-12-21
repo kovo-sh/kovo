@@ -7,6 +7,9 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
  * A clean twin that saw a concurrent (unsettled) armed nonce of the run fire is a quiesce breach (`inconclusive`).
  * The host twin controls fail closed on their own codes: a stored clean twin whose request fingerprint drifts from
  * the probe's (B3), and a reflected probe's inert-mint control that also fired or could not run conclusively (B4).
+ * The causal producer (`prove-causal-browser-exec-producer.ts`) names what it could not arm: no clean twin, a navigation
+ * whose WireTap document load the round's sealed ledger never recorded, or a stored round without a recorded write;
+ * a judged class outside `xss_stored` / `xss_reflected` / `xss_dom` is never settled (`taxonomy_unclassified`).
  */
 const HOST = {
   browser_exec_ambiguous_role: 'inconclusive',
@@ -23,57 +26,70 @@ const HOST = {
   browser_exec_twin_quiesce_breach: 'inconclusive',
   // A live page's own script surface (route handler, nonce-carrying URL or typed value) could have delivered the nonce.
   browser_exec_live_witness_self_tainted: 'integrity',
+  browser_exec_unsupported_class: 'taxonomy_unclassified',
+  browser_exec_clean_twin_missing: 'flash_suppliable',
+  browser_exec_probe_load_unsealed: 'inconclusive',
+  browser_exec_twin_load_unsealed: 'inconclusive',
+  browser_exec_stored_write_missing: 'inconclusive',
+  browser_exec_stored_write_unrecorded: 'inconclusive',
 } as const satisfies Record<string, NonRefutedRejectClass>
 
 /** Codes the browser-exec settlement may reject with before the kernel runs (a compile error for anything else). */
 export type BrowserExecSettlementRejectCode = keyof typeof HOST
 
-/** `browser_exec` (XSS) oracle reject codes (`kernel/oracles/browser-exec.ts`). */
+/**
+ * `browser_exec` (XSS) causal reasons the settlement relays as its machine code (`relayBrowserExecCausal`): the
+ * Playwright custody gate (`kernel/causal/adapters/browser-exec-parity.ts`) and the `browser_sink` leaf
+ * (`kernel/causal/effects/browser-sink-effect.ts`). Any other kernel refusal relays its causal stage code.
+ */
 export const BROWSER_REJECT_CODES: OracleRejectCodes = {
   registry: 'browser',
   kernel: {
-    xss_unsupported_class: 'taxonomy_unclassified',
-    xss_missing_clean_twin: 'flash_suppliable',
-    xss_malformed_input: 'integrity',
-    xss_nonce_mismatch: 'integrity',
-    xss_nonce_run_mismatch: 'integrity',
-    xss_clean_twin_origin_unobserved: 'flash_suppliable',
-    // C55-K5: host custody gaps (callback tuples / twin WireTap document / declared writer privilege never attested).
-    xss_executing_context_unattested: 'integrity',
-    xss_clean_twin_document_unattested: 'flash_suppliable',
+    sink_custody_malformed: 'integrity',
+    witness_nonce_mismatch: 'integrity',
+    probe_frame_load_unbound: 'integrity',
+    clean_twin_load_unbound: 'integrity',
+    clean_twin_unsealed: 'integrity',
+    stored_write_unsealed: 'integrity',
+    execution_write_mismatch: 'integrity',
+    stored_nonce_not_host_minted: 'integrity',
+    // C55-K5: host custody gaps (callback tuples / declared writer privilege / viewer persona never attested).
+    executing_context_unattested: 'integrity',
     xss_stored_writer_undeclared: 'flash_suppliable',
+    viewer_not_attested_persona: 'flash_suppliable',
   },
   host: HOST,
   refuted: {
-    xss_binding_not_invoked: true,
-    xss_clean_twin_binding_absent: true,
-    xss_clean_twin_fired: true,
-    xss_clean_twin_injected: true,
-    xss_clean_twin_not_same_page: true,
-    // C-BIND-2D browser_exec: clean twin navigated another origin than the target.
-    xss_clean_twin_origin_unbound: true,
-    xss_clean_twin_persona_mismatch: true,
-    // C55-K5: twin document is another page than the one the variant input executed in.
-    xss_clean_twin_document_mismatch: true,
+    binding_not_invoked: true,
+    probe_binding_absent: true,
+    witness_not_isolated_binding: true,
+    witness_origin_mismatch: true,
+    witness_out_of_navigation: true,
+    sink_nonce_weak: true,
+    compact_nonce_not_host_minted: true,
+    clean_twin_not_independent: true,
+    clean_twin_binding_absent: true,
+    clean_twin_fired: true,
+    clean_twin_injected: true,
+    clean_twin_unserved: true,
+    clean_twin_load_carries_payload: true,
+    // The clean twin rendered another page (origin / operation) than the one the variant input executed in.
+    clean_twin_not_same_page: true,
     // C55-K5: opaque (`CSP: sandbox` / sandboxed iframe) or foreign executing context; frame of another page.
-    xss_executing_context_origin_mismatch: true,
-    xss_executing_frame_off_page: true,
-    xss_no_sink_witness: true,
-    xss_not_isolated_binding: true,
-    xss_origin_mismatch: true,
-    xss_probe_binding_absent: true,
-    // Lead admission only (never a lead): raw reflection with no executing-sink witness.
-    xss_raw_reflection_only: true,
-    xss_reflected_navigation_lacks_payload: true,
-    xss_stored_missing_write: true,
-    xss_stored_not_after_write: true,
-    xss_stored_persona_missing: true,
+    executing_context_origin_mismatch: true,
+    executing_frame_off_page: true,
+    reflected_navigation_lacks_payload: true,
+    reflected_load_lacks_payload: true,
+    stored_render_carries_payload: true,
+    stored_write_lacks_sink_nonce: true,
+    stored_write_unserved: true,
+    anon_writer_credentialed: true,
     // C55-K5: privileged-role authoring of rendered HTML / SVG / template content is the feature, not XSS.
     xss_stored_privileged_writer: true,
-    xss_stored_render_carries_payload: true,
-    xss_stored_same_context: true,
-    xss_stored_self_render: true,
-    xss_weak_nonce: true,
-    xss_witness_out_of_navigation: true,
+    // 3k3 stored view: twin before write before view, the twin the viewer's own visit, writer != viewer.
+    clean_twin_after_sink_write: true,
+    frame_precedes_sink_write: true,
+    clean_twin_not_viewer: true,
+    frame_is_writer_self_render: true,
   },
 }

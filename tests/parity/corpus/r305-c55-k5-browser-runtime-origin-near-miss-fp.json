@@ -5,7 +5,7 @@
   "description": "R3-05 reviewer FP for C55-K5: executing-context, twin-document and writer-privilege custody must fail closed on near-miss shapes. An inherited-origin srcdoc frame, a blob: frame, an uppercase opaque origin, a port / path-bearing runtime origin, userinfo or relative frame URLs, negative / string / absent omitted counts, an over-ceiling or non-array tuple list, custody fields attached to the wrong navigation, a twin document that redirected off-origin or to another page, a string / 304 / userinfo twin status or URL, and case-variant, padded, array or misplaced writer privileges all reject. The attested same-page reflected render and the declared low writer stored render confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/browser-exec.ts"
+      "src/server/kernel/causal/adapters/browser-exec-parity.ts"
     ],
     "classes": [
       "browser_exec",

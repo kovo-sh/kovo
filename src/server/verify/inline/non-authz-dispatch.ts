@@ -9,14 +9,12 @@
  *   compute_expr        ssti / cmdi / code_eval           (2 host-minted math challenges + benign literal control)
  *   query_differential  sqli_boolean / sqli_error / nosqli (baseline ~ true != false over 2 independent pairs)
  *   oob_custody         ssrf / xxe / blind_oob            (HTTP-only HMAC token + inert-carrier control twin)
- *   browser_exec        xss_stored / xss_reflected / xss_dom (isolated sink binding + clean-twin navigation)
  *   protocol_state      jwt_oauth / csrf / race_condition / mass_assignment / prototype_pollution / step_up_bypass
  *   timing_dose         blind_time_sqli / blind_time_cmdi (interleaved multi-dose trials, linear sleeps only)
  *   signed_url_policy   signed_url_upload_policy          (host-claim only: handler witness in signed-url-handler-witness.ts)
  */
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { evaluateBrowserExec, type BrowserExecInput } from '../../kernel/oracles/browser-exec.ts'
 import {
   evaluateComputeExprOracle,
   type ComputeExprInput,
@@ -47,7 +45,6 @@ export type NonAuthzOracleFamily =
   | 'compute_expr'
   | 'query_differential'
   | 'oob_custody'
-  | 'browser_exec'
   | 'protocol_state'
   | 'timing_dose'
 
@@ -55,7 +52,6 @@ export type NonAuthzCustodyRequest =
   | { readonly family: 'compute_expr'; readonly input: ComputeExprInput }
   | { readonly family: 'query_differential'; readonly input: QueryDiffInput }
   | { readonly family: 'oob_custody'; readonly input: OobCustodyInput }
-  | { readonly family: 'browser_exec'; readonly input: BrowserExecInput }
   | { readonly family: 'protocol_state'; readonly input: ProtocolStateOracleRequest }
   | { readonly family: 'timing_dose'; readonly input: TimingDoseInput }
 
@@ -65,7 +61,7 @@ export type NonAuthzCustodyRequest =
  */
 export type NonAuthzSnapshotRequest = Extract<
   NonAuthzCustodyRequest,
-  { readonly family: 'browser_exec' | 'oob_custody' }
+  { readonly family: 'oob_custody' }
 >
 
 /** The relayed kernel verdict a KIS capsule records (the custody outcome's verbatim kernel fields). */
@@ -154,10 +150,6 @@ export function dispatchNonAuthzCustody(req: NonAuthzCustodyRequest): NonAuthzCu
         ...outcome(f, v.oracle, v, v.reasonCode, v.probeExchangeId),
         boundaryTier: v.boundaryTier,
       }
-    }
-    case 'browser_exec': {
-      const v = evaluateBrowserExec(req.input)
-      return outcome(f, v.oracle, v, v.reasonCode, v.navigationId)
     }
     case 'protocol_state': {
       const v = evaluateProtocolStateOracle(req.input)

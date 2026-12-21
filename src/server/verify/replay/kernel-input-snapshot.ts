@@ -8,7 +8,6 @@
  *
  * Diagnostic data only: snapshots never feed a finding, receipt, or verdict.
  */
-import type { BrowserExecInput } from '../../kernel/oracles/browser-exec.ts'
 import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import type { BrowserCrossOriginReadWitness, BrowserNavCarrier, HeaderContractInput, HeaderContractVerdict } from '../../kernel/index.ts'
 import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
@@ -62,7 +61,7 @@ export {
   headerMapToLines, hydrateFlowCanaryInput, hydrateIntraTenantRbacInput, hydrateTenancyCanaryInput,
 } from './kernel-input-snapshot-hydrator.ts'
 export {
-  hydrateBrowserExecInput, hydrateCausalProofInput, hydrateHeaderContractInput, hydrateOobCustodyInput, kernelFamilyOf,
+  hydrateCausalProofInput, hydrateHeaderContractInput, hydrateOobCustodyInput, kernelFamilyOf,
   type KisKernelFamily,
 } from './kis-capsule-hydrate.ts'
 
@@ -74,7 +73,7 @@ export const KIS_SCHEMA_VERSION = 1 as const
 export const KIS_RECORD_CODEC = 'kis-tagged/v1' as const
 
 export type KisOracle =
-  | 'flow_canary' | 'tenancy_canary' | 'access_control' | 'matrix_sweep' | 'browser_exec' | 'header_contract' | (string & {})
+  | 'flow_canary' | 'tenancy_canary' | 'access_control' | 'matrix_sweep' | 'header_contract' | (string & {})
 export type KisOutcome = 'confirmed' | 'rejected'
 
 /** One exchange as the kernel saw it (union of the flow/tenancy/RBAC exchange shapes). */
@@ -196,16 +195,6 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
 }
 /** Exchange-fact families (flow / tenancy / RBAC): the kernel input is hydrated from `facts` + `claims`. */
 export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
-  readonly browserExec?: never; readonly headerContract?: never; readonly oobCustody?: never; readonly causal?: never
-}
-/**
- * `browser_exec` (`xss_stored` / `xss_reflected` / `xss_dom`; persisted `oracle: 'browser_exec'`, discriminated by
- * `browserExec`): the kernel sees host-attested navigations, not HTTP facts, so the capsule carries the sanitized
- * kernel input itself (`claims.probe` = probe navigation id,
- * `claims.anchor` = the planting write exchange id or `null`, `claims.controls` = the clean-twin navigation id).
- */
-export interface KisBrowserExecSnapshotV1 extends KisSnapshotEnvelope {
-  readonly browserExec: BrowserExecInput
   readonly headerContract?: never; readonly oobCustody?: never; readonly causal?: never
 }
 /** Plain host witness of a persisted wire exchange (the symbol brand + seal never survive JSON; hydrate re-mints both). */
@@ -241,7 +230,7 @@ export type KisHeaderContractInput =
  */
 export interface KisHeaderContractSnapshotV1 extends KisSnapshotEnvelope {
   readonly headerContract: KisHeaderContractInput
-  readonly browserExec?: never; readonly oobCustody?: never; readonly causal?: never
+  readonly oobCustody?: never; readonly causal?: never
 }
 /**
  * C94 M6 `oob_custody` (`ssrf` / `xxe` / `blind_oob`; persisted `oracle: 'oob_custody'`, discriminated by `oobCustody`):
@@ -249,7 +238,7 @@ export interface KisHeaderContractSnapshotV1 extends KisSnapshotEnvelope {
  */
 export interface KisOobCustodySnapshotV1 extends KisSnapshotEnvelope {
   readonly oobCustody: KisOobCustodyInput
-  readonly browserExec?: never; readonly headerContract?: never; readonly causal?: never
+  readonly headerContract?: never; readonly causal?: never
 }
 /**
  * C95-S1E `causal_authz` (`schemaVersion: 3`, discriminated by `causal`): the exact `kernel.evaluateCausalProof` request of
@@ -257,11 +246,11 @@ export interface KisOobCustodySnapshotV1 extends KisSnapshotEnvelope {
  */
 export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
   readonly causal: KisCausalProofInput
-  readonly browserExec?: never; readonly headerContract?: never; readonly oobCustody?: never
+  readonly headerContract?: never; readonly oobCustody?: never
 }
 /** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule). */
 export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
-  KisExchangeSnapshotV1 | KisBrowserExecSnapshotV1 | KisHeaderContractSnapshotV1 | KisOobCustodySnapshotV1 | KisCausalSnapshotV3>
+  KisExchangeSnapshotV1 | KisHeaderContractSnapshotV1 | KisOobCustodySnapshotV1 | KisCausalSnapshotV3>
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
 type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never } : never
 export interface KisCaptureMeta {
@@ -413,27 +402,6 @@ export function captureIntraTenantRbacSnapshot(
 /** A relayed non-authz kernel verdict (`dispatchNonAuthzCustody` outcome or the family's own evaluator). */
 export interface KisNonAuthzVerdict { readonly confirmed: boolean; readonly reasonCode: string; readonly reason: string }
 
-/** One `browser_exec` kernel evaluation (the exact dispatched input, host mint attestation included) + its verdict. */
-export function captureBrowserExecSnapshot(
-  input: BrowserExecInput, verdict: KisNonAuthzVerdict, meta: KisCaptureMeta = {},
-): KisBrowserExecSnapshotV1 {
-  const reasonCode = verdict.confirmed ? null : verdict.reasonCode
-  const navigationPersonas = [input.probe.persona, input.cleanTwin?.persona ?? null, input.write?.persona ?? null]
-  const personas = new Map((meta.personas ?? []).map(p => [p.handle, p]))
-  for (const h of navigationPersonas) if (h && !personas.has(h)) personas.set(h, { handle: h, tenantRef: null, role: null })
-  return {
-    schemaVersion: KIS_SCHEMA_VERSION, oracle: 'browser_exec', opId: meta.opId ?? null, outcome: outcomeOf(verdict.confirmed),
-    reasonCode, failedStage: meta.failedStage ?? null, facts: [], personas: [...personas.values()],
-    claims: {
-      probe: input.probe.navigationId, anchor: input.write?.exchangeId ?? null,
-      controls: input.cleanTwin ? [input.cleanTwin.navigationId] : [], anonControls: [], transcript: null,
-    },
-    canaries: [], policyPremise: null,
-    verdict: { confirmed: verdict.confirmed, reasonCode, rejectedBy: reasonCode, reason: verdict.reason },
-    browserExec: input,
-  }
-}
-
 /** One `oob_custody` kernel evaluation: the exact input sealed key-safe (MAC verdicts, never `hmacKey`) + its verdict. */
 export function captureOobCustodySnapshot(
   input: OobCustodyInput, verdict: KisNonAuthzVerdict, meta: KisCaptureMeta = {},
@@ -571,9 +539,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   if (!isRec(v.claims) || typeof v.claims.probe !== 'string' || !Array.isArray(v.canaries) || !isRec(v.verdict)) return null
   // Planted-row slots and mint custody (`purpose` + `draw`) decode losslessly or the capsule is refused.
   if (!v.canaries.every(c => decodeKisPlantedRow(c).ok && decodeKisMintCustody(c).ok)) return null
-  // A `browser_exec` capsule must carry its kernel input (and only it may): the family is never guessed from shape.
-  const browserExec = v.oracle === 'browser_exec'
-  if (browserExec !== isRec(v.browserExec) || (!browserExec && v.browserExec !== undefined)) return null
+  // P2-2B-3: the legacy `browser_exec` capsule family is retired (its rows replay as causal capsules only).
+  if (v.browserExec !== undefined) return null
   // Likewise a `header_contract` capsule carries exactly its kernel input, in one of the two kernel modes.
   const headerContract = v.oracle === 'header_contract'
   if (headerContract !== isRec(v.headerContract) || (!headerContract && v.headerContract !== undefined)) return null
