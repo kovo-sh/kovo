@@ -45,12 +45,12 @@ export interface ProveOutcomeEvidence {
  * timeout quarantine, as the seam refusal or the raw broker error carries them; `ws_` = the same over `kovo.ws`):
  * a transport outage, never a target answer the kernel could judge.
  */
-const ORIGIN_OUTAGE_REASON_CODES: ReadonlySet<string> = new Set([
-  'BROKER_CIRCUIT_OPEN',
-  'HOST_QUARANTINED',
-  'ws_BROKER_CIRCUIT_OPEN',
-  'ws_HOST_QUARANTINED',
-])
+const ORIGIN_OUTAGE_REASON_CODES: Readonly<Record<string, true>> = {
+  BROKER_CIRCUIT_OPEN: true,
+  HOST_QUARANTINED: true,
+  ws_BROKER_CIRCUIT_OPEN: true,
+  ws_HOST_QUARANTINED: true,
+}
 
 /**
  * `node:sqlite`'s structural error `code`: a brokered send failed because the HOST's own store faulted mid-hop (disk
@@ -118,7 +118,7 @@ export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
   return (
     evidence.errorClass === 'http_error' &&
     typeof code === 'string' &&
-    (ORIGIN_OUTAGE_REASON_CODES.has(code) ||
+    (Object.hasOwn(ORIGIN_OUTAGE_REASON_CODES, code) ||
       sendCodeOf(code) === HOST_STORE_FAULT_CODE ||
       socketLossPhaseOf(code) !== null)
   )

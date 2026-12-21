@@ -82,20 +82,22 @@ export const REPO_EXEC_TOOLCHAINS: readonly RepoExecToolchain[] = Object.freeze(
  * Public package registries + official engine CDNs Phase 1 may reach (CONNECT :443 only, public IPs only): every
  * toolchain's own default registry hosts, plus the public module proxies / engine CDNs that installers fetch from.
  */
+const ENGINE_CDN_HOSTS: Readonly<Record<string, string>> = {
+  'proxy.golang.org': 'Go module proxy',
+  'crates.io': 'Cargo registry index',
+  'rubygems.org': 'RubyGems registry',
+  'repo1.maven.org': 'Maven Central',
+  'binaries.prisma.sh': 'Prisma engine CDN',
+}
 export const REPO_EXEC_REGISTRY_HOSTS: readonly string[] = Object.freeze([
-  ...new Set([
-    ...REPO_EXEC_TOOLCHAINS.flatMap(t => t.registryHosts),
-    'proxy.golang.org',
-    'crates.io',
-    'rubygems.org',
-    'repo1.maven.org',
-    'binaries.prisma.sh',
-  ]),
+  ...new Set(REPO_EXEC_TOOLCHAINS.flatMap(t => t.registryHosts).concat(Object.keys(ENGINE_CDN_HOSTS))),
 ])
 
+/** Vendored-dependency directory convention (Go modules, Composer) beside each toolchain's own `depsDir`. */
+const VENDORED_DEPS_DIR = 'vendor'
 /** Installed-dependency directories copied verbatim (symlinks intact) into every repo-exec scratch tree. */
 export const REPO_EXEC_PREINSTALLED_DEP_DIRS: readonly string[] = Object.freeze([
-  ...new Set([...REPO_EXEC_TOOLCHAINS.map(t => t.depsDir), 'vendor']),
+  ...new Set(REPO_EXEC_TOOLCHAINS.map(t => t.depsDir).concat(VENDORED_DEPS_DIR)),
 ])
 
 /** Repo-root installed-dependency directories present as real (non-symlink) directories. */

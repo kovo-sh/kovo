@@ -89,20 +89,22 @@ export async function measureDirectoryBytes(
 
 const defaultMaxLockfileBytes = 8 * 1024 * 1024
 
-const skippedDirNames = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'build',
-  '.next',
-  '.nuxt',
-  '.vercel',
-  'coverage',
-  'vendor',
-  '__pycache__',
-  '.venv',
-  'target',
-])
+/** Generated / dependency / VCS directory basenames the cloned-tree walk never descends into. */
+const SKIPPED_DIR_TABLE: Readonly<Record<string, true>> = {
+  '.git': true,
+  node_modules: true,
+  dist: true,
+  build: true,
+  '.next': true,
+  '.nuxt': true,
+  '.vercel': true,
+  coverage: true,
+  vendor: true,
+  __pycache__: true,
+  '.venv': true,
+  target: true,
+}
+const skippedDirNames: ReadonlySet<string> = new Set(Object.keys(SKIPPED_DIR_TABLE))
 
 /** Lowercased basenames `parseDependenciesFromFile` dispatches to an authoritative SCA parser. */
 const dependencyFileParsers: ReadonlyMap<string, (text: string, warnings: string[], label: string) => RepoDependency[]> = new Map([

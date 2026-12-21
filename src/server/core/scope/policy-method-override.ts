@@ -26,11 +26,16 @@ export function isReadOnlyHttpMethod(method: string, body?: string | null): bool
 // ---------------------------------------------------------------------------
 
 /** HTTP method-override headers honored by Rails, Laravel, Symfony, Express, Spring, etc. */
-export const METHOD_OVERRIDE_HEADERS = new Set([
-  'x-http-method-override',
-  'x-http-method',
-  'x-method-override',
-])
+export function isMethodOverrideHeader(lowerName: string): boolean {
+  switch (lowerName) {
+    case 'x-http-method-override':
+    case 'x-http-method':
+    case 'x-method-override':
+      return true
+    default:
+      return false
+  }
+}
 
 const HTTP_METHOD_TOKEN_RE = /^[A-Z][A-Z0-9_-]{0,15}$/
 const METHOD_OVERRIDE_PRIORITY: readonly string[] = ['DELETE', 'PUT', 'PATCH', 'POST']
@@ -95,7 +100,7 @@ export function detectMethodOverride(input: {
   // 1. Method-override headers (case-insensitive)
   for (const [key, value] of Object.entries(input.headers ?? {})) {
     const lower = key.toLowerCase()
-    if (!METHOD_OVERRIDE_HEADERS.has(lower)) continue
+    if (!isMethodOverrideHeader(lower)) continue
     const raw = Array.isArray(value) ? value.join(',') : (value ?? '')
     if (raw.trim().length > 0) {
       carriers.push(`header:${lower}`)

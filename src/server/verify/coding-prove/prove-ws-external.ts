@@ -118,19 +118,19 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
 }
 
 /** Every key a `kovo.ws` request object may carry; anything else is a misuse (never silently dropped). */
-const KOVO_WS_KEYS: ReadonlySet<string> = new Set([
-  'url',
-  'persona',
-  'protocol',
-  'initMessage',
-  'subscribeMessage',
-  'messages',
-  'query',
-  'headers',
-  'origin',
-  'untilFirstNext',
-  'timeoutMs',
-])
+const KOVO_WS_KEYS: Readonly<Record<string, true>> = {
+  url: true,
+  persona: true,
+  protocol: true,
+  initMessage: true,
+  subscribeMessage: true,
+  messages: true,
+  query: true,
+  headers: true,
+  origin: true,
+  untilFirstNext: true,
+  timeoutMs: true,
+}
 
 /** Call-shape misuse: `sandbox_api_misuse` with the exact usage signature, same class as `kovo.http`. */
 function wsMisuse(problem: string): ProveSandboxApiMisuseError {
@@ -173,7 +173,7 @@ export function normalizeProveWsCall(...args: unknown[]): CodingProveWsInput {
   }
   if (Object.hasOwn(raw, 'role'))
     throw wsMisuse('no role option: slot the conversation with kovo.bind({ <slot>: conv })')
-  const unknownKeys = Object.keys(raw).filter(k => !KOVO_WS_KEYS.has(k))
+  const unknownKeys = Object.keys(raw).filter(k => !Object.hasOwn(KOVO_WS_KEYS, k))
   if (unknownKeys.length > 0) throw wsMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   if (typeof raw['url'] !== 'string' || raw['url'].trim().length === 0) {
     throw wsMisuse('url must be a non-empty string')

@@ -261,10 +261,11 @@ export function captureScenarioSnapshot(
 // Parse gate, hydrate, evaluate
 // ------------------------------------------------------------------------------------------------
 
-const SCENARIO_FAMILIES: ReadonlySet<string> = new Set<KisScenarioFamily>([
-  'same_tenant_refused_then_done',
-  'economic_conservation',
-])
+/** Exhaustive over {@link KisScenarioFamily}: a new capsule family without a row is a `tsc` error. */
+const SCENARIO_FAMILIES: Readonly<Record<KisScenarioFamily, true>> = {
+  same_tenant_refused_then_done: true,
+  economic_conservation: true,
+}
 /** Parse gate: every arm (and the browser witness) of a persisted header-contract capsule carries a re-mintable witness. */
 export function headerContractRemintable(h: Record<string, unknown>): boolean {
   const arms =
@@ -289,7 +290,7 @@ const isTwin = (t: unknown): boolean =>
  * scenario body (conservation witnesses re-mintable) and no other oracle carries one. Never coerces.
  */
 export function scenarioCapsuleParses(v: Readonly<Record<string, unknown>>): boolean {
-  if (!SCENARIO_FAMILIES.has(String(v.oracle))) return v.scenario === undefined
+  if (!Object.hasOwn(SCENARIO_FAMILIES, String(v.oracle))) return v.scenario === undefined
   const c = v.scenario
   if (!isRec(c) || c.family !== v.oracle || !isRec(c.input)) return false
   const i = c.input

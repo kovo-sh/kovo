@@ -125,7 +125,7 @@ const SEED_FRESH_BOOT_DB_PLANT: LabDbPlantStartupPort = {
 const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project'
 const COMPOSE_SERVICE_LABEL = 'com.docker.compose.service'
 const IMAGE_DIGEST_RE = /^sha256:[0-9a-f]{64}$/
-const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const LOOPBACK_HOSTS: Readonly<Record<string, true>> = { '127.0.0.1': true, localhost: true, '[::1]': true }
 
 // ------------------------------------------------------------------------------------------------ host tools
 
@@ -470,7 +470,7 @@ export async function observeSeedOriginBootGeneration(
   signal: AbortSignal,
 ): Promise<SeedOriginBoot> {
   const url = new URL(origin)
-  if (!LOOPBACK_HOSTS.has(url.hostname))
+  if (!Object.hasOwn(LOOPBACK_HOSTS, url.hostname))
     throw new Error(
       `SEED_LAB_BOOT_UNATTESTED: ${url.origin} is not a loopback lab origin; its boot generation cannot be observed.`,
     )

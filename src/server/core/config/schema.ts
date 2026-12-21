@@ -107,13 +107,7 @@ export const MODEL_OVERRIDE_ENV = 'KOVO_MODEL'
  *  2. `saved_default` — enabled saved profiles (`kovo model save`) win over ambient CI keys.
  *  3. `env_bootstrap` — no saved profile: build an in-memory per-invocation profile from the first provider key.
  */
-const MODEL_PROFILE_PRECEDENCE = Object.freeze([
-  'env_override',
-  'saved_default',
-  'env_bootstrap',
-] as const)
-
-export type ModelProfilePrecedence = (typeof MODEL_PROFILE_PRECEDENCE)[number]
+export type ModelProfilePrecedence = 'env_override' | 'saved_default' | 'env_bootstrap'
 
 const MODEL_ENV_DESCRIPTORS = Object.fromEntries(
   Object.entries(MODEL_ENV_BOOTSTRAP_KEYS).map(([provider, env]) => [
@@ -327,15 +321,15 @@ function parsePortList(raw: string | undefined): number[] {
  * Phase-0 lanes keep their legacy leading-integer parse (`'3abc'` → 3, `'1e1'` → 1); every other
  * knob uses `Number` (`'1e1'` → 10, `'3abc'` → invalid). Frozen by `tests/target-load-lane-policy.test.ts`.
  */
-const LEADING_INT_KNOBS: ReadonlySet<TargetLoadKnob> = new Set([
-  'phase0OriginConcurrency',
-  'phase0BrowserConcurrency',
-])
+const LEADING_INT_KNOBS: Partial<Record<TargetLoadKnob, true>> = {
+  phase0OriginConcurrency: true,
+  phase0BrowserConcurrency: true,
+}
 
 function parseTargetLoadKnob(knob: TargetLoadKnob, raw: string): number | null {
   const trimmed = raw.trim()
   if (trimmed === '') return null
-  const parsed = LEADING_INT_KNOBS.has(knob) ? Number.parseInt(trimmed, 10) : Number(trimmed)
+  const parsed = Object.hasOwn(LEADING_INT_KNOBS, knob) ? Number.parseInt(trimmed, 10) : Number(trimmed)
   return Number.isFinite(parsed) ? parsed : null
 }
 

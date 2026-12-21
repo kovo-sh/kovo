@@ -88,12 +88,12 @@ const AUX_ARM_OF_TAG: ReadonlyMap<string, ImpactStep['arm']> = new Map([
   ...ECON_CONTROL_READBACK_ROLES.map(r => [r, 'control'] as const),
 ])
 /** Pointer fields the host itself owns in `rawInput`; a role tag can never overwrite them. */
-const HOST_OWNED_RAW_KEYS: ReadonlySet<string> = new Set([
-  'hypothesis',
-  'opId',
-  'exchangeIds',
-  'mode',
-])
+const HOST_OWNED_RAW_KEYS: Readonly<Record<string, true>> = {
+  hypothesis: true,
+  opId: true,
+  exchangeIds: true,
+  mode: true,
+}
 /** Identifier-shaped role-field names only (no prototype keys, no paths). */
 const ROLE_FIELD_SHAPE = /^[A-Za-z][A-Za-z0-9]*$/
 
@@ -179,7 +179,7 @@ export function collectTerminalEvidence(
     if (
       tag !== undefined &&
       ROLE_FIELD_SHAPE.test(tag) &&
-      !HOST_OWNED_RAW_KEYS.has(tag) &&
+      !Object.hasOwn(HOST_OWNED_RAW_KEYS, tag) &&
       !(tag in Object.prototype) &&
       !Object.hasOwn(roleBindings, tag)
     ) {

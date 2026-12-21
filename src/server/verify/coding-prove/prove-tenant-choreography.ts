@@ -62,16 +62,16 @@ import {
 } from './prove-request-targets.ts'
 
 /** Role tags the host settlements consume for a non-probe slot: never listed as a probe-tag candidate. */
-const HOST_SLOT_ROLE_TAGS: ReadonlySet<string> = new Set([
-  'victimSetup',
-  'control',
-  'privilegedControl',
-  'attackerBaseline',
-  'beforeRead',
-  'afterRead',
-  'baseline',
-  'anon',
-])
+const HOST_SLOT_ROLE_TAGS: Readonly<Record<string, true>> = {
+  victimSetup: true,
+  control: true,
+  privilegedControl: true,
+  attackerBaseline: true,
+  beforeRead: true,
+  afterRead: true,
+  baseline: true,
+  anon: true,
+}
 
 /**
  * The canonical protocol operation identity of a recorded exchange (`POST /graphql#gql:query:<op>`,
@@ -364,7 +364,7 @@ export function selectOwnerReadbacks<E extends RecordedProveExchange>(
 }
 
 const isHostSlot = (ex: RecordedProveExchange): boolean =>
-  ex.roleTag !== undefined && HOST_SLOT_ROLE_TAGS.has(ex.roleTag)
+  ex.roleTag !== undefined && Object.hasOwn(HOST_SLOT_ROLE_TAGS, ex.roleTag)
 
 /**
  * The settlement probe: exactly the ONE exchange the script tagged `role: 'probe'` (`kovo.bind({ probe })` retags its

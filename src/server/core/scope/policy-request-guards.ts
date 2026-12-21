@@ -10,7 +10,7 @@ import { hasDestructiveActionToken } from '../../../domain/approval.ts'
 import { hasSessionEndToken } from '../http/session-end-token.ts'
 
 /** Host-injected tracing/tagging headers that must NEVER serve as standalone isolation proof. */
-export const HOST_INJECTED_TENANT_HEADERS = new Set(['x-kovo-tenant-tag', 'x-kovo-run-id'])
+const HOST_INJECTED_TENANT_HEADERS: Readonly<Record<string, true>> = { 'x-kovo-tenant-tag': true, 'x-kovo-run-id': true }
 
 const STATIC_ASSET_PATH_RE = /\.(?:css|js|mjs|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|otf)$/i
 export type ReadOnlyPrivilegedReason = 'privileged_mutation' | 'privileged_side_effect_get'
@@ -125,7 +125,7 @@ export function requestCarriesTenantTag(
     ignoreHostInjected ? '' : (request.body ?? ''),
     ...Object.entries(request.headers ?? {})
       .filter(
-        ([key]) => !ignoreHostInjected || !HOST_INJECTED_TENANT_HEADERS.has(key.toLowerCase()),
+        ([key]) => !ignoreHostInjected || !Object.hasOwn(HOST_INJECTED_TENANT_HEADERS, key.toLowerCase()),
       )
       .flatMap(([key, value]) => [key, Array.isArray(value) ? value.join(' ') : (value ?? '')]),
   ]

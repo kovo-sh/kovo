@@ -22,12 +22,12 @@ export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEv
   const attachments = new Map<string, Attachment>()
 
   const STATIC_ANALYSIS_ORIGIN = 'https://static-analysis.invalid'
-  const staticOriginAllowedKinds = new Set<EvidenceSummary['kind']>([
-    'sast',
-    'patch',
-    'replay',
-    'verification',
-  ])
+  const staticOriginAllowedKinds: Partial<Record<EvidenceSummary['kind'], true>> = {
+    sast: true,
+    patch: true,
+    replay: true,
+    verification: true,
+  }
 
   function includeEvidence(origin: string, id: string, sourceOnly = false): Attachment | undefined {
     const key = 'ev:' + origin + ':' + id
@@ -48,7 +48,7 @@ export function createReportEvidenceRegistry(ctx: ReportExportContext): ReportEv
     const entry: Attachment = { number: attachments.size + 1, origin, kind: record?.kind }
     attachments.set(key, entry)
     if (!record || !evidenceLabels[record.kind]) return entry
-    if (origin === STATIC_ANALYSIS_ORIGIN && !staticOriginAllowedKinds.has(record.kind))
+    if (origin === STATIC_ANALYSIS_ORIGIN && !Object.hasOwn(staticOriginAllowedKinds, record.kind))
       return entry
     const assignment = assignments.get(record.assignmentId)
     if (

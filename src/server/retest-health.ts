@@ -118,12 +118,13 @@ const RETEST_ARM_OUTCOMES = [
 export type RetestArmOutcome = (typeof RETEST_ARM_OUTCOMES)[number]
 
 /** Auth-class refusals: session drift when observed on an authenticated arm. */
-const UNAUTH_OUTCOMES: ReadonlySet<RetestArmOutcome> = new Set(['unauthenticated', 'auth_redirect'])
-
-export function isUnauthenticatedRetestOutcome(outcome: RetestArmOutcome): boolean { return UNAUTH_OUTCOMES.has(outcome) }
+export function isUnauthenticatedRetestOutcome(outcome: RetestArmOutcome): boolean {
+  return outcome === 'unauthenticated' || outcome === 'auth_redirect'
+}
 /** Outcomes a deleted / already-consumed target produces exactly like a fix (unlike a typed 401/403/auth-redirect refusal). */
-const TARGET_GONE_OUTCOMES: ReadonlySet<RetestArmOutcome> = new Set(['not_found', 'conflict', 'invalid'])
-export function isTargetGoneRetestOutcome(outcome: RetestArmOutcome): boolean { return TARGET_GONE_OUTCOMES.has(outcome) }
+export function isTargetGoneRetestOutcome(outcome: RetestArmOutcome): boolean {
+  return outcome === 'not_found' || outcome === 'conflict' || outcome === 'invalid'
+}
 
 /** Status-only fallback (no response body / request context available). */
 export function retestOutcomeFromStatus(status: number | null): RetestArmOutcome {

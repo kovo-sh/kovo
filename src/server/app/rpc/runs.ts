@@ -24,7 +24,8 @@ export const SUBDOMAIN_DISCOVERY_TIMEOUT_MS = 30_000
 const MODEL_REQUIRED_ERROR = 'MODEL_REQUIRED: Configure an AI model provider in Settings before starting a scan.'
 
 /** Run commands that start or restart scanning work and therefore fail closed without a model. */
-const MODEL_GATED_ACTIONS: ReadonlySet<z.output<typeof runCommand>['action']> = new Set(['scope', 'resume'])
+type RunCommandAction = z.output<typeof runCommand>['action']
+const MODEL_GATED_ACTIONS: Partial<Record<RunCommandAction, true>> = { scope: true, resume: true }
 
 /** Fail closed when no enabled model profile is configured (web RPC only). */
 function assertModelReadyForScan(db: Store): void {
@@ -182,7 +183,7 @@ function removeRun({ store, execution }: ActionContext, data: { runId: string; s
 async function commandRun({ store, execution }: ActionContext, data: z.output<typeof runCommand>) {
   const db = store()
   // `pause` / `stop` / `approve_tier3` / … stay available so a run can always be wound down.
-  if (MODEL_GATED_ACTIONS.has(data.action)) assertModelReadyForScan(db)
+  if (Object.hasOwn(MODEL_GATED_ACTIONS, data.action)) assertModelReadyForScan(db)
   const shouldDiscoverSubdomains = data.action === 'discover' && data.consent && (() => {
     try {
       return db.run(data.runId).phase === 'consent'

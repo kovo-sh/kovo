@@ -8,30 +8,30 @@
  */
 
 /** File extensions that identify a static (persona-invariant) asset. */
-const STATIC_ASSET_EXTENSIONS: ReadonlySet<string> = new Set([
-  'js',
-  'mjs',
-  'cjs',
-  'css',
-  'map',
-  'woff',
-  'woff2',
-  'ttf',
-  'otf',
-  'eot',
-  'png',
-  'jpg',
-  'jpeg',
-  'gif',
-  'svg',
-  'ico',
-  'webp',
-  'avif',
-  'wasm',
-  'mp4',
-  'webm',
-  'mp3',
-])
+const STATIC_ASSET_EXTENSIONS: Readonly<Record<string, true>> = {
+  js: true,
+  mjs: true,
+  cjs: true,
+  css: true,
+  map: true,
+  woff: true,
+  woff2: true,
+  ttf: true,
+  otf: true,
+  eot: true,
+  png: true,
+  jpg: true,
+  jpeg: true,
+  gif: true,
+  svg: true,
+  ico: true,
+  webp: true,
+  avif: true,
+  wasm: true,
+  mp4: true,
+  webm: true,
+  mp3: true,
+}
 
 function pathOnly(pathAndQuery: string): string {
   return (pathAndQuery.split(/[?#]/, 1)[0] ?? '').toLowerCase()
@@ -41,5 +41,5 @@ function pathOnly(pathAndQuery: string): string {
 export function hasStaticAssetExtension(pathAndQuery: string): boolean {
   const last = pathOnly(pathAndQuery).split('/').pop() ?? ''
   const dot = last.lastIndexOf('.')
-  return dot > 0 && STATIC_ASSET_EXTENSIONS.has(last.substring(dot + 1))
+  return dot > 0 && Object.hasOwn(STATIC_ASSET_EXTENSIONS, last.substring(dot + 1))
 }

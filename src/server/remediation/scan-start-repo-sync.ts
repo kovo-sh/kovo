@@ -149,10 +149,10 @@ function readCachedHead(repoDir: string): Promise<{ commitSha: string | null; br
 }
 
 /** Node/undici system error codes (`error.code`) that mean the remote was unreachable. */
-const NETWORK_ERROR_CODES: ReadonlySet<string> = new Set([
-  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'ENETUNREACH', 'EHOSTUNREACH',
-  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET',
-])
+const NETWORK_ERROR_CODES: Readonly<Record<string, true>> = {
+  ENOTFOUND: true, EAI_AGAIN: true, ECONNREFUSED: true, ECONNRESET: true, ETIMEDOUT: true, ENETUNREACH: true,
+  EHOSTUNREACH: true, UND_ERR_CONNECT_TIMEOUT: true, UND_ERR_SOCKET: true,
+}
 
 /**
  * Classify a sync failure from typed fields on the error and its `cause` chain (HTTP `status`, system `code`), never from
@@ -166,7 +166,7 @@ function classifyFailure(error: unknown, timedOut: boolean): ScanStartSyncWarnin
     const { status, code } = cur as { status?: unknown; code?: unknown }
     if (status === 429) return 'rate_limited'
     if (status === 401 || status === 403) return 'auth'
-    if (typeof code === 'string' && NETWORK_ERROR_CODES.has(code)) return 'network'
+    if (typeof code === 'string' && Object.hasOwn(NETWORK_ERROR_CODES, code)) return 'network'
   }
   return 'error'
 }

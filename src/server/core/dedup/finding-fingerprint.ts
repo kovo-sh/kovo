@@ -169,7 +169,18 @@ export function normalizeEndpointTemplate(endpoint?: string | null, options?: { 
   return (normalized || '/') + opSuffix
 }
 
-const MUTATED_KINDS: ReadonlySet<MutatedInputKind> = new Set(['param', 'header', 'graphql', 'rpc'])
+/** Exhaustive runtime guard: callers may hand over untyped JSON, so `kind` is re-checked at the boundary. */
+function isMutatedInputKind(kind: unknown): kind is MutatedInputKind {
+  switch (kind) {
+    case 'param':
+    case 'header':
+    case 'graphql':
+    case 'rpc':
+      return true
+    default:
+      return false
+  }
+}
 
 /**
  * Normalize an explicitly mutated input for fingerprinting. Names are lowercased for
@@ -179,7 +190,7 @@ const MUTATED_KINDS: ReadonlySet<MutatedInputKind> = new Set(['param', 'header',
  */
 export function normalizeMutatedInput(input?: MutatedInput | null): MutatedInput | null {
   if (!input || typeof input !== 'object') return null
-  if (!MUTATED_KINDS.has(input.kind)) return null
+  if (!isMutatedInputKind(input.kind)) return null
   const name = typeof input.name === 'string' ? input.name.trim() : ''
   if (!name) return null
   const normalizedName = input.kind === 'rpc' ? name : name.toLowerCase()

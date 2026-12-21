@@ -304,7 +304,7 @@ function issuedTo(state: RoundState, at: RecordedRoundExchange, persona: string)
   return out
 }
 
-const FRAMING_HEADERS: ReadonlySet<string> = new Set(['origin', 'referer', 'content-type'])
+const FRAMING_HEADERS: Readonly<Record<string, true>> = { origin: true, referer: true, 'content-type': true }
 
 interface Carrier {
   readonly value: string
@@ -330,7 +330,7 @@ function requestCarriers(ex: RecordedRoundExchange): Carriers {
   }
   for (const [k, v] of Object.entries(ex.requestHeaders)) {
     const name = k.toLowerCase()
-    if (name === 'cookie' || FRAMING_HEADERS.has(name)) continue
+    if (name === 'cookie' || Object.hasOwn(FRAMING_HEADERS, name)) continue
     add(`h:${name}`, { value: v, scalar: true })
   }
   for (const [k, v] of queryPairsOfPathAndQuery(ex.pathAndQuery))
@@ -484,7 +484,7 @@ function probePresentedLeaves(probe: RecordedRoundExchange): readonly string[] |
   const body = requestBodyViewOf(probe)
   if (body.kind === 'opaque') return undefined
   const headers = Object.entries(probe.requestHeaders).filter(
-    ([k]) => !FRAMING_HEADERS.has(k.toLowerCase()) && k.toLowerCase() !== 'cookie',
+    ([k]) => !Object.hasOwn(FRAMING_HEADERS, k.toLowerCase()) && k.toLowerCase() !== 'cookie',
   )
   return [
     ...headers.map(([, v]) => v),
@@ -676,7 +676,7 @@ const sameOriginFrame = (a: RecordedRoundExchange, b: RecordedRoundExchange): bo
   canonicalPersonaId(a.actorPersona) === canonicalPersonaId(b.actorPersona) &&
   a.credentialFingerprint !== null &&
   a.credentialFingerprint === b.credentialFingerprint &&
-  [...FRAMING_HEADERS].every(h => headerOf(a, h) === headerOf(b, h))
+  Object.keys(FRAMING_HEADERS).every(h => headerOf(a, h) === headerOf(b, h))
 
 /** Order-free carrier identity of a request (every key, scalar-ness and token identity), `omit` dropped. */
 const carrierIdentity = (c: Carriers, omit: string | null): string =>

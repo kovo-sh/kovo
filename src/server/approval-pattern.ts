@@ -235,9 +235,10 @@ export function deriveOperatorPrefixPattern(pathAndQuery: string): string | null
 // Queue UI so enforcement and operator consent copy can never drift apart.
 // ---------------------------------------------------------------------------
 
-const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS = new Set([
-  'action', 'op', 'operation', 'command', 'cmd', 'method', 'type', 'intent', 'event', 'task', 'mutation',
-])
+const LEASE_DESTRUCTIVE_BODY_ACTION_KEYS: Readonly<Record<string, true>> = {
+  action: true, op: true, operation: true, command: true, cmd: true, method: true, type: true, intent: true,
+  event: true, task: true, mutation: true,
+}
 
 /**
  * One key/value visitor for every request carrier; structured keys (`order[action]`, `user.role`) judge each segment.
@@ -248,7 +249,7 @@ function leaseCarrierKeyVisitor(rawKey: string, rawVal: unknown): string | null 
   for (const segment of new Set([key, ...key.split(/[[\].]+/).filter(Boolean)])) {
     const norm = segment.toLowerCase()
     if (isHighRiskCarrierKey(segment)) return `high-risk key "${norm}"`
-    if (LEASE_DESTRUCTIVE_BODY_ACTION_KEYS.has(norm) && typeof rawVal === 'string' && hasDestructiveActionToken(rawVal)) {
+    if (Object.hasOwn(LEASE_DESTRUCTIVE_BODY_ACTION_KEYS, norm) && typeof rawVal === 'string' && hasDestructiveActionToken(rawVal)) {
       return `destructive action value under "${norm}"`
     }
   }

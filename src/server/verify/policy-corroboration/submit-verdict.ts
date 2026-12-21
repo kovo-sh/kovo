@@ -37,12 +37,16 @@ import type {
  * `none` (no such check on that branch), `checked_and_held` (the check runs and this actor holds the authority),
  * `bypassed_or_misapplied` (the check exists but is bypassed or misapplied for this actor).
  */
-export const PLATFORM_GLOBAL_AUTHORITIES = Object.freeze([
-  'none',
-  'checked_and_held',
-  'bypassed_or_misapplied',
-] as const)
-export type PlatformGlobalAuthority = (typeof PLATFORM_GLOBAL_AUTHORITIES)[number]
+export type PlatformGlobalAuthority = 'none' | 'checked_and_held' | 'bypassed_or_misapplied'
+/** Exhaustive over the union: a member added to {@link PlatformGlobalAuthority} without a row is a `tsc` error. */
+const PLATFORM_GLOBAL_AUTHORITY_TABLE: Readonly<Record<PlatformGlobalAuthority, true>> = {
+  none: true,
+  checked_and_held: true,
+  bypassed_or_misapplied: true,
+}
+export const PLATFORM_GLOBAL_AUTHORITIES: readonly PlatformGlobalAuthority[] = Object.freeze(
+  Object.keys(PLATFORM_GLOBAL_AUTHORITY_TABLE) as PlatformGlobalAuthority[],
+)
 
 /**
  * What the branch this exchange executed returns or does: `tenant_private_or_state_change` (it changes state, or its
