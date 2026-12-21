@@ -425,3 +425,75 @@ test(
     assert.equal(twinEx.wireCredentialProvenance?.authenticated, false)
   },
 )
+
+test(
+  'run-registered secrets (jar / re-minted tokens) are redacted from WS frames, headers and close reason',
+  TEST_OPTS,
+  async () => {
+    const RUN = 'run-ws-redaction'
+    const JAR = 'jar-slot-fixture-cookie-value'
+    const MINTED = 'reminted-fixture-token-value'
+    const OTHER = 'other-run-fixture-secret-value'
+    type Registrar = { registerSecret(runId: string, label: string, value: string): void }
+    let register: (label: string, value: string) => void = () => {}
+    const wsTransport: WebsocketTransport = async () => {
+      register('reminted', MINTED) // registered while the socket is open
+      return {
+        connected: true,
+        upgradeStatus: 101,
+        upgradeHeaders: { 'set-cookie': `sid=${JAR}`, 'x-token': MINTED },
+        upgradeHeaderLines: [`Set-Cookie: sid=${JAR}`, `X-Token: ${MINTED}`],
+        subprotocol: null,
+        frames: [
+          wireFrame(0, 'received', `seen ${JAR} and ${MINTED}`),
+          wireFrame(1, 'received', `peer ${OTHER}`),
+        ],
+        truncatedFrames: 0,
+        truncatedBytes: 0,
+        captureTruncated: false,
+        closeCode: 1008,
+        closeReason: `bad ${JAR}`,
+        error: null,
+      }
+    }
+    const broker = new RequestBroker({
+      resolve: async () => [PUBLIC_ADDR],
+      killSwitch: new GlobalKillSwitch(),
+      wsTransport,
+    })
+    const registrar = broker as unknown as Registrar
+    registrar.registerSecret(RUN, 'jar_cookie', JAR)
+    registrar.registerSecret('run-ws-other', 'other', OTHER)
+    register = (label, value) => registrar.registerSecret(RUN, label, value)
+    const captures: BrokerWsRawCapture[] = []
+    try {
+      const res = await broker.probeWebsocket(
+        {
+          origin: ORIGIN,
+          pathAndQuery: `/socket?sid=${JAR}`,
+          headers: { 'x-client': JAR },
+          onRawWs: raw => captures.push(raw),
+        },
+        {
+          ...grant(),
+          scopePolicy: { mode: 'staging_isolated', targetOrigins: [ORIGIN], runId: RUN },
+        },
+        AbortSignal.timeout(3_000),
+      )
+      const json = JSON.stringify(res)
+      assert.equal(json.includes(JAR), false, 'jar slot value is redacted everywhere')
+      assert.equal(json.includes(MINTED), false, 'a secret registered mid-socket is redacted')
+      assert.equal(res.frames[0]?.data, 'seen [redacted:jar_cookie] and [redacted:reminted]')
+      assert.equal(res.closeReason, 'bad [redacted:jar_cookie]')
+      // Clean twin: another run's registered secret never leaks into this run's redaction set.
+      assert.equal(res.frames[1]?.data, `peer ${OTHER}`)
+      assert.ok(captures[0]!.redactionSecrets.some(s => s.value === JAR))
+      assert.equal(
+        captures[0]!.redactionSecrets.some(s => s.value === OTHER),
+        false,
+      )
+    } finally {
+      broker.closeTransport()
+    }
+  },
+)
