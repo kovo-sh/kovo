@@ -73,7 +73,11 @@ export async function leaseLocalLabCanaryListener(
   // clears its server, so it must never be mistaken for a caller-started one. Loop, since a last holder may release
   // (starting a new stop) while we await; the final check and the owned/external decision below share one tick
   // (no `await` when nothing is stopping), keeping the check-then-act atomic.
-  for (let stopping = stoppingCanaryListeners.get(broker); stopping; stopping = stoppingCanaryListeners.get(broker))
+  for (
+    let stopping = stoppingCanaryListeners.get(broker);
+    stopping;
+    stopping = stoppingCanaryListeners.get(broker)
+  )
     await stopping
   let entry = ownedCanaryListeners.get(broker)
   if (!entry) {
