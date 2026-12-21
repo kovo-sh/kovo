@@ -18,6 +18,7 @@ import {
 import { isAbsolute, join, posix, relative, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { isSensitiveRepoPath } from '../../core/repo-sensitive-filter.ts'
+import { REPO_STAGE_BYTES_ENV_CEILING_BYTES } from '../../run-safety-budgets.ts'
 import { emptyIpcDir } from './worker-ipc.ts'
 import { allocatePtcHostDir, stagedRepoModes } from './mount-manifest.ts'
 import {
@@ -38,7 +39,7 @@ import {
 } from './worker-backend-types.ts'
 
 export const DEFAULT_MAX_STAGE_BYTES = 1024 * 1024 * 1024
-const MAX_STAGE_BYTES_ENV_CEILING = 1024 * 1024 * 1024
+const MAX_STAGE_BYTES_ENV_CEILING = REPO_STAGE_BYTES_ENV_CEILING_BYTES
 // kovo-cap: physical:REPO_STAGING_INODE_GUARD — staged file count bounds scratch-disk inodes per snapshot.
 export const DEFAULT_MAX_STAGE_FILES = 50_000
 export const DEFAULT_MAX_STAGE_DEPTH = 32

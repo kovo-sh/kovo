@@ -38,16 +38,16 @@ import {
 /**
  * Warm-recycle scratch contract: the bridge wipes every `/tmp` entry in-band on `shutdown{resetScratch}`
  * (never `/repos`, `/kovo-rpc` or `/kovo-ipc`) and `container stop` discards the tmpfs. It is never run
- * via `docker exec` (`EXEC: "0"` socket proxies answer 403). Bound on the in-band reply; a silent older
- * bridge still gets its tmpfs discarded by `stop`.
+ * via `docker exec` (`EXEC: "0"` socket proxies answer 403). Bound on the in-band reply; a bridge that stays
+ * silent past the bound fails closed (the container is discarded, never reused with unverified scratch).
  */
 const IN_BAND_RESET_TIMEOUT_MS = 1_500
 
 /**
  * Warm-recycle scratch reset over the already-attached NDJSON stdio. Resolves `false` (container is
- * discarded) when the bridge reports failure or exits without replying.
+ * discarded) when the bridge reports failure, exits without replying, or times out without replying.
  */
-function requestInBandScratchReset(
+export function requestInBandScratchReset(
   cli: ChildProcess,
   pending: Map<
     string,
@@ -61,7 +61,7 @@ function requestInBandScratchReset(
       pending.delete(id)
       resolve(ok)
     }
-    const timer = setTimeout(() => settle(true), IN_BAND_RESET_TIMEOUT_MS)
+    const timer = setTimeout(() => settle(false), IN_BAND_RESET_TIMEOUT_MS)
     pending.set(id, { resolve: () => settle(true), reject: () => settle(false) })
     try {
       if (!cli.stdin || cli.stdin.writableEnded || cli.stdin.destroyed) return settle(false)

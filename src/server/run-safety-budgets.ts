@@ -497,6 +497,11 @@ export const LAB_BOOT_LOG_TAIL_LINES = 40 // kovo-cap: physical: boot-failure di
 export const LAB_PRIMARY_DEFAULT_MEMORY_BYTES = 2 * 1024 ** 3
 /** Ceiling on a declared lab service memory limit when `KOVO_LAB_MAX_MEMORY_LIMIT` is unset (cgroup memory bound). */
 export const LAB_SERVICE_MEMORY_DEFAULT_CEILING_BYTES = 4 * 1024 ** 3
+/**
+ * Physical ceiling on the operator `KOVO_MAX_STAGE_REPO_BYTES` override for a read-only `/repos` staging copy
+ * (`worker-backend-helpers.ts`; default stays 1 GiB when unset): bounds scratch-disk usage per snapshot.
+ */
+export const REPO_STAGE_BYTES_ENV_CEILING_BYTES = 8 * 1024 ** 3
 /** Discovery wait for a lab boot under an operator timeout (`null`: unbounded operator run, the physical ceiling). */
 export function resolveLabColdBootDiscoveryMs(operatorTimeoutMs: number | null): number {
   if (operatorTimeoutMs === null) return LAB_COLD_BOOT_DISCOVERY_MAX_MS
