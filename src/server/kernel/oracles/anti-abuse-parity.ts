@@ -1029,7 +1029,8 @@ export function evaluateAntiAbuseParity(input: AntiAbuseParityInput): AntiAbuseP
     if (!ex || !ref || 'kind' in ref) return null
     const route = parseTarget(ex),
       body = sealedRequestText(view, ref)
-    if (!route || body === undefined || !bindEvidence([operationRequirement(ctrl, ex)]).bound) return null
+    if (!route || body === undefined || !bindEvidence([operationRequirement(ctrl, ex)]).bound)
+      return null
     const guess = extractGuess(ex, route.query, body)
     return guess.ok ? { id: ex.exchangeId, ref, fields: guess.fields } : null
   }
