@@ -45,7 +45,7 @@ import {
   currentOwner,
   ownerAlive,
   ownerTag,
-  ownerTagAlive,
+  ownerTagDead,
   parseOwnerRecord,
 } from './boot-safe-lock.mts'
 import { createLockFile, removeLockIf } from './file-lock.mts'
@@ -400,7 +400,7 @@ function writeAtomic(path: string, text: string, mode: number): void {
   }
 }
 
-/** The writer `ownerTag` of a `writeAtomic` tmp name, or null for any other name. */
+/** The writer tag (`ownerTag`, or a legacy bare pid) of a `writeAtomic` tmp name, or null for any other name. */
 function tmpWriter(name: string): string | null {
   const parts = name.split('.')
   if (parts.at(-1) !== 'tmp' || parts.length < 4) return null
@@ -429,7 +429,7 @@ function maintainStore(root: string, log: (line: string) => void): void {
       if (!unlessVanished(() => statSync(dir))?.isDirectory()) continue
       for (const name of unlessVanished(() => readdirSync(dir)) ?? []) {
         const writer = tmpWriter(name)
-        if (writer === null || ownerTagAlive(writer)) continue
+        if (writer === null || !ownerTagDead(writer)) continue
         rmSync(join(dir, name), { force: true })
         removed += 1
       }

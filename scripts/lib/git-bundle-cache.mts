@@ -39,7 +39,7 @@ import {
   currentOwner,
   ownerAlive,
   ownerTag,
-  ownerTagAlive,
+  ownerTagDead,
   parseOwnerRecord,
 } from './boot-safe-lock.mts'
 import { createLockFile, removeLockIf } from './file-lock.mts'
@@ -104,12 +104,8 @@ function mtimeOrNull(path: string): number | null {
   }
 }
 
-/** The pre-owner lock text `<pid>:<nonce>` an older checkout sharing this cache dir still writes. */
-const LEGACY_LOCK_RE = /^(\d+):[0-9a-f]+$/
-
+/** A legacy `<pid>:<nonce>` lock (an older checkout sharing this dir) parses identity-less: PID probe alone. */
 function deadHolder(text: string): boolean {
-  const legacy = LEGACY_LOCK_RE.exec(text)
-  if (legacy) return !ownerAlive(Number(legacy[1]), null) // no identity recorded: PID probe alone, as before
   const rec = parseOwnerRecord(text)
   return rec === null || !ownerAlive(rec.pid, rec.owner)
 }
@@ -134,7 +130,7 @@ function prune(cacheDir: string, keep: number, keepPath: string): string[] {
     const path = join(cacheDir, name)
     const tmp = /\.bundle\.tmp\.([^.]+)$/.exec(name)
     if (tmp) {
-      if (!ownerTagAlive(tmp[1]!)) rmSync(path, { force: true })
+      if (ownerTagDead(tmp[1]!)) rmSync(path, { force: true })
     } else if (name.endsWith('.bundle') && path !== keepPath) {
       const mtimeMs = mtimeOrNull(path) // a concurrent prune (another key's lock) may have removed it
       if (mtimeMs !== null) bundles.push({ path, mtimeMs })
