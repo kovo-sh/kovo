@@ -5,7 +5,7 @@
   "description": "Rejecting FP for the C65-W0K3 blind_exec_sentinel oracle (R3-05 independent review, round 2). The inert control literal and each declared expression span a wire field edge (form pair separator, statement separator, query fragment start), so the only syntax beyond calculator grammar sits in a sibling field or a stripped fragment while the evaluated field holds bare arithmetic over the host-minted operands. A by-design calculator that exports its result to the drop dir writes both canonical products and every custody check holds; the code-syntax check must judge the operand's own field segment (blind_exec_bare_arithmetic, compute-expr stored-mode FIELD_EDGES parity). The clean twin keeps template syntax inside the operand field segment and still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts"
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
     ],
     "classes": [
       "cmdi",

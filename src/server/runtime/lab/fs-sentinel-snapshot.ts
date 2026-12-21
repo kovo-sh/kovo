@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import {
   closeSync,
@@ -62,6 +63,24 @@ export function readFsSentinelFile(
   }
 }
 
+/**
+ * One drop-tree entry's retained bytes (causal `blind_exec` binding reads them): the whole UTF-8 text of a regular file
+ * within the caller's canonical byte bound, a listed directory (its children are listed on their own), or `withheld`
+ * (oversized, non-regular, non-UTF-8 or vanished / changed mid-read: a consumer fails closed on it, never guesses).
+ */
+export type FsSentinelEntryContent =
+  | { readonly kind: 'whole'; readonly text: string }
+  | { readonly kind: 'directory' }
+  | {
+      readonly kind: 'withheld'
+      readonly reason: 'oversized' | 'non_regular' | 'non_utf8' | 'unreadable'
+    }
+
+/** One drop-tree entry: name + digest (the lab view) plus its retained bytes. */
+export interface FsSentinelTreeEntry extends LabFsSentinelDirEntry {
+  readonly content: FsSentinelEntryContent
+}
+
 export type FsSentinelSnapshot =
   | {
       readonly kind: 'complete'
@@ -81,7 +100,9 @@ export type FsSentinelSnapshot =
 export type FsSentinelTreeSnapshot =
   | {
       readonly kind: 'complete'
-      readonly entries: readonly LabFsSentinelDirEntry[]
+      /** Host ms instant the walk began (the same `Date.now()` clock as every recorded exchange's host span). */
+      readonly atMs: number
+      readonly entries: readonly FsSentinelTreeEntry[]
       readonly oversizedEntries: number
       readonly refusedNonRegularEntries: number
     }
@@ -108,7 +129,7 @@ interface WalkState {
   readonly shape: WalkShape
   readonly maxBytes: number
   readonly maxEntries: number
-  readonly entries: LabFsSentinelDirEntry[]
+  readonly entries: FsSentinelTreeEntry[]
   oversized: number
   refusedNonRegular: number
 }
@@ -145,7 +166,7 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
       const name = `${relPrefix}${rawName.toString('utf8')}`
       const childPath = Buffer.concat([prefix, rawName])
       // Keep rejected names visible so an unsafe entry cannot make a nonempty control look empty.
-      st.entries.push({ name, contentSha256: '' })
+      st.entries.push({ name, contentSha256: '', content: UNREADABLE })
       if (
         entry.isSymbolicLink() ||
         entry.isFIFO() ||
@@ -154,9 +175,11 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
         entry.isBlockDevice()
       ) {
         st.refusedNonRegular++
+        withhold(st, 'non_regular')
         continue
       }
       if (entry.isDirectory()) {
+        st.entries[st.entries.length - 1] = { name, contentSha256: '', content: DIRECTORY }
         if (st.shape.kind === 'flat') continue
         if (depth + 1 > st.shape.maxDepth) return { reason: 'depth_ceiling_exceeded' }
         let childFd: number
@@ -165,6 +188,7 @@ function walkPinnedDir(fd: number, relPrefix: string, depth: number, st: WalkSta
         } catch (err) {
           if (err instanceof DirFdRefusal || isRefusedEntryCode(err)) {
             st.refusedNonRegular++
+            withhold(st, 'non_regular')
             continue
           }
           throw err
@@ -189,16 +213,38 @@ function isRefusedEntryCode(err: unknown): boolean {
   return REFUSED_ENTRY_CODES.has((err as NodeJS.ErrnoException).code ?? '')
 }
 
-/** Digest a regular file in place (the entry was already listed with an empty digest). */
+const UNREADABLE: FsSentinelEntryContent = Object.freeze({
+  kind: 'withheld',
+  reason: 'unreadable',
+})
+const DIRECTORY: FsSentinelEntryContent = Object.freeze({ kind: 'directory' })
+
+/** Re-tag the entry just listed as withheld (its bytes never escape). */
+function withhold(
+  st: WalkState,
+  reason: Extract<FsSentinelEntryContent, { kind: 'withheld' }>['reason'],
+): void {
+  const last = st.entries[st.entries.length - 1]!
+  st.entries[st.entries.length - 1] = { ...last, content: { kind: 'withheld', reason } }
+}
+
+/**
+ * Digest a regular file in place (the entry was already listed with an empty digest) and retain its bytes: at most the
+ * caller's canonical byte bound is ever read, and only valid UTF-8 escapes as text (anything else is `non_utf8`).
+ */
 function digestEntry(childPath: Buffer, name: string, st: WalkState): void {
   try {
     const bytes = readFsSentinelFile(childPath, st.maxBytes)
     const contentSha256 = createHash('sha256').update(bytes).digest('hex')
-    st.entries[st.entries.length - 1] = { name, contentSha256 }
+    const content: FsSentinelEntryContent = isUtf8(bytes)
+      ? { kind: 'whole', text: bytes.toString('utf8') }
+      : { kind: 'withheld', reason: 'non_utf8' }
+    st.entries[st.entries.length - 1] = { name, contentSha256, content }
   } catch (err) {
     if (err instanceof SentinelFileRefusal) {
       if (err.reason === 'oversized') st.oversized++
       else if (err.reason === 'non_regular') st.refusedNonRegular++
+      if (err.reason !== 'changed') withhold(st, err.reason)
     } else if (!isRefusedEntryCode(err)) {
       throw err
     }
@@ -233,7 +279,9 @@ export function snapshotFsSentinelDir(
   const { halt, st } = walkFsSentinelRoot(path, maxCanonicalExpectedBytes, { kind: 'flat' })
   if (halt)
     return { kind: 'inconclusive', reason: 'entry_ceiling_exceeded', maxEntries: st.maxEntries }
-  return { kind: 'complete', entries: st.entries, oversizedEntries: st.oversized }
+  // The lab view is names + digests only: retained bytes never leave a flat (lab write-dir) snapshot.
+  const entries = st.entries.map(({ name, contentSha256 }) => ({ name, contentSha256 }))
+  return { kind: 'complete', entries, oversizedEntries: st.oversized }
 }
 
 /**
@@ -246,6 +294,7 @@ export function snapshotFsSentinelTree(
 ): FsSentinelTreeSnapshot {
   const maxDepth = FS_SENTINEL_TREE_MAX_DEPTH
   const shape: WalkShape = { kind: 'tree', maxDepth }
+  const atMs = Date.now()
   const { halt, st } = walkFsSentinelRoot(dir, opts.maxCanonicalExpectedBytes, shape)
   if (halt?.reason === 'entry_ceiling_exceeded')
     return { kind: 'inconclusive', reason: halt.reason, maxEntries: st.maxEntries }
@@ -253,6 +302,7 @@ export function snapshotFsSentinelTree(
     return { kind: 'inconclusive', reason: halt.reason, maxDepth }
   return {
     kind: 'complete',
+    atMs,
     entries: st.entries,
     oversizedEntries: st.oversized,
     refusedNonRegularEntries: st.refusedNonRegular,

@@ -5,7 +5,7 @@
   "description": "Rejecting FP for the C65-W0K3 blind_exec_sentinel oracle (R3-05 independent review). The expression slot is a by-design spreadsheet / math formula field that exports its result to a request-chosen path. Each probe sends the host-minted operand product multiplied or offset by a neutral formula term (comparison, shift, matrix, range, transpose or array constant) whose operator characters sat outside the calculator charset, so the code-syntax veto counted them as injected syntax. A safe formula engine evaluates them by design and writes both canonical products into the sentinel drop dir; no injected expression syntax was evaluated. Template-delimiter twins ({{ }} and <%= %>) still confirm.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts"
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
     ],
     "classes": [
       "cmdi",

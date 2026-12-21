@@ -11,7 +11,10 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostSecretMint } from '../../kernel/causal/effects/read-disclosure-effect.ts'
 import { TYPED_STATE_DELTA_ENTROPY_BAR_BITS } from '../../run-safety-budgets.ts'
 import { registerWatchedRunSecret } from '../../boundary/transport/canary-broker-egress-capture.ts'
-import { snapshotFsSentinelTree } from '../../runtime/lab/fs-sentinel-snapshot.ts'
+import {
+  snapshotFsSentinelTree,
+  type FsSentinelTreeEntry,
+} from '../../runtime/lab/fs-sentinel-snapshot.ts'
 import { FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
 import { FS_SENTINEL_USAGE, fsSentinelPlantSiteOf } from './prove-fs-sentinel-site.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
@@ -57,11 +60,15 @@ export interface FsSentinelRecord {
   readonly hostDropDir: string
   readonly webRoot: string
   readonly mintedSeq: number
-  readonly snapshots: { readonly seq: number; readonly entries: FsDirEntry[] }[]
+  readonly snapshots: FsDropListing[]
 }
-export interface FsDirEntry {
-  readonly name: string
-  readonly contentSha256: string
+/** One drop-dir entry: name, content SHA-256 and its retained (bounded) bytes. */
+export type FsDirEntry = FsSentinelTreeEntry
+/** One attested drop-tree listing: host seq, the host ms instant the walk began, and its entries. */
+export interface FsDropListing {
+  readonly seq: number
+  readonly atMs: number
+  readonly entries: FsDirEntry[]
 }
 /** One `timingDose` mint: the dose-0 carrier handle and the host-chosen interleaved per-trial dose schedule. */
 export interface TimingDoseMintRecord {
@@ -264,7 +271,8 @@ export function snapshotFsSentinel(
       FS_SENTINEL_READ_ONLY,
     )
   }
-  // Descriptor-pinned O_NOFOLLOW walk; a file larger than the nonce can never carry it (kernel compares exact SHA-256).
+  // Descriptor-pinned O_NOFOLLOW walk; a file larger than the nonce can never carry it (kernel compares exact SHA-256),
+  // and the 64-byte bound also holds a canonical blind-exec product (<= 59 digits plus CRLF) as retained bytes.
   const tree = snapshotFsSentinelTree(rec.hostDropDir, {
     maxCanonicalExpectedBytes: rec.nonce.length,
   })
@@ -273,7 +281,7 @@ export function snapshotFsSentinel(
     throw new ProveSandboxApiMisuseError(why, FS_SENTINEL_USAGE, 'fs_sentinel_unavailable')
   }
   const entries = [...tree.entries]
-  const snap = { seq: ++state.seq, entries }
+  const snap: FsDropListing = { seq: ++state.seq, atMs: tree.atMs, entries }
   rec.snapshots.push(snap)
   return Object.freeze({ seq: snap.seq, entries: entries.length })
 }

@@ -5,7 +5,7 @@
   "description": "Rejecting FP for the C65-W0K3 blind_exec_sentinel oracle (R3-05 independent review, round 3). Pins four bypass classes closed on review: (1) an unbound inert control differing from the probes on a non-expression plane (missing auth credential, dry-run query parameter, extra non-volatile header, or non-ok 4xx control outcome) must reject with blind_exec_operation_unbound rather than bypassing blind_exec_control_tripped; (2) four distinct 31-bit operands yielding identical products across both pairs must reject with blind_exec_malformed_input; (3) a pair-B product digest already present in pair-A's drop listing under another filename and renamed after pair B must reject with blind_exec_drop_mismatch; (4) bare arithmetic wrapped only in framing syntax inherited verbatim from control.literal (form-encoded JSON payload) must reject with blind_exec_bare_arithmetic. The clean authenticated twin matches on all non-expression planes with distinct products and added template syntax and still confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
       "src/server/kernel/oracles/compute-expr.ts",
       "src/server/kernel/support/compute-expr-wire.ts"
     ],

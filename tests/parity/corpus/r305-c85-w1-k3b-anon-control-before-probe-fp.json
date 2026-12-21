@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/anti-abuse-parity.ts",
-      "src/server/kernel/oracles/blind-exec-sentinel.ts",
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
       "src/server/kernel/oracles/boundary-witness.ts",
       "src/server/kernel/oracles/conservation.ts",
       "src/server/kernel/oracles/tenancy-canary.ts",

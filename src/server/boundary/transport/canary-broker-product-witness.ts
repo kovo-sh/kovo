@@ -1,6 +1,6 @@
 /**
  * C94 M5 / E7: mount-free out-of-band product witness. A `blind_exec_sentinel` round's host-drawn operand pairs
- * (`prove-blind-exec-mints.ts`) yield two 60-bit products the target can only know by evaluating the expression; the
+ * (`prove-blind-exec-mints.ts`) yield two 192-bit products the target can only know by evaluating the expression; the
  * mint registers both for its run (`registerEvaluatedProduct`, disposed at round close) and every token callback the
  * broker records — HTTP(S) or DNS — is built here (`captureEvaluatedProductHit`), stamping the registered same-run
  * products found digit-bounded in the PRE-redaction callback planes as `evaluatedProducts` (plane + sha256 only).
@@ -23,10 +23,10 @@ import type {
   CanaryProductPlane,
 } from './canary-broker-types.ts'
 
-// kovo-cap: physical:BLIND_EXEC_OPERAND_WINDOW — products of two operands in `[2^30, 2^31)` lie in `[2^60, 2^62)`.
-const PRODUCT_LOW = 2n ** 60n
-// kovo-cap: physical:BLIND_EXEC_OPERAND_WINDOW — exclusive upper bound of the 60-bit product window.
-const PRODUCT_HIGH = 2n ** 62n
+// kovo-cap: physical:BLIND_EXEC_OPERAND_WINDOW — products of two operands in `[2^96, 2^97)` lie in `[2^192, 2^194)`.
+const PRODUCT_LOW = 2n ** 192n
+// kovo-cap: physical:BLIND_EXEC_OPERAND_WINDOW — exclusive upper bound of the 192-bit product window.
+const PRODUCT_HIGH = 2n ** 194n
 // kovo-cap: physical:CANARY_DNS_QNAME_CHARS — stored DNS display fields (RFC 1035 names are at most 255 octets).
 const DNS_PATH_CHARS = 512
 // kovo-cap: physical:CANARY_DNS_QNAME_CHARS — stored DNS host display field.
@@ -43,10 +43,10 @@ interface ProductRegistration {
 /** Live owner-disposed registrations (every entry leaves with its round's disposer). */
 const PRODUCT_REGISTRATIONS = new Set<ProductRegistration>()
 
-/** Register a host-drawn 60-bit product for its run's callbacks; returns the idempotent disposer. Out of window throws. */
+/** Register a host-drawn 192-bit product for its run's callbacks; returns the idempotent disposer. Out of window throws. */
 export function registerEvaluatedProduct(runId: string, product: bigint): () => void {
   if (product < PRODUCT_LOW || product >= PRODUCT_HIGH)
-    throw new RangeError('evaluated product outside the 60-bit operand-product window')
+    throw new RangeError('evaluated product outside the 192-bit operand-product window')
   const registration = Object.freeze({ runId, product: product.toString() })
   PRODUCT_REGISTRATIONS.add(registration)
   return () => {

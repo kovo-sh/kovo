@@ -75,8 +75,8 @@ export const SDK_MINT_SPECS = Object.freeze({
   blindExecChallenge: sdkMint(
     'record',
     true,
-    ['template', 'control'],
-    '{ control, exprA, exprB }: two 31-bit {a}*{b} pairs.',
+    ['template'],
+    '{ control, exprA, exprB }: host inert literal + two 96-bit {a}*{b} pairs.',
   ),
   corsCanaryOrigin: sdkMint('handle', true, [], 'Unregistered canary `Origin`.'),
   redirectCanary: sdkMint('handle', true, [], 'Canary URL an open redirect must reach.'),

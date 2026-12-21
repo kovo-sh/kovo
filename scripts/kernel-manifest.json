@@ -157,7 +157,6 @@
     "src/server/kernel/oracles/anti-abuse-parity.ts",
     "src/server/kernel/oracles/app-stated-limits.ts",
     "src/server/kernel/oracles/auth-state-machine.ts",
-    "src/server/kernel/oracles/blind-exec-sentinel.ts",
     "src/server/kernel/oracles/boundary-witness.ts",
     "src/server/kernel/oracles/browser-clickjacking.ts",
     "src/server/kernel/oracles/browser-csrf.ts",
@@ -3138,16 +3137,6 @@
       ],
       "matchedExports": [
         "evaluateAuthStateMachineOracle"
-      ],
-      "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/oracles/blind-exec-sentinel.ts",
-      "reasons": [
-        "export_signature"
-      ],
-      "matchedExports": [
-        "assessBlindExecSentinel"
       ],
       "reachableFrom": []
     },

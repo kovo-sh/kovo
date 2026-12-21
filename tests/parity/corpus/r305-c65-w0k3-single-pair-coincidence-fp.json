@@ -5,7 +5,7 @@
   "description": "Rejecting FP for the C65-W0K3 blind_exec_sentinel oracle. (a) Only one operand pair is supplied. (b) Pair B adds no new drop entry: its listing re-lists pair A's entry unchanged. (c) Pair B reuses pair A's operands, so the two pairs are not independent.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/blind-exec-sentinel.ts"
+      "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts"
     ],
     "classes": [
       "cmdi",
