@@ -55,10 +55,6 @@ export function declaredPersonaRole(p: TypedPersonaPrivilege): string | null {
   return canonicalRole(declaredRoleToken(p.role))
 }
 
-/** Ascending declared rank of a configured persona ({@link declaredPersonaRole} on the ladder), else `-1`. */
-export const declaredPersonaRankOf = (p: TypedPersonaPrivilege): number =>
-  rankRole(declaredPersonaRole(p))
-
 /** True when the host attests platform scope for a persona (typed flag, or a structural platform-scope role). */
 export const holdsDeclaredPlatformScope = (p: TypedPersonaPrivilege): boolean =>
   declaredPersonaRole(p) === 'superadmin'

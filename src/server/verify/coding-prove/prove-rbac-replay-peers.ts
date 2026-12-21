@@ -47,7 +47,9 @@ export function dominanceReplayPeersOf<P extends ReplayPeerPersona>(input: {
   const actorRank = rankOf(actor)
   const actorLabel = norm(actor.role)
   const candidates = input.personas.filter(p => norm(p.id) !== actorId && !isAnonymous(p.id))
-  const sameTenant = candidates.filter(p => p.tenant !== null && norm(p.tenant) === norm(input.tenant))
+  const sameTenant = candidates.filter(
+    p => p.tenant !== null && norm(p.tenant) === norm(input.tenant),
+  )
   const witnessed = sameTenant.filter(p => input.outranksProbe(p.id))
   const above = sameTenant
     .filter(p => {

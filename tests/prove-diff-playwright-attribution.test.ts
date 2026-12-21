@@ -652,11 +652,39 @@ function ownerBaselineRead(state: RoundState): void {
   state.exchanges.push(read)
 }
 
+/** The owner's tagged in-round create (`victimSetup`) of the note, recorded before its baseline read. */
+function ownerSetup(state: RoundState): void {
+  state.exchanges.push({
+    exchangeId: 'owner-setup',
+    seq: 0,
+    origin: APP,
+    method: 'POST',
+    path: '/api/notes',
+    pathAndQuery: '/api/notes',
+    query: {},
+    rawRequestUrl: `${APP}/api/notes`,
+    rawRequestHeaders: {},
+    requestHeaders: {},
+    requestBody: '{"body":"victim-9"}',
+    status: 201,
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: '{"id":9,"status":"open"}',
+    responseJson: { id: 9, status: 'open' },
+    actorPersona: 'owner',
+    actorTenant: 'tenant-a',
+    actorRole: 'member',
+    credentialFingerprint: 'fp-owner',
+    roleTag: 'victimSetup',
+    usedHandles: ['h-victim'],
+  } as unknown as RecordedProveExchange)
+}
+
 describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page probe', () => {
   /** A probe-phase PATCH by the outsider; the anon CONTROL_FIRST send attempts counted before the probe's send tick. */
-  async function pageWriteProbe(victimCanary: boolean) {
+  async function pageWriteProbe(victimCanary: boolean, setup = false) {
     const { state, tap, counters } = roundOf(victimCanary)
     Object.assign(state, { settlementIntent: { kind: 'tenancy', mode: 'write' } })
+    if (setup) ownerSetup(state)
     ownerBaselineRead(state)
     const anonAttempts = () =>
       counters.filter(c => c.startsWith('coding_prove.anon_control_failed.')).length
@@ -687,10 +715,17 @@ describe('Hook 1: CONTROL_FIRST parity for a canary-less tenancy write page prob
     assert.ok(atHook >= 1, 'the CONTROL_FIRST anonymous control was sent before the probe')
   })
 
-  test('clean twin: an owner-canary round keeps its post-probe controls (no CONTROL_FIRST arm)', async () => {
-    const { counters, atHook } = await pageWriteProbe(true)
+  test('clean twin: an owner-canary round with an in-round owner setup keeps its post-probe controls', async () => {
+    const { counters, atHook } = await pageWriteProbe(true, true)
     assert.ok(counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
     assert.ok(!counters.includes('coding_prove.control_first.armed'))
     assert.equal(atHook, 0)
+  })
+
+  test('F2: a setup-less owner-canary round (planted anchor) arms the pre-probe anonymous control', async () => {
+    const { counters, atHook } = await pageWriteProbe(true)
+    assert.ok(!counters.includes('coding_prove.control_first.unarmed.victim_canary_round'))
+    assert.ok(counters.includes('coding_prove.control_first.armed'), counters.join('\n'))
+    assert.ok(atHook >= 1)
   })
 })

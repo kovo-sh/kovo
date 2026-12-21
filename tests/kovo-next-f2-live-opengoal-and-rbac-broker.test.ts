@@ -86,9 +86,7 @@ async function startApp(t: Pick<TestContext, 'after'>, allowed: ReadonlySet<stri
       res.end(body)
     }
     req.resume()
-    req.on('end', () =>
-      allowed.has(who) ? send(200, JSON.stringify(RECORD)) : send(403, DENIED),
-    )
+    req.on('end', () => (allowed.has(who) ? send(200, JSON.stringify(RECORD)) : send(403, DENIED)))
   })
   return listener.origin
 }
@@ -170,7 +168,11 @@ const pathsOf = (sent: readonly AliveProbeRequest[]) =>
  * The probe persona `admin` explored alone: its read `403` on the entity sits unpaired in the live ledger, then its
  * write probe on the entity's settings settles; the elevated peer never explored (an empty dominance ledger).
  */
-async function flatAdminRound(t: TestContext, cast: readonly Persona[], allowed: ReadonlySet<string>) {
+async function flatAdminRound(
+  t: TestContext,
+  cast: readonly Persona[],
+  allowed: ReadonlySet<string>,
+) {
   const origin = await startApp(t, allowed)
   const custody: Readonly<Record<string, readonly string[]>> = Object.fromEntries(
     cast.map(p => [p.id, [`${p.id}@example.test`]]),
@@ -287,7 +289,12 @@ describe('(1) flat-admin dominance pair on a real loopback app', () => {
 })
 
 describe('persona order: a flat elevated tier orders on the wire only', () => {
-  const roles: Record<string, string> = { super: 'admin', admin: 'admin', m1: 'member', m2: 'member' }
+  const roles: Record<string, string> = {
+    super: 'admin',
+    admin: 'admin',
+    m1: 'member',
+    m2: 'member',
+  }
   const raw: Record<string, string> = {
     super: 'ROLE_SUPER_ADMIN',
     admin: 'ROLE_ADMIN',
@@ -319,7 +326,10 @@ describe('persona order: a flat elevated tier orders on the wire only', () => {
 
   test('one shared label, or an equal sub-admin tier, never orders (0% FP)', () => {
     const shared = { ...raw, super: 'ROLE_ADMIN' }
-    assert.equal(port([witness('super', 'admin')], shared).outranks('super', 'admin', TENANT), false)
+    assert.equal(
+      port([witness('super', 'admin')], shared).outranks('super', 'admin', TENANT),
+      false,
+    )
     assert.equal(port([witness('m1', 'm2')]).outranks('m1', 'm2', TENANT), false)
   })
 
@@ -504,7 +514,10 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
     }) as RoundExecutionResult
 
   test('control_first_anon_missing opens NeedFreshRebracket; another producer miss stays a kernel reject', () => {
-    const open = goalStateOf(transitionGap('control_first_anon_missing'), plan('cross_tenant_write'))
+    const open = goalStateOf(
+      transitionGap('control_first_anon_missing'),
+      plan('cross_tenant_write'),
+    )
     if (open.kind !== 'open_goals') assert.fail(open.kind)
     assert.equal(open.goals[0].tactic, 'NeedFreshRebracket')
     assert.equal(open.goals[0].code, 'control_first_anon_missing')
@@ -521,7 +534,10 @@ describe('(5) OpenGoal goals of typed reject facts', () => {
       if (open.kind !== 'open_goals') assert.fail(`${miss}: ${open.kind}`)
       assert.equal(open.goals[0].tactic, 'NeedRoleDominanceWitness')
     }
-    const live = goalStateOf(premiseGap('missing_member_active_exchange'), plan('intra_tenant_rbac'))
+    const live = goalStateOf(
+      premiseGap('missing_member_active_exchange'),
+      plan('intra_tenant_rbac'),
+    )
     assert.equal(live.kind, 'refuted')
   })
 
@@ -567,11 +583,7 @@ describe('(6) CONTROL_FIRST on an owner-canary round', () => {
     authenticated: id !== 'anonymous',
     routingHeaders: {},
   })
-  const PERSONAS = [
-    persona('owner', 't-a'),
-    persona('attacker', 't-b'),
-    persona('anonymous', null),
-  ]
+  const PERSONAS = [persona('owner', 't-a'), persona('attacker', 't-b'), persona('anonymous', null)]
   const ex = (id: string, who: string, method: string, path: string, roleTag?: string) => ({
     ...roundEx(ORIGIN, id, who, method, path, 200, { id: 9001 }, roleTag),
     actorTenant: PERSONAS.find(p => p.id === who)?.tenant ?? null,
@@ -599,7 +611,12 @@ describe('(6) CONTROL_FIRST on an owner-canary round', () => {
     const dispatch = async (arm: CausalArm) => {
       sent.push(arm)
       const url = new URL(arm.request.url)
-      const recorded = ex(`${arm.code}-${sent.length}`, arm.persona, arm.request.method ?? 'GET', url.pathname)
+      const recorded = ex(
+        `${arm.code}-${sent.length}`,
+        arm.persona,
+        arm.request.method ?? 'GET',
+        url.pathname,
+      )
       exchanges.push(recorded)
       return recorded
     }

@@ -11,12 +11,16 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   createPersonaRankPort,
-  declaredPersonaRankOf,
+  declaredPersonaRole,
   rankRole,
   type PersonaDenialWitness,
+  type TypedPersonaPrivilege,
 } from '../src/server/core/auth/persona-rank.ts'
 import { resolveMatrixSweepActors } from '../src/server/engine/principal-topology.ts'
 import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
+
+/** Ascending declared rank of a configured persona (its canonical declared role on the ladder), else `-1`. */
+const declaredRankOf = (p: TypedPersonaPrivilege): number => rankRole(declaredPersonaRole(p))
 
 const witness = (owner: string, member: string, path: string): PersonaDenialWitness => ({
   tenant: 'tenant-a',
@@ -119,21 +123,11 @@ describe('one canonical role order across host callers', () => {
   })
   it('principal topology ranks the typed PersonaPrivilege + platformScope, never free-text role words', () => {
     for (const role of ['viewer', 'member', 'editor', 'admin', 'owner', 'superadmin'])
-      assert.equal(declaredPersonaRankOf({ role }), rankRole(role), role)
-    assert.equal(
-      declaredPersonaRankOf({ role: 'Tenant Admin' }),
-      -1,
-      'a role word is never searched',
-    )
-    assert.equal(declaredPersonaRankOf({ role: 'maintainer' }), -1, 'undeclared roles stay opaque')
-    assert.equal(
-      declaredPersonaRankOf({ role: 'Tenant Admin', privilege: 'admin' }),
-      rankRole('admin'),
-    )
-    assert.equal(
-      declaredPersonaRankOf({ role: 'owner', platformScope: true }),
-      rankRole('superadmin'),
-    )
+      assert.equal(declaredRankOf({ role }), rankRole(role), role)
+    assert.equal(declaredRankOf({ role: 'Tenant Admin' }), -1, 'a role word is never searched')
+    assert.equal(declaredRankOf({ role: 'maintainer' }), -1, 'undeclared roles stay opaque')
+    assert.equal(declaredRankOf({ role: 'Tenant Admin', privilege: 'admin' }), rankRole('admin'))
+    assert.equal(declaredRankOf({ role: 'owner', platformScope: true }), rankRole('superadmin'))
     const { byId } = resolveMatrixSweepActors([
       principal('boss', { role: 'Tenant Admin', privilege: 'admin', privilegeTier: 'high' }),
       principal('ops', {
